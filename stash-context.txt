@@ -1,0 +1,12 @@
+PROJECT: Stash AI (v1.0)
+PLATFORM: Mobile Native (Expo / React Native)
+ROUTING: Expo Router (File-based)
+STYLING: NativeWind (Tailwind for Mobile)
+BACKEND: Supabase (Auth & DB)
+DESIGN: Minimalist Dark Mode. 
+- BG: #000000 
+- Cards: #121212 
+- Accent: #10B981 (Emerald)
+- Icons: Lucide (Stroke 1.5)
+LOGIC: Safe-to-Spend = (Balance - Locked Pots) / Days remaining in month.
+FOLDER STRUCTURE: app/ (routes), components/ (shared UI), context/ (auth/state), lib/ (supabase).

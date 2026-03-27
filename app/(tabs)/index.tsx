@@ -1,0 +1,1165 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import BottomSheet, { BottomSheetModalProvider } from '@gorhom/bottom-sheet';
+import { useFocusEffect } from '@react-navigation/native';
+import * as Haptics from 'expo-haptics';
+import { useRouter } from 'expo-router';
+import { Coins, FileText, Lock, Plus, Target, TrendingUp, Upload, Wallet, Zap } from 'lucide-react-native';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ActivityIndicator, Alert, Animated, Modal, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
+import { ActivityModal } from '../../components/ActivityModal';
+import { AIWhisper, AIWhisperRef } from '../../components/AIWhisper';
+import { BalanceHeader } from '../../components/BalanceHeader';
+import BankConnectButton from '../../components/BankConnectButton';
+import { BankImportScreen } from '../../components/BankImportScreen';
+import { CategoryBudgetProgress } from '../../components/CategoryBudgetProgress';
+import { EditBudgetModal } from '../../components/EditBudgetModal';
+import { EditWalletModal } from '../../components/EditWalletModal';
+import { MonthlyReviewCardNew } from '../../components/MonthlyReviewCardNew';
+import ReviewTransactionsBtn from '../../components/ReviewTransactionsBtn';
+import { SubscriptionCarousel } from '../../components/SubscriptionCarousel';
+import { SubscriptionConfirmModal } from '../../components/SubscriptionConfirmModal';
+import { ProPaywallModal } from '../../components/ProPaywallModal';
+import { SubscriptionBilledModal } from '../../components/SubscriptionBilledModal';
+import { SubscriptionToast } from '../../components/SubscriptionToast';
+import SwipeQueue from '../../components/SwipeQueue';
+import { DashboardTutorial } from '../../components/DashboardTutorial';
+import { TransactionBottomSheet } from '../../components/TransactionBottomSheet';
+import { formatMoney } from '../../constants/Currencies';
+import { useAuth } from '../../context/AuthContext';
+import { useCurrency } from '../../context/CurrencyContext';
+import { useActivityFeed } from '../../hooks/useActivityFeed';
+import { useDashboardData } from '../../hooks/useDashboardData';
+import { useGoals } from '../../hooks/useGoals';
+import { BillingResult, processSubscriptionBilling } from '../../lib/subscriptionBilling';
+import { DetectedSubscription, detectRecurringPayments } from '../../lib/subscriptionDetector';
+import {
+  cancelDailyCheckInReminder,
+  cancelReviewQueueReminder,
+  scheduleDailyCheckInReminder,
+  scheduleReviewQueueReminder,
+} from '../../lib/notificationService';
+import { scheduleAllSubscriptionReminders } from '../../lib/subscriptionNotifications';
+import { supabase } from '../../lib/supabase';
+
+export default function DashboardScreen() {
+  const { data, loading, refreshing, error: dashboardError, refetch, updateBudget } = useDashboardData();
+  const { goals, refetch: refetchGoals, addSavings } = useGoals();
+  const { activities, categorySpending, loading: feedLoading, refetch: refetchFeed } = useActivityFeed();
+  const { currencyCode, currencySymbol } = useCurrency();
+  const bottomSheetRef = useRef<BottomSheet>(null);
+  const importSheetRef = useRef<BottomSheet>(null);
+  const aiWhisperRef = useRef<AIWhisperRef>(null);
+  const [isPro, setIsPro] = useState(false);
+  const [logNudgeVisible, setLogNudgeVisible] = useState(false);
+  const [paywallVisible, setPaywallVisible] = useState(false);
+  const { user } = useAuth();
+  const router = useRouter();
+  const [topUpLoading, setTopUpLoading] = useState<number | null>(null);
+  const [activityModalVisible, setActivityModalVisible] = useState(false);
+  const [budgetModalVisible, setBudgetModalVisible] = useState(false);
+  const [walletModalVisible, setWalletModalVisible] = useState(false);
+
+  // Subscription refresh key — increments to force SubscriptionCarousel re-fetch
+  const [subRefreshKey, setSubRefreshKey] = useState(0);
+
+  // Subscription detection state
+  const [subToastVisible, setSubToastVisible] = useState(false);
+  const [detectedSub, setDetectedSub] = useState<DetectedSubscription | null>(null);
+  const [subModalVisible, setSubModalVisible] = useState(false);
+  const subChecked = useRef(false);
+  const subBillingChecked = useRef(false);
+  // Ref so the useFocusEffect can read the latest data without adding it to deps
+  const dataRef = useRef(data);
+  dataRef.current = data;
+  const [billingResult, setBillingResult] = useState<BillingResult | null>(null);
+  const [billedModalVisible, setBilledModalVisible] = useState(false);
+  const [showSwipeQueue, setShowSwipeQueue] = useState(false);
+  const [pendingReviewCount, setPendingReviewCount] = useState(0);
+
+  // Pulse animation for windfall
+  const pulseAnim = useRef(new Animated.Value(1)).current;
+  const prevWindfall = useRef(0);
+
+  useEffect(() => {
+    if (data && data.todayWindfall > 0 && data.todayWindfall !== prevWindfall.current) {
+      prevWindfall.current = data.todayWindfall;
+      Animated.sequence([
+        Animated.timing(pulseAnim, { toValue: 1.15, duration: 200, useNativeDriver: true }),
+        Animated.timing(pulseAnim, { toValue: 0.95, duration: 150, useNativeDriver: true }),
+        Animated.timing(pulseAnim, { toValue: 1.08, duration: 150, useNativeDriver: true }),
+        Animated.timing(pulseAnim, { toValue: 1, duration: 150, useNativeDriver: true }),
+      ]).start();
+    }
+  }, [data?.todayWindfall, data, pulseAnim]);
+
+  const fetchPendingReviewCount = useCallback(async () => {
+    if (!user) return;
+    const { count } = await supabase
+      .from('transactions')
+      .select('id', { count: 'exact', head: true })
+      .eq('user_id', user.id)
+      .eq('is_verified', false);
+    const pending = count ?? 0;
+    setPendingReviewCount(pending);
+    // Schedule or cancel the review queue reminder based on count
+    if (pending > 0) {
+      scheduleReviewQueueReminder(pending).catch(() => {});
+    } else {
+      cancelReviewQueueReminder().catch(() => {});
+    }
+  }, [user]);
+
+  useFocusEffect(useCallback(() => { fetchPendingReviewCount(); }, [fetchPendingReviewCount]));
+
+  // Overspend Notification — at most once per calendar day
+  const hasWarnedOverspend = useRef(false); // in-memory guard to prevent double-alert in one session
+  useEffect(() => {
+    if (!data || !user || activities.length === 0 || hasWarnedOverspend.current) return;
+
+    const todayStr = new Date().toISOString().split('T')[0];
+    const todaysExpenses = activities
+      .filter((a: any) => a.created_at?.startsWith(todayStr) && a.amount < 0)
+      .reduce((sum: number, a: any) => sum + Math.abs(a.amount), 0);
+
+    if (todaysExpenses > data.safeToSpend && data.safeToSpend > 0) {
+      const key = `overspend_warned_${user.id}_${todayStr}`;
+      AsyncStorage.getItem(key).then(already => {
+        if (already) return; // Already warned today
+        hasWarnedOverspend.current = true;
+        AsyncStorage.setItem(key, '1');
+        Alert.alert(
+          "Overspend Warning",
+          "You've gone a bit over your daily limit. Your allowance for the rest of the month has been adjusted to keep you on track."
+        );
+      });
+    }
+  }, [data?.safeToSpend, activities, user]);
+
+  // Realtime AI Whisper Updates
+  useEffect(() => {
+    if (!user?.id) return;
+
+    const channel = supabase
+      .channel('transactions-ai-whisper')
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'transactions', filter: `user_id=eq.${user.id}` },
+        (payload) => {
+          if (payload.eventType === 'INSERT' || payload.eventType === 'UPDATE') {
+            aiWhisperRef.current?.fetchAIWhisper(true);
+          }
+        }
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [user?.id]);
+
+  // Get the top goal (prioritize is_top_goal flag, then highest progress)
+  const topGoal = useMemo(() => {
+    const incompleteGoals = goals.filter(g => g.percentage < 100);
+    if (incompleteGoals.length === 0) return null;
+    // First, check if there's a goal explicitly set as top goal
+    const markedTopGoal = incompleteGoals.find(g => g.is_top_goal);
+    if (markedTopGoal) return markedTopGoal;
+    // Fallback to highest progress
+    return incompleteGoals.sort((a, b) => b.percentage - a.percentage)[0];
+  }, [goals]);
+
+  // Quick top-up handler
+  const handleQuickTopUp = async (amount: number) => {
+    if (!topGoal) return;
+    setTopUpLoading(amount);
+    const success = await addSavings(topGoal.id, amount);
+    if (success) {
+      await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      refetchFeed(); // Refresh activity feed after goal top-up
+    }
+    setTopUpLoading(null);
+  };
+
+  // Refresh data when screen comes into focus
+  useFocusEffect(
+    useCallback(() => {
+      refetch();
+      refetchGoals();
+      refetchFeed();
+
+      // Process any subscriptions due today (once per session)
+      if (!subBillingChecked.current) {
+        subBillingChecked.current = true;
+        processSubscriptionBilling().then(result => {
+          if (result && result.billed.length > 0) {
+            setBillingResult(result);
+            setBilledModalVisible(true);
+            refetch(); // Update safe-to-spend and balance immediately
+          }
+        }).catch(err => { if (__DEV__) console.log('[SubBilling] Startup billing skipped:', err); });
+      }
+
+      // Run subscription scanner + schedule reminders once per session
+      if (!subChecked.current) {
+        subChecked.current = true;
+        detectRecurringPayments().then(detected => {
+          if (detected.length > 0) {
+            setDetectedSub(detected[0]);
+            setSubToastVisible(true);
+          }
+        }).catch(err => { if (__DEV__) console.log('[SubDetector] Scan skipped:', err); });
+
+        // Schedule reminders for all active subscriptions
+        scheduleAllSubscriptionReminders(currencySymbol || '$')
+          .catch(err => { if (__DEV__) console.log('[SubNotify] Startup schedule skipped:', err); });
+      }
+
+      // Daily check-in reminder: schedule for 8:30pm if no expenses logged today.
+      // Read via ref so data never enters the dependency array (avoids infinite refetch loop).
+      const currentData = dataRef.current;
+      if (currentData) {
+        const todayStr = new Date().toISOString().split('T')[0];
+        const hasLoggedToday = currentData.recentTransactions.some(
+          (t: any) => t.created_at?.startsWith(todayStr) && t.amount < 0
+        );
+        if (hasLoggedToday) {
+          cancelDailyCheckInReminder().catch(() => {});
+        } else {
+          scheduleDailyCheckInReminder().catch(() => {});
+        }
+      }
+    }, [refetch, refetchGoals, refetchFeed, currencySymbol])
+  );
+
+  // Fetch Pro status for Import badge
+  useEffect(() => {
+    if (!user?.id) return;
+    supabase
+      .from('profiles')
+      .select('is_pro')
+      .eq('id', user.id)
+      .single()
+      .then(({ data }) => { if (data) setIsPro(!!data.is_pro); });
+  }, [user?.id]);
+
+  const handleOpenBottomSheet = async () => {
+    if (!isPro) {
+      // Show nudge at most once every 3 days
+      const PRO_NUDGE_KEY = 'pro_nudge_last_shown';
+      const last = await AsyncStorage.getItem(PRO_NUDGE_KEY);
+      const daysSinceLast = last
+        ? (Date.now() - new Date(last).getTime()) / (1000 * 60 * 60 * 24)
+        : Infinity;
+
+      if (daysSinceLast >= 3) {
+        await AsyncStorage.setItem(PRO_NUDGE_KEY, new Date().toISOString());
+        setLogNudgeVisible(true);
+        return;
+      }
+    }
+    bottomSheetRef.current?.expand();
+  };
+
+  const handleOpenImportSheet = () => {
+    importSheetRef.current?.expand();
+  };
+
+  const handleTransactionAdded = () => {
+    refetch();
+    refetchFeed(); // Refresh activity feed after transaction added
+    setSubRefreshKey(k => k + 1); // Refresh subscription carousel
+    cancelDailyCheckInReminder().catch(() => {}); // User logged something — no need for the reminder
+  };
+
+  const handleConfirmSubscription = useCallback(() => {
+    setSubModalVisible(false);
+    setDetectedSub(null);
+    refetch(); // Re-fetch to update Safe-to-Spend
+  }, [refetch]);
+
+  if (loading && !data) {
+    return (
+      <View style={styles.loadingContainer}>
+        <ActivityIndicator size="large" color="#10B981" />
+      </View>
+    );
+  }
+
+  if (dashboardError && !data) {
+    return (
+      <View style={styles.loadingContainer}>
+        <Text style={{ color: '#EF4444', fontSize: 16, textAlign: 'center', marginBottom: 16, paddingHorizontal: 32 }}>
+          {dashboardError}
+        </Text>
+        <Pressable
+          style={{ backgroundColor: '#10B981', paddingVertical: 14, paddingHorizontal: 32, borderRadius: 12 }}
+          onPress={() => refetch()}
+          accessible={true}
+          accessibilityRole="button"
+          accessibilityLabel="Retry loading dashboard"
+        >
+          <Text style={{ color: '#000000', fontSize: 16, fontWeight: '700' }}>Retry</Text>
+        </Pressable>
+      </View>
+    );
+  }
+
+  if (!data) {
+    return (
+      <View style={styles.loadingContainer}>
+        <ActivityIndicator size="large" color="#10B981" />
+      </View>
+    );
+  }
+
+  return (
+    <GestureHandlerRootView style={{ flex: 1 }}>
+      <BottomSheetModalProvider>
+        <View style={styles.container}>
+          <ScrollView
+            style={styles.scrollView}
+            contentContainerStyle={styles.content}
+            refreshControl={
+              <RefreshControl
+                refreshing={refreshing}
+                onRefresh={refetch}
+                tintColor="#10B981"
+                colors={['#10B981']}
+              />
+            }
+          >
+            {/* Hero Section — Wallet Balance + Safe-to-Spend */}
+            <View style={styles.hero}>
+              {/* Reports Button - Top Right */}
+              <Pressable style={styles.reportsButton} onPress={() => router.push('/audit')} accessible={true} accessibilityRole="button" accessibilityLabel="View reports">
+                <FileText color="#10B981" size={20} />
+              </Pressable>
+
+              {/* New Balance Header implementation */}
+              <BalanceHeader
+                safeToSpend={data.safeToSpend}
+                walletBalance={data.walletBalance}
+                currencyCode={currencyCode}
+                pulseAnim={pulseAnim}
+                onEditWallet={() => setWalletModalVisible(true)}
+                yesterdaySafeToSpend={undefined} // TODO: compute from yesterday's actual data
+              />
+
+              {/* Pots sub-metric */}
+              {data.totalLocked > 0 && (
+                <Text style={styles.heroPotsText}>
+                  {formatMoney(data.totalLocked, currencyCode)} locked in Pots
+                </Text>
+              )}
+
+              {data.todayWindfall > 0 ? (
+                <Text style={styles.heroSubtext}>
+                  Includes <Text style={{ color: '#FBBF24', fontWeight: '700' }}>{formatMoney(data.todayWindfall, currencyCode)}</Text> windfall
+                </Text>
+              ) : (
+                <Text style={styles.heroSubtext}>
+                  Daily budget: {formatMoney(data.monthlyBudget / new Date(new Date().getFullYear(), new Date().getMonth() + 1, 0).getDate(), currencyCode)}/day
+                </Text>
+              )}
+              {refreshing && (
+                <View style={styles.updatingContainer}>
+                  <ActivityIndicator size="small" color="#10B981" />
+                  <Text style={styles.updatingText}>Updating...</Text>
+                </View>
+              )}
+            </View>
+
+            {/* AI Whisper Widget */}
+            <AIWhisper
+              ref={aiWhisperRef}
+              safeToSpend={data.safeToSpend}
+              totalLocked={data.totalLocked}
+              recentTransactions={data.recentTransactions}
+              currencySymbol={currencySymbol}
+              currencyCode={currencyCode}
+              monthlyBudget={data.monthlyBudget}
+              weeklySpending={data.weeklySpending}
+              categoryBudgets={data.categoryBudgets}
+              goals={goals}
+              primaryIntent={data.primaryIntent}
+            />
+
+            {/* Review Queue Trigger Button */}
+            <ReviewTransactionsBtn
+              count={pendingReviewCount}
+              onPress={() => setShowSwipeQueue(true)}
+            />
+
+            {/* Connect Bank Account Button */}
+            <BankConnectButton />
+
+            {/* Top Goal Section */}
+            {topGoal && (
+              <Pressable style={styles.topGoalCard} onPress={() => router.push('/goals')} accessible={true} accessibilityRole="button" accessibilityLabel={`Top goal: ${topGoal.name}, ${topGoal.percentage.toFixed(0)}% complete. Tap to view goals`}>
+                <View style={styles.topGoalHeader}>
+                  <View style={styles.topGoalInfo}>
+                    <Text style={styles.topGoalEmoji}>{topGoal.emoji}</Text>
+                    <View>
+                      <Text style={styles.topGoalLabel}>Top Goal</Text>
+                      <Text style={styles.topGoalName}>{topGoal.name}</Text>
+                    </View>
+                  </View>
+                  <Text style={styles.topGoalPercent}>{topGoal.percentage.toFixed(0)}%</Text>
+                </View>
+
+                {/* Mini Progress Bar */}
+                <View style={styles.miniProgressBar}>
+                  <View style={[styles.miniProgressFill, { width: `${topGoal.percentage}%` }]} />
+                </View>
+
+                {/* Quick Top-Up Buttons */}
+                <View style={styles.quickTopUpRow}>
+                  <Zap color="#10B981" size={16} />
+                  <Text style={styles.quickTopUpLabel}>Quick Add:</Text>
+                  <Pressable
+                    style={[styles.quickTopUpBtn, topUpLoading === 10 && styles.quickTopUpBtnLoading]}
+                    onPress={(e) => { e.stopPropagation(); handleQuickTopUp(10); }}
+                    disabled={topUpLoading !== null}
+                    accessible={true}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Quick add ${formatMoney(10, currencyCode)} to goal`}
+                  >
+                    {topUpLoading === 10 ? (
+                      <ActivityIndicator size="small" color="#000" />
+                    ) : (
+                      <Text style={styles.quickTopUpBtnText}>+{formatMoney(10, currencyCode)}</Text>
+                    )}
+                  </Pressable>
+                  <Pressable
+                    style={[styles.quickTopUpBtn, topUpLoading === 50 && styles.quickTopUpBtnLoading]}
+                    onPress={(e) => { e.stopPropagation(); handleQuickTopUp(50); }}
+                    disabled={topUpLoading !== null}
+                    accessible={true}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Quick add ${formatMoney(50, currencyCode)} to goal`}
+                  >
+                    {topUpLoading === 50 ? (
+                      <ActivityIndicator size="small" color="#000" />
+                    ) : (
+                      <Text style={styles.quickTopUpBtnText}>+{formatMoney(50, currencyCode)}</Text>
+                    )}
+                  </Pressable>
+                </View>
+              </Pressable>
+            )}
+
+            {/* Category Budgets */}
+            <CategoryBudgetProgress
+              budgets={data.categoryBudgets || []}
+              currencySymbol={currencySymbol}
+              currencyCode={currencyCode}
+            />
+
+            {/* Monthly Review Card - UPDATED TO NEW COMPONENT */}
+            <MonthlyReviewCardNew
+              monthlyIncome={data.monthlyIncome}
+              totalSpentThisMonth={data.totalSpentThisMonth}
+              netSavings={data.netSavings}
+              categorySpending={data.categorySpending}
+              currencySymbol={currencySymbol}
+              currencyCode={currencyCode}
+              weeklySurplus={data.netSavings > 0 ? data.netSavings * 0.2 : 0}
+              goals={goals}
+            />
+
+
+            {/* Recent Activity header with Import History button */}
+            <View style={styles.sectionHeaderRow}>
+              <Text style={styles.sectionHeaderTitle}>Recent Activity</Text>
+              <Pressable style={styles.importPillBtn} onPress={handleOpenImportSheet} accessible={true} accessibilityRole="button" accessibilityLabel={`Import transaction history${!isPro ? ', Pro feature' : ''}`}>
+                <Upload size={13} color="#AAAAAA" />
+                <Text style={styles.importBtnText}>Import History</Text>
+                {!isPro && <Lock size={10} color="#FBBF24" />}
+              </Pressable>
+            </View>
+
+            {/* Bottom Grid (Budget, Wallet, Locked, Goals, Activity) */}
+            <View style={styles.grid}>
+              {/* Monthly Budget Card */}
+              <Pressable style={[styles.card, styles.cardHalf]} onPress={() => setBudgetModalVisible(true)} accessible={true} accessibilityRole="button" accessibilityLabel={`Monthly budget: ${formatMoney(data.monthlyBudget, currencyCode)}. Tap to edit`}>
+                <View style={styles.cardHeader}>
+                  <Coins color="#10B981" size={24} strokeWidth={1.5} />
+                  <Text style={styles.cardTitle}>Budget</Text>
+                </View>
+                <Text style={styles.cardAmount} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.5}>{formatMoney(data.monthlyBudget, currencyCode)}</Text>
+                <Text style={styles.cardLabel}>Monthly Limit</Text>
+              </Pressable>
+
+              {/* Total Wealth Card (Wallet + Pots) */}
+              <View style={[styles.card, styles.cardHalf]}>
+                <View style={styles.cardHeader}>
+                  <Wallet color="#10B981" size={24} strokeWidth={1.5} />
+                  <Text style={styles.cardTitle}>Net Worth</Text>
+                </View>
+                <Text style={[styles.cardAmount, { color: data.totalBalance < 0 ? '#EF4444' : '#FFFFFF' }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.5}>
+                  {formatMoney(data.totalBalance, currencyCode)}
+                </Text>
+                <Text style={styles.cardLabel}>Wallet + Pots</Text>
+              </View>
+
+              {/* Locked in Pots Card */}
+              <View style={[styles.card, styles.cardHalf]}>
+                <View style={styles.cardHeader}>
+                  <Lock color="#10B981" size={24} strokeWidth={1.5} />
+                  <Text style={styles.cardTitle}>In Pots</Text>
+                </View>
+                <Text style={styles.cardAmount} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.5}>{formatMoney(data.totalLocked, currencyCode)}</Text>
+                <Text style={styles.cardLabel}>Locked Away</Text>
+              </View>
+              {/* Goals Card */}
+              <Pressable style={[styles.card, styles.cardHalf]} onPress={() => router.push('/goals')} accessible={true} accessibilityRole="button" accessibilityLabel={goals.length > 0 ? `Goals: ${goals[0].name} at ${goals[0].percentage.toFixed(0)}%` : 'Goals: No goals yet. Tap to create one'}>
+                <View style={styles.cardHeader}>
+                  <Target color="#10B981" size={24} strokeWidth={1.5} />
+                  <Text style={styles.cardTitle}>Goals</Text>
+                </View>
+                {goals.length > 0 ? (
+                  <>
+                    <Text style={styles.cardAmount}>{goals[0].percentage.toFixed(0)}%</Text>
+                    <Text style={styles.cardLabel}>{goals[0].emoji} {goals[0].name}</Text>
+                    <View style={styles.progressBar}>
+                      <View style={[styles.progressFill, { width: `${goals[0].percentage}%` }]} />
+                    </View>
+                  </>
+                ) : (
+                  <>
+                    <Text style={styles.cardAmount}>--</Text>
+                    <Text style={styles.cardLabel}>No goals yet</Text>
+                  </>
+                )}
+              </Pressable>
+
+              {/* Activity Card */}
+              <Pressable style={[styles.card, styles.cardHalf]} onPress={() => setActivityModalVisible(true)} accessible={true} accessibilityRole="button" accessibilityLabel="View recent activity">
+                <View style={styles.cardHeader}>
+                  <TrendingUp color="#10B981" size={24} strokeWidth={1.5} />
+                  <Text style={styles.cardTitle}>Activity</Text>
+                </View>
+                <View style={styles.transactions}>
+                  {data.recentTransactions.slice(0, 3).map((transaction, index) => (
+                    <View key={`${transaction.id}-${index}`} style={styles.transaction}>
+                      <Text style={styles.transactionDesc} numberOfLines={1}>
+                        {transaction.description}
+                      </Text>
+                      <Text style={[styles.transactionAmount, transaction.amount < 0 && styles.transactionNegative]}>
+                        {formatMoney(transaction.amount, currencyCode)}
+                      </Text>
+                    </View>
+                  ))}
+                </View>
+              </Pressable>
+
+              {/* Subscriptions Card */}
+              <View style={[styles.card, styles.cardHalf, { padding: 0, overflow: 'hidden' }]}>
+                <SubscriptionCarousel
+                  key={`sub-carousel-${subRefreshKey}`}
+                  currencySymbol={currencySymbol || '$'}
+                  currencyCode={currencyCode || 'USD'}
+                  onUpdate={refetch}
+                  compact={true}
+                />
+              </View>
+            </View>
+
+
+          </ScrollView>
+
+          {/* Floating Action Button */}
+          <Pressable
+            style={styles.fab}
+            onPress={() => {
+              Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+              handleOpenBottomSheet();
+            }}
+            onLongPress={() => {
+              Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
+              setShowSwipeQueue(true);
+            }}
+            delayLongPress={400}
+            accessible={true}
+            accessibilityRole="button"
+            accessibilityLabel="Log a transaction. Hold to open review queue."
+          >
+            <Plus color="#000000" size={28} strokeWidth={2.5} />
+          </Pressable>
+
+          {/* Transaction Bottom Sheet */}
+          <TransactionBottomSheet ref={bottomSheetRef} onTransactionAdded={handleTransactionAdded} currencySymbol={currencySymbol} />
+
+          {/* Bank Import Bottom Sheet */}
+          <BottomSheet
+            ref={importSheetRef}
+            index={-1}
+            snapPoints={['90%']}
+            enablePanDownToClose
+            backgroundStyle={styles.importSheetBackground}
+            handleIndicatorStyle={styles.importSheetHandle}
+          >
+            <BankImportScreen />
+          </BottomSheet>
+
+          {/* Activity Modal */}
+          <ActivityModal
+            visible={activityModalVisible}
+            onClose={() => setActivityModalVisible(false)}
+            activities={activities}
+            categorySpending={categorySpending}
+            currencySymbol={currencySymbol}
+            currencyCode={currencyCode}
+            loading={feedLoading}
+          />
+
+          {/* Budget Edit Modal */}
+          <EditBudgetModal
+            visible={budgetModalVisible}
+            onClose={() => setBudgetModalVisible(false)}
+            monthlyBudget={data.monthlyBudget}
+            currencySymbol={currencySymbol}
+            currencyCode={currencyCode}
+            onUpdateBudget={updateBudget}
+          />
+
+          {/* Wallet Balance Edit Modal */}
+          <EditWalletModal
+            visible={walletModalVisible}
+            onClose={() => setWalletModalVisible(false)}
+            currentBalance={data.walletBalance}
+            currencySymbol={currencySymbol}
+            currencyCode={currencyCode}
+            onBalanceUpdated={refetch}
+          />
+
+          {/* Subscription Toast */}
+          <SubscriptionToast
+            visible={subToastVisible}
+            merchantName={detectedSub?.merchant || ''}
+            onTap={() => {
+              setSubToastVisible(false);
+              setSubModalVisible(true);
+            }}
+            onDismiss={() => setSubToastVisible(false)}
+          />
+
+          {/* Subscription Confirm Modal */}
+          <SubscriptionConfirmModal
+            visible={subModalVisible}
+            subscription={detectedSub}
+            currencySymbol={data.currencySymbol}
+            currencyCode={currencyCode}
+            onConfirm={handleConfirmSubscription}
+            onDismiss={() => {
+              setSubModalVisible(false);
+              setDetectedSub(null);
+              refetch(); // Re-fetch to update Safe-to-Spend
+            }}
+          />
+
+          {/* Pro upsell nudge when non-pro user taps Log Transaction */}
+          <Modal
+            visible={logNudgeVisible}
+            transparent
+            animationType="slide"
+            onRequestClose={() => setLogNudgeVisible(false)}
+          >
+            <Pressable
+              style={styles.nudgeBackdrop}
+              onPress={() => setLogNudgeVisible(false)}
+            />
+            <View style={styles.nudgeCard}>
+              <Text style={styles.nudgeEmoji}>⚡</Text>
+              <Text style={styles.nudgeTitle}>Tired of typing it all in?</Text>
+              <Text style={styles.nudgeBody}>
+                Subscribe to Stash Pro to automatically log all your transactions — no manual entry needed. Connect your bank and let Atlas handle the rest.
+              </Text>
+              <Pressable
+                style={styles.nudgeUpgradeBtn}
+                onPress={() => { setLogNudgeVisible(false); setTimeout(() => setPaywallVisible(true), 300); }}
+              >
+                <Text style={styles.nudgeUpgradeText}>Upgrade to Pro</Text>
+              </Pressable>
+              <Pressable
+                style={styles.nudgeManualBtn}
+                onPress={() => { setLogNudgeVisible(false); setTimeout(() => bottomSheetRef.current?.expand(), 300); }}
+              >
+                <Text style={styles.nudgeManualText}>Log Manually</Text>
+              </Pressable>
+            </View>
+          </Modal>
+
+          {/* Pro Paywall */}
+          <ProPaywallModal
+            visible={paywallVisible}
+            onClose={() => setPaywallVisible(false)}
+          />
+
+          {/* Subscription Auto-Billed Modal */}
+          {billingResult && (
+            <SubscriptionBilledModal
+              visible={billedModalVisible}
+              billed={billingResult.billed}
+              totalDeducted={billingResult.totalDeducted}
+              newBalance={billingResult.newBalance}
+              currencySymbol={billingResult.currencySymbol}
+              onDismiss={() => setBilledModalVisible(false)}
+            />
+          )}
+
+          {/* Swipe Queue Modal */}
+          <Modal
+            visible={showSwipeQueue}
+            animationType="slide"
+            presentationStyle="fullScreen"
+            onRequestClose={() => setShowSwipeQueue(false)}
+          >
+            <View style={styles.swipeQueueModal}>
+              <SwipeQueue
+                onClose={() => { setShowSwipeQueue(false); fetchPendingReviewCount(); }}
+                onAddTransaction={() => {
+                  setShowSwipeQueue(false);
+                  setTimeout(() => handleOpenBottomSheet(), 300);
+                }}
+                currencySymbol={currencySymbol}
+              />
+            </View>
+          </Modal>
+
+          {/* First-time dashboard tutorial */}
+          {user && <DashboardTutorial userId={user.id} />}
+        </View>
+      </BottomSheetModalProvider >
+    </GestureHandlerRootView >
+  );
+}
+
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+    backgroundColor: '#111827',
+  },
+  scrollView: {
+    flex: 1,
+  },
+  loadingContainer: {
+    flex: 1,
+    backgroundColor: '#111827',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  content: {
+    padding: 20,
+    paddingBottom: 100, // Extra padding for FAB
+  },
+  hero: {
+    alignItems: 'center',
+    paddingVertical: 40,
+    marginBottom: 32,
+    position: 'relative',
+  },
+  reportsButton: {
+    position: 'absolute',
+    top: 10,
+    right: 0,
+    padding: 10,
+    backgroundColor: '#1F2937',
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#222222',
+  },
+  heroLabelRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginBottom: 12,
+  },
+  heroLabel: {
+    fontSize: 16,
+    color: '#666666',
+    fontFamily: 'Inter_400Regular',
+  },
+  editWalletBtn: {
+    padding: 6,
+    backgroundColor: '#1A1A1A',
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#2A2A2A',
+  },
+  heroAmount: {
+    fontSize: 64,
+    fontWeight: '700',
+    color: '#10B981',
+    marginBottom: 8,
+    fontFamily: 'Inter_700Bold',
+  },
+  heroStatus: {
+    fontSize: 24,
+    color: '#FFFFFF',
+    marginBottom: 8,
+    fontFamily: 'Inter_400Regular',
+  },
+  heroSubtext: {
+    fontSize: 14,
+    color: '#666666',
+    textAlign: 'center',
+    fontFamily: 'Inter_400Regular',
+  },
+  heroPotsText: {
+    fontSize: 13,
+    color: '#888888',
+    marginBottom: 16,
+    fontFamily: 'Inter_400Regular',
+  },
+  safeToSpendRow: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    marginBottom: 4,
+  },
+  safeToSpendAmount: {
+    fontSize: 22,
+    fontWeight: '700',
+    fontFamily: 'Inter_700Bold',
+  },
+  safeToSpendLabel: {
+    fontSize: 16,
+    color: '#AAAAAA',
+    fontFamily: 'Inter_400Regular',
+  },
+  grid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 16,
+  },
+  card: {
+    backgroundColor: '#1F2937',
+    borderRadius: 16,
+    padding: 20,
+  },
+  cardHalf: {
+    width: '47%',
+    minHeight: 150,
+  },
+  cardHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginBottom: 16,
+  },
+  cardTitle: {
+    fontSize: 14,
+    color: '#FFFFFF',
+    fontWeight: '600',
+    fontFamily: 'Inter_600SemiBold',
+  },
+  cardAmount: {
+    fontSize: 28,
+    fontWeight: '700',
+    color: '#FFFFFF',
+    marginBottom: 4,
+    fontFamily: 'Inter_700Bold',
+  },
+  cardLabel: {
+    fontSize: 12,
+    color: '#666666',
+    fontFamily: 'Inter_400Regular',
+  },
+  progressBar: {
+    height: 6,
+    backgroundColor: '#222222',
+    borderRadius: 3,
+    marginTop: 12,
+    overflow: 'hidden',
+  },
+  progressFill: {
+    height: '100%',
+    backgroundColor: '#10B981',
+    borderRadius: 3,
+  },
+  transactions: {
+    gap: 12,
+  },
+  transaction: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  transactionDesc: {
+    fontSize: 13,
+    color: '#FFFFFF',
+    flex: 1,
+    fontFamily: 'Inter_400Regular',
+  },
+  transactionAmount: {
+    fontSize: 13,
+    color: '#10B981',
+    fontWeight: '600',
+    fontFamily: 'Inter_600SemiBold',
+  },
+  transactionNegative: {
+    color: '#EF4444',
+  },
+  fab: {
+    position: 'absolute',
+    bottom: 30,
+    right: 20,
+    width: 60,
+    height: 60,
+    borderRadius: 30,
+    backgroundColor: '#10B981',
+    alignItems: 'center',
+    justifyContent: 'center',
+    elevation: 8,
+    shadowColor: '#10B981',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.3,
+    shadowRadius: 8,
+  },
+  updatingContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginTop: 12,
+    gap: 8,
+  },
+  updatingText: {
+    fontSize: 14,
+    color: '#10B981',
+    fontFamily: 'Inter_400Regular',
+  },
+  // Top Goal Styles
+  topGoalCard: {
+    backgroundColor: '#1F2937',
+    borderRadius: 16,
+    padding: 16,
+    marginBottom: 20,
+    borderWidth: 1,
+    borderColor: '#222222',
+  },
+  topGoalHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 12,
+  },
+  topGoalInfo: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  topGoalEmoji: {
+    fontSize: 28,
+  },
+  topGoalLabel: {
+    fontSize: 11,
+    color: '#666666',
+    fontFamily: 'Inter_400Regular',
+    textTransform: 'uppercase',
+    letterSpacing: 0.5,
+  },
+  topGoalName: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: '#FFFFFF',
+    fontFamily: 'Inter_600SemiBold',
+  },
+  topGoalPercent: {
+    fontSize: 20,
+    fontWeight: '700',
+    color: '#10B981',
+    fontFamily: 'Inter_700Bold',
+  },
+  miniProgressBar: {
+    height: 4,
+    backgroundColor: '#222222',
+    borderRadius: 2,
+    overflow: 'hidden',
+    marginBottom: 12,
+  },
+  miniProgressFill: {
+    height: '100%',
+    backgroundColor: '#10B981',
+    borderRadius: 2,
+  },
+  quickTopUpRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  quickTopUpLabel: {
+    fontSize: 12,
+    color: '#666666',
+    fontFamily: 'Inter_400Regular',
+    marginRight: 4,
+  },
+  quickTopUpBtn: {
+    backgroundColor: '#10B981',
+    borderRadius: 8,
+    paddingVertical: 6,
+    paddingHorizontal: 14,
+  },
+  quickTopUpBtnLoading: {
+    opacity: 0.7,
+  },
+  quickTopUpBtnText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: '#000000',
+    fontFamily: 'Inter_600SemiBold',
+  },
+  // Metrics Row Styles
+  metricsScrollView: {
+    marginBottom: 24,
+  },
+  metricsRow: {
+    paddingHorizontal: 20,
+    gap: 12,
+  },
+  metricCard: {
+    backgroundColor: '#1F2937',
+    borderRadius: 16,
+    padding: 16,
+    width: 130,
+    borderWidth: 1,
+    borderColor: '#1A1A1A',
+  },
+  // Import button + section header
+  sectionHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 12,
+  },
+  sectionHeaderTitle: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: '#FFFFFF',
+    fontFamily: 'Inter_600SemiBold',
+  },
+  importPillBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: '#1E1E1E',
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: '#2A2A2A',
+  },
+  importBtnText: {
+    fontSize: 12,
+    color: '#AAAAAA',
+    fontFamily: 'Inter_400Regular',
+  },
+  importSheetBackground: {
+    backgroundColor: '#0A0A0A',
+  },
+  importSheetHandle: {
+    backgroundColor: '#333333',
+  },
+  // Review Queue Trigger Button
+  reviewQueueBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#1F2937',
+    borderRadius: 16,
+    padding: 16,
+    marginBottom: 20,
+    borderWidth: 1,
+    borderColor: '#222222',
+    gap: 12,
+  },
+  reviewQueueBtnPressed: {
+    opacity: 0.8,
+    transform: [{ scale: 0.98 }],
+  },
+  reviewQueueBtnEmoji: {
+    fontSize: 28,
+  },
+  reviewQueueBtnText: {
+    flex: 1,
+  },
+  reviewQueueTitle: {
+    fontSize: 15,
+    fontWeight: '600',
+    color: '#FFFFFF',
+    fontFamily: 'Inter_600SemiBold',
+  },
+  reviewQueueSub: {
+    fontSize: 12,
+    color: '#10B981',
+    fontFamily: 'Inter_400Regular',
+    marginTop: 2,
+  },
+  reviewQueueArrow: {
+    fontSize: 18,
+    color: '#666666',
+  },
+  swipeQueueModal: {
+    flex: 1,
+    backgroundColor: '#111827',
+    paddingHorizontal: 20,
+    paddingTop: 20,
+  },
+  // Pro upsell nudge
+  nudgeBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.6)',
+  },
+  nudgeCard: {
+    backgroundColor: '#1F2937',
+    borderTopLeftRadius: 28,
+    borderTopRightRadius: 28,
+    paddingHorizontal: 24,
+    paddingTop: 28,
+    paddingBottom: 40,
+    alignItems: 'center',
+    borderTopWidth: 1,
+    borderColor: '#FBBF2430',
+    gap: 12,
+  },
+  nudgeEmoji: {
+    fontSize: 40,
+    marginBottom: 4,
+  },
+  nudgeTitle: {
+    fontSize: 20,
+    fontWeight: '700',
+    color: '#FFFFFF',
+    fontFamily: 'Inter_700Bold',
+    textAlign: 'center',
+  },
+  nudgeBody: {
+    fontSize: 14,
+    color: '#9CA3AF',
+    fontFamily: 'Inter_400Regular',
+    textAlign: 'center',
+    lineHeight: 21,
+    marginBottom: 4,
+  },
+  nudgeUpgradeBtn: {
+    backgroundColor: '#FBBF24',
+    borderRadius: 14,
+    paddingVertical: 14,
+    width: '100%',
+    alignItems: 'center',
+  },
+  nudgeUpgradeText: {
+    fontSize: 16,
+    fontWeight: '700',
+    color: '#000000',
+    fontFamily: 'Inter_700Bold',
+  },
+  nudgeManualBtn: {
+    paddingVertical: 12,
+    width: '100%',
+    alignItems: 'center',
+  },
+  nudgeManualText: {
+    fontSize: 14,
+    color: '#6B7280',
+    fontFamily: 'Inter_400Regular',
+  },
+});

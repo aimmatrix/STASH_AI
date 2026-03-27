@@ -1,0 +1,403 @@
+import { useCallback, useEffect, useState } from 'react';
+import { CATEGORY_EMOJIS } from '../constants/Categories';
+import { DEMO_DASHBOARD_DATA, USE_DEMO_DATA } from '../lib/demoData';
+import { scheduleBankTransactionNotification, scheduleBudgetWarning } from '../lib/notificationService';
+import { getUpcomingSubscriptionTotal } from '../lib/subscriptionDetector';
+import { supabase } from '../lib/supabase';
+import { getManualWalletBalance } from '../lib/wallet';
+
+export interface DashboardData {
+    monthlyIncome: number;
+    totalLocked: number;
+    todaySpending: number;
+    safeToSpend: number;
+    totalBalance: number;
+    walletBalance: number;
+    recentTransactions: Transaction[];
+    // Monthly Review data
+    netSavings: number;
+    totalSpentThisMonth: number;
+    categorySpending: Record<string, number>;
+    // Currency
+    currencySymbol: string;
+    currencyCode: string; // Added currencyCode
+    monthlyBudget: number;
+    weeklySpending: number;
+    categoryBudgets: CategoryBudgetStatus[];
+    // Windfall
+    todayWindfall: number;
+    upcomingSubsTotal: number;
+    primaryIntent: string;
+}
+
+export interface CategoryBudgetStatus {
+    category: string;
+    limit: number; // Weekly limit
+    spent: number; // Weekly spent
+    emoji: string;
+}
+
+export interface Transaction {
+    id: string;
+    amount: number;
+    description: string;
+    created_at: string;
+    is_one_off?: boolean;
+}
+
+const IS_DEMO = __DEV__ && USE_DEMO_DATA;
+
+export function useDashboardData() {
+    const [data, setData] = useState<DashboardData | null>(IS_DEMO ? DEMO_DASHBOARD_DATA : null);
+    const [loading, setLoading] = useState(!IS_DEMO);
+    const [refreshing, setRefreshing] = useState(false);
+    const [error, setError] = useState<string | null>(null);
+
+    const fetchData = useCallback(async (isRefreshing = false) => {
+        if (IS_DEMO) return; // Demo mode — skip all network calls
+
+        if (isRefreshing) {
+            setRefreshing(true);
+        } else {
+            setLoading(true);
+        }
+
+        setError(null);
+        try {
+            const { data: { user } } = await supabase.auth.getUser();
+
+            if (!user) {
+                setLoading(false);
+                setRefreshing(false);
+                return;
+            }
+
+            // 1. Fetch Profile (Income & Budget)
+            let profile = null;
+            let currencySymbol = '$';
+            let monthlyIncome = 0;
+            let monthlyBudget = 0;
+            let primaryIntent = 'General';
+            let walletBalance = 0;
+
+            try {
+                // Try full fetch first
+                const { data, error } = await supabase
+                    .from('profiles')
+                    .select('monthly_income, currency_symbol, currency_code, monthly_budget, next_payday, last_income_processed_at, primary_intent, manual_wallet_balance, wallet_balance')
+                    .eq('id', user.id)
+                    .single();
+
+                if (error) throw error;
+                profile = data;
+            } catch (fullError) {
+                if (__DEV__) console.log('DEBUG: Full profile fetch failed, trying fallback:', fullError);
+                // Fallback: Fetch only fundamental columns that likely exist
+                const { data: fallbackData } = await supabase
+                    .from('profiles')
+                    .select('monthly_income, currency_symbol, currency_code, monthly_budget, manual_wallet_balance, wallet_balance')
+                    .eq('id', user.id)
+                    .single();
+                profile = fallbackData;
+            }
+
+            if (__DEV__) console.log('DEBUG: Dashboard Profile:', profile);
+
+            // Default income to 0 if not set, with explicit Number() casting
+            monthlyIncome = Number((profile as any)?.monthly_income) || 0;
+            currencySymbol = (profile as any)?.currency_symbol || '$';
+            const currencyCode = (profile as any)?.currency_code || 'USD';
+            if (__DEV__) console.log(`[DashboardData] Fetched currency: ${currencyCode} (${currencySymbol})`);
+            monthlyBudget = Number((profile as any)?.monthly_budget) || 0;
+            primaryIntent = (profile as any)?.primary_intent || 'General';
+
+            // Use manual_wallet_balance as the source of truth (via the wallet helper)
+            walletBalance = await getManualWalletBalance(user.id);
+
+            // ── One-time manual_wallet_balance sync ───────────────────
+            // If manual_wallet_balance is 0 but transactions exist,
+            // compute the real balance from transaction history and persist it.
+            if (walletBalance === 0) {
+                const { data: allTxData } = await supabase
+                    .from('transactions')
+                    .select('amount')
+                    .eq('user_id', user.id);
+
+                const computedBalance = allTxData?.reduce((sum, t) => sum + Number(t.amount), 0) || 0;
+
+                if (computedBalance !== 0) {
+                    // Fetch pots total so we can subtract what's already locked
+                    const { data: potsForSync } = await supabase
+                        .from('pots')
+                        .select('amount_locked')
+                        .eq('user_id', user.id);
+                    const lockedForSync = potsForSync?.reduce((s, p) => s + Number(p.amount_locked || 0), 0) || 0;
+
+                    walletBalance = computedBalance - lockedForSync;
+
+                    // Persist to both columns so this only runs once
+                    await supabase
+                        .from('profiles')
+                        .update({
+                            manual_wallet_balance: walletBalance,
+                            wallet_balance: walletBalance,
+                        })
+                        .eq('id', user.id);
+
+                    if (__DEV__) console.log(`[Dashboard] manual_wallet_balance synced: ${walletBalance} (transactions: ${computedBalance}, pots: ${lockedForSync})`);
+                }
+            }
+
+            // 1b–4. Parallelize all independent fetches after profile
+            const now = new Date();
+            const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1).toISOString();
+
+            const [
+                { data: categoryBudgetsData },
+                { data: potsData },
+                { data: goalsData },
+                { data: transactions },
+                upcomingSubsTotal,
+            ] = await Promise.all([
+                supabase.from('category_budgets').select('category_name, monthly_limit'),
+                supabase.from('pots').select('amount_locked').eq('user_id', user.id),
+                supabase.from('goals').select('current_amount').eq('user_id', user.id),
+                supabase
+                    .from('transactions')
+                    .select('*, is_one_off')
+                    .eq('user_id', user.id)
+                    .gte('created_at', startOfMonth)
+                    .order('created_at', { ascending: false }),
+                getUpcomingSubscriptionTotal(7).catch((err: unknown) => {
+                    if (__DEV__) console.log('[Dashboard] Subscription fetch skipped:', err);
+                    return 0;
+                }),
+            ]);
+
+            const categoryLimits: Record<string, number> = {};
+            if (categoryBudgetsData) {
+                categoryBudgetsData.forEach((item: any) => {
+                    categoryLimits[item.category_name] = Number(item.monthly_limit);
+                });
+            }
+
+            const totalLocked = potsData?.reduce((sum, pot) => sum + Number(pot.amount_locked || 0), 0) || 0;
+
+            // Goals store current_amount - we need to track contributions this month
+            // For now, we'll sum all current_amount as goal contributions
+            const totalGoalContributions = goalsData?.reduce((sum, goal) => sum + Number(goal.current_amount || 0), 0) || 0;
+
+            const allTransactions = transactions || [];
+
+            // Calculate Total Spent This Month (sum of negative amounts)
+            // Note: Transactions are stored as negative for spending (e.g. -12.50)
+            const totalSpentThisMonth = allTransactions
+                .filter(t => Number(t.amount) < 0)
+                .reduce((sum, t) => sum + Math.abs(Number(t.amount)), 0);
+
+            // Calculate Today's Spending
+            const today = new Date();
+            today.setHours(0, 0, 0, 0);
+
+            const todaySpending = allTransactions
+                .filter(t => new Date(t.created_at) >= today && Number(t.amount) < 0)
+                .reduce((sum, t) => sum + Math.abs(Number(t.amount)), 0);
+
+            // Recent Transactions (Limit 3)
+            const recentTransactions: Transaction[] = allTransactions
+                .slice(0, 3)
+                .map(t => ({
+                    id: t.id,
+                    amount: Number(t.amount),
+                    description: t.merchant || t.description || 'Unknown',
+                    created_at: t.created_at
+                }));
+
+            // Calculate Today's Windfall (One-off positive transactions, excluding adjustments/income)
+            const todayWindfall = allTransactions
+                .filter(t =>
+                    new Date(t.created_at) >= today &&
+                    Number(t.amount) > 0 &&
+                    t.is_one_off === true &&
+                    t.category !== 'Adjustment' &&
+                    t.category !== 'Income'
+                )
+                .reduce((sum, t) => sum + Number(t.amount), 0);
+
+            // 5. Daily Safe to Spend
+            // Formula: dailyAllowance - todaySpending
+            //   dailyAllowance = (monthlyBudget - spentBeforeToday) / daysRemaining
+            //   spentBeforeToday = totalSpentThisMonth - todaySpending
+            // This way, spending £10 today reduces the displayed value by exactly £10,
+            // and tomorrow the allowance re-adapts based on what's left in the budget.
+            const lastDayOfMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
+            const daysRemaining = Math.max(1, (lastDayOfMonth - now.getDate()) + 1);
+            if (__DEV__) console.log("Budget:", monthlyBudget, "Spent:", totalSpentThisMonth, "Today:", todaySpending);
+            const spentBeforeToday = totalSpentThisMonth - todaySpending;
+            const dailyAllowance = monthlyBudget - spentBeforeToday <= 0
+                ? 0
+                : (monthlyBudget - spentBeforeToday) / daysRemaining;
+            const safeToSpend = Math.max(0, dailyAllowance - todaySpending);
+
+            // totalBalance = wallet + pots (total wealth), walletBalance = spendable cash only
+            const totalBalance = walletBalance + totalLocked;
+
+            // Monthly Review: Net Savings
+            const netSavings = monthlyIncome - totalSpentThisMonth;
+
+            // Monthly Review: Category Spending Aggregation
+            const categorySpending: Record<string, number> = {};
+            allTransactions
+                .filter(t => Number(t.amount) < 0)
+                .forEach(t => {
+                    const category = t.category || 'Other';
+                    categorySpending[category] = (categorySpending[category] || 0) + Math.abs(Number(t.amount));
+                });
+
+            // Calculate Weekly Spending (last 7 days from today)
+            const weekStart = new Date(today);
+            weekStart.setDate(today.getDate() - today.getDay()); // Start of current week (Sunday)
+            weekStart.setHours(0, 0, 0, 0);
+
+            const weeklySpending = allTransactions
+                .filter(t => new Date(t.created_at) >= weekStart && Number(t.amount) < 0)
+                .reduce((sum, t) => sum + Math.abs(Number(t.amount)), 0);
+
+            // Calculate Weekly Spending by Category
+            const weeklyCategorySpending: Record<string, number> = {};
+            allTransactions
+                .filter(t => new Date(t.created_at) >= weekStart && Number(t.amount) < 0)
+                .forEach(t => {
+                    const category = t.category || 'Other';
+                    weeklyCategorySpending[category] = (weeklyCategorySpending[category] || 0) + Math.abs(Number(t.amount));
+                });
+
+            // Prepare Category Budget Status List (emojis from constants/Categories.ts)
+
+            const categoryBudgets: CategoryBudgetStatus[] = Object.keys(categoryLimits).map(category => {
+                const monthlyLimit = categoryLimits[category] || 0;
+                const weeklyLimit = monthlyLimit / 4;
+                const spent = weeklyCategorySpending[category] || 0;
+
+                return {
+                    category,
+                    limit: weeklyLimit,
+                    spent,
+                    emoji: CATEGORY_EMOJIS[category] || '💰'
+                };
+            }).filter(cb => cb.limit > 0); // Only show budgets that have a limit set
+
+            // Fire budget warning notifications for categories >= 80%
+            categoryBudgets.forEach(cb => {
+                if (cb.limit > 0) {
+                    const pct = (cb.spent / cb.limit) * 100;
+                    if (pct >= 80) {
+                        scheduleBudgetWarning(cb.category, pct).catch(() => {});
+                    }
+                }
+            });
+
+            setData({
+                monthlyIncome,
+                totalLocked,
+                todaySpending,
+                safeToSpend,
+                totalBalance,
+                walletBalance,
+                recentTransactions,
+                netSavings,
+                totalSpentThisMonth,
+                categorySpending,
+                currencySymbol,
+                currencyCode,
+                monthlyBudget,
+                weeklySpending,
+                categoryBudgets,
+                todayWindfall,
+                upcomingSubsTotal,
+                primaryIntent,
+            });
+
+        } catch (err) {
+            console.error('Error fetching dashboard data:', err);
+            setError('Unable to load your data. Please check your connection and try again.');
+        } finally {
+            if (isRefreshing) {
+                setRefreshing(false);
+            } else {
+                setLoading(false);
+            }
+        }
+    }, []);
+
+    useEffect(() => {
+        fetchData();
+    }, [fetchData]);
+
+    // Real-time listener: refetch whenever transactions change so safe-to-spend
+    // updates immediately after logging or reviewing a transaction.
+    // User is fetched first so the channel is filtered to this user only.
+    useEffect(() => {
+        let channel: ReturnType<typeof supabase.channel> | null = null;
+
+        supabase.auth.getUser().then(({ data: { user } }) => {
+            if (!user) return;
+            channel = supabase
+                .channel('dashboard-transactions')
+                .on(
+                    'postgres_changes',
+                    { event: '*', schema: 'public', table: 'transactions', filter: `user_id=eq.${user.id}` },
+                    (payload: any) => {
+                        // Notify for bank-imported transactions (is_verified=false on INSERT)
+                        if (
+                            payload.eventType === 'INSERT' &&
+                            payload.new?.is_verified === false &&
+                            payload.new?.amount != null
+                        ) {
+                            const { id, description, merchant, amount } = payload.new;
+                            const label = description || merchant || 'Unknown';
+                            scheduleBankTransactionNotification(id, label, Number(amount), '$').catch(() => {});
+                        }
+                        fetchData(true);
+                    }
+                )
+                .subscribe();
+        });
+
+        return () => { if (channel) supabase.removeChannel(channel); };
+    }, [fetchData]);
+
+    const refetch = useCallback(() => fetchData(true), [fetchData]);
+
+    const updateBudget = useCallback(async (newBudget: number) => {
+        try {
+            const { data: { user } } = await supabase.auth.getUser();
+            if (!user) return false;
+
+            const { error } = await supabase
+                .from('profiles')
+                .update({ monthly_budget: newBudget })
+                .eq('id', user.id);
+
+            if (error) {
+                console.error('Error updating budget:', error);
+                return false;
+            }
+
+            // Update local state immediately for responsiveness
+            if (data) {
+                setData({
+                    ...data,
+                    monthlyBudget: newBudget,
+                });
+            }
+
+            return true;
+        } catch (error) {
+            console.error('Error updating budget:', error);
+            return false;
+        }
+    }, [data]);
+
+    return { data, loading, refreshing, error, refetch, updateBudget };
+}

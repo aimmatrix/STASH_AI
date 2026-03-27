@@ -1,0 +1,303 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { useFocusEffect } from '@react-navigation/native';
+import { Sparkles } from 'lucide-react-native';
+import { forwardRef, useCallback, useImperativeHandle, useState } from 'react';
+import {
+    Animated,
+    StyleSheet,
+    Text,
+    View,
+} from 'react-native';
+import { formatMoney, type CurrencyCode } from '../constants/Currencies';
+import { CategoryBudgetStatus } from '../hooks/useDashboardData';
+import { Goal } from '../hooks/useGoals';
+import { DEMO_AI_INSIGHT, USE_DEMO_DATA } from '../lib/demoData';
+import { getFinancialAdvice } from '../lib/gemini_v2';
+
+interface BudgetInsightCardProps {
+    safeToSpend: number;
+    totalLocked: number;
+    recentTransactions: { description: string; amount: number }[];
+    currencySymbol: string;
+    currencyCode: string;
+    monthlyBudget: number;
+    weeklySpending: number;
+    categoryBudgets: CategoryBudgetStatus[];
+    goals?: Goal[];
+    primaryIntent?: string;
+}
+
+const INSIGHT_STORAGE_KEY = 'budget_insight_cache_v2';
+
+export interface AIWhisperRef {
+    fetchAIWhisper: (forceRefetch?: boolean) => void;
+}
+
+export const AIWhisper = forwardRef<AIWhisperRef, BudgetInsightCardProps>(({
+    safeToSpend,
+    totalLocked,
+    recentTransactions,
+    currencySymbol,
+    currencyCode,
+    monthlyBudget,
+    weeklySpending,
+    categoryBudgets = [],
+    goals = [],
+    primaryIntent = 'General',
+}, ref) => {
+    const [insight, setInsight] = useState<string | null>(null);
+    const [loading, setLoading] = useState(true);
+    const [backgroundLoading, setBackgroundLoading] = useState(false);
+    const [pulseAnim] = useState(new Animated.Value(0.3));
+
+    // Pulse animation for skeleton loader
+    const startPulse = useCallback(() => {
+        Animated.loop(
+            Animated.sequence([
+                Animated.timing(pulseAnim, {
+                    toValue: 1,
+                    duration: 800,
+                    useNativeDriver: true,
+                }),
+                Animated.timing(pulseAnim, {
+                    toValue: 0.3,
+                    duration: 1000,
+                    useNativeDriver: true,
+                }),
+            ])
+        ).start();
+    }, [pulseAnim]);
+
+    useFocusEffect(
+        useCallback(() => {
+            console.log("AIWhisper loaded"); // Verify new code running
+            fetchInsight(false);
+        }, [monthlyBudget, weeklySpending, recentTransactions, currencySymbol, startPulse, categoryBudgets, goals, primaryIntent])
+    );
+
+    useImperativeHandle(ref, () => ({
+        fetchAIWhisper: (forceRefetch = true) => {
+            fetchInsight(forceRefetch);
+        }
+    }));
+
+    async function fetchInsight(forceRefetch = false) {
+        // ── Demo mode ──
+        if (__DEV__ && USE_DEMO_DATA) {
+            setInsight(DEMO_AI_INSIGHT);
+            setLoading(false);
+            return;
+        }
+
+        try {
+            // Determine time of day
+            const hour = new Date().getHours();
+            let timeOfDay = 'Day';
+            if (hour < 12) timeOfDay = 'Morning';
+            else if (hour >= 18) timeOfDay = 'Evening';
+
+            // Calculate Weekly Metrics
+            const weeklyAllowance = monthlyBudget > 0 ? monthlyBudget / 4 : 0;
+
+            // Create a relaxed cache key (Daily + Morning/Evening)
+            const cacheKey = `${INSIGHT_STORAGE_KEY}_${new Date().toDateString()}_${timeOfDay}`;
+
+            const cachedInsight = await AsyncStorage.getItem(cacheKey);
+
+            if (cachedInsight && !forceRefetch) {
+                setInsight(cachedInsight);
+                setLoading(false);
+                setBackgroundLoading(false);
+                return;
+            }
+
+            // Start pulse animation while loading
+            startPulse();
+            if (insight) {
+                setBackgroundLoading(true);
+            } else {
+                setLoading(true);
+            }
+
+            // Construct Category Breakdown
+            const categoryBreakdown = categoryBudgets
+                .map(c => `- ${c.category}: Spent ${formatMoney(c.spent, currencyCode as CurrencyCode)} of ${formatMoney(c.limit, currencyCode as CurrencyCode)} limit`)
+                .join('\n');
+
+            // Build context for Gemini
+            const weekProgress = weeklyAllowance > 0 ? (weeklySpending / weeklyAllowance) * 100 : 0;
+            const dayOfWeek = new Date().toLocaleDateString('en-US', { weekday: 'long' });
+
+            // Build goals context for AI
+            let goalsContext = '';
+            if (goals.length > 0) {
+                const goalLines = goals.slice(0, 3).map(g => {
+                    const remaining = g.target_amount - g.current_amount;
+                    let line = `- ${g.emoji} ${g.name}: ${g.percentage.toFixed(0)}% done, ${formatMoney(remaining, currencyCode as CurrencyCode)} remaining`;
+                    if (g.target_date) {
+                        const weeksLeft = Math.max(1, Math.ceil(
+                            (new Date(g.target_date).getTime() - Date.now()) / (1000 * 60 * 60 * 24 * 7)
+                        ));
+                        const perWeek = remaining / weeksLeft;
+                        line += ` (deadline: ${new Date(g.target_date).toLocaleDateString('en-US', { month: 'short', year: 'numeric' })}, need ${formatMoney(perWeek, currencyCode as CurrencyCode)}/week)`;
+                    }
+                    return line;
+                }).join('\n');
+                goalsContext = `Savings Goals:\n${goalLines}`;
+            }
+
+            // Zero-data guard: if the user's only transaction is the onboarding
+            // "Starting Balance" seed, there is nothing meaningful to analyse.
+            // Skip Gemini entirely and return a hardcoded welcome string so the
+            // whisper doesn't hallucinate insights from a single data point.
+            const hasOnlyStartingBalance =
+                recentTransactions.length === 1 &&
+                recentTransactions[0].description === 'Starting Balance';
+
+            const hasNoTransactions = recentTransactions.length === 0;
+
+            if (hasOnlyStartingBalance || hasNoTransactions) {
+                const welcome =
+                    'Welcome to Stash AI. Start logging your expenses or import your bank statement to get your first personalized audit.';
+                setInsight(welcome);
+                // Cache it so we don't re-evaluate on every focus
+                await AsyncStorage.setItem(cacheKey, welcome);
+                return;
+            }
+
+            let prompt = '';
+            let contextToUse = '';
+
+            if (primaryIntent) {
+                // FIRST WHISPER LOGIC (real transactions exist but no spending data yet)
+                contextToUse = `User joined with the goal "${primaryIntent}" and a weekly allowance of ${formatMoney(weeklyAllowance, currencyCode as CurrencyCode)}.`;
+                prompt = `
+                            Act as a minimalist financial coach.
+                            The user just joined Stash AI.
+                            Context: ${contextToUse}
+
+                            Task: Write a short, motivating first-impression whisper.
+                            Guidelines:
+                            1. Reference their specific goal ("${primaryIntent}") and weekly allowance.
+                            2. Be confident and concise.
+                            3. End with a motivating emoji (like 📈 or 🚀).
+                            4. Keep it to exactly two sentences max.
+                        `;
+            } else {
+                // STANDARD LOGIC
+                const context = `
+                            Role: Minimalist Auditor & Goal Coach
+                            
+                            Context:
+                            - Weekly Total Limit: ${formatMoney(weeklyAllowance, currencyCode as CurrencyCode)}
+                            - Total Spent This Week: ${formatMoney(weeklySpending, currencyCode as CurrencyCode)} (${weekProgress.toFixed(0)}% used)
+                            - Current Day: ${dayOfWeek}
+                            - Time of Day: ${timeOfDay}
+                            
+                            Category Budgets Breakdown:
+                            ${categoryBreakdown}
+                            
+                            ${goalsContext}
+                        `;
+
+                contextToUse = context;
+
+                prompt = `
+                            Act as a minimalist auditor and goal coach. You have the user's weekly spending and savings goals above.
+                            
+                            Instructions:
+                            1. If a specific category is >80% spent and it is mid-week (Wed-Fri), call it out specifically.
+                            2. If they are well under budget, suggest moving the surplus to a "Pot" or towards their top goal.
+                            3. If the user has savings goals with deadlines, occasionally give a practical tip on how much to save per week to hit their target on time.
+                            4. Keep it to exactly ONE witty sentence.
+                            5. Use the user's currency symbol (${currencySymbol}).
+                        `;
+            }
+
+            // Call Gemini (empty history for single prompt)
+            const response = await getFinancialAdvice([], contextToUse, prompt);
+
+            // Cache the insight (but not error/fallback messages)
+            const isErrorResponse = !response
+                || response.includes('Time to wait')
+                || response.includes('having trouble connecting')
+                || response.includes('Rate Limit')
+                || response.includes('brain is a bit tired')
+                || response.includes('Keep your eyes on the prize');
+            if (!isErrorResponse) {
+                await AsyncStorage.setItem(cacheKey, response);
+            }
+
+            setInsight(response);
+        } catch {
+            // Fail silently to avoid spamming console with 429 errors
+            setInsight('Keep your eyes on the prize.');
+        } finally {
+            setLoading(false);
+            setBackgroundLoading(false);
+        }
+    }
+
+    return (
+        <View style={styles.container}>
+            <View style={styles.card}>
+                <View style={styles.header}>
+                    <Sparkles size={16} color="#10B981" strokeWidth={2.5} />
+                    <Text style={styles.headerText}>AI Whisper</Text>
+                </View>
+
+                {loading && !insight ? (
+                    <Animated.View style={[styles.skeleton, { opacity: pulseAnim }]} />
+                ) : (
+                    <Animated.Text style={[styles.insightText, backgroundLoading && { opacity: pulseAnim }]}>{insight}</Animated.Text>
+                )}
+            </View>
+        </View>
+    );
+});
+
+const styles = StyleSheet.create({
+    container: {
+        paddingHorizontal: 20,
+        marginBottom: 20,
+    },
+    card: {
+        backgroundColor: '#0a0a0a',
+        borderRadius: 16,
+        padding: 16,
+        borderWidth: 1,
+        borderColor: '#1A1A1A',
+        // Emerald glow effect
+        shadowColor: '#10B981',
+        shadowOffset: { width: 0, height: 0 },
+        shadowOpacity: 0.15,
+        shadowRadius: 12,
+        elevation: 4,
+    },
+    header: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 8,
+        marginBottom: 12,
+    },
+    headerText: {
+        fontSize: 12,
+        fontWeight: '600',
+        color: '#10B981',
+        textTransform: 'uppercase',
+        letterSpacing: 1,
+        fontFamily: 'Inter_600SemiBold',
+    },
+    skeleton: {
+        height: 18,
+        backgroundColor: '#1A1A1A',
+        borderRadius: 8,
+        width: '90%',
+    },
+    insightText: {
+        fontSize: 15,
+        color: '#FFFFFF',
+        lineHeight: 22,
+        fontFamily: 'Inter_400Regular',
+    },
+});

@@ -1,0 +1,1859 @@
+import DateTimePicker from '@react-native-community/datetimepicker';
+import { LinearGradient } from 'expo-linear-gradient';
+import * as WebBrowser from 'expo-web-browser';
+import { Building2, Check, ChevronDown, ChevronLeft, ChevronRight, Lock, Pencil, Search, Sparkles, X } from 'lucide-react-native';
+import React, { useEffect, useRef, useState } from 'react';
+import {
+    ActivityIndicator,
+    Alert,
+    Dimensions,
+    FlatList,
+    Keyboard,
+    KeyboardAvoidingView,
+    LayoutAnimation,
+    Modal,
+    Platform,
+    Pressable,
+    ScrollView,
+    StyleSheet,
+    Text,
+    TextInput,
+    TouchableOpacity,
+    UIManager,
+    View,
+} from 'react-native';
+import Animated, {
+    FadeIn,
+    FadeInRight,
+    FadeOutLeft,
+    useAnimatedStyle,
+    useSharedValue,
+    withTiming,
+} from 'react-native-reanimated';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { KeyboardDoneBar } from '../../components/KeyboardDoneBar';
+import { useAuth } from '../../context/AuthContext';
+import { generateStashBudget, StashBudgetResponse } from '../../lib/aiService';
+import { CURRENCY_LIST } from '../../constants/Currencies';
+import { detectDefaultCurrency } from '../../lib/regionDetector';
+import { getCurrentOffering, purchasePackage } from '../../lib/subscription';
+import { supabase } from '../../lib/supabase';
+
+const { width } = Dimensions.get('window');
+
+
+// Enable LayoutAnimation on Android
+if (Platform.OS === 'android' && UIManager.setLayoutAnimationEnabledExperimental) {
+    UIManager.setLayoutAnimationEnabledExperimental(true);
+}
+
+// ─── Step Configuration ──────────────────────────────────────
+const STEPS = [
+    {
+        id: 'age',
+        title: 'How old are you?',
+        subtitle: 'We use this to benchmark your progress.',
+        type: 'number',
+        placeholder: '28',
+    },
+    {
+        id: 'gender',
+        title: 'How do you identify?',
+        subtitle: 'For personalized financial insights.',
+        type: 'card_selection',
+        options: ['Male', 'Female', 'Non-binary', 'Prefer not to say'],
+    },
+    {
+        id: 'living_situation',
+        title: 'What is your living situation?',
+        subtitle: 'Helps us estimate your essential costs.',
+        type: 'list_selection',
+        options: [
+            'Renting (Private)',
+            'Renting (Social)',
+            'Homeowner (Mortgage)',
+            'Homeowner (Outright)',
+            'Living with Family',
+            'Flatshare',
+            'Student Housing',
+            'Other',
+        ],
+    },
+    {
+        id: 'occupation',
+        title: 'What do you do for work?',
+        subtitle: 'Enter your job title or industry.',
+        type: 'underlined_text',
+        placeholder: 'e.g. Software Engineer',
+    },
+    {
+        id: 'income_details',
+        title: 'Let\'s set up your income',
+        subtitle: 'This helps us predict your cash flow.',
+        type: 'custom_income',
+    },
+    {
+        id: 'bank_connect',
+        title: 'Link Your Bank Account',
+        subtitle: 'Securely connect via TrueLayer to auto-import transactions and keep your balance in sync.',
+        type: 'bank_connect_pro',
+    },
+    {
+        id: 'smart_import',
+        title: 'Smart Budget Generation',
+        subtitle: 'Skip the manual math. Upload your last 3 months of bank statements (CSV/PDF) and Stash AI will build your perfect budget and detect all subscriptions.',
+        type: 'smart_import_upsell',
+    },
+    {
+        id: 'primary_goal',
+        title: 'What is your #1 financial goal?',
+        subtitle: 'We will prioritize this in your dashboard.',
+        type: 'card_selection',
+        options: [
+            'Saving Money',
+            'Build Emergency Fund',
+            'Save for a House',
+            'Clear Debt',
+            'Travel',
+            'Other',
+        ],
+    },
+    {
+        id: 'dependents',
+        title: 'Do you have dependents?',
+        subtitle: 'Children, family members, or others you support.',
+        type: 'card_selection',
+        options: ['No', 'Yes'],
+    },
+];
+
+interface OnboardingFlowProps {
+    onComplete: () => void;
+    initialData?: any;
+}
+
+export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps) {
+    const { user } = useAuth();
+    const insets = useSafeAreaInsets();
+    const [currentStepIndex, setCurrentStepIndex] = useState(0);
+    const [loading, setLoading] = useState(false);
+    const [analyzing, setAnalyzing] = useState(false);
+    const [aiBudget, setAiBudget] = useState<StashBudgetResponse | null>(null);
+    const [step, setStep] = useState<'form' | 'plan'>('form'); // 'form' or 'plan'
+
+    // Auto-detect currency
+    const defaultCurrency = detectDefaultCurrency();
+    const [currencySymbol, setCurrencySymbol] = useState(defaultCurrency.symbol);
+
+    const [formData, setFormData] = useState({
+        age: '',
+        gender: '',
+        living_situation: '',
+        other_living_situation: '',
+        occupation: '',
+        monthly_income: '',
+        pay_frequency: 'Monthly',
+        next_payday: new Date(),
+        current_balance: '',
+        primary_goal: '',
+        other_primary_goal: '',
+        dependents: '',
+        currency_code: defaultCurrency.code, // Store code specifically
+        currency_symbol: defaultCurrency.symbol, // Store symbol specifically
+        ...initialData,
+    });
+
+    const [showPaywall, setShowPaywall] = useState(false);
+    const [showDatePicker, setShowDatePicker] = useState(false);
+    const [bankConnecting, setBankConnecting] = useState(false);
+    const [bankConnected, setBankConnected] = useState(false);
+    const [showInstitutionPicker, setShowInstitutionPicker] = useState(false);
+    const [institutions, setInstitutions] = useState<Array<{ id: string; name: string; logo: string; countries: string[] }>>([]);
+    const [filteredInstitutions, setFilteredInstitutions] = useState<Array<{ id: string; name: string; logo: string; countries: string[] }>>([]);
+    const [institutionSearch, setInstitutionSearch] = useState('');
+    const [loadingInstitutions, setLoadingInstitutions] = useState(false);
+    const [editedBudget, setEditedBudget] = useState<StashBudgetResponse | null>(null);
+    const [expandedCard, setExpandedCard] = useState<'needs' | 'wants' | 'savings' | null>(null);
+
+    const progress = useSharedValue(0);
+    const scrollViewRef = useRef<ScrollView>(null);
+
+    // Update progress bar
+    React.useEffect(() => {
+        if (step === 'form') {
+            progress.value = withTiming((currentStepIndex + 1) / STEPS.length, { duration: 500 });
+        } else {
+            progress.value = withTiming(1, { duration: 500 });
+        }
+    }, [currentStepIndex, step]);
+
+    // Seed editable budget from AI result
+    useEffect(() => {
+        if (aiBudget && !editedBudget) {
+            setEditedBudget(JSON.parse(JSON.stringify(aiBudget)));
+        }
+    }, [aiBudget]);
+
+    const updateCategoryAmount = (
+        bucket: 'needs' | 'wants' | 'savings',
+        categoryIndex: number,
+        newAmount: string,
+    ) => {
+        if (!editedBudget) return;
+        const parsed = parseFloat(newAmount) || 0;
+        const updated = { ...editedBudget };
+        const section = { ...updated[bucket] };
+        const breakdown = [...section.breakdown];
+        breakdown[categoryIndex] = { ...breakdown[categoryIndex], amount: parsed };
+        section.breakdown = breakdown;
+        section.amount = breakdown.reduce((sum, item) => sum + item.amount, 0);
+
+        // Recalculate percentage based on income
+        const income = parseFloat(formData.monthly_income) || 1;
+        section.percentage = Math.round((section.amount / income) * 100);
+
+        updated[bucket] = section;
+        setEditedBudget(updated);
+    };
+
+    const toggleCard = (card: 'needs' | 'wants' | 'savings') => {
+        LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+        setExpandedCard(prev => prev === card ? null : card);
+    };
+
+    const handleNext = async () => {
+        if (currentStepIndex < STEPS.length - 1) {
+            setCurrentStepIndex(prev => prev + 1);
+        } else {
+            // Form complete, trigger AI
+            await handleGeneratePlan();
+        }
+    };
+
+    const handleBack = () => {
+        if (step === 'plan') {
+            setStep('form');
+            setEditedBudget(null); // Reset so it re-syncs on next generate
+            setExpandedCard(null);
+            return;
+        }
+        if (currentStepIndex > 0) {
+            setCurrentStepIndex(prev => prev - 1);
+        }
+    };
+
+    const handleBankConnect = async (institutionId: string) => {
+        try {
+            setBankConnecting(true);
+
+            const { data: { session: authSession } } = await supabase.auth.getSession();
+            if (!authSession) {
+                Alert.alert('Sign In Required', 'Please sign in before connecting your bank.');
+                return;
+            }
+
+            // 1. Create GoCardless requisition
+            const { data, error: functionError } = await supabase.functions.invoke('gc-connect', {
+                body: { institution_id: institutionId },
+                headers: { Authorization: `Bearer ${authSession.access_token}` },
+            });
+
+            if (functionError || data?.error) {
+                Alert.alert('Error', data?.error || 'Failed to start bank connection.');
+                return;
+            }
+
+            const { link, requisition_id } = data;
+
+            // 2. Open GoCardless authorization in browser
+            await WebBrowser.openBrowserAsync(link);
+
+            // 3. Browser has closed — sync transactions
+            const { data: syncData, error: syncError } = await supabase.functions.invoke('gc-sync-transactions', {
+                body: { requisition_id },
+                headers: { Authorization: `Bearer ${authSession.access_token}` },
+            });
+
+            setBankConnected(true);
+
+            if (syncError || syncData?.error) {
+                Alert.alert('Almost there!', 'Bank connected! If transactions are missing, try refreshing in a few minutes while your bank finalises the connection.');
+            } else {
+                Alert.alert('Connected!', `Bank linked and ${syncData.count} transactions imported.`);
+            }
+        } catch (error) {
+            console.error(error);
+            Alert.alert('Error', 'Something went wrong connecting your bank.');
+        } finally {
+            setBankConnecting(false);
+        }
+    };
+
+    const loadInstitutions = async () => {
+        setLoadingInstitutions(true);
+        try {
+            const { data: { session } } = await supabase.auth.getSession();
+            const { data, error } = await supabase.functions.invoke('gc-institutions', {
+                headers: session ? { Authorization: `Bearer ${session.access_token}` } : {},
+            });
+            if (error) throw error;
+            setInstitutions(data || []);
+            setFilteredInstitutions(data || []);
+        } catch (e) {
+            Alert.alert('Error', 'Could not load banks. Please try again.');
+            setShowInstitutionPicker(false);
+        } finally {
+            setLoadingInstitutions(false);
+        }
+    };
+
+    const handleInstitutionSearch = (text: string) => {
+        setInstitutionSearch(text);
+        if (!text.trim()) {
+            setFilteredInstitutions(institutions);
+        } else {
+            setFilteredInstitutions(institutions.filter(i => i.name.toLowerCase().includes(text.toLowerCase())));
+        }
+    };
+
+    const handleOpenInstitutionPicker = () => {
+        setShowInstitutionPicker(true);
+        loadInstitutions();
+    };
+
+    const handleGeneratePlan = async () => {
+        Keyboard.dismiss(); // Dismiss keyboard before showing loading/plan
+        setAnalyzing(true);
+        setStep('plan'); // Switch to plan view (will show loading initially)
+
+        try {
+            const income = parseFloat(formData.monthly_income) || 0;
+            const age = parseInt(formData.age) || 0;
+            const dependents = formData.dependents === 'Yes';
+
+            const budget = await generateStashBudget({
+                age,
+                occupation: formData.occupation,
+                income,
+                living_situation: formData.living_situation,
+                currency_symbol: currencySymbol, // Use detected symbol
+                primary_goal: formData.primary_goal,
+                dependents,
+            });
+
+            setAiBudget(budget);
+        } catch (e) {
+            console.error(e);
+            // AI failed — skip budget generation and go straight to save
+            await handleFinalSave();
+        } finally {
+            setAnalyzing(false);
+        }
+    };
+
+
+    const handleFinalSave = async () => {
+        // user from context may be stale after a token refresh during the
+        // onboarding flow.  Fall back to the Supabase session directly.
+        let activeUser = user;
+        if (!activeUser) {
+            const { data: { session: freshSession } } = await supabase.auth.getSession();
+            activeUser = freshSession?.user ?? null;
+        }
+        if (!activeUser) {
+            Alert.alert('Error', 'No user found. Please sign in again.');
+            return;
+        }
+        setLoading(true);
+
+        try {
+            const currentBalance = parseFloat(formData.current_balance) || 0;
+
+            // Resolve 'Other' free-text overrides
+            const living_situation = formData.living_situation === 'Other'
+                ? (formData.other_living_situation || 'Other')
+                : formData.living_situation;
+
+            const primary_goal = formData.primary_goal === 'Other'
+                ? (formData.other_primary_goal || 'Other')
+                : formData.primary_goal;
+
+            // Normalise pay_frequency to match DB CHECK constraint
+            // e.g. 'Bi-Weekly' → 'bi_weekly', 'Monthly' → 'monthly'
+            const pay_frequency = (formData.pay_frequency || 'monthly')
+                .toLowerCase()
+                .replace(/[\s-]+/g, '_');
+
+            // Format next_payday Date → 'YYYY-MM-DD' for Postgres DATE column
+            const next_payday = formData.next_payday instanceof Date
+                ? formData.next_payday.toISOString().split('T')[0]
+                : formData.next_payday;
+
+            // ── Step 0: Ensure profile row exists ────────────────────────────
+            // transactions.user_id references profiles(id) ON DELETE CASCADE.
+            // If the auto-create trigger hasn't fired yet (e.g. user signed up
+            // before the trigger was deployed), the transaction INSERT will fail
+            // with FK violation 23503.  This upsert is a no-op when the row
+            // already exists (ignoreDuplicates = ON CONFLICT DO NOTHING).
+            const { error: ensureProfileError } = await supabase
+                .from('profiles')
+                .upsert({ id: activeUser.id }, { onConflict: 'id', ignoreDuplicates: true });
+
+            if (ensureProfileError) throw ensureProfileError;
+
+            // ── Step 1: Insert starting balance transaction ───────────────────
+            // Runs BEFORE the profile update so trg_on_transaction_insert sets
+            // current_account_balance first. The seed trigger on the profile
+            // update then reaffirms the same value rather than doubling it.
+            if (currentBalance > 0) {
+                const { error: txError } = await supabase
+                    .from('transactions')
+                    .insert({
+                        user_id: activeUser.id,
+                        merchant: 'Starting Balance',
+                        amount: currentBalance,
+                        type: 'income',
+                        category: 'Initial Setup',
+                        is_verified: true,
+                    });
+
+                if (txError) throw txError;
+            }
+
+            // ── Step 2: Update profile & mark onboarding complete ─────────────
+            // manual_wallet_balance is set here so the wallet display is correct.
+            // has_completed_onboarding: true triggers the seed trigger which sets
+            // current_account_balance = manual_wallet_balance — the same value
+            // already written by the transaction trigger above. No double-count.
+            // Build budget_limits JSONB from the (possibly edited) budget
+            const budgetToSave = editedBudget || aiBudget;
+            const budgetLimits = budgetToSave ? {
+                needs: { amount: budgetToSave.needs.amount, percentage: budgetToSave.needs.percentage, breakdown: budgetToSave.needs.breakdown },
+                wants: { amount: budgetToSave.wants.amount, percentage: budgetToSave.wants.percentage, breakdown: budgetToSave.wants.breakdown },
+                savings: { amount: budgetToSave.savings.amount, percentage: budgetToSave.savings.percentage, breakdown: budgetToSave.savings.breakdown },
+            } : undefined;
+
+            const { error: profileError } = await supabase
+                .from('profiles')
+                .update({
+                    age: parseInt(formData.age) || null,
+                    gender: formData.gender,
+                    living_situation,
+                    occupation: formData.occupation,
+                    monthly_income: parseFloat(formData.monthly_income) || 0,
+                    pay_frequency,
+                    next_payday,
+                    pay_day: formData.next_payday instanceof Date
+                        ? formData.next_payday.getDate()
+                        : new Date(formData.next_payday).getDate(),
+                    manual_wallet_balance: currentBalance,
+                    primary_goal,
+                    dependents: formData.dependents === 'Yes',
+                    currency_code: formData.currency_code,
+                    currency_symbol: formData.currency_symbol,
+                    has_completed_onboarding: true,
+                    ...(budgetLimits && { budget_limits: budgetLimits }),
+                    ...(budgetToSave && { monthly_budget: budgetToSave.needs.amount + budgetToSave.wants.amount }),
+                })
+                .eq('id', activeUser.id);
+
+            if (profileError) throw profileError;
+
+            onComplete();
+        } catch (err: any) {
+            console.error('Onboarding save error:', err);
+            Alert.alert('Save Failed', `Could not save your profile: ${err.message || 'Unknown error'}`);
+        } finally {
+            setLoading(false);
+        }
+    };
+
+    const updateField = (field: string, value: any) => {
+        setFormData((prev: any) => ({ ...prev, [field]: value }));
+    };
+
+    const currentStep = STEPS[currentStepIndex];
+    const isStepValid = () => {
+        const val = formData[currentStep.id];
+        if (currentStep.type === 'smart_import_upsell') return true;
+        if (currentStep.type === 'bank_connect_pro') return true;
+
+        if (currentStep.type === 'custom_income') {
+            return parseFloat(formData.monthly_income) > 0 &&
+                parseFloat(formData.current_balance) >= 0 &&
+                formData.next_payday instanceof Date;
+        }
+
+        if (currentStep.type === 'card_selection' || currentStep.type === 'list_selection') {
+            if (!val) return false;
+            if (val === 'Other' && !formData[`other_${currentStep.id}`]) return false;
+            return true;
+        }
+
+        if (!val) return false;
+        if (currentStep.type === 'number' && isNaN(parseInt(val))) return false;
+        if (currentStep.type === 'currency' && (isNaN(parseFloat(val)) || parseFloat(val) <= 0)) return false;
+        return true;
+    };
+
+    const progressStyle = useAnimatedStyle(() => ({
+        width: `${progress.value * 100}%`,
+    }));
+
+    const renderInput = () => {
+        const val = formData[currentStep.id];
+
+        switch (currentStep.type) {
+            case 'card_selection':
+                return (
+                    <View style={styles.cardGrid}>
+                        {currentStep.options?.map((option) => (
+                            <Pressable
+                                key={option}
+                                style={[
+                                    styles.cardButton,
+                                    val === option && styles.cardButtonSelected,
+                                ]}
+                                onPress={() => {
+                                    updateField(currentStep.id, option);
+                                    if (option !== 'Other') {
+                                        setTimeout(handleNext, 150);
+                                    }
+                                }}
+                            >
+                                <Text
+                                    style={[
+                                        styles.cardText,
+                                        val === option && styles.cardTextSelected,
+                                    ]}
+                                >
+                                    {option}
+                                </Text>
+                                {val === option && <Check size={20} color="#000" />}
+                            </Pressable>
+                        ))}
+                        {val === 'Other' && (
+                            <Animated.View entering={FadeIn}>
+                                <TextInput
+                                    style={styles.underlinedInput}
+                                    placeholder="Tell us more..."
+                                    placeholderTextColor="#666"
+                                    value={formData[`other_${currentStep.id}`]}
+                                    onChangeText={(text) => updateField(`other_${currentStep.id}`, text)}
+                                    autoFocus
+                                />
+                            </Animated.View>
+                        )}
+                    </View>
+                );
+
+            case 'list_selection':
+                return (
+                    <View style={styles.listContainer}>
+                        {currentStep.options?.map((option) => (
+                            <Pressable
+                                key={option}
+                                style={[
+                                    styles.listItem,
+                                    val === option && styles.listItemSelected,
+                                ]}
+                                onPress={() => {
+                                    updateField(currentStep.id, option);
+                                    if (option !== 'Other') {
+                                        setTimeout(handleNext, 150);
+                                    }
+                                }}
+                            >
+                                <Text
+                                    style={[
+                                        styles.listItemText,
+                                        val === option && styles.listItemTextSelected,
+                                    ]}
+                                >
+                                    {option}
+                                </Text>
+                                {val === option && <Check size={20} color="#10B981" />}
+                            </Pressable>
+                        ))}
+                        {val === 'Other' && (
+                            <Animated.View entering={FadeIn} style={{ paddingHorizontal: 20, paddingBottom: 20 }}>
+                                <TextInput
+                                    style={[styles.underlinedInput, { fontSize: 18 }]}
+                                    placeholder="Tell us more..."
+                                    placeholderTextColor="#666"
+                                    value={formData[`other_${currentStep.id}`]}
+                                    onChangeText={(text) => updateField(`other_${currentStep.id}`, text)}
+                                    autoFocus
+                                />
+                            </Animated.View>
+                        )}
+                    </View>
+                );
+
+            case 'currency':
+                return (
+                    <View style={styles.inputWrapper}>
+                        <Text style={styles.currencyPrefix}>{currencySymbol}</Text>
+                        <TextInput
+                            style={styles.largeInput}
+                            value={val}
+                            onChangeText={(text) => updateField(currentStep.id, text)}
+                            placeholder="0.00"
+                            placeholderTextColor="#666"
+                            keyboardType="decimal-pad"
+                            autoFocus
+                            returnKeyType="done"
+                            inputAccessoryViewID="onboardingInput"
+                        />
+                    </View>
+                );
+
+            case 'custom_income':
+                return (
+                    <View style={{ gap: 32 }}>
+                        <View>
+                            <Text style={styles.fieldLabel}>Currency</Text>
+                            <ScrollView
+                                horizontal
+                                showsHorizontalScrollIndicator={false}
+                                contentContainerStyle={{ gap: 8, paddingVertical: 4 }}
+                            >
+                                {CURRENCY_LIST.map((c) => (
+                                    <Pressable
+                                        key={c.code}
+                                        style={[
+                                            styles.currencyChip,
+                                            formData.currency_code === c.code && styles.currencyChipSelected,
+                                        ]}
+                                        onPress={() => {
+                                            updateField('currency_code', c.code);
+                                            updateField('currency_symbol', c.symbol);
+                                            setCurrencySymbol(c.symbol);
+                                        }}
+                                    >
+                                        <Text style={[
+                                            styles.currencyChipText,
+                                            formData.currency_code === c.code && styles.currencyChipTextSelected,
+                                        ]}>
+                                            {c.code} {c.symbol}
+                                        </Text>
+                                    </Pressable>
+                                ))}
+                            </ScrollView>
+                        </View>
+
+                        <View>
+                            <Text style={styles.fieldLabel}>Monthly Income</Text>
+                            <View style={styles.inputWrapper}>
+                                <Text style={styles.currencyPrefix}>{currencySymbol}</Text>
+                                <TextInput
+                                    style={styles.largeInput}
+                                    value={formData.monthly_income}
+                                    onChangeText={(text) => updateField('monthly_income', text)}
+                                    placeholder="0.00"
+                                    placeholderTextColor="#666"
+                                    keyboardType="decimal-pad"
+                                    autoFocus
+                                    onFocus={() => scrollViewRef.current?.scrollTo({ y: 120, animated: true })}
+                                />
+                            </View>
+                        </View>
+
+                        <View>
+                            <Text style={styles.fieldLabel}>Current Balance</Text>
+                            <Text style={styles.fieldSubLabel}>How much is in your main account right now?</Text>
+                            <View style={styles.inputWrapper}>
+                                <Text style={styles.currencyPrefix}>{currencySymbol}</Text>
+                                <TextInput
+                                    style={styles.largeInput}
+                                    value={formData.current_balance}
+                                    onChangeText={(text) => updateField('current_balance', text)}
+                                    placeholder="0.00"
+                                    placeholderTextColor="#666"
+                                    keyboardType="decimal-pad"
+                                    onFocus={() => scrollViewRef.current?.scrollToEnd({ animated: true })}
+                                />
+                            </View>
+                        </View>
+
+                        <View>
+                            <Text style={styles.fieldLabel}>Pay Frequency</Text>
+                            <View style={styles.segmentedControl}>
+                                {['Weekly', 'Bi-Weekly', 'Monthly', 'Irregular'].map((freq) => (
+                                    <Pressable
+                                        key={freq}
+                                        style={[
+                                            styles.segmentButton,
+                                            formData.pay_frequency === freq && styles.segmentButtonActive
+                                        ]}
+                                        onPress={() => updateField('pay_frequency', freq)}
+                                    >
+                                        <Text style={[
+                                            styles.segmentText,
+                                            formData.pay_frequency === freq && styles.segmentTextActive
+                                        ]}>{freq}</Text>
+                                    </Pressable>
+                                ))}
+                            </View>
+                        </View>
+
+                        <View>
+                            <Text style={styles.fieldLabel}>Next Payday</Text>
+                            <View style={styles.datePickerWrapper}>
+                                <Pressable
+                                    style={styles.datePickerButton}
+                                    onPress={() => setShowDatePicker(true)}
+                                >
+                                    <Text style={styles.datePickerButtonText}>
+                                        {formData.next_payday.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}
+                                    </Text>
+                                </Pressable>
+                                {showDatePicker && (
+                                    <View style={styles.datePickerContainer}>
+                                        <DateTimePicker
+                                            value={formData.next_payday}
+                                            mode="date"
+                                            display={Platform.OS === 'ios' ? 'spinner' : 'default'}
+                                            onChange={(event: any, date?: Date) => {
+                                                if (Platform.OS === 'android') setShowDatePicker(false);
+                                                if (date) updateField('next_payday', date);
+                                            }}
+                                            themeVariant="dark"
+                                        />
+                                        {Platform.OS === 'ios' && (
+                                            <Pressable style={styles.datePickerDone} onPress={() => setShowDatePicker(false)}>
+                                                <Text style={styles.datePickerDoneText}>Confirm Date</Text>
+                                            </Pressable>
+                                        )}
+                                    </View>
+                                )}
+                            </View>
+                        </View>
+                    </View>
+                );
+
+            case 'bank_connect_pro':
+                return (
+                    <View style={styles.bankConnectContainer}>
+                        {bankConnected ? (
+                            <Animated.View entering={FadeIn} style={styles.bankConnectedState}>
+                                <View style={styles.bankConnectedIcon}>
+                                    <Text style={{ fontSize: 48 }}>🏦</Text>
+                                    <View style={styles.bankConnectedCheckmark}>
+                                        <Check size={16} color="#000" />
+                                    </View>
+                                </View>
+                                <Text style={styles.bankConnectedTitle}>Bank Connected!</Text>
+                                <Text style={styles.bankConnectedSubtext}>
+                                    Your transactions are being imported.
+                                </Text>
+                            </Animated.View>
+                        ) : (
+                            <>
+                                <View style={styles.bankGraphic}>
+                                    <View style={styles.bankIconCircle}>
+                                        <Text style={{ fontSize: 48 }}>🏦</Text>
+                                    </View>
+                                    <View style={styles.bankStripeLabel}>
+                                        <Lock size={12} color="#10B981" />
+                                        <Text style={styles.bankStripeLabelText}>Secured by GoCardless</Text>
+                                    </View>
+                                </View>
+
+                                <Pressable
+                                    style={[styles.proButton, bankConnecting && { opacity: 0.6 }]}
+                                    onPress={handleOpenInstitutionPicker}
+                                    disabled={bankConnecting}
+                                >
+                                    {bankConnecting ? (
+                                        <ActivityIndicator color="#000" />
+                                    ) : (
+                                        <Text style={styles.proButtonText}>🏦 Connect Bank Account</Text>
+                                    )}
+                                </Pressable>
+
+                                <Pressable style={styles.skipLink} onPress={handleNext}>
+                                    <Text style={styles.skipLinkText}>Skip & enter balance manually</Text>
+                                </Pressable>
+                            </>
+                        )}
+                    </View>
+                );
+
+            case 'smart_import_upsell':
+                return (
+                    <View style={styles.upsellContainer}>
+                        <View style={styles.upsellGraphic}>
+                            <Animated.View style={styles.upsellIconBox}>
+                                <Text style={{ fontSize: 40 }}>📄</Text>
+                            </Animated.View>
+
+                            <Animated.View style={styles.upsellArrowBox}>
+                                <ChevronRight size={32} color="#10B981" />
+                            </Animated.View>
+
+                            <Animated.View style={styles.upsellIconBox}>
+                                <Sparkles size={40} color="#10B981" />
+                            </Animated.View>
+                        </View>
+
+                        <Pressable style={styles.proButton} onPress={() => setShowPaywall(true)}>
+                            <Text style={styles.proButtonText}>👑 Upload File (Stash Pro)</Text>
+                        </Pressable>
+
+                        <Pressable style={styles.skipLink} onPress={handleNext}>
+                            <Text style={styles.skipLinkText}>Skip & setup manually</Text>
+                        </Pressable>
+                    </View>
+                );
+
+            case 'number':
+                return (
+                    <TextInput
+                        style={styles.largeInput}
+                        value={val}
+                        onChangeText={(text) => updateField(currentStep.id, text.replace(/[^0-9]/g, ''))}
+                        placeholder={currentStep.placeholder}
+                        placeholderTextColor="#333"
+                        keyboardType="number-pad"
+                        autoFocus
+                        maxLength={3}
+                        inputAccessoryViewID="onboardingInput"
+                    />
+                );
+
+            case 'underlined_text':
+                return (
+                    <TextInput
+                        style={styles.underlinedInput}
+                        value={val}
+                        onChangeText={(text) => updateField(currentStep.id, text)}
+                        placeholder={currentStep.placeholder}
+                        placeholderTextColor="#666"
+                        autoFocus
+                        inputAccessoryViewID="onboardingInput"
+                    />
+                );
+
+            default:
+                return null;
+        }
+    };
+
+    const renderBudgetCard = (
+        bucket: 'needs' | 'wants' | 'savings',
+        label: string,
+        color: string,
+    ) => {
+        const budget = editedBudget || aiBudget;
+        if (!budget) return null;
+        const section = budget[bucket];
+        const isExpanded = expandedCard === bucket;
+
+        return (
+            <View style={[styles.planCard, { borderColor: color }]}>
+                <Pressable
+                    style={styles.planCardHeader}
+                    onPress={() => toggleCard(bucket)}
+                >
+                    <View style={{ flex: 1 }}>
+                        <Text style={[styles.planLabel, { color }]}>
+                            {label} ({section.percentage}%)
+                        </Text>
+                        <Text style={styles.planAmount}>
+                            {currencySymbol}{section.amount.toFixed(0)}
+                        </Text>
+                    </View>
+                    <View style={styles.editHint}>
+                        <Pencil size={14} color="#666" />
+                        <ChevronDown
+                            size={16}
+                            color="#666"
+                            style={isExpanded ? { transform: [{ rotate: '180deg' }] } : undefined}
+                        />
+                    </View>
+                </Pressable>
+
+                {!isExpanded && (
+                    <Text style={styles.planDetail}>
+                        Tap to edit {section.breakdown.length} categories
+                    </Text>
+                )}
+
+                {isExpanded && (
+                    <View style={styles.breakdownList}>
+                        {section.breakdown.map((item, idx) => (
+                            <View key={idx} style={styles.breakdownRow}>
+                                <Text style={styles.breakdownCategory} numberOfLines={1}>
+                                    {item.category}
+                                </Text>
+                                <View style={styles.breakdownInputWrap}>
+                                    <Text style={styles.breakdownCurrency}>{currencySymbol}</Text>
+                                    <TextInput
+                                        style={styles.breakdownInput}
+                                        keyboardType="numeric"
+                                        value={item.amount.toString()}
+                                        onChangeText={(text) => updateCategoryAmount(bucket, idx, text)}
+                                        selectTextOnFocus
+                                        inputAccessoryViewID="onboardingInput"
+                                    />
+                                </View>
+                            </View>
+                        ))}
+                        <View style={styles.breakdownTotal}>
+                            <Text style={styles.breakdownTotalLabel}>Total</Text>
+                            <Text style={[styles.breakdownTotalAmount, { color }]}>
+                                {currencySymbol}{section.amount.toFixed(0)}
+                            </Text>
+                        </View>
+                    </View>
+                )}
+            </View>
+        );
+    };
+
+    const renderPlanStep = () => {
+        if (analyzing) {
+            return (
+                <View style={styles.loadingContainer}>
+                    <ActivityIndicator size="large" color="#10B981" />
+                    <Text style={styles.loadingText}>Building your financial DNA...</Text>
+                    <Text style={styles.loadingSubtext}>Analyzing income, goals, and demographics</Text>
+                </View>
+            );
+        }
+
+        if (!aiBudget) {
+            return (
+                <View style={styles.loadingContainer}>
+                    <Text style={styles.errorText}>Could not generate plan.</Text>
+                    <Pressable style={styles.retryButton} onPress={handleGeneratePlan}>
+                        <Text style={styles.retryText}>Retry</Text>
+                    </Pressable>
+                </View>
+            );
+        }
+
+        return (
+            <Animated.View entering={FadeIn} style={{ flex: 1 }}>
+                <Text style={styles.planTitle}>Your Custom Stash Plan</Text>
+                <Text style={styles.planSubtitle}>{aiBudget.advice}</Text>
+
+                <View style={styles.planGrid}>
+                    {renderBudgetCard('needs', 'Needs', '#10B981')}
+                    {renderBudgetCard('wants', 'Wants', '#F59E0B')}
+                    {renderBudgetCard('savings', 'Savings', '#3B82F6')}
+                </View>
+
+                <View style={styles.aiBadge}>
+                    <Sparkles size={16} color="#000" />
+                    <Text style={styles.aiBadgeText}>Generative AI Analysis</Text>
+                </View>
+
+                <Text style={styles.editDisclaimer}>
+                    Tap any card to adjust the amounts
+                </Text>
+            </Animated.View>
+        );
+    };
+
+    return (
+        <KeyboardAvoidingView
+            behavior="padding"
+            keyboardVerticalOffset={Platform.OS === 'ios' ? 0 : 30}
+            style={styles.container}
+        >
+            <LinearGradient
+                colors={['#111827', '#111827']}
+                style={styles.container}
+            >
+                {/* Header / Progress */}
+                <View style={[styles.header, { paddingTop: insets.top + 20 }]}>
+                    <View style={styles.headerTop}>
+                        {step === 'plan' && !analyzing ? (
+                            <Text style={styles.stepText}>Review</Text>
+                        ) : (
+                            <View style={styles.progressBarBg}>
+                                <Animated.View style={[styles.progressBarFill, progressStyle]} />
+                            </View>
+                        )}
+                        {step === 'form' && (
+                            <View style={styles.stepCounter}>
+                                <Text style={styles.stepText}>
+                                    Step {currentStepIndex + 1} of {STEPS.length}
+                                </Text>
+                            </View>
+                        )}
+                    </View>
+                </View>
+
+                {/* Content */}
+                <ScrollView
+                    ref={scrollViewRef}
+                    contentContainerStyle={styles.scrollContent}
+                    keyboardShouldPersistTaps="handled"
+                    showsVerticalScrollIndicator={false}
+                >
+                    {step === 'form' ? (
+                        <Animated.View
+                            key={currentStep.id}
+                            entering={FadeInRight}
+                            exiting={FadeOutLeft}
+                            style={styles.stepContainer}
+                        >
+                            <Text style={styles.question}>{currentStep.title}</Text>
+                            <Text style={styles.subtitle}>{currentStep.subtitle}</Text>
+                            <View style={styles.inputContainer}>
+                                {renderInput()}
+                            </View>
+                        </Animated.View>
+                    ) : (
+                        renderPlanStep()
+                    )}
+                </ScrollView>
+
+                {/* Footer Actions */}
+                <View style={[styles.footer, { paddingBottom: insets.bottom + 20 }]}>
+                    {!analyzing && ( // Hide back button during analysis
+                        <Pressable
+                            style={[
+                                styles.navButton,
+                                styles.backButton,
+                                (currentStepIndex === 0 && step === 'form') && styles.hidden
+                            ]}
+                            onPress={handleBack}
+                            disabled={currentStepIndex === 0 && step === 'form'}
+                        >
+                            <ChevronLeft size={24} color="#666" />
+                        </Pressable>
+                    )}
+
+                    {!analyzing && (step === 'form' || aiBudget) && (
+                        <Pressable
+                            style={[
+                                styles.navButton,
+                                styles.nextButton,
+                                step === 'plan' && styles.finishButton,
+                                (step === 'form' && !isStepValid()) && styles.disabledButton,
+                            ]}
+                            onPress={step === 'form' ? handleNext : handleFinalSave}
+                            disabled={(step === 'form' && !isStepValid()) || loading}
+                        >
+                            {loading ? (
+                                <ActivityIndicator color="#000" />
+                            ) : step === 'plan' ? (
+                                <Text style={styles.finishButtonText}>Save Plan</Text>
+                            ) : (
+                                <ChevronRight size={24} color={isStepValid() ? '#000' : '#666'} />
+                            )}
+                        </Pressable>
+                    )}
+                </View>
+
+                {step === 'form' && <KeyboardDoneBar nativeID='onboardingInput' />}
+
+                {/* Paywall Modal Overlay */}
+                {showPaywall && (
+                    <View style={styles.paywallOverlay}>
+                        <View style={styles.paywallContent}>
+                            <Text style={styles.paywallTitle}>👑 Stash Pro</Text>
+                            <Text style={styles.paywallText}>
+                                Smart Statement Import is a premium feature. Upgrade to Stash Pro to instantly categorize your past 3 months of bank statements and detect all subscriptions automatically.
+                            </Text>
+                            <Pressable style={styles.paywallUpgradeButton} onPress={async () => {
+                                setShowPaywall(false);
+                                try {
+                                    const offering = await getCurrentOffering();
+                                    if (!offering) {
+                                        Alert.alert('Not available', 'Purchases are not available right now. Please try again later.');
+                                        return;
+                                    }
+                                    const pkg = offering.availablePackages[0];
+                                    if (!pkg) {
+                                        Alert.alert('Not available', 'No subscription packages found.');
+                                        return;
+                                    }
+                                    const result = await purchasePackage(pkg);
+                                    if (result.userCancelled) return;
+                                    if (result.success && result.isPro) {
+                                        Alert.alert('Welcome to Stash Pro! 🎉', 'Your premium features are now unlocked.');
+                                    } else if (result.error) {
+                                        Alert.alert('Purchase failed', result.error);
+                                    }
+                                } catch (e: any) {
+                                    Alert.alert('Error', e.message || 'Something went wrong.');
+                                }
+                            }}>
+                                <Text style={styles.paywallUpgradeText}>Upgrade to Pro</Text>
+                            </Pressable>
+                            <Pressable style={styles.paywallDismissButton} onPress={() => setShowPaywall(false)}>
+                                <Text style={styles.paywallDismissText}>Maybe Later</Text>
+                            </Pressable>
+                        </View>
+                    </View>
+                )}
+
+                {/* GoCardless Institution Picker Modal */}
+                <Modal
+                    visible={showInstitutionPicker}
+                    animationType="slide"
+                    presentationStyle="pageSheet"
+                    onRequestClose={() => setShowInstitutionPicker(false)}
+                >
+                    <View style={styles.gcModal}>
+                        <View style={styles.gcModalHeader}>
+                            <Text style={styles.gcModalTitle}>Select Your Bank</Text>
+                            <TouchableOpacity onPress={() => setShowInstitutionPicker(false)} hitSlop={16}>
+                                <X size={22} color="#9CA3AF" />
+                            </TouchableOpacity>
+                        </View>
+
+                        <View style={styles.gcSearchContainer}>
+                            <Search size={16} color="#6B7280" />
+                            <TextInput
+                                style={styles.gcSearchInput}
+                                placeholder="Search banks..."
+                                placeholderTextColor="#4B5563"
+                                value={institutionSearch}
+                                onChangeText={handleInstitutionSearch}
+                                autoFocus
+                            />
+                        </View>
+
+                        {loadingInstitutions ? (
+                            <View style={styles.gcCentered}>
+                                <ActivityIndicator color="#10B981" size="large" />
+                                <Text style={styles.gcLoadingText}>Loading banks...</Text>
+                            </View>
+                        ) : (
+                            <FlatList
+                                data={filteredInstitutions}
+                                keyExtractor={(item) => item.id}
+                                renderItem={({ item }) => (
+                                    <TouchableOpacity
+                                        style={styles.gcBankRow}
+                                        onPress={() => {
+                                            setShowInstitutionPicker(false);
+                                            setInstitutionSearch('');
+                                            handleBankConnect(item.id);
+                                        }}
+                                        activeOpacity={0.7}
+                                    >
+                                        <View style={styles.gcBankIcon}>
+                                            <Building2 size={20} color="#10B981" />
+                                        </View>
+                                        <Text style={styles.gcBankName}>{item.name}</Text>
+                                        <ChevronRight size={16} color="#4B5563" />
+                                    </TouchableOpacity>
+                                )}
+                                ItemSeparatorComponent={() => <View style={styles.gcSeparator} />}
+                                contentContainerStyle={{ paddingBottom: 40 }}
+                            />
+                        )}
+                    </View>
+                </Modal>
+            </LinearGradient>
+        </KeyboardAvoidingView>
+    );
+}
+
+const styles = StyleSheet.create({
+    container: {
+        flex: 1,
+        backgroundColor: '#111827', // Pure Black
+    },
+    header: {
+        paddingHorizontal: 24,
+        marginBottom: 24,
+    },
+    headerTop: {
+        flexDirection: 'column',
+    },
+    progressBarBg: {
+        height: 6,
+        backgroundColor: '#1A1A1A',
+        borderRadius: 3,
+        overflow: 'hidden',
+        width: '100%',
+    },
+    progressBarFill: {
+        height: '100%',
+        backgroundColor: '#10B981', // Emerald Green
+        borderRadius: 3,
+    },
+    stepCounter: {
+        marginTop: 12,
+        alignItems: 'flex-end',
+    },
+    stepText: {
+        color: '#666',
+        fontSize: 12,
+        fontFamily: 'Inter_600SemiBold',
+    },
+    scrollContent: {
+        flexGrow: 1,
+        paddingHorizontal: 24,
+        paddingTop: 40,
+        paddingBottom: 120, // Space for footer
+    },
+    stepContainer: {
+        width: '100%',
+    },
+    question: {
+        fontSize: 32,
+        color: '#FFF',
+        fontWeight: '700',
+        fontFamily: 'Inter_700Bold',
+        marginBottom: 12,
+        lineHeight: 40,
+    },
+    subtitle: {
+        fontSize: 16,
+        color: '#888',
+        fontFamily: 'Inter_400Regular',
+        marginBottom: 40,
+        lineHeight: 24,
+    },
+    inputContainer: {
+        marginBottom: 20,
+    },
+    inputWrapper: {
+        flexDirection: 'row',
+        alignItems: 'center',
+    },
+    currencyPrefix: {
+        fontSize: 48,
+        color: '#10B981',
+        fontFamily: 'Inter_700Bold',
+        marginRight: 8,
+    },
+    currencyChip: {
+        paddingHorizontal: 16,
+        paddingVertical: 10,
+        borderRadius: 20,
+        backgroundColor: '#1F2937',
+        borderWidth: 1,
+        borderColor: '#374151',
+    },
+    currencyChipSelected: {
+        backgroundColor: '#10B981',
+        borderColor: '#10B981',
+    },
+    currencyChipText: {
+        fontSize: 14,
+        color: '#9CA3AF',
+        fontFamily: 'Inter_600SemiBold',
+        fontWeight: '600',
+    },
+    currencyChipTextSelected: {
+        color: '#000000',
+    },
+    largeInput: {
+        fontSize: 48,
+        color: '#10B981',
+        fontFamily: 'Inter_700Bold',
+        width: '100%',
+    },
+    underlinedInput: {
+        fontSize: 24,
+        color: '#FFF',
+        fontFamily: 'Inter_500Medium',
+        borderBottomWidth: 2,
+        borderBottomColor: '#222',
+        paddingVertical: 12,
+    },
+    // Card Selection
+    cardGrid: {
+        gap: 12,
+    },
+    cardButton: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        backgroundColor: '#111',
+        padding: 24,
+        borderRadius: 20,
+        borderWidth: 1,
+        borderColor: '#222',
+    },
+    cardButtonSelected: {
+        backgroundColor: '#10B981',
+        borderColor: '#10B981',
+    },
+    cardText: {
+        fontSize: 18,
+        color: '#FFF',
+        fontFamily: 'Inter_600SemiBold',
+    },
+    cardTextSelected: {
+        color: '#000',
+        fontWeight: '700',
+    },
+    // List Selection
+    listContainer: {
+        gap: 1, // Separators mostly
+        backgroundColor: '#111',
+        borderRadius: 20,
+        overflow: 'hidden',
+    },
+    listItem: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        padding: 20,
+        backgroundColor: '#111',
+        borderBottomWidth: 1,
+        borderBottomColor: '#222',
+    },
+    listItemSelected: {
+        backgroundColor: '#1A1A1A',
+    },
+    listItemText: {
+        fontSize: 16,
+        color: '#CCC',
+        fontFamily: 'Inter_500Medium',
+    },
+    listItemTextSelected: {
+        color: '#10B981',
+        fontWeight: '600',
+    },
+    // Footer
+    footer: {
+        position: 'absolute',
+        bottom: 0,
+        left: 0,
+        right: 0,
+        backgroundColor: 'rgba(0,0,0,0.9)', // Slight transparency
+        flexDirection: 'row',
+        justifyContent: 'space-between',
+        alignItems: 'center',
+        paddingHorizontal: 32,
+        paddingTop: 20,
+        paddingBottom: 40,
+    },
+    navButton: {
+        width: 64,
+        height: 64,
+        borderRadius: 32,
+        alignItems: 'center',
+        justifyContent: 'center',
+        backgroundColor: '#1F2937',
+        borderWidth: 1,
+        borderColor: '#222',
+    },
+    finishButton: {
+        width: 'auto',
+        paddingHorizontal: 32,
+    },
+    finishButtonText: {
+        color: '#000',
+        fontSize: 16,
+        fontWeight: '700',
+        fontFamily: 'Inter_700Bold',
+    },
+    backButton: {
+        // specific styles if needed
+    },
+    nextButton: {
+        backgroundColor: '#10B981',
+        borderColor: '#10B981',
+    },
+    disabledButton: {
+        backgroundColor: '#1F2937',
+        borderColor: '#222',
+        opacity: 0.5,
+    },
+    hidden: {
+        opacity: 0,
+    },
+    // Loading / Plan
+    loadingContainer: {
+        alignItems: 'center',
+        justifyContent: 'center',
+        paddingVertical: 40,
+    },
+    loadingText: {
+        color: '#FFF',
+        fontSize: 20,
+        fontWeight: '600',
+        fontFamily: 'Inter_600SemiBold',
+        marginTop: 24,
+    },
+    loadingSubtext: {
+        color: '#666',
+        fontSize: 14,
+        marginTop: 8,
+        fontFamily: 'Inter_400Regular',
+    },
+    planTitle: {
+        fontSize: 28,
+        color: '#FFF',
+        fontWeight: '700',
+        fontFamily: 'Inter_700Bold',
+        marginBottom: 8,
+    },
+    planSubtitle: {
+        fontSize: 16,
+        color: '#BBB',
+        fontFamily: 'Inter_400Regular',
+        lineHeight: 24,
+        marginBottom: 32,
+    },
+    planGrid: {
+        gap: 16,
+    },
+    planCard: {
+        backgroundColor: '#111',
+        borderRadius: 16,
+        padding: 20,
+        borderLeftWidth: 4,
+    },
+    planLabel: {
+        fontSize: 14,
+        fontWeight: '700',
+        marginBottom: 4,
+        fontFamily: 'Inter_700Bold',
+        textTransform: 'uppercase',
+        letterSpacing: 1,
+    },
+    planAmount: {
+        fontSize: 24,
+        color: '#FFF',
+        fontWeight: '700',
+        fontFamily: 'Inter_700Bold',
+    },
+    planDetail: {
+        fontSize: 13,
+        color: '#666',
+        marginTop: 4,
+    },
+    aiBadge: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        backgroundColor: '#10B981',
+        alignSelf: 'center',
+        paddingHorizontal: 12,
+        paddingVertical: 6,
+        borderRadius: 12,
+        marginTop: 40,
+        gap: 6,
+    },
+    aiBadgeText: {
+        color: '#000',
+        fontWeight: '700',
+        fontSize: 12,
+        fontFamily: 'Inter_700Bold',
+    },
+    editDisclaimer: {
+        textAlign: 'center',
+        color: '#555',
+        fontSize: 13,
+        marginTop: 12,
+        fontFamily: 'Inter_400Regular',
+    },
+    planCardHeader: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+    },
+    editHint: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 4,
+    },
+    breakdownList: {
+        marginTop: 16,
+        borderTopWidth: 1,
+        borderTopColor: '#222',
+        paddingTop: 12,
+        gap: 10,
+    },
+    breakdownRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+    },
+    breakdownCategory: {
+        color: '#CCC',
+        fontSize: 14,
+        fontFamily: 'Inter_400Regular',
+        flex: 1,
+        marginRight: 12,
+    },
+    breakdownInputWrap: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        backgroundColor: '#1A1A1A',
+        borderRadius: 8,
+        borderWidth: 1,
+        borderColor: '#333',
+        paddingHorizontal: 10,
+        paddingVertical: 6,
+        minWidth: 100,
+    },
+    breakdownCurrency: {
+        color: '#888',
+        fontSize: 14,
+        fontFamily: 'Inter_600SemiBold',
+        marginRight: 4,
+    },
+    breakdownInput: {
+        color: '#FFF',
+        fontSize: 14,
+        fontFamily: 'Inter_600SemiBold',
+        minWidth: 50,
+        padding: 0,
+        textAlign: 'right',
+    },
+    breakdownTotal: {
+        flexDirection: 'row',
+        justifyContent: 'space-between',
+        alignItems: 'center',
+        borderTopWidth: 1,
+        borderTopColor: '#333',
+        paddingTop: 10,
+        marginTop: 4,
+    },
+    breakdownTotalLabel: {
+        color: '#888',
+        fontSize: 13,
+        fontFamily: 'Inter_600SemiBold',
+        textTransform: 'uppercase',
+        letterSpacing: 1,
+    },
+    breakdownTotalAmount: {
+        fontSize: 16,
+        fontWeight: '700',
+        fontFamily: 'Inter_700Bold',
+    },
+    errorText: {
+        color: '#EF4444',
+        fontSize: 16,
+        marginBottom: 16,
+    },
+    retryButton: {
+        padding: 12,
+        backgroundColor: '#222',
+        borderRadius: 8,
+    },
+    retryText: {
+        color: '#FFF',
+    },
+    // ---- Custom Inputs & Upsells ----
+    fieldLabel: {
+        fontSize: 16,
+        color: '#FFF',
+        fontFamily: 'Inter_600SemiBold',
+        marginBottom: 8,
+    },
+    fieldSubLabel: {
+        fontSize: 14,
+        color: '#888',
+        fontFamily: 'Inter_400Regular',
+        marginBottom: 12,
+    },
+    segmentedControl: {
+        flexDirection: 'row',
+        backgroundColor: '#111',
+        borderRadius: 12,
+        padding: 4,
+        justifyContent: 'space-between',
+    },
+    segmentButton: {
+        flex: 1,
+        paddingVertical: 10,
+        alignItems: 'center',
+        borderRadius: 8,
+    },
+    segmentButtonActive: {
+        backgroundColor: '#1A1A1A',
+    },
+    segmentText: {
+        color: '#666',
+        fontSize: 14,
+        fontFamily: 'Inter_500Medium',
+    },
+    segmentTextActive: {
+        color: '#10B981',
+        fontWeight: '700',
+    },
+    datePickerWrapper: {
+        alignItems: 'flex-start',
+    },
+    datePickerButton: {
+        backgroundColor: '#111',
+        borderRadius: 12,
+        paddingVertical: 12,
+        paddingHorizontal: 16,
+        borderWidth: 1,
+        borderColor: '#222',
+        minWidth: 120,
+        alignItems: 'center',
+    },
+    datePickerButtonText: {
+        color: '#10B981',
+        fontSize: 18,
+        fontFamily: 'Inter_700Bold',
+    },
+    datePickerContainer: {
+        marginTop: 12,
+        backgroundColor: '#111',
+        borderRadius: 12,
+        overflow: 'hidden',
+        width: '100%',
+    },
+    datePickerDone: {
+        backgroundColor: '#10B981',
+        paddingVertical: 12,
+        alignItems: 'center',
+    },
+    datePickerDoneText: {
+        color: '#000',
+        fontFamily: 'Inter_700Bold',
+        fontSize: 16,
+    },
+    upsellContainer: {
+        alignItems: 'center',
+        justifyContent: 'center',
+        paddingVertical: 40,
+        paddingHorizontal: 20,
+    },
+    upsellGraphic: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        marginBottom: 48,
+    },
+    upsellIconBox: {
+        width: 80,
+        height: 80,
+        borderRadius: 20,
+        backgroundColor: '#111',
+        alignItems: 'center',
+        justifyContent: 'center',
+        borderWidth: 1,
+        borderColor: '#222',
+    },
+    upsellArrowBox: {
+        marginHorizontal: 16,
+    },
+    proButton: {
+        backgroundColor: '#10B981',
+        paddingVertical: 16,
+        paddingHorizontal: 32,
+        borderRadius: 30,
+        width: '100%',
+        alignItems: 'center',
+        marginBottom: 20,
+    },
+    proButtonText: {
+        color: '#000',
+        fontSize: 16,
+        fontFamily: 'Inter_700Bold',
+        fontWeight: 'bold',
+    },
+    skipLink: {
+        paddingVertical: 12,
+    },
+    skipLinkText: {
+        color: '#666',
+        fontSize: 14,
+        fontFamily: 'Inter_500Medium',
+        textDecorationLine: 'underline',
+    },
+    // Bank Connect Pro
+    bankConnectContainer: {
+        alignItems: 'center',
+        justifyContent: 'center',
+        paddingVertical: 40,
+        paddingHorizontal: 20,
+    },
+    bankGraphic: {
+        alignItems: 'center',
+        marginBottom: 48,
+    },
+    bankIconCircle: {
+        width: 120,
+        height: 120,
+        borderRadius: 60,
+        backgroundColor: '#111',
+        alignItems: 'center',
+        justifyContent: 'center',
+        borderWidth: 1,
+        borderColor: '#222',
+        marginBottom: 16,
+    },
+    bankStripeLabel: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 6,
+        backgroundColor: 'rgba(16, 185, 129, 0.1)',
+        paddingHorizontal: 12,
+        paddingVertical: 6,
+        borderRadius: 20,
+    },
+    bankStripeLabelText: {
+        color: '#10B981',
+        fontSize: 12,
+        fontFamily: 'Inter_500Medium',
+    },
+    bankConnectedState: {
+        alignItems: 'center',
+        paddingVertical: 20,
+    },
+    bankConnectedIcon: {
+        position: 'relative',
+        marginBottom: 24,
+    },
+    bankConnectedCheckmark: {
+        position: 'absolute',
+        bottom: -4,
+        right: -4,
+        width: 28,
+        height: 28,
+        borderRadius: 14,
+        backgroundColor: '#10B981',
+        alignItems: 'center',
+        justifyContent: 'center',
+        borderWidth: 3,
+        borderColor: '#000',
+    },
+    bankConnectedTitle: {
+        fontSize: 22,
+        color: '#10B981',
+        fontFamily: 'Inter_700Bold',
+        marginBottom: 8,
+    },
+    bankConnectedSubtext: {
+        fontSize: 15,
+        color: '#888',
+        fontFamily: 'Inter_400Regular',
+        textAlign: 'center',
+    },
+    paywallOverlay: {
+        position: 'absolute',
+        top: 0, left: 0, right: 0, bottom: 0,
+        backgroundColor: 'rgba(0,0,0,0.8)',
+        justifyContent: 'flex-end',
+        elevation: 10,
+        zIndex: 10,
+    },
+    paywallContent: {
+        backgroundColor: '#111',
+        borderTopLeftRadius: 24,
+        borderTopRightRadius: 24,
+        padding: 32,
+        alignItems: 'center',
+    },
+    paywallTitle: {
+        fontSize: 24,
+        color: '#10B981',
+        fontFamily: 'Inter_700Bold',
+        marginBottom: 16,
+    },
+    paywallText: {
+        fontSize: 16,
+        color: '#CCC',
+        fontFamily: 'Inter_400Regular',
+        textAlign: 'center',
+        lineHeight: 24,
+        marginBottom: 32,
+    },
+    paywallUpgradeButton: {
+        backgroundColor: '#10B981',
+        width: '100%',
+        paddingVertical: 16,
+        borderRadius: 30,
+        alignItems: 'center',
+        marginBottom: 16,
+    },
+    paywallUpgradeText: {
+        color: '#000',
+        fontSize: 16,
+        fontFamily: 'Inter_700Bold',
+    },
+    paywallDismissButton: {
+        paddingVertical: 12,
+    },
+    paywallDismissText: {
+        color: '#666',
+        fontSize: 14,
+        fontFamily: 'Inter_500Medium',
+    },
+
+    // GoCardless Institution Picker Modal
+    gcModal: {
+        flex: 1,
+        backgroundColor: '#111827',
+    },
+    gcModalHeader: {
+        flexDirection: 'row',
+        justifyContent: 'space-between',
+        alignItems: 'center',
+        paddingHorizontal: 20,
+        paddingVertical: 20,
+        borderBottomWidth: 1,
+        borderBottomColor: '#1F2937',
+    },
+    gcModalTitle: {
+        fontSize: 18,
+        fontWeight: '700',
+        color: '#F9FAFB',
+        fontFamily: 'Inter_700Bold',
+    },
+    gcSearchContainer: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        margin: 16,
+        backgroundColor: '#1F2937',
+        borderRadius: 12,
+        paddingHorizontal: 14,
+        paddingVertical: 12,
+        gap: 10,
+        borderWidth: 1,
+        borderColor: '#374151',
+    },
+    gcSearchInput: {
+        flex: 1,
+        color: '#F9FAFB',
+        fontSize: 15,
+        fontFamily: 'Inter_400Regular',
+    },
+    gcCentered: {
+        flex: 1,
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 12,
+    },
+    gcLoadingText: {
+        color: '#6B7280',
+        fontSize: 14,
+    },
+    gcBankRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        paddingHorizontal: 20,
+        paddingVertical: 16,
+        gap: 14,
+    },
+    gcBankIcon: {
+        width: 40,
+        height: 40,
+        borderRadius: 10,
+        backgroundColor: 'rgba(16, 185, 129, 0.1)',
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    gcBankName: {
+        flex: 1,
+        fontSize: 15,
+        color: '#E5E7EB',
+        fontFamily: 'Inter_400Regular',
+    },
+    gcSeparator: {
+        height: 1,
+        backgroundColor: '#1F2937',
+        marginLeft: 74,
+    },
+});

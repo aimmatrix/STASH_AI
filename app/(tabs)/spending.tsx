@@ -1,0 +1,701 @@
+import BottomSheet, { BottomSheetModalProvider, BottomSheetScrollView, BottomSheetTextInput } from '@gorhom/bottom-sheet';
+import * as Haptics from 'expo-haptics';
+import { Lock, Minus, Plus, Trash2 } from 'lucide-react-native';
+import { useEffect, useRef, useState } from 'react';
+import {
+    ActivityIndicator,
+    Alert,
+    Keyboard,
+    Pressable,
+    ScrollView,
+    StyleSheet,
+    Text,
+    TextInput,
+    View,
+} from 'react-native';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
+import { KeyboardDoneBar } from '../../components/KeyboardDoneBar';
+import { PotBottomSheet } from '../../components/PotBottomSheet';
+import { formatMoney } from '../../constants/Currencies';
+import { useAuth } from '../../context/AuthContext';
+import { supabase } from '../../lib/supabase';
+import { moveMoneyToPot, returnPotFundsToWallet, withdrawFromPot } from '../../lib/wallet';
+
+const INPUT_ACCESSORY_ID = 'spendingInputs';
+
+interface Pot {
+    id: string;
+    name: string;
+    amount_locked: number;
+}
+
+import { useCurrency } from '../../context/CurrencyContext';
+
+// ...
+
+export default function SpendingScreen() {
+    const [pots, setPots] = useState<Pot[]>([]);
+    const [loading, setLoading] = useState(true);
+    // Currency from Context
+    const { currencySymbol, currencyCode } = useCurrency();
+    const bottomSheetRef = useRef<BottomSheet>(null);
+    const amountSheetRef = useRef<BottomSheet>(null);
+    const { user } = useAuth();
+
+    // Rename state
+    const [editingPotId, setEditingPotId] = useState<string | null>(null);
+    const [editingName, setEditingName] = useState('');
+
+    // Amount bottom sheet state
+    const [amountModalPotId, setAmountModalPotId] = useState<string | null>(null);
+    const [amountModalMode, setAmountModalMode] = useState<'deposit' | 'withdraw'>('deposit');
+    const [amountInput, setAmountInput] = useState('');
+    const [amountLoading, setAmountLoading] = useState(false);
+
+    // ...
+
+    const fetchPots = async () => {
+        if (!user) return;
+
+        setLoading(true);
+
+        const { data, error } = await supabase
+            .from('pots')
+            .select('*')
+            .eq('user_id', user.id)
+            .order('created_at', { ascending: false });
+
+        if (!error && data) {
+            setPots(data);
+        }
+        setLoading(false);
+    };
+
+    useEffect(() => {
+        fetchPots();
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [user]);
+
+    const handleOpenBottomSheet = () => {
+        bottomSheetRef.current?.expand();
+    };
+
+    const handlePotAdded = () => {
+        fetchPots();
+    };
+
+    // Rename handlers
+    const handleStartRename = (pot: Pot) => {
+        setEditingPotId(pot.id);
+        setEditingName(pot.name);
+    };
+
+    const handleSaveRename = async () => {
+        if (!editingPotId || !editingName.trim()) {
+            setEditingPotId(null);
+            return;
+        }
+
+        const { error } = await supabase
+            .from('pots')
+            .update({ name: editingName.trim() })
+            .eq('id', editingPotId);
+
+        if (error) {
+            Alert.alert('Error', 'Failed to rename pot');
+        } else {
+            await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+            fetchPots();
+        }
+        setEditingPotId(null);
+    };
+
+    // Amount bottom sheet handlers
+    const openAmountModal = (potId: string, mode: 'deposit' | 'withdraw') => {
+        setAmountModalPotId(potId);
+        setAmountModalMode(mode);
+        setAmountInput('');
+        amountSheetRef.current?.expand();
+    };
+
+    const handleAmountSubmit = async () => {
+        const amount = parseFloat(amountInput);
+        if (isNaN(amount) || amount <= 0) {
+            Alert.alert('Error', 'Please enter a valid amount');
+            return;
+        }
+
+        if (!amountModalPotId || !user) return;
+
+        setAmountLoading(true);
+
+        const pot = pots.find(p => p.id === amountModalPotId);
+        if (!pot) {
+            setAmountLoading(false);
+            return;
+        }
+
+        if (amountModalMode === 'deposit') {
+            // Moving money FROM manual_wallet_balance TO pot
+            const result = await moveMoneyToPot(user.id, amount, amountModalPotId, pot.name);
+
+            if (!result.success) {
+                Alert.alert(
+                    result.error === 'Insufficient funds in wallet' ? 'Insufficient Funds' : 'Error',
+                    result.error === 'Insufficient funds in wallet'
+                        ? 'Your wallet is too light for this deposit. Add some funds first!'
+                        : result.error || 'Failed to deposit',
+                );
+                setAmountLoading(false);
+                return;
+            }
+        } else {
+            // Moving money FROM pot TO manual_wallet_balance
+            const result = await withdrawFromPot(user.id, amount, amountModalPotId, pot.name);
+
+            if (!result.success) {
+                Alert.alert('Error', result.error || 'Failed to withdraw');
+                setAmountLoading(false);
+                return;
+            }
+        }
+
+        setAmountLoading(false);
+        await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+        amountSheetRef.current?.close();
+        fetchPots();
+    };
+
+    // Delete handler — returns pot funds to manual_wallet_balance
+    const handleDeletePot = (potId: string) => {
+        const pot = pots.find(p => p.id === potId);
+        const potAmount = pot?.amount_locked || 0;
+        const potName = pot?.name || 'Pot';
+
+        Alert.alert(
+            'Delete Pot',
+            potAmount > 0
+                ? `This will return ${formatMoney(potAmount, currencyCode)} to your wallet. Continue?`
+                : 'Are you sure you want to permanently delete this pot?',
+            [
+                { text: 'Cancel', style: 'cancel' },
+                {
+                    text: 'Delete',
+                    style: 'destructive',
+                    onPress: async () => {
+                        if (!user) return;
+
+                        // Return pot funds to manual_wallet_balance first
+                        if (potAmount > 0) {
+                            const result = await returnPotFundsToWallet(user.id, potAmount, potName);
+                            if (!result.success) {
+                                Alert.alert('Error', result.error || 'Failed to return funds');
+                                return;
+                            }
+                        }
+
+                        const { error } = await supabase
+                            .from('pots')
+                            .delete()
+                            .eq('id', potId);
+
+                        if (error) {
+                            Alert.alert('Error', 'Failed to delete pot');
+                            return;
+                        }
+
+                        await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+                        fetchPots();
+                    },
+                },
+            ]
+        );
+    };
+
+    const totalLocked = pots.reduce((sum, pot) => sum + pot.amount_locked, 0);
+
+    if (loading) {
+        return (
+            <View style={styles.loadingContainer}>
+                <ActivityIndicator size="large" color="#10B981" />
+            </View>
+        );
+    }
+
+    return (
+        <GestureHandlerRootView style={{ flex: 1 }}>
+            <BottomSheetModalProvider>
+                <View style={styles.container}>
+                    <ScrollView style={styles.scrollView} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+                        {/* Header */}
+                        <View style={styles.header}>
+                            <View>
+                                <Text style={styles.headerTitle}>Pots</Text>
+                                <Text style={styles.headerSubtitle}>
+                                    {formatMoney(totalLocked, currencyCode)} locked away
+                                </Text>
+                            </View>
+                        </View>
+
+                        {/* Pots List */}
+                        {pots.length === 0 ? (
+                            <View style={styles.emptyState}>
+                                <Lock color="#666666" size={48} strokeWidth={1.5} />
+                                <Text style={styles.emptyStateTitle}>No Pots Yet</Text>
+                                <Text style={styles.emptyStateText}>
+                                    Create a pot to lock money away for specific goals
+                                </Text>
+                            </View>
+                        ) : (
+                            <View style={styles.potsList}>
+                                {pots.map((pot) => (
+                                    <View key={pot.id} style={styles.potCard}>
+                                        <View style={styles.potHeader}>
+                                            <Lock color="#10B981" size={20} strokeWidth={1.5} />
+                                            {editingPotId === pot.id ? (
+                                                <TextInput
+                                                    style={styles.potTitleInput}
+                                                    value={editingName}
+                                                    onChangeText={setEditingName}
+                                                    onBlur={handleSaveRename}
+                                                    onSubmitEditing={handleSaveRename}
+                                                    returnKeyType="done"
+                                                    autoFocus
+                                                    selectTextOnFocus
+                                                    inputAccessoryViewID={INPUT_ACCESSORY_ID}
+                                                    accessible={true}
+                                                    accessibilityLabel="New pot name"
+                                                />
+                                            ) : (
+                                                <Pressable
+                                                    onPress={() => handleStartRename(pot)}
+                                                    accessible={true}
+                                                    accessibilityRole="button"
+                                                    accessibilityLabel={`Rename ${pot.name}`}
+                                                >
+                                                    <Text style={styles.potTitle}>{pot.name}</Text>
+                                                </Pressable>
+                                            )}
+                                            {/* Delete Button */}
+                                            <Pressable
+                                                style={styles.deleteButton}
+                                                onPress={() => handleDeletePot(pot.id)}
+                                                accessible={true}
+                                                accessibilityRole="button"
+                                                accessibilityLabel={`Delete ${pot.name}`}
+                                            >
+                                                <Trash2 color="#666666" size={18} strokeWidth={1.5} />
+                                            </Pressable>
+                                        </View>
+                                        <Text style={styles.potAmount}>{formatMoney(pot.amount_locked, currencyCode)}</Text>
+                                        <Text style={styles.potLabel}>Locked</Text>
+
+                                        {/* Action Buttons */}
+                                        <View style={styles.actionRow}>
+                                            <Pressable
+                                                style={styles.depositButton}
+                                                onPress={() => openAmountModal(pot.id, 'deposit')}
+                                                accessible={true}
+                                                accessibilityRole="button"
+                                                accessibilityLabel={`Deposit to ${pot.name}`}
+                                            >
+                                                <Plus color="#000000" size={18} strokeWidth={2.5} />
+                                                <Text style={styles.depositButtonText}>Deposit</Text>
+                                            </Pressable>
+                                            <Pressable
+                                                style={styles.withdrawButton}
+                                                onPress={() => openAmountModal(pot.id, 'withdraw')}
+                                                accessible={true}
+                                                accessibilityRole="button"
+                                                accessibilityLabel={`Withdraw from ${pot.name}`}
+                                            >
+                                                <Minus color="#FFFFFF" size={18} strokeWidth={2.5} />
+                                                <Text style={styles.withdrawButtonText}>Withdraw</Text>
+                                            </Pressable>
+                                        </View>
+                                    </View>
+                                ))}
+                            </View>
+                        )}
+                    </ScrollView>
+
+                    {/* Create Pot Button */}
+                    <Pressable
+                        style={styles.createButton}
+                        onPress={handleOpenBottomSheet}
+                        accessible={true}
+                        accessibilityRole="button"
+                        accessibilityLabel="Create new pot"
+                    >
+                        <Plus color="#000000" size={24} strokeWidth={2.5} />
+                        <Text style={styles.createButtonText}>Create New Pot</Text>
+                    </Pressable>
+
+                    {/* Pot Bottom Sheet */}
+                    <PotBottomSheet ref={bottomSheetRef} onPotAdded={handlePotAdded} currencySymbol={currencySymbol} />
+
+                    {/* Amount Input Bottom Sheet */}
+                    <BottomSheet
+                        ref={amountSheetRef}
+                        index={-1}
+                        snapPoints={['75%']}
+                        enablePanDownToClose
+                        backgroundStyle={styles.bottomSheetBackground}
+                        handleIndicatorStyle={styles.handleIndicator}
+                        keyboardBehavior="interactive"
+                        keyboardBlurBehavior="restore"
+                        android_keyboardInputMode="adjustResize"
+                    >
+                        <BottomSheetScrollView contentContainerStyle={styles.sheetContent}>
+                            {/* Header with Done button */}
+                            <View style={styles.sheetHeader}>
+                                <Text style={styles.sheetTitle}>
+                                    {amountModalMode === 'deposit' ? 'Deposit to Pot' : 'Withdraw from Pot'}
+                                </Text>
+                                <Pressable
+                                    onPress={() => { Keyboard.dismiss(); amountSheetRef.current?.close(); }}
+                                    style={styles.doneButton}
+                                    accessible={true}
+                                    accessibilityRole="button"
+                                    accessibilityLabel="Close amount input"
+                                >
+                                    <Text style={styles.doneButtonText}>Done</Text>
+                                </Pressable>
+                            </View>
+
+                            {/* Amount Input */}
+                            <View style={styles.inputGroup}>
+                                <Text style={styles.inputLabel}>Amount</Text>
+                                <View style={styles.inputWithPrefix}>
+                                    <Text style={styles.inputPrefix}>{currencySymbol}</Text>
+                                    <BottomSheetTextInput
+                                        style={styles.amountTextInput}
+                                        placeholder="0.00"
+                                        placeholderTextColor="#666666"
+                                        keyboardType="decimal-pad"
+                                        returnKeyType="done"
+                                        onSubmitEditing={() => Keyboard.dismiss()}
+                                        value={amountInput}
+                                        onChangeText={setAmountInput}
+                                        inputAccessoryViewID={INPUT_ACCESSORY_ID}
+                                        accessible={true}
+                                        accessibilityLabel="Enter amount"
+                                    />
+                                </View>
+                            </View>
+
+                            {/* Action Buttons */}
+                            <View style={styles.sheetButtonRow}>
+                                <Pressable
+                                    style={styles.sheetCancelButton}
+                                    onPress={() => amountSheetRef.current?.close()}
+                                    accessible={true}
+                                    accessibilityRole="button"
+                                    accessibilityLabel="Cancel"
+                                >
+                                    <Text style={styles.sheetCancelButtonText}>Cancel</Text>
+                                </Pressable>
+                                <Pressable
+                                    style={[
+                                        styles.sheetConfirmButton,
+                                        amountModalMode === 'deposit'
+                                            ? styles.depositConfirmButton
+                                            : styles.withdrawConfirmButton,
+                                        amountLoading && styles.buttonDisabled,
+                                    ]}
+                                    onPress={handleAmountSubmit}
+                                    disabled={amountLoading}
+                                    accessible={true}
+                                    accessibilityRole="button"
+                                    accessibilityLabel={amountModalMode === 'deposit' ? 'Confirm deposit' : 'Confirm withdrawal'}
+                                >
+                                    {amountLoading ? (
+                                        <ActivityIndicator color="#000000" size="small" />
+                                    ) : (
+                                        <Text
+                                            style={[
+                                                styles.sheetConfirmButtonText,
+                                                amountModalMode === 'withdraw' && styles.withdrawConfirmText,
+                                            ]}
+                                        >
+                                            {amountModalMode === 'deposit' ? 'Deposit' : 'Withdraw'}
+                                        </Text>
+                                    )}
+                                </Pressable>
+                            </View>
+
+                        </BottomSheetScrollView>
+                    </BottomSheet>
+                </View>
+            </BottomSheetModalProvider>
+            <KeyboardDoneBar nativeID={INPUT_ACCESSORY_ID} />
+        </GestureHandlerRootView>
+    );
+}
+
+const styles = StyleSheet.create({
+    container: {
+        flex: 1,
+        backgroundColor: '#111827',
+    },
+    scrollView: {
+        flex: 1,
+    },
+    loadingContainer: {
+        flex: 1,
+        backgroundColor: '#111827',
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    content: {
+        padding: 20,
+        paddingBottom: 100,
+    },
+    header: {
+        marginBottom: 32,
+    },
+    headerTitle: {
+        fontSize: 32,
+        fontWeight: '700',
+        color: '#FFFFFF',
+        marginBottom: 8,
+        fontFamily: 'Inter_700Bold',
+    },
+    headerSubtitle: {
+        fontSize: 16,
+        color: '#10B981',
+        fontFamily: 'Inter_600SemiBold',
+    },
+    emptyState: {
+        alignItems: 'center',
+        justifyContent: 'center',
+        paddingVertical: 80,
+        gap: 16,
+    },
+    emptyStateTitle: {
+        fontSize: 20,
+        fontWeight: '600',
+        color: '#FFFFFF',
+        fontFamily: 'Inter_600SemiBold',
+    },
+    emptyStateText: {
+        fontSize: 14,
+        color: '#666666',
+        textAlign: 'center',
+        paddingHorizontal: 40,
+        fontFamily: 'Inter_400Regular',
+    },
+    potsList: {
+        gap: 16,
+    },
+    potCard: {
+        backgroundColor: '#1F2937',
+        borderRadius: 16,
+        padding: 20,
+    },
+    potHeader: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 8,
+        marginBottom: 12,
+    },
+    potTitle: {
+        fontSize: 16,
+        color: '#FFFFFF',
+        fontWeight: '600',
+        fontFamily: 'Inter_600SemiBold',
+        flex: 1,
+    },
+    potTitleInput: {
+        fontSize: 16,
+        color: '#FFFFFF',
+        fontWeight: '600',
+        fontFamily: 'Inter_600SemiBold',
+        flex: 1,
+        backgroundColor: '#222222',
+        borderRadius: 8,
+        paddingHorizontal: 12,
+        paddingVertical: 6,
+    },
+    deleteButton: {
+        marginLeft: 'auto',
+        padding: 8,
+    },
+    potAmount: {
+        fontSize: 32,
+        fontWeight: '700',
+        color: '#FFFFFF',
+        marginBottom: 4,
+        fontFamily: 'Inter_700Bold',
+    },
+    potLabel: {
+        fontSize: 12,
+        color: '#666666',
+        fontFamily: 'Inter_400Regular',
+        marginBottom: 16,
+    },
+    actionRow: {
+        flexDirection: 'row',
+        gap: 12,
+    },
+    depositButton: {
+        flex: 1,
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 6,
+        backgroundColor: '#10B981',
+        borderRadius: 10,
+        paddingVertical: 12,
+    },
+    depositButtonText: {
+        fontSize: 14,
+        fontWeight: '600',
+        color: '#000000',
+        fontFamily: 'Inter_600SemiBold',
+    },
+    withdrawButton: {
+        flex: 1,
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 6,
+        backgroundColor: '#666666',
+        borderRadius: 10,
+        paddingVertical: 12,
+    },
+    withdrawButtonText: {
+        fontSize: 14,
+        fontWeight: '600',
+        color: '#FFFFFF',
+        fontFamily: 'Inter_600SemiBold',
+    },
+    createButton: {
+        position: 'absolute',
+        bottom: 20,
+        left: 20,
+        right: 20,
+        backgroundColor: '#10B981',
+        borderRadius: 12,
+        paddingVertical: 16,
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 8,
+    },
+    createButtonText: {
+        color: '#000000',
+        fontSize: 16,
+        fontWeight: '600',
+        fontFamily: 'Inter_600SemiBold',
+    },
+    // BottomSheet styles
+    bottomSheetBackground: {
+        backgroundColor: '#1F2937',
+    },
+    handleIndicator: {
+        backgroundColor: '#666666',
+    },
+    sheetContent: {
+        padding: 20,
+        gap: 24,
+        paddingBottom: 40,
+    },
+    sheetHeader: {
+        flexDirection: 'row',
+        justifyContent: 'space-between',
+        alignItems: 'center',
+    },
+    sheetTitle: {
+        fontSize: 24,
+        fontWeight: '700',
+        color: '#FFFFFF',
+        fontFamily: 'Inter_700Bold',
+    },
+    doneButton: {
+        paddingHorizontal: 12,
+        paddingVertical: 6,
+    },
+    doneButtonText: {
+        fontSize: 16,
+        color: '#10B981',
+        fontWeight: '600',
+        fontFamily: 'Inter_600SemiBold',
+    },
+    inputGroup: {
+        gap: 8,
+    },
+    inputLabel: {
+        fontSize: 14,
+        color: '#FFFFFF',
+        fontWeight: '600',
+        marginLeft: 4,
+        fontFamily: 'Inter_600SemiBold',
+    },
+    inputWithPrefix: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        backgroundColor: '#111827',
+        borderRadius: 12,
+        borderWidth: 1,
+        borderColor: '#222222',
+    },
+    inputPrefix: {
+        fontSize: 16,
+        color: '#10B981',
+        fontWeight: '600',
+        paddingLeft: 16,
+        fontFamily: 'Inter_600SemiBold',
+    },
+    amountTextInput: {
+        flex: 1,
+        fontSize: 18,
+        color: '#FFFFFF',
+        paddingHorizontal: 12,
+        paddingVertical: 16,
+        fontFamily: 'Inter_400Regular',
+        backgroundColor: 'transparent',
+    },
+    sheetButtonRow: {
+        flexDirection: 'row',
+        gap: 12,
+    },
+    sheetCancelButton: {
+        flex: 1,
+        paddingVertical: 14,
+        borderRadius: 10,
+        borderWidth: 1,
+        borderColor: '#333333',
+        alignItems: 'center',
+    },
+    sheetCancelButtonText: {
+        fontSize: 16,
+        color: '#FFFFFF',
+        fontWeight: '600',
+        fontFamily: 'Inter_600SemiBold',
+    },
+    sheetConfirmButton: {
+        flex: 1,
+        paddingVertical: 14,
+        borderRadius: 10,
+        alignItems: 'center',
+    },
+    depositConfirmButton: {
+        backgroundColor: '#10B981',
+    },
+    withdrawConfirmButton: {
+        backgroundColor: '#666666',
+    },
+    sheetConfirmButtonText: {
+        fontSize: 16,
+        color: '#000000',
+        fontWeight: '600',
+        fontFamily: 'Inter_600SemiBold',
+    },
+    withdrawConfirmText: {
+        color: '#FFFFFF',
+    },
+    buttonDisabled: {
+        opacity: 0.7,
+    },
+});

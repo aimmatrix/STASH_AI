@@ -1,0 +1,235 @@
+/**
+ * __tests__/wallet.test.ts
+ *
+ * Unit tests for the critical wallet transfer logic.
+ * Both moveMoneyToPot and withdrawFromPot use an atomic Supabase RPC
+ * (transfer_to_pot / withdraw_from_pot) — the wallet deduction and pot
+ * update happen in a single DB transaction, so there is no two-step
+ * rollback risk at the JS layer. Tests verify the observable contract:
+ * success path returns correct balances; error paths return { success: false }
+ * and never reach the audit-log insert.
+ */
+
+import { moveMoneyToPot, withdrawFromPot } from '../lib/wallet';
+
+jest.mock('../lib/supabase', () => ({
+  supabase: {
+    from: jest.fn(),
+    rpc: jest.fn(),
+    auth: { getUser: jest.fn() },
+  },
+}));
+
+// Import the mocked module so we can configure it per-test
+const { supabase } = require('../lib/supabase') as {
+  supabase: {
+    from: jest.MockedFunction<any>;
+    rpc: jest.MockedFunction<any>;
+    auth: { getUser: jest.MockedFunction<any> };
+  };
+};
+
+/** Configures supabase.from() to return a chainable that resolves insert(). */
+function mockFromInsert(error: any = null) {
+  supabase.from.mockReturnValue({
+    insert: jest.fn().mockResolvedValue({ error }),
+  });
+}
+
+// ---------------------------------------------------------------------------
+// moveMoneyToPot
+// ---------------------------------------------------------------------------
+
+describe('moveMoneyToPot', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockFromInsert(); // audit-log insert succeeds by default
+  });
+
+  it('returns error when amount is 0', async () => {
+    const result = await moveMoneyToPot('user-1', 0, 'pot-1');
+
+    expect(result.success).toBe(false);
+    expect(result.error).toMatch(/greater than zero/i);
+    expect(supabase.rpc).not.toHaveBeenCalled();
+  });
+
+  it('returns error when amount is negative', async () => {
+    const result = await moveMoneyToPot('user-1', -50, 'pot-1');
+
+    expect(result.success).toBe(false);
+    expect(result.error).toMatch(/greater than zero/i);
+    expect(supabase.rpc).not.toHaveBeenCalled();
+  });
+
+  it('returns error when wallet balance is insufficient', async () => {
+    supabase.rpc.mockResolvedValue({
+      data: null,
+      error: { message: 'Insufficient funds: wallet balance too low' },
+    });
+
+    const result = await moveMoneyToPot('user-1', 500, 'pot-1');
+
+    expect(result.success).toBe(false);
+    expect(result.error).toBe('Insufficient funds in wallet');
+  });
+
+  it('returns error when pot is not found', async () => {
+    supabase.rpc.mockResolvedValue({
+      data: null,
+      error: { message: 'Pot not found' },
+    });
+
+    const result = await moveMoneyToPot('user-1', 50, 'nonexistent-pot');
+
+    expect(result.success).toBe(false);
+    expect(result.error).toBe('Pot not found');
+  });
+
+  it('successfully transfers funds when balance is sufficient', async () => {
+    supabase.rpc.mockResolvedValue({
+      data: { new_wallet_balance: 50, new_pot_amount: 150 },
+      error: null,
+    });
+
+    const result = await moveMoneyToPot('user-1', 100, 'pot-1', 'Savings');
+
+    expect(result.success).toBe(true);
+    expect(supabase.rpc).toHaveBeenCalledWith('transfer_to_pot', {
+      p_user_id: 'user-1',
+      p_pot_id: 'pot-1',
+      p_amount: 100,
+    });
+  });
+
+  it('returns correct newWalletBalance and newPotAmount on success', async () => {
+    supabase.rpc.mockResolvedValue({
+      data: { new_wallet_balance: 75.50, new_pot_amount: 224.50 },
+      error: null,
+    });
+
+    const result = await moveMoneyToPot('user-1', 100, 'pot-1');
+
+    expect(result.success).toBe(true);
+    expect(result.newWalletBalance).toBe(75.50);
+    expect(result.newPotAmount).toBe(224.50);
+  });
+
+  it('returns error with no partial state when RPC transfer fails (rollback behaviour)', async () => {
+    // Simulates any mid-transaction failure in the DB.
+    // Because the RPC is atomic, the wallet deduction is automatically
+    // rolled back — no separate rollback step is needed at the JS layer.
+    // Observable guarantee: the function returns an error AND the
+    // audit-log insert (supabase.from) is never called.
+    supabase.rpc.mockResolvedValue({
+      data: null,
+      error: { message: 'unexpected database error' },
+    });
+
+    const result = await moveMoneyToPot('user-1', 50, 'pot-1');
+
+    expect(result.success).toBe(false);
+    expect(result.error).toContain('Transfer failed');
+    expect(supabase.from).not.toHaveBeenCalled(); // no audit log on transfer failure
+  });
+
+  it('still succeeds even if the audit-log transaction insert fails', async () => {
+    supabase.rpc.mockResolvedValue({
+      data: { new_wallet_balance: 50, new_pot_amount: 100 },
+      error: null,
+    });
+    // Insert fails, but that's a non-fatal warning
+    mockFromInsert({ message: 'DB write error' });
+
+    const result = await moveMoneyToPot('user-1', 50, 'pot-1');
+
+    expect(result.success).toBe(true);
+    expect(result.newWalletBalance).toBe(50);
+    expect(result.newPotAmount).toBe(100);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// withdrawFromPot
+// ---------------------------------------------------------------------------
+
+describe('withdrawFromPot', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockFromInsert();
+  });
+
+  it('returns error when amount is 0', async () => {
+    const result = await withdrawFromPot('user-1', 0, 'pot-1');
+
+    expect(result.success).toBe(false);
+    expect(result.error).toMatch(/greater than zero/i);
+    expect(supabase.rpc).not.toHaveBeenCalled();
+  });
+
+  it('returns error when amount is negative', async () => {
+    const result = await withdrawFromPot('user-1', -10, 'pot-1');
+
+    expect(result.success).toBe(false);
+    expect(result.error).toMatch(/greater than zero/i);
+    expect(supabase.rpc).not.toHaveBeenCalled();
+  });
+
+  it('returns error when pot is empty', async () => {
+    supabase.rpc.mockResolvedValue({
+      data: null,
+      error: { message: 'Pot is empty' },
+    });
+
+    const result = await withdrawFromPot('user-1', 50, 'pot-1');
+
+    expect(result.success).toBe(false);
+    expect(result.error).toBe('Pot is empty');
+  });
+
+  it('successfully withdraws when pot has sufficient funds', async () => {
+    supabase.rpc.mockResolvedValue({
+      data: { new_wallet_balance: 150, new_pot_amount: 50, actual_amount: 100 },
+      error: null,
+    });
+
+    const result = await withdrawFromPot('user-1', 100, 'pot-1', 'Savings');
+
+    expect(result.success).toBe(true);
+    expect(result.newWalletBalance).toBe(150);
+    expect(result.newPotAmount).toBe(50);
+    expect(supabase.rpc).toHaveBeenCalledWith('withdraw_from_pot', {
+      p_user_id: 'user-1',
+      p_pot_id: 'pot-1',
+      p_amount: 100,
+    });
+  });
+
+  it('clamps withdrawal to available pot amount — never over-withdraws', async () => {
+    // The RPC clamps: pot only had £30, user requested £100.
+    // actual_amount reflects the real amount moved.
+    supabase.rpc.mockResolvedValue({
+      data: { new_wallet_balance: 130, new_pot_amount: 0, actual_amount: 30 },
+      error: null,
+    });
+
+    const result = await withdrawFromPot('user-1', 100, 'pot-1');
+
+    expect(result.success).toBe(true);
+    expect(result.newPotAmount).toBe(0);        // pot fully drained
+    expect(result.newWalletBalance).toBe(130);  // only the clamped £30 was returned
+  });
+
+  it('returns error with no partial state when RPC withdrawal fails (rollback behaviour)', async () => {
+    supabase.rpc.mockResolvedValue({
+      data: null,
+      error: { message: 'connection timeout' },
+    });
+
+    const result = await withdrawFromPot('user-1', 50, 'pot-1');
+
+    expect(result.success).toBe(false);
+    expect(result.error).toContain('Withdrawal failed');
+    expect(supabase.from).not.toHaveBeenCalled(); // no audit log on failure
+  });
+});

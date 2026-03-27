@@ -1,0 +1,166 @@
+import { Link } from 'expo-router';
+import { useCallback, useState } from 'react';
+import {
+    ActivityIndicator,
+    Image,
+    KeyboardAvoidingView,
+    Platform,
+    Pressable,
+    StyleSheet,
+    Text,
+    TextInput,
+    View,
+} from 'react-native';
+import { KeyboardDoneBar } from '../../components/KeyboardDoneBar';
+import { SocialAuthButtons } from '../../components/SocialAuthButtons';
+import { useAuth } from '../../context/AuthContext';
+import { authStyles } from '../../styles/authStyles';
+
+const INPUT_ACCESSORY_ID = 'loginInputs';
+
+export default function LoginScreen() {
+    const [email, setEmail] = useState('');
+    const [password, setPassword] = useState('');
+    const [loading, setLoading] = useState(false);
+    const [error, setError] = useState('');
+    const { signIn } = useAuth();
+
+    const onEmailChange = useCallback((text: string) => setEmail(text), []);
+    const onPasswordChange = useCallback((text: string) => setPassword(text), []);
+
+    const handleLogin = async () => {
+        setError('');
+        if (!email || !password) {
+            setError('Please fill in all fields');
+            return;
+        }
+
+        const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+        if (!emailRegex.test(email)) {
+            setError('Please enter a valid email address');
+            return;
+        }
+
+        setLoading(true);
+        const { error: signInError } = await signIn(email, password);
+        setLoading(false);
+
+        if (signInError) {
+            setError(signInError.message);
+        }
+    };
+
+    return (
+        <KeyboardAvoidingView
+            behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+            style={authStyles.container}
+        >
+            <View style={authStyles.inner}>
+                {/* Logo */}
+                <View style={authStyles.logoContainer}>
+                    <Image
+                        source={require('../../pictures/Icon.png')}
+                        style={authStyles.logo}
+                    />
+                    <Text style={styles.title}>Stash AI</Text>
+                    <Text style={authStyles.subtitle}>Welcome back</Text>
+                </View>
+
+                {/* Social Sign-In */}
+                <SocialAuthButtons onError={setError} />
+
+                {/* Form */}
+                <View style={authStyles.form}>
+                    <TextInput
+                        style={authStyles.input}
+                        placeholder="Email"
+                        placeholderTextColor="#666666"
+                        value={email}
+                        onChangeText={onEmailChange}
+                        autoCapitalize="none"
+                        keyboardType="email-address"
+                        autoCorrect={false}
+                        inputAccessoryViewID={INPUT_ACCESSORY_ID}
+                        accessible={true}
+                        accessibilityLabel="Email address"
+                    />
+                    <TextInput
+                        style={authStyles.input}
+                        placeholder="Password"
+                        placeholderTextColor="#666666"
+                        value={password}
+                        onChangeText={onPasswordChange}
+                        secureTextEntry
+                        autoCorrect={false}
+                        textContentType="password"
+                        inputAccessoryViewID={INPUT_ACCESSORY_ID}
+                        accessible={true}
+                        accessibilityLabel="Password"
+                    />
+
+                    {error ? (
+                        <View style={authStyles.errorContainer}>
+                            <Text style={authStyles.errorText}>{error}</Text>
+                        </View>
+                    ) : null}
+
+                    <Pressable
+                        style={[authStyles.button, loading && authStyles.buttonDisabled]}
+                        onPress={handleLogin}
+                        disabled={loading}
+                        accessible={true}
+                        accessibilityRole="button"
+                        accessibilityLabel="Sign in"
+                    >
+                        {loading ? (
+                            <ActivityIndicator color="#000000" />
+                        ) : (
+                            <Text style={authStyles.buttonText}>Sign In</Text>
+                        )}
+                    </Pressable>
+                </View>
+
+                {/* Forgot Password */}
+                <View style={styles.forgotRow}>
+                    <Link href="/(auth)/forgot-password" asChild>
+                        <Pressable
+                            accessible={true}
+                            accessibilityRole="link"
+                            accessibilityLabel="Forgot password"
+                        >
+                            <Text style={authStyles.link}>Forgot Password?</Text>
+                        </Pressable>
+                    </Link>
+                </View>
+
+                {/* Footer */}
+                <View style={authStyles.footer}>
+                    <Text style={authStyles.footerText}>Don&apos;t have an account? </Text>
+                    <Link href="/(auth)/signup" asChild>
+                        <Pressable
+                            accessible={true}
+                            accessibilityRole="link"
+                            accessibilityLabel="Create an account"
+                        >
+                            <Text style={authStyles.link}>Sign Up</Text>
+                        </Pressable>
+                    </Link>
+                </View>
+            </View>
+            <KeyboardDoneBar nativeID={INPUT_ACCESSORY_ID} />
+        </KeyboardAvoidingView>
+    );
+}
+
+const styles = StyleSheet.create({
+    title: {
+        fontSize: 28,
+        fontWeight: 'bold',
+        color: '#FFFFFF',
+        textAlign: 'center',
+    },
+    forgotRow: {
+        alignItems: 'center',
+        marginTop: 12,
+    },
+});

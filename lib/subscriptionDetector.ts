@@ -1,0 +1,264 @@
+import { scheduleSubscriptionReminder } from './subscriptionNotifications';
+import { supabase } from './supabase';
+
+export interface DetectedSubscription {
+    merchant: string;
+    amount: number;
+    category: string;
+    occurrences: number;
+    averageAmount: number;
+    lastSeen: string;
+    estimatedBillingDay: number;
+    suggestedCycle: 'weekly' | 'biweekly' | 'monthly';
+}
+
+export interface Subscription {
+    id: string;
+    user_id: string;
+    merchant: string;
+    amount: number;
+    category: string;
+    billing_day: number;
+    cycle: 'weekly' | 'biweekly' | 'monthly';
+    next_billing_date: string;
+    is_active: boolean;
+    created_at: string;
+}
+
+/**
+ * Scans the last 60 days of transactions for recurring payments.
+ * Groups by merchant + similar amount, looking for 2+ occurrences.
+ * Excludes merchants already in the subscriptions table.
+ */
+export async function detectRecurringPayments(): Promise<DetectedSubscription[]> {
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) return [];
+
+    // 1. Fetch last 60 days of negative (spending) transactions
+    const sixtyDaysAgo = new Date();
+    sixtyDaysAgo.setDate(sixtyDaysAgo.getDate() - 60);
+
+    const { data: transactions, error: txError } = await supabase
+        .from('transactions')
+        .select('merchant, amount, category, created_at')
+        .eq('user_id', user.id)
+        .lt('amount', 0)
+        .gte('created_at', sixtyDaysAgo.toISOString())
+        .order('created_at', { ascending: true });
+
+    if (txError || !transactions || transactions.length === 0) {
+        if (__DEV__) console.log('[SubDetector] No transactions or error:', txError?.message);
+        return [];
+    }
+
+    // 2. Fetch existing subscriptions to exclude
+    const { data: existingSubs } = await supabase
+        .from('subscriptions')
+        .select('merchant')
+        .eq('user_id', user.id)
+        .eq('is_active', true);
+
+    const existingMerchants = new Set(
+        (existingSubs || []).filter(s => s.merchant).map(s => s.merchant.toLowerCase().trim())
+    );
+
+    // 3. Group transactions by merchant name (case-insensitive)
+    const merchantGroups: Record<string, {
+        amounts: number[];
+        dates: Date[];
+        category: string;
+        merchant: string;
+    }> = {};
+
+    for (const tx of transactions) {
+        const merchantName = (tx.merchant || '').trim();
+        if (!merchantName) continue;
+
+        const key = merchantName.toLowerCase();
+
+        // Skip if already tracked as a subscription
+        if (existingMerchants.has(key)) continue;
+
+        if (!merchantGroups[key]) {
+            merchantGroups[key] = {
+                amounts: [],
+                dates: [],
+                category: tx.category || 'Other',
+                merchant: merchantName,
+            };
+        }
+
+        merchantGroups[key].amounts.push(Math.abs(Number(tx.amount)));
+        merchantGroups[key].dates.push(new Date(tx.created_at));
+    }
+
+    // 4. Filter for recurring patterns (2+ occurrences with similar amounts)
+    const detected: DetectedSubscription[] = [];
+
+    for (const [_, group] of Object.entries(merchantGroups)) {
+        if (group.amounts.length < 2) continue;
+
+        // Check if amounts are similar (within 10% tolerance)
+        const avgAmount = group.amounts.reduce((a, b) => a + b, 0) / group.amounts.length;
+        const allSimilar = group.amounts.every(
+            a => Math.abs(a - avgAmount) / avgAmount < 0.1
+        );
+
+        if (!allSimilar) continue;
+
+        // Estimate billing day from the most recent date
+        const lastDate = group.dates[group.dates.length - 1];
+        const billingDay = lastDate.getDate();
+
+        // Estimate cycle based on average gap
+        let suggestedCycle: 'weekly' | 'biweekly' | 'monthly' = 'monthly';
+        if (group.dates.length >= 2) {
+            const gaps: number[] = [];
+            for (let i = 1; i < group.dates.length; i++) {
+                const diffDays = Math.round(
+                    (group.dates[i].getTime() - group.dates[i - 1].getTime()) / (1000 * 60 * 60 * 24)
+                );
+                gaps.push(diffDays);
+            }
+            const avgGap = gaps.reduce((a, b) => a + b, 0) / gaps.length;
+
+            if (avgGap <= 10) suggestedCycle = 'weekly';
+            else if (avgGap <= 20) suggestedCycle = 'biweekly';
+            else suggestedCycle = 'monthly';
+        }
+
+        detected.push({
+            merchant: group.merchant,
+            amount: Math.round(avgAmount * 100) / 100,
+            category: group.category,
+            occurrences: group.amounts.length,
+            averageAmount: Math.round(avgAmount * 100) / 100,
+            lastSeen: lastDate.toISOString(),
+            estimatedBillingDay: billingDay,
+            suggestedCycle,
+        });
+    }
+
+    if (__DEV__) console.log(`[SubDetector] Found ${detected.length} potential subscriptions`);
+    return detected;
+}
+
+/**
+ * Adds a confirmed subscription to the subscriptions table.
+ */
+export async function confirmSubscription(
+    merchant: string,
+    amount: number,
+    category: string,
+    billingDay: number,
+    cycle: 'weekly' | 'biweekly' | 'monthly',
+    nextBillingDateOverride?: Date
+): Promise<boolean> {
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) return false;
+
+    // Use the caller-provided date or calculate from billing day
+    const nextBillingDate = nextBillingDateOverride || getNextBillingDate(billingDay, cycle);
+
+    const { data: insertedData, error } = await supabase
+        .from('subscriptions')
+        .insert({
+            user_id: user.id,
+            name: merchant,
+            merchant,
+            amount,
+            category,
+            billing_day: billingDay,
+            cycle,
+            next_billing_date: nextBillingDate.toISOString(),
+            is_active: true,
+        })
+        .select('id')
+        .single();
+
+    if (error) {
+        if (__DEV__) console.error('[SubDetector] Insert error:', error.message);
+        return false;
+    }
+
+    if (__DEV__) console.log(`[SubDetector] ✅ Subscription confirmed: ${merchant}`);
+
+    // Schedule notification 48h before billing
+    if (insertedData?.id) {
+        await scheduleSubscriptionReminder(
+            insertedData.id,
+            merchant,
+            amount,
+            nextBillingDate.toISOString()
+        );
+    }
+
+    return true;
+}
+
+/**
+ * Returns all active subscriptions due within the next N days.
+ */
+export async function getUpcomingSubscriptions(withinDays: number = 7): Promise<Subscription[]> {
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) return [];
+
+    const futureDate = new Date();
+    futureDate.setDate(futureDate.getDate() + withinDays);
+
+    const { data, error } = await supabase
+        .from('subscriptions')
+        .select('*')
+        .eq('user_id', user.id)
+        .eq('is_active', true)
+        .lte('next_billing_date', futureDate.toISOString())
+        .gte('next_billing_date', new Date().toISOString());
+
+    if (error) {
+        if (__DEV__) console.error('[SubDetector] Fetch upcoming error:', error.message);
+        return [];
+    }
+
+    return (data || []) as Subscription[];
+}
+
+/**
+ * Calculate the total amount of subscriptions due within N days.
+ */
+export async function getUpcomingSubscriptionTotal(withinDays: number = 7): Promise<number> {
+    const upcoming = await getUpcomingSubscriptions(withinDays);
+    return upcoming.reduce((sum, sub) => sum + Number(sub.amount), 0);
+}
+
+function getNextBillingDate(billingDay: number, cycle: 'weekly' | 'biweekly' | 'monthly'): Date {
+    const now = new Date();
+
+    if (cycle === 'weekly') {
+        // Next occurrence of the same weekday
+        const target = new Date(now);
+        target.setDate(target.getDate() + 7);
+        return target;
+    }
+
+    if (cycle === 'biweekly') {
+        const target = new Date(now);
+        target.setDate(target.getDate() + 14);
+        return target;
+    }
+
+    // Monthly: next occurrence of `billingDay`
+    const currentMonth = now.getMonth();
+    const currentYear = now.getFullYear();
+    const lastDay = new Date(currentYear, currentMonth + 1, 0).getDate();
+    const clampedDay = Math.min(billingDay, lastDay);
+
+    let target = new Date(currentYear, currentMonth, clampedDay);
+    if (target <= now) {
+        const nextMonth = currentMonth + 1;
+        const nextYear = nextMonth > 11 ? currentYear + 1 : currentYear;
+        const nextLastDay = new Date(nextYear, (nextMonth % 12) + 1, 0).getDate();
+        target = new Date(nextYear, nextMonth % 12, Math.min(billingDay, nextLastDay));
+    }
+
+    return target;
+}

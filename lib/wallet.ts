@@ -1,0 +1,257 @@
+import { supabase } from './supabase';
+
+// ---------------------------------------------------------------------------
+// Types
+// ---------------------------------------------------------------------------
+
+export interface WalletOperationResult {
+    success: boolean;
+    error?: string;
+    /** Updated manual_wallet_balance after the operation */
+    newWalletBalance?: number;
+    /** Updated pot amount_locked after the operation */
+    newPotAmount?: number;
+}
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+/**
+ * Fetch the current manual_wallet_balance for a user.
+ * Falls back to wallet_balance if manual_wallet_balance hasn't been seeded yet.
+ */
+export async function getManualWalletBalance(userId: string): Promise<number> {
+    const { data, error } = await supabase
+        .from('profiles')
+        .select('manual_wallet_balance, wallet_balance')
+        .eq('id', userId)
+        .single();
+
+    if (error || !data) return 0;
+
+    const manual = Number(data.manual_wallet_balance);
+    if (!isNaN(manual) && manual !== 0) return manual;
+
+    // Fallback for users who haven't migrated yet
+    return Number(data.wallet_balance) || 0;
+}
+
+/**
+ * Persist both manual_wallet_balance AND legacy wallet_balance to keep them
+ * in sync until wallet_balance is fully deprecated.
+ */
+async function setWalletBalance(userId: string, newBalance: number) {
+    return supabase
+        .from('profiles')
+        .update({
+            manual_wallet_balance: newBalance,
+            wallet_balance: newBalance, // keep legacy column in sync
+        })
+        .eq('id', userId);
+}
+
+// ---------------------------------------------------------------------------
+// Core Operations
+// ---------------------------------------------------------------------------
+
+/**
+ * **moveMoneyToPot** — Transfer funds from the user's manual wallet into a pot.
+ *
+ * 1. Validates sufficient funds in `manual_wallet_balance`.
+ * 2. Subtracts `amount` from `manual_wallet_balance`.
+ * 3. Adds `amount` to `pots.amount_locked`.
+ * 4. Inserts a **'Manual Stash'** transaction for the audit trail.
+ *
+ * @param userId  Authenticated user's ID
+ * @param amount  Positive number to transfer
+ * @param potId   Target pot ID
+ * @param potName Optional pot name for the transaction description
+ */
+export async function moveMoneyToPot(
+    userId: string,
+    amount: number,
+    potId: string,
+    potName?: string,
+): Promise<WalletOperationResult> {
+    try {
+        // ── Validate ─────────────────────────────────────────────────
+        if (amount <= 0) {
+            return { success: false, error: 'Amount must be greater than zero' };
+        }
+
+        // ── 1-3. Atomic balance check + transfer via RPC ─────────────
+        // The SQL function locks both rows, checks funds, and updates
+        // both wallet columns and the pot in a single transaction —
+        // eliminating the read-then-write race condition.
+        const { data: rpcData, error: rpcError } = await supabase.rpc('transfer_to_pot', {
+            p_user_id: userId,
+            p_pot_id: potId,
+            p_amount: amount,
+        });
+
+        if (rpcError) {
+            const msg = rpcError.message || '';
+            if (msg.includes('Insufficient funds')) {
+                return { success: false, error: 'Insufficient funds in wallet' };
+            }
+            if (msg.includes('Pot not found')) {
+                return { success: false, error: 'Pot not found' };
+            }
+            return { success: false, error: `Transfer failed: ${msg}` };
+        }
+
+        const newWalletBalance = Number(rpcData.new_wallet_balance);
+        const newPotAmount = Number(rpcData.new_pot_amount);
+
+        // ── 4. Log "Manual Stash" transaction ────────────────────────
+        const label = potName ? `Stashed to ${potName}` : 'Stashed to Pot';
+
+        const { error: txError } = await supabase
+            .from('transactions')
+            .insert({
+                user_id: userId,
+                amount: -amount, // negative = money left wallet
+                merchant: label,
+                category: 'Manual Stash',
+                is_one_off: false,
+                created_at: new Date().toISOString(),
+            });
+
+        if (txError) {
+            console.warn('[Wallet] Transaction log failed (non-fatal):', txError.message);
+        }
+
+        return {
+            success: true,
+            newWalletBalance,
+            newPotAmount,
+        };
+    } catch (err) {
+        const message = err instanceof Error ? err.message : 'Unknown error';
+        console.error('[Wallet] moveMoneyToPot failed:', message);
+        return { success: false, error: message };
+    }
+}
+
+/**
+ * **withdrawFromPot** — Transfer funds from a pot back into the user's manual wallet.
+ *
+ * 1. Validates sufficient funds in the pot.
+ * 2. Subtracts `amount` from `pots.amount_locked`.
+ * 3. Adds `amount` to `manual_wallet_balance`.
+ * 4. Inserts a **'Manual Stash'** reversal transaction for the audit trail.
+ *
+ * @param userId  Authenticated user's ID
+ * @param amount  Positive number to transfer
+ * @param potId   Source pot ID
+ * @param potName Optional pot name for the transaction description
+ */
+export async function withdrawFromPot(
+    userId: string,
+    amount: number,
+    potId: string,
+    potName?: string,
+): Promise<WalletOperationResult> {
+    try {
+        if (amount <= 0) {
+            return { success: false, error: 'Amount must be greater than zero' };
+        }
+
+        // ── 1-5. Atomic clamp + transfer via RPC ─────────────────────
+        // The SQL function locks the pot row, clamps the withdrawal to
+        // what's available, and updates both the pot and wallet columns
+        // in a single transaction. actual_amount reflects the true
+        // (clamped) amount moved, used for the audit log below.
+        const { data: rpcData, error: rpcError } = await supabase.rpc('withdraw_from_pot', {
+            p_user_id: userId,
+            p_pot_id: potId,
+            p_amount: amount,
+        });
+
+        if (rpcError) {
+            const msg = rpcError.message || '';
+            if (msg.includes('Pot is empty')) {
+                return { success: false, error: 'Pot is empty' };
+            }
+            if (msg.includes('Pot not found')) {
+                return { success: false, error: 'Pot not found' };
+            }
+            return { success: false, error: `Withdrawal failed: ${msg}` };
+        }
+
+        const newWalletBalance = Number(rpcData.new_wallet_balance);
+        const newPotAmount = Number(rpcData.new_pot_amount);
+        const actualWithdraw = Number(rpcData.actual_amount);
+
+        // ── 4. Log transaction ───────────────────────────────────────
+        const label = potName ? `Withdrawn from ${potName}` : 'Withdrawn from Pot';
+
+        const { error: txError } = await supabase
+            .from('transactions')
+            .insert({
+                user_id: userId,
+                amount: actualWithdraw, // positive = money returned to wallet
+                merchant: label,
+                category: 'Manual Stash',
+                is_one_off: false,
+                created_at: new Date().toISOString(),
+            });
+
+        if (txError) {
+            console.warn('[Wallet] Transaction log failed (non-fatal):', txError.message);
+        }
+
+        return {
+            success: true,
+            newWalletBalance,
+            newPotAmount,
+        };
+    } catch (err) {
+        const message = err instanceof Error ? err.message : 'Unknown error';
+        console.error('[Wallet] withdrawFromPot failed:', message);
+        return { success: false, error: message };
+    }
+}
+
+/**
+ * **returnPotFundsToWallet** — Return all remaining pot funds to the wallet
+ * when a pot is deleted. Does NOT delete the pot itself.
+ */
+export async function returnPotFundsToWallet(
+    userId: string,
+    potAmount: number,
+    potName?: string,
+): Promise<WalletOperationResult> {
+    try {
+        if (potAmount <= 0) {
+            return { success: true, newWalletBalance: await getManualWalletBalance(userId) };
+        }
+
+        const currentWallet = await getManualWalletBalance(userId);
+        const newWalletBalance = currentWallet + potAmount;
+        const { error: walletError } = await setWalletBalance(userId, newWalletBalance);
+
+        if (walletError) {
+            return { success: false, error: `Wallet update failed: ${walletError.message}` };
+        }
+
+        // Log the reversal
+        const label = potName ? `Pot deleted: ${potName}` : 'Pot deleted — funds returned';
+
+        await supabase.from('transactions').insert({
+            user_id: userId,
+            amount: potAmount,
+            merchant: label,
+            category: 'Manual Stash',
+            is_one_off: false,
+            created_at: new Date().toISOString(),
+        });
+
+        return { success: true, newWalletBalance };
+    } catch (err) {
+        const message = err instanceof Error ? err.message : 'Unknown error';
+        console.error('[Wallet] returnPotFundsToWallet failed:', message);
+        return { success: false, error: message };
+    }
+}
