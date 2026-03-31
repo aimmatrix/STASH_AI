@@ -1,18 +1,22 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import BottomSheet from '@gorhom/bottom-sheet';
 import { useFocusEffect } from '@react-navigation/native';
 import * as Haptics from 'expo-haptics';
-import { Menu, Plus, Send } from 'lucide-react-native';
+import { Lightbulb, Menu, Plus, Send, Target, X } from 'lucide-react-native';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
     ActivityIndicator,
     Alert,
     FlatList,
+    Keyboard,
     KeyboardAvoidingView,
+    Modal,
     Platform,
     Pressable,
     StyleSheet,
     Text,
     TextInput,
+    TouchableOpacity,
     View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -22,10 +26,15 @@ import { GoalBottomSheet } from '../../components/GoalBottomSheet';
 import { SimulationCard } from '../../components/SimulationCard';
 import { useAuth } from '../../context/AuthContext';
 import { safeParseGeminiResponse } from '../../lib/api/geminiWrapper';
-import { AtlasResponse, getAtlasResponse } from '../../lib/gemini_v2';
+import { AtlasResponse, getAtlasResponse, getFinancialAdvice } from '../../lib/gemini_v2';
+import { canCreateGoal, canCreatePot, canUseAtlas, incrementAtlasCount } from '../../lib/subscription';
+import { PotBottomSheet } from '../../components/PotBottomSheet';
 import { supabase } from '../../lib/supabase';
+import { ProPaywallModal } from '../../components/ProPaywallModal';
 
 const INPUT_ACCESSORY_ID = 'chatInput';
+const ATLAS_INTRO_KEY = 'atlas_intro_shown';
+const FREE_ATLAS_LIMIT = 5;
 
 interface Message {
     id: string;
@@ -33,6 +42,21 @@ interface Message {
     content: string;
     created_at: string;
     conversation_id?: string;
+    plannerIntent?: 'pot' | 'goal' | null;
+    plannerDismissed?: boolean;
+}
+
+function detectPlannerIntent(text: string): 'pot' | 'goal' | null {
+    const lower = text.toLowerCase();
+    if (/\b(create a pot|sinking fund|set aside|pot for|lock away|save up|savings pot)\b/.test(lower)) return 'pot';
+    if (/\b(savings goal|set a goal|save towards|target of|work towards|saving for|create a goal)\b/.test(lower)) return 'goal';
+    return null;
+}
+
+function getNextResetLabel(): string {
+    const now = new Date();
+    const reset = new Date(now.getFullYear(), now.getMonth() + 1, 1);
+    return reset.toLocaleDateString('en-GB', { day: 'numeric', month: 'long' });
 }
 
 interface FinancialContext {
@@ -70,6 +94,20 @@ export default function Chat() {
     // Modal state
     const bottomSheetRef = useRef<BottomSheet>(null);
     const [goalData, setGoalData] = useState({ name: '', targetAmount: '' });
+    const [paywallVisible, setPaywallVisible] = useState(false);
+    const [atlasUsageWarning, setAtlasUsageWarning] = useState<string | null>(null);
+
+    // Atlas free-tier UI state
+    const [atlasIntroVisible, setAtlasIntroVisible] = useState(false);
+    const [atlasRemaining, setAtlasRemaining] = useState(FREE_ATLAS_LIMIT);
+    const [lastMessageConfirmVisible, setLastMessageConfirmVisible] = useState(false);
+    const pendingLastMessage = useRef('');
+    const bypassLastMsgCheck = useRef(false);
+
+    // Planner state
+    const potSheetRef = useRef<BottomSheet>(null);
+    const [plannerPaywallVisible, setPlannerPaywallVisible] = useState(false);
+    const hasFetchedOpener = useRef(false);
 
     const handleCreateSinkingFund = (simData: NonNullable<AtlasResponse['simulation_data']>) => {
         setGoalData({
@@ -180,11 +218,29 @@ export default function Chat() {
                 } catch (error) {
                     if (__DEV__) console.error('Error fetching context:', error);
                 }
+
+                // Show intro popup for free users on first Atlas visit
+                try {
+                    const atlasStatus = await canUseAtlas();
+                    if (atlasStatus.limit !== Infinity) {
+                        const remaining = Math.max(0, atlasStatus.limit - atlasStatus.used);
+                        setAtlasRemaining(remaining);
+                        const introSeen = await AsyncStorage.getItem(`${ATLAS_INTRO_KEY}_${user.id}`);
+                        if (!introSeen) {
+                            setAtlasIntroVisible(true);
+                        }
+                    }
+                } catch { /* non-fatal */ }
             }
 
             fetchContext();
         }, [user])
     );
+
+    const dismissIntro = useCallback(async () => {
+        setAtlasIntroVisible(false);
+        await AsyncStorage.setItem(`${ATLAS_INTRO_KEY}_${user?.id}`, 'true');
+    }, [user?.id]);
 
     // Load conversations list
     const loadConversations = useCallback(async () => {
@@ -222,7 +278,16 @@ export default function Chat() {
                 .order('created_at', { ascending: false });
 
             if (!error && data) {
-                setMessages(data);
+                // Use DB as authoritative source; dedup by ID in case local state
+                // already has some of these messages from optimistic updates.
+                setMessages(prev => {
+                    const dbIds = new Set(data.map((m: Message) => m.id));
+                    // Keep any locally-added messages not yet in DB (shouldn't happen but safe)
+                    const localOnly = prev.filter(m => !dbIds.has(m.id));
+                    return [...data, ...localOnly].sort(
+                        (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
+                    );
+                });
             }
         } else {
             // No conversation selected - show empty state
@@ -241,6 +306,37 @@ export default function Chat() {
     useEffect(() => {
         loadMessages();
     }, [loadMessages]);
+
+    // Show Atlas opening suggestion when a new empty chat is opened
+    useEffect(() => {
+        if (!currentConversationId || !context || hasFetchedOpener.current) return;
+
+        // Only fire when messages list is empty after loading
+        if (loading || messages.length > 0) return;
+
+        hasFetchedOpener.current = true;
+
+        const fetchOpener = async () => {
+            try {
+                const income = context.monthlyIncome;
+                const sym = context.currencySymbol;
+                const prompt = `In one sentence, give a practical saving recommendation for someone earning ${sym}${income}/month. Be specific and actionable.`;
+                const advice = await getFinancialAdvice([], '', prompt);
+                const openerMsg: Message = {
+                    id: `opener-${currentConversationId}`,
+                    role: 'assistant',
+                    content: advice || "Hi! I'm Atlas, your financial assistant. Ask me anything about your finances.",
+                    created_at: new Date().toISOString(),
+                    conversation_id: currentConversationId,
+                };
+                setMessages(prev => prev.length === 0 ? [openerMsg] : prev);
+            } catch {
+                // Silently fail — empty state is fine
+            }
+        };
+
+        fetchOpener();
+    }, [currentConversationId, loading, messages.length, context]);
 
     // Create new conversation
     const createNewConversation = useCallback(async (firstMessage?: string) => {
@@ -271,11 +367,17 @@ export default function Chat() {
 
     // Start a new chat
     const startNewChat = useCallback(async () => {
+        const atlasCheck = await canUseAtlas();
+        if (!atlasCheck.allowed) {
+            setPaywallVisible(true);
+            return;
+        }
         await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
         const newConv = await createNewConversation();
         if (newConv) {
             setCurrentConversationId(newConv.id);
             setMessages([]);
+            hasFetchedOpener.current = false;
         }
     }, [createNewConversation]);
 
@@ -312,53 +414,38 @@ export default function Chat() {
         return data;
     };
 
-    const sendMessage = useCallback(async () => {
-        if (!inputText.trim() || sending || !context) return;
-
-        const userMessage = inputText.trim();
-        setInputText('');
+    // Core send logic — called both by sendMessage and the last-message confirm modal
+    const executeSend = async (userMessage: string) => {
         setSending(true);
+        setInputText('');
 
-        // Haptic feedback
         await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
 
         let convId = currentConversationId;
+        let newlyCreatedConvId: string | null = null;
 
-        // Create new conversation if none exists
         if (!convId) {
             const newConv = await createNewConversation(userMessage);
-            if (!newConv) {
-                setSending(false);
-                return;
-            }
+            if (!newConv) { setSending(false); return; }
             convId = newConv.id;
-            setCurrentConversationId(convId);
+            newlyCreatedConvId = convId;
         } else {
-            // Update conversation title if this is the first message
             if (messages.length === 0) {
                 const title = userMessage.slice(0, 50) + (userMessage.length > 50 ? '...' : '');
-                await supabase
-                    .from('conversations')
-                    .update({ title })
-                    .eq('id', convId);
-
-                // Update local state
-                setConversations(prev =>
-                    prev.map(c => c.id === convId ? { ...c, title } : c)
-                );
+                await supabase.from('conversations').update({ title }).eq('id', convId);
+                setConversations(prev => prev.map(c => c.id === convId ? { ...c, title } : c));
             }
         }
 
-        // Save user message to Supabase
         const savedUserMsg = await saveMessage('user', userMessage, convId!);
         if (savedUserMsg) {
-            setMessages(prev => [savedUserMsg, ...prev]);
+            setMessages(prev => {
+                if (prev.some(m => m.id === savedUserMsg.id)) return prev;
+                return [savedUserMsg, ...prev];
+            });
         }
 
         try {
-            // Build chat history in Gemini's required format (chronological order)
-            // History entries with JSON content get their text_reply extracted so
-            // Atlas sees coherent dialogue, not raw JSON blobs.
             const history = [...messages].reverse().map(msg => {
                 let text = msg.content;
                 if (msg.role === 'assistant') {
@@ -370,47 +457,101 @@ export default function Chat() {
                 return { role: msg.role === 'user' ? 'user' : 'model', parts: [{ text }] };
             });
 
-            // Call Atlas with full structured context
-            const atlasResponse = await getAtlasResponse(
-                history,
-                {
-                    wallet_balance: context.walletBalance,
-                    monthly_income: context.monthlyIncome,
-                    currency_symbol: context.currencySymbol,
-                    currency_code: context.currencyCode,
-                    region: context.region,
-                    safe_to_spend_today: context.safeToSpend,
-                    true_safe_to_spend: context.trueSafeToSpend,
-                    spent_this_month: context.totalSpentThisMonth,
-                    total_locked_in_pots: context.totalLocked,
-                    upcoming_obligations_total: context.upcomingObligationsTotal,
-                    pots: context.pots,
-                    goals: context.goals,
-                    upcoming_obligations: context.upcomingObligations,
-                    all_obligations: context.obligations,
-                },
-                userMessage,
+            const atlasTimeoutPromise = new Promise<never>((_, reject) =>
+                setTimeout(() => reject(new Error('ATLAS_TIMEOUT')), 20000)
             );
+            const atlasResponse = await Promise.race([
+                getAtlasResponse(
+                    history,
+                    {
+                        wallet_balance: context!.walletBalance,
+                        monthly_income: context!.monthlyIncome,
+                        currency_symbol: context!.currencySymbol,
+                        currency_code: context!.currencyCode,
+                        region: context!.region,
+                        safe_to_spend_today: context!.safeToSpend,
+                        true_safe_to_spend: context!.trueSafeToSpend,
+                        spent_this_month: context!.totalSpentThisMonth,
+                        total_locked_in_pots: context!.totalLocked,
+                        upcoming_obligations_total: context!.upcomingObligationsTotal,
+                        pots: context!.pots,
+                        goals: context!.goals,
+                        upcoming_obligations: context!.upcomingObligations,
+                        all_obligations: context!.obligations,
+                    },
+                    userMessage,
+                ),
+                atlasTimeoutPromise,
+            ]);
 
-            // Persist the full structured response as JSON so renderMessage can
-            // display a simulation card when type === 'simulation'
             const savedAssistantMsg = await saveMessage('assistant', JSON.stringify(atlasResponse), convId!);
             if (savedAssistantMsg) {
-                setMessages(prev => [savedAssistantMsg, ...prev]);
+                const responseText = atlasResponse?.text_reply ?? '';
+                const intent = detectPlannerIntent(responseText);
+                setMessages(prev => {
+                    if (prev.some(m => m.id === savedAssistantMsg.id)) return prev;
+                    return [{ ...savedAssistantMsg, plannerIntent: intent }, ...prev];
+                });
             }
 
-            // Success haptic
+            await incrementAtlasCount();
+            setAtlasRemaining(prev => Math.max(0, prev - 1));
+
             await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
 
-        } catch (error) {
+        } catch (error: any) {
             if (__DEV__) console.error('Error:', error);
-            const errorMsg = await saveMessage('assistant', 'Sorry, I had trouble processing that. Try again?', convId!);
+            const isTimeout = error?.message === 'ATLAS_TIMEOUT';
+            const errContent = isTimeout
+                ? 'Atlas is taking too long to respond. Please try again.'
+                : 'Sorry, I had trouble processing that. Try again?';
+            const errorMsg = await saveMessage('assistant', errContent, convId!);
             if (errorMsg) {
-                setMessages(prev => [errorMsg, ...prev]);
+                setMessages(prev => {
+                    if (prev.some(m => m.id === errorMsg.id)) return prev;
+                    return [errorMsg, ...prev];
+                });
             }
         } finally {
             setSending(false);
+            if (newlyCreatedConvId) setCurrentConversationId(newlyCreatedConvId);
         }
+    };
+
+    const sendMessage = useCallback(async () => {
+        if (!inputText.trim() || sending || !context) return;
+
+        const userMessage = inputText.trim();
+
+        // Check Atlas message limit for free users
+        const atlasCheck = await canUseAtlas();
+        if (!atlasCheck.allowed) {
+            setPaywallVisible(true);
+            return;
+        }
+
+        if (atlasCheck.limit !== Infinity) {
+            const remaining = atlasCheck.limit - atlasCheck.used;
+
+            // Last message — show confirmation modal before sending
+            if (remaining === 1 && !bypassLastMsgCheck.current) {
+                pendingLastMessage.current = userMessage;
+                setLastMessageConfirmVisible(true);
+                return;
+            }
+            bypassLastMsgCheck.current = false;
+
+            // Near-limit warning banner
+            if (remaining === 2) {
+                setAtlasUsageWarning(
+                    `⚠️ After this message you have 1 Atlas message left this month. Resets ${getNextResetLabel()}.`
+                );
+            } else if (remaining > 2) {
+                setAtlasUsageWarning(null);
+            }
+        }
+
+        await executeSend(userMessage);
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [inputText, sending, context, user, messages, currentConversationId, createNewConversation, saveMessage]);
 
@@ -456,6 +597,52 @@ export default function Chat() {
                         </Text>
                     </View>
                 )}
+
+                {/* Inline planner action card */}
+                {item.plannerIntent && !item.plannerDismissed && (
+                    <View style={styles.plannerCard}>
+                        <Pressable
+                            style={styles.plannerDismiss}
+                            onPress={() => setMessages(prev =>
+                                prev.map(m => m.id === item.id ? { ...m, plannerDismissed: true } : m)
+                            )}
+                            hitSlop={8}
+                        >
+                            <X size={14} color="#6B7280" />
+                        </Pressable>
+                        <View style={styles.plannerCardInner}>
+                            {item.plannerIntent === 'pot'
+                                ? <Text style={{ fontSize: 22 }}>🏦</Text>
+                                : <Target size={22} color="#3B82F6" />
+                            }
+                            <View style={{ flex: 1, marginLeft: 10 }}>
+                                <Text style={styles.plannerCardTitle}>
+                                    {item.plannerIntent === 'pot' ? 'Create a Pot' : 'Set a Goal'}
+                                </Text>
+                                <Text style={styles.plannerCardSub}>Tap to set it up in seconds</Text>
+                            </View>
+                        </View>
+                        <Pressable
+                            style={styles.plannerCardBtn}
+                            onPress={async () => {
+                                if (!user) return;
+                                if (item.plannerIntent === 'pot') {
+                                    const allowed = await canCreatePot(user.id);
+                                    if (!allowed) { setPlannerPaywallVisible(true); return; }
+                                    potSheetRef.current?.expand();
+                                } else {
+                                    const allowed = await canCreateGoal(user.id);
+                                    if (!allowed) { setPlannerPaywallVisible(true); return; }
+                                    bottomSheetRef.current?.expand();
+                                }
+                            }}
+                        >
+                            <Text style={styles.plannerCardBtnText}>
+                                {item.plannerIntent === 'pot' ? 'Create Pot' : 'Set Goal'}
+                            </Text>
+                        </Pressable>
+                    </View>
+                )}
             </View>
         );
     };
@@ -486,7 +673,9 @@ export default function Chat() {
                 >
                     <Menu size={24} color="#10B981" />
                 </Pressable>
-                <Text style={styles.headerTitle}>ATLAS</Text>
+                <View style={styles.headerTitlePill}>
+                    <Text style={styles.headerTitle}>ATLAS</Text>
+                </View>
                 <Pressable
                     onPress={startNewChat}
                     hitSlop={10}
@@ -527,6 +716,23 @@ export default function Chat() {
                 }
             />
 
+            {/* Hard-block banner when limit is reached */}
+            {atlasRemaining === 0 && (
+                <Pressable style={styles.usageBlockedBanner} onPress={() => setPaywallVisible(true)}>
+                    <Text style={styles.usageBlockedText}>
+                        You've used all 5 free messages this month. Resets {getNextResetLabel()}.{' '}
+                        <Text style={{ color: '#10B981', fontFamily: 'Inter_600SemiBold' }}>Upgrade to Pro →</Text>
+                    </Text>
+                </Pressable>
+            )}
+
+            {/* Near-limit warning banner */}
+            {atlasUsageWarning && atlasRemaining > 0 && (
+                <Pressable style={styles.usageWarningBanner} onPress={() => setPaywallVisible(true)}>
+                    <Text style={styles.usageWarningText}>{atlasUsageWarning}</Text>
+                </Pressable>
+            )}
+
             {/* Input */}
             <View style={styles.inputContainer}>
                 <TextInput
@@ -541,6 +747,13 @@ export default function Chat() {
                     inputAccessoryViewID={INPUT_ACCESSORY_ID}
                     accessible={true}
                     accessibilityLabel="Type a message to Atlas"
+                    onFocus={async () => {
+                        const check = await canUseAtlas();
+                        if (!check.allowed) {
+                            Keyboard.dismiss();
+                            setPaywallVisible(true);
+                        }
+                    }}
                 />
                 <Pressable
                     style={[styles.sendButton, (!inputText.trim() || sending) && styles.sendButtonDisabled]}
@@ -579,6 +792,84 @@ export default function Chat() {
                 initialName={goalData.name}
                 initialTargetAmount={goalData.targetAmount}
             />
+
+            <PotBottomSheet
+                ref={potSheetRef}
+                onPotAdded={() => {}}
+                currencySymbol={context?.currencySymbol}
+            />
+
+            {/* Pro Paywall */}
+            <ProPaywallModal
+                visible={paywallVisible}
+                onClose={() => setPaywallVisible(false)}
+            />
+
+            {/* Planner feature paywall */}
+            <ProPaywallModal
+                visible={plannerPaywallVisible}
+                onClose={() => setPlannerPaywallVisible(false)}
+            />
+
+            {/* Atlas Intro — shown once on first visit for free users */}
+            <Modal visible={atlasIntroVisible} transparent animationType="fade">
+                <View style={styles.modalOverlay}>
+                    <View style={styles.modalCard}>
+                        <Text style={styles.modalEmoji}>🤖</Text>
+                        <Text style={styles.modalTitle}>Meet Atlas</Text>
+                        <Text style={styles.modalBody}>
+                            As a free user you're only entitled to <Text style={styles.modalHighlight}>{FREE_ATLAS_LIMIT} Atlas messages per month</Text>.
+                            {'\n\n'}These reset on the 1st of each month. Make them count — Atlas can help you budget, plan, and understand your finances.
+                        </Text>
+                        <Text style={styles.modalSubtext}>
+                            {atlasRemaining < FREE_ATLAS_LIMIT
+                                ? `You have ${atlasRemaining} message${atlasRemaining === 1 ? '' : 's'} remaining. Resets ${getNextResetLabel()}.`
+                                : `You have all ${FREE_ATLAS_LIMIT} messages ready to use. Resets ${getNextResetLabel()}.`}
+                        </Text>
+                        <TouchableOpacity style={styles.modalPrimaryBtn} onPress={dismissIntro}>
+                            <Text style={styles.modalPrimaryBtnText}>Got it</Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity style={styles.modalSecondaryBtn} onPress={() => {
+                            dismissIntro();
+                            setPaywallVisible(true);
+                        }}>
+                            <Text style={styles.modalSecondaryBtnText}>Upgrade to Pro for unlimited</Text>
+                        </TouchableOpacity>
+                    </View>
+                </View>
+            </Modal>
+
+            {/* Last message confirmation */}
+            <Modal visible={lastMessageConfirmVisible} transparent animationType="fade">
+                <View style={styles.modalOverlay}>
+                    <View style={styles.modalCard}>
+                        <Text style={styles.modalEmoji}>⚠️</Text>
+                        <Text style={styles.modalTitle}>Last Free Message</Text>
+                        <Text style={styles.modalBody}>
+                            This is your <Text style={styles.modalHighlight}>last free Atlas message</Text> for this month.{'\n\n'}After this, you'll need Pro for unlimited access.
+                        </Text>
+                        <TouchableOpacity
+                            style={styles.modalPrimaryBtn}
+                            onPress={() => {
+                                setLastMessageConfirmVisible(false);
+                                setPaywallVisible(true);
+                            }}
+                        >
+                            <Text style={styles.modalPrimaryBtnText}>Upgrade to Pro</Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                            style={styles.modalSecondaryBtn}
+                            onPress={() => {
+                                setLastMessageConfirmVisible(false);
+                                bypassLastMsgCheck.current = true;
+                                executeSend(pendingLastMessage.current);
+                            }}
+                        >
+                            <Text style={styles.modalSecondaryBtnText}>Send anyway</Text>
+                        </TouchableOpacity>
+                    </View>
+                </View>
+            </Modal>
         </KeyboardAvoidingView>
     );
 }
@@ -589,6 +880,19 @@ const styles = StyleSheet.create({
     container: {
         flex: 1,
         backgroundColor: '#111827',
+    },
+    usageWarningBanner: {
+        backgroundColor: 'rgba(251, 191, 36, 0.12)',
+        borderTopWidth: 1,
+        borderTopColor: 'rgba(251, 191, 36, 0.25)',
+        paddingHorizontal: 16,
+        paddingVertical: 10,
+    },
+    usageWarningText: {
+        fontSize: 13,
+        color: '#FBBF24',
+        fontFamily: 'Inter_400Regular',
+        textAlign: 'center',
     },
     loadingContainer: {
         flex: 1,
@@ -610,12 +914,20 @@ const styles = StyleSheet.create({
     headerButton: {
         padding: 8,
     },
+    headerTitlePill: {
+        backgroundColor: 'rgba(16,185,129,0.12)',
+        borderRadius: 20,
+        paddingHorizontal: 16,
+        paddingVertical: 6,
+        borderWidth: 1,
+        borderColor: 'rgba(16,185,129,0.25)',
+    },
     headerTitle: {
-        fontSize: 20,
+        fontSize: 14,
         fontWeight: '700',
-        color: '#FFFFFF',
+        color: '#10B981',
         fontFamily: 'Inter_700Bold',
-        letterSpacing: 1,
+        letterSpacing: 1.5,
     },
     messageList: {
         paddingHorizontal: 16,
@@ -726,5 +1038,143 @@ const styles = StyleSheet.create({
     sendButtonDisabled: {
         backgroundColor: '#222222',
         opacity: 0.5,
+    },
+
+    usageBlockedBanner: {
+        backgroundColor: 'rgba(239, 68, 68, 0.10)',
+        borderTopWidth: 1,
+        borderTopColor: 'rgba(239, 68, 68, 0.25)',
+        paddingHorizontal: 16,
+        paddingVertical: 12,
+    },
+    usageBlockedText: {
+        fontSize: 13,
+        color: '#F87171',
+        fontFamily: 'Inter_400Regular',
+        textAlign: 'center',
+        lineHeight: 18,
+    },
+    plannerCard: {
+        backgroundColor: '#1F2937',
+        borderRadius: 12,
+        padding: 12,
+        marginTop: 6,
+        marginLeft: 0,
+        borderWidth: 1,
+        borderColor: '#374151',
+        maxWidth: '85%',
+        position: 'relative',
+    },
+    plannerDismiss: {
+        position: 'absolute',
+        top: 8,
+        right: 8,
+        padding: 4,
+        zIndex: 1,
+    },
+    plannerCardInner: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        marginBottom: 10,
+        marginRight: 20,
+    },
+    plannerCardTitle: {
+        fontSize: 14,
+        fontWeight: '600',
+        color: '#FFFFFF',
+        fontFamily: 'Inter_600SemiBold',
+    },
+    plannerCardSub: {
+        fontSize: 12,
+        color: '#9CA3AF',
+        fontFamily: 'Inter_400Regular',
+        marginTop: 2,
+    },
+    plannerCardBtn: {
+        backgroundColor: 'rgba(16,185,129,0.15)',
+        borderRadius: 8,
+        paddingVertical: 8,
+        alignItems: 'center',
+        borderWidth: 1,
+        borderColor: 'rgba(16,185,129,0.3)',
+    },
+    plannerCardBtnText: {
+        color: '#10B981',
+        fontSize: 13,
+        fontWeight: '600',
+        fontFamily: 'Inter_600SemiBold',
+    },
+
+    // Atlas intro / last-message modals
+    modalOverlay: {
+        flex: 1,
+        backgroundColor: 'rgba(0,0,0,0.75)',
+        alignItems: 'center',
+        justifyContent: 'center',
+        paddingHorizontal: 24,
+    },
+    modalCard: {
+        backgroundColor: '#1F2937',
+        borderRadius: 20,
+        padding: 28,
+        width: '100%',
+        alignItems: 'center',
+        borderWidth: 1,
+        borderColor: '#374151',
+    },
+    modalEmoji: {
+        fontSize: 44,
+        marginBottom: 12,
+    },
+    modalTitle: {
+        fontSize: 20,
+        fontWeight: '700',
+        color: '#FFFFFF',
+        fontFamily: 'Inter_700Bold',
+        marginBottom: 12,
+        textAlign: 'center',
+    },
+    modalBody: {
+        fontSize: 15,
+        color: '#D1D5DB',
+        fontFamily: 'Inter_400Regular',
+        textAlign: 'center',
+        lineHeight: 22,
+        marginBottom: 8,
+    },
+    modalHighlight: {
+        color: '#10B981',
+        fontFamily: 'Inter_600SemiBold',
+    },
+    modalSubtext: {
+        fontSize: 13,
+        color: '#6B7280',
+        fontFamily: 'Inter_400Regular',
+        textAlign: 'center',
+        marginBottom: 24,
+    },
+    modalPrimaryBtn: {
+        backgroundColor: '#10B981',
+        borderRadius: 12,
+        paddingVertical: 14,
+        width: '100%',
+        alignItems: 'center',
+        marginBottom: 10,
+    },
+    modalPrimaryBtnText: {
+        color: '#000000',
+        fontSize: 15,
+        fontWeight: '700',
+        fontFamily: 'Inter_700Bold',
+    },
+    modalSecondaryBtn: {
+        paddingVertical: 10,
+        width: '100%',
+        alignItems: 'center',
+    },
+    modalSecondaryBtnText: {
+        color: '#6B7280',
+        fontSize: 14,
+        fontFamily: 'Inter_400Regular',
     },
 });

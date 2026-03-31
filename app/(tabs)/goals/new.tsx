@@ -1,3 +1,4 @@
+import DateTimePicker from '@react-native-community/datetimepicker';
 import * as Haptics from 'expo-haptics';
 import { useRouter } from 'expo-router';
 import { ChevronLeft } from 'lucide-react-native';
@@ -16,7 +17,10 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { KeyboardDoneBar } from '../../../components/KeyboardDoneBar';
+import { ProPaywallModal } from '../../../components/ProPaywallModal';
 import { useAuth } from '../../../context/AuthContext';
+import { useCurrency } from '../../../context/CurrencyContext';
+import { canCreateGoal } from '../../../lib/subscription';
 import { supabase } from '../../../lib/supabase';
 
 const INPUT_ACCESSORY_ID = 'newGoalInputs';
@@ -24,46 +28,25 @@ const INPUT_ACCESSORY_ID = 'newGoalInputs';
 // Popular emoji options for goals
 const EMOJI_OPTIONS = ['🎯', '✈️', '🏠', '🚗', '💰', '🎓', '💍', '🏖️', '🛍️', '📱', '💪', '🎸'];
 
-// Generate 12 monthly target date options starting from next month
-function generateDateOptions(): { label: string; value: string }[] {
-    const options: { label: string; value: string }[] = [];
-    const now = new Date();
-    for (let i = 1; i <= 12; i++) {
-        const d = new Date(now.getFullYear(), now.getMonth() + i, 1);
-        options.push({
-            label: d.toLocaleDateString('en-US', { month: 'short', year: 'numeric' }),
-            value: d.toISOString(),
-        });
-    }
-    return options;
+// Minimum selectable date: tomorrow
+function getMinDate(): Date {
+    const d = new Date();
+    d.setDate(d.getDate() + 1);
+    d.setHours(0, 0, 0, 0);
+    return d;
 }
 
 export default function NewGoalScreen() {
     const router = useRouter();
     const { user } = useAuth();
+    const { currencySymbol } = useCurrency();
     const [goalName, setGoalName] = useState('');
     const [targetAmount, setTargetAmount] = useState('');
     const [selectedEmoji, setSelectedEmoji] = useState('🎯');
     const [loading, setLoading] = useState(false);
-    const [currencySymbol, setCurrencySymbol] = useState('$');
+    const [paywallVisible, setPaywallVisible] = useState(false);
     const [targetDate, setTargetDate] = useState<string>('');
     const [showDatePicker, setShowDatePicker] = useState(false);
-
-    // Fetch currency symbol from profile
-    useEffect(() => {
-        async function fetchCurrency() {
-            if (!user) return;
-            const { data: profile } = await supabase
-                .from('profiles')
-                .select('currency_symbol')
-                .eq('id', user.id)
-                .single();
-            if (profile?.currency_symbol) {
-                setCurrencySymbol(profile.currency_symbol);
-            }
-        }
-        fetchCurrency();
-    }, [user]);
 
     const handleCreate = async () => {
         // Validation
@@ -86,6 +69,14 @@ export default function NewGoalScreen() {
         setLoading(true);
 
         try {
+            // Check free-tier goal limit
+            const allowed = await canCreateGoal(user.id);
+            if (!allowed) {
+                setLoading(false);
+                setPaywallVisible(true);
+                return;
+            }
+
             const { error } = await supabase.from('goals').insert({
                 user_id: user.id,
                 name: goalName.trim(),
@@ -203,33 +194,33 @@ export default function NewGoalScreen() {
                                     : 'No deadline set'}
                             </Text>
                             {targetDate ? (
-                                <Pressable onPress={() => setTargetDate('')}>
+                                <Pressable onPress={(e) => { e.stopPropagation(); setTargetDate(''); }}>
                                     <Text style={styles.clearDate}>✕</Text>
                                 </Pressable>
                             ) : null}
                         </Pressable>
                         {showDatePicker && (
-                            <View style={styles.monthGrid}>
-                                {generateDateOptions().map((opt) => (
+                            <View style={styles.datePickerContainer}>
+                                <DateTimePicker
+                                    value={targetDate ? new Date(targetDate) : getMinDate()}
+                                    mode="date"
+                                    display={Platform.OS === 'ios' ? 'spinner' : 'default'}
+                                    minimumDate={getMinDate()}
+                                    themeVariant="dark"
+                                    onChange={(_event: any, date?: Date) => {
+                                        if (Platform.OS === 'android') setShowDatePicker(false);
+                                        if (date) setTargetDate(date.toISOString());
+                                    }}
+                                    style={styles.datePicker}
+                                />
+                                {Platform.OS === 'ios' && (
                                     <Pressable
-                                        key={opt.value}
-                                        style={[
-                                            styles.monthOption,
-                                            targetDate === opt.value && styles.monthOptionSelected,
-                                        ]}
-                                        onPress={() => {
-                                            setTargetDate(opt.value);
-                                            setShowDatePicker(false);
-                                        }}
+                                        style={styles.datePickerDone}
+                                        onPress={() => setShowDatePicker(false)}
                                     >
-                                        <Text style={[
-                                            styles.monthOptionText,
-                                            targetDate === opt.value && styles.monthOptionTextSelected,
-                                        ]}>
-                                            {opt.label}
-                                        </Text>
+                                        <Text style={styles.datePickerDoneText}>Done</Text>
                                     </Pressable>
-                                ))}
+                                )}
                             </View>
                         )}
                     </View>
@@ -270,6 +261,10 @@ export default function NewGoalScreen() {
                 </View>
             </KeyboardAvoidingView>
             <KeyboardDoneBar nativeID={INPUT_ACCESSORY_ID} />
+            <ProPaywallModal
+                visible={paywallVisible}
+                onClose={() => setPaywallVisible(false)}
+            />
         </SafeAreaView >
     );
 }
@@ -457,32 +452,28 @@ const styles = StyleSheet.create({
         color: '#EF4444',
         paddingLeft: 12,
     },
-    monthGrid: {
-        flexDirection: 'row',
-        flexWrap: 'wrap',
-        gap: 8,
+    datePickerContainer: {
         marginTop: 12,
-    },
-    monthOption: {
-        paddingVertical: 10,
-        paddingHorizontal: 14,
-        borderRadius: 10,
         backgroundColor: '#1F2937',
+        borderRadius: 16,
+        overflow: 'hidden',
         borderWidth: 1,
-        borderColor: '#1A1A1A',
+        borderColor: '#2D3748',
     },
-    monthOptionSelected: {
-        borderColor: '#10B981',
-        backgroundColor: '#10B98120',
+    datePicker: {
+        height: 200,
     },
-    monthOptionText: {
-        fontSize: 13,
-        color: '#AAAAAA',
-        fontFamily: 'Inter_400Regular',
+    datePickerDone: {
+        padding: 14,
+        alignItems: 'center',
+        borderTopWidth: 1,
+        borderTopColor: '#2D3748',
     },
-    monthOptionTextSelected: {
+    datePickerDoneText: {
         color: '#10B981',
+        fontSize: 16,
         fontWeight: '600',
+        fontFamily: 'Inter_600SemiBold',
     },
     previewDate: {
         fontSize: 13,

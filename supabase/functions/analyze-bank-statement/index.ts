@@ -110,10 +110,17 @@ Deno.serve(async (req: Request) => {
         const userId = user.id;
 
         // ── 2. Parse request body ────────────────────────────────────────────
-        const { file_text } = await req.json();
-        if (!file_text || typeof file_text !== 'string') {
+        const body = await req.json();
+        // Support both single file_text (legacy) and multiple file_texts array
+        let fileTexts: string[] = [];
+        if (body.file_texts && Array.isArray(body.file_texts)) {
+            fileTexts = body.file_texts.filter((t: any) => typeof t === 'string' && t.length > 0).slice(0, 3);
+        } else if (body.file_text && typeof body.file_text === 'string') {
+            fileTexts = [body.file_text];
+        }
+        if (fileTexts.length === 0) {
             return new Response(
-                JSON.stringify({ error: 'Missing or invalid file_text in request body' }),
+                JSON.stringify({ error: 'Missing or invalid file_text(s) in request body' }),
                 { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
             );
         }
@@ -121,7 +128,7 @@ Deno.serve(async (req: Request) => {
         // ── 3. PRO GATEKEEPER ────────────────────────────────────────────────
         const { data: profile, error: profileError } = await serviceClient
             .from('profiles')
-            .select('is_pro, currency_symbol')
+            .select('is_pro, subscription_tier, currency_symbol')
             .eq('id', userId)
             .single();
 
@@ -132,7 +139,8 @@ Deno.serve(async (req: Request) => {
             );
         }
 
-        if (!profile.is_pro) {
+        const userIsPro = profile.is_pro || profile.subscription_tier === 'pro';
+        if (!userIsPro) {
             return new Response(
                 JSON.stringify({
                     error: 'Pro subscription required. Upgrade to Stash Pro to use Bank Statement Analysis.',
@@ -143,45 +151,60 @@ Deno.serve(async (req: Request) => {
 
         const currencySymbol: string = profile.currency_symbol || '$';
 
-        // ── 4. PARSE CSV / PLAIN TEXT ────────────────────────────────────────
-        const csvRows = parseCSV(file_text);
-        if (csvRows.length < 2) {
+        // ── 4. PARSE CSV / PLAIN TEXT (combine all files) ────────────────────
+        const allReadableTexts: string[] = [];
+        for (let i = 0; i < fileTexts.length; i++) {
+            const csvRows = parseCSV(fileTexts[i]);
+            if (csvRows.length >= 2) {
+                allReadableTexts.push(`--- Statement ${i + 1} ---\n${csvToReadableText(csvRows)}`);
+            }
+        }
+        if (allReadableTexts.length === 0) {
             return new Response(
-                JSON.stringify({ error: 'File appears empty or has no data rows.' }),
+                JSON.stringify({ error: 'All files appear empty or have no data rows.' }),
                 { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
             );
         }
-        const readableText = csvToReadableText(csvRows);
+        const readableText = allReadableTexts.join('\n\n');
 
         // ── 5. GEMINI AI ANALYSIS ────────────────────────────────────────────
-        const prompt = `Analyze these bank transactions. Identify:
+        const fileCount = fileTexts.length;
+        const prompt = `You are an expert financial analyst. Analyze ${fileCount > 1 ? `these ${fileCount} bank statements` : 'this bank statement'} and provide a deeply personalised financial analysis.
 
-1. **Recurring Subscriptions**: Look for regular payments (e.g., Netflix, Spotify, Gym memberships, insurance, phone bills). For each, return: name, amount, and frequency (monthly/yearly/weekly).
+TASKS:
+1. **Recurring Subscriptions**: Find ALL regular payments (Netflix, Spotify, gym, insurance, SaaS tools, phone bills, etc.). For each: name, amount (monthly equivalent), frequency (monthly/yearly/weekly).
 
-2. **Spending Habits**: Categorize ALL spending into the 50/30/20 framework:
-   - **Needs** (50%): Rent, utilities, groceries, insurance, transport
-   - **Wants** (30%): Dining out, entertainment, subscriptions, shopping
-   - **Savings** (20%): Transfers to savings, investments, debt repayment above minimum
+2. **Spending Breakdown** using 50/30/20:
+   - Needs (50%): Rent/mortgage, utilities, groceries, insurance, transport, healthcare
+   - Wants (30%): Dining out, takeaways, entertainment, subscriptions, shopping, hobbies
+   - Savings (20%): Savings transfers, investments, extra debt payments
 
-Use ${currencySymbol} as the currency symbol.
+3. **Personalised Insights**: 3-5 specific, actionable insights based on THEIR actual spending patterns. Be direct, mention real amounts and categories you see. Examples: "You spent ${currencySymbol}X on coffee this month — that's ${currencySymbol}Y/year", "Your dining spend is 40% above average for your income bracket".
+
+4. **Spending Warnings**: Identify top 2-3 "reckless" spending areas where they're overspending or could easily cut back.
+
+Use ${currencySymbol} as the currency symbol. Average figures across all statements if multiple provided.
 
 TRANSACTION DATA:
 ${readableText}
 
-RESPOND IN VALID JSON ONLY. No markdown, no code fences, no explanatory text. Use this exact structure:
+RESPOND IN VALID JSON ONLY. No markdown, no code fences, no explanatory text. Exact structure:
 {
   "subscriptions": [
-    { "name": "Service Name", "amount": 9.99, "frequency": "monthly" }
+    { "name": "Netflix", "amount": 15.99, "frequency": "monthly", "next_due_date": null }
   ],
   "suggested_budget": {
-    "needs":   { "total": 0, "categories": { "Rent": 0, "Groceries": 0 } },
-    "wants":   { "total": 0, "categories": { "Dining": 0, "Entertainment": 0 } },
-    "savings": { "total": 0, "categories": { "Savings Transfer": 0 } }
+    "needs":   { "total": 0, "categories": { "Rent": 0, "Groceries": 0, "Transport": 0 } },
+    "wants":   { "total": 0, "categories": { "Dining Out": 0, "Entertainment": 0, "Shopping": 0 } },
+    "savings": { "total": 0, "categories": { "Emergency Fund": 0, "Investments": 0 } }
   },
   "monthly_income_estimate": 0,
   "monthly_spend_estimate": 0,
   "insights": [
-    "One line insight about spending patterns"
+    "Specific insight with real amounts from their data"
+  ],
+  "warnings": [
+    "Specific warning about reckless spending area"
   ]
 }`;
 

@@ -1,5 +1,5 @@
 import { Tabs } from 'expo-router';
-import { LayoutDashboard, Lock, MessageSquare, Target, User } from 'lucide-react-native';
+import { LayoutDashboard, Lightbulb, Lock, MessageSquare, Target, User } from 'lucide-react-native';
 import React from 'react';
 import Header from '../../components/ui/Header';
 
@@ -78,7 +78,7 @@ export default function TabLayout() {
       <Tabs.Screen
         name="two"
         options={{
-          href: null, // Hide from tab bar
+          href: null, // Hidden — Planner functionality merged into Chat tab
         }}
       />
       <Tabs.Screen

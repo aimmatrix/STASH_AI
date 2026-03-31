@@ -4,21 +4,30 @@
       "developmentClient": true,
       "distribution": "internal",
       "env": {
-        "SENTRY_DISABLE_AUTO_UPLOAD": "true"
+        "SENTRY_DISABLE_AUTO_UPLOAD": "true",
+        "EXPO_PUBLIC_REVENUECAT_IOS_KEY": "appl_mnbLnKCGHoXmYkxlabNlSaTuhsz",
+        "EXPO_PUBLIC_REVENUECAT_ANDROID_KEY": "goog_xdQSrtNSGsu0SIyViMYDNRUELJT"
       }
     },
     "preview": {
       "distribution": "internal",
       "env": {
-        "SENTRY_DISABLE_AUTO_UPLOAD": "true"
+        "SENTRY_DISABLE_AUTO_UPLOAD": "true",
+        "EXPO_PUBLIC_REVENUECAT_IOS_KEY": "appl_mnbLnKCGHoXmYkxlabNlSaTuhsz",
+        "EXPO_PUBLIC_REVENUECAT_ANDROID_KEY": "goog_xdQSrtNSGsu0SIyViMYDNRUELJT",
+        "EXPO_PUBLIC_SUPABASE_URL": "https://inilmwnucqhxdnznlidt.supabase.co",
+        "EXPO_PUBLIC_SUPABASE_ANON_KEY": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImluaWxtd251Y3FoeGRuem5saWR0Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3Njk2MTYzODgsImV4cCI6MjA4NTE5MjM4OH0.s3uGeLd3joUukjTrRi0acWVgPLrs1Vxdr1t6Cd_KieM"
       }
     },
     "production": {
       "distribution": "store",
+      "autoIncrement": true,
       "env": {
         "SENTRY_DISABLE_AUTO_UPLOAD": "true",
-        "EXPO_PUBLIC_REVENUECAT_IOS_KEY": "appl_wvymhIlPZKSpmOfVThbgzCnPzGD",
-        "EXPO_PUBLIC_REVENUECAT_ANDROID_KEY": "goog_xdQSrtNSGsuOSIyViMYDNRUELJT"
+        "EXPO_PUBLIC_REVENUECAT_IOS_KEY": "appl_mnbLnKCGHoXmYkxlabNlSaTuhsz",
+        "EXPO_PUBLIC_REVENUECAT_ANDROID_KEY": "goog_xdQSrtNSGsu0SIyViMYDNRUELJT",
+        "EXPO_PUBLIC_SUPABASE_URL": "https://inilmwnucqhxdnznlidt.supabase.co",
+        "EXPO_PUBLIC_SUPABASE_ANON_KEY": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImluaWxtd251Y3FoeGRuem5saWR0Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3Njk2MTYzODgsImV4cCI6MjA4NTE5MjM4OH0.s3uGeLd3joUukjTrRi0acWVgPLrs1Vxdr1t6Cd_KieM"
       },
       "ios": {
         "resourceClass": "m-medium"
@@ -31,8 +40,12 @@
   "submit": {
     "production": {
       "ios": {
-        "appleId": "matrixm.u123@gmail.com"
+        "appleId": "matrixm.u123@gmail.com",
+        "ascAppId": "6760971684"
       }
     }
+  },
+  "cli": {
+    "appVersionSource": "remote"
   }
 }

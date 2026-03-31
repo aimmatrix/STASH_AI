@@ -9,7 +9,7 @@ const corsHeaders = {
     'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
 };
 
-const TRUELAYER_API = 'https://api.truelayer-sandbox.com';
+const TRUELAYER_API = 'https://api.truelayer.com';
 
 async function tlFetch(path: string, accessToken: string) {
     const res = await fetch(`${TRUELAYER_API}${path}`, {
@@ -28,7 +28,7 @@ async function refreshAccessToken(
     clientId: string,
     clientSecret: string,
 ): Promise<{ access_token: string; refresh_token: string; expires_in: number }> {
-    const res = await fetch('https://auth.truelayer-sandbox.com/connect/token', {
+    const res = await fetch('https://auth.truelayer.com/connect/token', {
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
         body: new URLSearchParams({

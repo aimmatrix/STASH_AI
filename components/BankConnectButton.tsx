@@ -3,14 +3,22 @@ import * as WebBrowser from 'expo-web-browser';
 import { ChevronRight, Lock } from 'lucide-react-native';
 import React, { useState } from 'react';
 import {
+    ActionSheetIOS,
     ActivityIndicator,
     Alert,
+    Platform,
     StyleSheet,
     Text,
     TouchableOpacity,
     View,
 } from 'react-native';
 import { supabase } from '../lib/supabase';
+
+interface Institution {
+    id: string;
+    name: string;
+    logo: string | null;
+}
 
 export default function BankConnectButton() {
     const [isLoading, setIsLoading] = useState(false);
@@ -19,58 +27,125 @@ export default function BankConnectButton() {
         setIsLoading(true);
 
         try {
-            // Force a fresh token refresh before calling the edge function
+            // Refresh session
+            console.log('[BankConnect] Step 1: refreshing session');
             const { data: { session }, error: sessionError } = await supabase.auth.refreshSession();
+            console.log('[BankConnect] Session result:', { hasSession: !!session, error: sessionError?.message });
             if (sessionError || !session) {
                 Alert.alert('Sign In Required', 'Please sign in before connecting your bank.');
                 return;
             }
 
-            // Get the TrueLayer auth URL from our Edge Function (with 15s timeout)
-            const timeoutPromise = new Promise<never>((_, reject) =>
-                setTimeout(() => reject(new Error('TIMEOUT')), 15000)
-            );
+            const authHeader = `Bearer ${session.access_token}`;
 
-            let data: any;
-            let error: any;
-            try {
-                const result = await Promise.race([
-                    supabase.functions.invoke('truelayer-auth', {
-                        headers: { Authorization: `Bearer ${session.access_token}` },
-                    }),
-                    timeoutPromise,
-                ]);
-                data = result.data;
-                error = result.error;
-            } catch (invokeError: any) {
-                if (invokeError?.message === 'TIMEOUT') {
-                    Alert.alert('Timeout', 'Bank connection is taking too long. Please check your internet connection and try again.');
-                    return;
-                }
-                throw invokeError;
-            }
+            // This works in both Expo Go (exp://...) and production (stashai://...)
+            const appRedirectUri = Linking.createURL('bank-callback');
+            console.log('[BankConnect] appRedirectUri:', appRedirectUri);
 
-            if (error) {
-                console.error('[BankConnect] truelayer-auth error:', JSON.stringify(error));
-                console.error('[BankConnect] truelayer-auth data:', JSON.stringify(data));
-                const msg = typeof error === 'object' ? (error?.message || JSON.stringify(error)) : String(error);
-                Alert.alert('Connection Error', `Could not start bank connection.\n\nDetails: ${msg}`);
+            // ── Step 1: Fetch list of UK institutions ───────────────────────────
+            console.log('[BankConnect] Step 2: fetching institutions from yapily-auth');
+            const listRes = await supabase.functions.invoke('yapily-auth', {
+                headers: { Authorization: authHeader },
+                body: {},
+            });
+            console.log('[BankConnect] listRes.error:', listRes.error?.message);
+            console.log('[BankConnect] listRes.data:', JSON.stringify(listRes.data));
+
+            // Handle both { institutions: [...] } and { data: { institutions: [...] } }
+            const rawInstitutions = listRes.data?.institutions ?? listRes.data?.data?.institutions;
+
+            if (listRes.error || !rawInstitutions) {
+                const msg = listRes.error?.message ?? 'Could not load banks. Please try again.';
+                console.log('[BankConnect] Failed to get institutions:', msg);
+                Alert.alert('Connection Error', msg);
                 return;
             }
 
-            if (!data?.url) {
-                console.error('[BankConnect] No URL returned from truelayer-auth:', JSON.stringify(data));
-                Alert.alert('Connection Error', `Bank connection service returned unexpected data: ${JSON.stringify(data)}`);
+            const institutions: Institution[] = rawInstitutions;
+            console.log('[BankConnect] institutions count:', institutions.length);
+
+            if (institutions.length === 0) {
+                Alert.alert('No Banks Available', 'No supported banks were found. Please try again later.');
                 return;
             }
 
-            // Open TrueLayer Connect — returns when user finishes or cancels
-            const redirectUri = Linking.createURL('bank-callback');
-            const result = await WebBrowser.openAuthSessionAsync(data.url, redirectUri);
+            // ── Step 2: Ask user to pick their bank ─────────────────────────────
+            console.log('[BankConnect] Step 3: showing bank picker');
+            const institutionNames = institutions.map((i) => i.name);
+
+            const pickInstitution = (): Promise<Institution | null> =>
+                new Promise((resolve) => {
+                    if (Platform.OS === 'ios') {
+                        ActionSheetIOS.showActionSheetWithOptions(
+                            {
+                                options: [...institutionNames, 'Cancel'],
+                                cancelButtonIndex: institutionNames.length,
+                                title: 'Select your bank',
+                            },
+                            (index) => {
+                                if (index === institutionNames.length) {
+                                    resolve(null);
+                                } else {
+                                    resolve(institutions[index]);
+                                }
+                            },
+                        );
+                    } else {
+                        // Android: use Alert with buttons for the first 3 options as a simple fallback
+                        // For a production app, replace this with a proper modal picker
+                        const options = institutions.slice(0, 6);
+                        Alert.alert(
+                            'Select your bank',
+                            'Tap your bank to continue',
+                            [
+                                ...options.map((inst) => ({
+                                    text: inst.name,
+                                    onPress: () => resolve(inst),
+                                })),
+                                { text: 'Cancel', style: 'cancel', onPress: () => resolve(null) },
+                            ],
+                        );
+                    }
+                });
+
+            const chosen = await pickInstitution();
+            if (!chosen) {
+                setIsLoading(false);
+                return;
+            }
+
+            // ── Step 3: Get authorisation URL for chosen institution ─────────────
+            // Pass appRedirectUri so the callback can redirect back correctly
+            // in both Expo Go and production builds
+            console.log('[BankConnect] Step 4: getting auth URL for institution:', chosen.id);
+            const authRes = await supabase.functions.invoke('yapily-auth', {
+                headers: { Authorization: authHeader },
+                body: { institution_id: chosen.id, app_redirect_uri: appRedirectUri },
+            });
+            console.log('[BankConnect] authRes.error:', authRes.error?.message);
+            console.log('[BankConnect] authRes.data:', JSON.stringify(authRes.data));
+
+            if (authRes.error || !authRes.data?.url) {
+                const rawError: string = authRes.data?.error ?? authRes.error?.message ?? '';
+                const isCredentialsError = rawError.includes('credentials not found') || rawError.includes('404');
+                console.log('[BankConnect] Failed to get auth URL:', rawError);
+                Alert.alert(
+                    isCredentialsError ? 'Bank Not Available' : 'Connection Error',
+                    isCredentialsError
+                        ? 'This bank isn\'t available for linking right now. Please choose a different bank.'
+                        : 'Could not start bank connection. Please try again.',
+                );
+                return;
+            }
+
+            // ── Step 4: Open Yapily consent flow in browser ─────────────────────
+            console.log('[BankConnect] Step 5: opening WebBrowser for Yapily consent');
+            const result = await WebBrowser.openAuthSessionAsync(authRes.data.url, appRedirectUri);
+            console.log('[BankConnect] WebBrowser result type:', result.type);
 
             if (result.type !== 'success') return; // user cancelled
 
-            // Parse result from redirect URL
+            // Parse redirect URL params
             const [, query] = result.url.split('?');
             const params = new URLSearchParams(query ?? '');
 
@@ -82,11 +157,12 @@ export default function BankConnectButton() {
             if (params.get('success') === 'true') {
                 Alert.alert(
                     '🎉 Bank Connected!',
-                    'Your bank account is connected. Transactions are being imported — check your Review Queue in a moment.'
+                    'Your bank account is connected. Transactions are being imported — check your home screen in a moment.',
                 );
             }
-        } catch {
-            Alert.alert('Error', 'Something went wrong. Please try again.');
+
+        } catch (err: any) {
+            Alert.alert('Error', err?.message || 'Something went wrong. Please try again.');
         } finally {
             setIsLoading(false);
         }
@@ -110,7 +186,7 @@ export default function BankConnectButton() {
                         <Text style={styles.buttonText}>Connect Bank Account</Text>
                     </View>
                     <View style={styles.rightContent}>
-                        <Text style={styles.poweredByText}>Powered by TrueLayer</Text>
+                        <Text style={styles.poweredByText}>Powered by Yapily</Text>
                         <ChevronRight size={16} color="#4B5563" />
                     </View>
                 </>

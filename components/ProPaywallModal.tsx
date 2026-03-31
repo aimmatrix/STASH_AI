@@ -13,8 +13,9 @@ import {
     Text,
     View,
 } from 'react-native';
+import { PACKAGE_TYPE, PurchasesPackage } from 'react-native-purchases';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { getCurrentOffering, purchasePackage, restorePurchases } from '../lib/subscription';
+import { getCurrentOffering, isExpoGo, purchasePackage, restorePurchases } from '../lib/subscription';
 
 // ─── Pro features ────────────────────────────────────────────────────────────
 
@@ -33,11 +34,38 @@ interface ProPaywallModalProps {
     visible: boolean;
     onClose: () => void;
     onSubscribe?: () => void;
+    /** Pass true for non-UK/EU users — shows the "1 month free when available" notice */
+    bankLinkUnavailable?: boolean;
 }
 
-export function ProPaywallModal({ visible, onClose, onSubscribe }: ProPaywallModalProps) {
+export function ProPaywallModal({ visible, onClose, onSubscribe, bankLinkUnavailable = false }: ProPaywallModalProps) {
     const insets = useSafeAreaInsets();
     const [isPurchasing, setIsPurchasing] = useState(false);
+    const [packages, setPackages] = useState<PurchasesPackage[]>([]);
+    const [selectedPkg, setSelectedPkg] = useState<PurchasesPackage | null>(null);
+    const [offeringsError, setOfferingsError] = useState(false);
+
+    const fetchOfferings = () => {
+        if (isExpoGo) return;
+        setOfferingsError(false);
+        getCurrentOffering().then((offering) => {
+            if (!offering) {
+                setOfferingsError(true);
+                return;
+            }
+            const pkgs = offering.availablePackages;
+            setPackages(pkgs);
+            // Default to monthly, fall back to first available
+            const monthly = pkgs.find(p => p.packageType === PACKAGE_TYPE.MONTHLY) ?? pkgs[0] ?? null;
+            setSelectedPkg(monthly);
+        }).catch(() => {
+            setOfferingsError(true);
+        });
+    };
+
+    useEffect(() => {
+        if (visible) fetchOfferings();
+    }, [visible]);
 
     // Animations
     const fadeAnim = useRef(new Animated.Value(0)).current;
@@ -54,7 +82,6 @@ export function ProPaywallModal({ visible, onClose, onSubscribe }: ProPaywallMod
                 Animated.spring(slideAnim, { toValue: 0, useNativeDriver: true, tension: 50, friction: 9 }),
             ]).start();
 
-            // Pulsing glow on the crown
             Animated.loop(
                 Animated.sequence([
                     Animated.timing(crownGlow, { toValue: 1, duration: 1200, useNativeDriver: true }),
@@ -63,29 +90,40 @@ export function ProPaywallModal({ visible, onClose, onSubscribe }: ProPaywallMod
             ).start();
         }
 
-        return () => {
-            crownGlow.stopAnimation();
-        };
+        return () => { crownGlow.stopAnimation(); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [visible]);
+
+    // Compute yearly savings % vs monthly
+    const savingsPercent = (() => {
+        const monthly = packages.find(p => p.packageType === PACKAGE_TYPE.MONTHLY);
+        const annual = packages.find(p => p.packageType === PACKAGE_TYPE.ANNUAL);
+        if (!monthly || !annual) return null;
+        const monthlyAnnualised = monthly.product.price * 12;
+        const annualPrice = annual.product.price;
+        if (monthlyAnnualised <= 0) return null;
+        return Math.round((1 - annualPrice / monthlyAnnualised) * 100);
+    })();
 
     const handleSubscribe = async () => {
         setIsPurchasing(true);
         try {
-            const offering = await getCurrentOffering();
-            if (!offering) {
+            if (isExpoGo) {
+                Alert.alert(
+                    'Expo Go / Simulator',
+                    'In-app purchases require the production build. Download Stash AI from the App Store to subscribe.',
+                );
+                return;
+            }
+            const activePkg = selectedPkg ?? (await getCurrentOffering())?.availablePackages[0] ?? null;
+            if (!activePkg) {
                 Alert.alert(
                     'Not Available Yet',
                     'Subscriptions are being set up and will be available soon. Please try again later.',
                 );
                 return;
             }
-            const pkg = offering.availablePackages[0];
-            if (!pkg) {
-                Alert.alert('Not Available Yet', 'No subscription packages found. Please try again later.');
-                return;
-            }
-            const result = await purchasePackage(pkg);
+            const result = await purchasePackage(activePkg);
             if (result.userCancelled) return;
             if (result.success && result.isPro) {
                 Alert.alert('Welcome to Stash Pro! 🎉', 'Your premium features are now unlocked. Enjoy your free trial!');
@@ -117,6 +155,12 @@ export function ProPaywallModal({ visible, onClose, onSubscribe }: ProPaywallMod
             setIsPurchasing(false);
         }
     };
+
+    const isMonthly = selectedPkg?.packageType === PACKAGE_TYPE.MONTHLY;
+    const trialDays = selectedPkg?.product.introPrice?.periodNumberOfUnits;
+    const ctaLabel = isMonthly
+        ? (trialDays ? `Start ${trialDays}-Day Free Trial` : 'Subscribe Monthly')
+        : 'Get Annual — Best Value';
 
     return (
         <Modal
@@ -157,6 +201,19 @@ export function ProPaywallModal({ visible, onClose, onSubscribe }: ProPaywallMod
                         <Text style={styles.heading}>Unlock Stash Pro</Text>
                         <Text style={styles.subtitle}>Your personal AI financial team.</Text>
 
+                        {/* ── Bank link region notice ─────────────────── */}
+                        {bankLinkUnavailable && (
+                            <View style={styles.regionNotice}>
+                                <Text style={styles.regionNoticeEmoji}>🎁</Text>
+                                <View style={styles.regionNoticeText}>
+                                    <Text style={styles.regionNoticeTitle}>1 Month Free — On Us</Text>
+                                    <Text style={styles.regionNoticeBody}>
+                                        Bank linking isn't in your region yet. When we launch it, you'll get your first month of Pro free — no action needed.
+                                    </Text>
+                                </View>
+                            </View>
+                        )}
+
                         {/* ── Feature list ───────────────────────────────── */}
                         <View style={styles.featureList}>
                             {PRO_FEATURES.map((feature) => (
@@ -169,15 +226,57 @@ export function ProPaywallModal({ visible, onClose, onSubscribe }: ProPaywallMod
                             ))}
                         </View>
 
-                        {/* ── Price card ─────────────────────────────────── */}
-                        <View style={styles.priceCard}>
-                            <View style={styles.priceCardInner}>
-                                <Text style={styles.priceAmount}>£9.99</Text>
-                                <Text style={styles.pricePeriod}> / month</Text>
+                        {/* ── Plan selector ──────────────────────────────── */}
+                        {offeringsError ? (
+                            <View style={styles.errorBox}>
+                                <Text style={styles.errorText}>Couldn't load subscription plans. Check your connection and try again.</Text>
+                                <Pressable style={styles.retryButton} onPress={fetchOfferings}>
+                                    <Text style={styles.retryText}>Retry</Text>
+                                </Pressable>
                             </View>
-                            <View style={styles.cancelBadge}>
-                                <Text style={styles.cancelBadgeText}>7-day free trial · Cancel anytime</Text>
+                        ) : packages.length > 0 ? (
+                            <View style={styles.planRow}>
+                                {packages.map((p) => {
+                                    const isAnnual = p.packageType === PACKAGE_TYPE.ANNUAL;
+                                    const isSelected = selectedPkg?.product.productIdentifier === p.product.productIdentifier;
+                                    const pkgTrialDays = p.product.introPrice?.periodNumberOfUnits;
+                                    return (
+                                        <Pressable
+                                            key={p.product.productIdentifier}
+                                            style={[styles.planCard, isSelected && styles.planCardSelected]}
+                                            onPress={() => setSelectedPkg(p)}
+                                        >
+                                            {isAnnual && savingsPercent && savingsPercent > 0 && (
+                                                <View style={styles.savingsBadge}>
+                                                    <Text style={styles.savingsBadgeText}>Save {savingsPercent}%</Text>
+                                                </View>
+                                            )}
+                                            <Text style={[styles.planLabel, isSelected && styles.planLabelSelected]}>
+                                                {isAnnual ? 'Yearly' : 'Monthly'}
+                                            </Text>
+                                            <Text style={[styles.planPrice, isSelected && styles.planPriceSelected]}>
+                                                {p.product.priceString}
+                                            </Text>
+                                            <Text style={styles.planPeriod}>
+                                                {isAnnual ? '/ year' : '/ month'}
+                                            </Text>
+                                            {!isAnnual && pkgTrialDays && (
+                                                <Text style={styles.planTrial}>{pkgTrialDays}-day free trial</Text>
+                                            )}
+                                        </Pressable>
+                                    );
+                                })}
                             </View>
+                        ) : (
+                            <View style={styles.planRow}>
+                                <View style={[styles.planCard, styles.planCardSelected, { flex: 1 }]}>
+                                    <Text style={styles.planLabel}>Loading plans...</Text>
+                                </View>
+                            </View>
+                        )}
+
+                        <View style={styles.cancelRow}>
+                            <Text style={styles.cancelText}>Cancel anytime · No commitment</Text>
                         </View>
                     </ScrollView>
 
@@ -200,7 +299,7 @@ export function ProPaywallModal({ visible, onClose, onSubscribe }: ProPaywallMod
                                 {isPurchasing ? (
                                     <ActivityIndicator color="#fff" />
                                 ) : (
-                                    <Text style={styles.ctaText}>Start 7-Day Free Trial</Text>
+                                    <Text style={styles.ctaText}>{ctaLabel}</Text>
                                 )}
                             </LinearGradient>
                         </Pressable>
@@ -293,7 +392,7 @@ const styles = StyleSheet.create({
     featureList: {
         alignSelf: 'stretch',
         gap: 18,
-        marginBottom: 36,
+        marginBottom: 32,
     },
     featureRow: {
         flexDirection: 'row',
@@ -322,46 +421,115 @@ const styles = StyleSheet.create({
         fontWeight: '600',
     },
 
-    // Price card
-    priceCard: {
-        alignSelf: 'stretch',
-        backgroundColor: 'rgba(255, 255, 255, 0.04)',
-        borderWidth: 1,
-        borderColor: 'rgba(255, 255, 255, 0.08)',
-        borderRadius: 20,
-        paddingVertical: 24,
-        paddingHorizontal: 24,
-        alignItems: 'center',
-        gap: 12,
-    },
-    priceCardInner: {
+    // Plan selector
+    planRow: {
         flexDirection: 'row',
-        alignItems: 'baseline',
+        alignSelf: 'stretch',
+        gap: 12,
+        marginBottom: 12,
     },
-    priceAmount: {
-        fontSize: 40,
+    planCard: {
+        flex: 1,
+        backgroundColor: 'rgba(255,255,255,0.04)',
+        borderWidth: 1.5,
+        borderColor: 'rgba(255,255,255,0.08)',
+        borderRadius: 18,
+        paddingVertical: 18,
+        paddingHorizontal: 14,
+        alignItems: 'center',
+        gap: 4,
+        overflow: 'visible',
+    },
+    planCardSelected: {
+        borderColor: '#10B981',
+        backgroundColor: 'rgba(16,185,129,0.08)',
+    },
+    savingsBadge: {
+        position: 'absolute',
+        top: -12,
+        backgroundColor: '#10B981',
+        borderRadius: 20,
+        paddingHorizontal: 10,
+        paddingVertical: 3,
+    },
+    savingsBadgeText: {
+        fontSize: 11,
+        fontWeight: '700',
+        color: '#000',
+        fontFamily: 'Inter_700Bold',
+    },
+    planLabel: {
+        fontSize: 13,
+        fontWeight: '600',
+        color: '#6B7280',
+        fontFamily: 'Inter_600SemiBold',
+        textTransform: 'uppercase',
+        letterSpacing: 0.5,
+    },
+    planLabelSelected: {
+        color: '#10B981',
+    },
+    planPrice: {
+        fontSize: 26,
         fontWeight: '800',
         color: '#FFFFFF',
         fontFamily: 'Inter_700Bold',
+        marginTop: 4,
     },
-    pricePeriod: {
-        fontSize: 18,
+    planPriceSelected: {
+        color: '#FFFFFF',
+    },
+    planPeriod: {
+        fontSize: 13,
         color: '#6B7280',
         fontFamily: 'Inter_400Regular',
     },
-    cancelBadge: {
-        backgroundColor: 'rgba(16, 185, 129, 0.10)',
-        borderRadius: 20,
-        paddingHorizontal: 14,
-        paddingVertical: 6,
-        borderWidth: 1,
-        borderColor: 'rgba(16, 185, 129, 0.20)',
-    },
-    cancelBadgeText: {
-        fontSize: 12,
+    planTrial: {
+        fontSize: 11,
         color: '#10B981',
-        fontWeight: '600',
         fontFamily: 'Inter_600SemiBold',
+        fontWeight: '600',
+        marginTop: 4,
+    },
+    errorBox: {
+        alignSelf: 'stretch',
+        alignItems: 'center',
+        gap: 12,
+        backgroundColor: 'rgba(239, 68, 68, 0.08)',
+        borderWidth: 1,
+        borderColor: 'rgba(239, 68, 68, 0.20)',
+        borderRadius: 16,
+        padding: 20,
+        marginBottom: 12,
+    },
+    errorText: {
+        fontSize: 14,
+        color: '#F87171',
+        fontFamily: 'Inter_400Regular',
+        textAlign: 'center',
+        lineHeight: 20,
+    },
+    retryButton: {
+        backgroundColor: 'rgba(239, 68, 68, 0.15)',
+        borderRadius: 10,
+        paddingVertical: 8,
+        paddingHorizontal: 24,
+    },
+    retryText: {
+        fontSize: 14,
+        fontWeight: '600',
+        color: '#F87171',
+        fontFamily: 'Inter_600SemiBold',
+    },
+    cancelRow: {
+        marginTop: 4,
+        marginBottom: 8,
+    },
+    cancelText: {
+        fontSize: 12,
+        color: '#4B5563',
+        fontFamily: 'Inter_400Regular',
+        textAlign: 'center',
     },
 
     // Bottom CTA bar
@@ -388,6 +556,40 @@ const styles = StyleSheet.create({
         color: '#FFFFFF',
         fontFamily: 'Inter_700Bold',
         letterSpacing: 0.3,
+    },
+
+    // Region notice
+    regionNotice: {
+        alignSelf: 'stretch',
+        flexDirection: 'row',
+        alignItems: 'flex-start',
+        gap: 12,
+        backgroundColor: 'rgba(251, 191, 36, 0.08)',
+        borderWidth: 1,
+        borderColor: 'rgba(251, 191, 36, 0.20)',
+        borderRadius: 16,
+        padding: 16,
+        marginBottom: 28,
+    },
+    regionNoticeEmoji: {
+        fontSize: 28,
+        marginTop: 2,
+    },
+    regionNoticeText: {
+        flex: 1,
+        gap: 4,
+    },
+    regionNoticeTitle: {
+        fontSize: 14,
+        fontWeight: '700',
+        color: '#FBBF24',
+        fontFamily: 'Inter_700Bold',
+    },
+    regionNoticeBody: {
+        fontSize: 13,
+        color: '#D1D5DB',
+        fontFamily: 'Inter_400Regular',
+        lineHeight: 18,
     },
 
     // Legal

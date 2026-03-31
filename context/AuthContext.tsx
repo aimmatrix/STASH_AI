@@ -5,7 +5,7 @@ import { Session, User } from '@supabase/supabase-js';
 import { useRootNavigationState, useRouter, useSegments } from 'expo-router';
 import React, { createContext, useContext, useEffect, useState } from 'react';
 import { supabase } from '../lib/supabase';
-import { initRevenueCat } from '../lib/subscription';
+import { initRevenueCat, logOutRevenueCat } from '../lib/subscription';
 
 WebBrowser.maybeCompleteAuthSession();
 
@@ -202,6 +202,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     };
 
     const signOut = async () => {
+        await logOutRevenueCat();
         await supabase.auth.signOut();
     };
 

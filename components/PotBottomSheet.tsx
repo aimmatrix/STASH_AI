@@ -11,8 +11,10 @@ import {
     View,
 } from 'react-native';
 import { useAuth } from '../context/AuthContext';
+import { canCreatePot } from '../lib/subscription';
 import { supabase } from '../lib/supabase';
 import { getManualWalletBalance, moveMoneyToPot } from '../lib/wallet';
+import { ProPaywallModal } from './ProPaywallModal';
 import { KeyboardDoneBar } from './KeyboardDoneBar';
 
 interface PotBottomSheetProps {
@@ -29,6 +31,7 @@ export const PotBottomSheet = forwardRef<BottomSheet, PotBottomSheetProps>(
         const [name, setName] = useState(initialName || '');
         const [amount, setAmount] = useState(initialAmount || '');
         const [loading, setLoading] = useState(false);
+        const [paywallVisible, setPaywallVisible] = useState(false);
         const { user } = useAuth();
 
         useEffect(() => {
@@ -56,6 +59,14 @@ export const PotBottomSheet = forwardRef<BottomSheet, PotBottomSheetProps>(
             setLoading(true);
 
             try {
+                // 0. Check if free user is at the pot limit
+                const allowed = await canCreatePot(user.id);
+                if (!allowed) {
+                    setLoading(false);
+                    setPaywallVisible(true);
+                    return;
+                }
+
                 // 1. Check manual_wallet_balance has enough funds
                 const currentWallet = await getManualWalletBalance(user.id);
 
@@ -116,6 +127,7 @@ export const PotBottomSheet = forwardRef<BottomSheet, PotBottomSheetProps>(
         };
 
         return (
+            <>
             <BottomSheet
                 ref={ref}
                 index={-1}
@@ -186,6 +198,12 @@ export const PotBottomSheet = forwardRef<BottomSheet, PotBottomSheetProps>(
                 </BottomSheetScrollView>
                 <KeyboardDoneBar nativeID={POT_INPUT_ACCESSORY_ID} />
             </BottomSheet>
+
+            <ProPaywallModal
+                visible={paywallVisible}
+                onClose={() => setPaywallVisible(false)}
+            />
+        </>
         );
     }
 );

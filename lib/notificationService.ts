@@ -56,8 +56,8 @@ export async function schedulePaydayNotification(
         await Notifications.scheduleNotificationAsync({
             identifier: ID.PAYDAY,
             content: {
-                title: '💰 Payday!',
-                body: `Your ${currencySymbol}${amount.toLocaleString()} has landed. Time to stash it smart.`,
+                title: 'Stash AI',
+                body: `💰 Your ${currencySymbol}${amount.toLocaleString()} has landed. Time to stash it smart.`,
                 sound: 'default',
                 ...(Platform.OS === 'android' ? { color: '#10B981' } : {}),
             },
@@ -86,8 +86,8 @@ export async function scheduleGoalReachedNotification(
         await Notifications.scheduleNotificationAsync({
             identifier: ID.goal(goalId),
             content: {
-                title: `${emoji} Goal Reached!`,
-                body: `You crushed your "${goalName}" target! Keep the momentum going.`,
+                title: 'Stash AI',
+                body: `${emoji} Goal Reached! You crushed your "${goalName}" target! Keep the momentum going.`,
                 sound: 'default',
                 ...(Platform.OS === 'android' ? { color: '#10B981' } : {}),
             },
@@ -126,8 +126,8 @@ export async function scheduleDailyCheckInReminder(): Promise<void> {
         await Notifications.scheduleNotificationAsync({
             identifier: ID.DAILY_CHECKIN,
             content: {
-                title: '🕐 End of day check-in',
-                body: "Day's nearly done — have you logged your spending? A quick log keeps your budget on track.",
+                title: 'Stash AI',
+                body: "🕐 Day's nearly done — have you logged your spending? A quick log keeps your budget on track.",
                 sound: 'default',
                 ...(Platform.OS === 'android' ? { color: '#10B981' } : {}),
             },
@@ -177,8 +177,8 @@ export async function scheduleReviewQueueReminder(count: number): Promise<void> 
         await Notifications.scheduleNotificationAsync({
             identifier: ID.REVIEW_QUEUE,
             content: {
-                title: '📋 Transactions need review',
-                body: `You have ${count} transaction${count > 1 ? 's' : ''} waiting for your review. Categorise them before the day ends.`,
+                title: 'Stash AI',
+                body: `📋 You have ${count} transaction${count > 1 ? 's' : ''} waiting for your review. Categorise them before the day ends.`,
                 sound: 'default',
                 ...(Platform.OS === 'android' ? { color: '#10B981' } : {}),
             },
@@ -235,8 +235,8 @@ export async function scheduleWeeklySummaryNotification(): Promise<void> {
         await Notifications.scheduleNotificationAsync({
             identifier: ID.WEEKLY_SUMMARY,
             content: {
-                title: '📊 Weekly wrap-up',
-                body: "Your weekly savings summary is ready. See how you did this week and plan for next.",
+                title: 'Stash AI',
+                body: "📊 Your weekly savings summary is ready. See how you did this week and plan for next.",
                 sound: 'default',
                 ...(Platform.OS === 'android' ? { color: '#10B981' } : {}),
             },
@@ -277,8 +277,8 @@ export async function scheduleBudgetWarning(
         await Notifications.scheduleNotificationAsync({
             identifier: ID.budgetWarning(category),
             content: {
-                title: `⚠️ ${category} budget alert`,
-                body: `You've used ${percentage.toFixed(0)}% of your ${category} budget. Consider slowing down to stay on track.`,
+                title: 'Stash AI',
+                body: `⚠️ You've used ${percentage.toFixed(0)}% of your ${category} budget. Consider slowing down to stay on track.`,
                 sound: 'default',
                 ...(Platform.OS === 'android' ? { color: '#F59E0B' } : {}),
             },
@@ -316,8 +316,8 @@ export async function scheduleBankTransactionNotification(
         await Notifications.scheduleNotificationAsync({
             identifier: ID.bankTx(txId),
             content: {
-                title: '🏦 New bank transaction',
-                body: `${description}: ${formattedAmount}. Tap to review and categorise it.`,
+                title: 'Stash AI',
+                body: `🏦 ${description}: ${formattedAmount}. Tap to review and categorise it.`,
                 sound: 'default',
                 ...(Platform.OS === 'android' ? { color: '#10B981' } : {}),
             },

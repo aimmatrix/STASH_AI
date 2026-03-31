@@ -5,6 +5,7 @@ import { Animated, Dimensions, ScrollView, StyleSheet, Text, View } from 'react-
 import { Calendar } from 'react-native-calendars';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { formatMoney, type CurrencyCode } from '../../constants/Currencies';
+import { useCurrency } from '../../context/CurrencyContext';
 import { Subscription } from '../../lib/subscriptionDetector';
 import { supabase } from '../../lib/supabase';
 import {
@@ -20,11 +21,10 @@ import {
 const { width } = Dimensions.get('window');
 
 export default function PaydayCalendar() {
+    const { currencySymbol, currencyCode } = useCurrency();
     const [payDay, setPayDay] = useState(25);
     const [workingDaysOnly, setWorkingDaysOnly] = useState(false);
     const [holidays, setHolidays] = useState<Date[]>([]);
-    const [currencySymbol, setCurrencySymbol] = useState('$');
-    const [currencyCode, setCurrencyCode] = useState('USD');
     const [monthlyIncome, setMonthlyIncome] = useState(0);
     const [goals, setGoals] = useState<{ name: string; emoji: string; target_date: string; percentage: number; target_amount: number; current_amount: number }[]>([]);
     const [subscriptions, setSubscriptions] = useState<Subscription[]>([]);
@@ -37,7 +37,7 @@ export default function PaydayCalendar() {
 
         const { data: profile } = await supabase
             .from('profiles')
-            .select('pay_day, working_days_only, currency_symbol, currency_code, monthly_income, region')
+            .select('pay_day, working_days_only, monthly_income, region')
             .eq('id', user.id)
             .single();
 
@@ -45,8 +45,6 @@ export default function PaydayCalendar() {
             if (profile.pay_day) setPayDay(profile.pay_day);
             if (profile.working_days_only !== null) setWorkingDaysOnly(profile.working_days_only);
             if (profile.working_days_only !== null) setWorkingDaysOnly(profile.working_days_only);
-            setCurrencySymbol(profile.currency_symbol || '$');
-            setCurrencyCode(profile.currency_code || 'USD');
             setMonthlyIncome(Number(profile.monthly_income) || 0);
 
             const h = await getHolidayDates(profile.region || '');

@@ -13,7 +13,7 @@ export default function UpgradeScreen() {
   const handlePaywall = async () => {
     try {
       const result = await RevenueCatUI.presentPaywallIfNeeded({
-        requiredEntitlementIdentifier: 'Stash AI Pro',
+        requiredEntitlementIdentifier: 'stash_ai_pro',
       });
 
       switch (result) {

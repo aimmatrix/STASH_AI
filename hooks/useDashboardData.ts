@@ -63,6 +63,14 @@ export function useDashboardData() {
         }
 
         setError(null);
+
+        // 15-second timeout guard — if data fetch hangs, stop the spinner
+        const timeoutId = setTimeout(() => {
+            setLoading(false);
+            setRefreshing(false);
+            setError('Data is taking too long to load. Pull down to refresh.');
+        }, 15000);
+
         try {
             const { data: { user } } = await supabase.auth.getUser();
 
@@ -322,6 +330,7 @@ export function useDashboardData() {
             console.error('Error fetching dashboard data:', err);
             setError('Unable to load your data. Please check your connection and try again.');
         } finally {
+            clearTimeout(timeoutId);
             if (isRefreshing) {
                 setRefreshing(false);
             } else {

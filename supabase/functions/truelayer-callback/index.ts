@@ -59,7 +59,7 @@ Deno.serve(async (req: Request) => {
         const serviceClient = createClient(supabaseUrl, supabaseServiceKey);
 
         // Exchange code for tokens
-        const tokenRes = await fetch('https://auth.truelayer-sandbox.com/connect/token', {
+        const tokenRes = await fetch('https://auth.truelayer.com/connect/token', {
             method: 'POST',
             headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
             body: new URLSearchParams({

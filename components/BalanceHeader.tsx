@@ -1,7 +1,10 @@
-import { Minus, Pencil, TrendingDown, TrendingUp } from 'lucide-react-native';
-import React from 'react';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { Eye, EyeOff, Minus, Pencil, TrendingDown, TrendingUp } from 'lucide-react-native';
+import React, { useEffect, useState } from 'react';
 import { Animated, Pressable, StyleSheet, Text, View } from 'react-native';
 import { formatMoney, type CurrencyCode } from '../constants/Currencies';
+
+const BALANCE_HIDDEN_KEY = 'balance_hidden';
 
 interface BalanceHeaderProps {
     safeToSpend: number;
@@ -20,9 +23,24 @@ export const BalanceHeader = ({
     onEditWallet,
     yesterdaySafeToSpend
 }: BalanceHeaderProps) => {
+    const [isBalanceHidden, setIsBalanceHidden] = useState(false);
+
+    // Load persisted preference on mount
+    useEffect(() => {
+        AsyncStorage.getItem(BALANCE_HIDDEN_KEY).then(saved => {
+            if (saved === 'true') setIsBalanceHidden(true);
+        }).catch(() => {});
+    }, []);
+
+    const toggleHidden = async () => {
+        const next = !isBalanceHidden;
+        setIsBalanceHidden(next);
+        try {
+            await AsyncStorage.setItem(BALANCE_HIDDEN_KEY, next ? 'true' : 'false');
+        } catch { /* ignore */ }
+    };
 
     // Calculate trend
-    // If yesterday is not provided, we can assume neutral or mock it
     const prevAmount = yesterdaySafeToSpend ?? safeToSpend;
     const diff = safeToSpend - prevAmount;
 
@@ -46,6 +64,19 @@ export const BalanceHeader = ({
                         <TrendIcon size={14} color={trendColor} strokeWidth={3} />
                     </View>
                 )}
+                <Pressable
+                    hitSlop={12}
+                    onPress={toggleHidden}
+                    style={styles.eyeBtn}
+                    accessible={true}
+                    accessibilityRole="button"
+                    accessibilityLabel={isBalanceHidden ? 'Show balance' : 'Hide balance'}
+                >
+                    {isBalanceHidden
+                        ? <EyeOff size={16} color="#666666" />
+                        : <Eye size={16} color="#666666" />
+                    }
+                </Pressable>
             </View>
 
             <Animated.Text
@@ -57,13 +88,13 @@ export const BalanceHeader = ({
                 adjustsFontSizeToFit
                 minimumFontScale={0.4}
             >
-                {formatMoney(safeToSpend, currencyCode as CurrencyCode)}
+                {isBalanceHidden ? '••••••' : formatMoney(safeToSpend, currencyCode as CurrencyCode)}
             </Animated.Text>
 
             {/* Raw Account Balance - Muted */}
             <View style={styles.rawBalanceRow}>
                 <Text style={styles.rawBalanceText}>
-                    Total Balance: {formatMoney(walletBalance, currencyCode as CurrencyCode)}
+                    Total Balance: {isBalanceHidden ? '••••••' : formatMoney(walletBalance, currencyCode as CurrencyCode)}
                 </Text>
                 <Pressable
                     hitSlop={12}
@@ -99,6 +130,9 @@ const styles = StyleSheet.create({
     trendBadge: {
         padding: 4,
         borderRadius: 12,
+    },
+    eyeBtn: {
+        padding: 4,
     },
     safeToSpendAmount: {
         fontSize: 64,

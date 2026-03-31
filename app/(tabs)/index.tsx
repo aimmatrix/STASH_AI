@@ -25,7 +25,7 @@ import { SubscriptionToast } from '../../components/SubscriptionToast';
 import SwipeQueue from '../../components/SwipeQueue';
 import { DashboardTutorial } from '../../components/DashboardTutorial';
 import { TransactionBottomSheet } from '../../components/TransactionBottomSheet';
-import { formatMoney } from '../../constants/Currencies';
+import { formatMoney, isBankLinkSupported } from '../../constants/Currencies';
 import { useAuth } from '../../context/AuthContext';
 import { useCurrency } from '../../context/CurrencyContext';
 import { useActivityFeed } from '../../hooks/useActivityFeed';
@@ -40,6 +40,7 @@ import {
   scheduleReviewQueueReminder,
 } from '../../lib/notificationService';
 import { scheduleAllSubscriptionReminders } from '../../lib/subscriptionNotifications';
+import { getSubscriptionStatus } from '../../lib/subscription';
 import { supabase } from '../../lib/supabase';
 
 export default function DashboardScreen() {
@@ -232,15 +233,10 @@ export default function DashboardScreen() {
     }, [refetch, refetchGoals, refetchFeed, currencySymbol])
   );
 
-  // Fetch Pro status for Import badge
+  // Fetch Pro status for Import badge (use RevenueCat as source of truth)
   useEffect(() => {
     if (!user?.id) return;
-    supabase
-      .from('profiles')
-      .select('is_pro')
-      .eq('id', user.id)
-      .single()
-      .then(({ data }) => { if (data) setIsPro(!!data.is_pro); });
+    getSubscriptionStatus().then(({ isPro: pro }) => setIsPro(pro));
   }, [user?.id]);
 
   const handleOpenBottomSheet = async () => {
@@ -262,6 +258,10 @@ export default function DashboardScreen() {
   };
 
   const handleOpenImportSheet = () => {
+    if (!isPro) {
+      setPaywallVisible(true);
+      return;
+    }
     importSheetRef.current?.expand();
   };
 
@@ -383,6 +383,7 @@ export default function DashboardScreen() {
               categoryBudgets={data.categoryBudgets}
               goals={goals}
               primaryIntent={data.primaryIntent}
+              userId={user?.id}
             />
 
             {/* Review Queue Trigger Button */}
@@ -391,8 +392,8 @@ export default function DashboardScreen() {
               onPress={() => setShowSwipeQueue(true)}
             />
 
-            {/* Connect Bank Account Button */}
-            <BankConnectButton />
+            {/* Connect Bank Account Button — UK/EU only */}
+            {isBankLinkSupported(currencyCode) && <BankConnectButton />}
 
             {/* Top Goal Section */}
             {topGoal && (
@@ -695,6 +696,7 @@ export default function DashboardScreen() {
           <ProPaywallModal
             visible={paywallVisible}
             onClose={() => setPaywallVisible(false)}
+            bankLinkUnavailable={!isBankLinkSupported(currencyCode)}
           />
 
           {/* Subscription Auto-Billed Modal */}

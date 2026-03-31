@@ -2,7 +2,7 @@ import BottomSheet, { BottomSheetModalProvider, BottomSheetScrollView } from '@g
 import { BlurView } from 'expo-blur';
 import * as DocumentPicker from 'expo-document-picker';
 import LottieView from 'lottie-react-native';
-import { Lock, UploadCloud } from 'lucide-react-native';
+import { AlertTriangle, FileText, Lightbulb, Lock, Plus, Trash2, UploadCloud } from 'lucide-react-native';
 import React, { useEffect, useRef, useState } from 'react';
 import {
     ActivityIndicator,
@@ -20,7 +20,7 @@ import { BarChart } from 'react-native-chart-kit';
 import { formatMoney } from '../constants/Currencies';
 import { useAuth } from '../context/AuthContext';
 import { useCurrency } from '../context/CurrencyContext';
-import { getCurrentOffering, purchasePackage } from '../lib/subscription';
+import { getCurrentOffering, getSubscriptionStatus, purchasePackage } from '../lib/subscription';
 import { supabase } from '../lib/supabase';
 
 const screenWidth = Dimensions.get('window').width - 40;
@@ -38,6 +38,8 @@ interface BudgetLimits {
     savings?: { total: number };
 }
 
+const MAX_FILES = 3;
+
 export function BankImportScreen() {
     const { user } = useAuth();
     const { currencySymbol, currencyCode } = useCurrency();
@@ -47,30 +49,30 @@ export function BankImportScreen() {
     const [isAnalyzing, setIsAnalyzing] = useState(false);
     const [analysisText, setAnalysisText] = useState('Finding subscriptions...');
 
+    // Multi-file state
+    const [uploadedFiles, setUploadedFiles] = useState<{ name: string; uri: string }[]>([]);
+
     // Results state
     const [subscriptions, setSubscriptions] = useState<SubscriptionMatch[]>([]);
     const [suggestedBudget, setSuggestedBudget] = useState<BudgetLimits | null>(null);
+    const [insights, setInsights] = useState<string[]>([]);
+    const [warnings, setWarnings] = useState<string[]>([]);
     const reviewSheetRef = useRef<BottomSheet>(null);
 
     const animationTexts = [
+        'Reading your statements...',
         'Finding subscriptions...',
-        'Categorizing coffee runs...',
-        'Calculating averages...',
-        'Finalizing your insights...'
+        'Categorizing your spending...',
+        'Calculating personalised budget...',
+        'Generating insights...',
     ];
 
     useEffect(() => {
         if (!user) return;
         async function checkProStatus() {
             setLoadingPro(true);
-            const { data, error } = await supabase
-                .from('profiles')
-                .select('is_pro')
-                .eq('id', user!.id)
-                .single();
-            if (!error && data) {
-                setIsPro(data.is_pro);
-            }
+            const { isPro } = await getSubscriptionStatus();
+            setIsPro(isPro);
             setLoadingPro(false);
         }
         checkProStatus();
@@ -89,66 +91,96 @@ export function BankImportScreen() {
         return () => clearInterval(interval);
     }, [isAnalyzing]);
 
-    const handleFileUpload = async () => {
+    const handleAddFile = async () => {
         if (!isPro) {
             Alert.alert('Upgrade Required', 'Please upgrade to Stash Pro to use Bank Statement Analysis.');
+            return;
+        }
+        if (uploadedFiles.length >= MAX_FILES) {
+            Alert.alert('Maximum files reached', `You can upload up to ${MAX_FILES} statements at once.`);
             return;
         }
 
         try {
             const result = await DocumentPicker.getDocumentAsync({
-                type: ['text/csv', 'application/pdf', 'text/plain'],
+                type: ['text/csv', 'text/plain'],
                 copyToCacheDirectory: true,
+                multiple: false,
             });
-
             if (result.canceled) return;
             const file = result.assets[0];
-
-            setIsAnalyzing(true);
-
-            // Read file content
-            let fileContent = '';
-            // A simple hack to read local files in React Native (fetch works for file:// uris usually)
-            try {
-                const response = await fetch(file.uri);
-                fileContent = await response.text();
-            } catch (err) {
-                console.error("Failed to read file natively, trying alternative.", err);
-                setIsAnalyzing(false);
-                Alert.alert('Error', 'Could not read the selected file. Please make sure it is a valid CSV or text file.');
+            // Avoid duplicates
+            if (uploadedFiles.some(f => f.name === file.name)) {
+                Alert.alert('Already added', 'This file is already in your list.');
                 return;
             }
+            setUploadedFiles(prev => [...prev, { name: file.name, uri: file.uri }]);
+        } catch (error: any) {
+            Alert.alert('Error', 'Failed to pick the file.');
+        }
+    };
 
-            // Call Edge Function
+    const handleRemoveFile = (index: number) => {
+        setUploadedFiles(prev => prev.filter((_, i) => i !== index));
+    };
+
+    const handleAnalyse = async () => {
+        if (!isPro) {
+            Alert.alert('Upgrade Required', 'Please upgrade to Stash Pro to use Bank Statement Analysis.');
+            return;
+        }
+        if (uploadedFiles.length === 0) {
+            Alert.alert('No files', 'Please add at least one bank statement CSV.');
+            return;
+        }
+
+        setIsAnalyzing(true);
+
+        try {
+            // Read all file contents
+            const fileTexts: string[] = [];
+            for (const file of uploadedFiles) {
+                try {
+                    const response = await fetch(file.uri);
+                    const text = await response.text();
+                    fileTexts.push(text);
+                } catch (err) {
+                    console.error(`Failed to read file ${file.name}:`, err);
+                    Alert.alert('Error', `Could not read "${file.name}". Please ensure it is a valid CSV file.`);
+                    setIsAnalyzing(false);
+                    return;
+                }
+            }
+
+            // Call Edge Function with multiple files
             const { data, error } = await supabase.functions.invoke('analyze-bank-statement', {
-                body: { file_text: fileContent }
+                body: { file_texts: fileTexts }
             });
 
             if (error) {
                 console.error('Edge Function Error:', error);
-                Alert.alert('Analysis Failed', error.message || 'There was an error analyzing your statement.');
+                Alert.alert('Analysis Failed', error.message || 'There was an error analyzing your statements.');
                 setIsAnalyzing(false);
                 return;
             }
 
             if (data?.analysis) {
-                // Map the results
                 const subs = (data.analysis.subscriptions || []).map((s: any) => ({
                     ...s,
                     keep: true
                 }));
                 setSubscriptions(subs);
                 setSuggestedBudget(data.analysis.suggested_budget || null);
-
-                // Open sheet
+                setInsights(data.analysis.insights || []);
+                setWarnings(data.analysis.warnings || []);
                 reviewSheetRef.current?.expand();
             } else {
-                Alert.alert('Analysis Empty', 'No data could be extracted from this document.');
+                Alert.alert('Analysis Empty', 'No data could be extracted from these documents.');
             }
 
         } catch (error: any) {
-            console.error('File Pick Error:', error);
-            Alert.alert('Error', 'Failed to pick or process the document.');
+            console.error('Analysis Error:', error);
+            Alert.alert('Error', 'Failed to analyse the statements.');
         } finally {
             setIsAnalyzing(false);
         }
@@ -245,81 +277,143 @@ export function BankImportScreen() {
                     <Text style={styles.subtitle}>Upload CSV or PDF statements for AI categorization</Text>
                 </View>
 
-                {/* Upload Area */}
-                <View style={styles.uploadAreaWrapper}>
-                    <Pressable
-                        style={[styles.uploadArea, !isPro && styles.uploadAreaLocked]}
-                        onPress={handleFileUpload}
-                        disabled={!isPro || isAnalyzing}
-                    >
+                {isPro ? (
+                    /* ── Pro User: Multi-file upload UI ── */
+                    <>
+                        {/* Analysing overlay */}
                         {isAnalyzing ? (
-                            <View style={styles.analyzingContainer}>
+                            <View style={styles.analyzingCard}>
                                 <LottieView
                                     autoPlay
                                     style={styles.lottieIcon}
                                     source={require('../assets/animations/piggy-bank.json')}
                                 />
                                 <Text style={styles.analyzingText}>{analysisText}</Text>
+                                <Text style={styles.analyzingSubtext}>
+                                    This usually takes 10–20 seconds
+                                </Text>
                             </View>
                         ) : (
                             <>
-                                <UploadCloud color={isPro ? "#10B981" : "#666666"} size={48} strokeWidth={1.5} />
-                                <Text style={[styles.uploadText, !isPro && styles.uploadTextLocked]}>
-                                    Tap to Upload Bank Statement
+                                {/* File list */}
+                                {uploadedFiles.length > 0 && (
+                                    <View style={styles.fileList}>
+                                        {uploadedFiles.map((file, idx) => (
+                                            <View key={idx} style={styles.fileRow}>
+                                                <FileText color="#10B981" size={20} />
+                                                <Text style={styles.fileName} numberOfLines={1}>
+                                                    {file.name}
+                                                </Text>
+                                                <Pressable
+                                                    onPress={() => handleRemoveFile(idx)}
+                                                    hitSlop={8}
+                                                    style={styles.removeBtn}
+                                                >
+                                                    <Trash2 color="#EF4444" size={18} />
+                                                </Pressable>
+                                            </View>
+                                        ))}
+                                    </View>
+                                )}
+
+                                {/* Add Statement button */}
+                                <Pressable
+                                    style={[
+                                        styles.addFileBtn,
+                                        uploadedFiles.length >= MAX_FILES && styles.addFileBtnDisabled
+                                    ]}
+                                    onPress={handleAddFile}
+                                    disabled={uploadedFiles.length >= MAX_FILES}
+                                >
+                                    <Plus
+                                        color={uploadedFiles.length >= MAX_FILES ? '#555555' : '#10B981'}
+                                        size={22}
+                                    />
+                                    <Text style={[
+                                        styles.addFileBtnText,
+                                        uploadedFiles.length >= MAX_FILES && styles.addFileBtnTextDisabled
+                                    ]}>
+                                        {uploadedFiles.length === 0
+                                            ? 'Add Bank Statement (CSV)'
+                                            : uploadedFiles.length >= MAX_FILES
+                                                ? 'Maximum 3 statements reached'
+                                                : `Add Another Statement (${uploadedFiles.length}/${MAX_FILES})`}
+                                    </Text>
+                                </Pressable>
+
+                                <Text style={styles.uploadHint}>
+                                    Upload up to 3 CSV bank statements. Atlas will detect recurring subscriptions and build a personalised budget.
                                 </Text>
-                                <Text style={styles.uploadSubtext}>CSV or PDF supported</Text>
+
+                                {/* Analyse button */}
+                                {uploadedFiles.length > 0 && (
+                                    <Pressable
+                                        style={styles.analyseBtn}
+                                        onPress={handleAnalyse}
+                                    >
+                                        <UploadCloud color="#000000" size={20} />
+                                        <Text style={styles.analyseBtnText}>
+                                            Analyse {uploadedFiles.length} Statement{uploadedFiles.length > 1 ? 's' : ''}
+                                        </Text>
+                                    </Pressable>
+                                )}
                             </>
                         )}
-                    </Pressable>
-
-                    {/* Locked State Overlay */}
-                    {!isPro && (
-                        <View style={StyleSheet.absoluteFill} pointerEvents="none">
-                            <BlurView intensity={80} tint="dark" style={styles.blurOverlay} />
-                            <View style={styles.lockedContent}>
-                                <Lock color="#FBBF24" size={32} />
-                                <View style={styles.proBadge}>
-                                    <Text style={styles.proBadgeText}>Stash Pro</Text>
+                    </>
+                ) : (
+                    /* ── Free User: Locked state ── */
+                    <>
+                        <View style={styles.uploadAreaWrapper}>
+                            <View style={styles.uploadArea}>
+                                <UploadCloud color="#333333" size={48} strokeWidth={1.5} />
+                                <Text style={styles.uploadTextLocked}>Upload Bank Statement</Text>
+                                <Text style={styles.uploadSubtext}>CSV supported · up to 3 files</Text>
+                            </View>
+                            <View style={StyleSheet.absoluteFill} pointerEvents="none">
+                                <BlurView intensity={80} tint="dark" style={styles.blurOverlay} />
+                                <View style={styles.lockedContent}>
+                                    <Lock color="#FBBF24" size={32} />
+                                    <View style={styles.proBadge}>
+                                        <Text style={styles.proBadgeText}>Stash Pro</Text>
+                                    </View>
+                                    <Text style={styles.lockedTitle}>Advanced Import</Text>
+                                    <Text style={styles.lockedSubtitle}>
+                                        Upgrade to import up to 3 statements, auto-detect subscriptions, and get a personalised AI budget.
+                                    </Text>
                                 </View>
-                                <Text style={styles.lockedTitle}>Advanced Import</Text>
-                                <Text style={styles.lockedSubtitle}>
-                                    Upgrade to Import 3 Months of History & Auto-Detect Subscriptions
-                                </Text>
                             </View>
                         </View>
-                    )}
-                </View>
 
-                {!isPro && (
-                    <Pressable
-                        style={styles.upgradeBtn}
-                        onPress={async () => {
-                            try {
-                                const offering = await getCurrentOffering();
-                                if (!offering) {
-                                    Alert.alert('Not available', 'Purchases are not available right now. Please try again later.');
-                                    return;
+                        <Pressable
+                            style={styles.upgradeBtn}
+                            onPress={async () => {
+                                try {
+                                    const offering = await getCurrentOffering();
+                                    if (!offering) {
+                                        Alert.alert('Not available', 'Purchases are not available right now. Please try again later.');
+                                        return;
+                                    }
+                                    const pkg = offering.availablePackages[0];
+                                    if (!pkg) {
+                                        Alert.alert('Not available', 'No subscription packages found.');
+                                        return;
+                                    }
+                                    const result = await purchasePackage(pkg);
+                                    if (result.userCancelled) return;
+                                    if (result.success && result.isPro) {
+                                        setIsPro(true);
+                                        Alert.alert('Welcome to Stash Pro! 🎉', 'Your premium features are now unlocked.');
+                                    } else if (result.error) {
+                                        Alert.alert('Purchase failed', result.error);
+                                    }
+                                } catch (e: any) {
+                                    Alert.alert('Error', e.message || 'Something went wrong.');
                                 }
-                                const pkg = offering.availablePackages[0];
-                                if (!pkg) {
-                                    Alert.alert('Not available', 'No subscription packages found.');
-                                    return;
-                                }
-                                const result = await purchasePackage(pkg);
-                                if (result.userCancelled) return;
-                                if (result.success && result.isPro) {
-                                    setIsPro(true);
-                                    Alert.alert('Welcome to Stash Pro! 🎉', 'Your premium features are now unlocked.');
-                                } else if (result.error) {
-                                    Alert.alert('Purchase failed', result.error);
-                                }
-                            } catch (e: any) {
-                                Alert.alert('Error', e.message || 'Something went wrong.');
-                            }
-                        }}
-                    >
-                        <Text style={styles.upgradeBtnText}>Upgrade to Pro</Text>
-                    </Pressable>
+                            }}
+                        >
+                            <Text style={styles.upgradeBtnText}>Upgrade to Stash Pro</Text>
+                        </Pressable>
+                    </>
                 )}
 
             </ScrollView>
@@ -387,6 +481,38 @@ export function BankImportScreen() {
                             </View>
                         )}
                     </View>
+
+                    {/* Insights */}
+                    {insights.length > 0 && (
+                        <View style={styles.section}>
+                            <Text style={styles.sectionTitle}>Personalised Insights</Text>
+                            <Text style={styles.sectionSubtitle}>Based on your actual spending patterns</Text>
+                            <View style={styles.insightsList}>
+                                {insights.map((insight, idx) => (
+                                    <View key={idx} style={styles.insightItem}>
+                                        <Lightbulb color="#10B981" size={16} style={{ marginTop: 2 }} />
+                                        <Text style={styles.insightText}>{insight}</Text>
+                                    </View>
+                                ))}
+                            </View>
+                        </View>
+                    )}
+
+                    {/* Warnings */}
+                    {warnings.length > 0 && (
+                        <View style={styles.section}>
+                            <Text style={styles.sectionTitle}>Spending Warnings</Text>
+                            <Text style={styles.sectionSubtitle}>Areas where you could cut back</Text>
+                            <View style={styles.insightsList}>
+                                {warnings.map((warning, idx) => (
+                                    <View key={idx} style={[styles.insightItem, styles.warningItem]}>
+                                        <AlertTriangle color="#FBBF24" size={16} style={{ marginTop: 2 }} />
+                                        <Text style={styles.warningText}>{warning}</Text>
+                                    </View>
+                                ))}
+                            </View>
+                        </View>
+                    )}
 
                     {/* Apply Button */}
                     <Pressable style={styles.applyBtn} onPress={handleApplyToProfile}>
@@ -609,5 +735,128 @@ const styles = StyleSheet.create({
         fontSize: 16,
         fontWeight: '700',
         fontFamily: 'Inter_700Bold',
+    },
+    // Multi-file upload styles
+    analyzingCard: {
+        backgroundColor: '#1F2937',
+        borderRadius: 24,
+        padding: 40,
+        alignItems: 'center',
+        justifyContent: 'center',
+        borderWidth: 1,
+        borderColor: '#2D3748',
+        minHeight: 240,
+    },
+    analyzingSubtext: {
+        fontSize: 13,
+        color: '#666666',
+        fontFamily: 'Inter_400Regular',
+        marginTop: 8,
+    },
+    fileList: {
+        backgroundColor: '#1F2937',
+        borderRadius: 16,
+        overflow: 'hidden',
+        marginBottom: 12,
+        borderWidth: 1,
+        borderColor: '#2D3748',
+    },
+    fileRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        padding: 14,
+        borderBottomWidth: 1,
+        borderBottomColor: '#2D3748',
+        gap: 10,
+    },
+    fileName: {
+        flex: 1,
+        fontSize: 14,
+        color: '#FFFFFF',
+        fontFamily: 'Inter_400Regular',
+    },
+    removeBtn: {
+        padding: 4,
+    },
+    addFileBtn: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        borderWidth: 2,
+        borderColor: '#10B981',
+        borderStyle: 'dashed',
+        borderRadius: 14,
+        padding: 18,
+        gap: 10,
+        backgroundColor: 'rgba(16, 185, 129, 0.05)',
+    },
+    addFileBtnDisabled: {
+        borderColor: '#333333',
+        backgroundColor: 'transparent',
+    },
+    addFileBtnText: {
+        fontSize: 15,
+        color: '#10B981',
+        fontWeight: '600',
+        fontFamily: 'Inter_600SemiBold',
+    },
+    addFileBtnTextDisabled: {
+        color: '#555555',
+    },
+    uploadHint: {
+        fontSize: 13,
+        color: '#666666',
+        fontFamily: 'Inter_400Regular',
+        textAlign: 'center',
+        marginTop: 12,
+        lineHeight: 19,
+    },
+    analyseBtn: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        backgroundColor: '#10B981',
+        borderRadius: 14,
+        padding: 18,
+        marginTop: 16,
+        gap: 10,
+    },
+    analyseBtnText: {
+        fontSize: 16,
+        color: '#000000',
+        fontWeight: '700',
+        fontFamily: 'Inter_700Bold',
+    },
+    // Insights / warnings
+    insightsList: {
+        gap: 10,
+    },
+    insightItem: {
+        flexDirection: 'row',
+        alignItems: 'flex-start',
+        backgroundColor: 'rgba(16, 185, 129, 0.08)',
+        borderRadius: 10,
+        padding: 12,
+        gap: 10,
+        borderWidth: 1,
+        borderColor: 'rgba(16, 185, 129, 0.2)',
+    },
+    insightText: {
+        flex: 1,
+        fontSize: 14,
+        color: '#CCCCCC',
+        fontFamily: 'Inter_400Regular',
+        lineHeight: 20,
+    },
+    warningItem: {
+        backgroundColor: 'rgba(251, 191, 36, 0.08)',
+        borderColor: 'rgba(251, 191, 36, 0.2)',
+    },
+    warningText: {
+        flex: 1,
+        fontSize: 14,
+        color: '#CCCCCC',
+        fontFamily: 'Inter_400Regular',
+        lineHeight: 20,
     },
 });

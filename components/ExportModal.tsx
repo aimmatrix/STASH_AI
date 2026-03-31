@@ -13,6 +13,7 @@ import {
 } from 'react-native';
 import { useAuth } from '../context/AuthContext';
 import { supabase } from '../lib/supabase';
+import { getSubscriptionStatus } from '../lib/subscription';
 
 const RANGES = [
     { label: 'This Month', value: 'month' },
@@ -78,6 +79,14 @@ export function ExportModal({ visible, onClose, currencySymbol }: ExportModalPro
 
     const handleExport = async () => {
         if (!user) return;
+
+        // Secondary guard — Pro feature only
+        const { isPro } = await getSubscriptionStatus();
+        if (!isPro) {
+            Alert.alert('Pro Feature', 'CSV export is available on Stash AI Pro. Upgrade to unlock it.');
+            return;
+        }
+
         setExporting(true);
 
         try {

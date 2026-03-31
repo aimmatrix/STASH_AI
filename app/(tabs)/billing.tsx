@@ -5,6 +5,7 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Calendar } from 'react-native-calendars';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { formatMoney, type CurrencyCode } from '../../constants/Currencies';
+import { useCurrency } from '../../context/CurrencyContext';
 import { Subscription } from '../../lib/subscriptionDetector';
 import { supabase } from '../../lib/supabase';
 import {
@@ -28,13 +29,12 @@ interface DayDetail {
 }
 
 export default function BillingCalendar() {
+    const { currencySymbol, currencyCode } = useCurrency();
     const [subscriptions, setSubscriptions] = useState<Subscription[]>([]);
     const [windfalls, setWindfalls] = useState<WindfallEvent[]>([]);
     const [payDay, setPayDay] = useState(25);
     const [workingDaysOnly, setWorkingDaysOnly] = useState(false);
     const [holidays, setHolidays] = useState<Date[]>([]);
-    const [currencySymbol, setCurrencySymbol] = useState('$');
-    const [currencyCode, setCurrencyCode] = useState('USD');
     const [monthlyIncome, setMonthlyIncome] = useState(0);
     const [selectedDate, setSelectedDate] = useState<string | null>(toDateString(new Date()));
     const [currentMonth, setCurrentMonth] = useState(new Date());
@@ -48,15 +48,13 @@ export default function BillingCalendar() {
         // Profile
         const { data: profile } = await supabase
             .from('profiles')
-            .select('pay_day, working_days_only, currency_symbol, currency_code, monthly_income, region')
+            .select('pay_day, working_days_only, monthly_income, region')
             .eq('id', user.id)
             .single();
 
         if (profile) {
             if (profile.pay_day) setPayDay(profile.pay_day);
             if (profile.working_days_only !== null) setWorkingDaysOnly(profile.working_days_only);
-            setCurrencySymbol(profile.currency_symbol || '$');
-            setCurrencyCode(profile.currency_code || 'USD');
             setMonthlyIncome(Number(profile.monthly_income) || 0);
             const h = await getHolidayDates(profile.region || '');
             setHolidays(h);

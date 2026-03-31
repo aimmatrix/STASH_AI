@@ -182,8 +182,25 @@ export const getAtlasResponse = async (
             currencySymbol: cs,
         });
 
-        const jsonStr = raw.replace(/```json?\s*/g, '').replace(/```/g, '').trim();
-        const parsed = JSON.parse(jsonStr);
+        // Robustly extract JSON — handles code fences, leading/trailing text, and nested braces
+        let jsonStr = raw.replace(/```json?\s*/g, '').replace(/```/g, '').trim();
+
+        // If Gemini wraps the JSON in surrounding text, extract just the JSON object
+        const firstBrace = jsonStr.indexOf('{');
+        const lastBrace = jsonStr.lastIndexOf('}');
+        if (firstBrace !== -1 && lastBrace !== -1 && lastBrace > firstBrace) {
+            jsonStr = jsonStr.slice(firstBrace, lastBrace + 1);
+        }
+
+        let parsed: any;
+        try {
+            parsed = JSON.parse(jsonStr);
+        } catch (parseErr) {
+            // If JSON parse still fails, return what Gemini actually said as a plain chat
+            if (__DEV__) console.warn('[Atlas] JSON parse failed, raw:', raw.substring(0, 300));
+            const fallbackReply = raw.length > 20 ? raw.replace(/[{}"]/g, '').trim().slice(0, 400) : "I hit a snag — try that again?";
+            return { type: 'chat', text_reply: fallbackReply, simulation_data: null };
+        }
 
         return {
             type: parsed.type === 'simulation' ? 'simulation' : 'chat',
@@ -202,11 +219,14 @@ export const getAtlasResponse = async (
                 : null,
         };
     } catch (error: any) {
-        if (__DEV__) console.log(`[Atlas] Error: ${error.message}`);
+        if (__DEV__) console.warn(`[Atlas] Error: ${error.message}`);
         if (error.message?.includes('429')) {
             return { type: 'chat', text_reply: "My circuits are running hot \u2014 rate limit hit. Give me a moment.", simulation_data: null };
         }
-        return { type: 'chat', text_reply: "I hit a snag. Your wallet's safe, but try that again?", simulation_data: null };
+        if (error.message?.includes('network') || error.message?.includes('fetch') || error.message?.includes('Network')) {
+            return { type: 'chat', text_reply: "Can't reach Atlas right now \u2014 check your connection and try again.", simulation_data: null };
+        }
+        return { type: 'chat', text_reply: "Something went wrong on my end. Try asking again!", simulation_data: null };
     }
 };
 

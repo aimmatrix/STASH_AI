@@ -77,8 +77,8 @@ export async function scheduleSubscriptionReminder(
             await Notifications.scheduleNotificationAsync({
                 identifier: getNotificationId(subscriptionId),
                 content: {
-                    title: '📅 Subscription in 2 days',
-                    body: `${merchant} will charge ${currencySymbol}${amount.toFixed(2)} in 2 days. Check your Safe-to-Spend.`,
+                    title: 'Stash AI',
+                    body: `📅 ${merchant} will charge ${currencySymbol}${amount.toFixed(2)} in 2 days. Check your Safe-to-Spend.`,
                     ...(Platform.OS === 'android' ? { color: '#10B981' } : {}),
                     sound: 'default',
                     data: { subscriptionId, merchant, amount },
@@ -96,8 +96,8 @@ export async function scheduleSubscriptionReminder(
             await Notifications.scheduleNotificationAsync({
                 identifier: get24hNotificationId(subscriptionId),
                 content: {
-                    title: '⏰ Subscription tomorrow',
-                    body: `Final reminder: ${merchant} charges ${currencySymbol}${amount.toFixed(2)} tomorrow. Make sure you're covered.`,
+                    title: 'Stash AI',
+                    body: `⏰ Final reminder: ${merchant} charges ${currencySymbol}${amount.toFixed(2)} tomorrow. Make sure you're covered.`,
                     ...(Platform.OS === 'android' ? { color: '#F59E0B' } : {}),
                     sound: 'default',
                     data: { subscriptionId, merchant, amount },

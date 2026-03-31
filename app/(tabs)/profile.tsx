@@ -24,8 +24,10 @@ import { AddCashModal } from '../../components/AddCashModal';
 import { ComingSoonCarousel } from '../../components/ComingSoonCarousel';
 import { ExportModal } from '../../components/ExportModal';
 import { KeyboardDoneBar } from '../../components/KeyboardDoneBar';
+import { ProPaywallModal } from '../../components/ProPaywallModal';
 import { ProWaitlistModal, type ProFeature } from '../../components/ProWaitlistModal';
 import { useAuth } from '../../context/AuthContext';
+import { useCurrency } from '../../context/CurrencyContext';
 import { useAchievements } from '../../hooks/useAchievements';
 import { supabase } from '../../lib/supabase';
 import {
@@ -35,18 +37,9 @@ import {
     getOrdinalSuffix,
     type PayFrequency,
 } from '../../utils/paydayLogic';
+import { getSubscriptionStatus } from '../../lib/subscription';
 
-import { CURRENCY_LIST, SUPPORTED_CURRENCIES, formatMoney, type CurrencyCode } from '../../constants/Currencies';
-
-// const REGIONS = ... (We might want to keep regions or map them to currencies if needed, but for now let's keep them as is or remove if user implied strict only)
-// User said "Instead of building a complex system... create a strict configuration". 
-// This implies we should likely remove the broad REGIONS list or strictly map it.
-// For now, let's keep REGIONS but update CURRENCIES to use our constant.
-
-const REGIONS = [
-    { label: '🇬🇧  United Kingdom', value: 'United Kingdom', currency: SUPPORTED_CURRENCIES.GBP },
-    { label: '🇪🇺  Europe', value: 'Europe', currency: SUPPORTED_CURRENCIES.EUR },
-];
+import { CURRENCY_LIST, REGIONS, isBankLinkSupported, formatMoney, type CurrencyCode } from '../../constants/Currencies';
 
 
 const PAY_FREQUENCIES = [
@@ -58,6 +51,7 @@ const PAY_FREQUENCIES = [
 
 export default function Profile() {
     const { user } = useAuth();
+    const { setCurrency: setCurrencyContext } = useCurrency();
     const router = useRouter();
     const [incomeAmount, setIncomeAmount] = useState('');
     const [payFrequency, setPayFrequency] = useState<PayFrequency>('monthly');
@@ -73,12 +67,16 @@ export default function Profile() {
     const [region, setRegion] = useState('');
     const [currencyCode, setCurrencyCode] = useState('');
     const [currencySymbol, setCurrencySymbol] = useState('$');
+
+    // Bank linking only available for UK/EU users
+    const bankLinkAvailable = isBankLinkSupported(currencyCode);
     const [regionModalVisible, setRegionModalVisible] = useState(false);
     const [currencyModalVisible, setCurrencyModalVisible] = useState(false);
     const [savingRegional, setSavingRegional] = useState(false);
     const [addCashModalVisible, setAddCashModalVisible] = useState(false);
     const [exportModalVisible, setExportModalVisible] = useState(false);
     const [waitlistFeature, setWaitlistFeature] = useState<ProFeature | null>(null);
+    const [proPaywallVisible, setProPaywallVisible] = useState(false);
 
     const { achievements, loading: achievementsLoading } = useAchievements(user?.id);
 
@@ -195,7 +193,8 @@ export default function Profile() {
             if (error) {
                 Alert.alert('Error', error.message);
             } else {
-                await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+                // Update the global CurrencyContext so all screens update immediately
+                await setCurrencyContext(currencyCode as CurrencyCode);
                 await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
                 Alert.alert('Settings Updated', `Regional settings saved successfully!\nSaved: ${region} with ${currencySymbol} (${currencyCode})`);
             }
@@ -243,11 +242,17 @@ export default function Profile() {
                         setDeletingAccount(true);
 
                         try {
-                            const { error } = await supabase.rpc('delete_user_account');
+                            const timeoutPromise = new Promise((_, reject) =>
+                                setTimeout(() => reject(new Error('timeout')), 30000)
+                            );
+                            const result: any = await Promise.race([
+                                supabase.rpc('delete_user_account'),
+                                timeoutPromise,
+                            ]);
 
-                            if (error) {
-                                console.error('Delete account error:', error.message);
-                                Alert.alert('Delete Failed', `${error.message}\n\nContact support@astraai.co.uk if this persists.`);
+                            if (result?.error) {
+                                console.error('Delete account error:', result.error.message);
+                                Alert.alert('Delete Failed', `${result.error.message}\n\nContact support@astraai.co.uk if this persists.`);
                                 setDeletingAccount(false);
                                 return;
                             }
@@ -256,7 +261,11 @@ export default function Profile() {
                             await supabase.auth.signOut();
                         } catch (err: any) {
                             console.error('Delete account error:', err);
-                            Alert.alert('Delete Failed', `${err.message ?? 'Unknown error'}\n\nContact support@astraai.co.uk if this persists.`);
+                            if (err?.message === 'timeout') {
+                                Alert.alert('Deletion is taking longer than expected. Please try again or contact support.');
+                            } else {
+                                Alert.alert('Delete Failed', `${err.message ?? 'Unknown error'}\n\nContact support@astraai.co.uk if this persists.`);
+                            }
                             setDeletingAccount(false);
                         }
                     },
@@ -419,7 +428,7 @@ export default function Profile() {
                             styles.proSubscribeBtn,
                             pressed && { opacity: 0.85, transform: [{ scale: 0.98 }] },
                         ]}
-                        onPress={() => router.push('/upgrade')}
+                        onPress={() => setProPaywallVisible(true)}
                         accessible={true}
                         accessibilityRole="button"
                         accessibilityLabel="Subscribe to Stash Pro"
@@ -449,6 +458,13 @@ export default function Profile() {
                         feature={waitlistFeature}
                     />
                 )}
+
+                {/* Pro Paywall Modal */}
+                <ProPaywallModal
+                    visible={proPaywallVisible}
+                    onClose={() => setProPaywallVisible(false)}
+                    bankLinkUnavailable={!bankLinkAvailable}
+                />
 
                 {/* Region Modal */}
                 <Modal
@@ -676,7 +692,14 @@ export default function Profile() {
                     </Text>
                     <Pressable
                         style={styles.exportButton}
-                        onPress={() => setExportModalVisible(true)}
+                        onPress={async () => {
+                            const { isPro } = await getSubscriptionStatus();
+                            if (!isPro) {
+                                setProPaywallVisible(true);
+                            } else {
+                                setExportModalVisible(true);
+                            }
+                        }}
                         accessible={true}
                         accessibilityRole="button"
                         accessibilityLabel="Export transactions as CSV"

@@ -1,17 +1,18 @@
 import DateTimePicker from '@react-native-community/datetimepicker';
+import * as DocumentPicker from 'expo-document-picker';
 import { LinearGradient } from 'expo-linear-gradient';
+import * as Linking from 'expo-linking';
 import * as WebBrowser from 'expo-web-browser';
-import { Building2, Check, ChevronDown, ChevronLeft, ChevronRight, Lock, Pencil, Search, Sparkles, X } from 'lucide-react-native';
+import { Check, ChevronDown, ChevronLeft, ChevronRight, FileText, Lock, Pencil, Sparkles, Trash2, X } from 'lucide-react-native';
 import React, { useEffect, useRef, useState } from 'react';
 import {
+    ActionSheetIOS,
     ActivityIndicator,
     Alert,
     Dimensions,
-    FlatList,
     Keyboard,
     KeyboardAvoidingView,
     LayoutAnimation,
-    Modal,
     Platform,
     Pressable,
     ScrollView,
@@ -34,10 +35,11 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { KeyboardDoneBar } from '../../components/KeyboardDoneBar';
 import { useAuth } from '../../context/AuthContext';
 import { generateStashBudget, StashBudgetResponse } from '../../lib/aiService';
-import { CURRENCY_LIST } from '../../constants/Currencies';
+import { CURRENCY_LIST, isBankLinkSupported } from '../../constants/Currencies';
 import { detectDefaultCurrency } from '../../lib/regionDetector';
-import { getCurrentOffering, purchasePackage } from '../../lib/subscription';
+import { getCurrentOffering, getSubscriptionStatus, purchasePackage } from '../../lib/subscription';
 import { supabase } from '../../lib/supabase';
+import { ProPaywallModal } from '../ProPaywallModal';
 
 const { width } = Dimensions.get('window');
 
@@ -95,7 +97,7 @@ const STEPS = [
     {
         id: 'bank_connect',
         title: 'Link Your Bank Account',
-        subtitle: 'Securely connect via TrueLayer to auto-import transactions and keep your balance in sync.',
+        subtitle: 'Securely connect via Yapily to auto-import transactions and keep your balance in sync.',
         type: 'bank_connect_pro',
     },
     {
@@ -126,6 +128,153 @@ const STEPS = [
         options: ['No', 'Yes'],
     },
 ];
+
+// ─── SmartImportStep ────────────────────────────────────────────────────────
+interface SmartImportStepProps {
+    files: { name: string; uri: string }[];
+    analyzing: boolean;
+    maxFiles: number;
+    onAddFile: () => void;
+    onRemoveFile: (index: number) => void;
+    onAnalyse: () => void;
+    onSkip: () => void;
+    onShowPaywall: () => void;
+}
+
+function SmartImportStep({ files, analyzing, maxFiles, onAddFile, onRemoveFile, onAnalyse, onSkip, onShowPaywall }: SmartImportStepProps) {
+    const [isPro, setIsPro] = React.useState<boolean | null>(null);
+
+    React.useEffect(() => {
+        getSubscriptionStatus().then(({ isPro: pro }) => setIsPro(pro));
+    }, []);
+
+    if (isPro === null) return <ActivityIndicator color="#10B981" style={{ marginTop: 40 }} />;
+
+    if (!isPro) {
+        return (
+            <View style={siStyles.container}>
+                <View style={siStyles.iconRow}>
+                    <View style={siStyles.iconBox}><Text style={{ fontSize: 36 }}>📄</Text></View>
+                    <ChevronRight size={28} color="#10B981" />
+                    <View style={siStyles.iconBox}><Sparkles size={36} color="#10B981" /></View>
+                </View>
+                <Text style={siStyles.hint}>
+                    Upload up to 3 months of bank statements and Atlas will build your entire budget and detect all subscriptions automatically.
+                </Text>
+                <Pressable style={siStyles.proBtn} onPress={onShowPaywall}>
+                    <Text style={siStyles.proBtnText}>👑 Unlock Smart Import (Pro)</Text>
+                </Pressable>
+                <Pressable style={siStyles.skipLink} onPress={onSkip}>
+                    <Text style={siStyles.skipText}>Skip & set up manually</Text>
+                </Pressable>
+            </View>
+        );
+    }
+
+    if (analyzing) {
+        return (
+            <View style={siStyles.container}>
+                <ActivityIndicator color="#10B981" size="large" />
+                <Text style={siStyles.analyzingText}>Atlas is reading your statements...</Text>
+                <Text style={siStyles.analyzingSubtext}>Building your personalised budget</Text>
+            </View>
+        );
+    }
+
+    return (
+        <View style={siStyles.container}>
+            {files.length > 0 && (
+                <View style={siStyles.fileList}>
+                    {files.map((f, i) => (
+                        <View key={i} style={siStyles.fileRow}>
+                            <FileText color="#10B981" size={18} />
+                            <Text style={siStyles.fileName} numberOfLines={1}>{f.name}</Text>
+                            <Pressable onPress={() => onRemoveFile(i)} hitSlop={8}>
+                                <Trash2 color="#EF4444" size={16} />
+                            </Pressable>
+                        </View>
+                    ))}
+                </View>
+            )}
+
+            <Pressable
+                style={[siStyles.addBtn, files.length >= maxFiles && siStyles.addBtnDisabled]}
+                onPress={onAddFile}
+                disabled={files.length >= maxFiles}
+            >
+                <Text style={[siStyles.addBtnText, files.length >= maxFiles && siStyles.addBtnTextDisabled]}>
+                    {files.length === 0
+                        ? '+ Add Bank Statement (CSV)'
+                        : files.length >= maxFiles
+                            ? 'Maximum 3 statements reached'
+                            : `+ Add Another Statement (${files.length}/${maxFiles})`}
+                </Text>
+            </Pressable>
+
+            <Text style={siStyles.hint}>
+                Atlas will auto-detect subscriptions and build your budget from your real spending.
+            </Text>
+
+            {files.length > 0 && (
+                <Pressable style={siStyles.analyseBtn} onPress={onAnalyse}>
+                    <Sparkles color="#000" size={18} />
+                    <Text style={siStyles.analyseBtnText}>
+                        Analyse & Build My Budget
+                    </Text>
+                </Pressable>
+            )}
+
+            <Pressable style={siStyles.skipLink} onPress={onSkip}>
+                <Text style={siStyles.skipText}>Skip & set up manually</Text>
+            </Pressable>
+        </View>
+    );
+}
+
+const siStyles = StyleSheet.create({
+    container: { alignItems: 'center', paddingVertical: 16, gap: 16, width: '100%' },
+    iconRow: { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 8 },
+    iconBox: {
+        width: 64, height: 64, borderRadius: 16,
+        backgroundColor: '#1F2937', alignItems: 'center', justifyContent: 'center',
+        borderWidth: 1, borderColor: '#2D3748',
+    },
+    hint: { fontSize: 14, color: '#888', textAlign: 'center', lineHeight: 20, paddingHorizontal: 8 },
+    proBtn: {
+        backgroundColor: '#FBBF24', borderRadius: 14, paddingVertical: 16,
+        paddingHorizontal: 24, width: '100%', alignItems: 'center',
+    },
+    proBtnText: { color: '#000', fontSize: 16, fontWeight: '700' },
+    skipLink: { paddingVertical: 8 },
+    skipText: { color: '#555', fontSize: 14 },
+    fileList: {
+        width: '100%', backgroundColor: '#1F2937', borderRadius: 14,
+        overflow: 'hidden', borderWidth: 1, borderColor: '#2D3748',
+    },
+    fileRow: {
+        flexDirection: 'row', alignItems: 'center', padding: 14, gap: 10,
+        borderBottomWidth: 1, borderBottomColor: '#2D3748',
+    },
+    fileName: { flex: 1, color: '#FFF', fontSize: 13 },
+    addBtn: {
+        width: '100%', borderWidth: 2, borderColor: '#10B981', borderStyle: 'dashed',
+        borderRadius: 14, paddingVertical: 18, alignItems: 'center',
+        backgroundColor: 'rgba(16,185,129,0.05)',
+    },
+    addBtnDisabled: { borderColor: '#333', backgroundColor: 'transparent' },
+    addBtnText: { color: '#10B981', fontSize: 15, fontWeight: '600' },
+    addBtnTextDisabled: { color: '#555' },
+    analyseBtn: {
+        width: '100%', backgroundColor: '#10B981', borderRadius: 14,
+        paddingVertical: 18, flexDirection: 'row', alignItems: 'center',
+        justifyContent: 'center', gap: 10,
+    },
+    analyseBtnText: { color: '#000', fontSize: 16, fontWeight: '700' },
+    analyzingText: { color: '#10B981', fontSize: 16, fontWeight: '600', marginTop: 16 },
+    analyzingSubtext: { color: '#666', fontSize: 13, marginTop: 4 },
+});
+
+// ────────────────────────────────────────────────────────────────────────────
 
 interface OnboardingFlowProps {
     onComplete: () => void;
@@ -163,17 +312,23 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
         ...initialData,
     });
 
+    // Derived: whether the selected currency supports bank linking (UK/EU only)
+    const bankLinkAvailable = isBankLinkSupported(formData.currency_code);
+
     const [showPaywall, setShowPaywall] = useState(false);
+    const [showEndPaywall, setShowEndPaywall] = useState(false);
     const [showDatePicker, setShowDatePicker] = useState(false);
     const [bankConnecting, setBankConnecting] = useState(false);
     const [bankConnected, setBankConnected] = useState(false);
-    const [showInstitutionPicker, setShowInstitutionPicker] = useState(false);
-    const [institutions, setInstitutions] = useState<Array<{ id: string; name: string; logo: string; countries: string[] }>>([]);
-    const [filteredInstitutions, setFilteredInstitutions] = useState<Array<{ id: string; name: string; logo: string; countries: string[] }>>([]);
-    const [institutionSearch, setInstitutionSearch] = useState('');
-    const [loadingInstitutions, setLoadingInstitutions] = useState(false);
+
     const [editedBudget, setEditedBudget] = useState<StashBudgetResponse | null>(null);
     const [expandedCard, setExpandedCard] = useState<'needs' | 'wants' | 'savings' | null>(null);
+
+    // Smart import state
+    const [smartImportFiles, setSmartImportFiles] = useState<{ name: string; uri: string }[]>([]);
+    const [smartImportAnalyzing, setSmartImportAnalyzing] = useState(false);
+    const [importedSubscriptions, setImportedSubscriptions] = useState<any[]>([]);
+    const SMART_IMPORT_MAX_FILES = 3;
 
     const progress = useSharedValue(0);
     const scrollViewRef = useRef<ScrollView>(null);
@@ -221,6 +376,98 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
         setExpandedCard(prev => prev === card ? null : card);
     };
 
+    const handleSmartImportAddFile = async () => {
+        if (smartImportFiles.length >= SMART_IMPORT_MAX_FILES) return;
+        try {
+            const result = await DocumentPicker.getDocumentAsync({
+                type: ['text/csv', 'text/plain'],
+                copyToCacheDirectory: true,
+                multiple: false,
+            });
+            if (result.canceled) return;
+            const file = result.assets[0];
+            if (smartImportFiles.some(f => f.name === file.name)) {
+                Alert.alert('Already added', 'This file is already in your list.');
+                return;
+            }
+            setSmartImportFiles(prev => [...prev, { name: file.name, uri: file.uri }]);
+        } catch {
+            Alert.alert('Error', 'Failed to pick the file.');
+        }
+    };
+
+    const handleSmartImportAnalyse = async () => {
+        if (smartImportFiles.length === 0) return;
+        setSmartImportAnalyzing(true);
+
+        try {
+            // Read all CSVs
+            const fileTexts: string[] = [];
+            for (const file of smartImportFiles) {
+                const response = await fetch(file.uri);
+                fileTexts.push(await response.text());
+            }
+
+            // Call edge function
+            const { data, error } = await supabase.functions.invoke('analyze-bank-statement', {
+                body: { file_texts: fileTexts },
+            });
+
+            if (error || !data?.analysis) {
+                Alert.alert('Analysis Failed', error?.message || 'Could not analyse your statements. Continuing with manual setup.');
+                handleNext();
+                return;
+            }
+
+            const analysis = data.analysis;
+
+            // Store subscriptions to insert on final save
+            if (analysis.subscriptions?.length) {
+                setImportedSubscriptions(analysis.subscriptions);
+            }
+
+            // Convert suggested_budget → StashBudgetResponse format
+            const sb = analysis.suggested_budget;
+            if (sb) {
+                const toBreakdown = (cats: Record<string, number>) =>
+                    Object.entries(cats).map(([category, amount]) => ({ category, amount: Number(amount) }));
+
+                const income = analysis.monthly_income_estimate || parseFloat(formData.monthly_income) || 1;
+                const needsAmt = sb.needs?.total || 0;
+                const wantsAmt = sb.wants?.total || 0;
+                const savingsAmt = sb.savings?.total || 0;
+
+                const budget: StashBudgetResponse = {
+                    needs: {
+                        amount: needsAmt,
+                        percentage: Math.round((needsAmt / income) * 100),
+                        breakdown: toBreakdown(sb.needs?.categories || {}),
+                    },
+                    wants: {
+                        amount: wantsAmt,
+                        percentage: Math.round((wantsAmt / income) * 100),
+                        breakdown: toBreakdown(sb.wants?.categories || {}),
+                    },
+                    savings: {
+                        amount: savingsAmt,
+                        percentage: Math.round((savingsAmt / income) * 100),
+                        breakdown: toBreakdown(sb.savings?.categories || {}),
+                    },
+                    advice: analysis.insights?.[0] || 'Budget generated from your bank statements.',
+                };
+                setAiBudget(budget);
+            }
+
+            // Jump straight to the budget review plan view
+            setStep('plan');
+        } catch (e: any) {
+            Alert.alert('Error', e.message || 'Something went wrong. Continuing with manual setup.');
+            handleNext();
+        } finally {
+            setSmartImportAnalyzing(false);
+        }
+    };
+
     const handleNext = async () => {
         if (currentStepIndex < STEPS.length - 1) {
             setCurrentStepIndex(prev => prev + 1);
@@ -242,83 +489,92 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
         }
     };
 
-    const handleBankConnect = async (institutionId: string) => {
+    const handleBankConnect = async () => {
         try {
             setBankConnecting(true);
 
-            const { data: { session: authSession } } = await supabase.auth.getSession();
-            if (!authSession) {
+            const { data: { session: authSession }, error: sessionError } = await supabase.auth.getSession();
+            if (sessionError || !authSession) {
                 Alert.alert('Sign In Required', 'Please sign in before connecting your bank.');
                 return;
             }
 
-            // 1. Create GoCardless requisition
-            const { data, error: functionError } = await supabase.functions.invoke('gc-connect', {
-                body: { institution_id: institutionId },
-                headers: { Authorization: `Bearer ${authSession.access_token}` },
-            });
+            const authHeader = `Bearer ${authSession.access_token}`;
+            // Works in both Expo Go (exp://...) and production (stashai://...)
+            const appRedirectUri = Linking.createURL('bank-callback');
 
-            if (functionError || data?.error) {
-                Alert.alert('Error', data?.error || 'Failed to start bank connection.');
+            // Step 1: Fetch UK institutions list
+            const { data: listData, error: listError } = await supabase.functions.invoke('yapily-auth', {
+                headers: { Authorization: authHeader },
+                body: {},
+            });
+            console.log('[Yapily] listError:', listError?.message);
+            console.log('[Yapily] listData:', JSON.stringify(listData));
+
+            // Handle both { institutions: [...] } and { data: { institutions: [...] } }
+            const rawInstitutions = listData?.institutions ?? listData?.data?.institutions;
+
+            if (listError || !rawInstitutions?.length) {
+                Alert.alert('Error', 'Could not load banks. Please try again.');
                 return;
             }
 
-            const { link, requisition_id } = data;
+            const institutions: { id: string; name: string }[] = rawInstitutions;
 
-            // 2. Open GoCardless authorization in browser
-            await WebBrowser.openBrowserAsync(link);
+            // Step 2: Let user pick a bank
+            const pickInstitution = (): Promise<{ id: string; name: string } | null> =>
+                new Promise((resolve) => {
+                    const names = institutions.map((i) => i.name);
+                    ActionSheetIOS.showActionSheetWithOptions(
+                        { options: [...names, 'Cancel'], cancelButtonIndex: names.length, title: 'Select your bank' },
+                        (index) => resolve(index === names.length ? null : institutions[index]),
+                    );
+                });
 
-            // 3. Browser has closed — sync transactions
-            const { data: syncData, error: syncError } = await supabase.functions.invoke('gc-sync-transactions', {
-                body: { requisition_id },
-                headers: { Authorization: `Bearer ${authSession.access_token}` },
+            const chosen = await pickInstitution();
+            if (!chosen) return;
+
+            // Step 3: Get Yapily authorisation URL
+            const { data, error: functionError } = await supabase.functions.invoke('yapily-auth', {
+                headers: { Authorization: authHeader },
+                body: { institution_id: chosen.id, app_redirect_uri: appRedirectUri },
             });
 
-            setBankConnected(true);
-
-            if (syncError || syncData?.error) {
-                Alert.alert('Almost there!', 'Bank connected! If transactions are missing, try refreshing in a few minutes while your bank finalises the connection.');
-            } else {
-                Alert.alert('Connected!', `Bank linked and ${syncData.count} transactions imported.`);
+            if (functionError || !data?.url) {
+                const rawError: string = data?.error || functionError?.message || '';
+                const isCredentialsError = rawError.includes('credentials not found') || rawError.includes('404');
+                Alert.alert(
+                    isCredentialsError ? 'Bank Not Available' : 'Connection Failed',
+                    isCredentialsError
+                        ? 'This bank isn\'t available for linking right now. Please choose a different bank or skip this step.'
+                        : 'Failed to start bank connection. Please try again.',
+                );
+                return;
             }
-        } catch (error) {
+
+            // Step 4: Open Yapily consent flow
+            const result = await WebBrowser.openAuthSessionAsync(data.url, appRedirectUri);
+
+            if (result.type !== 'success') return;
+
+            const [, query] = result.url.split('?');
+            const params = new URLSearchParams(query ?? '');
+
+            if (params.get('error')) {
+                Alert.alert('Connection Cancelled', 'Bank connection was cancelled or failed. Please try again.');
+                return;
+            }
+
+            if (params.get('success') === 'true') {
+                setBankConnected(true);
+                Alert.alert('Bank Connected!', 'Your bank account is connected. Transactions are being imported.');
+            }
+        } catch (error: any) {
             console.error(error);
-            Alert.alert('Error', 'Something went wrong connecting your bank.');
+            Alert.alert('Error', error?.message || 'Something went wrong connecting your bank.');
         } finally {
             setBankConnecting(false);
         }
-    };
-
-    const loadInstitutions = async () => {
-        setLoadingInstitutions(true);
-        try {
-            const { data: { session } } = await supabase.auth.getSession();
-            const { data, error } = await supabase.functions.invoke('gc-institutions', {
-                headers: session ? { Authorization: `Bearer ${session.access_token}` } : {},
-            });
-            if (error) throw error;
-            setInstitutions(data || []);
-            setFilteredInstitutions(data || []);
-        } catch (e) {
-            Alert.alert('Error', 'Could not load banks. Please try again.');
-            setShowInstitutionPicker(false);
-        } finally {
-            setLoadingInstitutions(false);
-        }
-    };
-
-    const handleInstitutionSearch = (text: string) => {
-        setInstitutionSearch(text);
-        if (!text.trim()) {
-            setFilteredInstitutions(institutions);
-        } else {
-            setFilteredInstitutions(institutions.filter(i => i.name.toLowerCase().includes(text.toLowerCase())));
-        }
-    };
-
-    const handleOpenInstitutionPicker = () => {
-        setShowInstitutionPicker(true);
-        loadInstitutions();
     };
 
     const handleGeneratePlan = async () => {
@@ -364,10 +620,45 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
             Alert.alert('Error', 'No user found. Please sign in again.');
             return;
         }
+
+        // ── Payday same-day check ─────────────────────────────────────────
+        // If next_payday is today, ask whether pay has already landed so we
+        // can set the correct opening balance.
+        const baseBalance = parseFloat(formData.current_balance) || 0;
+        const income = parseFloat(formData.monthly_income) || 0;
+
+        const todayMidnight = new Date();
+        todayMidnight.setHours(0, 0, 0, 0);
+        const paydayDate = formData.next_payday instanceof Date
+            ? new Date(formData.next_payday)
+            : new Date(formData.next_payday);
+        paydayDate.setHours(0, 0, 0, 0);
+        const paydayIsToday = paydayDate.getTime() === todayMidnight.getTime() && income > 0;
+
+        let currentBalance = baseBalance;
+        if (paydayIsToday) {
+            currentBalance = await new Promise<number>((resolve) => {
+                Alert.alert(
+                    "🎉 It's your payday!",
+                    "Have you already received your pay today?",
+                    [
+                        {
+                            text: "Yes, it's in my account",
+                            onPress: () => resolve(baseBalance),
+                        },
+                        {
+                            text: "Not yet, getting paid later",
+                            onPress: () => resolve(baseBalance + income),
+                        },
+                    ],
+                    { cancelable: false }
+                );
+            });
+        }
+
         setLoading(true);
 
         try {
-            const currentBalance = parseFloat(formData.current_balance) || 0;
 
             // Resolve 'Other' free-text overrides
             const living_situation = formData.living_situation === 'Other'
@@ -459,7 +750,51 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
 
             if (profileError) throw profileError;
 
-            onComplete();
+            // ── Step 3: Populate category_budgets from AI breakdown ───────────
+            // The dashboard reads from category_budgets table, not budget_limits JSON.
+            // Upsert every breakdown category so the budget screen shows populated data.
+            if (budgetToSave) {
+                const categoryRows = [
+                    ...budgetToSave.needs.breakdown,
+                    ...budgetToSave.wants.breakdown,
+                    ...budgetToSave.savings.breakdown,
+                ]
+                    .filter(item => item.amount > 0)
+                    .map(item => ({
+                        user_id: activeUser!.id,
+                        category_name: item.category,
+                        monthly_limit: item.amount,
+                    }));
+
+                if (categoryRows.length > 0) {
+                    await supabase
+                        .from('category_budgets')
+                        .upsert(categoryRows, { onConflict: 'user_id,category_name' });
+                }
+            }
+
+            // ── Step 4: Save AI-detected subscriptions from smart import ────────
+            if (importedSubscriptions.length > 0) {
+                const nextMonthFirst = new Date();
+                nextMonthFirst.setMonth(nextMonthFirst.getMonth() + 1, 1);
+                const fallbackDueDate = nextMonthFirst.toISOString().split('T')[0];
+
+                const subRows = importedSubscriptions.map((sub: any) => ({
+                    user_id: activeUser!.id,
+                    name: sub.name,
+                    amount: sub.amount,
+                    frequency: sub.frequency || 'monthly',
+                    next_due_date: sub.next_due_date || fallbackDueDate,
+                    source: 'ai_detected',
+                }));
+
+                await supabase
+                    .from('recurring_payments')
+                    .upsert(subRows, { onConflict: 'user_id,name', ignoreDuplicates: true });
+            }
+
+            // Show end-of-onboarding paywall before completing
+            setShowEndPaywall(true);
         } catch (err: any) {
             console.error('Onboarding save error:', err);
             Alert.alert('Save Failed', `Could not save your profile: ${err.message || 'Unknown error'}`);
@@ -541,6 +876,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                                     value={formData[`other_${currentStep.id}`]}
                                     onChangeText={(text) => updateField(`other_${currentStep.id}`, text)}
                                     autoFocus
+                                    onFocus={() => setTimeout(() => scrollViewRef.current?.scrollToEnd({ animated: true }), 300)}
                                 />
                             </Animated.View>
                         )}
@@ -584,6 +920,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                                     value={formData[`other_${currentStep.id}`]}
                                     onChangeText={(text) => updateField(`other_${currentStep.id}`, text)}
                                     autoFocus
+                                    onFocus={() => setTimeout(() => scrollViewRef.current?.scrollToEnd({ animated: true }), 300)}
                                 />
                             </Animated.View>
                         )}
@@ -702,7 +1039,13 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                             <View style={styles.datePickerWrapper}>
                                 <Pressable
                                     style={styles.datePickerButton}
-                                    onPress={() => setShowDatePicker(true)}
+                                    onPress={() => {
+                                        setShowDatePicker(true);
+                                        // Scroll down so the date picker is fully visible
+                                        setTimeout(() => {
+                                            scrollViewRef.current?.scrollToEnd({ animated: true });
+                                        }, 300);
+                                    }}
                                 >
                                     <Text style={styles.datePickerButtonText}>
                                         {formData.next_payday.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}
@@ -733,6 +1076,22 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                 );
 
             case 'bank_connect_pro':
+                if (!bankLinkAvailable) {
+                    return (
+                        <View style={styles.bankConnectContainer}>
+                            <View style={styles.bankIconCircle}>
+                                <Text style={{ fontSize: 48 }}>🌍</Text>
+                            </View>
+                            <Text style={styles.bankConnectedTitle}>Coming Soon to Your Region</Text>
+                            <Text style={styles.bankConnectedSubtext}>
+                                We're currently working on adding this feature to your region. Your balance has been saved from the previous step.
+                            </Text>
+                            <Pressable style={styles.proButton} onPress={handleNext}>
+                                <Text style={styles.proButtonText}>Continue</Text>
+                            </Pressable>
+                        </View>
+                    );
+                }
                 return (
                     <View style={styles.bankConnectContainer}>
                         {bankConnected ? (
@@ -756,13 +1115,13 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                                     </View>
                                     <View style={styles.bankStripeLabel}>
                                         <Lock size={12} color="#10B981" />
-                                        <Text style={styles.bankStripeLabelText}>Secured by GoCardless</Text>
+                                        <Text style={styles.bankStripeLabelText}>Secured by Yapily</Text>
                                     </View>
                                 </View>
 
                                 <Pressable
                                     style={[styles.proButton, bankConnecting && { opacity: 0.6 }]}
-                                    onPress={handleOpenInstitutionPicker}
+                                    onPress={handleBankConnect}
                                     disabled={bankConnecting}
                                 >
                                     {bankConnecting ? (
@@ -782,29 +1141,16 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
 
             case 'smart_import_upsell':
                 return (
-                    <View style={styles.upsellContainer}>
-                        <View style={styles.upsellGraphic}>
-                            <Animated.View style={styles.upsellIconBox}>
-                                <Text style={{ fontSize: 40 }}>📄</Text>
-                            </Animated.View>
-
-                            <Animated.View style={styles.upsellArrowBox}>
-                                <ChevronRight size={32} color="#10B981" />
-                            </Animated.View>
-
-                            <Animated.View style={styles.upsellIconBox}>
-                                <Sparkles size={40} color="#10B981" />
-                            </Animated.View>
-                        </View>
-
-                        <Pressable style={styles.proButton} onPress={() => setShowPaywall(true)}>
-                            <Text style={styles.proButtonText}>👑 Upload File (Stash Pro)</Text>
-                        </Pressable>
-
-                        <Pressable style={styles.skipLink} onPress={handleNext}>
-                            <Text style={styles.skipLinkText}>Skip & setup manually</Text>
-                        </Pressable>
-                    </View>
+                    <SmartImportStep
+                        files={smartImportFiles}
+                        analyzing={smartImportAnalyzing}
+                        maxFiles={SMART_IMPORT_MAX_FILES}
+                        onAddFile={handleSmartImportAddFile}
+                        onRemoveFile={(i) => setSmartImportFiles(prev => prev.filter((_, idx) => idx !== i))}
+                        onAnalyse={handleSmartImportAnalyse}
+                        onSkip={handleNext}
+                        onShowPaywall={() => setShowPaywall(true)}
+                    />
                 );
 
             case 'number':
@@ -832,6 +1178,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                         placeholderTextColor="#666"
                         autoFocus
                         inputAccessoryViewID="onboardingInput"
+                        onFocus={() => setTimeout(() => scrollViewRef.current?.scrollToEnd({ animated: true }), 300)}
                     />
                 );
 
@@ -959,7 +1306,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
 
     return (
         <KeyboardAvoidingView
-            behavior="padding"
+            behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
             keyboardVerticalOffset={Platform.OS === 'ios' ? 0 : 30}
             style={styles.container}
         >
@@ -1052,106 +1399,25 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
 
                 {step === 'form' && <KeyboardDoneBar nativeID='onboardingInput' />}
 
-                {/* Paywall Modal Overlay */}
-                {showPaywall && (
-                    <View style={styles.paywallOverlay}>
-                        <View style={styles.paywallContent}>
-                            <Text style={styles.paywallTitle}>👑 Stash Pro</Text>
-                            <Text style={styles.paywallText}>
-                                Smart Statement Import is a premium feature. Upgrade to Stash Pro to instantly categorize your past 3 months of bank statements and detect all subscriptions automatically.
-                            </Text>
-                            <Pressable style={styles.paywallUpgradeButton} onPress={async () => {
-                                setShowPaywall(false);
-                                try {
-                                    const offering = await getCurrentOffering();
-                                    if (!offering) {
-                                        Alert.alert('Not available', 'Purchases are not available right now. Please try again later.');
-                                        return;
-                                    }
-                                    const pkg = offering.availablePackages[0];
-                                    if (!pkg) {
-                                        Alert.alert('Not available', 'No subscription packages found.');
-                                        return;
-                                    }
-                                    const result = await purchasePackage(pkg);
-                                    if (result.userCancelled) return;
-                                    if (result.success && result.isPro) {
-                                        Alert.alert('Welcome to Stash Pro! 🎉', 'Your premium features are now unlocked.');
-                                    } else if (result.error) {
-                                        Alert.alert('Purchase failed', result.error);
-                                    }
-                                } catch (e: any) {
-                                    Alert.alert('Error', e.message || 'Something went wrong.');
-                                }
-                            }}>
-                                <Text style={styles.paywallUpgradeText}>Upgrade to Pro</Text>
-                            </Pressable>
-                            <Pressable style={styles.paywallDismissButton} onPress={() => setShowPaywall(false)}>
-                                <Text style={styles.paywallDismissText}>Maybe Later</Text>
-                            </Pressable>
-                        </View>
-                    </View>
-                )}
+                {/* End-of-onboarding Pro paywall — dismissing proceeds to app */}
+                <ProPaywallModal
+                    visible={showEndPaywall}
+                    onClose={() => {
+                        setShowEndPaywall(false);
+                        onComplete();
+                    }}
+                    onSubscribe={() => {
+                        setShowEndPaywall(false);
+                        onComplete();
+                    }}
+                />
 
-                {/* GoCardless Institution Picker Modal */}
-                <Modal
-                    visible={showInstitutionPicker}
-                    animationType="slide"
-                    presentationStyle="pageSheet"
-                    onRequestClose={() => setShowInstitutionPicker(false)}
-                >
-                    <View style={styles.gcModal}>
-                        <View style={styles.gcModalHeader}>
-                            <Text style={styles.gcModalTitle}>Select Your Bank</Text>
-                            <TouchableOpacity onPress={() => setShowInstitutionPicker(false)} hitSlop={16}>
-                                <X size={22} color="#9CA3AF" />
-                            </TouchableOpacity>
-                        </View>
+                {/* Paywall Modal — Smart Statement Import is a Pro feature */}
+                <ProPaywallModal
+                    visible={showPaywall}
+                    onClose={() => setShowPaywall(false)}
+                />
 
-                        <View style={styles.gcSearchContainer}>
-                            <Search size={16} color="#6B7280" />
-                            <TextInput
-                                style={styles.gcSearchInput}
-                                placeholder="Search banks..."
-                                placeholderTextColor="#4B5563"
-                                value={institutionSearch}
-                                onChangeText={handleInstitutionSearch}
-                                autoFocus
-                            />
-                        </View>
-
-                        {loadingInstitutions ? (
-                            <View style={styles.gcCentered}>
-                                <ActivityIndicator color="#10B981" size="large" />
-                                <Text style={styles.gcLoadingText}>Loading banks...</Text>
-                            </View>
-                        ) : (
-                            <FlatList
-                                data={filteredInstitutions}
-                                keyExtractor={(item) => item.id}
-                                renderItem={({ item }) => (
-                                    <TouchableOpacity
-                                        style={styles.gcBankRow}
-                                        onPress={() => {
-                                            setShowInstitutionPicker(false);
-                                            setInstitutionSearch('');
-                                            handleBankConnect(item.id);
-                                        }}
-                                        activeOpacity={0.7}
-                                    >
-                                        <View style={styles.gcBankIcon}>
-                                            <Building2 size={20} color="#10B981" />
-                                        </View>
-                                        <Text style={styles.gcBankName}>{item.name}</Text>
-                                        <ChevronRight size={16} color="#4B5563" />
-                                    </TouchableOpacity>
-                                )}
-                                ItemSeparatorComponent={() => <View style={styles.gcSeparator} />}
-                                contentContainerStyle={{ paddingBottom: 40 }}
-                            />
-                        )}
-                    </View>
-                </Modal>
             </LinearGradient>
         </KeyboardAvoidingView>
     );
@@ -1782,78 +2048,4 @@ const styles = StyleSheet.create({
         fontFamily: 'Inter_500Medium',
     },
 
-    // GoCardless Institution Picker Modal
-    gcModal: {
-        flex: 1,
-        backgroundColor: '#111827',
-    },
-    gcModalHeader: {
-        flexDirection: 'row',
-        justifyContent: 'space-between',
-        alignItems: 'center',
-        paddingHorizontal: 20,
-        paddingVertical: 20,
-        borderBottomWidth: 1,
-        borderBottomColor: '#1F2937',
-    },
-    gcModalTitle: {
-        fontSize: 18,
-        fontWeight: '700',
-        color: '#F9FAFB',
-        fontFamily: 'Inter_700Bold',
-    },
-    gcSearchContainer: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        margin: 16,
-        backgroundColor: '#1F2937',
-        borderRadius: 12,
-        paddingHorizontal: 14,
-        paddingVertical: 12,
-        gap: 10,
-        borderWidth: 1,
-        borderColor: '#374151',
-    },
-    gcSearchInput: {
-        flex: 1,
-        color: '#F9FAFB',
-        fontSize: 15,
-        fontFamily: 'Inter_400Regular',
-    },
-    gcCentered: {
-        flex: 1,
-        alignItems: 'center',
-        justifyContent: 'center',
-        gap: 12,
-    },
-    gcLoadingText: {
-        color: '#6B7280',
-        fontSize: 14,
-    },
-    gcBankRow: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        paddingHorizontal: 20,
-        paddingVertical: 16,
-        gap: 14,
-    },
-    gcBankIcon: {
-        width: 40,
-        height: 40,
-        borderRadius: 10,
-        backgroundColor: 'rgba(16, 185, 129, 0.1)',
-        alignItems: 'center',
-        justifyContent: 'center',
-    },
-    gcBankName: {
-        flex: 1,
-        fontSize: 15,
-        color: '#E5E7EB',
-        fontFamily: 'Inter_400Regular',
-    },
-    gcSeparator: {
-        height: 1,
-        backgroundColor: '#1F2937',
-        marginLeft: 74,
-    },
 });

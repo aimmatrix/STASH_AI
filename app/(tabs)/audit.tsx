@@ -7,16 +7,17 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import AIAuditCarousel from '../../components/AIAuditCarousel';
 import { SubscriptionAuditCard } from '../../components/SubscriptionAuditCard';
 import { WealthGrowthChart } from '../../components/WealthGrowthChart';
+import { useCurrency } from '../../context/CurrencyContext';
 import { AIInsight, generateAIInsights } from '../../lib/gemini_v2';
+import { getSubscriptionStatus } from '../../lib/subscription';
 import { supabase } from '../../lib/supabase';
 
 
 
 export default function AuditScreen() {
+    const { currencySymbol, currencyCode } = useCurrency();
     const [loading, setLoading] = useState(true);
     const [insights, setInsights] = useState<AIInsight[] | null>(null);
-    const [currencySymbol, setCurrencySymbol] = useState('$');
-    const [currencyCode, setCurrencyCode] = useState('USD');
     const [permissionStatus, setPermissionStatus] = useState<string>('undetermined');
     const [allTransactions, setAllTransactions] = useState<any[]>([]);
 
@@ -60,16 +61,13 @@ export default function AuditScreen() {
             const { data: { user } } = await supabase.auth.getUser();
             if (!user) return;
 
-            // 2. Fetch Profile for Currency
+            // 2. Fetch Profile for Balance
             const { data: profile } = await supabase
                 .from('profiles')
-                .select('currency_symbol, currency_code, manual_wallet_balance')
+                .select('manual_wallet_balance')
                 .eq('id', user.id)
                 .single();
-            const symbol = profile?.currency_symbol || '$';
             const balance = profile?.manual_wallet_balance || 0;
-            setCurrencySymbol(symbol);
-            setCurrencyCode(profile?.currency_code || 'USD');
 
             // 3. Fetch Transactions (Last 6 Months for chart, last 30 days for report)
             const now = new Date();
@@ -93,14 +91,14 @@ export default function AuditScreen() {
                 t => new Date(t.created_at) >= last30Days
             );
 
-            // 4. Generate Insights with Gemini (with Caching)
+            // 4. Generate Insights with Gemini (with Caching + Pro gate)
             if (recentTransactions && recentTransactions.length > 0) {
                 // Create a cache key based on Month + Year + LastTransactionID (to detect new data)
                 const reportMonth = now.toLocaleString('default', { month: 'long', year: 'numeric' });
                 const lastTxId = recentTransactions[0]?.id || 'none';
                 const cacheKey = `monthly_audit_insights_v2_${reportMonth}_${lastTxId}`;
 
-                // ALWAYS try to load from cache first
+                // ALWAYS try to load from cache first (free and pro users get cached results)
                 if (!forceRefresh) {
                     const cachedInsights = await AsyncStorage.getItem(cacheKey);
                     if (cachedInsights) {
@@ -112,7 +110,21 @@ export default function AuditScreen() {
                     }
                 }
 
-                // If no cache or forceRefresh is true, then we fetch
+                // For force-refresh or no cache: gate live AI call behind Pro
+                const { isPro } = await getSubscriptionStatus();
+                if (!isPro && forceRefresh) {
+                    // Free users can't force a new AI call — show upgrade prompt
+                    setInsights([{
+                        id: 'upgrade',
+                        icon: '⭐',
+                        title: 'Upgrade for Live Insights',
+                        summary: 'Free users get monthly AI insights. Upgrade to Stash Pro to refresh anytime.',
+                    }]);
+                    setLoading(false);
+                    return;
+                }
+
+                // If no cache, generate for everyone (first load)
                 const generatedInsights = await generateAIInsights(recentTransactions, balance);
 
                 setInsights(generatedInsights);

@@ -1,5 +1,6 @@
 import BottomSheet, { BottomSheetModalProvider, BottomSheetScrollView, BottomSheetTextInput } from '@gorhom/bottom-sheet';
 import * as Haptics from 'expo-haptics';
+import * as LocalAuthentication from 'expo-local-authentication';
 import { Lock, Minus, Plus, Trash2 } from 'lucide-react-native';
 import { useEffect, useRef, useState } from 'react';
 import {
@@ -59,16 +60,21 @@ export default function SpendingScreen() {
 
         setLoading(true);
 
-        const { data, error } = await supabase
-            .from('pots')
-            .select('*')
-            .eq('user_id', user.id)
-            .order('created_at', { ascending: false });
+        try {
+            const { data, error } = await supabase
+                .from('pots')
+                .select('*')
+                .eq('user_id', user.id)
+                .order('created_at', { ascending: false });
 
-        if (!error && data) {
-            setPots(data);
+            if (!error && data) {
+                setPots(data);
+            }
+        } catch (err) {
+            if (__DEV__) console.error('fetchPots error:', err);
+        } finally {
+            setLoading(false);
         }
-        setLoading(false);
     };
 
     useEffect(() => {
@@ -110,11 +116,31 @@ export default function SpendingScreen() {
         setEditingPotId(null);
     };
 
+    // Biometric/PIN authentication helper
+    const authenticateUser = async (reason: string): Promise<boolean> => {
+        const hasHardware = await LocalAuthentication.hasHardwareAsync();
+        const isEnrolled = await LocalAuthentication.isEnrolledAsync();
+        if (!hasHardware || !isEnrolled) return true; // No biometrics available — allow through
+
+        const result = await LocalAuthentication.authenticateAsync({
+            promptMessage: reason,
+            fallbackLabel: 'Use Passcode',
+            disableDeviceFallback: false,
+        });
+        return result.success;
+    };
+
     // Amount bottom sheet handlers
     const openAmountModal = (potId: string, mode: 'deposit' | 'withdraw') => {
         setAmountModalPotId(potId);
         setAmountModalMode(mode);
-        setAmountInput('');
+        // Default withdraw to full pot amount; deposit starts empty
+        if (mode === 'withdraw') {
+            const pot = pots.find(p => p.id === potId);
+            setAmountInput(pot?.amount_locked ? String(pot.amount_locked) : '');
+        } else {
+            setAmountInput('');
+        }
         amountSheetRef.current?.expand();
     };
 
@@ -127,13 +153,23 @@ export default function SpendingScreen() {
 
         if (!amountModalPotId || !user) return;
 
-        setAmountLoading(true);
-
         const pot = pots.find(p => p.id === amountModalPotId);
-        if (!pot) {
-            setAmountLoading(false);
+
+        // Validate withdrawal doesn't exceed current pot balance
+        if (amountModalMode === 'withdraw' && pot && amount > pot.amount_locked) {
+            Alert.alert('Insufficient Funds', `You can only withdraw up to ${formatMoney(pot.amount_locked, currencyCode)} from this pot.`);
             return;
         }
+
+        // Require biometric/PIN before proceeding
+        const action = amountModalMode === 'deposit' ? 'deposit into' : 'withdraw from';
+        const authReason = `Authenticate to ${action} ${pot?.name ?? 'this pot'}`;
+        const authenticated = await authenticateUser(authReason);
+        if (!authenticated) return;
+
+        if (!pot) return;
+
+        setAmountLoading(true);
 
         if (amountModalMode === 'deposit') {
             // Moving money FROM manual_wallet_balance TO pot

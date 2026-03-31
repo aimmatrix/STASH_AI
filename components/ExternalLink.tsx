@@ -10,6 +10,7 @@ export function ExternalLink(
     <Link
       target="_blank"
       {...props}
+      // @ts-ignore: href accepts external URLs at runtime even though typed routes are strict
       href={props.href}
       onPress={(e) => {
         if (Platform.OS !== 'web') {

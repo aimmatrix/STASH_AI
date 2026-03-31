@@ -63,7 +63,7 @@ Deno.serve(async (req: Request) => {
             state,
         });
 
-        const authUrl = `https://auth.truelayer-sandbox.com/?${params.toString()}`;
+        const authUrl = `https://auth.truelayer.com/?${params.toString()}`;
 
         return new Response(JSON.stringify({ url: authUrl }), {
             status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' },

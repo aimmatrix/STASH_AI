@@ -61,24 +61,7 @@ export async function checkAndProcessPayday(): Promise<PaydayResult> {
         const amount = Number(profile.monthly_income);
         const currencySymbol = profile.currency_symbol || '$';
 
-        // 1. Record the income as a positive transaction
-        const { error: txError } = await supabase
-            .from('transactions')
-            .insert({
-                user_id: user.id,
-                amount: amount,
-                description: 'Monthly Income - Payday',
-                merchant: 'Income',
-                category: 'Income',
-                is_one_off: false,
-            });
-
-        if (txError) {
-            if (__DEV__) console.error('[PaydayTrigger] Transaction insert error:', txError);
-            // Don't block — this is informational
-        }
-
-        // 2. Calculate next month's payday
+        // 1. Calculate next month's payday
         const nextMonth = paydayDate.getMonth() + 1;
         const nextYear = nextMonth > 11 ? paydayDate.getFullYear() + 1 : paydayDate.getFullYear();
         const payDay = profile.pay_day || paydayDate.getDate();
@@ -92,7 +75,7 @@ export async function checkAndProcessPayday(): Promise<PaydayResult> {
             }
         }
 
-        // 3. Prepare Balance Update
+        // 2. Prepare Balance Update
         const { data: currentProfile } = await supabase
             .from('profiles')
             .select('manual_wallet_balance, wallet_balance')
@@ -102,8 +85,9 @@ export async function checkAndProcessPayday(): Promise<PaydayResult> {
         const currentWallet = Number(currentProfile?.manual_wallet_balance) || Number(currentProfile?.wallet_balance) || 0;
         const newBalance = currentWallet + amount;
 
-        // 4. ATOMIC UPDATE: Merge balance update + timestamp + next_payday
-        // This ensures we don't mark it as "processed" if the balance update fails (e.g. due to missing column)
+        // 3. ATOMIC UPDATE first: balance + timestamp + next_payday
+        // Must happen BEFORE inserting the transaction so that when the realtime
+        // subscription fires fetchData(), the profile already has the new balance.
         const { error: updateError } = await supabase
             .from('profiles')
             .update({
@@ -119,9 +103,29 @@ export async function checkAndProcessPayday(): Promise<PaydayResult> {
             return { status: 'error', message: updateError.message };
         }
 
+        // 4. Insert income transaction AFTER balance is committed.
+        // The realtime subscription in useDashboardData will call fetchData() on INSERT,
+        // and by this point the updated profile balance is already persisted.
+        const { error: txError } = await supabase
+            .from('transactions')
+            .insert({
+                user_id: user.id,
+                amount: amount,
+                description: 'Monthly Income - Payday',
+                merchant: 'Income',
+                category: 'Income',
+                source: 'payday',
+                is_one_off: false,
+            });
+
+        if (txError) {
+            if (__DEV__) console.error('[PaydayTrigger] Transaction insert error:', txError);
+            // Don't block — balance is already updated, this is just the audit record
+        }
+
         if (__DEV__) console.log(`[PaydayTrigger] ✅ Payday processed: ${currencySymbol}${amount}`);
 
-        // Fire a push notification so the user is alerted even if the app is in background
+        // 5. Fire push notification AFTER balance is updated
         schedulePaydayNotification(amount, currencySymbol).catch(() => {});
 
         return { status: 'success', amount, currencySymbol };

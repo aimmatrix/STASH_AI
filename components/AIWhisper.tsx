@@ -13,6 +13,7 @@ import { CategoryBudgetStatus } from '../hooks/useDashboardData';
 import { Goal } from '../hooks/useGoals';
 import { DEMO_AI_INSIGHT, USE_DEMO_DATA } from '../lib/demoData';
 import { getFinancialAdvice } from '../lib/gemini_v2';
+import { getSubscriptionStatus } from '../lib/subscription';
 
 interface BudgetInsightCardProps {
     safeToSpend: number;
@@ -25,6 +26,7 @@ interface BudgetInsightCardProps {
     categoryBudgets: CategoryBudgetStatus[];
     goals?: Goal[];
     primaryIntent?: string;
+    userId?: string;
 }
 
 const INSIGHT_STORAGE_KEY = 'budget_insight_cache_v2';
@@ -44,10 +46,12 @@ export const AIWhisper = forwardRef<AIWhisperRef, BudgetInsightCardProps>(({
     categoryBudgets = [],
     goals = [],
     primaryIntent = 'General',
+    userId,
 }, ref) => {
     const [insight, setInsight] = useState<string | null>(null);
     const [loading, setLoading] = useState(true);
     const [backgroundLoading, setBackgroundLoading] = useState(false);
+    const [showUpgradePrompt, setShowUpgradePrompt] = useState(false);
     const [pulseAnim] = useState(new Animated.Value(0.3));
 
     // Pulse animation for skeleton loader
@@ -90,6 +94,9 @@ export const AIWhisper = forwardRef<AIWhisperRef, BudgetInsightCardProps>(({
         }
 
         try {
+            // Check subscription status — free users get 1 whisper per day
+            const { isPro } = await getSubscriptionStatus();
+
             // Determine time of day
             const hour = new Date().getHours();
             let timeOfDay = 'Day';
@@ -99,13 +106,29 @@ export const AIWhisper = forwardRef<AIWhisperRef, BudgetInsightCardProps>(({
             // Calculate Weekly Metrics
             const weeklyAllowance = monthlyBudget > 0 ? monthlyBudget / 4 : 0;
 
-            // Create a relaxed cache key (Daily + Morning/Evening)
-            const cacheKey = `${INSIGHT_STORAGE_KEY}_${new Date().toDateString()}_${timeOfDay}`;
+            // Pro users get a fresh whisper each time-of-day segment; free users get 1 per day
+            // Cache is scoped to userId so different users on the same device don't share insights
+            const cacheKey = isPro
+                ? `${INSIGHT_STORAGE_KEY}_${userId}_${new Date().toDateString()}_${timeOfDay}`
+                : `${INSIGHT_STORAGE_KEY}_${userId}_free_${new Date().toDateString()}`;
 
             const cachedInsight = await AsyncStorage.getItem(cacheKey);
 
             if (cachedInsight && !forceRefetch) {
                 setInsight(cachedInsight);
+                setShowUpgradePrompt(false);
+                setLoading(false);
+                setBackgroundLoading(false);
+                return;
+            }
+
+            // Free users who have already fetched today and are forcing a refresh
+            // should see the upgrade prompt instead of burning another API call
+            if (!isPro && !forceRefetch) {
+                // No cache means this is the first fetch — proceed normally
+            } else if (!isPro && forceRefetch) {
+                // They tapped refresh — show upgrade prompt
+                setShowUpgradePrompt(true);
                 setLoading(false);
                 setBackgroundLoading(false);
                 return;
@@ -214,8 +237,14 @@ export const AIWhisper = forwardRef<AIWhisperRef, BudgetInsightCardProps>(({
                         `;
             }
 
-            // Call Gemini (empty history for single prompt)
-            const response = await getFinancialAdvice([], contextToUse, prompt);
+            // Call Gemini with a 15-second timeout
+            const timeoutPromise = new Promise<never>((_, reject) =>
+                setTimeout(() => reject(new Error('TIMEOUT')), 15000)
+            );
+            const response = await Promise.race([
+                getFinancialAdvice([], contextToUse, prompt),
+                timeoutPromise,
+            ]);
 
             // Cache the insight (but not error/fallback messages)
             const isErrorResponse = !response
@@ -229,12 +258,17 @@ export const AIWhisper = forwardRef<AIWhisperRef, BudgetInsightCardProps>(({
             }
 
             setInsight(response);
-        } catch {
+        } catch (err: any) {
             // Fail silently to avoid spamming console with 429 errors
-            setInsight('Keep your eyes on the prize.');
+            const isTimeout = err?.message === 'TIMEOUT';
+            setInsight(isTimeout
+                ? 'Taking longer than expected — check back in a moment.'
+                : 'Keep your eyes on the prize.'
+            );
         } finally {
             setLoading(false);
             setBackgroundLoading(false);
+            pulseAnim.stopAnimation();
         }
     }
 
@@ -248,6 +282,8 @@ export const AIWhisper = forwardRef<AIWhisperRef, BudgetInsightCardProps>(({
 
                 {loading && !insight ? (
                     <Animated.View style={[styles.skeleton, { opacity: pulseAnim }]} />
+                ) : showUpgradePrompt ? (
+                    <Text style={styles.upgradeText}>Upgrade to Pro to get more insights ✨</Text>
                 ) : (
                     <Animated.Text style={[styles.insightText, backgroundLoading && { opacity: pulseAnim }]}>{insight}</Animated.Text>
                 )}
@@ -299,5 +335,11 @@ const styles = StyleSheet.create({
         color: '#FFFFFF',
         lineHeight: 22,
         fontFamily: 'Inter_400Regular',
+    },
+    upgradeText: {
+        fontSize: 14,
+        color: '#10B981',
+        fontFamily: 'Inter_600SemiBold',
+        fontWeight: '600',
     },
 });

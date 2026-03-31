@@ -52,23 +52,12 @@ export function SocialAuthButtons({ onError }: Props) {
 
             {/* Apple — iOS only */}
             {Platform.OS === 'ios' && (
-                <Pressable
-                    style={[authStyles.socialButton, authStyles.appleButton, appleLoading && authStyles.buttonDisabled]}
+                <AppleAuthentication.AppleAuthenticationButton
+                    buttonType={AppleAuthentication.AppleAuthenticationButtonType.SIGN_IN}
+                    buttonStyle={AppleAuthentication.AppleAuthenticationButtonStyle.BLACK}
+                    style={{ width: '100%', height: 50, borderRadius: 12 }}
                     onPress={handleApple}
-                    disabled={appleLoading}
-                    accessible={true}
-                    accessibilityRole="button"
-                    accessibilityLabel="Continue with Apple"
-                >
-                    {appleLoading ? (
-                        <ActivityIndicator color="#FFFFFF" />
-                    ) : (
-                        <>
-                            <Text style={{ fontSize: 18, color: '#FFFFFF', lineHeight: 20 }}></Text>
-                            <Text style={authStyles.socialButtonText}>Continue with Apple</Text>
-                        </>
-                    )}
-                </Pressable>
+                />
             )}
 
             {/* Divider */}

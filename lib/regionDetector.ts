@@ -1,14 +1,27 @@
 import * as Localization from 'expo-localization';
+import { SUPPORTED_CURRENCIES, type CurrencyCode } from '../constants/Currencies';
 
 export const detectDefaultCurrency = () => {
-    const regionCode = Localization.getLocales()[0]?.regionCode; // e.g., 'GB', 'FR', 'DE'
+    const regionCode = Localization.getLocales()[0]?.regionCode;
 
-    // Mapping logic for UK & EU
-    if (regionCode === 'GB') {
-        return { code: 'GBP', symbol: '£', locale: 'en-GB' };
-    }
+    const MAP: Record<string, CurrencyCode> = {
+        GB: 'GBP',
+        US: 'USD',
+        CA: 'CAD',
+        NG: 'NGN',
+        AE: 'AED',
+        TR: 'TRY',
+    };
 
-    // Default for all other EU/World countries to Euro for now (as per request)
-    // We can expand this later if needed
-    return { code: 'EUR', symbol: '€', locale: 'fr-FR' };
+    // EU member states that use the Euro
+    const EU_CODES = new Set([
+        'DE', 'FR', 'IT', 'ES', 'NL', 'BE', 'AT', 'PT', 'IE',
+        'FI', 'GR', 'SK', 'SI', 'LU', 'MT', 'EE', 'LV', 'LT', 'CY',
+    ]);
+
+    const code: CurrencyCode = regionCode
+        ? (MAP[regionCode] ?? (EU_CODES.has(regionCode) ? 'EUR' : 'GBP'))
+        : 'GBP';
+
+    return SUPPORTED_CURRENCIES[code];
 };

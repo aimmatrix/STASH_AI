@@ -68,10 +68,10 @@ export default function RootLayout() {
   });
   const [showSplash, setShowSplash] = useState(true);
 
-  // ── Deep link handler for GoCardless bank callbacks ────────────────────
+  // ── Deep link handler for bank callbacks ─────────────────────────────
   useEffect(() => {
     const handleDeepLink = (event: { url: string }) => {
-      // GoCardless redirects to stashai://gc-callback after bank authorization
+      // TrueLayer redirects to stashai://bank-callback after bank authorization
       // The BankConnectButton/OnboardingFlow components handle the sync flow
       // No action needed here — browser closes and the calling component resumes
     };

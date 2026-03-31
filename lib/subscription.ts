@@ -11,11 +11,11 @@ import { supabase } from './supabase';
 // RevenueCat requires a real native build — skip in Expo Go
 // appOwnership === 'expo'  → older Expo SDK
 // executionEnvironment === 'storeClient' → Expo SDK 49+
-const isExpoGo =
+export const isExpoGo =
   Constants.appOwnership === 'expo' ||
   (Constants.executionEnvironment as string) === 'storeClient';
 
-const ENTITLEMENT_ID = 'Stash AI Pro';
+const ENTITLEMENT_ID = 'stash_ai_pro';
 
 // ─── Initialisation ──────────────────────────────────────────────────────────
 
@@ -41,14 +41,13 @@ export async function initRevenueCat(userId: string): Promise<void> {
         ? process.env.EXPO_PUBLIC_REVENUECAT_IOS_KEY!
         : process.env.EXPO_PUBLIC_REVENUECAT_ANDROID_KEY!;
 
+    if (__DEV__) console.log('[RevenueCat] isExpoGo:', isExpoGo, 'appOwnership:', Constants.appOwnership, 'executionEnvironment:', Constants.executionEnvironment);
+
     if (__DEV__) {
       Purchases.setLogLevel(LOG_LEVEL.DEBUG);
       console.log('[RevenueCat] Platform:', Platform.OS);
       console.log('[RevenueCat] API Key:', apiKey);
       console.log('[RevenueCat] Key length:', apiKey?.length);
-      console.log('[RevenueCat] isExpoGo:', isExpoGo);
-      console.log('[RevenueCat] appOwnership:', Constants.appOwnership);
-      console.log('[RevenueCat] executionEnvironment:', Constants.executionEnvironment);
     }
 
     Purchases.configure({ apiKey, appUserID: userId });
@@ -60,6 +59,16 @@ export async function initRevenueCat(userId: string): Promise<void> {
     });
   } catch (e) {
     if (__DEV__) console.warn('[RevenueCat] init failed:', (e as Error).message);
+  }
+}
+
+export async function logOutRevenueCat(): Promise<void> {
+  if (isExpoGo || !_rcConfigured) return;
+  try {
+    await Purchases.logOut();
+    _rcConfigured = false;
+  } catch (e) {
+    if (__DEV__) console.warn('[RevenueCat] logOut failed:', (e as Error).message);
   }
 }
 
@@ -241,17 +250,82 @@ async function syncToSupabase(customerInfo: CustomerInfo): Promise<void> {
 
     const entitlement = customerInfo.entitlements.active[ENTITLEMENT_ID];
     const isPro = !!entitlement;
+    const expiresAt = entitlement?.expirationDate ?? null;
 
+    // 1. Update profiles table
     await supabase
       .from('profiles')
       .update({
+        is_pro: isPro,
         subscription_tier: isPro ? 'pro' : 'free',
         subscription_status: isPro ? 'active' : 'inactive',
-        subscription_expires_at: entitlement?.expirationDate ?? null,
+        subscription_expires_at: expiresAt,
       })
       .eq('id', user.id);
+
+    // 2. Auto-manage "Stash AI Pro" in recurring_payments
+    await syncStashProSubscription(user.id, isPro, customerInfo);
+
   } catch (e) {
     if (__DEV__) console.error('[RevenueCat] syncToSupabase error:', e);
+  }
+}
+
+// ─── Auto-add/remove Stash Pro from recurring_payments ───────────────────────
+
+async function syncStashProSubscription(
+  userId: string,
+  isPro: boolean,
+  customerInfo: CustomerInfo,
+): Promise<void> {
+  try {
+    const STASH_PRO_NAME = 'Stash AI Pro';
+
+    if (isPro) {
+      // Determine billing period and price from the active package
+      const entitlement = customerInfo.entitlements.active[ENTITLEMENT_ID];
+
+      // Try to detect billing period from productIdentifier
+      const productId = (entitlement as any)?.productIdentifier ?? '';
+      const isAnnual = productId.toLowerCase().includes('annual') ||
+        productId.toLowerCase().includes('yearly') ||
+        productId.toLowerCase().includes('year');
+
+      const frequency = isAnnual ? 'yearly' : 'monthly';
+
+      // Use expiration date as next_due_date if available
+      const expiresAt = entitlement?.expirationDate;
+      const nextDueDate = expiresAt
+        ? new Date(expiresAt).toISOString().split('T')[0]
+        : (() => {
+          const d = new Date();
+          if (isAnnual) d.setFullYear(d.getFullYear() + 1);
+          else d.setMonth(d.getMonth() + 1);
+          return d.toISOString().split('T')[0];
+        })();
+
+      await supabase
+        .from('recurring_payments')
+        .upsert({
+          user_id: userId,
+          name: STASH_PRO_NAME,
+          amount: isAnnual ? 49.99 : 4.99,   // fallback prices; real price comes from RC
+          frequency,
+          next_due_date: nextDueDate,
+          source: 'stash_pro',
+        }, { onConflict: 'user_id,name', ignoreDuplicates: false });
+
+    } else {
+      // Remove Stash Pro from recurring payments on unsubscribe
+      await supabase
+        .from('recurring_payments')
+        .delete()
+        .eq('user_id', userId)
+        .eq('name', STASH_PRO_NAME)
+        .eq('source', 'stash_pro');
+    }
+  } catch (e) {
+    if (__DEV__) console.warn('[RevenueCat] syncStashProSubscription error:', e);
   }
 }
 
@@ -262,3 +336,29 @@ export const FREE_LIMITS = {
   goals: 3,
   atlasMessages: FREE_ATLAS_LIMIT,
 } as const;
+
+// ─── Pot / Goal creation guards ──────────────────────────────────────────────
+
+export async function canCreatePot(userId: string): Promise<boolean> {
+  const { isPro } = await getSubscriptionStatus();
+  if (isPro) return true;
+
+  const { count } = await supabase
+    .from('pots')
+    .select('id', { count: 'exact', head: true })
+    .eq('user_id', userId);
+
+  return (count ?? 0) < FREE_LIMITS.pots;
+}
+
+export async function canCreateGoal(userId: string): Promise<boolean> {
+  const { isPro } = await getSubscriptionStatus();
+  if (isPro) return true;
+
+  const { count } = await supabase
+    .from('goals')
+    .select('id', { count: 'exact', head: true })
+    .eq('user_id', userId);
+
+  return (count ?? 0) < FREE_LIMITS.goals;
+}
