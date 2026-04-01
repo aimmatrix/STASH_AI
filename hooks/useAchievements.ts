@@ -12,13 +12,13 @@ export interface Achievement {
 }
 
 const ACHIEVEMENTS: Omit<Achievement, 'unlocked' | 'earnedAt'>[] = [
-    { id: '1', slug: 'first-step', title: 'First Step', description: 'Connected your first bank account.', icon: '🏦' },
-    { id: '2', slug: 'inbox-zero', title: 'Inbox Zero', description: 'Cleared your transaction review queue for the first time.', icon: '✨' },
-    { id: '3', slug: 'penny-pincher', title: 'Penny Pincher', description: 'Stayed under your daily budget for 3 days in a row.', icon: '🤏' },
-    { id: '4', slug: 'subscription-slayer', title: 'Subscription Slayer', description: 'Flagged or canceled your first recurring subscription.', icon: '🗡️' },
-    { id: '5', slug: 'consistent-stasher', title: 'Consistent Stasher', description: 'Checked your stash 7 days in a row.', icon: '🔥' },
-    { id: '6', slug: 'goal-crusher', title: 'Goal Crusher', description: 'Fully funded your first Virtual Pot.', icon: '🎯' },
-    { id: '7', slug: 'split-master', title: 'Split Master', description: 'Settled a split bill with a friend.', icon: '🍕' },
+    { id: '1', slug: 'first-step', title: 'First Step', description: 'Logged your first transaction.', icon: '🏦' },
+    { id: '2', slug: 'inbox-zero', title: 'Inbox Zero', description: 'Verified every transaction in your review queue.', icon: '✨' },
+    { id: '3', slug: 'subscription-slayer', title: 'Subscription Slayer', description: 'Tracked your first recurring subscription.', icon: '🗡️' },
+    { id: '4', slug: 'goal-crusher', title: 'Goal Crusher', description: 'Fully funded your first savings goal.', icon: '🎯' },
+    { id: '5', slug: 'pot-pioneer', title: 'Pot Pioneer', description: 'Created your first Virtual Pot.', icon: '🏺' },
+    { id: '6', slug: 'atlas-explorer', title: 'Atlas Explorer', description: 'Asked Atlas your first financial question.', icon: '🤖' },
+    { id: '7', slug: 'budget-builder', title: 'Budget Builder', description: 'Completed your financial onboarding.', icon: '📊' },
     { id: '8', slug: 'the-one-percent', title: 'The 1%', description: 'Upgraded to Stash Pro.', icon: '👑' },
 ];
 
@@ -35,6 +35,7 @@ async function evaluateUnlockConditions(userId: string): Promise<string[]> {
         subscriptionsRes,
         goalsRes,
         potsRes,
+        chatRes,
         profileRes,
     ] = await Promise.all([
         supabase.from('transactions').select('id', { count: 'exact', head: true }).eq('user_id', userId),
@@ -42,10 +43,11 @@ async function evaluateUnlockConditions(userId: string): Promise<string[]> {
         supabase.from('recurring_payments').select('id', { count: 'exact', head: true }).eq('user_id', userId),
         supabase.from('goals').select('id, current_amount, target_amount').eq('user_id', userId),
         supabase.from('pots').select('id, amount_locked, cap_amount, goal_type').eq('user_id', userId),
-        supabase.from('profiles').select('is_pro').eq('id', userId).single(),
+        supabase.from('chat_history').select('id', { count: 'exact', head: true }).eq('user_id', userId).eq('role', 'user'),
+        supabase.from('profiles').select('is_pro, has_completed_onboarding').eq('id', userId).single(),
     ]);
 
-    // 1. First Step — Has imported any transactions (bank CSV or manual)
+    // 1. First Step — Has logged any transaction
     const totalTransactions = transactionsRes.count ?? 0;
     if (totalTransactions > 0) {
         earned.push('first-step');
@@ -57,34 +59,39 @@ async function evaluateUnlockConditions(userId: string): Promise<string[]> {
         earned.push('inbox-zero');
     }
 
-    // 3. Penny Pincher — Requires daily spending snapshot tracking (V1.1)
-    // Cannot reliably compute without a daily_budget_status table
-
-    // 4. Subscription Slayer — Has at least one recurring payment tracked
+    // 3. Subscription Slayer — Has at least one recurring payment tracked
     const subCount = subscriptionsRes.count ?? 0;
     if (subCount > 0) {
         earned.push('subscription-slayer');
     }
 
-    // 5. Consistent Stasher — Requires session/login tracking table (V1.1)
-    // No session_log table exists yet
-
-    // 6. Goal Crusher — Fully funded a goal or capped savings pot
+    // 4. Goal Crusher — Fully funded a goal
     const goals = goalsRes.data ?? [];
     const hasCompletedGoal = goals.some(
         g => g.target_amount > 0 && Number(g.current_amount) >= Number(g.target_amount)
     );
-    const pots = potsRes.data ?? [];
-    const hasFullPot = pots.some(
-        p => p.goal_type === 'capped_savings' && p.cap_amount && Number(p.amount_locked) >= Number(p.cap_amount)
-    );
-    if (hasCompletedGoal || hasFullPot) {
+    if (hasCompletedGoal) {
         earned.push('goal-crusher');
     }
 
-    // 7. Split Master — Split Bills feature is V2
+    // 5. Pot Pioneer — Created at least one Virtual Pot
+    const pots = potsRes.data ?? [];
+    if (pots.length > 0) {
+        earned.push('pot-pioneer');
+    }
 
-    // 8. The 1% — Upgraded to Stash Pro
+    // 6. Atlas Explorer — Sent at least one message to Atlas
+    const chatCount = chatRes.count ?? 0;
+    if (chatCount > 0) {
+        earned.push('atlas-explorer');
+    }
+
+    // 7. Budget Builder — Completed onboarding
+    if (profileRes.data?.has_completed_onboarding) {
+        earned.push('budget-builder');
+    }
+
+    // 8. The 1% — Upgraded to Stash Pro (check RevenueCat via is_pro flag in profiles)
     if (profileRes.data?.is_pro) {
         earned.push('the-one-percent');
     }

@@ -103,7 +103,7 @@ export function BankImportScreen() {
 
         try {
             const result = await DocumentPicker.getDocumentAsync({
-                type: ['text/csv', 'text/plain'],
+                type: ['text/csv', 'text/plain', 'application/pdf', 'public.comma-separated-values-text', 'public.plain-text'],
                 copyToCacheDirectory: true,
                 multiple: false,
             });

@@ -233,11 +233,13 @@ export default function DashboardScreen() {
     }, [refetch, refetchGoals, refetchFeed, currencySymbol])
   );
 
-  // Fetch Pro status for Import badge (use RevenueCat as source of truth)
-  useEffect(() => {
-    if (!user?.id) return;
-    getSubscriptionStatus().then(({ isPro: pro }) => setIsPro(pro));
-  }, [user?.id]);
+  // Refresh Pro status on every screen focus so import and gated features are always current
+  useFocusEffect(
+    useCallback(() => {
+      if (!user?.id) return;
+      getSubscriptionStatus().then(({ isPro: pro }) => setIsPro(pro));
+    }, [user?.id])
+  );
 
   const handleOpenBottomSheet = async () => {
     if (!isPro) {
@@ -257,11 +259,14 @@ export default function DashboardScreen() {
     bottomSheetRef.current?.expand();
   };
 
-  const handleOpenImportSheet = () => {
-    if (!isPro) {
+  const handleOpenImportSheet = async () => {
+    // Always re-check live Pro status on tap — don't rely on potentially stale state
+    const { isPro: liveIsPro } = await getSubscriptionStatus();
+    if (!liveIsPro) {
       setPaywallVisible(true);
       return;
     }
+    setIsPro(true); // Sync local state if it was stale
     importSheetRef.current?.expand();
   };
 

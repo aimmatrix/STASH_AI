@@ -27,7 +27,7 @@ import { SimulationCard } from '../../components/SimulationCard';
 import { useAuth } from '../../context/AuthContext';
 import { safeParseGeminiResponse } from '../../lib/api/geminiWrapper';
 import { AtlasResponse, getAtlasResponse, getFinancialAdvice } from '../../lib/gemini_v2';
-import { canCreateGoal, canCreatePot, canUseAtlas, incrementAtlasCount } from '../../lib/subscription';
+import { canCreateGoal, canCreatePot, canUseAtlas, incrementAtlasCount, getSubscriptionStatus } from '../../lib/subscription';
 import { PotBottomSheet } from '../../components/PotBottomSheet';
 import { supabase } from '../../lib/supabase';
 import { ProPaywallModal } from '../../components/ProPaywallModal';
@@ -100,6 +100,7 @@ export default function Chat() {
     // Atlas free-tier UI state
     const [atlasIntroVisible, setAtlasIntroVisible] = useState(false);
     const [atlasRemaining, setAtlasRemaining] = useState(FREE_ATLAS_LIMIT);
+    const [isPro, setIsPro] = useState(false);
     const [lastMessageConfirmVisible, setLastMessageConfirmVisible] = useState(false);
     const pendingLastMessage = useRef('');
     const bypassLastMsgCheck = useRef(false);
@@ -219,10 +220,16 @@ export default function Chat() {
                     if (__DEV__) console.error('Error fetching context:', error);
                 }
 
-                // Show intro popup for free users on first Atlas visit
+                // Refresh Pro status and Atlas limit every time screen is focused
                 try {
+                    const { isPro: proStatus } = await getSubscriptionStatus();
+                    setIsPro(proStatus);
                     const atlasStatus = await canUseAtlas();
-                    if (atlasStatus.limit !== Infinity) {
+                    if (proStatus) {
+                        // Pro user — unlimited, clear any banners
+                        setAtlasRemaining(Infinity);
+                        setAtlasUsageWarning(null);
+                    } else if (atlasStatus.limit !== Infinity) {
                         const remaining = Math.max(0, atlasStatus.limit - atlasStatus.used);
                         setAtlasRemaining(remaining);
                         const introSeen = await AsyncStorage.getItem(`${ATLAS_INTRO_KEY}_${user.id}`);
@@ -318,14 +325,23 @@ export default function Chat() {
 
         const fetchOpener = async () => {
             try {
-                const income = context.monthlyIncome;
                 const sym = context.currencySymbol;
-                const prompt = `In one sentence, give a practical saving recommendation for someone earning ${sym}${income}/month. Be specific and actionable.`;
-                const advice = await getFinancialAdvice([], '', prompt);
+                const income = context.monthlyIncome;
+                const safe = context.safeToSpend;
+                // Build a plain-text opener from context — no AI call to avoid simulation format errors
+                let opener = `👋 Hi! I'm Atlas, your AI financial coach.`;
+                if (income > 0) {
+                    opener += ` You're working with ${sym}${income.toFixed(0)}/month.`;
+                }
+                if (safe > 0) {
+                    opener += ` Your safe-to-spend today is ${sym}${safe.toFixed(2)}.`;
+                }
+                opener += ` Ask me anything — budgeting, saving goals, subscriptions, or just "how am I doing?"`;
+
                 const openerMsg: Message = {
                     id: `opener-${currentConversationId}`,
                     role: 'assistant',
-                    content: advice || "Hi! I'm Atlas, your financial assistant. Ask me anything about your finances.",
+                    content: opener,
                     created_at: new Date().toISOString(),
                     conversation_id: currentConversationId,
                 };
@@ -716,8 +732,8 @@ export default function Chat() {
                 }
             />
 
-            {/* Hard-block banner when limit is reached */}
-            {atlasRemaining === 0 && (
+            {/* Hard-block banner when limit is reached (only for free users) */}
+            {atlasRemaining === 0 && !isPro && (
                 <Pressable style={styles.usageBlockedBanner} onPress={() => setPaywallVisible(true)}>
                     <Text style={styles.usageBlockedText}>
                         You've used all 5 free messages this month. Resets {getNextResetLabel()}.{' '}
@@ -736,14 +752,14 @@ export default function Chat() {
             {/* Input */}
             <View style={styles.inputContainer}>
                 <TextInput
-                    style={styles.input}
-                    placeholder="Ask Stash AI..."
-                    placeholderTextColor="#666666"
+                    style={[styles.input, (atlasRemaining === 0 && !isPro) && styles.inputLocked]}
+                    placeholder={atlasRemaining === 0 && !isPro ? "Upgrade to Pro to keep chatting →" : "Ask Stash AI..."}
+                    placeholderTextColor={atlasRemaining === 0 && !isPro ? "#EF4444" : "#666666"}
                     value={inputText}
                     onChangeText={setInputText}
                     multiline
                     maxLength={500}
-                    editable={!sending}
+                    editable={!sending && (isPro || atlasRemaining > 0)}
                     inputAccessoryViewID={INPUT_ACCESSORY_ID}
                     accessible={true}
                     accessibilityLabel="Type a message to Atlas"
@@ -803,6 +819,12 @@ export default function Chat() {
             <ProPaywallModal
                 visible={paywallVisible}
                 onClose={() => setPaywallVisible(false)}
+                onSubscribe={() => {
+                    // User just subscribed — immediately unlock Atlas
+                    setIsPro(true);
+                    setAtlasRemaining(Infinity);
+                    setAtlasUsageWarning(null);
+                }}
             />
 
             {/* Planner feature paywall */}
@@ -1053,6 +1075,12 @@ const styles = StyleSheet.create({
         fontFamily: 'Inter_400Regular',
         textAlign: 'center',
         lineHeight: 18,
+    },
+    inputLocked: {
+        backgroundColor: 'rgba(239, 68, 68, 0.05)',
+        borderWidth: 1,
+        borderColor: 'rgba(239, 68, 68, 0.20)',
+        color: '#EF4444',
     },
     plannerCard: {
         backgroundColor: '#1F2937',

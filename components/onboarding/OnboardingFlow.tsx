@@ -139,14 +139,16 @@ interface SmartImportStepProps {
     onAnalyse: () => void;
     onSkip: () => void;
     onShowPaywall: () => void;
+    proRefreshKey?: number;
 }
 
-function SmartImportStep({ files, analyzing, maxFiles, onAddFile, onRemoveFile, onAnalyse, onSkip, onShowPaywall }: SmartImportStepProps) {
+function SmartImportStep({ files, analyzing, maxFiles, onAddFile, onRemoveFile, onAnalyse, onSkip, onShowPaywall, proRefreshKey }: SmartImportStepProps) {
     const [isPro, setIsPro] = React.useState<boolean | null>(null);
 
     React.useEffect(() => {
+        setIsPro(null); // show spinner while re-checking
         getSubscriptionStatus().then(({ isPro: pro }) => setIsPro(pro));
-    }, []);
+    }, [proRefreshKey]);
 
     if (isPro === null) return <ActivityIndicator color="#10B981" style={{ marginTop: 40 }} />;
 
@@ -328,6 +330,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
     const [smartImportFiles, setSmartImportFiles] = useState<{ name: string; uri: string }[]>([]);
     const [smartImportAnalyzing, setSmartImportAnalyzing] = useState(false);
     const [importedSubscriptions, setImportedSubscriptions] = useState<any[]>([]);
+    const [smartImportProRefreshKey, setSmartImportProRefreshKey] = useState(0);
     const SMART_IMPORT_MAX_FILES = 3;
 
     const progress = useSharedValue(0);
@@ -380,7 +383,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
         if (smartImportFiles.length >= SMART_IMPORT_MAX_FILES) return;
         try {
             const result = await DocumentPicker.getDocumentAsync({
-                type: ['text/csv', 'text/plain'],
+                type: ['text/csv', 'text/plain', 'application/pdf', 'public.comma-separated-values-text', 'public.plain-text'],
                 copyToCacheDirectory: true,
                 multiple: false,
             });
@@ -793,8 +796,13 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                     .upsert(subRows, { onConflict: 'user_id,name', ignoreDuplicates: true });
             }
 
-            // Show end-of-onboarding paywall before completing
-            setShowEndPaywall(true);
+            // Show end-of-onboarding paywall only if not already Pro
+            const { isPro: alreadyPro } = await getSubscriptionStatus();
+            if (alreadyPro) {
+                onComplete();
+            } else {
+                setShowEndPaywall(true);
+            }
         } catch (err: any) {
             console.error('Onboarding save error:', err);
             Alert.alert('Save Failed', `Could not save your profile: ${err.message || 'Unknown error'}`);
@@ -1144,6 +1152,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                     <SmartImportStep
                         files={smartImportFiles}
                         analyzing={smartImportAnalyzing}
+                        proRefreshKey={smartImportProRefreshKey}
                         maxFiles={SMART_IMPORT_MAX_FILES}
                         onAddFile={handleSmartImportAddFile}
                         onRemoveFile={(i) => setSmartImportFiles(prev => prev.filter((_, idx) => idx !== i))}
@@ -1416,6 +1425,11 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                 <ProPaywallModal
                     visible={showPaywall}
                     onClose={() => setShowPaywall(false)}
+                    onSubscribe={() => {
+                        setShowPaywall(false);
+                        // Signal SmartImportStep to re-check its own Pro state
+                        setSmartImportProRefreshKey(k => k + 1);
+                    }}
                 />
 
             </LinearGradient>

@@ -20,12 +20,12 @@ import { getCurrentOffering, isExpoGo, purchasePackage, restorePurchases } from 
 // ─── Pro features ────────────────────────────────────────────────────────────
 
 const PRO_FEATURES = [
-    'Unlimited Bank Connections',
-    'Atlas AI Auto-Categorisation',
-    'Import Past 3 Months (CSV Data)',
-    'Unlimited Virtual Pots',
-    'Smart Credit Card Management',
-    'Split Bills & Custom Invoices',
+    'Unlimited Atlas AI Messages',
+    'Smart Statement Import (CSV/PDF)',
+    'AI-Detected Subscriptions & Budget',
+    'Unlimited Virtual Pots & Goals',
+    'CSV Export of All Transactions',
+    'Live Spending Insights & Audits',
 ];
 
 // ─── Component ───────────────────────────────────────────────────────────────
@@ -157,7 +157,18 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, bankLinkUnavail
     };
 
     const isMonthly = selectedPkg?.packageType === PACKAGE_TYPE.MONTHLY;
-    const trialDays = selectedPkg?.product.introPrice?.periodNumberOfUnits;
+    // Convert periodNumberOfUnits to days based on periodUnit
+    // periodUnit: 'DAY' | 'WEEK' | 'MONTH' | 'YEAR'
+    const introPrice = selectedPkg?.product.introPrice;
+    const trialDays = (() => {
+        if (!introPrice?.periodNumberOfUnits) return null;
+        const unit = (introPrice.periodUnit ?? '').toUpperCase();
+        const n = introPrice.periodNumberOfUnits;
+        if (unit === 'WEEK') return n * 7;
+        if (unit === 'MONTH') return n * 30;
+        if (unit === 'YEAR') return n * 365;
+        return n; // DAY or unknown — use as-is
+    })();
     const ctaLabel = isMonthly
         ? (trialDays ? `Start ${trialDays}-Day Free Trial` : 'Subscribe Monthly')
         : 'Get Annual — Best Value';
@@ -239,7 +250,16 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, bankLinkUnavail
                                 {packages.map((p) => {
                                     const isAnnual = p.packageType === PACKAGE_TYPE.ANNUAL;
                                     const isSelected = selectedPkg?.product.productIdentifier === p.product.productIdentifier;
-                                    const pkgTrialDays = p.product.introPrice?.periodNumberOfUnits;
+                                    const pkgIntro = p.product.introPrice;
+                                    const pkgTrialDays = (() => {
+                                        if (!pkgIntro?.periodNumberOfUnits) return null;
+                                        const unit = (pkgIntro.periodUnit ?? '').toUpperCase();
+                                        const n = pkgIntro.periodNumberOfUnits;
+                                        if (unit === 'WEEK') return n * 7;
+                                        if (unit === 'MONTH') return n * 30;
+                                        if (unit === 'YEAR') return n * 365;
+                                        return n;
+                                    })();
                                     return (
                                         <Pressable
                                             key={p.product.productIdentifier}
