@@ -1,13 +1,13 @@
 import BottomSheet, { BottomSheetModalProvider, BottomSheetScrollView } from '@gorhom/bottom-sheet';
 import { BlurView } from 'expo-blur';
 import * as DocumentPicker from 'expo-document-picker';
+import * as FileSystem from 'expo-file-system/legacy';
 import LottieView from 'lottie-react-native';
-import { AlertTriangle, FileText, Lightbulb, Lock, Plus, Trash2, UploadCloud } from 'lucide-react-native';
+import { AlertTriangle, ChevronDown, FileText, Lightbulb, Lock, Plus, Sparkles, Trash2, UploadCloud } from 'lucide-react-native';
 import React, { useEffect, useRef, useState } from 'react';
 import {
     ActivityIndicator,
     Alert,
-    Dimensions,
     Platform,
     Pressable,
     ScrollView,
@@ -16,14 +16,11 @@ import {
     Text,
     View
 } from 'react-native';
-import { BarChart } from 'react-native-chart-kit';
 import { formatMoney } from '../constants/Currencies';
 import { useAuth } from '../context/AuthContext';
 import { useCurrency } from '../context/CurrencyContext';
 import { getCurrentOffering, getSubscriptionStatus, purchasePackage } from '../lib/subscription';
 import { supabase } from '../lib/supabase';
-
-const screenWidth = Dimensions.get('window').width - 40;
 
 interface SubscriptionMatch {
     name: string;
@@ -32,11 +29,30 @@ interface SubscriptionMatch {
     keep: boolean;
 }
 
-interface BudgetLimits {
-    needs?: { total: number };
-    wants?: { total: number };
-    savings?: { total: number };
+interface BucketBreakdown {
+    total: number;
+    categories?: Record<string, number>;
 }
+
+interface BudgetLimits {
+    needs?: BucketBreakdown;
+    wants?: BucketBreakdown;
+    savings?: BucketBreakdown;
+}
+
+type BucketKey = 'needs' | 'wants' | 'savings';
+
+const BUCKET_COLORS: Record<BucketKey, string> = {
+    needs: '#10B981',
+    wants: '#F59E0B',
+    savings: '#3B82F6',
+};
+
+const BUCKET_LABELS: Record<BucketKey, string> = {
+    needs: 'Needs',
+    wants: 'Wants',
+    savings: 'Savings',
+};
 
 const MAX_FILES = 3;
 
@@ -57,6 +73,8 @@ export function BankImportScreen() {
     const [suggestedBudget, setSuggestedBudget] = useState<BudgetLimits | null>(null);
     const [insights, setInsights] = useState<string[]>([]);
     const [warnings, setWarnings] = useState<string[]>([]);
+    const [expandedBucket, setExpandedBucket] = useState<BucketKey | null>(null);
+    const [monthlyIncomeEstimate, setMonthlyIncomeEstimate] = useState<number>(0);
     const reviewSheetRef = useRef<BottomSheet>(null);
 
     const animationTexts = [
@@ -67,15 +85,20 @@ export function BankImportScreen() {
         'Generating insights...',
     ];
 
+    // Re-check Pro status every time this component mounts or re-renders from navigation
     useEffect(() => {
         if (!user) return;
+        let mounted = true;
         async function checkProStatus() {
             setLoadingPro(true);
-            const { isPro } = await getSubscriptionStatus();
-            setIsPro(isPro);
-            setLoadingPro(false);
+            const { isPro: proStatus } = await getSubscriptionStatus();
+            if (mounted) {
+                setIsPro(proStatus);
+                setLoadingPro(false);
+            }
         }
         checkProStatus();
+        return () => { mounted = false; };
     }, [user]);
 
     // Cycling loading text
@@ -89,6 +112,7 @@ export function BankImportScreen() {
             }, 2500);
         }
         return () => clearInterval(interval);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [isAnalyzing]);
 
     const handleAddFile = async () => {
@@ -115,7 +139,7 @@ export function BankImportScreen() {
                 return;
             }
             setUploadedFiles(prev => [...prev, { name: file.name, uri: file.uri }]);
-        } catch (error: any) {
+        } catch {
             Alert.alert('Error', 'Failed to pick the file.');
         }
     };
@@ -125,41 +149,105 @@ export function BankImportScreen() {
     };
 
     const handleAnalyse = async () => {
-        if (!isPro) {
+        // Live Pro check — don't rely on stale state
+        const { isPro: liveIsPro } = await getSubscriptionStatus();
+        setIsPro(liveIsPro);
+        if (!liveIsPro) {
             Alert.alert('Upgrade Required', 'Please upgrade to Stash Pro to use Bank Statement Analysis.');
             return;
         }
         if (uploadedFiles.length === 0) {
-            Alert.alert('No files', 'Please add at least one bank statement CSV.');
+            Alert.alert('No files', 'Please add at least one bank statement (CSV or TXT).');
             return;
         }
 
         setIsAnalyzing(true);
 
         try {
-            // Read all file contents
+            // Separate PDFs from text files
             const fileTexts: string[] = [];
+            const filePdfs: string[] = []; // base64 encoded
+
             for (const file of uploadedFiles) {
-                try {
-                    const response = await fetch(file.uri);
-                    const text = await response.text();
-                    fileTexts.push(text);
-                } catch (err) {
-                    console.error(`Failed to read file ${file.name}:`, err);
-                    Alert.alert('Error', `Could not read "${file.name}". Please ensure it is a valid CSV file.`);
-                    setIsAnalyzing(false);
-                    return;
+                const ext = file.name.toLowerCase().split('.').pop();
+                if (ext === 'pdf') {
+                    // Read PDF as base64 for Gemini multimodal
+                    try {
+                        // Try FileSystem first (works for local cache URIs)
+                        const base64 = await FileSystem.readAsStringAsync(file.uri, {
+                            encoding: FileSystem.EncodingType.Base64,
+                        });
+                        if (!base64 || base64.length < 100) throw new Error('Empty base64');
+                        filePdfs.push(base64);
+                    } catch {
+                        // Fallback: fetch as array buffer and encode manually
+                        try {
+                            const response = await fetch(file.uri);
+                            const buffer = await response.arrayBuffer();
+                            const bytes = new Uint8Array(buffer);
+                            let binary = '';
+                            for (let i = 0; i < bytes.byteLength; i++) {
+                                binary += String.fromCharCode(bytes[i]);
+                            }
+                            const base64Fallback = btoa(binary);
+                            filePdfs.push(base64Fallback);
+                        } catch (fallbackErr) {
+                            console.error(`Failed to read PDF ${file.name}:`, fallbackErr);
+                            Alert.alert('PDF Error', `Could not read "${file.name}". Please export your statement as a CSV or TXT file instead — these work best.`);
+                            setIsAnalyzing(false);
+                            return;
+                        }
+                    }
+                } else {
+                    try {
+                        const response = await fetch(file.uri);
+                        const text = await response.text();
+                        if (!text || text.trim().length < 20) {
+                            Alert.alert('Empty File', `"${file.name}" appears to be empty or unreadable.`);
+                            setIsAnalyzing(false);
+                            return;
+                        }
+                        fileTexts.push(text);
+                    } catch (err) {
+                        console.error(`Failed to read file ${file.name}:`, err);
+                        Alert.alert('Error', `Could not read "${file.name}". Please ensure it is a valid CSV or TXT file.`);
+                        setIsAnalyzing(false);
+                        return;
+                    }
                 }
             }
 
-            // Call Edge Function with multiple files
+            // Get current session for explicit auth
+            const { data: { session } } = await supabase.auth.getSession();
+            if (!session) {
+                Alert.alert('Session Expired', 'Please restart the app and try again.');
+                setIsAnalyzing(false);
+                return;
+            }
+
+            // Call Edge Function with explicit auth header
             const { data, error } = await supabase.functions.invoke('analyze-bank-statement', {
-                body: { file_texts: fileTexts }
+                body: {
+                    file_texts: fileTexts,
+                    file_pdfs: filePdfs,
+                },
+                headers: { Authorization: `Bearer ${session.access_token}` },
             });
 
             if (error) {
                 console.error('Edge Function Error:', error);
-                Alert.alert('Analysis Failed', error.message || 'There was an error analyzing your statements.');
+                const status = (error as any)?.context?.status ?? (error as any)?.status;
+                let msg: string;
+                if (status === 401) {
+                    msg = 'Your session has expired. Please sign out and sign back in.';
+                } else if (status === 402) {
+                    msg = 'Bank statement analysis requires a Pro subscription.';
+                } else if (status === 500) {
+                    msg = 'The AI service is not configured on the server. Please contact support.';
+                } else {
+                    msg = typeof error === 'object' && error.message ? error.message : 'There was an error analyzing your statements.';
+                }
+                Alert.alert('Analysis Failed', msg);
                 setIsAnalyzing(false);
                 return;
             }
@@ -170,9 +258,63 @@ export function BankImportScreen() {
                     keep: true
                 }));
                 setSubscriptions(subs);
-                setSuggestedBudget(data.analysis.suggested_budget || null);
+
+                // Fetch user's set monthly income from profile
+                const { data: profile } = await supabase
+                    .from('profiles')
+                    .select('monthly_income')
+                    .eq('id', user!.id)
+                    .single();
+
+                const userMonthlyIncome = Number(profile?.monthly_income) || 0;
+                const aiIncomeEstimate = Number(data.analysis.monthly_income_estimate) || 0;
+                // Use the user's set income if available, otherwise use AI estimate
+                const effectiveIncome = userMonthlyIncome > 0 ? userMonthlyIncome : aiIncomeEstimate;
+
+                let budget: BudgetLimits = data.analysis.suggested_budget || null;
+
+                // Cap the budget to not exceed monthly income
+                if (budget && effectiveIncome > 0) {
+                    const needsTotal = budget.needs?.total || 0;
+                    const wantsTotal = budget.wants?.total || 0;
+                    const savingsTotal = budget.savings?.total || 0;
+                    const budgetTotal = needsTotal + wantsTotal + savingsTotal;
+
+                    if (budgetTotal > effectiveIncome) {
+                        // Scale down proportionally to fit within income
+                        const scale = effectiveIncome / budgetTotal;
+                        if (budget.needs) {
+                            budget.needs.total = Math.round(needsTotal * scale);
+                            if (budget.needs.categories) {
+                                for (const key of Object.keys(budget.needs.categories)) {
+                                    budget.needs.categories[key] = Math.round(budget.needs.categories[key] * scale);
+                                }
+                            }
+                        }
+                        if (budget.wants) {
+                            budget.wants.total = Math.round(wantsTotal * scale);
+                            if (budget.wants.categories) {
+                                for (const key of Object.keys(budget.wants.categories)) {
+                                    budget.wants.categories[key] = Math.round(budget.wants.categories[key] * scale);
+                                }
+                            }
+                        }
+                        if (budget.savings) {
+                            budget.savings.total = Math.round(savingsTotal * scale);
+                            if (budget.savings.categories) {
+                                for (const key of Object.keys(budget.savings.categories)) {
+                                    budget.savings.categories[key] = Math.round(budget.savings.categories[key] * scale);
+                                }
+                            }
+                        }
+                    }
+                }
+
+                setSuggestedBudget(budget);
                 setInsights(data.analysis.insights || []);
                 setWarnings(data.analysis.warnings || []);
+                setMonthlyIncomeEstimate(effectiveIncome > 0 ? effectiveIncome : aiIncomeEstimate);
+                setExpandedBucket(null);
                 reviewSheetRef.current?.expand();
             } else {
                 Alert.alert('Analysis Empty', 'No data could be extracted from these documents.');
@@ -196,6 +338,33 @@ export function BankImportScreen() {
 
     const handleApplyToProfile = async () => {
         if (!user) return;
+
+        // Check if an existing budget is set and warn before overriding
+        if (suggestedBudget) {
+            const { data: existingProfile } = await supabase
+                .from('profiles')
+                .select('budget_limits, monthly_budget')
+                .eq('id', user.id)
+                .single();
+
+            const hasExistingBudget =
+                existingProfile?.budget_limits != null ||
+                existingProfile?.monthly_budget != null;
+
+            if (hasExistingBudget) {
+                const confirmed = await new Promise<boolean>((resolve) => {
+                    Alert.alert(
+                        'Override Existing Budget?',
+                        'You already have a budget set. Applying this analysis will replace it with the AI-generated budget.',
+                        [
+                            { text: 'Cancel', style: 'cancel', onPress: () => resolve(false) },
+                            { text: 'Override', style: 'destructive', onPress: () => resolve(true) },
+                        ]
+                    );
+                });
+                if (!confirmed) return;
+            }
+        }
 
         try {
             // Keep only selected
@@ -224,13 +393,46 @@ export function BankImportScreen() {
                     console.error('Error upserting recurring_payments:', insertError);
                     throw insertError;
                 }
+
+                // Also add to subscriptions table so they appear in the Subscriptions/Billing tabs
+                const today = new Date();
+                const subscriptionRows = selectedSubs.map(sub => ({
+                    user_id: user.id,
+                    name: sub.name,
+                    merchant: sub.name,
+                    amount: sub.amount,
+                    cycle: (sub.frequency === 'yearly' || sub.frequency === 'annual') ? 'annual' : 'monthly',
+                    category: 'Subscriptions',
+                    billing_day: today.getDate(),
+                    next_billing_date: nextDueDate,
+                    is_active: true,
+                }));
+
+                // Insert only subscriptions that don't already exist (by name)
+                for (const row of subscriptionRows) {
+                    const { data: existing } = await supabase
+                        .from('subscriptions')
+                        .select('id')
+                        .eq('user_id', user.id)
+                        .eq('merchant', row.merchant)
+                        .limit(1);
+                    if (!existing || existing.length === 0) {
+                        await supabase.from('subscriptions').insert(row);
+                    }
+                }
             }
 
             // 2. Update AI-suggested 50/30/20 budget
             if (suggestedBudget) {
+                // monthly_budget = needs + wants (what the user actively spends, excluding savings)
+                const monthlyBudget = (suggestedBudget.needs?.total || 0) + (suggestedBudget.wants?.total || 0);
+
                 const { error: budgetError } = await supabase
                     .from('profiles')
-                    .update({ budget_limits: suggestedBudget })
+                    .update({
+                        budget_limits: suggestedBudget,
+                        ...(monthlyBudget > 0 ? { monthly_budget: monthlyBudget } : {}),
+                    })
                     .eq('id', user.id);
 
                 if (budgetError) {
@@ -248,17 +450,88 @@ export function BankImportScreen() {
     };
 
 
-    const chartData = {
-        labels: ['Needs', 'Wants', 'Savings'],
-        datasets: [
-            {
-                data: [
-                    suggestedBudget?.needs?.total || 0,
-                    suggestedBudget?.wants?.total || 0,
-                    suggestedBudget?.savings?.total || 0,
-                ]
-            }
-        ]
+    // Total income the budget is distributed across — used to render
+    // percentage labels per bucket so the user sees "Needs (52%)" etc.
+    const totalIncome =
+        monthlyIncomeEstimate > 0
+            ? monthlyIncomeEstimate
+            : (suggestedBudget?.needs?.total || 0) +
+              (suggestedBudget?.wants?.total || 0) +
+              (suggestedBudget?.savings?.total || 0);
+
+    const toggleBucket = (bucket: BucketKey) => {
+        setExpandedBucket(prev => (prev === bucket ? null : bucket));
+    };
+
+    const renderBudgetCard = (bucket: BucketKey) => {
+        const section = suggestedBudget?.[bucket];
+        if (!section) return null;
+
+        const color = BUCKET_COLORS[bucket];
+        const label = BUCKET_LABELS[bucket];
+        const amount = section.total || 0;
+        const percentage = totalIncome > 0 ? Math.round((amount / totalIncome) * 100) : 0;
+        const categories = section.categories || {};
+        const categoryEntries = Object.entries(categories).sort(([, a], [, b]) => Number(b) - Number(a));
+        const isExpanded = expandedBucket === bucket;
+
+        return (
+            <View key={bucket} style={[importStyles.planCard, { borderColor: color }]}>
+                <Pressable
+                    style={importStyles.planCardHeader}
+                    onPress={() => toggleBucket(bucket)}
+                >
+                    <View style={{ flex: 1 }}>
+                        <Text style={[importStyles.planLabel, { color }]}>
+                            {label}{percentage > 0 ? ` (${percentage}%)` : ''}
+                        </Text>
+                        <Text style={importStyles.planAmount}>
+                            {currencySymbol}{amount.toFixed(0)}
+                        </Text>
+                    </View>
+                    <ChevronDown
+                        size={18}
+                        color="#666"
+                        style={isExpanded ? { transform: [{ rotate: '180deg' }] } : undefined}
+                    />
+                </Pressable>
+
+                {!isExpanded && categoryEntries.length > 0 && (
+                    <Text style={importStyles.planDetail}>
+                        Tap to see {categoryEntries.length} {categoryEntries.length === 1 ? 'category' : 'categories'}
+                    </Text>
+                )}
+
+                {isExpanded && (
+                    <View style={importStyles.breakdownList}>
+                        {categoryEntries.length === 0 ? (
+                            <Text style={importStyles.breakdownEmpty}>
+                                No categorised spending in this bucket.
+                            </Text>
+                        ) : (
+                            <>
+                                {categoryEntries.map(([category, amt], idx) => (
+                                    <View key={idx} style={importStyles.breakdownRow}>
+                                        <Text style={importStyles.breakdownCategory} numberOfLines={1}>
+                                            {category}
+                                        </Text>
+                                        <Text style={importStyles.breakdownAmount}>
+                                            {currencySymbol}{Number(amt).toFixed(0)}
+                                        </Text>
+                                    </View>
+                                ))}
+                                <View style={importStyles.breakdownTotalRow}>
+                                    <Text style={importStyles.breakdownTotalLabel}>Total</Text>
+                                    <Text style={[importStyles.breakdownTotalAmount, { color }]}>
+                                        {currencySymbol}{amount.toFixed(0)}
+                                    </Text>
+                                </View>
+                            </>
+                        )}
+                    </View>
+                )}
+            </View>
+        );
     };
 
     if (loadingPro) {
@@ -334,7 +607,7 @@ export function BankImportScreen() {
                                         uploadedFiles.length >= MAX_FILES && styles.addFileBtnTextDisabled
                                     ]}>
                                         {uploadedFiles.length === 0
-                                            ? 'Add Bank Statement (CSV)'
+                                            ? 'Add Bank Statement (CSV or TXT)'
                                             : uploadedFiles.length >= MAX_FILES
                                                 ? 'Maximum 3 statements reached'
                                                 : `Add Another Statement (${uploadedFiles.length}/${MAX_FILES})`}
@@ -342,7 +615,8 @@ export function BankImportScreen() {
                                 </Pressable>
 
                                 <Text style={styles.uploadHint}>
-                                    Upload up to 3 CSV bank statements. Atlas will detect recurring subscriptions and build a personalised budget.
+                                    Upload up to 3 bank statements. CSV and TXT files work best — PDF is also supported. Atlas will detect subscriptions and build your budget.{'\n'}
+                                    <Text style={{ color: '#10B981' }}>💡 Tip: Scroll down to see results after analysis.</Text>
                                 </Text>
 
                                 {/* Analyse button */}
@@ -453,34 +727,33 @@ export function BankImportScreen() {
                         </View>
                     </View>
 
-                    {/* Spend Comparison Graph */}
-                    <View style={styles.section}>
-                        <Text style={styles.sectionTitle}>Your Average Spending</Text>
-                        <Text style={styles.sectionSubtitle}>Based on AI categorization using the 50/30/20 rule</Text>
+                    {/* Your Custom Stash Plan — mirrors the onboarding review UI
+                        so the dashboard import shows the same rich per-bucket
+                        breakdown of the user's spending, not just totals. */}
+                    {suggestedBudget && (
+                        <View style={styles.section}>
+                            <Text style={styles.sectionTitle}>Your Custom Stash Plan</Text>
+                            <Text style={styles.sectionSubtitle}>
+                                {insights[0] ||
+                                    'Budget generated from your bank statements using the 50/30/20 rule.'}
+                            </Text>
 
-                        {suggestedBudget && (
-                            <View style={styles.chartContainer}>
-                                <BarChart
-                                    data={chartData}
-                                    width={screenWidth}
-                                    height={220}
-                                    yAxisLabel={currencySymbol}
-                                    yAxisSuffix=""
-                                    chartConfig={{
-                                        backgroundColor: '#1F2937',
-                                        backgroundGradientFrom: '#1F2937',
-                                        backgroundGradientTo: '#1F2937',
-                                        decimalPlaces: 0,
-                                        color: (opacity = 1) => `rgba(16, 185, 129, ${opacity})`,
-                                        labelColor: (opacity = 1) => `rgba(255, 255, 255, ${opacity})`,
-                                        style: { borderRadius: 16 },
-                                        barPercentage: 0.6,
-                                    }}
-                                    style={styles.chart}
-                                />
+                            <View style={importStyles.planGrid}>
+                                {renderBudgetCard('needs')}
+                                {renderBudgetCard('wants')}
+                                {renderBudgetCard('savings')}
                             </View>
-                        )}
-                    </View>
+
+                            <View style={importStyles.aiBadge}>
+                                <Sparkles size={14} color="#000" />
+                                <Text style={importStyles.aiBadgeText}>Generative AI Analysis</Text>
+                            </View>
+
+                            <Text style={importStyles.editDisclaimer}>
+                                Tap any card to see the full category breakdown
+                            </Text>
+                        </View>
+                    )}
 
                     {/* Insights */}
                     {insights.length > 0 && (
@@ -858,5 +1131,117 @@ const styles = StyleSheet.create({
         color: '#CCCCCC',
         fontFamily: 'Inter_400Regular',
         lineHeight: 20,
+    },
+});
+
+// Styles for the onboarding-style "Custom Stash Plan" review UI. Kept in a
+// separate StyleSheet so the section stays self-contained and easy to tweak.
+const importStyles = StyleSheet.create({
+    planGrid: {
+        gap: 12,
+        marginTop: 12,
+    },
+    planCard: {
+        backgroundColor: '#1A1A1A',
+        borderRadius: 14,
+        borderWidth: 1,
+        padding: 16,
+    },
+    planCardHeader: {
+        flexDirection: 'row',
+        alignItems: 'center',
+    },
+    planLabel: {
+        fontSize: 13,
+        fontWeight: '700',
+        fontFamily: 'Inter_700Bold',
+        letterSpacing: 0.5,
+        textTransform: 'uppercase',
+        marginBottom: 4,
+    },
+    planAmount: {
+        fontSize: 22,
+        fontWeight: '700',
+        color: '#FFFFFF',
+        fontFamily: 'Inter_700Bold',
+    },
+    planDetail: {
+        marginTop: 8,
+        fontSize: 12,
+        color: '#666666',
+        fontFamily: 'Inter_400Regular',
+    },
+    breakdownList: {
+        marginTop: 12,
+        gap: 8,
+    },
+    breakdownEmpty: {
+        fontSize: 13,
+        color: '#666666',
+        fontFamily: 'Inter_400Regular',
+        fontStyle: 'italic',
+    },
+    breakdownRow: {
+        flexDirection: 'row',
+        justifyContent: 'space-between',
+        alignItems: 'center',
+        paddingVertical: 4,
+    },
+    breakdownCategory: {
+        flex: 1,
+        fontSize: 14,
+        color: '#CCCCCC',
+        fontFamily: 'Inter_400Regular',
+        textTransform: 'capitalize',
+    },
+    breakdownAmount: {
+        fontSize: 14,
+        color: '#FFFFFF',
+        fontFamily: 'Inter_600SemiBold',
+        fontWeight: '600',
+    },
+    breakdownTotalRow: {
+        flexDirection: 'row',
+        justifyContent: 'space-between',
+        alignItems: 'center',
+        borderTopWidth: 1,
+        borderTopColor: '#2D3748',
+        marginTop: 6,
+        paddingTop: 10,
+    },
+    breakdownTotalLabel: {
+        fontSize: 14,
+        color: '#AAAAAA',
+        fontFamily: 'Inter_600SemiBold',
+        fontWeight: '600',
+    },
+    breakdownTotalAmount: {
+        fontSize: 15,
+        fontFamily: 'Inter_700Bold',
+        fontWeight: '700',
+    },
+    aiBadge: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        alignSelf: 'flex-start',
+        backgroundColor: '#10B981',
+        paddingHorizontal: 12,
+        paddingVertical: 6,
+        borderRadius: 12,
+        gap: 6,
+        marginTop: 16,
+    },
+    aiBadgeText: {
+        fontSize: 12,
+        fontWeight: '700',
+        color: '#000000',
+        fontFamily: 'Inter_700Bold',
+    },
+    editDisclaimer: {
+        fontSize: 12,
+        color: '#666666',
+        fontFamily: 'Inter_400Regular',
+        marginTop: 8,
+        fontStyle: 'italic',
     },
 });

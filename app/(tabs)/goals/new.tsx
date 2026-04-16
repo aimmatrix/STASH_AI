@@ -1,16 +1,19 @@
 import DateTimePicker from '@react-native-community/datetimepicker';
 import * as Haptics from 'expo-haptics';
 import { useRouter } from 'expo-router';
-import { ChevronLeft } from 'lucide-react-native';
-import { useEffect, useState } from 'react';
+import { ChevronLeft, Share2, Users } from 'lucide-react-native';
+import { useRef, useState } from 'react';
 import {
     ActivityIndicator,
     Alert,
+    Keyboard,
     KeyboardAvoidingView,
     Platform,
     Pressable,
     ScrollView,
+    Share,
     StyleSheet,
+    Switch,
     Text,
     TextInput,
     View
@@ -20,8 +23,10 @@ import { KeyboardDoneBar } from '../../../components/KeyboardDoneBar';
 import { ProPaywallModal } from '../../../components/ProPaywallModal';
 import { useAuth } from '../../../context/AuthContext';
 import { useCurrency } from '../../../context/CurrencyContext';
-import { canCreateGoal } from '../../../lib/subscription';
+import { canCreateGoal, getSubscriptionStatus } from '../../../lib/subscription';
 import { supabase } from '../../../lib/supabase';
+import { Analytics } from '../../../lib/analytics';
+import { emitGoalsChanged, generateInviteCodeFallback } from '../../../lib/goals';
 
 const INPUT_ACCESSORY_ID = 'newGoalInputs';
 
@@ -47,6 +52,32 @@ export default function NewGoalScreen() {
     const [paywallVisible, setPaywallVisible] = useState(false);
     const [targetDate, setTargetDate] = useState<string>('');
     const [showDatePicker, setShowDatePicker] = useState(false);
+    const [isShared, setIsShared] = useState(false);
+    const [createdInviteCode, setCreatedInviteCode] = useState<string | null>(null);
+    const [createdGoalId, setCreatedGoalId] = useState<string | null>(null);
+    const scrollViewRef = useRef<ScrollView>(null);
+
+    const handleSharedToggle = async (value: boolean) => {
+        if (value) {
+            const { isPro } = await getSubscriptionStatus();
+            if (!isPro) {
+                setPaywallVisible(true);
+                return;
+            }
+        }
+        setIsShared(value);
+    };
+
+    const scrollToInput = (ref: React.RefObject<any>) => {
+        if (!ref?.current || !scrollViewRef.current) return;
+        ref.current.measureLayout(
+            scrollViewRef.current as any,
+            (_x: number, y: number) => { scrollViewRef.current?.scrollTo({ y: y - 20, animated: true }); },
+            () => {}
+        );
+    };
+    const goalNameRef = useRef<any>(null);
+    const targetAmountRef = useRef<any>(null);
 
     const handleCreate = async () => {
         // Validation
@@ -69,6 +100,8 @@ export default function NewGoalScreen() {
         setLoading(true);
 
         try {
+            const fallbackInviteCode = isShared ? generateInviteCodeFallback() : undefined;
+
             // Check free-tier goal limit
             const allowed = await canCreateGoal(user.id);
             if (!allowed) {
@@ -77,25 +110,60 @@ export default function NewGoalScreen() {
                 return;
             }
 
-            const { error } = await supabase.from('goals').insert({
+            const insertPayload: Record<string, any> = {
                 user_id: user.id,
                 name: goalName.trim(),
                 emoji: selectedEmoji,
                 target_amount: amount,
                 current_amount: 0,
+                is_top_goal: false,
+                is_shared: isShared,
                 created_at: new Date().toISOString(),
-                ...(targetDate ? { target_date: targetDate } : {}),
-            });
+            };
+
+            // Only include shared goal fields when toggled on
+            if (isShared) {
+                insertPayload.invite_code = fallbackInviteCode;
+                insertPayload.share_history_start_at = new Date().toISOString();
+            }
+
+            if (targetDate) {
+                insertPayload.target_date = targetDate;
+            }
+
+            const { data: insertedGoal, error } = await supabase
+                .from('goals')
+                .insert(insertPayload)
+                .select('id, invite_code')
+                .single();
 
             if (error) {
                 console.error('Error creating goal:', error);
-                Alert.alert('Error', error.message);
+                Alert.alert('Something went wrong', error.message || 'We couldn\'t create your goal. Please try again.');
                 setLoading(false);
                 return;
             }
 
+            // Signal goals list to refetch. Modal presentation keeps the parent
+            // mounted, so useFocusEffect doesn't always re-fire on dismiss.
+            emitGoalsChanged({ reason: 'created', goalId: insertedGoal.id });
+
             // Success haptic
             await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+
+            Analytics.goalCreated({
+                is_shared: isShared,
+                has_target_date: !!targetDate,
+                target_amount: amount,
+            });
+
+            if (isShared) {
+                // Show the invite code screen before navigating away
+                setCreatedGoalId(insertedGoal.id);
+                setCreatedInviteCode(insertedGoal.invite_code ?? fallbackInviteCode ?? null);
+                setLoading(false);
+                return;
+            }
 
             // Navigate back to goals list
             router.back();
@@ -105,6 +173,63 @@ export default function NewGoalScreen() {
             setLoading(false);
         }
     };
+
+    // ── Invite code success screen ──────────────────────────────────────────
+    if (createdInviteCode) {
+        return (
+            <SafeAreaView style={styles.container} edges={['top']}>
+                <View style={styles.header}>
+                    <View style={styles.headerSpacer} />
+                    <Text style={styles.headerTitle}>Goal Created</Text>
+                    <View style={styles.headerSpacer} />
+                </View>
+                <View style={styles.successContainer}>
+                    <Text style={styles.successEmoji}>{selectedEmoji}</Text>
+                    <Text style={styles.successTitle}>{goalName}</Text>
+                    <Text style={styles.successSubtitle}>
+                        Share this code with friends so they can join your goal
+                    </Text>
+
+                    <View style={styles.codeBox}>
+                        {createdInviteCode.split('').map((char, i) => (
+                            <View key={i} style={styles.codeCharBox}>
+                                <Text style={styles.codeChar}>{char}</Text>
+                            </View>
+                        ))}
+                    </View>
+
+                    <Text style={styles.codeHint}>
+                        Friends can enter this code under Goals → Join a Goal
+                    </Text>
+
+                    <Pressable
+                        style={styles.shareCodeButton}
+                        onPress={() => {
+                            const deepLink = `stashai://join-goal/${createdInviteCode}`;
+                            Analytics.goalInviteShared({ invite_code: createdInviteCode });
+                            Share.share({
+                                message: `Join my "${goalName}" savings goal on Stash! 🎯\n\nUse invite code: ${createdInviteCode}\n\nOr tap to join directly: ${deepLink}`,
+                                url: deepLink,
+                            });
+                        }}
+                    >
+                        <Share2 color="#000000" size={18} />
+                        <Text style={styles.shareCodeButtonText}>Share Invite</Text>
+                    </Pressable>
+
+                    <Pressable
+                        style={styles.doneButton}
+                        onPress={() => {
+                            emitGoalsChanged({ reason: 'created', goalId: createdGoalId ?? undefined });
+                            router.back();
+                        }}
+                    >
+                        <Text style={styles.doneButtonText}>Done</Text>
+                    </Pressable>
+                </View>
+            </SafeAreaView>
+        );
+    }
 
     return (
         <SafeAreaView style={styles.container} edges={['top']}>
@@ -122,6 +247,7 @@ export default function NewGoalScreen() {
                 </View>
 
                 <ScrollView
+                    ref={scrollViewRef}
                     style={{ flex: 1 }}
                     contentContainerStyle={styles.scrollContent}
                     keyboardShouldPersistTaps="handled"
@@ -149,11 +275,13 @@ export default function NewGoalScreen() {
                     <View style={styles.section}>
                         <Text style={styles.label}>Goal Name</Text>
                         <TextInput
+                            ref={goalNameRef}
                             style={styles.input}
                             placeholder="e.g., Emergency Fund, Spain Trip"
                             placeholderTextColor="#666666"
                             value={goalName}
                             onChangeText={setGoalName}
+                            onFocus={() => scrollToInput(goalNameRef)}
                             maxLength={50}
                             inputAccessoryViewID={INPUT_ACCESSORY_ID}
                         />
@@ -165,12 +293,16 @@ export default function NewGoalScreen() {
                         <View style={styles.inputWithPrefix}>
                             <Text style={styles.prefix}>{currencySymbol}</Text>
                             <TextInput
+                                ref={targetAmountRef}
                                 style={[styles.input, styles.inputWithPrefixField]}
                                 placeholder="0.00"
                                 placeholderTextColor="#666666"
                                 value={targetAmount}
                                 onChangeText={setTargetAmount}
+                                onFocus={() => scrollToInput(targetAmountRef)}
                                 keyboardType="decimal-pad"
+                                returnKeyType="done"
+                                onSubmitEditing={() => Keyboard.dismiss()}
                                 inputAccessoryViewID={INPUT_ACCESSORY_ID}
                             />
                         </View>
@@ -221,6 +353,38 @@ export default function NewGoalScreen() {
                                         <Text style={styles.datePickerDoneText}>Done</Text>
                                     </Pressable>
                                 )}
+                            </View>
+                        )}
+                    </View>
+
+                    {/* Shared Goal Toggle */}
+                    <View style={styles.section}>
+                        <View style={styles.toggleRow}>
+                            <View style={styles.toggleLabelGroup}>
+                                <View style={styles.toggleTitleRow}>
+                                    <Users color="#10B981" size={16} />
+                                    <Text style={styles.label}>Shared Goal</Text>
+                                    <View style={styles.proBadge}>
+                                        <Text style={styles.proBadgeText}>PRO</Text>
+                                    </View>
+                                </View>
+                                <Text style={styles.toggleHint}>
+                                    Invite friends to contribute together
+                                </Text>
+                            </View>
+                            <Switch
+                                value={isShared}
+                                onValueChange={handleSharedToggle}
+                                trackColor={{ false: '#374151', true: '#10B981' }}
+                                thumbColor={isShared ? '#FFFFFF' : '#9CA3AF'}
+                                ios_backgroundColor="#374151"
+                            />
+                        </View>
+                        {isShared && (
+                            <View style={styles.trackingBanner}>
+                                <Text style={styles.trackingBannerText}>
+                                    📊 For tracking purposes only — contributions won't move real money. Virtual wallet coming soon.
+                                </Text>
                             </View>
                         )}
                     </View>
@@ -480,5 +644,147 @@ const styles = StyleSheet.create({
         color: '#10B981',
         marginTop: 6,
         fontFamily: 'Inter_400Regular',
+    },
+    // ── Shared goal toggle ───────────────────────────────────────────────────
+    toggleRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        backgroundColor: '#1F2937',
+        borderRadius: 12,
+        paddingHorizontal: 16,
+        paddingVertical: 14,
+        borderWidth: 1,
+        borderColor: '#1A1A1A',
+    },
+    toggleLabelGroup: {
+        flex: 1,
+        marginRight: 12,
+        gap: 4,
+    },
+    toggleTitleRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 6,
+    },
+    toggleHint: {
+        fontSize: 12,
+        color: '#666666',
+        fontFamily: 'Inter_400Regular',
+    },
+    proBadge: {
+        backgroundColor: '#10B98120',
+        borderRadius: 4,
+        paddingHorizontal: 6,
+        paddingVertical: 2,
+        borderWidth: 1,
+        borderColor: '#10B981',
+    },
+    proBadgeText: {
+        fontSize: 10,
+        color: '#10B981',
+        fontFamily: 'Inter-SemiBold',
+        letterSpacing: 0.5,
+    },
+    trackingBanner: {
+        marginTop: 10,
+        backgroundColor: '#1E3A2F',
+        borderRadius: 10,
+        paddingHorizontal: 14,
+        paddingVertical: 10,
+        borderWidth: 1,
+        borderColor: '#10B98140',
+    },
+    trackingBannerText: {
+        fontSize: 13,
+        color: '#6EE7B7',
+        fontFamily: 'Inter_400Regular',
+        lineHeight: 18,
+    },
+    // ── Invite code success screen ───────────────────────────────────────────
+    successContainer: {
+        flex: 1,
+        alignItems: 'center',
+        justifyContent: 'center',
+        paddingHorizontal: 32,
+        paddingBottom: 40,
+    },
+    successEmoji: {
+        fontSize: 72,
+        marginBottom: 16,
+    },
+    successTitle: {
+        fontSize: 22,
+        fontFamily: 'Inter-SemiBold',
+        color: '#FFFFFF',
+        textAlign: 'center',
+        marginBottom: 8,
+    },
+    successSubtitle: {
+        fontSize: 15,
+        color: '#888888',
+        textAlign: 'center',
+        fontFamily: 'Inter_400Regular',
+        lineHeight: 22,
+        marginBottom: 32,
+    },
+    codeBox: {
+        flexDirection: 'row',
+        gap: 8,
+        marginBottom: 16,
+    },
+    codeCharBox: {
+        width: 44,
+        height: 52,
+        borderRadius: 10,
+        backgroundColor: '#1F2937',
+        borderWidth: 1.5,
+        borderColor: '#10B981',
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    codeChar: {
+        fontSize: 22,
+        fontFamily: 'Inter-SemiBold',
+        color: '#10B981',
+        letterSpacing: 0,
+    },
+    codeHint: {
+        fontSize: 13,
+        color: '#555555',
+        textAlign: 'center',
+        fontFamily: 'Inter_400Regular',
+        marginBottom: 32,
+    },
+    shareCodeButton: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 8,
+        backgroundColor: '#10B981',
+        borderRadius: 12,
+        paddingVertical: 14,
+        paddingHorizontal: 32,
+        marginBottom: 12,
+        width: '100%',
+        justifyContent: 'center',
+    },
+    shareCodeButtonText: {
+        fontSize: 16,
+        fontFamily: 'Inter-SemiBold',
+        color: '#000000',
+    },
+    doneButton: {
+        paddingVertical: 14,
+        paddingHorizontal: 32,
+        width: '100%',
+        alignItems: 'center',
+        borderRadius: 12,
+        borderWidth: 1,
+        borderColor: '#374151',
+    },
+    doneButtonText: {
+        fontSize: 16,
+        fontFamily: 'Inter_400Regular',
+        color: '#9CA3AF',
     },
 });

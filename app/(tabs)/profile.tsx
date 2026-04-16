@@ -1,7 +1,7 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Haptics from 'expo-haptics';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useRouter } from 'expo-router';
-import * as WebBrowser from 'expo-web-browser';
 import { Calendar as CalendarIcon, Check, ChevronDown, Crown, Download, ExternalLink, MessageCircle, Plus, Shield } from 'lucide-react-native';
 import { useEffect, useMemo, useState } from 'react';
 import {
@@ -37,9 +37,12 @@ import {
     getOrdinalSuffix,
     type PayFrequency,
 } from '../../utils/paydayLogic';
-import { getSubscriptionStatus } from '../../lib/subscription';
+import { getSubscriptionStatus, resetProSyncState } from '../../lib/subscription';
+import { schedulePaydayMidnightNotification } from '../../lib/notificationService';
+import { getShakeEnabled, setShakeEnabled } from '../../lib/shakePrefs';
+import { LEGAL_URLS } from '../../constants/Legal';
 
-import { CURRENCY_LIST, REGIONS, isBankLinkSupported, formatMoney, type CurrencyCode } from '../../constants/Currencies';
+import { CURRENCY_LIST, REGIONS, formatMoney, type CurrencyCode } from '../../constants/Currencies';
 
 
 const PAY_FREQUENCIES = [
@@ -68,8 +71,6 @@ export default function Profile() {
     const [currencyCode, setCurrencyCode] = useState('');
     const [currencySymbol, setCurrencySymbol] = useState('$');
 
-    // Bank linking only available for UK/EU users
-    const bankLinkAvailable = isBankLinkSupported(currencyCode);
     const [regionModalVisible, setRegionModalVisible] = useState(false);
     const [currencyModalVisible, setCurrencyModalVisible] = useState(false);
     const [savingRegional, setSavingRegional] = useState(false);
@@ -77,8 +78,19 @@ export default function Profile() {
     const [exportModalVisible, setExportModalVisible] = useState(false);
     const [waitlistFeature, setWaitlistFeature] = useState<ProFeature | null>(null);
     const [proPaywallVisible, setProPaywallVisible] = useState(false);
+    const [shakeToLogEnabled, setShakeToLogEnabled] = useState(false);
 
-    const { achievements, loading: achievementsLoading } = useAchievements(user?.id);
+    useEffect(() => {
+        getShakeEnabled().then(setShakeToLogEnabled);
+    }, []);
+
+    const handleToggleShake = async (value: boolean) => {
+        setShakeToLogEnabled(value);
+        await setShakeEnabled(value);
+        Haptics.selectionAsync().catch(() => {});
+    };
+
+    const { achievements } = useAchievements(user?.id);
 
     // Fetch current profile data + holidays
     useEffect(() => {
@@ -150,12 +162,21 @@ export default function Profile() {
                 });
 
             if (error) {
-                Alert.alert('Error', error.message);
+                Alert.alert('Something went wrong', 'We couldn\'t save your income. Please try again.');
                 setLoading(false);
                 return;
             }
 
             await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+
+            // Schedule an OS-level midnight notification for the next payday so
+            // the user is alerted at 00:00 even if the app is closed.
+            schedulePaydayMidnightNotification(
+                nextPayday,
+                normalizedValue,
+                currencySymbol,
+            ).catch(() => {});
+
             Alert.alert('Income Updated', `Saved as ${formatMoney(normalizedValue, currencyCode as CurrencyCode)}/month\nNext Payday: ${nextPayday.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })}`);
             setLoading(false);
         } catch (err) {
@@ -191,7 +212,7 @@ export default function Profile() {
                 });
 
             if (error) {
-                Alert.alert('Error', error.message);
+                Alert.alert('Something went wrong', 'We couldn\'t save your regional settings. Please try again.');
             } else {
                 // Update the global CurrencyContext so all screens update immediately
                 await setCurrencyContext(currencyCode as CurrencyCode);
@@ -214,9 +235,12 @@ export default function Profile() {
     const handleSignOut = async () => {
         setLoggingOut(true);
         try {
+            // Clear all local cache so the next user starts fresh
+            resetProSyncState();
+            await AsyncStorage.clear();
             const { error } = await supabase.auth.signOut();
             if (error) {
-                Alert.alert('Error', error.message);
+                Alert.alert('Something went wrong', 'Sign out failed. Please try again.');
                 setLoggingOut(false);
             }
             // AuthContext will handle the redirect
@@ -226,47 +250,89 @@ export default function Profile() {
         }
     };
 
+    const performAccountDeletion = async () => {
+        await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
+        setDeletingAccount(true);
+
+        try {
+            const timeoutPromise = new Promise((_, reject) =>
+                setTimeout(() => reject(new Error('timeout')), 30000)
+            );
+            const result: any = await Promise.race([
+                supabase.rpc('delete_user_account'),
+                timeoutPromise,
+            ]);
+
+            if (result?.error) {
+                console.error('Delete account error:', result.error.message);
+                Alert.alert('Delete Failed', `${result.error.message}\n\nContact ${LEGAL_URLS.supportEmail} if this persists.`);
+                setDeletingAccount(false);
+                return;
+            }
+
+            // Clear all local cache before sign-out so the account truly starts fresh
+            resetProSyncState();
+            await AsyncStorage.clear();
+            // Account deleted — sign out locally; AuthContext redirects to auth screen
+            await supabase.auth.signOut();
+        } catch (err: any) {
+            console.error('Delete account error:', err);
+            if (err?.message === 'timeout') {
+                Alert.alert('Deletion is taking longer than expected. Please try again or contact support.');
+            } else {
+                Alert.alert('Delete Failed', `${err.message ?? 'Unknown error'}\n\nContact ${LEGAL_URLS.supportEmail} if this persists.`);
+            }
+            setDeletingAccount(false);
+        }
+    };
+
     const handleDeleteAccount = () => {
+        // Two-step confirmation. Step 1: intent. Step 2: typed confirmation.
+        // Apple reviewers expect irreversible actions to require more than a
+        // single tap.
         Alert.alert(
             'Delete Account',
-            'Are you sure? This will permanently wipe your budget, goals, and transactions.',
+            'This will permanently erase your profile, transactions, goals, pots, budgets, and AI chat history. This cannot be undone.',
             [
                 { text: 'Cancel', style: 'cancel' },
                 {
-                    text: 'Delete',
+                    text: 'Continue',
                     style: 'destructive',
-                    onPress: async () => {
-                        // Heavy haptic feedback
-                        await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
-
-                        setDeletingAccount(true);
-
-                        try {
-                            const timeoutPromise = new Promise((_, reject) =>
-                                setTimeout(() => reject(new Error('timeout')), 30000)
+                    onPress: () => {
+                        if (Platform.OS === 'ios') {
+                            Alert.prompt(
+                                'Confirm Deletion',
+                                'Type DELETE (all caps) to permanently remove your account.',
+                                [
+                                    { text: 'Cancel', style: 'cancel' },
+                                    {
+                                        text: 'Delete Forever',
+                                        style: 'destructive',
+                                        onPress: (value?: string) => {
+                                            if ((value ?? '').trim() === 'DELETE') {
+                                                performAccountDeletion();
+                                            } else {
+                                                Alert.alert('Deletion Cancelled', 'You must type DELETE exactly to confirm.');
+                                            }
+                                        },
+                                    },
+                                ],
+                                'plain-text',
                             );
-                            const result: any = await Promise.race([
-                                supabase.rpc('delete_user_account'),
-                                timeoutPromise,
-                            ]);
-
-                            if (result?.error) {
-                                console.error('Delete account error:', result.error.message);
-                                Alert.alert('Delete Failed', `${result.error.message}\n\nContact support@astraai.co.uk if this persists.`);
-                                setDeletingAccount(false);
-                                return;
-                            }
-
-                            // Account deleted — sign out locally; AuthContext redirects to auth screen
-                            await supabase.auth.signOut();
-                        } catch (err: any) {
-                            console.error('Delete account error:', err);
-                            if (err?.message === 'timeout') {
-                                Alert.alert('Deletion is taking longer than expected. Please try again or contact support.');
-                            } else {
-                                Alert.alert('Delete Failed', `${err.message ?? 'Unknown error'}\n\nContact support@astraai.co.uk if this persists.`);
-                            }
-                            setDeletingAccount(false);
+                        } else {
+                            // Android: Alert.prompt is iOS-only. Use a final confirm alert.
+                            Alert.alert(
+                                'Last warning',
+                                'Tap "Delete Forever" to permanently wipe all your data. This action is irreversible.',
+                                [
+                                    { text: 'Cancel', style: 'cancel' },
+                                    {
+                                        text: 'Delete Forever',
+                                        style: 'destructive',
+                                        onPress: performAccountDeletion,
+                                    },
+                                ]
+                            );
                         }
                     },
                 },
@@ -463,7 +529,6 @@ export default function Profile() {
                 <ProPaywallModal
                     visible={proPaywallVisible}
                     onClose={() => setProPaywallVisible(false)}
-                    bankLinkUnavailable={!bankLinkAvailable}
                 />
 
                 {/* Region Modal */}
@@ -679,6 +744,34 @@ export default function Profile() {
                     </Pressable>
                 </View>
 
+                {/* Preferences Section */}
+                <View style={styles.section}>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 8 }}>
+                        <View style={{ backgroundColor: '#10B98115', padding: 6, borderRadius: 8 }}>
+                            <Plus size={18} color="#10B981" />
+                        </View>
+                        <Text style={styles.sectionTitle}>Preferences</Text>
+                    </View>
+
+                    <View style={styles.toggleRow}>
+                        <View style={{ flex: 1 }}>
+                            <Text style={styles.toggleLabel}>Shake to Log Expense</Text>
+                            <Text style={styles.toggleHint}>
+                                Shake your phone to instantly log an expense. Turn off if you don't want notifications when moving your phone.
+                            </Text>
+                        </View>
+                        <Switch
+                            value={shakeToLogEnabled}
+                            onValueChange={handleToggleShake}
+                            trackColor={{ false: '#333333', true: '#10B981' }}
+                            thumbColor={shakeToLogEnabled ? '#FFFFFF' : '#666666'}
+                            accessible={true}
+                            accessibilityRole="switch"
+                            accessibilityLabel="Enable shake gesture to log expenses"
+                        />
+                    </View>
+                </View>
+
                 {/* Export Section */}
                 <View style={styles.section}>
                     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 8 }}>
@@ -688,7 +781,7 @@ export default function Profile() {
                         <Text style={styles.sectionTitle}>Export Data</Text>
                     </View>
                     <Text style={styles.sectionDescription}>
-                        Download your transactions as a CSV spreadsheet.
+                        Download your transactions as a branded PDF report.
                     </Text>
                     <Pressable
                         style={styles.exportButton}
@@ -702,7 +795,7 @@ export default function Profile() {
                         }}
                         accessible={true}
                         accessibilityRole="button"
-                        accessibilityLabel="Export transactions as CSV"
+                        accessibilityLabel="Export transactions as PDF"
                     >
                         <Download size={16} color="#000" />
                         <Text style={styles.exportButtonText}>Export Transactions</Text>
@@ -718,7 +811,7 @@ export default function Profile() {
                 {/* Got Feedback? Card */}
                 <Pressable
                     style={styles.feedbackCard}
-                    onPress={() => Linking.openURL('mailto:support@astraai.co.uk')}
+                    onPress={() => Linking.openURL(LEGAL_URLS.support)}
                     accessible={true}
                     accessibilityRole="button"
                     accessibilityLabel="Send feedback email to support@astraai.co.uk"
@@ -738,7 +831,7 @@ export default function Profile() {
                 <View style={styles.legalSection}>
                     <Pressable
                         style={styles.legalRow}
-                        onPress={() => Linking.openURL('https://stashai.com/privacy')}
+                        onPress={() => Linking.openURL(LEGAL_URLS.privacy)}
                         accessible={true}
                         accessibilityRole="link"
                         accessibilityLabel="Open privacy policy"
@@ -750,7 +843,7 @@ export default function Profile() {
                     <View style={styles.legalDivider} />
                     <Pressable
                         style={styles.legalRow}
-                        onPress={() => Linking.openURL('https://stashai.com/terms')}
+                        onPress={() => Linking.openURL(LEGAL_URLS.terms)}
                         accessible={true}
                         accessibilityRole="link"
                         accessibilityLabel="Open terms of service"

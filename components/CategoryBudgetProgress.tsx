@@ -1,5 +1,6 @@
+import { Pencil } from 'lucide-react-native';
 import React from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { formatMoney, type CurrencyCode } from '../constants/Currencies';
 import { CategoryBudgetStatus } from '../hooks/useDashboardData';
 
@@ -7,9 +8,10 @@ interface CategoryBudgetProgressProps {
     budgets: CategoryBudgetStatus[];
     currencySymbol: string;
     currencyCode: string;
+    onEditPress?: () => void;
 }
 
-export function CategoryBudgetProgress({ budgets, currencySymbol, currencyCode }: CategoryBudgetProgressProps) {
+export function CategoryBudgetProgress({ budgets, currencySymbol, currencyCode, onEditPress }: CategoryBudgetProgressProps) {
     if (!budgets || budgets.length === 0) return null;
 
     const getProgressColor = (percent: number) => {
@@ -20,7 +22,15 @@ export function CategoryBudgetProgress({ budgets, currencySymbol, currencyCode }
 
     return (
         <View style={styles.container}>
-            <Text style={styles.headerTitle}>Weekly Budgets</Text>
+            <View style={styles.headerRow}>
+                <Text style={styles.headerTitle}>Weekly Budgets</Text>
+                {onEditPress && (
+                    <Pressable onPress={onEditPress} style={styles.editBtn} hitSlop={8}>
+                        <Pencil size={14} color="#10B981" />
+                        <Text style={styles.editBtnText}>Edit</Text>
+                    </Pressable>
+                )}
+            </View>
             <ScrollView
                 horizontal
                 showsHorizontalScrollIndicator={false}
@@ -30,9 +40,17 @@ export function CategoryBudgetProgress({ budgets, currencySymbol, currencyCode }
                     const progress = Math.min(Math.max((budget.spent / budget.limit) * 100, 0), 100);
                     const color = getProgressColor(progress);
                     const isOverspent = budget.spent > budget.limit;
+                    const overage = budget.spent - budget.limit;
 
                     return (
-                        <View key={budget.category} style={styles.chip}>
+                        <Pressable
+                            key={budget.category}
+                            style={({ pressed }) => [styles.chip, pressed && styles.chipPressed]}
+                            onPress={onEditPress}
+                            accessible={true}
+                            accessibilityRole="button"
+                            accessibilityLabel={`${budget.category} budget. Tap to edit`}
+                        >
                             <View style={styles.chipHeader}>
                                 <Text style={styles.emoji}>{budget.emoji}</Text>
                                 <Text style={styles.categoryName} numberOfLines={1} ellipsizeMode="tail">
@@ -42,11 +60,16 @@ export function CategoryBudgetProgress({ budgets, currencySymbol, currencyCode }
                             <View style={styles.track}>
                                 <View style={[styles.fill, { width: `${progress}%`, backgroundColor: color }]} />
                             </View>
-                            <Text style={[styles.amountText, isOverspent && { color: '#EF4444' }]} numberOfLines={1}>
+                            <Text style={[styles.amountText, isOverspent && { color: '#F59E0B' }]} numberOfLines={1}>
                                 {formatMoney(budget.spent, currencyCode as CurrencyCode)}
                                 <Text style={styles.dimmed}> / {formatMoney(budget.limit, currencyCode as CurrencyCode)}</Text>
                             </Text>
-                        </View>
+                            {isOverspent && (
+                                <Text style={styles.overageText}>
+                                    +{formatMoney(overage, currencyCode as CurrencyCode)} over weekly limit
+                                </Text>
+                            )}
+                        </Pressable>
                     );
                 })}
             </ScrollView>
@@ -58,13 +81,28 @@ const styles = StyleSheet.create({
     container: {
         marginBottom: 20,
     },
+    headerRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        paddingHorizontal: 20,
+        marginBottom: 10,
+    },
     headerTitle: {
         fontSize: 16,
         fontWeight: '600',
         color: '#FFFFFF',
-        marginBottom: 10,
-        paddingHorizontal: 20,
         fontFamily: 'Inter_600SemiBold',
+    },
+    editBtn: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 4,
+    },
+    editBtnText: {
+        fontSize: 13,
+        color: '#10B981',
+        fontFamily: 'Inter_500Medium',
     },
     scrollContent: {
         paddingHorizontal: 20,
@@ -78,6 +116,10 @@ const styles = StyleSheet.create({
         gap: 6,
         borderWidth: 1,
         borderColor: '#374151',
+    },
+    chipPressed: {
+        opacity: 0.7,
+        borderColor: '#10B981',
     },
     chipHeader: {
         flexDirection: 'row',
@@ -112,5 +154,11 @@ const styles = StyleSheet.create({
         color: '#6B7280',
         fontWeight: '400',
         fontFamily: 'Inter_400Regular',
+    },
+    overageText: {
+        fontSize: 10,
+        color: '#F59E0B',
+        fontFamily: 'Inter_400Regular',
+        marginTop: 2,
     },
 });

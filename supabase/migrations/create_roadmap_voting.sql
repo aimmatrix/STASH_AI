@@ -270,14 +270,14 @@ INSERT INTO public.roadmap_features (title, description, status, sort_order) VAL
     (
         'Open Banking Auto-Sync',
         'Connect your bank directly via Open Banking (Plaid / TrueLayer for UK users). Transactions appear automatically — no more manual CSV exports.',
-        'planned',
+        'shipped',
         10
     ),
 
     (
-        'Shared Couple Pots',
-        'Create shared savings pots with a partner or housemate. Both users can contribute, track progress, and set joint goals.',
-        'under_review',
+        'Shared Goals',
+        'Create shared savings goals and invite friends to contribute together. Track group progress with invite codes and real-time updates.',
+        'shipped',
         10
     ),
 

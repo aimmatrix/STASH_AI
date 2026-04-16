@@ -1,15 +1,26 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts"
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 
-const corsHeaders = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+const ALLOWED_ORIGINS = [
+  'https://stashai.app',
+  'https://www.stashai.app',
+  'http://localhost:8081',
+  'http://localhost:19006',
+];
+
+function getCorsHeaders(req?: Request) {
+  const origin = req?.headers.get('Origin') ?? '';
+  const allowedOrigin = ALLOWED_ORIGINS.includes(origin) ? origin : ALLOWED_ORIGINS[0];
+  return {
+    'Access-Control-Allow-Origin': allowedOrigin,
+    'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+  };
 }
 
 serve(async (req) => {
   // Handle CORS preflight requests
   if (req.method === 'OPTIONS') {
-    return new Response('ok', { headers: corsHeaders })
+    return new Response('ok', { headers: getCorsHeaders(req) })
   }
 
   try {
@@ -25,6 +36,36 @@ serve(async (req) => {
 
     const { data: { user }, error: userError } = await supabase.auth.getUser()
     if (userError || !user) throw new Error("Unauthorized")
+
+    // 1b. Server-side Pro gate — client gates are UX-only; anon key is
+    // extractable from release builds, so verify entitlement here too.
+    // Source of truth = profiles (webhooks write here). The older check
+    // queried `subscriptions.tier/status`, but that table holds detected
+    // recurring payments, not Pro entitlement, so it rejected everyone.
+    const serviceClient = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? ''
+    )
+    const { data: profile } = await serviceClient
+      .from('profiles')
+      .select('is_pro, subscription_status, subscription_current_period_end')
+      .eq('id', user.id)
+      .maybeSingle()
+    const now = new Date()
+    const periodEnd = profile?.subscription_current_period_end
+      ? new Date(profile.subscription_current_period_end)
+      : null
+    const statusOk = !profile?.subscription_status
+      || profile.subscription_status === 'active'
+      || profile.subscription_status === 'trialing'
+      || profile.subscription_status === 'past_due'
+    const isPro = !!profile?.is_pro && statusOk && (!periodEnd || periodEnd > now)
+    if (!isPro) {
+      return new Response(JSON.stringify({ error: 'Pro subscription required' }), {
+        status: 402,
+        headers: { ...getCorsHeaders(req), 'Content-Type': 'application/json' },
+      })
+    }
 
     // 2. Call the Gemini API (REST approach for Deno)
     const geminiApiKey = Deno.env.get('GEMINI_API_KEY')
@@ -70,12 +111,12 @@ serve(async (req) => {
     if (insertError) throw insertError
 
     return new Response(JSON.stringify({ success: true, count: recordsToInsert.length }), {
-      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      headers: { ...getCorsHeaders(req), 'Content-Type': 'application/json' },
       status: 200,
     })
   } catch (error: any) {
     return new Response(JSON.stringify({ error: error.message }), {
-      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      headers: { ...getCorsHeaders(req), 'Content-Type': 'application/json' },
       status: 400,
     })
   }

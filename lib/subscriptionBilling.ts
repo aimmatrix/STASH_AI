@@ -18,7 +18,7 @@ export interface BillingResult {
 /**
  * Calculates the next billing date after a given date.
  */
-function getNextCycleDate(from: Date, cycle: 'weekly' | 'biweekly' | 'monthly', billingDay: number): Date {
+export function getNextCycleDate(from: Date, cycle: 'weekly' | 'biweekly' | 'monthly', billingDay: number): Date {
     const next = new Date(from);
 
     if (cycle === 'weekly') {
@@ -58,6 +58,7 @@ export async function processSubscriptionBilling(): Promise<BillingResult | null
             .select('*')
             .eq('user_id', user.id)
             .eq('is_active', true)
+            .neq('merchant', 'Stash AI Pro') // RevenueCat handles Stash Pro billing — never auto-deduct it
             .lte('next_billing_date', endOfToday.toISOString());
 
         if (error || !dueSubs || dueSubs.length === 0) return null;
@@ -107,7 +108,7 @@ export async function processSubscriptionBilling(): Promise<BillingResult | null
             }
 
             // --- Insert deduction transaction ---
-            await supabase.from('transactions').insert({
+            const { error: txError } = await supabase.from('transactions').insert({
                 user_id: user.id,
                 amount: -amount,
                 merchant: sub.merchant,
@@ -115,6 +116,11 @@ export async function processSubscriptionBilling(): Promise<BillingResult | null
                 category: sub.category || 'Subscriptions',
                 is_verified: true,
             });
+
+            if (txError) {
+                if (__DEV__) console.error(`[SubBilling] Failed to bill ${sub.merchant}:`, txError.message);
+                continue; // Skip this subscription, don't deduct balance
+            }
 
             // --- Advance next_billing_date ---
             const nextDate = getNextCycleDate(new Date(sub.next_billing_date), sub.cycle, sub.billing_day);
@@ -154,5 +160,41 @@ export async function processSubscriptionBilling(): Promise<BillingResult | null
     } catch (err) {
         if (__DEV__) console.error('[SubBilling] Unexpected error:', err);
         return null;
+    }
+}
+
+/**
+ * When a user manually logs a transaction, check if the merchant matches an
+ * active subscription. If it does, advance the subscription's next_billing_date
+ * by one cycle so the carousel reflects the payment immediately.
+ */
+export async function advanceSubscriptionIfMatch(userId: string, merchantName: string): Promise<void> {
+    try {
+        const { data: subs } = await supabase
+            .from('subscriptions')
+            .select('*')
+            .eq('user_id', userId)
+            .eq('is_active', true);
+
+        if (!subs?.length) return;
+
+        const normalized = merchantName.trim().toLowerCase();
+        const match = (subs as Subscription[]).find(s => s.merchant.toLowerCase() === normalized);
+        if (!match) return;
+
+        const nextDate = getNextCycleDate(
+            new Date(match.next_billing_date || new Date()),
+            match.cycle,
+            match.billing_day,
+        );
+
+        await supabase
+            .from('subscriptions')
+            .update({ next_billing_date: nextDate.toISOString() })
+            .eq('id', match.id);
+
+        if (__DEV__) console.log(`[SubBilling] Advanced ${match.merchant} next billing to ${nextDate.toDateString()}`);
+    } catch (err) {
+        if (__DEV__) console.warn('[SubBilling] advanceSubscriptionIfMatch error:', err);
     }
 }

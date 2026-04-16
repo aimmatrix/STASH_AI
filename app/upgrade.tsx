@@ -55,6 +55,7 @@ export default function UpgradeScreen() {
   // Auto-present the paywall on mount
   React.useEffect(() => {
     handlePaywall();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   return (

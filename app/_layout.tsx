@@ -1,23 +1,37 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Inter_400Regular, Inter_600SemiBold, Inter_700Bold, useFonts } from '@expo-google-fonts/inter';
 import { DarkTheme, ThemeProvider } from '@react-navigation/native';
 import * as Sentry from '@sentry/react-native';
-import { Stack } from 'expo-router';
+import * as Notifications from 'expo-notifications';
+import { Stack, useGlobalSearchParams, usePathname } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
-import { useCallback, useEffect, useState } from 'react';
-import { Linking, View } from 'react-native';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, Linking, View } from 'react-native';
+import { PENDING_INVITE_KEY } from './join-goal/[code]';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import 'react-native-reanimated';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { PostHogProvider } from 'posthog-react-native';
+import { posthog } from '../lib/posthog';
 
 import { NewBadgeModal } from '../components/achievements/NewBadgeModal';
 import { AnimatedSplashScreen } from '../components/AnimatedSplashScreen';
 import { BiometricVault } from '../components/BiometricVault';
-import { requestPermissionsOnStartup, scheduleWeeklySummaryNotification } from '../lib/notificationService';
+import { QuickExpenseModal } from '../components/QuickExpenseModal';
+import { scheduleWeeklySummaryNotification } from '../lib/notificationService';
+import { runEnvCheck } from '../lib/envCheck';
 import { ErrorBoundary } from '../components/ErrorBoundary';
 import { OfflineBanner } from '../components/OfflineBanner';
+import { AuthTimeoutBanner } from '../components/AuthTimeoutBanner';
 import { AuthProvider, useAuth } from '../context/AuthContext';
 import { CurrencyProvider } from '../context/CurrencyContext';
+import { NetworkProvider } from '../context/NetworkContext';
+import { startShakeDetector, stopShakeDetector, onShake } from '../lib/shakeDetector';
+import { getShakeEnabled, onShakeEnabledChange } from '../lib/shakePrefs';
+import { startAutoSync } from '../lib/offlineQueue';
+import { supabase } from '../lib/supabase';
+import { getSubscriptionStatus } from '../lib/subscription';
 import "../global.css";
 
 // Initialize Sentry for crash reporting (no-op if DSN is empty)
@@ -34,30 +48,137 @@ if (SENTRY_DSN) {
 // Prevent the splash screen from auto-hiding before asset loading is complete.
 SplashScreen.preventAutoHideAsync();
 
+// Check for missing env vars on boot. We previously re-threw here so the app
+// would "fail fast" — but that meant a misconfigured build crashed before any
+// React tree could render, leaving users with a blank screen and no way to
+// recover. Now we log the error (to Sentry in prod) and let the app mount;
+// downstream code (e.g. Supabase client, AuthContext) will surface a visible
+// error the user can act on instead of a hard crash.
+try {
+  runEnvCheck();
+} catch (err) {
+  if (!__DEV__ && SENTRY_DSN) {
+    Sentry.captureException(err);
+  }
+  // eslint-disable-next-line no-console
+  console.error('[envCheck] Missing required env vars — app may not function correctly:', err);
+}
+
 function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
   const { isLoading, user } = useAuth();
+  const [quickExpenseVisible, setQuickExpenseVisible] = useState(false);
+  const quickExpenseVisibleRef = useRef(false);
+
+  // Keep a ref in sync so the shake callback (closure) always sees current value
+  useEffect(() => {
+    quickExpenseVisibleRef.current = quickExpenseVisible;
+  }, [quickExpenseVisible]);
+
+  // Start auto-sync of offline queue when user is authenticated
+  useEffect(() => {
+    if (!user) return;
+    const stopSync = startAutoSync(supabase, (synced) => {
+      if (__DEV__) console.log(`[OfflineSync] Synced ${synced} offline transaction(s)`);
+    });
+    return () => stopSync();
+  }, [user]);
+
+  // Start shake detector once user is authenticated AND has opted-in; tear
+  // down on sign-out or if the user disables the preference.
+  useEffect(() => {
+    if (!user) {
+      stopShakeDetector();
+      return;
+    }
+
+    let active = true;
+    let unsubShake: (() => void) | null = null;
+
+    const applyPref = async (enabled: boolean) => {
+      if (!active) return;
+      if (enabled) {
+        startShakeDetector();
+        if (!unsubShake) {
+          unsubShake = onShake(async () => {
+            if (quickExpenseVisibleRef.current) return;
+            const { isPro } = await getSubscriptionStatus().catch(() => ({ isPro: false }));
+            if (!isPro) return;
+            setQuickExpenseVisible(true);
+          });
+        }
+      } else {
+        if (unsubShake) {
+          unsubShake();
+          unsubShake = null;
+        }
+        stopShakeDetector();
+      }
+    };
+
+    getShakeEnabled().then(applyPref);
+    const unsubPref = onShakeEnabledChange(applyPref);
+
+    return () => {
+      active = false;
+      unsubPref();
+      if (unsubShake) unsubShake();
+      stopShakeDetector();
+    };
+  }, [user]);
+
+  // Handle "Quick Expense" notification tap — opens the quick expense modal
+  useEffect(() => {
+    const sub = Notifications.addNotificationResponseReceivedListener((response) => {
+      const data = response.notification.request.content.data;
+      if (data?.action === 'quick_expense' && !quickExpenseVisibleRef.current) {
+        setQuickExpenseVisible(true);
+      } else if (data?.action === 'weekly_summary') {
+        // Signal the dashboard to open the weekly recap modal
+        AsyncStorage.setItem('pending_weekly_recap_open', '1').catch(() => {});
+      }
+    });
+    return () => sub.remove();
+  }, []);
 
   if (isLoading) {
-    return <View style={{ flex: 1, backgroundColor: '#111827' }} />;
+    return (
+      <View style={{ flex: 1, backgroundColor: '#111827', alignItems: 'center', justifyContent: 'center' }}>
+        <ActivityIndicator size="large" color="#10B981" />
+      </View>
+    );
   }
 
   const content = (
     <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: '#111827' } }}>
       <Stack.Screen name="(tabs)" />
       <Stack.Screen name="(auth)" />
+      <Stack.Screen name="join-goal/[code]" />
       <Stack.Screen name="+not-found" />
     </Stack>
+  );
+
+  const modal = (
+    <QuickExpenseModal
+      visible={quickExpenseVisible}
+      onClose={() => setQuickExpenseVisible(false)}
+    />
   );
 
   if (user) {
     return (
       <BiometricVault splashFinished={splashFinished}>
         {content}
+        {modal}
       </BiometricVault>
     );
   }
 
-  return content;
+  return (
+    <>
+      {content}
+      {modal}
+    </>
+  );
 }
 
 export default function RootLayout() {
@@ -67,18 +188,42 @@ export default function RootLayout() {
     Inter_700Bold,
   });
   const [showSplash, setShowSplash] = useState(true);
+  const pathname = usePathname();
+  const params = useGlobalSearchParams();
+  const previousPathname = useRef<string | undefined>(undefined);
 
-  // ── Deep link handler for bank callbacks ─────────────────────────────
+  // Manual screen tracking for Expo Router
+  // @see https://posthog.com/docs/libraries/react-native#screen-tracking
+  useEffect(() => {
+    if (previousPathname.current !== pathname) {
+      posthog.screen(pathname, {
+        previous_screen: previousPathname.current ?? null,
+        ...params,
+      });
+      previousPathname.current = pathname;
+    }
+  }, [pathname, params]);
+
+  // ── Deep link handler ─────────────────────────────────────────────────
   useEffect(() => {
     const handleDeepLink = (event: { url: string }) => {
-      // TrueLayer redirects to stashai://bank-callback after bank authorization
-      // The BankConnectButton/OnboardingFlow components handle the sync flow
-      // No action needed here — browser closes and the calling component resumes
+      const { url } = event;
+
+      // stashai://join-goal/XXXXXX — shared goal invite
+      // Save the code so the join-goal screen (or goals tab after login) can process it.
+      const joinMatch = url.match(/stashai:\/\/join-goal\/([A-Z0-9]{1,10})/i);
+      if (joinMatch) {
+        AsyncStorage.setItem(PENDING_INVITE_KEY, joinMatch[1].toUpperCase());
+        // Expo Router will navigate to app/join-goal/[code].tsx automatically
+        // via its own Linking listener — no manual navigation needed here.
+        return;
+      }
+
     };
 
     const subscription = Linking.addEventListener('url', handleDeepLink);
 
-    // Also check if the app was opened via a deep link (cold start)
+    // Cold start: app opened via deep link
     Linking.getInitialURL().then((url) => {
       if (url) handleDeepLink({ url });
     });
@@ -86,13 +231,23 @@ export default function RootLayout() {
     return () => subscription.remove();
   }, []);
 
+  // Hide the native splash as soon as possible — our animated splash covers
+  // the UI while fonts continue loading in the background. This removes the
+  // font-load delay from the cold-start critical path.
+  useEffect(() => {
+    SplashScreen.hideAsync().catch(() => {});
+  }, []);
+
   useEffect(() => {
     if (loaded) {
-      // Hide the native splash as soon as fonts are ready —
-      // our animated splash takes over from here.
-      SplashScreen.hideAsync();
-      // Request notification permissions and schedule the weekly summary
-      requestPermissionsOnStartup();
+      // We deliberately do NOT call requestPermissionsOnStartup() here. iOS
+      // denies are permanent; cold-start prompts get denied by ~60% of users.
+      // Instead, the dashboard shows a contextual pre-prompt (NotificationPrePrompt)
+      // after the user has had a chance to see what the app does, and only
+      // fires the OS prompt if they tap "Turn on".
+      //
+      // Scheduling the weekly summary is still safe to attempt — it no-ops
+      // inside if permissions haven't been granted yet.
       scheduleWeeklySummaryNotification().catch(() => {});
     }
   }, [loaded]);
@@ -101,24 +256,41 @@ export default function RootLayout() {
     setShowSplash(false);
   }, []);
 
-  if (!loaded) {
-    return null;
-  }
+  // Don't block the provider tree on font loading. Rendering the splash on
+  // top of the app tree means fonts, auth, and data can warm up in parallel —
+  // the first paint of the real UI is already ready when the splash fades.
+  // (Previously we rendered the splash alone while fonts loaded, then created
+  // a second splash on top of the app after fonts finished. That second
+  // instance restarted the 1.1s animation and left the app "loading" behind
+  // a splash that had just finished animating, causing the slow cold start.)
+  const splashVisible = showSplash || !loaded;
 
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
       <ErrorBoundary>
         <SafeAreaProvider>
           <ThemeProvider value={DarkTheme}>
-            <AuthProvider>
-              <CurrencyProvider>
-                <RootLayoutNav splashFinished={!showSplash} />
-                <NewBadgeModal />
-                <OfflineBanner />
-                <StatusBar style="light" />
-                {showSplash && <AnimatedSplashScreen onFinish={handleSplashFinish} />}
-              </CurrencyProvider>
-            </AuthProvider>
+            <PostHogProvider
+              client={posthog}
+              autocapture={{
+                captureScreens: false,
+                captureTouches: true,
+                propsToCapture: ['testID'],
+              }}
+            >
+              <NetworkProvider>
+                <AuthProvider>
+                  <CurrencyProvider>
+                    <RootLayoutNav splashFinished={!showSplash} />
+                    <NewBadgeModal />
+                    <OfflineBanner />
+                    <AuthTimeoutBanner />
+                    <StatusBar style="light" />
+                    {splashVisible && <AnimatedSplashScreen onFinish={handleSplashFinish} />}
+                  </CurrencyProvider>
+                </AuthProvider>
+              </NetworkProvider>
+            </PostHogProvider>
           </ThemeProvider>
         </SafeAreaProvider>
       </ErrorBoundary>

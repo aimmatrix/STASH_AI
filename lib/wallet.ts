@@ -30,10 +30,14 @@ export async function getManualWalletBalance(userId: string): Promise<number> {
 
     if (error || !data) return 0;
 
-    const manual = Number(data.manual_wallet_balance);
-    if (!isNaN(manual) && manual !== 0) return manual;
+    // Treat manual_wallet_balance as the source of truth whenever it has been
+    // set (including explicitly 0). Only fall back to legacy wallet_balance
+    // when manual_wallet_balance is NULL (user hasn't migrated yet).
+    if (data.manual_wallet_balance !== null && data.manual_wallet_balance !== undefined) {
+        const manual = Number(data.manual_wallet_balance);
+        if (!isNaN(manual)) return manual;
+    }
 
-    // Fallback for users who haven't migrated yet
     return Number(data.wallet_balance) || 0;
 }
 

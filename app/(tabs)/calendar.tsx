@@ -1,6 +1,6 @@
 import { useFocusEffect } from '@react-navigation/native';
 import { Calendar as CalendarIcon, Clock, CreditCard } from 'lucide-react-native';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, Dimensions, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Calendar } from 'react-native-calendars';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -21,14 +21,14 @@ import {
 const { width } = Dimensions.get('window');
 
 export default function PaydayCalendar() {
-    const { currencySymbol, currencyCode } = useCurrency();
+    const { currencyCode } = useCurrency();
     const [payDay, setPayDay] = useState(25);
     const [workingDaysOnly, setWorkingDaysOnly] = useState(false);
     const [holidays, setHolidays] = useState<Date[]>([]);
     const [monthlyIncome, setMonthlyIncome] = useState(0);
     const [goals, setGoals] = useState<{ name: string; emoji: string; target_date: string; percentage: number; target_amount: number; current_amount: number }[]>([]);
     const [subscriptions, setSubscriptions] = useState<Subscription[]>([]);
-    const pulseAnim = useState(new Animated.Value(1))[0];
+    const pulseAnim = useRef(new Animated.Value(1)).current;
 
     // Load profile data
     const loadProfile = useCallback(async () => {

@@ -29,7 +29,7 @@ interface DayDetail {
 }
 
 export default function BillingCalendar() {
-    const { currencySymbol, currencyCode } = useCurrency();
+    const { currencyCode } = useCurrency();
     const [subscriptions, setSubscriptions] = useState<Subscription[]>([]);
     const [windfalls, setWindfalls] = useState<WindfallEvent[]>([]);
     const [payDay, setPayDay] = useState(25);

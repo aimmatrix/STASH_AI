@@ -3,14 +3,13 @@ import BottomSheet, { BottomSheetModalProvider } from '@gorhom/bottom-sheet';
 import { useFocusEffect } from '@react-navigation/native';
 import * as Haptics from 'expo-haptics';
 import { useRouter } from 'expo-router';
-import { Coins, FileText, Lock, Plus, Target, TrendingUp, Upload, Wallet, Zap } from 'lucide-react-native';
+import { ChevronRight, Coins, FileText, Lock, Pencil, Plus, Target, TrendingUp, Upload, Wallet, Zap } from 'lucide-react-native';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Animated, Modal, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { ActivityModal } from '../../components/ActivityModal';
 import { AIWhisper, AIWhisperRef } from '../../components/AIWhisper';
 import { BalanceHeader } from '../../components/BalanceHeader';
-import BankConnectButton from '../../components/BankConnectButton';
 import { BankImportScreen } from '../../components/BankImportScreen';
 import { CategoryBudgetProgress } from '../../components/CategoryBudgetProgress';
 import { EditBudgetModal } from '../../components/EditBudgetModal';
@@ -25,7 +24,9 @@ import { SubscriptionToast } from '../../components/SubscriptionToast';
 import SwipeQueue from '../../components/SwipeQueue';
 import { DashboardTutorial } from '../../components/DashboardTutorial';
 import { TransactionBottomSheet } from '../../components/TransactionBottomSheet';
-import { formatMoney, isBankLinkSupported } from '../../constants/Currencies';
+import { WeeklyRecapModal } from '../../components/WeeklyRecapModal';
+import { NotificationPrePrompt } from '../../components/NotificationPrePrompt';
+import { formatMoney } from '../../constants/Currencies';
 import { useAuth } from '../../context/AuthContext';
 import { useCurrency } from '../../context/CurrencyContext';
 import { useActivityFeed } from '../../hooks/useActivityFeed';
@@ -36,23 +37,29 @@ import { DetectedSubscription, detectRecurringPayments } from '../../lib/subscri
 import {
   cancelDailyCheckInReminder,
   cancelReviewQueueReminder,
+  getNotificationStatus,
+  requestPermissionsInteractively,
   scheduleDailyCheckInReminder,
   scheduleReviewQueueReminder,
 } from '../../lib/notificationService';
 import { scheduleAllSubscriptionReminders } from '../../lib/subscriptionNotifications';
-import { getSubscriptionStatus } from '../../lib/subscription';
+import { getSubscriptionStatus, ensureStashProSync } from '../../lib/subscription';
+import { getShakeEnabled, setShakeEnabled, hasShownShakePrompt, markShakePromptShown } from '../../lib/shakePrefs';
 import { supabase } from '../../lib/supabase';
+import { Analytics } from '../../lib/analytics';
 
 export default function DashboardScreen() {
   const { data, loading, refreshing, error: dashboardError, refetch, updateBudget } = useDashboardData();
   const { goals, refetch: refetchGoals, addSavings } = useGoals();
   const { activities, categorySpending, loading: feedLoading, refetch: refetchFeed } = useActivityFeed();
-  const { currencyCode, currencySymbol } = useCurrency();
+  const { currencyCode, currencySymbol, conversionVersion } = useCurrency();
   const bottomSheetRef = useRef<BottomSheet>(null);
-  const importSheetRef = useRef<BottomSheet>(null);
   const aiWhisperRef = useRef<AIWhisperRef>(null);
   const [isPro, setIsPro] = useState(false);
   const [logNudgeVisible, setLogNudgeVisible] = useState(false);
+  const [shakePromptVisible, setShakePromptVisible] = useState(false);
+  const [weeklyRecapVisible, setWeeklyRecapVisible] = useState(false);
+  const [notifPromptVisible, setNotifPromptVisible] = useState(false);
   const [paywallVisible, setPaywallVisible] = useState(false);
   const { user } = useAuth();
   const router = useRouter();
@@ -77,10 +84,101 @@ export default function DashboardScreen() {
   const [billedModalVisible, setBilledModalVisible] = useState(false);
   const [showSwipeQueue, setShowSwipeQueue] = useState(false);
   const [pendingReviewCount, setPendingReviewCount] = useState(0);
+  const [importModalVisible, setImportModalVisible] = useState(false);
 
   // Pulse animation for windfall
   const pulseAnim = useRef(new Animated.Value(1)).current;
   const prevWindfall = useRef(0);
+
+  // Re-fetch dashboard data after a currency conversion so the balance updates
+  useEffect(() => {
+    if (conversionVersion > 0) {
+      refetch();
+    }
+  }, [conversionVersion, refetch]);
+
+  // Open weekly recap if a notification tap set the pending flag
+  useFocusEffect(
+    useCallback(() => {
+      let cancelled = false;
+      AsyncStorage.getItem('pending_weekly_recap_open').then((v) => {
+        if (cancelled) return;
+        if (v === '1') {
+          AsyncStorage.removeItem('pending_weekly_recap_open').catch(() => {});
+          setWeeklyRecapVisible(true);
+        }
+      });
+      return () => {
+        cancelled = true;
+      };
+    }, [])
+  );
+
+  // Show the notification permission pre-prompt once, a few seconds after
+  // the user first lands on the dashboard — only if permissions are still
+  // "undetermined" (never asked) and the user hasn't dismissed it before.
+  useEffect(() => {
+    if (!user) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const seen = await AsyncStorage.getItem('notif_preprompt_seen');
+        if (seen === '1') return;
+        const status = await getNotificationStatus();
+        if (status !== 'undetermined') return;
+        // Small delay so the prompt doesn't slam on top of the splash
+        setTimeout(() => {
+          if (!cancelled) setNotifPromptVisible(true);
+        }, 2500);
+      } catch {
+        // ignore
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [user]);
+
+  const handleNotifEnable = useCallback(async () => {
+    setNotifPromptVisible(false);
+    await AsyncStorage.setItem('notif_preprompt_seen', '1').catch(() => {});
+    await requestPermissionsInteractively();
+  }, []);
+
+  const handleNotifDismiss = useCallback(() => {
+    setNotifPromptVisible(false);
+    AsyncStorage.setItem('notif_preprompt_seen', '1').catch(() => {});
+  }, []);
+
+  // Auto-show the Weekly Recap popup once per week on Sun/Mon
+  useEffect(() => {
+    if (!user || !data) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const today = new Date();
+        const day = today.getDay(); // 0 = Sunday
+        if (day !== 0 && day !== 1) return;
+
+        // ISO week key so we only show once per week
+        const d = new Date(today);
+        d.setDate(d.getDate() - d.getDay());
+        const weekKey = d.toISOString().slice(0, 10);
+        const last = await AsyncStorage.getItem('weekly_recap_shown_week');
+        if (last === weekKey) return;
+
+        await AsyncStorage.setItem('weekly_recap_shown_week', weekKey);
+        if (!cancelled) {
+          setTimeout(() => setWeeklyRecapVisible(true), 1200);
+        }
+      } catch {
+        // ignore
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [user, data]);
 
   useEffect(() => {
     if (data && data.todayWindfall > 0 && data.todayWindfall !== prevWindfall.current) {
@@ -112,6 +210,7 @@ export default function DashboardScreen() {
   }, [user]);
 
   useFocusEffect(useCallback(() => { fetchPendingReviewCount(); }, [fetchPendingReviewCount]));
+  useFocusEffect(useCallback(() => { Analytics.dashboardViewed(); }, []));
 
   // Overspend Notification — at most once per calendar day
   const hasWarnedOverspend = useRef(false); // in-memory guard to prevent double-alert in one session
@@ -135,6 +234,7 @@ export default function DashboardScreen() {
         );
       });
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data?.safeToSpend, activities, user]);
 
   // Realtime AI Whisper Updates
@@ -238,6 +338,8 @@ export default function DashboardScreen() {
     useCallback(() => {
       if (!user?.id) return;
       getSubscriptionStatus().then(({ isPro: pro }) => setIsPro(pro));
+      // Sync Stash Pro subscription entry in recurring_payments
+      ensureStashProSync().catch(() => {});
     }, [user?.id])
   );
 
@@ -257,17 +359,25 @@ export default function DashboardScreen() {
       }
     }
     bottomSheetRef.current?.expand();
+
+    // Show one-time shake-gesture prompt (~30% chance per log) if the user
+    // hasn't seen it yet and hasn't already enabled shake-to-log.
+    try {
+      const [alreadyShown, alreadyEnabled] = await Promise.all([
+        hasShownShakePrompt(),
+        getShakeEnabled(),
+      ]);
+      if (!alreadyShown && !alreadyEnabled && Math.random() < 0.3) {
+        setTimeout(() => setShakePromptVisible(true), 600);
+        await markShakePromptShown();
+      }
+    } catch {
+      // ignore
+    }
   };
 
-  const handleOpenImportSheet = async () => {
-    // Always re-check live Pro status on tap — don't rely on potentially stale state
-    const { isPro: liveIsPro } = await getSubscriptionStatus();
-    if (!liveIsPro) {
-      setPaywallVisible(true);
-      return;
-    }
-    setIsPro(true); // Sync local state if it was stale
-    importSheetRef.current?.expand();
+  const handleOpenImportSheet = () => {
+    setImportModalVisible(true);
   };
 
   const handleTransactionAdded = () => {
@@ -287,6 +397,25 @@ export default function DashboardScreen() {
     return (
       <View style={styles.loadingContainer}>
         <ActivityIndicator size="large" color="#10B981" />
+      </View>
+    );
+  }
+
+  if (!loading && !data && !dashboardError) {
+    return (
+      <View style={styles.loadingContainer}>
+        <Text style={{ color: '#EF4444', fontSize: 16, textAlign: 'center', marginBottom: 16, paddingHorizontal: 32 }}>
+          Unable to load your dashboard. Pull down to refresh.
+        </Text>
+        <Pressable
+          style={{ backgroundColor: '#10B981', paddingVertical: 14, paddingHorizontal: 32, borderRadius: 12 }}
+          onPress={() => refetch()}
+          accessible={true}
+          accessibilityRole="button"
+          accessibilityLabel="Retry loading dashboard"
+        >
+          <Text style={{ color: '#000000', fontSize: 16, fontWeight: '700' }}>Retry</Text>
+        </Pressable>
       </View>
     );
   }
@@ -348,7 +477,7 @@ export default function DashboardScreen() {
                 currencyCode={currencyCode}
                 pulseAnim={pulseAnim}
                 onEditWallet={() => setWalletModalVisible(true)}
-                yesterdaySafeToSpend={undefined} // TODO: compute from yesterday's actual data
+                yesterdaySafeToSpend={data.yesterdaySafeToSpend}
               />
 
               {/* Pots sub-metric */}
@@ -389,6 +518,7 @@ export default function DashboardScreen() {
               goals={goals}
               primaryIntent={data.primaryIntent}
               userId={user?.id}
+              onPress={() => setWeeklyRecapVisible(true)}
             />
 
             {/* Review Queue Trigger Button */}
@@ -397,8 +527,6 @@ export default function DashboardScreen() {
               onPress={() => setShowSwipeQueue(true)}
             />
 
-            {/* Connect Bank Account Button — UK/EU only */}
-            {isBankLinkSupported(currencyCode) && <BankConnectButton />}
 
             {/* Top Goal Section */}
             {topGoal && (
@@ -460,6 +588,7 @@ export default function DashboardScreen() {
               budgets={data.categoryBudgets || []}
               currencySymbol={currencySymbol}
               currencyCode={currencyCode}
+              onEditPress={() => setBudgetModalVisible(true)}
             />
 
             {/* Monthly Review Card - UPDATED TO NEW COMPONENT */}
@@ -478,51 +607,58 @@ export default function DashboardScreen() {
             {/* Recent Activity header with Import History button */}
             <View style={styles.sectionHeaderRow}>
               <Text style={styles.sectionHeaderTitle}>Recent Activity</Text>
-              <Pressable style={styles.importPillBtn} onPress={handleOpenImportSheet} accessible={true} accessibilityRole="button" accessibilityLabel={`Import transaction history${!isPro ? ', Pro feature' : ''}`}>
+              <Pressable style={styles.importPillBtn} onPress={handleOpenImportSheet} accessible={true} accessibilityRole="button" accessibilityLabel="Import transaction history">
                 <Upload size={13} color="#AAAAAA" />
                 <Text style={styles.importBtnText}>Import History</Text>
-                {!isPro && <Lock size={10} color="#FBBF24" />}
               </Pressable>
             </View>
 
             {/* Bottom Grid (Budget, Wallet, Locked, Goals, Activity) */}
             <View style={styles.grid}>
-              {/* Monthly Budget Card */}
+              {/* Monthly Budget Card — tappable to edit */}
               <Pressable style={[styles.card, styles.cardHalf]} onPress={() => setBudgetModalVisible(true)} accessible={true} accessibilityRole="button" accessibilityLabel={`Monthly budget: ${formatMoney(data.monthlyBudget, currencyCode)}. Tap to edit`}>
                 <View style={styles.cardHeader}>
                   <Coins color="#10B981" size={24} strokeWidth={1.5} />
                   <Text style={styles.cardTitle}>Budget</Text>
+                  <Pencil size={12} color="#4B5563" style={{ marginLeft: 'auto' }} />
                 </View>
                 <Text style={styles.cardAmount} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.5}>{formatMoney(data.monthlyBudget, currencyCode)}</Text>
                 <Text style={styles.cardLabel}>Monthly Limit</Text>
+                <Text style={styles.cardTapHint}>Tap to edit</Text>
               </Pressable>
 
-              {/* Total Wealth Card (Wallet + Pots) */}
-              <View style={[styles.card, styles.cardHalf]}>
+              {/* Total Wealth Card — tappable to edit wallet */}
+              <Pressable style={[styles.card, styles.cardHalf]} onPress={() => setWalletModalVisible(true)} accessible={true} accessibilityRole="button" accessibilityLabel={`Net worth: ${formatMoney(data.totalBalance, currencyCode)}. Tap to edit wallet`}>
                 <View style={styles.cardHeader}>
                   <Wallet color="#10B981" size={24} strokeWidth={1.5} />
                   <Text style={styles.cardTitle}>Net Worth</Text>
+                  <Pencil size={12} color="#4B5563" style={{ marginLeft: 'auto' }} />
                 </View>
                 <Text style={[styles.cardAmount, { color: data.totalBalance < 0 ? '#EF4444' : '#FFFFFF' }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.5}>
                   {formatMoney(data.totalBalance, currencyCode)}
                 </Text>
                 <Text style={styles.cardLabel}>Wallet + Pots</Text>
-              </View>
+                <Text style={styles.cardTapHint}>Tap to edit</Text>
+              </Pressable>
 
-              {/* Locked in Pots Card */}
-              <View style={[styles.card, styles.cardHalf]}>
+              {/* Locked in Pots Card — tappable to navigate to Pots */}
+              <Pressable style={[styles.card, styles.cardHalf]} onPress={() => router.push('/spending')} accessible={true} accessibilityRole="button" accessibilityLabel={`Locked in pots: ${formatMoney(data.totalLocked, currencyCode)}. Tap to view pots`}>
                 <View style={styles.cardHeader}>
                   <Lock color="#10B981" size={24} strokeWidth={1.5} />
                   <Text style={styles.cardTitle}>In Pots</Text>
+                  <ChevronRight size={12} color="#4B5563" style={{ marginLeft: 'auto' }} />
                 </View>
                 <Text style={styles.cardAmount} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.5}>{formatMoney(data.totalLocked, currencyCode)}</Text>
                 <Text style={styles.cardLabel}>Locked Away</Text>
-              </View>
-              {/* Goals Card */}
+                <Text style={styles.cardTapHint}>Tap to view</Text>
+              </Pressable>
+
+              {/* Goals Card — tappable to navigate to Goals */}
               <Pressable style={[styles.card, styles.cardHalf]} onPress={() => router.push('/goals')} accessible={true} accessibilityRole="button" accessibilityLabel={goals.length > 0 ? `Goals: ${goals[0].name} at ${goals[0].percentage.toFixed(0)}%` : 'Goals: No goals yet. Tap to create one'}>
                 <View style={styles.cardHeader}>
                   <Target color="#10B981" size={24} strokeWidth={1.5} />
                   <Text style={styles.cardTitle}>Goals</Text>
+                  <ChevronRight size={12} color="#4B5563" style={{ marginLeft: 'auto' }} />
                 </View>
                 {goals.length > 0 ? (
                   <>
@@ -536,15 +672,17 @@ export default function DashboardScreen() {
                   <>
                     <Text style={styles.cardAmount}>--</Text>
                     <Text style={styles.cardLabel}>No goals yet</Text>
+                    <Text style={styles.cardTapHint}>Tap to create</Text>
                   </>
                 )}
               </Pressable>
 
-              {/* Activity Card */}
+              {/* Activity Card — tappable to view activity */}
               <Pressable style={[styles.card, styles.cardHalf]} onPress={() => setActivityModalVisible(true)} accessible={true} accessibilityRole="button" accessibilityLabel="View recent activity">
                 <View style={styles.cardHeader}>
                   <TrendingUp color="#10B981" size={24} strokeWidth={1.5} />
                   <Text style={styles.cardTitle}>Activity</Text>
+                  <ChevronRight size={12} color="#4B5563" style={{ marginLeft: 'auto' }} />
                 </View>
                 <View style={styles.transactions}>
                   {data.recentTransactions.slice(0, 3).map((transaction, index) => (
@@ -560,7 +698,7 @@ export default function DashboardScreen() {
                 </View>
               </Pressable>
 
-              {/* Subscriptions Card */}
+              {/* Subscriptions Card — interactive carousel */}
               <View style={[styles.card, styles.cardHalf, { padding: 0, overflow: 'hidden' }]}>
                 <SubscriptionCarousel
                   key={`sub-carousel-${subRefreshKey}`}
@@ -597,17 +735,22 @@ export default function DashboardScreen() {
           {/* Transaction Bottom Sheet */}
           <TransactionBottomSheet ref={bottomSheetRef} onTransactionAdded={handleTransactionAdded} currencySymbol={currencySymbol} />
 
-          {/* Bank Import Bottom Sheet */}
-          <BottomSheet
-            ref={importSheetRef}
-            index={-1}
-            snapPoints={['90%']}
-            enablePanDownToClose
-            backgroundStyle={styles.importSheetBackground}
-            handleIndicatorStyle={styles.importSheetHandle}
+          {/* Bank Import Modal */}
+          <Modal
+            visible={importModalVisible}
+            animationType="slide"
+            presentationStyle="pageSheet"
+            onRequestClose={() => setImportModalVisible(false)}
           >
-            <BankImportScreen />
-          </BottomSheet>
+            <View style={{ flex: 1, backgroundColor: '#0A0A0A' }}>
+              <View style={{ flexDirection: 'row', justifyContent: 'flex-end', padding: 16, paddingTop: 20 }}>
+                <Pressable onPress={() => setImportModalVisible(false)} style={{ padding: 8 }}>
+                  <Text style={{ color: '#10B981', fontSize: 16, fontWeight: '600' }}>Close</Text>
+                </Pressable>
+              </View>
+              <BankImportScreen />
+            </View>
+          </Modal>
 
           {/* Activity Modal */}
           <ActivityModal
@@ -697,11 +840,65 @@ export default function DashboardScreen() {
             </View>
           </Modal>
 
+          {/* Shake-to-log promo nudge */}
+          <Modal
+            visible={shakePromptVisible}
+            transparent
+            animationType="fade"
+            onRequestClose={() => setShakePromptVisible(false)}
+          >
+            <Pressable
+              style={styles.nudgeBackdrop}
+              onPress={() => setShakePromptVisible(false)}
+            />
+            <View style={styles.nudgeCard}>
+              <Text style={styles.nudgeEmoji}>📳</Text>
+              <Text style={styles.nudgeTitle}>Enable shake to add?</Text>
+              <Text style={styles.nudgeBody}>
+                Just shake your phone to instantly log an expense on the go — no need to open the app and tap around. You can turn this off anytime in your profile.
+              </Text>
+              <Pressable
+                style={styles.nudgeUpgradeBtn}
+                onPress={async () => {
+                  await setShakeEnabled(true);
+                  setShakePromptVisible(false);
+                }}
+              >
+                <Text style={styles.nudgeUpgradeText}>Enable Shake</Text>
+              </Pressable>
+              <Pressable
+                style={styles.nudgeManualBtn}
+                onPress={() => setShakePromptVisible(false)}
+              >
+                <Text style={styles.nudgeManualText}>Not now</Text>
+              </Pressable>
+            </View>
+          </Modal>
+
+          {/* Notification permission pre-prompt */}
+          <NotificationPrePrompt
+            visible={notifPromptVisible}
+            onEnable={handleNotifEnable}
+            onDismiss={handleNotifDismiss}
+          />
+
+          {/* Weekly Recap Modal */}
+          <WeeklyRecapModal
+            visible={weeklyRecapVisible}
+            onClose={() => setWeeklyRecapVisible(false)}
+            userId={user?.id}
+            currencyCode={currencyCode}
+          />
+
           {/* Pro Paywall */}
           <ProPaywallModal
             visible={paywallVisible}
             onClose={() => setPaywallVisible(false)}
-            bankLinkUnavailable={!isBankLinkSupported(currencyCode)}
+            onSubscribe={() => {
+              setIsPro(true);
+              ensureStashProSync().catch(() => {});
+              refetch();
+            }}
           />
 
           {/* Subscription Auto-Billed Modal */}
@@ -872,6 +1069,12 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: '#666666',
     fontFamily: 'Inter_400Regular',
+  },
+  cardTapHint: {
+    fontSize: 10,
+    color: '#374151',
+    fontFamily: 'Inter_400Regular',
+    marginTop: 4,
   },
   progressBar: {
     height: 6,

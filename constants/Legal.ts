@@ -1,0 +1,16 @@
+// Central location for all legal / support URLs.
+//
+// ⚠️ BEFORE LAUNCH: verify that each URL below is live and that the hosted
+// text matches the markdown in /docs and the root TERMS_OF_SERVICE.md /
+// PRIVACY_POLICY.md files. App Store and Play Store reviewers will follow
+// these links.
+//
+// Subprocessors disclosed in PRIVACY_POLICY.md must match LEGAL_SUBPROCESSORS.md
+// in the repo root. Keep them in sync.
+
+export const LEGAL_URLS = {
+    terms: 'https://stashai.com/terms',
+    privacy: 'https://stashai.com/privacy',
+    support: 'mailto:support@astraai.co.uk',
+    supportEmail: 'support@astraai.co.uk',
+} as const;

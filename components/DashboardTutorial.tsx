@@ -1,7 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
-    Dimensions,
+    PanResponder,
     Pressable,
     StyleSheet,
     Text,
@@ -13,9 +13,8 @@ import Animated, {
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-const { width } = Dimensions.get('window');
-
 const TUTORIAL_KEY = 'stash_dashboard_tutorial_v2';
+const AUTO_ADVANCE_MS = 5500; // ~5.5s — enough time to read each slide
 
 const STEPS = [
     {
@@ -53,6 +52,7 @@ export function DashboardTutorial({ userId }: DashboardTutorialProps) {
     const [visible, setVisible] = useState(false);
     const [step, setStep] = useState(0);
     const insets = useSafeAreaInsets();
+    const autoTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
     useEffect(() => {
         AsyncStorage.getItem(`${TUTORIAL_KEY}_${userId}`).then((seen) => {
@@ -60,18 +60,70 @@ export function DashboardTutorial({ userId }: DashboardTutorialProps) {
         });
     }, [userId]);
 
+    const resetAutoTimer = () => {
+        if (autoTimerRef.current) clearInterval(autoTimerRef.current);
+        if (!visible) return;
+        autoTimerRef.current = setInterval(() => {
+            setStep((s) => {
+                if (s < STEPS.length - 1) return s + 1;
+                // Last step reached — stop auto-advance
+                if (autoTimerRef.current) clearInterval(autoTimerRef.current);
+                return s;
+            });
+        }, AUTO_ADVANCE_MS);
+    };
+
+    // Start auto-advance when tutorial becomes visible
+    useEffect(() => {
+        if (visible) {
+            resetAutoTimer();
+        }
+        return () => {
+            if (autoTimerRef.current) clearInterval(autoTimerRef.current);
+        };
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [visible]);
+
+    // Reset timer whenever the step changes (manual nav resets the clock)
+    useEffect(() => {
+        if (visible) resetAutoTimer();
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [step]);
+
     const dismiss = async () => {
+        if (autoTimerRef.current) clearInterval(autoTimerRef.current);
         await AsyncStorage.setItem(`${TUTORIAL_KEY}_${userId}`, '1');
         setVisible(false);
     };
 
-    const next = () => {
+    const goNext = () => {
         if (step < STEPS.length - 1) {
             setStep((s) => s + 1);
         } else {
             dismiss();
         }
     };
+
+    // Swipe gesture — left to advance, right to go back
+    const panResponder = useRef(
+        PanResponder.create({
+            onStartShouldSetPanResponder: () => true,
+            onMoveShouldSetPanResponder: (_, gs) => Math.abs(gs.dx) > 10,
+            onPanResponderRelease: (_, gs) => {
+                if (gs.dx < -40) {
+                    // Swipe left → next
+                    setStep((s) => {
+                        if (s < STEPS.length - 1) return s + 1;
+                        dismiss();
+                        return s;
+                    });
+                } else if (gs.dx > 40) {
+                    // Swipe right → back
+                    setStep((s) => (s > 0 ? s - 1 : s));
+                }
+            },
+        })
+    ).current;
 
     if (!visible) return null;
 
@@ -84,19 +136,20 @@ export function DashboardTutorial({ userId }: DashboardTutorialProps) {
             <Pressable style={StyleSheet.absoluteFill} onPress={dismiss} />
 
             <Animated.View
-                key={step}
-                entering={FadeIn.duration(200)}
                 style={[styles.card, { paddingBottom: insets.bottom + 24 }]}
+                {...panResponder.panHandlers}
             >
                 {/* Step dots */}
                 <View style={styles.dots}>
                     {STEPS.map((_, i) => (
-                        <View
-                            key={i}
-                            style={[styles.dot, i === step && styles.dotActive]}
-                        />
+                        <Pressable key={i} onPress={() => setStep(i)}>
+                            <View style={[styles.dot, i === step && styles.dotActive]} />
+                        </Pressable>
                     ))}
                 </View>
+
+                {/* Swipe hint */}
+                <Text style={styles.swipeHint}>Swipe to navigate</Text>
 
                 {/* Content */}
                 <Text style={styles.icon}>{current.icon}</Text>
@@ -108,7 +161,7 @@ export function DashboardTutorial({ userId }: DashboardTutorialProps) {
                     <Pressable onPress={dismiss} style={styles.skipBtn}>
                         <Text style={styles.skipText}>Skip</Text>
                     </Pressable>
-                    <Pressable onPress={next} style={styles.nextBtn}>
+                    <Pressable onPress={goNext} style={styles.nextBtn}>
                         <Text style={styles.nextText}>
                             {isLast ? 'Get Started' : 'Next'}
                         </Text>
@@ -139,7 +192,7 @@ const styles = StyleSheet.create({
         flexDirection: 'row',
         justifyContent: 'center',
         gap: 6,
-        marginBottom: 24,
+        marginBottom: 8,
     },
     dot: {
         width: 6,
@@ -150,6 +203,13 @@ const styles = StyleSheet.create({
     dotActive: {
         width: 20,
         backgroundColor: '#10B981',
+    },
+    swipeHint: {
+        textAlign: 'center',
+        fontSize: 11,
+        color: '#4B5563',
+        fontFamily: 'Inter_400Regular',
+        marginBottom: 20,
     },
     icon: {
         fontSize: 44,

@@ -3,14 +3,25 @@
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 
-const corsHeaders = {
-    'Access-Control-Allow-Origin': '*',
-    'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
-};
+const ALLOWED_ORIGINS = [
+    'https://stashai.app',
+    'https://www.stashai.app',
+    'http://localhost:8081',
+    'http://localhost:19006',
+];
+
+function getCorsHeaders(req?: Request) {
+    const origin = req?.headers.get('Origin') ?? '';
+    const allowedOrigin = ALLOWED_ORIGINS.includes(origin) ? origin : ALLOWED_ORIGINS[0];
+    return {
+        'Access-Control-Allow-Origin': allowedOrigin,
+        'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+    };
+}
 
 Deno.serve(async (req: Request) => {
     if (req.method === 'OPTIONS') {
-        return new Response('ok', { headers: corsHeaders });
+        return new Response('ok', { headers: getCorsHeaders(req) });
     }
 
     try {
@@ -18,7 +29,7 @@ Deno.serve(async (req: Request) => {
         if (!authHeader) {
             return new Response(
                 JSON.stringify({ error: 'Missing Authorization header' }),
-                { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+                { status: 200, headers: { ...getCorsHeaders(req), 'Content-Type': 'application/json' } }
             );
         }
 
@@ -35,7 +46,7 @@ Deno.serve(async (req: Request) => {
         if (userError || !user) {
             return new Response(
                 JSON.stringify({ error: `Unauthorized: ${userError?.message ?? 'no user'}` }),
-                { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+                { status: 200, headers: { ...getCorsHeaders(req), 'Content-Type': 'application/json' } }
             );
         }
 
@@ -52,18 +63,18 @@ Deno.serve(async (req: Request) => {
             const body = await deleteRes.text();
             return new Response(
                 JSON.stringify({ error: `Admin API ${deleteRes.status}: ${body}` }),
-                { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+                { status: 200, headers: { ...getCorsHeaders(req), 'Content-Type': 'application/json' } }
             );
         }
 
         return new Response(
             JSON.stringify({ success: true }),
-            { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+            { status: 200, headers: { ...getCorsHeaders(req), 'Content-Type': 'application/json' } }
         );
     } catch (err: any) {
         return new Response(
             JSON.stringify({ error: err.message ?? 'Unexpected error' }),
-            { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+            { status: 200, headers: { ...getCorsHeaders(req), 'Content-Type': 'application/json' } }
         );
     }
 });

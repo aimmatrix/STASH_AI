@@ -2,7 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import BottomSheet from '@gorhom/bottom-sheet';
 import { useFocusEffect } from '@react-navigation/native';
 import * as Haptics from 'expo-haptics';
-import { Lightbulb, Menu, Plus, Send, Target, X } from 'lucide-react-native';
+import { Menu, Plus, Send, Target, X } from 'lucide-react-native';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
     ActivityIndicator,
@@ -26,8 +26,9 @@ import { GoalBottomSheet } from '../../components/GoalBottomSheet';
 import { SimulationCard } from '../../components/SimulationCard';
 import { useAuth } from '../../context/AuthContext';
 import { safeParseGeminiResponse } from '../../lib/api/geminiWrapper';
-import { AtlasResponse, getAtlasResponse, getFinancialAdvice } from '../../lib/gemini_v2';
-import { canCreateGoal, canCreatePot, canUseAtlas, incrementAtlasCount, getSubscriptionStatus } from '../../lib/subscription';
+import { AtlasResponse, getAtlasResponse } from '../../lib/gemini_v2';
+import { canCreateGoal, canCreatePot, canUseAtlas, incrementAtlasCount, getSubscriptionStatus, ensureStashProSync, canCreateNewConversation } from '../../lib/subscription';
+import { Analytics } from '../../lib/analytics';
 import { PotBottomSheet } from '../../components/PotBottomSheet';
 import { supabase } from '../../lib/supabase';
 import { ProPaywallModal } from '../../components/ProPaywallModal';
@@ -49,8 +50,113 @@ interface Message {
 function detectPlannerIntent(text: string): 'pot' | 'goal' | null {
     const lower = text.toLowerCase();
     if (/\b(create a pot|sinking fund|set aside|pot for|lock away|save up|savings pot)\b/.test(lower)) return 'pot';
-    if (/\b(savings goal|set a goal|save towards|target of|work towards|saving for|create a goal)\b/.test(lower)) return 'goal';
+    if (/\b(savings goal|set a goal|save towards|target of|work towards|saving for|create a goal|set up a goal|goal for|set that up|set it up|tap.*button.*below|here.{0,10}goal|ready to set|let.{0,10}set.*up)\b/.test(lower)) return 'goal';
     return null;
+}
+
+/**
+ * Check if a user message is a short confirmation (e.g. "yes", "sure", "do it")
+ * that should carry forward the planner intent from the previous Atlas message.
+ */
+function isConfirmation(text: string): boolean {
+    const lower = text.trim().toLowerCase().replace(/[!.,]+$/, '');
+    const confirmations = [
+        'yes', 'yeah', 'yep', 'yea', 'ya', 'sure', 'ok', 'okay',
+        'do it', 'go ahead', 'please', 'yes please', 'go for it',
+        'lets do it', "let's do it", 'set it up', 'create it',
+        'sounds good', 'perfect', 'absolutely', 'definitely',
+        'yes do it', 'yes please do', 'make it', 'sure thing',
+    ];
+    return confirmations.includes(lower) || lower.length <= 12 && /^(y|yes|yep|yeah|sure|ok)\b/.test(lower);
+}
+
+function extractGoalDataFromText(text: string): { name: string; targetAmount: string; targetDate: Date | null } {
+    // Extract amount: £500, $1,000, €200.00, 500 GBP, also plain numbers like "2000"
+    const amountMatch = text.match(/[£$€]\s*(\d{1,3}(?:,\d{3})*(?:\.\d{1,2})?)/) ||
+        text.match(/(\d{1,3}(?:,\d{3})*(?:\.\d{1,2})?)\s*(?:GBP|USD|EUR|pounds?|dollars?|euros?)/i) ||
+        text.match(/(?:save|target|goal of|aim for|put aside|need|budget of)\s+(?:[£$€]?\s*)?(\d{1,3}(?:,\d{3})*(?:\.\d{1,2})?)/i);
+    const targetAmount = amountMatch ? amountMatch[1].replace(/,/g, '') : '';
+
+    // Extract target date from month names with optional day
+    const monthNames = ['january','february','march','april','may','june','july','august','september','october','november','december'];
+    const monthPattern = new RegExp(`\\b(\\d{1,2})?\\s*(?:st|nd|rd|th)?\\s*(?:of\\s+)?(${monthNames.join('|')})\\s*(\\d{1,2})?(?:st|nd|rd|th)?[\\s,]*(\\d{4})?\\b`, 'i');
+    const monthMatch = text.toLowerCase().match(monthPattern);
+    let targetDate: Date | null = null;
+    if (monthMatch) {
+        const monthIdx = monthNames.indexOf(monthMatch[2].toLowerCase());
+        const now = new Date();
+        const year = monthMatch[4]
+            ? parseInt(monthMatch[4])
+            : monthIdx <= now.getMonth() ? now.getFullYear() + 1 : now.getFullYear();
+        // Use extracted day if found, otherwise default to 15th (mid-month)
+        const day = monthMatch[1] ? parseInt(monthMatch[1]) : (monthMatch[3] ? parseInt(monthMatch[3]) : 15);
+        const clampedDay = Math.min(day, new Date(year, monthIdx + 1, 0).getDate());
+        targetDate = new Date(year, monthIdx, clampedDay);
+    }
+
+    // Also try "month day" pattern like "August 15" or "August 15th"
+    if (!targetDate) {
+        const monthDayPattern = new RegExp(`\\b(${monthNames.join('|')})\\s+(\\d{1,2})(?:st|nd|rd|th)?[\\s,]*(\\d{4})?\\b`, 'i');
+        const mdMatch = text.toLowerCase().match(monthDayPattern);
+        if (mdMatch) {
+            const monthIdx = monthNames.indexOf(mdMatch[1].toLowerCase());
+            const now = new Date();
+            const year = mdMatch[3]
+                ? parseInt(mdMatch[3])
+                : monthIdx <= now.getMonth() ? now.getFullYear() + 1 : now.getFullYear();
+            const day = parseInt(mdMatch[2]);
+            const clampedDay = Math.min(day, new Date(year, monthIdx + 1, 0).getDate());
+            targetDate = new Date(year, monthIdx, clampedDay);
+        }
+    }
+
+    // Relative months: "in 6 months", "over 3 months", "within 6 months"
+    if (!targetDate) {
+        const relMatch = text.match(/\b(?:in|over|within|next)\s+(\d+)\s*months?\b/i);
+        if (relMatch) {
+            const d = new Date();
+            d.setMonth(d.getMonth() + parseInt(relMatch[1]));
+            targetDate = d;
+        }
+    }
+
+    // Relative weeks: "in 12 weeks"
+    if (!targetDate) {
+        const weekMatch = text.match(/\b(?:in|over|within|next)\s+(\d+)\s*weeks?\b/i);
+        if (weekMatch) {
+            const d = new Date();
+            d.setDate(d.getDate() + parseInt(weekMatch[1]) * 7);
+            targetDate = d;
+        }
+    }
+
+    // Extract goal name — try quoted names first (e.g. "France Trip")
+    let name = '';
+    const quotedMatch = text.match(/[""]([A-Za-z][A-Za-z0-9\s''-]{1,39}?)[""]/) ||
+        text.match(/"([A-Za-z][A-Za-z0-9\s''-]{1,39})"/);
+    if (quotedMatch) {
+        name = quotedMatch[1].trim();
+    }
+
+    // Try structured patterns if no quoted name found
+    if (!name) {
+        const nameMatch = text.match(/(?:goal\s+(?:called|named)\s+)([A-Za-z][A-Za-z0-9\s''-]{2,29}?)(?:\s+(?:by|in|of|with|over|within|worth|costing|targeting|for)|[,\.!?]|$)/i) ||
+            text.match(/(?:saving for|save for|save towards|fund for|towards)\s+(?:a\s+|an\s+|the\s+|my\s+)?([A-Za-z][A-Za-z0-9\s''-]{2,29}?)(?:\s+(?:by|in|of|with|over|within|goal|worth|costing|targeting)|[,\.!?]|$)/i) ||
+            text.match(/(?:for (?:a|an|the|my))\s+([A-Za-z][A-Za-z0-9\s''-]{2,29}?)(?:\s+(?:by|in|of|with|over|within|goal|worth|costing|targeting|trip|fund)|[,\.!?]|$)/i);
+        if (nameMatch) {
+            name = nameMatch[1].trim();
+        }
+    }
+
+    // Clean up the name — remove trailing filler words and pronouns
+    const fillerWords = ['you', 'your', 'the', 'a', 'an', 'my', 'our', 'this', 'that', 'it', 'we', 'i'];
+    if (name && fillerWords.includes(name.toLowerCase())) {
+        name = '';
+    }
+    // Remove trailing filler from multi-word names
+    name = name.replace(/\s+(by|in|of|with|over|within|for)$/i, '').trim();
+
+    return { name, targetAmount, targetDate };
 }
 
 function getNextResetLabel(): string {
@@ -69,9 +175,10 @@ interface FinancialContext {
     totalGoalContributions: number;
     upcomingObligationsTotal: number;
     pots: { name: string; amount_locked: number }[];
-    goals: { name: string; target_amount: number; current_amount: number }[];
+    goals: { name: string; target_amount: number; current_amount: number; target_date?: string | null }[];
     obligations: { name: string; total_amount: number; next_due_date: string; frequency: string }[];
     upcomingObligations: { name: string; total_amount: number; next_due_date: string }[];
+    subscriptions: { merchant: string; amount: number; cycle: string }[];
     currencySymbol: string;
     currencyCode: string;
     region: string;
@@ -93,7 +200,7 @@ export default function Chat() {
 
     // Modal state
     const bottomSheetRef = useRef<BottomSheet>(null);
-    const [goalData, setGoalData] = useState({ name: '', targetAmount: '' });
+    const [goalData, setGoalData] = useState<{ name: string; targetAmount: string; targetDate: Date | null }>({ name: '', targetAmount: '', targetDate: null });
     const [paywallVisible, setPaywallVisible] = useState(false);
     const [atlasUsageWarning, setAtlasUsageWarning] = useState<string | null>(null);
 
@@ -111,22 +218,29 @@ export default function Chat() {
     const hasFetchedOpener = useRef(false);
 
     const handleCreateSinkingFund = (simData: NonNullable<AtlasResponse['simulation_data']>) => {
+        // Calculate a realistic target date from monthly_requirement and impact_amount
+        let targetDate: Date | null = null;
+        if (simData.monthly_requirement > 0 && simData.impact_amount > 0) {
+            const monthsNeeded = Math.ceil(simData.impact_amount / simData.monthly_requirement);
+            const date = new Date();
+            date.setMonth(date.getMonth() + monthsNeeded);
+            targetDate = date;
+        }
         setGoalData({
             name: simData.fund_name || 'AI Suggested Goal',
             targetAmount: String(simData.impact_amount || simData.monthly_requirement || 0),
+            targetDate,
         });
         bottomSheetRef.current?.expand();
     };
 
-    // Fetch financial context whenever screen is focused (to get fresh data)
-    useFocusEffect(
-        useCallback(() => {
-            async function fetchContext() {
+    // Fetch financial context — called on focus and after mutations (e.g. adding a pot)
+    const fetchContext = useCallback(async () => {
                 if (!user) return;
 
                 try {
                     // Fetch all data in parallel
-                    const [profileRes, potsRes, goalsRes, obligationsRes] = await Promise.all([
+                    const [profileRes, potsRes, goalsRes, obligationsRes, subsRes] = await Promise.all([
                         supabase
                             .from('profiles')
                             .select('monthly_income, manual_wallet_balance, wallet_balance, currency_symbol, currency_code, region')
@@ -138,7 +252,7 @@ export default function Chat() {
                             .eq('user_id', user.id),
                         supabase
                             .from('goals')
-                            .select('name, target_amount, current_amount')
+                            .select('name, target_amount, current_amount, target_date')
                             .eq('user_id', user.id),
                         supabase
                             .from('obligations')
@@ -146,12 +260,18 @@ export default function Chat() {
                             .eq('user_id', user.id)
                             .eq('is_active', true)
                             .order('next_due_date', { ascending: true }),
+                        supabase
+                            .from('subscriptions')
+                            .select('merchant, amount, cycle')
+                            .eq('user_id', user.id)
+                            .eq('is_active', true),
                     ]);
 
                     const profile = profileRes.data;
                     const pots = potsRes.data;
                     const goals = goalsRes.data;
                     const obligations = obligationsRes.data;
+                    const subscriptions = subsRes.data ?? [];
 
                     // Fetch this month's spending
                     const now = new Date();
@@ -212,6 +332,11 @@ export default function Chat() {
                         goals: goals ?? [],
                         obligations: obligationsList,
                         upcomingObligations: upcomingObs,
+                        subscriptions: subscriptions.map(s => ({
+                            merchant: s.merchant,
+                            amount: Number(s.amount),
+                            cycle: s.cycle || 'monthly',
+                        })),
                         currencySymbol: profile?.currency_symbol ?? '$',
                         currencyCode: profile?.currency_code ?? 'USD',
                         region: profile?.region ?? 'Unknown',
@@ -229,7 +354,8 @@ export default function Chat() {
                         // Pro user — unlimited, clear any banners
                         setAtlasRemaining(Infinity);
                         setAtlasUsageWarning(null);
-                    } else if (atlasStatus.limit !== Infinity) {
+                    } else {
+                        // Not Pro — enforce limits and reset UI
                         const remaining = Math.max(0, atlasStatus.limit - atlasStatus.used);
                         setAtlasRemaining(remaining);
                         const introSeen = await AsyncStorage.getItem(`${ATLAS_INTRO_KEY}_${user.id}`);
@@ -237,12 +363,14 @@ export default function Chat() {
                             setAtlasIntroVisible(true);
                         }
                     }
+                    // Sync Stash Pro subscription entry in recurring_payments
+                    ensureStashProSync().catch(() => {});
                 } catch { /* non-fatal */ }
-            }
+    }, [user]);
 
-            fetchContext();
-        }, [user])
-    );
+    // Re-fetch whenever the screen gains focus
+    useFocusEffect(useCallback(() => { fetchContext(); }, [fetchContext]));
+
 
     const dismissIntro = useCallback(async () => {
         setAtlasIntroVisible(false);
@@ -323,35 +451,27 @@ export default function Chat() {
 
         hasFetchedOpener.current = true;
 
-        const fetchOpener = async () => {
-            try {
-                const sym = context.currencySymbol;
-                const income = context.monthlyIncome;
-                const safe = context.safeToSpend;
-                // Build a plain-text opener from context — no AI call to avoid simulation format errors
-                let opener = `👋 Hi! I'm Atlas, your AI financial coach.`;
-                if (income > 0) {
-                    opener += ` You're working with ${sym}${income.toFixed(0)}/month.`;
-                }
-                if (safe > 0) {
-                    opener += ` Your safe-to-spend today is ${sym}${safe.toFixed(2)}.`;
-                }
-                opener += ` Ask me anything — budgeting, saving goals, subscriptions, or just "how am I doing?"`;
+        const sym = context.currencySymbol;
+        const income = context.monthlyIncome;
+        const safe = context.safeToSpend;
+        // Build a plain-text opener from context — no AI call to avoid simulation format errors
+        let opener = `👋 Hi! I'm Atlas, your AI financial coach.`;
+        if (income > 0) {
+            opener += ` You're working with ${sym}${income.toFixed(0)}/month.`;
+        }
+        if (safe > 0) {
+            opener += ` Your safe-to-spend today is ${sym}${safe.toFixed(2)}.`;
+        }
+        opener += ` Ask me anything — budgeting, saving goals, subscriptions, or just "how am I doing?"`;
 
-                const openerMsg: Message = {
-                    id: `opener-${currentConversationId}`,
-                    role: 'assistant',
-                    content: opener,
-                    created_at: new Date().toISOString(),
-                    conversation_id: currentConversationId,
-                };
-                setMessages(prev => prev.length === 0 ? [openerMsg] : prev);
-            } catch {
-                // Silently fail — empty state is fine
-            }
+        const openerMsg: Message = {
+            id: `opener-${currentConversationId}`,
+            role: 'assistant',
+            content: opener,
+            created_at: new Date().toISOString(),
+            conversation_id: currentConversationId,
         };
-
-        fetchOpener();
+        setMessages(prev => prev.length === 0 ? [openerMsg] : prev);
     }, [currentConversationId, loading, messages.length, context]);
 
     // Create new conversation
@@ -383,11 +503,26 @@ export default function Chat() {
 
     // Start a new chat
     const startNewChat = useCallback(async () => {
+        // Live Pro check before creating a new chat
+        const { isPro: liveIsPro } = await getSubscriptionStatus();
+        setIsPro(liveIsPro);
+
         const atlasCheck = await canUseAtlas();
         if (!atlasCheck.allowed) {
+            setAtlasRemaining(0);
+            Analytics.paywallViewed({ trigger: 'atlas_limit' });
             setPaywallVisible(true);
             return;
         }
+
+        // Enforce per-month new conversation limit for free users
+        const convCheck = await canCreateNewConversation();
+        if (!convCheck.allowed) {
+            Analytics.paywallViewed({ trigger: 'conversation_limit' });
+            setPaywallVisible(true);
+            return;
+        }
+
         await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
         const newConv = await createNewConversation();
         if (newConv) {
@@ -432,6 +567,7 @@ export default function Chat() {
 
     // Core send logic — called both by sendMessage and the last-message confirm modal
     const executeSend = async (userMessage: string) => {
+        if (!context) return; // Guard against null context
         setSending(true);
         setInputText('');
 
@@ -462,16 +598,20 @@ export default function Chat() {
         }
 
         try {
-            const history = [...messages].reverse().map(msg => {
-                let text = msg.content;
-                if (msg.role === 'assistant') {
-                    try {
-                        const parsed = safeParseGeminiResponse(msg.content);
-                        if (parsed.text_reply) text = parsed.text_reply;
-                    } catch { /* plain-text message from before the upgrade */ }
-                }
-                return { role: msg.role === 'user' ? 'user' : 'model', parts: [{ text }] };
-            });
+            // Exclude local-only opener messages (id starts with "opener-") — they are
+            // never persisted to DB and Gemini requires history to start with a user turn.
+            const history = [...messages].reverse()
+                .filter(m => !m.id.startsWith('opener-'))
+                .map(msg => {
+                    let text = msg.content;
+                    if (msg.role === 'assistant') {
+                        try {
+                            const parsed = safeParseGeminiResponse(msg.content);
+                            if (parsed.text_reply) text = parsed.text_reply;
+                        } catch { /* plain-text message from before the upgrade */ }
+                    }
+                    return { role: msg.role === 'user' ? 'user' : 'model', parts: [{ text }] };
+                });
 
             const atlasTimeoutPromise = new Promise<never>((_, reject) =>
                 setTimeout(() => reject(new Error('ATLAS_TIMEOUT')), 20000)
@@ -494,16 +634,51 @@ export default function Chat() {
                         goals: context!.goals,
                         upcoming_obligations: context!.upcomingObligations,
                         all_obligations: context!.obligations,
+                        subscriptions: context!.subscriptions,
                     },
                     userMessage,
                 ),
                 atlasTimeoutPromise,
             ]);
 
+            // Don't persist transient error fallbacks — they clutter conversation history
+            // and appear as stale "Something went wrong" messages on next reload.
+            const isErrorFallback = atlasResponse.text_reply.startsWith('Something went wrong') ||
+                atlasResponse.text_reply.startsWith("Can't reach Atlas") ||
+                atlasResponse.text_reply.startsWith('My circuits are running hot');
+            if (isErrorFallback) {
+                const localErrMsg: Message = {
+                    id: `err-${Date.now()}`,
+                    role: 'assistant',
+                    content: atlasResponse.text_reply,
+                    created_at: new Date().toISOString(),
+                    conversation_id: convId ?? undefined,
+                };
+                setMessages(prev => [localErrMsg, ...prev]);
+                setSending(false);
+                if (newlyCreatedConvId) setCurrentConversationId(newlyCreatedConvId);
+                return;
+            }
+
             const savedAssistantMsg = await saveMessage('assistant', JSON.stringify(atlasResponse), convId!);
             if (savedAssistantMsg) {
                 const responseText = atlasResponse?.text_reply ?? '';
-                const intent = detectPlannerIntent(responseText);
+                let intent = detectPlannerIntent(responseText);
+
+                // If Atlas didn't explicitly mention a goal/pot but the user
+                // confirmed a previous planner suggestion, carry the intent forward.
+                if (!intent && isConfirmation(userMessage)) {
+                    const prevAtlasMsg = messages.find(m => m.role === 'assistant' && m.plannerIntent);
+                    if (prevAtlasMsg?.plannerIntent) {
+                        intent = prevAtlasMsg.plannerIntent as 'pot' | 'goal';
+                    }
+                }
+
+                // Also detect from the user's own message (e.g. "create a goal for my holiday")
+                if (!intent) {
+                    intent = detectPlannerIntent(userMessage);
+                }
+
                 setMessages(prev => {
                     if (prev.some(m => m.id === savedAssistantMsg.id)) return prev;
                     return [{ ...savedAssistantMsg, plannerIntent: intent }, ...prev];
@@ -512,15 +687,22 @@ export default function Chat() {
 
             await incrementAtlasCount();
             setAtlasRemaining(prev => Math.max(0, prev - 1));
+            Analytics.atlasMessageSent({ isPro });
 
             await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
 
         } catch (error: any) {
-            if (__DEV__) console.error('Error:', error);
+            if (__DEV__) console.error('Atlas send error:', error);
             const isTimeout = error?.message === 'ATLAS_TIMEOUT';
-            const errContent = isTimeout
-                ? 'Atlas is taking too long to respond. Please try again.'
-                : 'Sorry, I had trouble processing that. Try again?';
+            const isNetworkError = error?.message?.includes('network') || error?.message?.includes('fetch') || error?.message?.includes('Failed to fetch');
+            let errContent: string;
+            if (isTimeout) {
+                errContent = 'Atlas is taking too long to respond. Please check your connection and try again.';
+            } else if (isNetworkError) {
+                errContent = 'No internet connection. Please check your network and try again.';
+            } else {
+                errContent = 'Atlas couldn\'t process that right now. Please try again in a moment.';
+            }
             const errorMsg = await saveMessage('assistant', errContent, convId!);
             if (errorMsg) {
                 setMessages(prev => {
@@ -535,14 +717,23 @@ export default function Chat() {
     };
 
     const sendMessage = useCallback(async () => {
-        if (!inputText.trim() || sending || !context) return;
+        if (!inputText.trim() || sending) return;
+        if (!context) {
+            Alert.alert('Loading', 'Your financial data is still loading. Please wait a moment and try again.');
+            return;
+        }
 
         const userMessage = inputText.trim();
+
+        // Live Pro check — always re-check RevenueCat on every send
+        const { isPro: liveIsPro } = await getSubscriptionStatus();
+        setIsPro(liveIsPro);
 
         // Check Atlas message limit for free users
         const atlasCheck = await canUseAtlas();
         if (!atlasCheck.allowed) {
             setPaywallVisible(true);
+            setAtlasRemaining(0);
             return;
         }
 
@@ -649,6 +840,39 @@ export default function Chat() {
                                 } else {
                                     const allowed = await canCreateGoal(user.id);
                                     if (!allowed) { setPlannerPaywallVisible(true); return; }
+                                    // Try to prefill goal data from the Atlas message
+                                    // and recent conversation messages for richer extraction
+                                    let messageText = item.content;
+                                    try {
+                                        const parsed = safeParseGeminiResponse(item.content);
+                                        if (parsed?.text_reply) messageText = parsed.text_reply;
+                                    } catch {}
+                                    let extracted = extractGoalDataFromText(messageText);
+
+                                    // If current message didn't yield enough data (e.g. it was
+                                    // a confirmation response), scan recent messages for details
+                                    if (!extracted.name || !extracted.targetAmount) {
+                                        const recentTexts = messages.slice(0, 6).map(m => {
+                                            try {
+                                                const p = safeParseGeminiResponse(m.content);
+                                                return p?.text_reply || m.content;
+                                            } catch { return m.content; }
+                                        }).join(' ');
+                                        const fallback = extractGoalDataFromText(recentTexts);
+                                        extracted = {
+                                            name: extracted.name || fallback.name,
+                                            targetAmount: extracted.targetAmount || fallback.targetAmount,
+                                            targetDate: extracted.targetDate || fallback.targetDate,
+                                        };
+                                    }
+
+                                    if (extracted.name || extracted.targetAmount || extracted.targetDate) {
+                                        setGoalData({
+                                            name: extracted.name,
+                                            targetAmount: extracted.targetAmount,
+                                            targetDate: extracted.targetDate,
+                                        });
+                                    }
                                     bottomSheetRef.current?.expand();
                                 }
                             }}
@@ -678,7 +902,7 @@ export default function Chat() {
             keyboardVerticalOffset={Platform.OS === 'ios' ? 90 : 0}
         >
             {/* Fixed Header */}
-            <View style={[styles.header, { paddingTop: insets.top + 12 }]}>
+            <View style={styles.header}>
                 <Pressable
                     onPress={() => setDrawerVisible(true)}
                     hitSlop={10}
@@ -764,10 +988,16 @@ export default function Chat() {
                     accessible={true}
                     accessibilityLabel="Type a message to Atlas"
                     onFocus={async () => {
-                        const check = await canUseAtlas();
-                        if (!check.allowed) {
-                            Keyboard.dismiss();
-                            setPaywallVisible(true);
+                        // Live Pro check on input focus
+                        const { isPro: liveIsPro } = await getSubscriptionStatus();
+                        setIsPro(liveIsPro);
+                        if (!liveIsPro) {
+                            const check = await canUseAtlas();
+                            if (!check.allowed) {
+                                setAtlasRemaining(0);
+                                Keyboard.dismiss();
+                                setPaywallVisible(true);
+                            }
                         }
                     }}
                 />
@@ -802,16 +1032,18 @@ export default function Chat() {
             <GoalBottomSheet
                 ref={bottomSheetRef}
                 onGoalAdded={() => {
-                    // Goals tab will refresh on focus automatically
+                    // Refresh context so Atlas knows about the new goal
+                    fetchContext();
                 }}
                 currencySymbol={context?.currencySymbol}
                 initialName={goalData.name}
                 initialTargetAmount={goalData.targetAmount}
+                initialTargetDate={goalData.targetDate}
             />
 
             <PotBottomSheet
                 ref={potSheetRef}
-                onPotAdded={() => {}}
+                onPotAdded={() => { fetchContext(); }}
                 currencySymbol={context?.currencySymbol}
             />
 
@@ -824,6 +1056,8 @@ export default function Chat() {
                     setIsPro(true);
                     setAtlasRemaining(Infinity);
                     setAtlasUsageWarning(null);
+                    // Sync Stash Pro to recurring_payments
+                    ensureStashProSync().catch(() => {});
                 }}
             />
 
@@ -927,7 +1161,7 @@ const styles = StyleSheet.create({
         alignItems: 'center',
         justifyContent: 'space-between',
         paddingHorizontal: 16,
-        paddingBottom: 16,
+        paddingVertical: 12,
         backgroundColor: '#1F2937',
         borderBottomWidth: 1,
         borderBottomColor: '#222222',
@@ -1083,52 +1317,50 @@ const styles = StyleSheet.create({
         color: '#EF4444',
     },
     plannerCard: {
-        backgroundColor: '#1F2937',
-        borderRadius: 12,
-        padding: 12,
-        marginTop: 6,
-        marginLeft: 0,
+        backgroundColor: '#222222',
+        borderRadius: 16,
+        padding: 16,
+        marginTop: 8,
         borderWidth: 1,
-        borderColor: '#374151',
-        maxWidth: '85%',
-        position: 'relative',
+        borderColor: 'rgba(16, 185, 129, 0.2)',
+        width: 280,
     },
     plannerDismiss: {
         position: 'absolute',
-        top: 8,
-        right: 8,
-        padding: 4,
+        top: 10,
+        right: 10,
+        padding: 6,
         zIndex: 1,
     },
     plannerCardInner: {
         flexDirection: 'row',
         alignItems: 'center',
-        marginBottom: 10,
-        marginRight: 20,
+        marginBottom: 12,
+        paddingRight: 28,
     },
     plannerCardTitle: {
-        fontSize: 14,
+        fontSize: 15,
         fontWeight: '600',
         color: '#FFFFFF',
         fontFamily: 'Inter_600SemiBold',
     },
     plannerCardSub: {
-        fontSize: 12,
+        fontSize: 13,
         color: '#9CA3AF',
         fontFamily: 'Inter_400Regular',
-        marginTop: 2,
+        marginTop: 3,
     },
     plannerCardBtn: {
         backgroundColor: 'rgba(16,185,129,0.15)',
-        borderRadius: 8,
-        paddingVertical: 8,
+        borderRadius: 10,
+        paddingVertical: 10,
         alignItems: 'center',
         borderWidth: 1,
         borderColor: 'rgba(16,185,129,0.3)',
     },
     plannerCardBtnText: {
         color: '#10B981',
-        fontSize: 13,
+        fontSize: 14,
         fontWeight: '600',
         fontFamily: 'Inter_600SemiBold',
     },

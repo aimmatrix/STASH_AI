@@ -1,5 +1,6 @@
 import BottomSheet, { BottomSheetScrollView, BottomSheetTextInput } from '@gorhom/bottom-sheet';
 import * as Haptics from 'expo-haptics';
+import { WifiOff } from 'lucide-react-native';
 import { forwardRef, useState } from 'react';
 import {
     ActivityIndicator,
@@ -13,8 +14,14 @@ import {
 import { KeyboardDoneBar } from './KeyboardDoneBar';
 import { CATEGORIES } from '../constants/Categories';
 import { useAuth } from '../context/AuthContext';
+import { useNetwork } from '../context/NetworkContext';
 import { confirmSubscription } from '../lib/subscriptionDetector';
+import { advanceSubscriptionIfMatch } from '../lib/subscriptionBilling';
 import { supabase } from '../lib/supabase';
+import { getManualWalletBalance } from '../lib/wallet';
+import { enqueue, OfflineTransaction } from '../lib/offlineQueue';
+import 'react-native-get-random-values';
+import { v4 as uuidv4 } from 'uuid';
 
 const TXN_INPUT_ACCESSORY_ID = 'transactionBottomSheetInputs';
 
@@ -30,6 +37,7 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
         const [selectedCategory, setSelectedCategory] = useState('Food');
         const [loading, setLoading] = useState(false);
         const { user } = useAuth();
+        const { isOnline, refreshPendingCount } = useNetwork();
 
         const handleSubmit = async () => {
             const amountValue = parseFloat(amount);
@@ -48,24 +56,61 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
                 return;
             }
 
+            // Re-validate that the session is still active before proceeding
+            const { data: { user: currentUser } } = await supabase.auth.getUser();
+            if (!currentUser || currentUser.id !== user.id) {
+                Alert.alert('Session Error', 'Your session has changed. Please try again.');
+                setLoading(false);
+                return;
+            }
+
             setLoading(true);
 
             try {
-                // Fetch balance first and check affordability before inserting
-                const { data: profile } = await supabase
-                    .from('profiles')
-                    .select('manual_wallet_balance, wallet_balance')
-                    .eq('id', user.id)
-                    .single();
+                // ── Offline path: queue locally ──────────────────────────
+                if (!isOnline) {
+                    const offlineTxn: OfflineTransaction = {
+                        localId: uuidv4(),
+                        user_id: user.id,
+                        amount: -amountValue,
+                        merchant: merchant.trim(),
+                        category: selectedCategory,
+                        created_at: new Date().toISOString(),
+                        queued_at: new Date().toISOString(),
+                    };
+                    await enqueue(offlineTxn);
+                    await refreshPendingCount();
+                    await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
 
-                const currentBalance = Number(profile?.manual_wallet_balance) || Number(profile?.wallet_balance) || 0;
+                    // Reset form
+                    setAmount('');
+                    setMerchant('');
+                    setSelectedCategory('Food');
+                    setLoading(false);
+
+                    onTransactionAdded();
+
+                    if (ref && typeof ref !== 'function' && ref.current) {
+                        ref.current.close();
+                    }
+                    return;
+                }
+
+                // ── Online path ──────────────────────────────────────────
+                // Fetch balance first and check affordability before inserting.
+                // Use the canonical wallet helper (handles null vs 0 correctly).
+                const currentBalance = await getManualWalletBalance(user.id);
 
                 if (amountValue > currentBalance) {
                     await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
-                    Alert.alert(
-                        'Insufficient Funds',
-                        `You don't have enough money for this. Your current balance is ${currencySymbol}${currentBalance.toFixed(2)} but this transaction is ${currencySymbol}${amountValue.toFixed(2)}.`
-                    );
+                    const shortfall = amountValue - currentBalance;
+                    await new Promise<void>((resolve) => {
+                        Alert.alert(
+                            'Insufficient Funds',
+                            `Your current balance is ${currencySymbol}${currentBalance.toFixed(2)} but this transaction is ${currencySymbol}${amountValue.toFixed(2)} — that's ${currencySymbol}${shortfall.toFixed(2)} short.\n\nReview the amount, check your bank balance, or top up your wallet before logging this payment.`,
+                            [{ text: 'OK', onPress: () => resolve() }]
+                        );
+                    });
                     setLoading(false);
                     return;
                 }
@@ -79,12 +124,15 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
                 });
 
                 if (error) {
-                    Alert.alert('Error', error.message);
+                    Alert.alert('Something went wrong', 'We couldn\'t save this transaction. Please try again.');
                     setLoading(false);
                     return;
                 }
 
-                // Deduct from manual_wallet_balance (and legacy wallet_balance)
+                // Auto-deduct from manual_wallet_balance (and legacy wallet_balance).
+                // Dashboard has a realtime subscription on transactions, so the
+                // insert above already triggers a refetch — this keeps the
+                // persisted balance in sync for screens that read it directly.
                 const newBalance = currentBalance - amountValue;
                 await supabase
                     .from('profiles')
@@ -93,6 +141,9 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
                         wallet_balance: newBalance,
                     })
                     .eq('id', user.id);
+
+                // Advance next_billing_date if merchant matches an existing subscription
+                await advanceSubscriptionIfMatch(user.id, merchant.trim());
 
                 // Auto-add to subscriptions if category is "Subscriptions"
                 if (selectedCategory === 'Subscriptions') {
@@ -109,6 +160,7 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
                         console.log('[TxnSheet] confirmSubscription result:', added);
                     } catch (subErr) {
                         console.error('[TxnSheet] Failed to auto-add subscription:', subErr);
+                        Alert.alert('Note', 'Transaction saved but we couldn\'t auto-detect it as a subscription. You can add it manually in the Subscriptions tab.');
                     }
                 }
 
@@ -215,6 +267,16 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
                         </View>
                     </View>
 
+                    {/* Offline notice */}
+                    {!isOnline && (
+                        <View style={styles.offlineNotice}>
+                            <WifiOff color="#F59E0B" size={14} />
+                            <Text style={styles.offlineNoticeText}>
+                                You're offline — transaction will sync when you reconnect
+                            </Text>
+                        </View>
+                    )}
+
                     {/* Submit Button */}
                     <Pressable
                         style={[styles.button, loading && styles.buttonDisabled]}
@@ -224,7 +286,9 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
                         {loading ? (
                             <ActivityIndicator color="#000000" />
                         ) : (
-                            <Text style={styles.buttonText}>Add Transaction</Text>
+                            <Text style={styles.buttonText}>
+                                {isOnline ? 'Add Transaction' : 'Save Offline'}
+                            </Text>
                         )}
                     </Pressable>
 
@@ -355,5 +419,22 @@ const styles = StyleSheet.create({
         fontSize: 16,
         fontWeight: '600',
         fontFamily: 'Inter_600SemiBold',
+    },
+    offlineNotice: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 8,
+        backgroundColor: '#F59E0B15',
+        borderRadius: 10,
+        paddingHorizontal: 14,
+        paddingVertical: 10,
+        borderWidth: 1,
+        borderColor: '#F59E0B33',
+    },
+    offlineNoticeText: {
+        flex: 1,
+        fontSize: 13,
+        color: '#F59E0B',
+        fontFamily: 'Inter_400Regular',
     },
 });

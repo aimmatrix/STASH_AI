@@ -16,6 +16,10 @@ export const isExpoGo =
   (Constants.executionEnvironment as string) === 'storeClient';
 
 const ENTITLEMENT_ID = 'stash_ai_pro';
+type ProSyncState = {
+  userId: string;
+  isPro: boolean;
+};
 
 // ─── Initialisation ──────────────────────────────────────────────────────────
 
@@ -63,6 +67,7 @@ export async function initRevenueCat(userId: string): Promise<void> {
 }
 
 export async function logOutRevenueCat(): Promise<void> {
+  resetProSyncState();
   if (isExpoGo || !_rcConfigured) return;
   try {
     await Purchases.logOut();
@@ -74,6 +79,8 @@ export async function logOutRevenueCat(): Promise<void> {
 
 // ─── Entitlement check ───────────────────────────────────────────────────────
 
+const SUBSCRIPTION_STATUS_TIMEOUT_MS = 5000;
+
 export async function getSubscriptionStatus(): Promise<{
   isPro: boolean;
   expiresAt: Date | null;
@@ -81,7 +88,10 @@ export async function getSubscriptionStatus(): Promise<{
 }> {
   if (isExpoGo) return { isPro: false, expiresAt: null, customerInfo: null };
   try {
-    const customerInfo = await Purchases.getCustomerInfo();
+    const timeout = new Promise<never>((_, reject) =>
+      setTimeout(() => reject(new Error('RevenueCat timeout')), SUBSCRIPTION_STATUS_TIMEOUT_MS)
+    );
+    const customerInfo = await Promise.race([Purchases.getCustomerInfo(), timeout]);
     const entitlement = customerInfo.entitlements.active[ENTITLEMENT_ID];
     return {
       isPro: !!entitlement,
@@ -229,16 +239,48 @@ export async function incrementAtlasCount(): Promise<void> {
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) return;
 
-  const { data: profile } = await supabase
-    .from('profiles')
-    .select('atlas_messages_this_month')
-    .eq('id', user.id)
-    .single();
+  // Atomic server-side increment — avoids read-modify-write race and is
+  // naturally idempotent on retry because the DB does the addition.
+  await supabase.rpc('increment_atlas_count', { user_id: user.id });
+}
 
-  await supabase
-    .from('profiles')
-    .update({ atlas_messages_this_month: (profile?.atlas_messages_this_month ?? 0) + 1 })
-    .eq('id', user.id);
+// ─── New conversation gating ─────────────────────────────────────────────────
+
+const FREE_CONVERSATIONS_PER_MONTH = 5;
+
+export async function canCreateNewConversation(): Promise<{
+  allowed: boolean;
+  used: number;
+  limit: number;
+  reason?: string;
+}> {
+  const { isPro } = await getSubscriptionStatus();
+  if (isPro) return { allowed: true, used: 0, limit: Infinity };
+
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) return { allowed: false, used: 0, limit: FREE_CONVERSATIONS_PER_MONTH, reason: 'Not logged in' };
+
+  // Count conversations created this calendar month
+  const now = new Date();
+  const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1).toISOString();
+
+  const { count } = await supabase
+    .from('conversations')
+    .select('id', { count: 'exact', head: true })
+    .eq('user_id', user.id)
+    .gte('created_at', startOfMonth);
+
+  const used = count ?? 0;
+  if (used >= FREE_CONVERSATIONS_PER_MONTH) {
+    return {
+      allowed: false,
+      used,
+      limit: FREE_CONVERSATIONS_PER_MONTH,
+      reason: `Free users can start ${FREE_CONVERSATIONS_PER_MONTH} new conversations per month. Upgrade to Pro for unlimited chats.`,
+    };
+  }
+
+  return { allowed: true, used, limit: FREE_CONVERSATIONS_PER_MONTH };
 }
 
 // ─── Sync to Supabase ────────────────────────────────────────────────────────
@@ -257,9 +299,8 @@ async function syncToSupabase(customerInfo: CustomerInfo): Promise<void> {
       .from('profiles')
       .update({
         is_pro: isPro,
-        subscription_tier: isPro ? 'pro' : 'free',
         subscription_status: isPro ? 'active' : 'inactive',
-        subscription_expires_at: expiresAt,
+        subscription_current_period_end: expiresAt,
       })
       .eq('id', user.id);
 
@@ -272,14 +313,30 @@ async function syncToSupabase(customerInfo: CustomerInfo): Promise<void> {
 }
 
 // ─── Auto-add/remove Stash Pro from recurring_payments ───────────────────────
+// Module-level guard: track last synced Pro state so we don't hammer the DB
+// on every app focus. Reset to null on module load (app restart) or sign-out.
+let _lastSyncedProState: ProSyncState | null = null;
 
-async function syncStashProSubscription(
+/** Call on sign-out / account deletion so the next user syncs from scratch. */
+export function resetProSyncState(): void {
+  _lastSyncedProState = null;
+}
+
+export async function syncStashProSubscription(
   userId: string,
   isPro: boolean,
   customerInfo: CustomerInfo,
 ): Promise<void> {
   try {
     const STASH_PRO_NAME = 'Stash AI Pro';
+
+    // Skip if state hasn't changed since last sync (prevents duplicate DB writes on every app focus)
+    if (
+      _lastSyncedProState?.userId === userId &&
+      _lastSyncedProState.isPro === isPro
+    ) {
+      return;
+    }
 
     if (isPro) {
       // Determine billing period and price from the active package
@@ -292,6 +349,7 @@ async function syncStashProSubscription(
         productId.toLowerCase().includes('year');
 
       const frequency = isAnnual ? 'yearly' : 'monthly';
+      const amount = isAnnual ? 49.99 : 4.99;   // fallback prices; real price comes from RC
 
       // Use expiration date as next_due_date if available
       const expiresAt = entitlement?.expirationDate;
@@ -304,16 +362,40 @@ async function syncStashProSubscription(
           return d.toISOString().split('T')[0];
         })();
 
+      // Write to recurring_payments (billing tracker)
       await supabase
         .from('recurring_payments')
         .upsert({
           user_id: userId,
           name: STASH_PRO_NAME,
-          amount: isAnnual ? 49.99 : 4.99,   // fallback prices; real price comes from RC
+          amount,
           frequency,
           next_due_date: nextDueDate,
           source: 'stash_pro',
         }, { onConflict: 'user_id,name', ignoreDuplicates: false });
+
+      // Also write to subscriptions table so it appears in the Subscriptions tab
+      // Delete all existing Stash Pro rows first (prevents duplicates across app opens)
+      await supabase
+        .from('subscriptions')
+        .delete()
+        .eq('user_id', userId)
+        .eq('merchant', STASH_PRO_NAME);
+
+      // Insert a single clean row
+      await supabase
+        .from('subscriptions')
+        .insert({
+          user_id: userId,
+          name: STASH_PRO_NAME,
+          merchant: STASH_PRO_NAME,
+          amount,
+          cycle: frequency === 'yearly' ? 'annual' : 'monthly',
+          category: 'Software',
+          billing_day: new Date().getDate(),
+          next_billing_date: nextDueDate,
+          is_active: true,
+        });
 
     } else {
       // Remove Stash Pro from recurring payments on unsubscribe
@@ -323,9 +405,35 @@ async function syncStashProSubscription(
         .eq('user_id', userId)
         .eq('name', STASH_PRO_NAME)
         .eq('source', 'stash_pro');
+
+      // Deactivate in subscriptions table
+      await supabase
+        .from('subscriptions')
+        .update({ is_active: false })
+        .eq('user_id', userId)
+        .eq('merchant', STASH_PRO_NAME);
     }
+
+    // Mark this state as synced so we skip redundant writes next time
+    _lastSyncedProState = { userId, isPro };
   } catch (e) {
     if (__DEV__) console.warn('[RevenueCat] syncStashProSubscription error:', e);
+  }
+}
+
+// ─── Ensure Stash Pro sync on demand (call on app focus) ────────────────────
+
+export async function ensureStashProSync(): Promise<void> {
+  if (isExpoGo) return;
+  try {
+    const customerInfo = await Purchases.getCustomerInfo();
+    const entitlement = customerInfo.entitlements.active[ENTITLEMENT_ID];
+    const isPro = !!entitlement;
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) return;
+    await syncStashProSubscription(user.id, isPro, customerInfo);
+  } catch (e) {
+    if (__DEV__) console.warn('[RevenueCat] ensureStashProSync error:', e);
   }
 }
 

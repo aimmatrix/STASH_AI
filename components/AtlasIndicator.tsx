@@ -29,6 +29,7 @@ export const AtlasIndicator = ({ mode }: IndicatorProps) => {
         } else {
             opacity.value = withTiming(0); // Hide when idle
         }
+        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [mode]);
 
     const animatedStyle = useAnimatedStyle(() => ({

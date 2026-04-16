@@ -7,10 +7,21 @@
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 
-const corsHeaders = {
-    'Access-Control-Allow-Origin': '*',
-    'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
-};
+const ALLOWED_ORIGINS = [
+    'https://stashai.app',
+    'https://www.stashai.app',
+    'http://localhost:8081',
+    'http://localhost:19006',
+];
+
+function getCorsHeaders(req?: Request) {
+    const origin = req?.headers.get('Origin') ?? '';
+    const allowedOrigin = ALLOWED_ORIGINS.includes(origin) ? origin : ALLOWED_ORIGINS[0];
+    return {
+        'Access-Control-Allow-Origin': allowedOrigin,
+        'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+    };
+}
 
 // ── Types ──────────────────────────────────────────────────────────────────
 
@@ -174,7 +185,7 @@ function round2(n: number): number {
 
 Deno.serve(async (req: Request) => {
     if (req.method === 'OPTIONS') {
-        return new Response('ok', { headers: corsHeaders });
+        return new Response('ok', { headers: getCorsHeaders(req) });
     }
 
     try {
@@ -183,7 +194,7 @@ Deno.serve(async (req: Request) => {
         if (!authHeader) {
             return new Response(
                 JSON.stringify({ error: 'Missing Authorization header' }),
-                { status: 401, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
+                { status: 401, headers: { ...getCorsHeaders(req), 'Content-Type': 'application/json' } },
             );
         }
 
@@ -199,7 +210,7 @@ Deno.serve(async (req: Request) => {
         if (authError || !user) {
             return new Response(
                 JSON.stringify({ error: 'Invalid or expired session' }),
-                { status: 401, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
+                { status: 401, headers: { ...getCorsHeaders(req), 'Content-Type': 'application/json' } },
             );
         }
 
@@ -211,13 +222,13 @@ Deno.serve(async (req: Request) => {
         if (!['snowball', 'avalanche'].includes(strategy)) {
             return new Response(
                 JSON.stringify({ error: 'strategy must be "snowball" or "avalanche"' }),
-                { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
+                { status: 400, headers: { ...getCorsHeaders(req), 'Content-Type': 'application/json' } },
             );
         }
         if (isNaN(monthlyExtra) || monthlyExtra < 0) {
             return new Response(
                 JSON.stringify({ error: 'monthly_extra_contribution must be a non-negative number' }),
-                { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
+                { status: 400, headers: { ...getCorsHeaders(req), 'Content-Type': 'application/json' } },
             );
         }
 
@@ -244,7 +255,7 @@ Deno.serve(async (req: Request) => {
                     months_saved_vs_minimum_only: 0,
                     debt_free_date: null,
                 }),
-                { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
+                { status: 200, headers: { ...getCorsHeaders(req), 'Content-Type': 'application/json' } },
             );
         }
 
@@ -301,14 +312,14 @@ Deno.serve(async (req: Request) => {
                 interest_saved_vs_minimum_only: Math.max(0, interestSaved),
                 months_saved_vs_minimum_only:   monthsSaved,
             }),
-            { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
+            { status: 200, headers: { ...getCorsHeaders(req), 'Content-Type': 'application/json' } },
         );
 
     } catch (err: any) {
         console.error('[calculate-debt-payoff] Error:', err.message);
         return new Response(
             JSON.stringify({ error: err.message || 'Internal server error' }),
-            { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
+            { status: 500, headers: { ...getCorsHeaders(req), 'Content-Type': 'application/json' } },
         );
     }
 });

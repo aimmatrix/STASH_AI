@@ -1,6 +1,10 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Notifications from 'expo-notifications';
 import { Platform } from 'react-native';
+import { supabase } from './supabase';
+
+// Expo project ID (from app.json extra.eas.projectId)
+const EXPO_PROJECT_ID = '5c01fc7b-8dd4-4ca5-8a23-75d5762ec940';
 
 // ─── Notification Identifiers ──────────────────────────────────────────────
 const ID = {
@@ -19,20 +23,78 @@ const BUDGET_COOLDOWN_KEY = 'budget_warning_cooldowns';
 // ─── Permissions ────────────────────────────────────────────────────────────
 
 /**
- * Request notification permissions early in the app lifecycle.
- * Safe to call multiple times — no-ops if already granted.
+ * Request notification permissions. Must only be called AFTER the user has
+ * seen an in-app explanation of what the permission is for — firing the OS
+ * prompt on cold start is poor UX and commonly gets denied, permanently
+ * closing the channel.
+ *
+ * Prefer `maybeRequestNotificationsWithPrePrompt()` from the UI layer, which
+ * handles the contextual pre-prompt and then calls this function.
  */
-export async function requestPermissionsOnStartup(): Promise<void> {
+export async function requestPermissionsInteractively(): Promise<'granted' | 'denied' | 'undetermined'> {
     try {
         const { status: existing } = await Notifications.getPermissionsAsync();
-        if (existing === 'granted') {
-            if (__DEV__) console.log('[Notifications] Permissions already granted.');
-            return;
-        }
+        if (existing === 'granted') return 'granted';
+
         const { status } = await Notifications.requestPermissionsAsync();
         if (__DEV__) console.log(`[Notifications] Permissions request result: ${status}`);
+        return status as 'granted' | 'denied' | 'undetermined';
     } catch (err) {
         if (__DEV__) console.log('[Notifications] Permission request failed:', err);
+        return 'undetermined';
+    }
+}
+
+/**
+ * Returns the current permission status without prompting the user.
+ */
+export async function getNotificationStatus(): Promise<'granted' | 'denied' | 'undetermined'> {
+    try {
+        const { status } = await Notifications.getPermissionsAsync();
+        return status as 'granted' | 'denied' | 'undetermined';
+    } catch {
+        return 'undetermined';
+    }
+}
+
+/**
+ * @deprecated Prefer `requestPermissionsInteractively()` + an in-app
+ * pre-prompt. Kept so existing callers don't break during the migration.
+ */
+export async function requestPermissionsOnStartup(): Promise<void> {
+    // Intentionally a no-op: showing the OS prompt on cold start (before the
+    // user has any context for what the notifications are for) trains users
+    // to deny and wrecks the notification channel. Permissions are now asked
+    // contextually via the in-app pre-prompt.
+}
+
+/**
+ * Get the device's Expo push token and upsert it into the push_tokens table.
+ * Call this once after the user is authenticated.
+ */
+export async function registerPushToken(userId: string): Promise<void> {
+    try {
+        const { status } = await Notifications.getPermissionsAsync();
+        if (status !== 'granted') return;
+
+        const tokenData = await Notifications.getExpoPushTokenAsync({
+            projectId: EXPO_PROJECT_ID,
+        });
+        const token = tokenData.data;
+
+        await supabase.from('push_tokens').upsert(
+            {
+                user_id: userId,
+                token,
+                platform: Platform.OS,
+                updated_at: new Date().toISOString(),
+            },
+            { onConflict: 'user_id,token' }
+        );
+
+        if (__DEV__) console.log('[Notifications] Push token registered:', token);
+    } catch (err) {
+        if (__DEV__) console.log('[Notifications] Push token registration failed:', err);
     }
 }
 
@@ -44,7 +106,71 @@ async function hasPermission(): Promise<boolean> {
 // ─── Payday ─────────────────────────────────────────────────────────────────
 
 /**
- * Fire an immediate notification when payday is processed.
+ * Schedule a LOCAL OS notification to fire at 00:00:05 on the given payday.
+ *
+ * Unlike a "fire now" toast, this is handed off to the OS (iOS UNUserNotification
+ * centre / Android AlarmManager) so the user gets the alert on payday morning
+ * even if the app has never been opened that day. The atomic balance update
+ * still happens when they next open the app via checkAndProcessPayday().
+ *
+ * Idempotent: uses the fixed ID.PAYDAY identifier, so calling this again
+ * cancels and replaces any previously scheduled payday notification. Call it
+ * whenever next_payday changes (onboarding save, settings update, after a
+ * successful payday processing run).
+ *
+ * No-ops silently if:
+ *   - Notification permission is not granted
+ *   - The payday date is in the past
+ */
+export async function schedulePaydayMidnightNotification(
+    paydayDate: Date,
+    amount: number,
+    currencySymbol: string,
+): Promise<void> {
+    try {
+        if (!(await hasPermission())) return;
+
+        // Cancel any existing payday notification so we always have exactly one
+        await Notifications.cancelScheduledNotificationAsync(ID.PAYDAY).catch(() => {});
+
+        // Build the exact trigger instant: 00:00:05 local time on paydayDate
+        const trigger = new Date(
+            paydayDate.getFullYear(),
+            paydayDate.getMonth(),
+            paydayDate.getDate(),
+            0, 0, 5, 0,
+        );
+
+        // If the midnight moment has already passed, don't schedule anything —
+        // the in-app checkAndProcessPayday run will handle same-day processing.
+        if (trigger.getTime() <= Date.now()) {
+            if (__DEV__) console.log('[Notifications] Payday midnight already passed, skipping schedule.');
+            return;
+        }
+
+        await Notifications.scheduleNotificationAsync({
+            identifier: ID.PAYDAY,
+            content: {
+                title: 'Stash AI',
+                body: `💰 Payday! Your ${currencySymbol}${amount.toLocaleString()} has landed. Time to stash it smart.`,
+                sound: 'default',
+                ...(Platform.OS === 'android' ? { color: '#10B981' } : {}),
+            },
+            trigger: {
+                type: Notifications.SchedulableTriggerInputTypes.DATE,
+                date: trigger,
+            },
+        });
+
+        if (__DEV__) console.log(`[Notifications] Payday notification scheduled for ${trigger.toString()}.`);
+    } catch (err) {
+        if (__DEV__) console.log('[Notifications] Payday notification schedule error:', err);
+    }
+}
+
+/**
+ * @deprecated Use schedulePaydayMidnightNotification. Kept for backward
+ * compatibility — fires an immediate notification.
  */
 export async function schedulePaydayNotification(
     amount: number,
@@ -67,6 +193,18 @@ export async function schedulePaydayNotification(
         if (__DEV__) console.log('[Notifications] Payday notification fired.');
     } catch (err) {
         if (__DEV__) console.log('[Notifications] Payday notification error:', err);
+    }
+}
+
+/**
+ * Cancel any pending payday notification. Use when the user clears their
+ * payday settings.
+ */
+export async function cancelPaydayNotification(): Promise<void> {
+    try {
+        await Notifications.cancelScheduledNotificationAsync(ID.PAYDAY);
+    } catch {
+        // already cancelled
     }
 }
 
@@ -238,6 +376,7 @@ export async function scheduleWeeklySummaryNotification(): Promise<void> {
                 title: 'Stash AI',
                 body: "📊 Your weekly savings summary is ready. See how you did this week and plan for next.",
                 sound: 'default',
+                data: { action: 'weekly_summary' },
                 ...(Platform.OS === 'android' ? { color: '#10B981' } : {}),
             },
             trigger: {

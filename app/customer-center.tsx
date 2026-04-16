@@ -8,6 +8,7 @@ export default function CustomerCenterScreen() {
 
   React.useEffect(() => {
     presentCenter();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const presentCenter = async () => {

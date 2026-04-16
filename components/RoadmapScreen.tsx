@@ -42,6 +42,7 @@ export const RoadmapScreen = () => {
 
     useEffect(() => {
         fetchFeatures();
+        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [activeTab, user]);
 
     const fetchFeatures = async () => {
@@ -71,24 +72,26 @@ export const RoadmapScreen = () => {
         } catch (err) {
             console.warn('Failed to fetch roadmap features', err);
             // Fallback Demo Data if the tables aren't fully set up yet
-            setFeatures([
-                {
-                    id: 'demo1',
-                    title: 'Apple Pencil Support',
-                    description: 'Allow writing numbers naturally into the safe-to-spend inputs with Apple Pencil.',
-                    status: activeTab,
-                    vote_count: 128,
-                    user_voted: false
-                },
-                {
-                    id: 'demo2',
-                    title: 'More Lottie Animations',
-                    description: 'Add satisfying animations when a budget is completely green for the month.',
-                    status: activeTab,
-                    vote_count: 85,
-                    user_voted: true
-                }
-            ]);
+            const demoByStatus: Record<string, RoadmapFeature[]> = {
+                shipped: [
+                    { id: 'demo-shipped-1', title: 'Shared Goals', description: 'Create shared savings goals and invite friends to contribute together with invite codes.', status: 'shipped', vote_count: 214, user_voted: true },
+                    { id: 'demo-shipped-2', title: 'Open Banking Auto-Sync', description: 'Connect your bank directly via Open Banking. Transactions appear automatically.', status: 'shipped', vote_count: 192, user_voted: true },
+                    { id: 'demo-shipped-3', title: 'Debt Payoff Visualiser', description: 'Interactive snowball vs. avalanche chart showing your exact debt-free date.', status: 'shipped', vote_count: 156, user_voted: false },
+                ],
+                in_progress: [
+                    { id: 'demo-ip-1', title: 'Multi-Currency Wallets', description: 'Hold and track balances in multiple currencies with live exchange rate conversion.', status: 'in_progress', vote_count: 142, user_voted: false },
+                ],
+                planned: [
+                    { id: 'demo-planned-0', title: 'Link Your Bank Account', description: 'Connect your bank directly via Open Banking. Transactions, balances, and spending insights will sync automatically — no more manual entry.', status: 'planned', vote_count: 198, user_voted: false },
+                    { id: 'demo-planned-1', title: 'Weekly AI Budget Coach', description: 'Personalised weekly insights from Atlas with one clear, actionable recommendation every Monday.', status: 'planned', vote_count: 128, user_voted: false },
+                    { id: 'demo-planned-2', title: 'Receipt Scanner', description: 'Snap a photo of any receipt and Atlas AI will extract the merchant, amount, and category.', status: 'planned', vote_count: 105, user_voted: false },
+                ],
+                under_review: [
+                    { id: 'demo-ur-1', title: 'Apple Pencil Support', description: 'Allow writing numbers naturally into the safe-to-spend inputs with Apple Pencil.', status: 'under_review', vote_count: 85, user_voted: false },
+                    { id: 'demo-ur-2', title: 'More Lottie Animations', description: 'Add satisfying animations when a budget is completely green for the month.', status: 'under_review', vote_count: 67, user_voted: true },
+                ],
+            };
+            setFeatures(demoByStatus[activeTab] || []);
         } finally {
             setLoading(false);
         }

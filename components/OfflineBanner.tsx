@@ -1,36 +1,44 @@
-import NetInfo from '@react-native-community/netinfo';
 import React, { useEffect, useState } from 'react';
-import { Animated, StyleSheet, Text } from 'react-native';
+import { Animated, StyleSheet, Text, View } from 'react-native';
+import { useNetwork } from '../context/NetworkContext';
 
 export const OfflineBanner: React.FC = () => {
-    const [isOffline, setIsOffline] = useState(false);
-    const slideAnim = useState(() => new Animated.Value(-50))[0];
+    const { isOnline, pendingCount } = useNetwork();
+    const slideAnim = useState(() => new Animated.Value(-60))[0];
+
+    const showBanner = !isOnline || pendingCount > 0;
 
     useEffect(() => {
-        const unsubscribe = NetInfo.addEventListener(state => {
-            const offline = !(state.isConnected && state.isInternetReachable !== false);
-            setIsOffline(offline);
+        Animated.timing(slideAnim, {
+            toValue: showBanner ? 0 : -60,
+            duration: 300,
+            useNativeDriver: true,
+        }).start();
+    }, [showBanner, slideAnim]);
 
-            Animated.timing(slideAnim, {
-                toValue: offline ? 0 : -50,
-                duration: 300,
-                useNativeDriver: true,
-            }).start();
-        });
+    if (!showBanner) return null;
 
-        return () => unsubscribe();
-    }, [slideAnim]);
-
-    if (!isOffline) return null;
+    // When back online but still syncing pending items
+    const isSyncing = isOnline && pendingCount > 0;
 
     return (
         <Animated.View
             style={[
                 styles.banner,
+                isSyncing ? styles.bannerSyncing : styles.bannerOffline,
                 { transform: [{ translateY: slideAnim }] },
             ]}
         >
-            <Text style={styles.text}>No internet connection</Text>
+            <View style={styles.row}>
+                <Text style={styles.dot}>{isOnline ? '🔄' : '📡'}</Text>
+                <Text style={styles.text}>
+                    {isSyncing
+                        ? `Syncing ${pendingCount} offline expense${pendingCount > 1 ? 's' : ''}…`
+                        : pendingCount > 0
+                            ? `No internet · ${pendingCount} expense${pendingCount > 1 ? 's' : ''} saved offline`
+                            : 'No internet connection'}
+                </Text>
+            </View>
         </Animated.View>
     );
 };
@@ -41,12 +49,26 @@ const styles = StyleSheet.create({
         top: 0,
         left: 0,
         right: 0,
-        backgroundColor: '#EF4444',
-        paddingTop: 50, // accounts for status bar
-        paddingBottom: 8,
+        paddingTop: 50,
+        paddingBottom: 10,
+        paddingHorizontal: 16,
         alignItems: 'center',
         zIndex: 9999,
         elevation: 9999,
+    },
+    bannerOffline: {
+        backgroundColor: '#EF4444',
+    },
+    bannerSyncing: {
+        backgroundColor: '#F59E0B',
+    },
+    row: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 6,
+    },
+    dot: {
+        fontSize: 12,
     },
     text: {
         color: '#FFFFFF',

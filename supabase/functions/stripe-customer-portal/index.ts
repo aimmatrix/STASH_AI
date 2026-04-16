@@ -4,14 +4,25 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import Stripe from 'https://esm.sh/stripe@14.19.0?target=deno';
 
-const corsHeaders = {
-    'Access-Control-Allow-Origin': '*',
-    'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
-};
+const ALLOWED_ORIGINS = [
+    'https://stashai.app',
+    'https://www.stashai.app',
+    'http://localhost:8081',
+    'http://localhost:19006',
+];
+
+function getCorsHeaders(req?: Request) {
+    const origin = req?.headers.get('Origin') ?? '';
+    const allowedOrigin = ALLOWED_ORIGINS.includes(origin) ? origin : ALLOWED_ORIGINS[0];
+    return {
+        'Access-Control-Allow-Origin': allowedOrigin,
+        'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+    };
+}
 
 Deno.serve(async (req: Request) => {
     if (req.method === 'OPTIONS') {
-        return new Response('ok', { headers: corsHeaders });
+        return new Response('ok', { headers: getCorsHeaders(req) });
     }
 
     try {
@@ -20,7 +31,7 @@ Deno.serve(async (req: Request) => {
         if (!authHeader) {
             return new Response(
                 JSON.stringify({ error: 'Missing Authorization header' }),
-                { status: 401, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+                { status: 401, headers: { ...getCorsHeaders(req), 'Content-Type': 'application/json' } }
             );
         }
 
@@ -32,7 +43,7 @@ Deno.serve(async (req: Request) => {
         if (!stripeSecretKey) {
             return new Response(
                 JSON.stringify({ error: 'STRIPE_SECRET_KEY not configured' }),
-                { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+                { status: 500, headers: { ...getCorsHeaders(req), 'Content-Type': 'application/json' } }
             );
         }
 
@@ -45,7 +56,7 @@ Deno.serve(async (req: Request) => {
         if (authError || !user) {
             return new Response(
                 JSON.stringify({ error: 'Invalid or expired session' }),
-                { status: 401, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+                { status: 401, headers: { ...getCorsHeaders(req), 'Content-Type': 'application/json' } }
             );
         }
 
@@ -59,7 +70,7 @@ Deno.serve(async (req: Request) => {
         if (!customerRow?.stripe_customer_id) {
             return new Response(
                 JSON.stringify({ error: 'No Stripe customer found. Please subscribe first.' }),
-                { status: 404, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+                { status: 404, headers: { ...getCorsHeaders(req), 'Content-Type': 'application/json' } }
             );
         }
 
@@ -73,14 +84,14 @@ Deno.serve(async (req: Request) => {
 
         return new Response(
             JSON.stringify({ url: portalSession.url }),
-            { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+            { status: 200, headers: { ...getCorsHeaders(req), 'Content-Type': 'application/json' } }
         );
 
     } catch (err: any) {
         console.error('stripe-customer-portal error:', err.message);
         return new Response(
             JSON.stringify({ error: err.message || 'Internal server error' }),
-            { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+            { status: 500, headers: { ...getCorsHeaders(req), 'Content-Type': 'application/json' } }
         );
     }
 });

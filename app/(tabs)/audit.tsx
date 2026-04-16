@@ -1,7 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import * as Calendar from 'expo-calendar';
-import { FileText, RefreshCw } from 'lucide-react-native';
-import React, { useEffect, useRef, useState } from 'react';
+import { useFocusEffect } from '@react-navigation/native';
+import { FileText, PartyPopper, RefreshCw } from 'lucide-react-native';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Animated, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import AIAuditCarousel from '../../components/AIAuditCarousel';
@@ -14,20 +14,26 @@ import { supabase } from '../../lib/supabase';
 
 
 
+interface PaydayBannerState {
+    isPayday: boolean;
+    incomeAmount: number;
+    alreadyProcessed: boolean;
+}
+
 export default function AuditScreen() {
     const { currencySymbol, currencyCode } = useCurrency();
     const [loading, setLoading] = useState(true);
     const [insights, setInsights] = useState<AIInsight[] | null>(null);
-    const [permissionStatus, setPermissionStatus] = useState<string>('undetermined');
     const [allTransactions, setAllTransactions] = useState<any[]>([]);
+    const [subAuditRefreshKey, setSubAuditRefreshKey] = useState(0);
+    const [paydayBanner, setPaydayBanner] = useState<PaydayBannerState | null>(null);
 
 
     // Animation for skeleton
     const pulseAnim = useRef(new Animated.Value(0.3)).current;
 
     useEffect(() => {
-        console.log("AuditScreen v1 loaded"); // Verify new code running
-        Animated.loop(
+Animated.loop(
             Animated.sequence([
                 Animated.timing(pulseAnim, {
                     toValue: 0.6,
@@ -43,17 +49,6 @@ export default function AuditScreen() {
         ).start();
     }, [pulseAnim]);
 
-    const requestPermissions = async () => {
-        try {
-            const { status } = await Calendar.requestCalendarPermissionsAsync();
-            setPermissionStatus(status);
-            return status === 'granted';
-        } catch (error) {
-            console.log('Calendar permission request failed:', error);
-            return false;
-        }
-    };
-
     const fetchReportData = async (forceRefresh = false) => {
         setLoading(true);
         try {
@@ -61,13 +56,48 @@ export default function AuditScreen() {
             const { data: { user } } = await supabase.auth.getUser();
             if (!user) return;
 
-            // 2. Fetch Profile for Balance
+            // 2. Fetch Profile for Balance + payday fields
             const { data: profile } = await supabase
                 .from('profiles')
-                .select('manual_wallet_balance')
+                .select('manual_wallet_balance, monthly_income, next_payday, last_income_processed_at, pay_day')
                 .eq('id', user.id)
                 .single();
             const balance = profile?.manual_wallet_balance || 0;
+
+            // ── Payday detection ─────────────────────────────────────────
+            // Show the celebratory banner if EITHER:
+            //   (a) next_payday is today (pay is landing right now), OR
+            //   (b) last_income_processed_at is today (pay already landed).
+            //
+            // After checkAndProcessPayday runs, next_payday has rolled forward
+            // to next month — so we rely on last_income_processed_at to still
+            // recognise today as "the day the money came in".
+            try {
+                const today = new Date();
+                today.setHours(0, 0, 0, 0);
+
+                const isSameDay = (iso: string | null | undefined): boolean => {
+                    if (!iso) return false;
+                    const d = new Date(iso);
+                    d.setHours(0, 0, 0, 0);
+                    return d.getTime() === today.getTime();
+                };
+
+                const paydayToday = isSameDay(profile?.next_payday);
+                const alreadyProcessedToday = isSameDay(profile?.last_income_processed_at);
+
+                if (paydayToday || alreadyProcessedToday) {
+                    setPaydayBanner({
+                        isPayday: true,
+                        incomeAmount: Number(profile?.monthly_income) || 0,
+                        alreadyProcessed: alreadyProcessedToday,
+                    });
+                } else {
+                    setPaydayBanner(null);
+                }
+            } catch {
+                setPaydayBanner(null);
+            }
 
             // 3. Fetch Transactions (Last 6 Months for chart, last 30 days for report)
             const now = new Date();
@@ -86,9 +116,12 @@ export default function AuditScreen() {
             // Store all transactions for chart
             setAllTransactions(transactions || []);
 
-            // Filter for last 30 days for report
+            // Filter for last 30 days for report, excluding setup/balance entries
             const recentTransactions = (transactions || []).filter(
-                t => new Date(t.created_at) >= last30Days
+                t => new Date(t.created_at) >= last30Days &&
+                    t.category !== 'Initial Setup' &&
+                    t.merchant !== 'Starting Balance' &&
+                    t.description !== 'Starting Balance'
             );
 
             // 4. Generate Insights with Gemini (with Caching + Pro gate)
@@ -106,7 +139,7 @@ export default function AuditScreen() {
                             setInsights(JSON.parse(cachedInsights));
                             setLoading(false);
                             return; // Stop here if we have a cache hit
-                        } catch (e) { /* ignore parse error and re-fetch */ }
+                        } catch { /* ignore parse error and re-fetch */ }
                     }
                 }
 
@@ -144,10 +177,14 @@ export default function AuditScreen() {
         }
     };
 
-    useEffect(() => {
-        fetchReportData();
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, []);
+    // Refresh both AI insights and subscription audit every time the screen comes into focus.
+    // fetchReportData uses smart caching — it only calls the AI if the cache is stale.
+    useFocusEffect(
+        useCallback(() => {
+            fetchReportData();
+            setSubAuditRefreshKey(k => k + 1);
+        }, [])
+    );
 
     if (loading) {
         return (
@@ -180,6 +217,26 @@ export default function AuditScreen() {
                     </Pressable>
                 </View>
 
+                {/* Payday banner — shown when today is payday or payday was
+                    already processed today */}
+                {paydayBanner?.isPayday && (
+                    <View style={styles.paydayBanner}>
+                        <View style={styles.paydayIconWrap}>
+                            <PartyPopper color="#10B981" size={22} />
+                        </View>
+                        <View style={{ flex: 1 }}>
+                            <Text style={styles.paydayTitle}>
+                                🎉 It&apos;s your payday!
+                            </Text>
+                            <Text style={styles.paydaySubtitle}>
+                                {paydayBanner.alreadyProcessed
+                                    ? `${currencySymbol}${paydayBanner.incomeAmount.toLocaleString()} has landed in your account. Start the month strong.`
+                                    : `${currencySymbol}${paydayBanner.incomeAmount.toLocaleString()} is on the way today. Review your budget and plan the month.`}
+                            </Text>
+                        </View>
+                    </View>
+                )}
+
                 {/* Wealth Growth Chart */}
                 <WealthGrowthChart
                     transactions={allTransactions}
@@ -190,7 +247,7 @@ export default function AuditScreen() {
                 <AIAuditCarousel audits={insights || []} />
 
                 {/* AI Subscription Audit */}
-                <SubscriptionAuditCard currencySymbol={currencySymbol} currencyCode={currencyCode} />
+                <SubscriptionAuditCard currencySymbol={currencySymbol} currencyCode={currencyCode} refreshKey={subAuditRefreshKey} />
             </ScrollView>
         </SafeAreaView>
     );
@@ -242,5 +299,37 @@ const styles = StyleSheet.create({
         padding: 8,
         borderRadius: 8,
         marginLeft: 'auto',
+    },
+    paydayBanner: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 14,
+        backgroundColor: 'rgba(16, 185, 129, 0.10)',
+        borderWidth: 1,
+        borderColor: 'rgba(16, 185, 129, 0.35)',
+        borderRadius: 16,
+        padding: 16,
+        marginBottom: 16,
+    },
+    paydayIconWrap: {
+        width: 42,
+        height: 42,
+        borderRadius: 21,
+        backgroundColor: 'rgba(16, 185, 129, 0.18)',
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    paydayTitle: {
+        fontSize: 15,
+        fontWeight: '700',
+        color: '#FFFFFF',
+        fontFamily: 'Inter_700Bold',
+        marginBottom: 3,
+    },
+    paydaySubtitle: {
+        fontSize: 13,
+        color: '#AFBFCC',
+        fontFamily: 'Inter_400Regular',
+        lineHeight: 18,
     },
 });

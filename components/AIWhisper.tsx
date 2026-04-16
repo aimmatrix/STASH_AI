@@ -4,6 +4,7 @@ import { Sparkles } from 'lucide-react-native';
 import { forwardRef, useCallback, useImperativeHandle, useState } from 'react';
 import {
     Animated,
+    Pressable,
     StyleSheet,
     Text,
     View,
@@ -27,6 +28,7 @@ interface BudgetInsightCardProps {
     goals?: Goal[];
     primaryIntent?: string;
     userId?: string;
+    onPress?: () => void;
 }
 
 const INSIGHT_STORAGE_KEY = 'budget_insight_cache_v2';
@@ -47,6 +49,7 @@ export const AIWhisper = forwardRef<AIWhisperRef, BudgetInsightCardProps>(({
     goals = [],
     primaryIntent = 'General',
     userId,
+    onPress,
 }, ref) => {
     const [insight, setInsight] = useState<string | null>(null);
     const [loading, setLoading] = useState(true);
@@ -76,6 +79,7 @@ export const AIWhisper = forwardRef<AIWhisperRef, BudgetInsightCardProps>(({
         useCallback(() => {
             console.log("AIWhisper loaded"); // Verify new code running
             fetchInsight(false);
+            // eslint-disable-next-line react-hooks/exhaustive-deps
         }, [monthlyBudget, weeklySpending, recentTransactions, currencySymbol, startPulse, categoryBudgets, goals, primaryIntent])
     );
 
@@ -169,21 +173,20 @@ export const AIWhisper = forwardRef<AIWhisperRef, BudgetInsightCardProps>(({
                 goalsContext = `Savings Goals:\n${goalLines}`;
             }
 
-            // Zero-data guard: if the user's only transaction is the onboarding
-            // "Starting Balance" seed, there is nothing meaningful to analyse.
-            // Skip Gemini entirely and return a hardcoded welcome string so the
-            // whisper doesn't hallucinate insights from a single data point.
+            // Zero-data guard: if user has no transactions at all, show a welcome message.
+            // For Pro users or users with a primaryIntent (new users), still attempt Gemini
+            // so they get a personalised first whisper.
             const hasOnlyStartingBalance =
                 recentTransactions.length === 1 &&
                 recentTransactions[0].description === 'Starting Balance';
 
             const hasNoTransactions = recentTransactions.length === 0;
 
-            if (hasOnlyStartingBalance || hasNoTransactions) {
+            // Only short-circuit with static welcome for free users with no real data
+            if ((hasOnlyStartingBalance || hasNoTransactions) && !isPro && !primaryIntent) {
                 const welcome =
                     'Welcome to Stash AI. Start logging your expenses or import your bank statement to get your first personalized audit.';
                 setInsight(welcome);
-                // Cache it so we don't re-evaluate on every focus
                 await AsyncStorage.setItem(cacheKey, welcome);
                 return;
             }
@@ -272,22 +275,40 @@ export const AIWhisper = forwardRef<AIWhisperRef, BudgetInsightCardProps>(({
         }
     }
 
+    const cardInner = (
+        <View style={styles.card}>
+            <View style={styles.header}>
+                <Sparkles size={16} color="#10B981" strokeWidth={2.5} />
+                <Text style={styles.headerText}>AI Whisper</Text>
+                {onPress ? (
+                    <Text style={styles.tapHint}>Tap for weekly recap</Text>
+                ) : null}
+            </View>
+
+            {loading && !insight ? (
+                <Animated.View style={[styles.skeleton, { opacity: pulseAnim }]} />
+            ) : showUpgradePrompt ? (
+                <Text style={styles.upgradeText}>Upgrade to Pro to get more insights ✨</Text>
+            ) : (
+                <Animated.Text style={[styles.insightText, backgroundLoading && { opacity: pulseAnim }]}>{insight}</Animated.Text>
+            )}
+        </View>
+    );
+
     return (
         <View style={styles.container}>
-            <View style={styles.card}>
-                <View style={styles.header}>
-                    <Sparkles size={16} color="#10B981" strokeWidth={2.5} />
-                    <Text style={styles.headerText}>AI Whisper</Text>
-                </View>
-
-                {loading && !insight ? (
-                    <Animated.View style={[styles.skeleton, { opacity: pulseAnim }]} />
-                ) : showUpgradePrompt ? (
-                    <Text style={styles.upgradeText}>Upgrade to Pro to get more insights ✨</Text>
-                ) : (
-                    <Animated.Text style={[styles.insightText, backgroundLoading && { opacity: pulseAnim }]}>{insight}</Animated.Text>
-                )}
-            </View>
+            {onPress ? (
+                <Pressable
+                    onPress={onPress}
+                    accessible
+                    accessibilityRole="button"
+                    accessibilityLabel="Open weekly spending recap"
+                >
+                    {cardInner}
+                </Pressable>
+            ) : (
+                cardInner
+            )}
         </View>
     );
 });
@@ -335,6 +356,14 @@ const styles = StyleSheet.create({
         color: '#FFFFFF',
         lineHeight: 22,
         fontFamily: 'Inter_400Regular',
+    },
+    tapHint: {
+        marginLeft: 'auto',
+        fontSize: 10,
+        color: '#666666',
+        fontFamily: 'Inter_400Regular',
+        textTransform: 'none',
+        letterSpacing: 0,
     },
     upgradeText: {
         fontSize: 14,

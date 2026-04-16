@@ -3,13 +3,26 @@ import * as FileSystem from 'expo-file-system';
 import Papa from 'papaparse';
 import React, { useState } from 'react';
 import { ActivityIndicator, Alert, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
-import { supabase } from '../lib/supabase'; // Adjust path as needed
+import { supabase } from '../lib/supabase';
+import { getSubscriptionStatus } from '../lib/subscription';
 
-export default function SmartImportModal() {
+interface Props {
+    /** Called when a free user tries to use the feature — show your paywall here */
+    onPaywallRequest?: () => void;
+}
+
+export default function SmartImportModal({ onPaywallRequest }: Props) {
     const [isUploading, setIsUploading] = useState(false);
 
     const handleFileUpload = async () => {
         try {
+            // Pro gate — free users see the paywall instead
+            const { isPro } = await getSubscriptionStatus().catch(() => ({ isPro: false }));
+            if (!isPro) {
+                onPaywallRequest?.();
+                return;
+            }
+
             // 1. Open the phone's file picker (Restricted to CSVs)
             const result = await DocumentPicker.getDocumentAsync({
                 type: ['text/csv', 'text/comma-separated-values'],
@@ -26,16 +39,13 @@ export default function SmartImportModal() {
 
             // 3. Parse the CSV into an array of objects
             Papa.parse(fileString, {
-                header: true, // Assumes the first row is titles (Date, Description, Amount)
+                header: true,
                 skipEmptyLines: true,
                 complete: async (parsedData: Papa.ParseResult<any>) => {
-                    console.log("Parsed CSV Rows:", parsedData.data.length);
-
-                    // 4. Send this raw data to our Supabase Edge Function (Gemini)
                     await processWithGemini(parsedData.data);
                 },
-                error: (error: any) => {
-                    Alert.alert("Upload Failed", "Could not read the CSV file.");
+                error: (_error: any) => {
+                    Alert.alert('Upload Failed', 'Could not read the CSV file.');
                     setIsUploading(false);
                 }
             });
@@ -48,7 +58,6 @@ export default function SmartImportModal() {
 
     const processWithGemini = async (rawData: any) => {
         try {
-            // Calls the Edge Function we just deployed
             const { data, error } = await supabase.functions.invoke('process-csv', {
                 body: { rawCsvData: rawData },
             });
@@ -56,18 +65,16 @@ export default function SmartImportModal() {
             setIsUploading(false);
 
             if (error) {
-                Alert.alert("Error", "Atlas couldn't process this file right now.");
+                Alert.alert('Something went wrong', 'Atlas couldn\'t process this file right now. Please try again.');
                 console.error(error);
                 return;
             }
 
-            Alert.alert("Success!", `Atlas categorized ${data.count} transactions. They are waiting in your Review Queue!`);
+            Alert.alert('Success!', `Atlas categorized ${data.count} transactions. They are waiting in your Review Queue!`);
 
-            // Optional: Trigger a refresh of your UI here or navigate them to the Swipe Queue
-
-        } catch (error) {
+        } catch {
             setIsUploading(false);
-            Alert.alert("Error", "Something went wrong.");
+            Alert.alert('Something went wrong', 'Please try again.');
         }
     };
 

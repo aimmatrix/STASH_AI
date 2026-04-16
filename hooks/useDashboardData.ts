@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { CATEGORY_EMOJIS } from '../constants/Categories';
 import { DEMO_DASHBOARD_DATA, USE_DEMO_DATA } from '../lib/demoData';
 import { scheduleBankTransactionNotification, scheduleBudgetWarning } from '../lib/notificationService';
+import { cacheDashboardData, getCachedDashboardData, getQueue } from '../lib/offlineQueue';
 import { getUpcomingSubscriptionTotal } from '../lib/subscriptionDetector';
 import { supabase } from '../lib/supabase';
 import { getManualWalletBalance } from '../lib/wallet';
@@ -28,6 +29,7 @@ export interface DashboardData {
     todayWindfall: number;
     upcomingSubsTotal: number;
     primaryIntent: string;
+    yesterdaySafeToSpend: number | undefined;
 }
 
 export interface CategoryBudgetStatus {
@@ -65,10 +67,30 @@ export function useDashboardData() {
         setError(null);
 
         // 15-second timeout guard — if data fetch hangs, stop the spinner
-        const timeoutId = setTimeout(() => {
+        const timeoutId = setTimeout(async () => {
+            // When the fetch times out (likely offline), try to load cached data
+            const cached = await getCachedDashboardData();
+            if (cached) {
+                // Merge any offline-queued transactions into the cached view
+                const queue = await getQueue();
+                if (queue.length > 0) {
+                    const offlineTotal = queue.reduce((s, t) => s + Math.abs(t.amount), 0);
+                    cached.todaySpending = (cached.todaySpending || 0) + offlineTotal;
+                    cached.totalSpentThisMonth = (cached.totalSpentThisMonth || 0) + offlineTotal;
+                    // Add offline items to recent transactions for visibility
+                    const offlineRecent = queue.slice(0, 3).map((t) => ({
+                        id: t.localId,
+                        amount: t.amount,
+                        description: `${t.merchant} (offline)`,
+                        created_at: t.created_at,
+                    }));
+                    cached.recentTransactions = [...offlineRecent, ...(cached.recentTransactions || [])].slice(0, 5);
+                }
+                setData(cached);
+            }
             setLoading(false);
             setRefreshing(false);
-            setError('Data is taking too long to load. Pull down to refresh.');
+            setError(cached ? null : 'Data is taking too long to load. Pull down to refresh.');
         }, 15000);
 
         try {
@@ -167,7 +189,7 @@ export function useDashboardData() {
                 { data: transactions },
                 upcomingSubsTotal,
             ] = await Promise.all([
-                supabase.from('category_budgets').select('category_name, monthly_limit'),
+                supabase.from('category_budgets').select('category_name, monthly_limit').eq('user_id', user.id),
                 supabase.from('pots').select('amount_locked').eq('user_id', user.id),
                 supabase.from('goals').select('current_amount').eq('user_id', user.id),
                 supabase
@@ -247,6 +269,24 @@ export function useDashboardData() {
                 : (monthlyBudget - spentBeforeToday) / daysRemaining;
             const safeToSpend = Math.max(0, dailyAllowance - todaySpending);
 
+            // Yesterday's Safe to Spend — used to show a trend arrow on the dashboard
+            const yesterday = new Date(today);
+            yesterday.setDate(today.getDate() - 1);
+            const yesterdaySpending = allTransactions
+                .filter(t => {
+                    const d = new Date(t.created_at);
+                    return d >= yesterday && d < today && Number(t.amount) < 0;
+                })
+                .reduce((sum, t) => sum + Math.abs(Number(t.amount)), 0);
+            const spentBeforeYesterday = totalSpentThisMonth - todaySpending - yesterdaySpending;
+            const daysRemainingYesterday = Math.max(1, (lastDayOfMonth - (now.getDate() - 1)) + 1);
+            const dailyAllowanceYesterday = monthlyBudget - spentBeforeYesterday <= 0
+                ? 0
+                : (monthlyBudget - spentBeforeYesterday) / daysRemainingYesterday;
+            const yesterdaySafeToSpend: number | undefined = yesterday.getMonth() === now.getMonth()
+                ? Math.max(0, dailyAllowanceYesterday - yesterdaySpending)
+                : undefined;
+
             // totalBalance = wallet + pots (total wealth), walletBalance = spendable cash only
             const totalBalance = walletBalance + totalLocked;
 
@@ -305,7 +345,7 @@ export function useDashboardData() {
                 }
             });
 
-            setData({
+            const dashboardPayload = {
                 monthlyIncome,
                 totalLocked,
                 todaySpending,
@@ -324,11 +364,25 @@ export function useDashboardData() {
                 todayWindfall,
                 upcomingSubsTotal,
                 primaryIntent,
-            });
+                yesterdaySafeToSpend,
+            };
+
+            setData(dashboardPayload);
+
+            // Cache for offline use
+            cacheDashboardData(dashboardPayload).catch(() => {});
 
         } catch (err) {
             console.error('Error fetching dashboard data:', err);
-            setError('Unable to load your data. Please check your connection and try again.');
+
+            // On network failure, try to load cached data
+            const cached = await getCachedDashboardData();
+            if (cached) {
+                setData(cached);
+                setError(null);
+            } else {
+                setError('Unable to load your data. Please check your connection and try again.');
+            }
         } finally {
             clearTimeout(timeoutId);
             if (isRefreshing) {

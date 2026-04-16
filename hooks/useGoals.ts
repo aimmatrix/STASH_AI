@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useState } from 'react';
+import { DeviceEventEmitter } from 'react-native';
 import { DEMO_GOALS, USE_DEMO_DATA } from '../lib/demoData';
+import { GOALS_CHANGED_EVENT } from '../lib/goals';
 import { scheduleGoalReachedNotification } from '../lib/notificationService';
 import { supabase } from '../lib/supabase';
 
 export interface Goal {
     id: string;
+    user_id: string;
     name: string;
     emoji: string;
     target_amount: number;
@@ -13,9 +16,30 @@ export interface Goal {
     percentage: number;
     is_top_goal: boolean;
     target_date?: string | null;
+    is_shared: boolean;
+    invite_code: string | null;
 }
 
 const IS_DEMO = __DEV__ && USE_DEMO_DATA;
+
+interface GoalRow {
+    id: string;
+    user_id: string;
+    name: string | null;
+    emoji: string | null;
+    target_amount: number | string | null;
+    current_amount: number | string | null;
+    created_at: string;
+    is_top_goal: boolean | null;
+    target_date?: string | null;
+    is_shared?: boolean | null;
+    invite_code?: string | null;
+}
+
+interface GoalMembershipRow {
+    goal_id: string;
+    joined_at: string;
+}
 
 export function useGoals() {
     const [goals, setGoals] = useState<Goal[]>(IS_DEMO ? DEMO_GOALS : []);
@@ -24,12 +48,11 @@ export function useGoals() {
     const [currencySymbol, setCurrencySymbol] = useState(IS_DEMO ? '£' : '$');
     const [currencyCode, setCurrencyCode] = useState(IS_DEMO ? 'GBP' : 'USD');
 
-    const calculatePercentage = (current: number, target: number): number => {
-        // Handle edge case where target is 0
-        if (target <= 0) return 0;
-        const percentage = (current / target) * 100;
-        // Cap at 100%
-        return Math.min(percentage, 100);
+    const calculatePercentage = (current: number | null | undefined, target: number | null | undefined): number => {
+        const t = Number(target) || 0;
+        const c = Number(current) || 0;
+        if (t <= 0) return 0;
+        return Math.min((c / t) * 100, 100);
     };
 
     // ... (rest of the code)
@@ -47,17 +70,31 @@ export function useGoals() {
             const { data: { user } } = await supabase.auth.getUser();
 
             if (!user) {
+                setGoals([]);
                 setLoading(false);
                 setRefreshing(false);
                 return;
             }
 
-            // Fetch profile for currency symbol
-            const { data: profile } = await supabase
-                .from('profiles')
-                .select('currency_symbol, currency_code')
-                .eq('id', user.id)
-                .single();
+            const [
+                { data: profile },
+                { data: visibleGoals, error: goalsError },
+                { data: contributorRows, error: contributorError },
+            ] = await Promise.all([
+                supabase
+                    .from('profiles')
+                    .select('currency_symbol, currency_code')
+                    .eq('id', user.id)
+                    .maybeSingle(),
+                supabase
+                    .from('goals')
+                    .select('*')
+                    .order('created_at', { ascending: false }),
+                supabase
+                    .from('goal_contributors')
+                    .select('goal_id, joined_at')
+                    .eq('user_id', user.id),
+            ]);
 
             if (profile?.currency_symbol) {
                 setCurrencySymbol(profile.currency_symbol);
@@ -66,21 +103,37 @@ export function useGoals() {
                 setCurrencyCode(profile.currency_code);
             }
 
-            const { data, error } = await supabase
-                .from('goals')
-                .select('*')
-                .eq('user_id', user.id)
-                .order('created_at', { ascending: false });
-
-            if (error) {
-                console.error('Error fetching goals:', error);
+            if (goalsError) {
+                console.error('Error fetching goals:', goalsError);
                 setLoading(false);
                 setRefreshing(false);
                 return;
             }
 
-            const goalsWithPercentage: Goal[] = (data || []).map(goal => ({
+            if (contributorError) {
+                console.error('Error fetching goal memberships:', contributorError);
+            }
+
+            const membershipByGoalId = new Map(
+                ((contributorRows as GoalMembershipRow[] | null) || []).map((row) => [row.goal_id, row.joined_at])
+            );
+
+            const allGoals = ((visibleGoals as GoalRow[] | null) || [])
+                .slice()
+                .sort((a, b) => {
+                    const aSortDate = a.user_id === user.id
+                        ? a.created_at
+                        : membershipByGoalId.get(a.id) || a.created_at;
+                    const bSortDate = b.user_id === user.id
+                        ? b.created_at
+                        : membershipByGoalId.get(b.id) || b.created_at;
+
+                    return new Date(bSortDate).getTime() - new Date(aSortDate).getTime();
+                });
+
+            const goalsWithPercentage: Goal[] = allGoals.map(goal => ({
                 id: goal.id,
+                user_id: goal.user_id,
                 name: goal.name || 'Untitled Goal',
                 emoji: goal.emoji || '🎯',
                 target_amount: Number(goal.target_amount) || 0,
@@ -92,6 +145,8 @@ export function useGoals() {
                 ),
                 is_top_goal: goal.is_top_goal || false,
                 target_date: goal.target_date || null,
+                is_shared: goal.is_shared || false,
+                invite_code: goal.invite_code || null,
             }));
 
             setGoals(goalsWithPercentage);
@@ -230,6 +285,53 @@ export function useGoals() {
 
     useEffect(() => {
         fetchGoals();
+    }, [fetchGoals]);
+
+    // Listen for goal-change events (e.g. created from the modal "new goal" screen,
+    // where useFocusEffect on the parent may not re-fire on dismiss).
+    useEffect(() => {
+        if (IS_DEMO) return;
+        const sub = DeviceEventEmitter.addListener(GOALS_CHANGED_EVENT, () => {
+            fetchGoals(true);
+        });
+        return () => sub.remove();
+    }, [fetchGoals]);
+
+    // Realtime backstop: refetch whenever owned goals or shared-goal memberships change.
+    useEffect(() => {
+        if (IS_DEMO) return;
+        let isActive = true;
+        let goalsChannel: ReturnType<typeof supabase.channel> | null = null;
+        let membershipsChannel: ReturnType<typeof supabase.channel> | null = null;
+
+        supabase.auth.getUser().then(({ data: { user } }) => {
+            if (!isActive || !user) return;
+
+            goalsChannel = supabase
+                .channel(`goals-${user.id}`)
+                .on(
+                    'postgres_changes',
+                    { event: '*', schema: 'public', table: 'goals', filter: `user_id=eq.${user.id}` },
+                    () => fetchGoals(true),
+                )
+                .subscribe();
+
+            membershipsChannel = supabase
+                .channel(`goal-memberships-${user.id}`)
+                .on(
+                    'postgres_changes',
+                    { event: '*', schema: 'public', table: 'goal_contributors', filter: `user_id=eq.${user.id}` },
+                    () => fetchGoals(true),
+                )
+                .subscribe();
+        });
+
+        return () => {
+            isActive = false;
+
+            if (goalsChannel) supabase.removeChannel(goalsChannel);
+            if (membershipsChannel) supabase.removeChannel(membershipsChannel);
+        };
     }, [fetchGoals]);
 
     const refetch = useCallback(() => fetchGoals(true), [fetchGoals]);

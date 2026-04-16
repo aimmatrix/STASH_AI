@@ -11,7 +11,8 @@ import {
     ShoppingBag,
     Trash2,
     Utensils,
-    X
+    X,
+    ChevronRight
 } from 'lucide-react-native';
 import React, { useCallback, useEffect, useState } from 'react';
 import {
@@ -290,6 +291,7 @@ export function SubscriptionCarousel({ currencySymbol, currencyCode, onUpdate, c
                     <View style={styles.summaryLeft}>
                         <CreditCard size={24} color="#10B981" strokeWidth={1.5} />
                         <Text style={styles.summaryTitle}>Subscriptions</Text>
+                        <ChevronRight size={12} color="#4B5563" style={{ marginLeft: 'auto' }} />
                     </View>
 
                     {subscriptions.length > 0 ? (
@@ -298,11 +300,13 @@ export function SubscriptionCarousel({ currencySymbol, currencyCode, onUpdate, c
                                 {formatMoney(monthlyTotal, currencyCode as CurrencyCode)}
                             </Text>
                             <Text style={styles.summarySub}>{subscriptions.length} active</Text>
+                            <Text style={styles.summaryTapHint}>Tap to manage</Text>
                         </>
                     ) : (
                         <>
                             <Text style={styles.summaryAmount}>--</Text>
-                            <Text style={styles.summarySub}>Tap to manage</Text>
+                            <Text style={styles.summarySub}>No subscriptions</Text>
+                            <Text style={styles.summaryTapHint}>Tap to manage</Text>
                         </>
                     )}
 
@@ -702,7 +706,6 @@ const styles = StyleSheet.create({
     summaryCard: {
         flex: 1,
         flexDirection: 'column',
-        justifyContent: 'center',
         backgroundColor: '#1F2937', // Matches other grid cards
         padding: 20,
         height: '100%', // Fills the container
@@ -758,6 +761,12 @@ const styles = StyleSheet.create({
         fontSize: 12, // Reduced to match label size
         color: '#666666',
         fontWeight: '400',
+    },
+    summaryTapHint: {
+        fontSize: 10,
+        color: '#374151',
+        fontFamily: 'Inter_400Regular',
+        marginTop: 4,
     },
 
 

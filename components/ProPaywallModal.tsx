@@ -16,6 +16,7 @@ import {
 import { PACKAGE_TYPE, PurchasesPackage } from 'react-native-purchases';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { getCurrentOffering, isExpoGo, purchasePackage, restorePurchases } from '../lib/subscription';
+import { Analytics } from '../lib/analytics';
 
 // ─── Pro features ────────────────────────────────────────────────────────────
 
@@ -34,11 +35,9 @@ interface ProPaywallModalProps {
     visible: boolean;
     onClose: () => void;
     onSubscribe?: () => void;
-    /** Pass true for non-UK/EU users — shows the "1 month free when available" notice */
-    bankLinkUnavailable?: boolean;
 }
 
-export function ProPaywallModal({ visible, onClose, onSubscribe, bankLinkUnavailable = false }: ProPaywallModalProps) {
+export function ProPaywallModal({ visible, onClose, onSubscribe }: ProPaywallModalProps) {
     const insets = useSafeAreaInsets();
     const [isPurchasing, setIsPurchasing] = useState(false);
     const [packages, setPackages] = useState<PurchasesPackage[]>([]);
@@ -64,7 +63,10 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, bankLinkUnavail
     };
 
     useEffect(() => {
-        if (visible) fetchOfferings();
+        if (visible) {
+            fetchOfferings();
+            Analytics.paywallViewed();
+        }
     }, [visible]);
 
     // Animations
@@ -90,7 +92,11 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, bankLinkUnavail
             ).start();
         }
 
-        return () => { crownGlow.stopAnimation(); };
+        return () => {
+            fadeAnim.stopAnimation();
+            slideAnim.stopAnimation();
+            crownGlow.stopAnimation();
+        };
     // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [visible]);
 
@@ -126,6 +132,10 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, bankLinkUnavail
             const result = await purchasePackage(activePkg);
             if (result.userCancelled) return;
             if (result.success && result.isPro) {
+                Analytics.subscriptionStarted({
+                    product_id: activePkg.product.identifier,
+                    price: activePkg.product.price,
+                });
                 Alert.alert('Welcome to Stash Pro! 🎉', 'Your premium features are now unlocked. Enjoy your free trial!');
                 onSubscribe?.();
                 onClose();
@@ -212,19 +222,6 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, bankLinkUnavail
                         <Text style={styles.heading}>Unlock Stash Pro</Text>
                         <Text style={styles.subtitle}>Your personal AI financial team.</Text>
 
-                        {/* ── Bank link region notice ─────────────────── */}
-                        {bankLinkUnavailable && (
-                            <View style={styles.regionNotice}>
-                                <Text style={styles.regionNoticeEmoji}>🎁</Text>
-                                <View style={styles.regionNoticeText}>
-                                    <Text style={styles.regionNoticeTitle}>1 Month Free — On Us</Text>
-                                    <Text style={styles.regionNoticeBody}>
-                                        Bank linking isn't in your region yet. When we launch it, you'll get your first month of Pro free — no action needed.
-                                    </Text>
-                                </View>
-                            </View>
-                        )}
-
                         {/* ── Feature list ───────────────────────────────── */}
                         <View style={styles.featureList}>
                             {PRO_FEATURES.map((feature) => (
@@ -249,7 +246,7 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, bankLinkUnavail
                             <View style={styles.planRow}>
                                 {packages.map((p) => {
                                     const isAnnual = p.packageType === PACKAGE_TYPE.ANNUAL;
-                                    const isSelected = selectedPkg?.product.productIdentifier === p.product.productIdentifier;
+                                    const isSelected = selectedPkg?.product.identifier === p.product.identifier;
                                     const pkgIntro = p.product.introPrice;
                                     const pkgTrialDays = (() => {
                                         if (!pkgIntro?.periodNumberOfUnits) return null;
@@ -262,7 +259,7 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, bankLinkUnavail
                                     })();
                                     return (
                                         <Pressable
-                                            key={p.product.productIdentifier}
+                                            key={p.product.identifier}
                                             style={[styles.planCard, isSelected && styles.planCardSelected]}
                                             onPress={() => setSelectedPkg(p)}
                                         >
@@ -576,40 +573,6 @@ const styles = StyleSheet.create({
         color: '#FFFFFF',
         fontFamily: 'Inter_700Bold',
         letterSpacing: 0.3,
-    },
-
-    // Region notice
-    regionNotice: {
-        alignSelf: 'stretch',
-        flexDirection: 'row',
-        alignItems: 'flex-start',
-        gap: 12,
-        backgroundColor: 'rgba(251, 191, 36, 0.08)',
-        borderWidth: 1,
-        borderColor: 'rgba(251, 191, 36, 0.20)',
-        borderRadius: 16,
-        padding: 16,
-        marginBottom: 28,
-    },
-    regionNoticeEmoji: {
-        fontSize: 28,
-        marginTop: 2,
-    },
-    regionNoticeText: {
-        flex: 1,
-        gap: 4,
-    },
-    regionNoticeTitle: {
-        fontSize: 14,
-        fontWeight: '700',
-        color: '#FBBF24',
-        fontFamily: 'Inter_700Bold',
-    },
-    regionNoticeBody: {
-        fontSize: 13,
-        color: '#D1D5DB',
-        fontFamily: 'Inter_400Regular',
-        lineHeight: 18,
     },
 
     // Legal

@@ -13,6 +13,9 @@ import {
     TextInput,
     View,
 } from 'react-native';
+import { KeyboardDoneBar } from './KeyboardDoneBar';
+
+const SIMULATION_INPUT_ACCESSORY_ID = 'simulationInput';
 import Animated, { FadeIn, FadeInDown, FadeOut } from 'react-native-reanimated';
 import { useAuth } from '../context/AuthContext';
 import { simulatePurchase } from '../lib/simulator';
@@ -50,6 +53,7 @@ export function SimulationScreen() {
             }, 2000);
         }
         return () => clearInterval(interval);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [isSimulating]);
 
     const handleSimulate = async () => {
@@ -231,6 +235,7 @@ export function SimulationScreen() {
                         maxLength={150}
                         editable={!isSimulating}
                         onSubmitEditing={handleSimulate}
+                        inputAccessoryViewID={SIMULATION_INPUT_ACCESSORY_ID}
                     />
                     <Pressable
                         style={[
@@ -244,6 +249,7 @@ export function SimulationScreen() {
                     </Pressable>
                 </View>
             )}
+            <KeyboardDoneBar nativeID={SIMULATION_INPUT_ACCESSORY_ID} />
         </KeyboardAvoidingView>
     );
 }

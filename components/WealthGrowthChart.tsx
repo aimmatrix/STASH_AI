@@ -8,6 +8,7 @@ interface Transaction {
     created_at: string;
     is_one_off?: boolean;
     category?: string;
+    merchant?: string | null;
 }
 
 interface WealthGrowthChartProps {
@@ -28,6 +29,13 @@ export function WealthGrowthChart({ transactions, currencySymbol }: WealthGrowth
         let totalOut = 0;
 
         transactions.forEach(t => {
+            // Exclude setup entries and auto-inserted payday income that hasn't actually landed yet
+            if (
+                t.category === 'Initial Setup' ||
+                t.merchant === 'Starting Balance' ||
+                t.description === 'Starting Balance'
+            ) return;
+
             const txDate = new Date(t.created_at);
             if (txDate >= monthStart && txDate <= monthEnd) {
                 const amount = Number(t.amount);
@@ -81,13 +89,13 @@ export function WealthGrowthChart({ transactions, currencySymbol }: WealthGrowth
                 <View style={[styles.card, { backgroundColor: 'rgba(16, 185, 129, 0.15)', borderColor: 'rgba(16, 185, 129, 0.3)' }]}>
                     <Text style={styles.cardIcon}>💰</Text>
                     <Text style={styles.cardLabel}>Money In</Text>
-                    <Text style={[styles.cardValue, { color: '#10B981' }]}>{formatMoney(summary.totalIn)}</Text>
+                    <Text style={[styles.cardValue, { color: '#10B981' }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>{formatMoney(summary.totalIn)}</Text>
                 </View>
 
                 <View style={[styles.card, { backgroundColor: 'rgba(239, 68, 68, 0.15)', borderColor: 'rgba(239, 68, 68, 0.3)' }]}>
                     <Text style={styles.cardIcon}>💸</Text>
                     <Text style={styles.cardLabel}>Money Out</Text>
-                    <Text style={[styles.cardValue, { color: '#EF4444' }]}>{formatMoney(summary.totalOut)}</Text>
+                    <Text style={[styles.cardValue, { color: '#EF4444' }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>{formatMoney(summary.totalOut)}</Text>
                 </View>
             </View>
 

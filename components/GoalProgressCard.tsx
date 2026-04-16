@@ -1,10 +1,4 @@
-import { useEffect } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import {
-    useAnimatedStyle,
-    useSharedValue,
-    withTiming,
-} from 'react-native-reanimated';
 import { formatMoney, type CurrencyCode } from '../constants/Currencies';
 import { Goal } from '../hooks/useGoals';
 import { SavingGoalProgress } from './SavingGoalProgress';
@@ -19,17 +13,6 @@ interface GoalProgressCardProps {
 }
 
 export function GoalProgressCard({ goal, onPress, compact = false, currencySymbol = '$', currencyCode, accessibilityLabel }: GoalProgressCardProps) {
-    const progressWidth = useSharedValue(0);
-
-    // Animate progress bar when percentage changes
-    useEffect(() => {
-        progressWidth.value = withTiming(goal.percentage, { duration: 500 });
-    }, [goal.percentage, progressWidth]);
-
-    const animatedStyle = useAnimatedStyle(() => ({
-        width: `${progressWidth.value}%`,
-    }));
-
     const remaining = goal.target_amount - goal.current_amount;
     const remainingText = remaining > 0 ? `${formatMoney(remaining, currencyCode as CurrencyCode)} to go` : 'Goal reached! 🎉';
 

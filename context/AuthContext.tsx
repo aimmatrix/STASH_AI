@@ -1,11 +1,15 @@
 import * as AppleAuthentication from 'expo-apple-authentication';
 import * as AuthSession from 'expo-auth-session';
+import * as Notifications from 'expo-notifications';
 import * as WebBrowser from 'expo-web-browser';
 import { Session, User } from '@supabase/supabase-js';
 import { useRootNavigationState, useRouter, useSegments } from 'expo-router';
 import React, { createContext, useContext, useEffect, useState } from 'react';
+import { Alert } from 'react-native';
 import { supabase } from '../lib/supabase';
-import { initRevenueCat, logOutRevenueCat } from '../lib/subscription';
+import { initRevenueCat, logOutRevenueCat, resetProSyncState } from '../lib/subscription';
+import { registerPushToken } from '../lib/notificationService';
+import { posthog } from '../lib/posthog';
 
 WebBrowser.maybeCompleteAuthSession();
 
@@ -13,6 +17,14 @@ type AuthContextType = {
     user: User | null;
     session: Session | null;
     isLoading: boolean;
+    /**
+     * True if the initial session check hit the 4s timeout before Supabase
+     * responded. The app is still usable in its signed-out state, but
+     * something about the network/server is off — we surface a banner with
+     * a retry so the user can recover without a full app restart.
+     */
+    sessionCheckTimedOut: boolean;
+    retrySessionCheck: () => void;
     hasCompletedOnboarding: boolean | null;
     setHasCompletedOnboarding: (val: boolean) => void;
     signIn: (email: string, password: string) => Promise<{ error: Error | null }>;
@@ -62,7 +74,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const [user, setUser] = useState<User | null>(null);
     const [session, setSession] = useState<Session | null>(null);
     const [isLoading, setIsLoading] = useState(true);
+    const [sessionCheckTimedOut, setSessionCheckTimedOut] = useState(false);
+    const [retryTick, setRetryTick] = useState(0);
     const [hasCompletedOnboarding, setHasCompletedOnboarding] = useState<boolean | null>(null);
+
+    const retrySessionCheck = () => {
+        setSessionCheckTimedOut(false);
+        setIsLoading(true);
+        setRetryTick((n) => n + 1);
+    };
 
     const fetchProfileStatus = async (userId: string) => {
         try {
@@ -74,8 +94,23 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     };
 
     useEffect(() => {
-        // Check current session
+        // Check current session — with a short timeout guard so the spinner
+        // never hangs indefinitely if Supabase is slow to respond. Cold
+        // starts on flaky networks were leaving users staring at a spinner
+        // for up to 10 seconds; 4 seconds is more than enough for a local
+        // session read, and the auth state listener will still update the
+        // UI once the network call finally resolves in the background.
+        let timedOut = false;
         const checkSession = async () => {
+            const timeoutId = setTimeout(() => {
+                // Force loading to false so the user sees the app instead of a spinner.
+                // Also surface a banner so the user knows auth didn't fully load and
+                // can retry rather than being silently stuck in a logged-out state.
+                timedOut = true;
+                setSessionCheckTimedOut(true);
+                setIsLoading(false);
+            }, 4000);
+
             try {
                 const { data: { session }, error } = await supabase.auth.getSession();
                 if (error) {
@@ -85,7 +120,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                 setUser(session?.user ?? null);
                 if (session?.user) {
                     await fetchProfileStatus(session.user.id);
-                    await initRevenueCat(session.user.id);
+                    posthog.identify(session.user.id, {
+                        $set: { email: session.user.email ?? '' },
+                        $set_once: { first_seen_at: session.user.created_at },
+                    });
+                    // initRevenueCat is non-critical — let it run without blocking the session check
+                    initRevenueCat(session.user.id).catch(() => {});
+                    registerPushToken(session.user.id).catch(() => {});
                 }
             } catch (error: any) {
                 console.error('Auth Session Error:', error);
@@ -95,8 +136,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                     setSession(null);
                     setUser(null);
                     setHasCompletedOnboarding(null);
+                    Alert.alert('Session Expired', 'Your session has expired. Please log in again.');
                 }
             } finally {
+                clearTimeout(timeoutId);
+                // If we got here before the timeout fired, clear the banner
+                // (the real call resolved — all good).
+                if (!timedOut) setSessionCheckTimedOut(false);
                 setIsLoading(false);
             }
         };
@@ -110,11 +156,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
             if (session?.user) {
                 await fetchProfileStatus(session.user.id);
-                // Initialise RevenueCat after Sentry, once we have a logged-in user
-                await initRevenueCat(session.user.id);
+                posthog.identify(session.user.id, {
+                    $set: { email: session.user.email ?? '' },
+                    $set_once: { first_seen_at: session.user.created_at },
+                });
+                // Initialise RevenueCat non-blocking — don't delay navigation on slow init
+                initRevenueCat(session.user.id).catch(() => {});
+                registerPushToken(session.user.id).catch(() => {});
             }
 
             if (_event === 'SIGNED_OUT') {
+                posthog.reset();
+                resetProSyncState();
                 setSession(null);
                 setUser(null);
                 setHasCompletedOnboarding(null);
@@ -122,7 +175,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         });
 
         return () => subscription.unsubscribe();
-    }, []);
+    }, [retryTick]);
 
     useProtectedRoute(user, isLoading, hasCompletedOnboarding);
 
@@ -202,12 +255,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     };
 
     const signOut = async () => {
+        // Cancel all scheduled notifications so old-account reminders don't fire for new users
+        await Notifications.cancelAllScheduledNotificationsAsync().catch(() => {});
         await logOutRevenueCat();
         await supabase.auth.signOut();
     };
 
     return (
-        <AuthContext.Provider value={{ user, session, isLoading, hasCompletedOnboarding, setHasCompletedOnboarding, signIn, signUp, signInWithGoogle, signInWithApple, signOut }}>
+        <AuthContext.Provider value={{ user, session, isLoading, sessionCheckTimedOut, retrySessionCheck, hasCompletedOnboarding, setHasCompletedOnboarding, signIn, signUp, signInWithGoogle, signInWithApple, signOut }}>
             {children}
         </AuthContext.Provider>
     );

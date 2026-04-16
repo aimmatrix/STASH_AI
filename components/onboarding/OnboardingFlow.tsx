@@ -1,15 +1,13 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import * as DocumentPicker from 'expo-document-picker';
+import * as FileSystem from 'expo-file-system/legacy';
 import { LinearGradient } from 'expo-linear-gradient';
-import * as Linking from 'expo-linking';
-import * as WebBrowser from 'expo-web-browser';
-import { Check, ChevronDown, ChevronLeft, ChevronRight, FileText, Lock, Pencil, Sparkles, Trash2, X } from 'lucide-react-native';
+import { Check, ChevronDown, ChevronLeft, ChevronRight, FileText, Pencil, Sparkles, Trash2 } from 'lucide-react-native';
 import React, { useEffect, useRef, useState } from 'react';
 import {
-    ActionSheetIOS,
     ActivityIndicator,
     Alert,
-    Dimensions,
     Keyboard,
     KeyboardAvoidingView,
     LayoutAnimation,
@@ -19,7 +17,6 @@ import {
     StyleSheet,
     Text,
     TextInput,
-    TouchableOpacity,
     UIManager,
     View,
 } from 'react-native';
@@ -34,14 +31,15 @@ import Animated, {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { KeyboardDoneBar } from '../../components/KeyboardDoneBar';
 import { useAuth } from '../../context/AuthContext';
+import { useCurrency } from '../../context/CurrencyContext';
 import { generateStashBudget, StashBudgetResponse } from '../../lib/aiService';
-import { CURRENCY_LIST, isBankLinkSupported } from '../../constants/Currencies';
+import { CURRENCY_LIST } from '../../constants/Currencies';
 import { detectDefaultCurrency } from '../../lib/regionDetector';
-import { getCurrentOffering, getSubscriptionStatus, purchasePackage } from '../../lib/subscription';
+import { getSubscriptionStatus } from '../../lib/subscription';
+import { schedulePaydayMidnightNotification } from '../../lib/notificationService';
+import { Analytics } from '../../lib/analytics';
 import { supabase } from '../../lib/supabase';
 import { ProPaywallModal } from '../ProPaywallModal';
-
-const { width } = Dimensions.get('window');
 
 
 // Enable LayoutAnimation on Android
@@ -50,20 +48,31 @@ if (Platform.OS === 'android' && UIManager.setLayoutAnimationEnabledExperimental
 }
 
 // ─── Step Configuration ──────────────────────────────────────
-const STEPS = [
+// ─── 5-step onboarding (down from 8) ─────────────────────────────────────────
+// Removed: gender, occupation, dependents — not needed to get started and
+// each extra step costs ~10 % of signups. Users can add details in Profile later.
+// Age is kept as it tailors budgeting advice to the user's life stage.
+type Step = {
+    id: string;
+    title: string;
+    subtitle: string;
+    type: string;
+    options?: string[];
+    placeholder?: string;
+};
+
+const STEPS: Step[] = [
     {
         id: 'age',
         title: 'How old are you?',
-        subtitle: 'We use this to benchmark your progress.',
-        type: 'number',
-        placeholder: '28',
+        subtitle: 'This helps us tailor budgeting advice to your life stage.',
+        type: 'age_input',
     },
     {
-        id: 'gender',
-        title: 'How do you identify?',
-        subtitle: 'For personalized financial insights.',
-        type: 'card_selection',
-        options: ['Male', 'Female', 'Non-binary', 'Prefer not to say'],
+        id: 'income_details',
+        title: 'Let\'s set up your income',
+        subtitle: 'This helps us predict your cash flow.',
+        type: 'custom_income',
     },
     {
         id: 'living_situation',
@@ -82,31 +91,6 @@ const STEPS = [
         ],
     },
     {
-        id: 'occupation',
-        title: 'What do you do for work?',
-        subtitle: 'Enter your job title or industry.',
-        type: 'underlined_text',
-        placeholder: 'e.g. Software Engineer',
-    },
-    {
-        id: 'income_details',
-        title: 'Let\'s set up your income',
-        subtitle: 'This helps us predict your cash flow.',
-        type: 'custom_income',
-    },
-    {
-        id: 'bank_connect',
-        title: 'Link Your Bank Account',
-        subtitle: 'Securely connect via Yapily to auto-import transactions and keep your balance in sync.',
-        type: 'bank_connect_pro',
-    },
-    {
-        id: 'smart_import',
-        title: 'Smart Budget Generation',
-        subtitle: 'Skip the manual math. Upload your last 3 months of bank statements (CSV/PDF) and Stash AI will build your perfect budget and detect all subscriptions.',
-        type: 'smart_import_upsell',
-    },
-    {
         id: 'primary_goal',
         title: 'What is your #1 financial goal?',
         subtitle: 'We will prioritize this in your dashboard.',
@@ -121,11 +105,10 @@ const STEPS = [
         ],
     },
     {
-        id: 'dependents',
-        title: 'Do you have dependents?',
-        subtitle: 'Children, family members, or others you support.',
-        type: 'card_selection',
-        options: ['No', 'Yes'],
+        id: 'smart_import',
+        title: 'Smart Budget Generation',
+        subtitle: 'Skip the manual math. Upload your last 3 months of bank statements (PDF or CSV) and Stash AI will build your perfect budget and detect all subscriptions.',
+        type: 'smart_import_upsell',
     },
 ];
 
@@ -206,7 +189,7 @@ function SmartImportStep({ files, analyzing, maxFiles, onAddFile, onRemoveFile, 
             >
                 <Text style={[siStyles.addBtnText, files.length >= maxFiles && siStyles.addBtnTextDisabled]}>
                     {files.length === 0
-                        ? '+ Add Bank Statement (CSV)'
+                        ? '+ Add Bank Statement (CSV or PDF)'
                         : files.length >= maxFiles
                             ? 'Maximum 3 statements reached'
                             : `+ Add Another Statement (${files.length}/${maxFiles})`}
@@ -283,8 +266,11 @@ interface OnboardingFlowProps {
     initialData?: any;
 }
 
+const ONBOARDING_STATE_KEY = 'onboarding_saved_state';
+
 export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps) {
     const { user } = useAuth();
+    const { refreshCurrency } = useCurrency();
     const insets = useSafeAreaInsets();
     const [currentStepIndex, setCurrentStepIndex] = useState(0);
     const [loading, setLoading] = useState(false);
@@ -298,30 +284,50 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
 
     const [formData, setFormData] = useState({
         age: '',
-        gender: '',
         living_situation: '',
         other_living_situation: '',
-        occupation: '',
         monthly_income: '',
         pay_frequency: 'Monthly',
         next_payday: new Date(),
         current_balance: '',
         primary_goal: '',
         other_primary_goal: '',
-        dependents: '',
-        currency_code: defaultCurrency.code, // Store code specifically
-        currency_symbol: defaultCurrency.symbol, // Store symbol specifically
+        currency_code: defaultCurrency.code,
+        currency_symbol: defaultCurrency.symbol,
         ...initialData,
     });
 
-    // Derived: whether the selected currency supports bank linking (UK/EU only)
-    const bankLinkAvailable = isBankLinkSupported(formData.currency_code);
+    // Restore saved onboarding progress on mount (so phone timeout doesn't reset progress)
+    useEffect(() => {
+        AsyncStorage.getItem(ONBOARDING_STATE_KEY).then(saved => {
+            if (!saved) return;
+            try {
+                const { stepIndex, savedFormData } = JSON.parse(saved);
+                if (typeof stepIndex === 'number' && stepIndex > 0) {
+                    setCurrentStepIndex(stepIndex);
+                }
+                if (savedFormData) {
+                    setFormData((prev: typeof formData) => ({
+                        ...prev,
+                        ...savedFormData,
+                        next_payday: savedFormData.next_payday ? new Date(savedFormData.next_payday) : prev.next_payday,
+                    }));
+                }
+            } catch { /* ignore corrupt state */ }
+        });
+    }, []);
+
+    // Persist onboarding progress whenever step changes
+    useEffect(() => {
+        AsyncStorage.setItem(ONBOARDING_STATE_KEY, JSON.stringify({
+            stepIndex: currentStepIndex,
+            savedFormData: { ...formData, next_payday: formData.next_payday.toISOString() },
+        })).catch(() => {});
+    }, [currentStepIndex, formData]);
 
     const [showPaywall, setShowPaywall] = useState(false);
     const [showEndPaywall, setShowEndPaywall] = useState(false);
     const [showDatePicker, setShowDatePicker] = useState(false);
-    const [bankConnecting, setBankConnecting] = useState(false);
-    const [bankConnected, setBankConnected] = useState(false);
 
     const [editedBudget, setEditedBudget] = useState<StashBudgetResponse | null>(null);
     const [expandedCard, setExpandedCard] = useState<'needs' | 'wants' | 'savings' | null>(null);
@@ -332,6 +338,9 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
     const [importedSubscriptions, setImportedSubscriptions] = useState<any[]>([]);
     const [smartImportProRefreshKey, setSmartImportProRefreshKey] = useState(0);
     const SMART_IMPORT_MAX_FILES = 3;
+    const [isNavigating, setIsNavigating] = useState(false);
+    // Track which income field is currently focused so we show raw vs. formatted value
+    const [focusedIncomeField, setFocusedIncomeField] = useState<'monthly_income' | 'current_balance' | null>(null);
 
     const progress = useSharedValue(0);
     const scrollViewRef = useRef<ScrollView>(null);
@@ -343,6 +352,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
         } else {
             progress.value = withTiming(1, { duration: 500 });
         }
+        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [currentStepIndex, step]);
 
     // Seed editable budget from AI result
@@ -350,6 +360,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
         if (aiBudget && !editedBudget) {
             setEditedBudget(JSON.parse(JSON.stringify(aiBudget)));
         }
+        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [aiBudget]);
 
     const updateCategoryAmount = (
@@ -404,20 +415,73 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
         setSmartImportAnalyzing(true);
 
         try {
-            // Read all CSVs
+            // Separate text files and PDFs
             const fileTexts: string[] = [];
+            const filePdfs: string[] = []; // base64 encoded
+
             for (const file of smartImportFiles) {
-                const response = await fetch(file.uri);
-                fileTexts.push(await response.text());
+                const ext = file.name.toLowerCase().split('.').pop();
+                if (ext === 'pdf') {
+                    // Read PDF as base64 for Gemini multimodal
+                    try {
+                        const base64 = await FileSystem.readAsStringAsync(file.uri, {
+                            encoding: FileSystem.EncodingType.Base64,
+                        });
+                        filePdfs.push(base64);
+                    } catch (pdfErr) {
+                        console.error(`Failed to read PDF ${file.name}:`, pdfErr);
+                        Alert.alert('PDF Error', `Could not read "${file.name}". Please export it as CSV or TXT and try again.`);
+                        setSmartImportAnalyzing(false);
+                        return;
+                    }
+                } else {
+                    const response = await fetch(file.uri);
+                    const text = await response.text();
+                    if (!text || text.trim().length < 20) {
+                        Alert.alert('Empty File', `"${file.name}" appears to be empty or unreadable.`);
+                        setSmartImportAnalyzing(false);
+                        return;
+                    }
+                    fileTexts.push(text);
+                }
             }
 
-            // Call edge function
+            // Get current session for explicit auth
+            const { data: { session } } = await supabase.auth.getSession();
+            if (!session) {
+                Alert.alert('Session Expired', 'Please sign in again.');
+                setSmartImportAnalyzing(false);
+                return;
+            }
+
+            // Call edge function with explicit auth header
             const { data, error } = await supabase.functions.invoke('analyze-bank-statement', {
-                body: { file_texts: fileTexts },
+                body: {
+                    file_texts: fileTexts,
+                    file_pdfs: filePdfs,
+                },
+                headers: { Authorization: `Bearer ${session.access_token}` },
             });
 
             if (error || !data?.analysis) {
-                Alert.alert('Analysis Failed', error?.message || 'Could not analyse your statements. Continuing with manual setup.');
+                // Supabase returns FunctionsHttpError on non-2xx with a raw
+                // "Edge Function returned a non-2xx status code" message. The
+                // useful detail is on the response body — parse it out so the
+                // user sees the real reason (e.g. "Pro subscription required",
+                // "File exceeds 10 MB", "All files appear empty").
+                let reason = 'Could not analyse your statements. Continuing with manual setup.';
+                const ctx: any = (error as any)?.context;
+                if (ctx && typeof ctx.json === 'function') {
+                    try {
+                        const body = await ctx.json();
+                        if (body?.error) reason = body.error;
+                    } catch { /* fall through to generic message */ }
+                } else if (data?.error) {
+                    reason = data.error;
+                } else if ((error as any)?.message && !/non-2xx/i.test((error as any).message)) {
+                    reason = (error as any).message;
+                }
+                Alert.alert('Analysis Failed', reason);
                 handleNext();
                 return;
             }
@@ -435,10 +499,40 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                 const toBreakdown = (cats: Record<string, number>) =>
                     Object.entries(cats).map(([category, amount]) => ({ category, amount: Number(amount) }));
 
-                const income = analysis.monthly_income_estimate || parseFloat(formData.monthly_income) || 1;
-                const needsAmt = sb.needs?.total || 0;
-                const wantsAmt = sb.wants?.total || 0;
-                const savingsAmt = sb.savings?.total || 0;
+                // Use the user's set income first, fall back to AI estimate
+                const userIncome = parseFloat(formData.monthly_income) || 0;
+                const aiIncome = analysis.monthly_income_estimate || 0;
+                const income = userIncome > 0 ? userIncome : (aiIncome || 1);
+
+                let needsAmt = sb.needs?.total || 0;
+                let wantsAmt = sb.wants?.total || 0;
+                let savingsAmt = sb.savings?.total || 0;
+
+                // Cap the budget to not exceed monthly income
+                const budgetTotal = needsAmt + wantsAmt + savingsAmt;
+                if (income > 0 && budgetTotal > income) {
+                    const scale = income / budgetTotal;
+                    needsAmt = Math.round(needsAmt * scale);
+                    wantsAmt = Math.round(wantsAmt * scale);
+                    savingsAmt = Math.round(savingsAmt * scale);
+
+                    // Also scale down categories
+                    if (sb.needs?.categories) {
+                        for (const key of Object.keys(sb.needs.categories)) {
+                            sb.needs.categories[key] = Math.round(sb.needs.categories[key] * scale);
+                        }
+                    }
+                    if (sb.wants?.categories) {
+                        for (const key of Object.keys(sb.wants.categories)) {
+                            sb.wants.categories[key] = Math.round(sb.wants.categories[key] * scale);
+                        }
+                    }
+                    if (sb.savings?.categories) {
+                        for (const key of Object.keys(sb.savings.categories)) {
+                            sb.savings.categories[key] = Math.round(sb.savings.categories[key] * scale);
+                        }
+                    }
+                }
 
                 const budget: StashBudgetResponse = {
                     needs: {
@@ -472,6 +566,10 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
     };
 
     const handleNext = async () => {
+        if (isNavigating) return;
+        setIsNavigating(true);
+        await new Promise(resolve => setTimeout(resolve, 300));
+        setIsNavigating(false);
         if (currentStepIndex < STEPS.length - 1) {
             setCurrentStepIndex(prev => prev + 1);
         } else {
@@ -492,94 +590,6 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
         }
     };
 
-    const handleBankConnect = async () => {
-        try {
-            setBankConnecting(true);
-
-            const { data: { session: authSession }, error: sessionError } = await supabase.auth.getSession();
-            if (sessionError || !authSession) {
-                Alert.alert('Sign In Required', 'Please sign in before connecting your bank.');
-                return;
-            }
-
-            const authHeader = `Bearer ${authSession.access_token}`;
-            // Works in both Expo Go (exp://...) and production (stashai://...)
-            const appRedirectUri = Linking.createURL('bank-callback');
-
-            // Step 1: Fetch UK institutions list
-            const { data: listData, error: listError } = await supabase.functions.invoke('yapily-auth', {
-                headers: { Authorization: authHeader },
-                body: {},
-            });
-            console.log('[Yapily] listError:', listError?.message);
-            console.log('[Yapily] listData:', JSON.stringify(listData));
-
-            // Handle both { institutions: [...] } and { data: { institutions: [...] } }
-            const rawInstitutions = listData?.institutions ?? listData?.data?.institutions;
-
-            if (listError || !rawInstitutions?.length) {
-                Alert.alert('Error', 'Could not load banks. Please try again.');
-                return;
-            }
-
-            const institutions: { id: string; name: string }[] = rawInstitutions;
-
-            // Step 2: Let user pick a bank
-            const pickInstitution = (): Promise<{ id: string; name: string } | null> =>
-                new Promise((resolve) => {
-                    const names = institutions.map((i) => i.name);
-                    ActionSheetIOS.showActionSheetWithOptions(
-                        { options: [...names, 'Cancel'], cancelButtonIndex: names.length, title: 'Select your bank' },
-                        (index) => resolve(index === names.length ? null : institutions[index]),
-                    );
-                });
-
-            const chosen = await pickInstitution();
-            if (!chosen) return;
-
-            // Step 3: Get Yapily authorisation URL
-            const { data, error: functionError } = await supabase.functions.invoke('yapily-auth', {
-                headers: { Authorization: authHeader },
-                body: { institution_id: chosen.id, app_redirect_uri: appRedirectUri },
-            });
-
-            if (functionError || !data?.url) {
-                const rawError: string = data?.error || functionError?.message || '';
-                const isCredentialsError = rawError.includes('credentials not found') || rawError.includes('404');
-                Alert.alert(
-                    isCredentialsError ? 'Bank Not Available' : 'Connection Failed',
-                    isCredentialsError
-                        ? 'This bank isn\'t available for linking right now. Please choose a different bank or skip this step.'
-                        : 'Failed to start bank connection. Please try again.',
-                );
-                return;
-            }
-
-            // Step 4: Open Yapily consent flow
-            const result = await WebBrowser.openAuthSessionAsync(data.url, appRedirectUri);
-
-            if (result.type !== 'success') return;
-
-            const [, query] = result.url.split('?');
-            const params = new URLSearchParams(query ?? '');
-
-            if (params.get('error')) {
-                Alert.alert('Connection Cancelled', 'Bank connection was cancelled or failed. Please try again.');
-                return;
-            }
-
-            if (params.get('success') === 'true') {
-                setBankConnected(true);
-                Alert.alert('Bank Connected!', 'Your bank account is connected. Transactions are being imported.');
-            }
-        } catch (error: any) {
-            console.error(error);
-            Alert.alert('Error', error?.message || 'Something went wrong connecting your bank.');
-        } finally {
-            setBankConnecting(false);
-        }
-    };
-
     const handleGeneratePlan = async () => {
         Keyboard.dismiss(); // Dismiss keyboard before showing loading/plan
         setAnalyzing(true);
@@ -587,17 +597,15 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
 
         try {
             const income = parseFloat(formData.monthly_income) || 0;
-            const age = parseInt(formData.age) || 0;
-            const dependents = formData.dependents === 'Yes';
 
             const budget = await generateStashBudget({
-                age,
-                occupation: formData.occupation,
+                age: parseInt(formData.age) || 0,
+                occupation: '',
                 income,
                 living_situation: formData.living_situation,
-                currency_symbol: currencySymbol, // Use detected symbol
+                currency_symbol: currencySymbol,
                 primary_goal: formData.primary_goal,
-                dependents,
+                dependents: false,
             });
 
             setAiBudget(budget);
@@ -731,9 +739,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                 .from('profiles')
                 .update({
                     age: parseInt(formData.age) || null,
-                    gender: formData.gender,
                     living_situation,
-                    occupation: formData.occupation,
                     monthly_income: parseFloat(formData.monthly_income) || 0,
                     pay_frequency,
                     next_payday,
@@ -742,7 +748,6 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                         : new Date(formData.next_payday).getDate(),
                     manual_wallet_balance: currentBalance,
                     primary_goal,
-                    dependents: formData.dependents === 'Yes',
                     currency_code: formData.currency_code,
                     currency_symbol: formData.currency_symbol,
                     has_completed_onboarding: true,
@@ -752,6 +757,17 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                 .eq('id', activeUser.id);
 
             if (profileError) throw profileError;
+
+            // ── Schedule OS-level midnight payday notification ────────────────
+            // This is the one that fires at 00:00 even if the app is closed.
+            // Uses the fixed PAYDAY identifier so it replaces any existing one.
+            if (formData.next_payday instanceof Date && income > 0) {
+                schedulePaydayMidnightNotification(
+                    formData.next_payday,
+                    income,
+                    currencySymbol,
+                ).catch(() => {});
+            }
 
             // ── Step 3: Populate category_budgets from AI breakdown ───────────
             // The dashboard reads from category_budgets table, not budget_limits JSON.
@@ -794,10 +810,44 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                 await supabase
                     .from('recurring_payments')
                     .upsert(subRows, { onConflict: 'user_id,name', ignoreDuplicates: true });
+
+                // Also add to subscriptions table so they appear in billing/audit tabs
+                const today = new Date();
+                for (const sub of importedSubscriptions) {
+                    const { data: existing } = await supabase
+                        .from('subscriptions')
+                        .select('id')
+                        .eq('user_id', activeUser!.id)
+                        .eq('merchant', sub.name)
+                        .limit(1);
+                    if (!existing || existing.length === 0) {
+                        await supabase.from('subscriptions').insert({
+                            user_id: activeUser!.id,
+                            name: sub.name,
+                            merchant: sub.name,
+                            amount: sub.amount,
+                            cycle: (sub.frequency === 'yearly' || sub.frequency === 'annual') ? 'annual' : 'monthly',
+                            category: 'Subscriptions',
+                            billing_day: today.getDate(),
+                            next_billing_date: sub.next_due_date || subRows[0]?.next_due_date,
+                            is_active: true,
+                        });
+                    }
+                }
             }
+
+            // Clear saved onboarding progress on completion
+            AsyncStorage.removeItem(ONBOARDING_STATE_KEY).catch(() => {});
+
+            // Refresh CurrencyContext so the app immediately reflects the user's chosen currency
+            await refreshCurrency().catch(() => {});
 
             // Show end-of-onboarding paywall only if not already Pro
             const { isPro: alreadyPro } = await getSubscriptionStatus();
+            Analytics.onboardingCompleted({
+                living_situation: formData.living_situation,
+                primary_goal: formData.primary_goal,
+            });
             if (alreadyPro) {
                 onComplete();
             } else {
@@ -815,11 +865,29 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
         setFormData((prev: any) => ({ ...prev, [field]: value }));
     };
 
+    // Format a raw numeric string with thousands-separators for display
+    const formatWithCommas = (raw: string): string => {
+        const stripped = raw.replace(/,/g, '');
+        const num = parseFloat(stripped);
+        if (isNaN(num)) return raw;
+        // Only show decimals if the user typed them
+        const hasDot = stripped.includes('.');
+        if (hasDot) {
+            const [intPart, decPart] = stripped.split('.');
+            return `${Number(intPart).toLocaleString()}.${decPart}`;
+        }
+        return num.toLocaleString();
+    };
+
     const currentStep = STEPS[currentStepIndex];
     const isStepValid = () => {
         const val = formData[currentStep.id];
         if (currentStep.type === 'smart_import_upsell') return true;
-        if (currentStep.type === 'bank_connect_pro') return true;
+
+        if (currentStep.type === 'age_input') {
+            const age = parseInt(formData.age);
+            return !isNaN(age) && age >= 13 && age <= 120;
+        }
 
         if (currentStep.type === 'custom_income') {
             return parseFloat(formData.monthly_income) > 0 &&
@@ -859,9 +927,6 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                                 ]}
                                 onPress={() => {
                                     updateField(currentStep.id, option);
-                                    if (option !== 'Other') {
-                                        setTimeout(handleNext, 150);
-                                    }
                                 }}
                             >
                                 <Text
@@ -903,9 +968,6 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                                 ]}
                                 onPress={() => {
                                     updateField(currentStep.id, option);
-                                    if (option !== 'Other') {
-                                        setTimeout(handleNext, 150);
-                                    }
                                 }}
                             >
                                 <Text
@@ -935,6 +997,26 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                     </View>
                 );
 
+            case 'age_input':
+                return (
+                    <View style={styles.inputWrapper}>
+                        <TextInput
+                            style={styles.largeInput}
+                            value={formData.age}
+                            onChangeText={(text) => {
+                                const cleaned = text.replace(/[^0-9]/g, '').slice(0, 3);
+                                updateField('age', cleaned);
+                            }}
+                            placeholder="e.g. 25"
+                            placeholderTextColor="#666"
+                            keyboardType="number-pad"
+                            autoFocus
+                            returnKeyType="done"
+                            inputAccessoryViewID="onboardingInput"
+                        />
+                    </View>
+                );
+
             case 'currency':
                 return (
                     <View style={styles.inputWrapper}>
@@ -957,10 +1039,13 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                 return (
                     <View style={{ gap: 32 }}>
                         <View>
-                            <Text style={styles.fieldLabel}>Currency</Text>
+                            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                                <Text style={styles.fieldLabel}>Currency</Text>
+                                <Text style={{ fontSize: 12, color: '#10B981', fontFamily: 'Inter_500Medium' }}>Scroll to see more →</Text>
+                            </View>
                             <ScrollView
                                 horizontal
-                                showsHorizontalScrollIndicator={false}
+                                showsHorizontalScrollIndicator={true}
                                 contentContainerStyle={{ gap: 8, paddingVertical: 4 }}
                             >
                                 {CURRENCY_LIST.map((c) => (
@@ -993,13 +1078,20 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                                 <Text style={styles.currencyPrefix}>{currencySymbol}</Text>
                                 <TextInput
                                     style={styles.largeInput}
-                                    value={formData.monthly_income}
-                                    onChangeText={(text) => updateField('monthly_income', text)}
-                                    placeholder="0.00"
+                                    value={focusedIncomeField === 'monthly_income'
+                                        ? formData.monthly_income
+                                        : (formData.monthly_income ? formatWithCommas(formData.monthly_income) : '')}
+                                    onChangeText={(text) => updateField('monthly_income', text.replace(/,/g, ''))}
+                                    placeholder="0"
                                     placeholderTextColor="#666"
                                     keyboardType="decimal-pad"
-                                    autoFocus
-                                    onFocus={() => scrollViewRef.current?.scrollTo({ y: 120, animated: true })}
+                                    returnKeyType="done"
+                                    inputAccessoryViewID="onboardingInput"
+                                    onFocus={() => {
+                                        setFocusedIncomeField('monthly_income');
+                                        scrollViewRef.current?.scrollTo({ y: 120, animated: true });
+                                    }}
+                                    onBlur={() => setFocusedIncomeField(null)}
                                 />
                             </View>
                         </View>
@@ -1011,12 +1103,20 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                                 <Text style={styles.currencyPrefix}>{currencySymbol}</Text>
                                 <TextInput
                                     style={styles.largeInput}
-                                    value={formData.current_balance}
-                                    onChangeText={(text) => updateField('current_balance', text)}
-                                    placeholder="0.00"
+                                    value={focusedIncomeField === 'current_balance'
+                                        ? formData.current_balance
+                                        : (formData.current_balance ? formatWithCommas(formData.current_balance) : '')}
+                                    onChangeText={(text) => updateField('current_balance', text.replace(/,/g, ''))}
+                                    placeholder="0"
                                     placeholderTextColor="#666"
                                     keyboardType="decimal-pad"
-                                    onFocus={() => scrollViewRef.current?.scrollToEnd({ animated: true })}
+                                    returnKeyType="done"
+                                    inputAccessoryViewID="onboardingInput"
+                                    onFocus={() => {
+                                        setFocusedIncomeField('current_balance');
+                                        scrollViewRef.current?.scrollToEnd({ animated: true });
+                                    }}
+                                    onBlur={() => setFocusedIncomeField(null)}
                                 />
                             </View>
                         </View>
@@ -1048,10 +1148,11 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                                 <Pressable
                                     style={styles.datePickerButton}
                                     onPress={() => {
+                                        Keyboard.dismiss();
                                         setShowDatePicker(true);
-                                        // Scroll down so the date picker is fully visible
+                                        // Scroll down enough to show the date picker without overshooting
                                         setTimeout(() => {
-                                            scrollViewRef.current?.scrollToEnd({ animated: true });
+                                            scrollViewRef.current?.scrollTo({ y: 420, animated: true });
                                         }, 300);
                                     }}
                                 >
@@ -1080,70 +1181,6 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                                 )}
                             </View>
                         </View>
-                    </View>
-                );
-
-            case 'bank_connect_pro':
-                if (!bankLinkAvailable) {
-                    return (
-                        <View style={styles.bankConnectContainer}>
-                            <View style={styles.bankIconCircle}>
-                                <Text style={{ fontSize: 48 }}>🌍</Text>
-                            </View>
-                            <Text style={styles.bankConnectedTitle}>Coming Soon to Your Region</Text>
-                            <Text style={styles.bankConnectedSubtext}>
-                                We're currently working on adding this feature to your region. Your balance has been saved from the previous step.
-                            </Text>
-                            <Pressable style={styles.proButton} onPress={handleNext}>
-                                <Text style={styles.proButtonText}>Continue</Text>
-                            </Pressable>
-                        </View>
-                    );
-                }
-                return (
-                    <View style={styles.bankConnectContainer}>
-                        {bankConnected ? (
-                            <Animated.View entering={FadeIn} style={styles.bankConnectedState}>
-                                <View style={styles.bankConnectedIcon}>
-                                    <Text style={{ fontSize: 48 }}>🏦</Text>
-                                    <View style={styles.bankConnectedCheckmark}>
-                                        <Check size={16} color="#000" />
-                                    </View>
-                                </View>
-                                <Text style={styles.bankConnectedTitle}>Bank Connected!</Text>
-                                <Text style={styles.bankConnectedSubtext}>
-                                    Your transactions are being imported.
-                                </Text>
-                            </Animated.View>
-                        ) : (
-                            <>
-                                <View style={styles.bankGraphic}>
-                                    <View style={styles.bankIconCircle}>
-                                        <Text style={{ fontSize: 48 }}>🏦</Text>
-                                    </View>
-                                    <View style={styles.bankStripeLabel}>
-                                        <Lock size={12} color="#10B981" />
-                                        <Text style={styles.bankStripeLabelText}>Secured by Yapily</Text>
-                                    </View>
-                                </View>
-
-                                <Pressable
-                                    style={[styles.proButton, bankConnecting && { opacity: 0.6 }]}
-                                    onPress={handleBankConnect}
-                                    disabled={bankConnecting}
-                                >
-                                    {bankConnecting ? (
-                                        <ActivityIndicator color="#000" />
-                                    ) : (
-                                        <Text style={styles.proButtonText}>🏦 Connect Bank Account</Text>
-                                    )}
-                                </Pressable>
-
-                                <Pressable style={styles.skipLink} onPress={handleNext}>
-                                    <Text style={styles.skipLinkText}>Skip & enter balance manually</Text>
-                                </Pressable>
-                            </>
-                        )}
                     </View>
                 );
 
@@ -1187,7 +1224,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                         placeholderTextColor="#666"
                         autoFocus
                         inputAccessoryViewID="onboardingInput"
-                        onFocus={() => setTimeout(() => scrollViewRef.current?.scrollToEnd({ animated: true }), 300)}
+                        onFocus={() => setTimeout(() => scrollViewRef.current?.scrollTo({ y: 0, animated: true }), 200)}
                     />
                 );
 
@@ -1314,11 +1351,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
     };
 
     return (
-        <KeyboardAvoidingView
-            behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-            keyboardVerticalOffset={Platform.OS === 'ios' ? 0 : 30}
-            style={styles.container}
-        >
+        <View style={styles.container}>
             <LinearGradient
                 colors={['#111827', '#111827']}
                 style={styles.container}
@@ -1344,6 +1377,11 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                 </View>
 
                 {/* Content */}
+                <KeyboardAvoidingView
+                    behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+                    keyboardVerticalOffset={Platform.OS === 'ios' ? 120 : 30}
+                    style={{ flex: 1 }}
+                >
                 <ScrollView
                     ref={scrollViewRef}
                     contentContainerStyle={styles.scrollContent}
@@ -1367,9 +1405,17 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                         renderPlanStep()
                     )}
                 </ScrollView>
+                </KeyboardAvoidingView>
 
-                {/* Footer Actions */}
-                <View style={[styles.footer, { paddingBottom: insets.bottom + 20 }]}>
+                {/* Footer Actions — fixed at bottom, never pushed by keyboard */}
+                <View style={[styles.footer, {
+                    position: 'absolute',
+                    bottom: 0,
+                    left: 0,
+                    right: 0,
+                    paddingBottom: insets.bottom + 20,
+                    backgroundColor: '#111827',
+                }]}>
                     {!analyzing && ( // Hide back button during analysis
                         <Pressable
                             style={[
@@ -1391,11 +1437,12 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                                 styles.nextButton,
                                 step === 'plan' && styles.finishButton,
                                 (step === 'form' && !isStepValid()) && styles.disabledButton,
+                                isNavigating && styles.disabledButton,
                             ]}
                             onPress={step === 'form' ? handleNext : handleFinalSave}
-                            disabled={(step === 'form' && !isStepValid()) || loading}
+                            disabled={(step === 'form' && !isStepValid()) || loading || isNavigating}
                         >
-                            {loading ? (
+                            {loading || isNavigating ? (
                                 <ActivityIndicator color="#000" />
                             ) : step === 'plan' ? (
                                 <Text style={styles.finishButtonText}>Save Plan</Text>
@@ -1433,7 +1480,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                 />
 
             </LinearGradient>
-        </KeyboardAvoidingView>
+        </View>
     );
 }
 
@@ -1538,8 +1585,6 @@ const styles = StyleSheet.create({
         fontSize: 24,
         color: '#FFF',
         fontFamily: 'Inter_500Medium',
-        borderBottomWidth: 2,
-        borderBottomColor: '#222',
         paddingVertical: 12,
     },
     // Card Selection
@@ -1941,75 +1986,6 @@ const styles = StyleSheet.create({
         fontSize: 14,
         fontFamily: 'Inter_500Medium',
         textDecorationLine: 'underline',
-    },
-    // Bank Connect Pro
-    bankConnectContainer: {
-        alignItems: 'center',
-        justifyContent: 'center',
-        paddingVertical: 40,
-        paddingHorizontal: 20,
-    },
-    bankGraphic: {
-        alignItems: 'center',
-        marginBottom: 48,
-    },
-    bankIconCircle: {
-        width: 120,
-        height: 120,
-        borderRadius: 60,
-        backgroundColor: '#111',
-        alignItems: 'center',
-        justifyContent: 'center',
-        borderWidth: 1,
-        borderColor: '#222',
-        marginBottom: 16,
-    },
-    bankStripeLabel: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 6,
-        backgroundColor: 'rgba(16, 185, 129, 0.1)',
-        paddingHorizontal: 12,
-        paddingVertical: 6,
-        borderRadius: 20,
-    },
-    bankStripeLabelText: {
-        color: '#10B981',
-        fontSize: 12,
-        fontFamily: 'Inter_500Medium',
-    },
-    bankConnectedState: {
-        alignItems: 'center',
-        paddingVertical: 20,
-    },
-    bankConnectedIcon: {
-        position: 'relative',
-        marginBottom: 24,
-    },
-    bankConnectedCheckmark: {
-        position: 'absolute',
-        bottom: -4,
-        right: -4,
-        width: 28,
-        height: 28,
-        borderRadius: 14,
-        backgroundColor: '#10B981',
-        alignItems: 'center',
-        justifyContent: 'center',
-        borderWidth: 3,
-        borderColor: '#000',
-    },
-    bankConnectedTitle: {
-        fontSize: 22,
-        color: '#10B981',
-        fontFamily: 'Inter_700Bold',
-        marginBottom: 8,
-    },
-    bankConnectedSubtext: {
-        fontSize: 15,
-        color: '#888',
-        fontFamily: 'Inter_400Regular',
-        textAlign: 'center',
     },
     paywallOverlay: {
         position: 'absolute',

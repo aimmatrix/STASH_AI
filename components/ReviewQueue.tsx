@@ -3,6 +3,9 @@ import LottieView from 'lottie-react-native';
 import { Check, Edit2, Zap } from 'lucide-react-native';
 import React, { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Dimensions, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { KeyboardDoneBar } from './KeyboardDoneBar';
+
+const REVIEW_INPUT_ACCESSORY_ID = 'reviewQueueInput';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
     Extrapolation,
@@ -57,6 +60,7 @@ export const ReviewQueue = () => {
     useEffect(() => {
         fetchUnverified();
         fetchCategories();
+        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [user]);
 
     const fetchCategories = async () => {
@@ -378,6 +382,7 @@ export const ReviewQueue = () => {
                         placeholder="e.g. AMZN* or UBER *EATS"
                         placeholderTextColor="#555"
                         autoCapitalize="characters"
+                        inputAccessoryViewID={REVIEW_INPUT_ACCESSORY_ID}
                     />
 
                     <Text style={[styles.ruleLabel, { marginTop: 16 }]}>Assign Category</Text>
@@ -428,6 +433,7 @@ export const ReviewQueue = () => {
                     </Pressable>
                 </BottomSheetView>
             </BottomSheet>
+            <KeyboardDoneBar nativeID={REVIEW_INPUT_ACCESSORY_ID} />
         </View>
     );
 };

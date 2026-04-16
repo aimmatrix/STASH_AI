@@ -15,6 +15,7 @@ export default function GoalsLayout() {
                     presentation: 'modal',
                 }}
             />
+            <Stack.Screen name="[id]" />
         </Stack>
     );
 }

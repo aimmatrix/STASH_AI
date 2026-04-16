@@ -12,6 +12,16 @@ interface AtlasResponse {
 }
 
 export const safeParseGeminiResponse = (rawResponse: string): AtlasResponse => {
+    // If it's not JSON-shaped at all, return as plain chat text
+    const trimmed = rawResponse.trim();
+    if (!trimmed.startsWith('{')) {
+        return {
+            type: 'chat',
+            text_reply: rawResponse,
+            simulation_data: null,
+        };
+    }
+
     try {
         // 1. Strip out markdown code blocks if Gemini includes them
         let cleanString = rawResponse.replace(/```json/g, '').replace(/```/g, '').trim();
@@ -21,17 +31,24 @@ export const safeParseGeminiResponse = (rawResponse: string): AtlasResponse => {
 
         // 3. Validate the minimum required fields
         if (!parsed.type || !parsed.text_reply) {
-            throw new Error("Missing required Atlas fields");
+            // Has some JSON shape but missing required fields — return raw content
+            return {
+                type: 'chat',
+                text_reply: parsed.text_reply || parsed.text || rawResponse,
+                simulation_data: null,
+            };
         }
 
         return parsed as AtlasResponse;
     } catch (error) {
-        if (__DEV__) console.warn("Atlas failed to parse JSON, falling back to safe mode:", error);
+        if (__DEV__) console.warn("Atlas failed to parse JSON, falling back to plain text:", error);
 
-        // Fallback: Prevent the app from crashing by returning a standard chat message
+        // Fallback: Return the raw response as plain text rather than a confusing error
         return {
             type: 'chat',
-            text_reply: "I had a little trouble calculating that exact simulation, but I'm here to help. Could you rephrase the numbers for me?",
+            text_reply: rawResponse.length > 20
+                ? rawResponse.replace(/[{}"]/g, '').trim().slice(0, 500)
+                : rawResponse,
             simulation_data: null,
         };
     }

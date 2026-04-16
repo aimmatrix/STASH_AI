@@ -1,0 +1,955 @@
+import BottomSheet, { BottomSheetScrollView, BottomSheetTextInput } from '@gorhom/bottom-sheet';
+import * as Haptics from 'expo-haptics';
+import { useLocalSearchParams, useRouter } from 'expo-router';
+import { ChevronLeft, Crown, Share2, UserMinus, Users } from 'lucide-react-native';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+    ActivityIndicator,
+    Alert,
+    Keyboard,
+    Platform,
+    Pressable,
+    RefreshControl,
+    ScrollView,
+    Share,
+    StyleSheet,
+    Text,
+    View,
+} from 'react-native';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { useAuth } from '../../../context/AuthContext';
+import { useCurrency } from '../../../context/CurrencyContext';
+import { emitGoalsChanged } from '../../../lib/goals';
+import { supabase } from '../../../lib/supabase';
+import { KeyboardDoneBar } from '../../../components/KeyboardDoneBar';
+
+const CONTRIBUTION_INPUT_ID = 'contributionInput';
+
+// ── Types ────────────────────────────────────────────────────────────────────
+
+interface GoalDetail {
+    id: string;
+    user_id: string;
+    name: string;
+    emoji: string;
+    target_amount: number;
+    current_amount: number;
+    invite_code: string;
+    target_date: string | null;
+    created_at: string;
+    share_history_start_at: string;
+}
+
+interface Contributor {
+    user_id: string;
+    email: string;
+    display_name: string;
+    is_creator: boolean;
+    joined_at: string;
+}
+
+interface Contribution {
+    id: string;
+    contributor_id: string;
+    display_name: string;
+    is_creator: boolean;
+    amount: number;
+    note: string | null;
+    created_at: string;
+}
+
+// ── Helpers ──────────────────────────────────────────────────────────────────
+
+const AVATAR_COLORS = [
+    '#10B981', '#3B82F6', '#8B5CF6', '#F59E0B',
+    '#EF4444', '#EC4899', '#06B6D4', '#84CC16',
+];
+
+function avatarColor(userId: string): string {
+    let hash = 0;
+    for (let i = 0; i < userId.length; i++) {
+        hash = userId.charCodeAt(i) + ((hash << 5) - hash);
+    }
+    return AVATAR_COLORS[Math.abs(hash) % AVATAR_COLORS.length];
+}
+
+function initials(displayName: string): string {
+    const parts = displayName.trim().split(/\s+/);
+    if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
+    return displayName.slice(0, 2).toUpperCase();
+}
+
+function timeAgo(dateStr: string): string {
+    const diff = Date.now() - new Date(dateStr).getTime();
+    const mins = Math.floor(diff / 60000);
+    const hours = Math.floor(diff / 3600000);
+    const days = Math.floor(diff / 86400000);
+    if (mins < 1) return 'Just now';
+    if (mins < 60) return `${mins}m ago`;
+    if (hours < 24) return `${hours}h ago`;
+    if (days === 1) return 'Yesterday';
+    if (days < 7) return `${days} days ago`;
+    return new Date(dateStr).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+}
+
+// ── Screen ───────────────────────────────────────────────────────────────────
+
+export default function SharedGoalDetailScreen() {
+    const { id } = useLocalSearchParams<{ id: string }>();
+    const router = useRouter();
+    const { user } = useAuth();
+    const { currencySymbol } = useCurrency();
+
+    const [goal, setGoal] = useState<GoalDetail | null>(null);
+    const [contributors, setContributors] = useState<Contributor[]>([]);
+    const [contributions, setContributions] = useState<Contribution[]>([]);
+    const [callerIsCreator, setCallerIsCreator] = useState(false);
+    const [loading, setLoading] = useState(true);
+    const [refreshing, setRefreshing] = useState(false);
+
+    // Add contribution sheet
+    const addSheetRef = useRef<BottomSheet>(null);
+    const [amount, setAmount] = useState('');
+    const [note, setNote] = useState('');
+    const [submitting, setSubmitting] = useState(false);
+
+    // ── Data fetching ──────────────────────────────────────────────────────
+
+    const loadDetail = useCallback(async (isRefreshing = false) => {
+        if (!id) return;
+        if (isRefreshing) setRefreshing(true);
+        else setLoading(true);
+
+        try {
+            const { data, error } = await supabase.rpc('get_shared_goal_detail', {
+                p_goal_id: id,
+            });
+
+            if (error || !data || data.error) {
+                if (data?.error === 'not_a_member') {
+                    Alert.alert('Access Denied', 'You are not a member of this goal.');
+                    router.back();
+                    return;
+                }
+                Alert.alert('Error', 'Could not load goal details.');
+                router.back();
+                return;
+            }
+
+            setGoal(data.goal);
+            setContributors(data.contributors || []);
+            setContributions(data.contributions || []);
+            setCallerIsCreator(data.caller_is_creator);
+        } catch {
+            Alert.alert('Error', 'Could not load goal details.');
+            router.back();
+        } finally {
+            setLoading(false);
+            setRefreshing(false);
+        }
+    }, [id, router]);
+
+    useEffect(() => { loadDetail(); }, [loadDetail]);
+
+    // ── Actions ────────────────────────────────────────────────────────────
+
+    const handleShareInvite = () => {
+        if (!goal) return;
+        const deepLink = `stashai://join-goal/${goal.invite_code}`;
+        Share.share({
+            // message shown on all platforms; url is iOS-only tappable link
+            message: `Join my "${goal.name}" savings goal on Stash! 🎯\n\nUse invite code: ${goal.invite_code}\n\nOr tap to join directly: ${deepLink}`,
+            url: deepLink, // iOS: shown as a tappable link below the message
+        });
+    };
+
+    const handleRemoveContributor = (contributor: Contributor) => {
+        Alert.alert(
+            'Remove Member',
+            `Remove ${contributor.display_name} from this goal? Their past contributions will remain in the history.`,
+            [
+                { text: 'Cancel', style: 'cancel' },
+                {
+                    text: 'Remove',
+                    style: 'destructive',
+                    onPress: async () => {
+                        const { error } = await supabase
+                            .from('goal_contributors')
+                            .delete()
+                            .eq('goal_id', goal!.id)
+                            .eq('user_id', contributor.user_id);
+
+                        if (error) {
+                            Alert.alert('Error', 'Could not remove member.');
+                        } else {
+                            emitGoalsChanged({ reason: 'membership_changed', goalId: goal!.id });
+                            await loadDetail(true);
+                        }
+                    },
+                },
+            ]
+        );
+    };
+
+    const handleAddContribution = async () => {
+        const amt = parseFloat(amount);
+        if (isNaN(amt) || amt <= 0) {
+            Alert.alert('Invalid Amount', 'Please enter an amount greater than zero.');
+            return;
+        }
+        if (!goal || !user) return;
+
+        Keyboard.dismiss();
+        setSubmitting(true);
+
+        try {
+            // 1. Update goal total + log group contribution via RPC
+            const { data, error: rpcError } = await supabase.rpc(
+                'add_shared_goal_contribution',
+                {
+                    p_goal_id: goal.id,
+                    p_amount: amt,
+                    p_note: note.trim() || null,
+                }
+            );
+
+            if (rpcError || !data?.success) {
+                Alert.alert('Error', data?.message || 'Could not add contribution.');
+                return;
+            }
+
+            // 2. Insert personal transaction so it flows through the balance trigger
+            await supabase.from('transactions').insert({
+                user_id: user.id,
+                amount: -Math.abs(amt),
+                merchant: `Contributed to ${goal.name}`,
+                category: 'Goal',
+                created_at: new Date().toISOString(),
+            });
+
+            await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+
+            // 3. Notify other group members (fire-and-forget)
+            const callerContributor = contributors.find((c) => c.user_id === user.id);
+            const callerName = callerContributor?.display_name ?? user.email ?? 'Someone';
+            supabase.functions.invoke('notify-goal-contribution', {
+                body: {
+                    goal_id: goal.id,
+                    contributor_id: user.id,
+                    contributor_name: callerName.split(' ')[0],
+                    amount: amt,
+                    goal_name: goal.name,
+                    goal_emoji: goal.emoji,
+                    currency_symbol: currencySymbol,
+                },
+            }).catch(() => {}); // non-blocking — notification failure shouldn't block UX
+
+            // Check if goal is now reached
+            const newTotal = (goal.current_amount ?? 0) + amt;
+            const goalJustReached = newTotal >= goal.target_amount && goal.current_amount < goal.target_amount;
+
+            setAmount('');
+            setNote('');
+            addSheetRef.current?.close();
+
+            if (goalJustReached) {
+                await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
+                Alert.alert('🎉 Goal Reached!', `"${goal.name}" has hit its target! Amazing work team.`);
+            }
+
+            emitGoalsChanged({ reason: 'updated', goalId: goal.id });
+            await loadDetail(true);
+        } catch {
+            Alert.alert('Error', 'Something went wrong. Please try again.');
+        } finally {
+            setSubmitting(false);
+        }
+    };
+
+    // ── Progress helpers ───────────────────────────────────────────────────
+
+    const percentage = goal
+        ? Math.min(100, Math.round((goal.current_amount / goal.target_amount) * 100))
+        : 0;
+
+    const fmt = (n: number) =>
+        `${currencySymbol}${n.toLocaleString('en-GB', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}`;
+
+    // ── Loading state ──────────────────────────────────────────────────────
+
+    if (loading) {
+        return (
+            <View style={styles.loadingContainer}>
+                <ActivityIndicator size="large" color="#10B981" />
+            </View>
+        );
+    }
+
+    if (!goal) return null;
+
+    // ── Render ─────────────────────────────────────────────────────────────
+
+    return (
+        <GestureHandlerRootView style={{ flex: 1 }}>
+            <SafeAreaView style={styles.container} edges={['top']}>
+
+                {/* ── Header ── */}
+                <View style={styles.header}>
+                    <Pressable style={styles.backBtn} onPress={() => router.back()}>
+                        <ChevronLeft color="#FFFFFF" size={28} />
+                    </Pressable>
+                    <View style={styles.headerCenter}>
+                        <Text style={styles.headerEmoji}>{goal.emoji}</Text>
+                        <Text style={styles.headerTitle} numberOfLines={1}>{goal.name}</Text>
+                    </View>
+                    <Pressable style={styles.shareBtn} onPress={handleShareInvite}>
+                        <Share2 color="#10B981" size={22} />
+                    </Pressable>
+                </View>
+
+                {/* ── Scrollable content ── */}
+                <ScrollView
+                    style={{ flex: 1 }}
+                    contentContainerStyle={styles.scrollContent}
+                    refreshControl={
+                        <RefreshControl
+                            refreshing={refreshing}
+                            onRefresh={() => loadDetail(true)}
+                            tintColor="#10B981"
+                            colors={['#10B981']}
+                        />
+                    }
+                >
+                    {/* Progress card */}
+                    <View style={styles.progressCard}>
+                        <View style={styles.amountRow}>
+                            <Text style={styles.currentAmount}>{fmt(goal.current_amount)}</Text>
+                            <Text style={styles.targetAmount}>of {fmt(goal.target_amount)}</Text>
+                        </View>
+
+                        <View style={styles.progressBarBg}>
+                            <View style={[styles.progressBarFill, { width: `${percentage}%` as any }]} />
+                        </View>
+
+                        <View style={styles.progressMeta}>
+                            <Text style={styles.percentageText}>{percentage}% complete</Text>
+                            {goal.target_date && (
+                                <Text style={styles.targetDateText}>
+                                    🗓 {new Date(goal.target_date).toLocaleDateString('en-GB', {
+                                        day: 'numeric', month: 'short', year: 'numeric'
+                                    })}
+                                </Text>
+                            )}
+                        </View>
+
+                        {percentage >= 100 && (
+                            <View style={styles.completedBanner}>
+                                <Text style={styles.completedBannerText}>🎉 Goal Reached!</Text>
+                            </View>
+                        )}
+
+                        {/* Tracking notice */}
+                        <View style={styles.trackingNotice}>
+                            <Text style={styles.trackingNoticeText}>
+                                📊 Tracking only — no real money moves yet
+                            </Text>
+                        </View>
+                    </View>
+
+                    {/* Contributors */}
+                    <View style={styles.section}>
+                        <View style={styles.sectionHeader}>
+                            <View style={styles.sectionTitleRow}>
+                                <Users color="#10B981" size={16} />
+                                <Text style={styles.sectionTitle}>
+                                    Members ({contributors.length})
+                                </Text>
+                            </View>
+                            {callerIsCreator && (
+                                <Pressable onPress={handleShareInvite} style={styles.inviteChip}>
+                                    <Text style={styles.inviteChipText}>+ Invite</Text>
+                                </Pressable>
+                            )}
+                        </View>
+
+                        <ScrollView
+                            horizontal
+                            showsHorizontalScrollIndicator={false}
+                            contentContainerStyle={styles.contributorsRow}
+                        >
+                            {contributors.map((c) => (
+                                <View key={c.user_id} style={styles.contributorItem}>
+                                    <View style={[styles.avatar, { backgroundColor: avatarColor(c.user_id) }]}>
+                                        <Text style={styles.avatarInitials}>{initials(c.display_name)}</Text>
+                                        {c.is_creator && (
+                                            <View style={styles.crownBadge}>
+                                                <Crown color="#F59E0B" size={10} fill="#F59E0B" />
+                                            </View>
+                                        )}
+                                    </View>
+                                    <Text style={styles.contributorName} numberOfLines={1}>
+                                        {c.display_name.split(' ')[0]}
+                                    </Text>
+                                    {callerIsCreator && !c.is_creator && (
+                                        <Pressable
+                                            onPress={() => handleRemoveContributor(c)}
+                                            style={styles.removeBtn}
+                                            hitSlop={8}
+                                        >
+                                            <UserMinus color="#EF4444" size={14} />
+                                        </Pressable>
+                                    )}
+                                </View>
+                            ))}
+                        </ScrollView>
+                    </View>
+
+                    {/* Contribution history */}
+                    <View style={styles.section}>
+                        <View style={styles.sectionHeader}>
+                            <Text style={styles.sectionTitle}>Contributions</Text>
+                        </View>
+
+                        {contributions.length === 0 ? (
+                            <View style={styles.emptyHistory}>
+                                <Text style={styles.emptyHistoryText}>
+                                    No contributions yet.{'\n'}Be the first to add to this goal!
+                                </Text>
+                            </View>
+                        ) : (
+                            <View style={styles.historyList}>
+                                {contributions.map((c) => (
+                                    <View key={c.id} style={styles.historyRow}>
+                                        <View style={[styles.historyAvatar, { backgroundColor: avatarColor(c.contributor_id) }]}>
+                                            <Text style={styles.historyAvatarInitials}>{initials(c.display_name)}</Text>
+                                        </View>
+                                        <View style={styles.historyDetails}>
+                                            <View style={styles.historyTopRow}>
+                                                <Text style={styles.historyName}>
+                                                    {c.display_name.split(' ')[0]}
+                                                    {c.is_creator ? ' 👑' : ''}
+                                                </Text>
+                                                <Text style={styles.historyAmount}>
+                                                    +{fmt(c.amount)}
+                                                </Text>
+                                            </View>
+                                            {c.note && (
+                                                <Text style={styles.historyNote}>{c.note}</Text>
+                                            )}
+                                            <Text style={styles.historyTime}>{timeAgo(c.created_at)}</Text>
+                                        </View>
+                                    </View>
+                                ))}
+                            </View>
+                        )}
+                    </View>
+
+                    {/* Bottom padding so content clears the footer */}
+                    <View style={{ height: 100 }} />
+                </ScrollView>
+
+                {/* ── Fixed footer: Add Contribution ── */}
+                <View style={styles.footer}>
+                    <Pressable
+                        style={styles.addContributionBtn}
+                        onPress={() => {
+                            setAmount('');
+                            setNote('');
+                            addSheetRef.current?.expand();
+                        }}
+                    >
+                        <Text style={styles.addContributionBtnText}>Add Contribution</Text>
+                    </Pressable>
+                </View>
+
+                {/* ── Add Contribution Bottom Sheet ── */}
+                <BottomSheet
+                    ref={addSheetRef}
+                    index={-1}
+                    snapPoints={['52%']}
+                    enablePanDownToClose
+                    backgroundStyle={styles.sheetBg}
+                    handleIndicatorStyle={styles.sheetHandle}
+                    keyboardBehavior="interactive"
+                    keyboardBlurBehavior="restore"
+                    android_keyboardInputMode="adjustResize"
+                >
+                    <BottomSheetScrollView
+                        contentContainerStyle={styles.sheetContent}
+                        keyboardShouldPersistTaps="handled"
+                    >
+                        <View style={styles.sheetHeader}>
+                            <Text style={styles.sheetTitle}>Add Contribution</Text>
+                            <Pressable
+                                onPress={() => { Keyboard.dismiss(); addSheetRef.current?.close(); }}
+                                style={styles.sheetCancelBtn}
+                            >
+                                <Text style={styles.sheetCancelText}>Cancel</Text>
+                            </Pressable>
+                        </View>
+
+                        <Text style={styles.sheetGoalName}>{goal.emoji} {goal.name}</Text>
+
+                        {/* Amount */}
+                        <View style={styles.inputGroup}>
+                            <Text style={styles.inputLabel}>Amount</Text>
+                            <View style={styles.inputWithPrefix}>
+                                <Text style={styles.inputPrefix}>{currencySymbol}</Text>
+                                <BottomSheetTextInput
+                                    style={[styles.input, styles.inputPrefixed]}
+                                    placeholder="0.00"
+                                    placeholderTextColor="#666666"
+                                    value={amount}
+                                    onChangeText={setAmount}
+                                    keyboardType="decimal-pad"
+                                    returnKeyType="next"
+                                    inputAccessoryViewID={CONTRIBUTION_INPUT_ID}
+                                />
+                            </View>
+                        </View>
+
+                        {/* Note (optional) */}
+                        <View style={styles.inputGroup}>
+                            <Text style={styles.inputLabel}>Note (optional)</Text>
+                            <BottomSheetTextInput
+                                style={styles.input}
+                                placeholder="e.g. Monthly savings"
+                                placeholderTextColor="#666666"
+                                value={note}
+                                onChangeText={setNote}
+                                returnKeyType="done"
+                                onSubmitEditing={() => Keyboard.dismiss()}
+                                inputAccessoryViewID={CONTRIBUTION_INPUT_ID}
+                                maxLength={80}
+                            />
+                        </View>
+
+                        {/* Tracking notice */}
+                        <View style={styles.sheetTrackingNotice}>
+                            <Text style={styles.sheetTrackingText}>
+                                📊 This records a contribution for tracking. It will also log as an expense in your own transactions.
+                            </Text>
+                        </View>
+
+                        <Pressable
+                            style={[styles.submitBtn, submitting && styles.submitBtnDisabled]}
+                            onPress={handleAddContribution}
+                            disabled={submitting}
+                        >
+                            {submitting ? (
+                                <ActivityIndicator color="#000000" />
+                            ) : (
+                                <Text style={styles.submitBtnText}>Confirm Contribution</Text>
+                            )}
+                        </Pressable>
+                    </BottomSheetScrollView>
+                    <KeyboardDoneBar nativeID={CONTRIBUTION_INPUT_ID} />
+                </BottomSheet>
+            </SafeAreaView>
+        </GestureHandlerRootView>
+    );
+}
+
+// ── Styles ────────────────────────────────────────────────────────────────────
+
+const styles = StyleSheet.create({
+    container: {
+        flex: 1,
+        backgroundColor: '#111827',
+    },
+    loadingContainer: {
+        flex: 1,
+        backgroundColor: '#111827',
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    // Header
+    header: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        paddingHorizontal: 16,
+        paddingVertical: 12,
+        borderBottomWidth: 1,
+        borderBottomColor: '#1A1A1A',
+    },
+    backBtn: {
+        width: 44,
+        height: 44,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    headerCenter: {
+        flex: 1,
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 8,
+    },
+    headerEmoji: {
+        fontSize: 22,
+    },
+    headerTitle: {
+        fontSize: 18,
+        fontFamily: 'Inter-SemiBold',
+        color: '#FFFFFF',
+        flexShrink: 1,
+    },
+    shareBtn: {
+        width: 44,
+        height: 44,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    // Scroll
+    scrollContent: {
+        padding: 20,
+        gap: 20,
+    },
+    // Progress card
+    progressCard: {
+        backgroundColor: '#1F2937',
+        borderRadius: 16,
+        padding: 20,
+        gap: 12,
+        borderWidth: 1,
+        borderColor: '#1A1A1A',
+    },
+    amountRow: {
+        flexDirection: 'row',
+        alignItems: 'baseline',
+        gap: 6,
+    },
+    currentAmount: {
+        fontSize: 28,
+        fontFamily: 'Inter_700Bold',
+        color: '#FFFFFF',
+    },
+    targetAmount: {
+        fontSize: 16,
+        fontFamily: 'Inter_400Regular',
+        color: '#666666',
+    },
+    progressBarBg: {
+        height: 8,
+        backgroundColor: '#374151',
+        borderRadius: 4,
+        overflow: 'hidden',
+    },
+    progressBarFill: {
+        height: '100%',
+        backgroundColor: '#10B981',
+        borderRadius: 4,
+    },
+    progressMeta: {
+        flexDirection: 'row',
+        justifyContent: 'space-between',
+    },
+    percentageText: {
+        fontSize: 13,
+        color: '#10B981',
+        fontFamily: 'Inter_400Regular',
+    },
+    targetDateText: {
+        fontSize: 13,
+        color: '#888888',
+        fontFamily: 'Inter_400Regular',
+    },
+    completedBanner: {
+        backgroundColor: '#10B98120',
+        borderRadius: 8,
+        paddingVertical: 8,
+        alignItems: 'center',
+        borderWidth: 1,
+        borderColor: '#10B98140',
+    },
+    completedBannerText: {
+        fontSize: 14,
+        color: '#10B981',
+        fontFamily: 'Inter_600SemiBold',
+    },
+    trackingNotice: {
+        backgroundColor: '#1E3A2F',
+        borderRadius: 8,
+        paddingHorizontal: 12,
+        paddingVertical: 8,
+        borderWidth: 1,
+        borderColor: '#10B98130',
+    },
+    trackingNoticeText: {
+        fontSize: 12,
+        color: '#6EE7B7',
+        fontFamily: 'Inter_400Regular',
+        textAlign: 'center',
+    },
+    // Sections
+    section: {
+        gap: 12,
+    },
+    sectionHeader: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+    },
+    sectionTitleRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 6,
+    },
+    sectionTitle: {
+        fontSize: 16,
+        fontFamily: 'Inter_600SemiBold',
+        color: '#FFFFFF',
+    },
+    inviteChip: {
+        backgroundColor: '#10B98120',
+        borderRadius: 20,
+        paddingHorizontal: 12,
+        paddingVertical: 5,
+        borderWidth: 1,
+        borderColor: '#10B981',
+    },
+    inviteChipText: {
+        fontSize: 13,
+        color: '#10B981',
+        fontFamily: 'Inter_600SemiBold',
+    },
+    // Contributors
+    contributorsRow: {
+        gap: 16,
+        paddingVertical: 4,
+    },
+    contributorItem: {
+        alignItems: 'center',
+        gap: 6,
+        width: 60,
+    },
+    avatar: {
+        width: 52,
+        height: 52,
+        borderRadius: 26,
+        alignItems: 'center',
+        justifyContent: 'center',
+        position: 'relative',
+    },
+    avatarInitials: {
+        fontSize: 18,
+        fontFamily: 'Inter_700Bold',
+        color: '#FFFFFF',
+    },
+    crownBadge: {
+        position: 'absolute',
+        top: -4,
+        right: -4,
+        backgroundColor: '#111827',
+        borderRadius: 10,
+        width: 20,
+        height: 20,
+        alignItems: 'center',
+        justifyContent: 'center',
+        borderWidth: 1.5,
+        borderColor: '#F59E0B',
+    },
+    contributorName: {
+        fontSize: 12,
+        color: '#CCCCCC',
+        fontFamily: 'Inter_400Regular',
+        textAlign: 'center',
+    },
+    removeBtn: {
+        marginTop: -2,
+    },
+    // History
+    emptyHistory: {
+        alignItems: 'center',
+        paddingVertical: 24,
+    },
+    emptyHistoryText: {
+        fontSize: 14,
+        color: '#555555',
+        textAlign: 'center',
+        fontFamily: 'Inter_400Regular',
+        lineHeight: 22,
+    },
+    historyList: {
+        gap: 12,
+    },
+    historyRow: {
+        flexDirection: 'row',
+        alignItems: 'flex-start',
+        gap: 12,
+        backgroundColor: '#1F2937',
+        borderRadius: 12,
+        padding: 14,
+        borderWidth: 1,
+        borderColor: '#1A1A1A',
+    },
+    historyAvatar: {
+        width: 36,
+        height: 36,
+        borderRadius: 18,
+        alignItems: 'center',
+        justifyContent: 'center',
+        flexShrink: 0,
+    },
+    historyAvatarInitials: {
+        fontSize: 13,
+        fontFamily: 'Inter_700Bold',
+        color: '#FFFFFF',
+    },
+    historyDetails: {
+        flex: 1,
+        gap: 2,
+    },
+    historyTopRow: {
+        flexDirection: 'row',
+        justifyContent: 'space-between',
+        alignItems: 'center',
+    },
+    historyName: {
+        fontSize: 14,
+        fontFamily: 'Inter_600SemiBold',
+        color: '#FFFFFF',
+    },
+    historyAmount: {
+        fontSize: 15,
+        fontFamily: 'Inter_700Bold',
+        color: '#10B981',
+    },
+    historyNote: {
+        fontSize: 13,
+        color: '#888888',
+        fontFamily: 'Inter_400Regular',
+        marginTop: 2,
+    },
+    historyTime: {
+        fontSize: 12,
+        color: '#555555',
+        fontFamily: 'Inter_400Regular',
+        marginTop: 2,
+    },
+    // Footer
+    footer: {
+        paddingHorizontal: 20,
+        paddingBottom: Platform.OS === 'ios' ? 28 : 20,
+        paddingTop: 12,
+        borderTopWidth: 1,
+        borderTopColor: '#1A1A1A',
+        backgroundColor: '#111827',
+    },
+    addContributionBtn: {
+        backgroundColor: '#10B981',
+        borderRadius: 12,
+        paddingVertical: 16,
+        alignItems: 'center',
+    },
+    addContributionBtnText: {
+        fontSize: 16,
+        fontFamily: 'Inter_700Bold',
+        color: '#000000',
+    },
+    // Add contribution bottom sheet
+    sheetBg: {
+        backgroundColor: '#1F2937',
+    },
+    sheetHandle: {
+        backgroundColor: '#666666',
+    },
+    sheetContent: {
+        padding: 24,
+        gap: 18,
+        paddingBottom: 40,
+    },
+    sheetHeader: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+    },
+    sheetTitle: {
+        fontSize: 20,
+        fontFamily: 'Inter_700Bold',
+        color: '#FFFFFF',
+    },
+    sheetCancelBtn: {
+        paddingVertical: 6,
+        paddingHorizontal: 4,
+    },
+    sheetCancelText: {
+        fontSize: 15,
+        color: '#9CA3AF',
+        fontFamily: 'Inter_400Regular',
+    },
+    sheetGoalName: {
+        fontSize: 15,
+        color: '#888888',
+        fontFamily: 'Inter_400Regular',
+        marginTop: -6,
+    },
+    inputGroup: {
+        gap: 8,
+    },
+    inputLabel: {
+        fontSize: 14,
+        color: '#FFFFFF',
+        fontFamily: 'Inter_600SemiBold',
+        marginLeft: 4,
+    },
+    input: {
+        backgroundColor: '#111827',
+        borderRadius: 12,
+        paddingHorizontal: 16,
+        paddingVertical: 14,
+        fontSize: 16,
+        color: '#FFFFFF',
+        borderWidth: 1,
+        borderColor: '#222222',
+    },
+    inputWithPrefix: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        backgroundColor: '#111827',
+        borderRadius: 12,
+        borderWidth: 1,
+        borderColor: '#222222',
+    },
+    inputPrefix: {
+        fontSize: 16,
+        color: '#10B981',
+        fontFamily: 'Inter_600SemiBold',
+        paddingLeft: 16,
+    },
+    inputPrefixed: {
+        flex: 1,
+        borderWidth: 0,
+        backgroundColor: 'transparent',
+    },
+    sheetTrackingNotice: {
+        backgroundColor: '#1E3A2F',
+        borderRadius: 10,
+        paddingHorizontal: 14,
+        paddingVertical: 10,
+        borderWidth: 1,
+        borderColor: '#10B98140',
+    },
+    sheetTrackingText: {
+        fontSize: 13,
+        color: '#6EE7B7',
+        fontFamily: 'Inter_400Regular',
+        lineHeight: 18,
+        textAlign: 'center',
+    },
+    submitBtn: {
+        backgroundColor: '#10B981',
+        borderRadius: 12,
+        paddingVertical: 16,
+        alignItems: 'center',
+    },
+    submitBtnDisabled: {
+        opacity: 0.5,
+    },
+    submitBtnText: {
+        fontSize: 16,
+        fontFamily: 'Inter_700Bold',
+        color: '#000000',
+    },
+});

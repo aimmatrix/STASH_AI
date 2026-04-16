@@ -11,7 +11,7 @@ type Props = {
 export function SocialAuthButtons({ onError }: Props) {
     const { signInWithGoogle, signInWithApple } = useAuth();
     const [googleLoading, setGoogleLoading] = useState(false);
-    const [appleLoading, setAppleLoading] = useState(false);
+    const [, setAppleLoading] = useState(false);
 
     const handleGoogle = async () => {
         onError('');

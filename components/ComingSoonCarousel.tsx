@@ -1,13 +1,27 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Haptics from 'expo-haptics';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Lock, Sparkles } from 'lucide-react-native';
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Alert, Dimensions, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useAuth } from '../context/AuthContext';
+import { supabase } from '../lib/supabase';
+
+const WAITLIST_STORAGE_KEY = 'roadmap_waitlist_joined';
 
 const SCREEN_WIDTH = Dimensions.get('window').width;
 const CARD_WIDTH = SCREEN_WIDTH * 0.75;
 
 const COMING_SOON_FEATURES = [
+    {
+        id: 'bank-linking',
+        emoji: '🏦',
+        title: 'Link Your Bank Account',
+        description: 'Connect your bank directly via Open Banking. Transactions, balances, and spending insights will sync automatically — no more manual entry.',
+        accentColor: '#10B981',
+        gradient: ['rgba(16, 185, 129, 0.15)', 'rgba(16, 185, 129, 0.05)'] as const,
+        badge: 'v2.0',
+    },
     {
         id: 'split-bills',
         emoji: '🍕',
@@ -65,11 +79,41 @@ const COMING_SOON_FEATURES = [
 ];
 
 export function ComingSoonCarousel() {
+    const { user } = useAuth();
     const [waitlisted, setWaitlisted] = useState<Record<string, boolean>>({});
 
-    const handleNotifyMe = (id: string, title: string) => {
+    // Restore waitlisted state from storage on mount
+    useEffect(() => {
+        AsyncStorage.getItem(WAITLIST_STORAGE_KEY).then(saved => {
+            if (saved) {
+                try { setWaitlisted(JSON.parse(saved)); } catch { /* ignore */ }
+            }
+        });
+    }, []);
+
+    const handleNotifyMe = async (id: string, title: string) => {
+        if (waitlisted[id]) return; // Already joined
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-        setWaitlisted(prev => ({ ...prev, [id]: true }));
+
+        const newWaitlisted = { ...waitlisted, [id]: true };
+        setWaitlisted(newWaitlisted);
+        // Persist locally so state survives app restarts
+        AsyncStorage.setItem(WAITLIST_STORAGE_KEY, JSON.stringify(newWaitlisted)).catch(() => {});
+
+        // Store in DB with user email
+        if (user) {
+            try {
+                const email = user.email ?? '';
+                await supabase.from('feature_waitlist').upsert({
+                    user_id: user.id,
+                    email,
+                    feature_id: id,
+                    feature_name: title,
+                    joined_at: new Date().toISOString(),
+                }, { onConflict: 'user_id,feature_id', ignoreDuplicates: true });
+            } catch { /* non-fatal — local state is already set */ }
+        }
+
         Alert.alert('You\'re on the list!', `We'll notify you the minute ${title} goes live.`);
     };
 

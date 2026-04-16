@@ -6,9 +6,9 @@
  *
  * The function makes these DB calls in order:
  *  1. from('profiles').select(…).eq(…).single()   → profile settings
- *  2. from('transactions').insert(…)               → audit log (non-fatal)
- *  3. from('profiles').select(…).eq(…).single()   → current wallet balance
- *  4. from('profiles').update(…).eq(…)            → atomic write of new balance + next_payday
+ *  2. from('profiles').select(…).eq(…).single()   → current wallet balance
+ *  3. from('profiles').update(…).eq(…)            → atomic write of new balance + next_payday
+ *  4. from('transactions').insert(…)               → income transaction audit record
  */
 
 import { checkAndProcessPayday } from '../lib/paydayTrigger';
@@ -22,6 +22,7 @@ jest.mock('../lib/supabase', () => ({
 
 jest.mock('../lib/notificationService', () => ({
   schedulePaydayNotification: jest.fn().mockResolvedValue(undefined),
+  schedulePaydayMidnightNotification: jest.fn().mockResolvedValue(undefined),
   requestPermissionsOnStartup: jest.fn(),
   scheduleWeeklySummaryNotification: jest.fn().mockResolvedValue(undefined),
 }));
@@ -83,14 +84,14 @@ function setupSuccessfulPayday({
   supabase.from
     // 1st call — select profile
     .mockImplementationOnce(() => makeProfileSelectChain(profile))
-    // 2nd call — transactions insert
+    // 2nd call — select balance
+    .mockImplementationOnce(() => makeProfileSelectChain(balanceData))
+    // 3rd call — update
+    .mockImplementationOnce(() => makeProfileUpdateChain(captureUpdate, updateError))
+    // 4th call — transactions insert
     .mockImplementationOnce(() => ({
       insert: jest.fn().mockResolvedValue({ error: null }),
-    }))
-    // 3rd call — select balance
-    .mockImplementationOnce(() => makeProfileSelectChain(balanceData))
-    // 4th call — update
-    .mockImplementationOnce(() => makeProfileUpdateChain(captureUpdate, updateError));
+    }));
 }
 
 // ---------------------------------------------------------------------------

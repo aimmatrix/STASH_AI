@@ -25,32 +25,34 @@ export function AnimatedSplashScreen({ onFinish }: AnimatedSplashScreenProps) {
 
   useEffect(() => {
     // Phase 1: Logo scales up and fades in (0 -> 1)
-    logoProgress.value = withTiming(1, { duration: 700, easing: Easing.out(Easing.back(1.2)) });
+    logoProgress.value = withTiming(1, { duration: 450, easing: Easing.out(Easing.back(1.2)) });
 
     // Phase 2: Text fades in after logo
     textProgress.value = withDelay(
-      500,
-      withTiming(1, { duration: 500, easing: Easing.out(Easing.quad) })
+      280,
+      withTiming(1, { duration: 320, easing: Easing.out(Easing.quad) })
     );
 
-    // Phase 3: Emerald glow pulses
+    // Phase 3: Emerald glow pulses (snappier)
     glowProgress.value = withDelay(
-      600,
+      320,
       withSequence(
-        withTiming(1, { duration: 600, easing: Easing.inOut(Easing.quad) }),
-        withTiming(0.4, { duration: 500, easing: Easing.inOut(Easing.quad) })
+        withTiming(1, { duration: 350, easing: Easing.inOut(Easing.quad) }),
+        withTiming(0.4, { duration: 300, easing: Easing.inOut(Easing.quad) })
       )
     );
 
-    // Phase 4: Exit — fade out everything
+    // Phase 4: Exit — fade out everything. Total splash budget ≈ 1100ms
+    // (down from ~2400ms) to cut perceived cold-start time roughly in half.
     exitProgress.value = withDelay(
-      2000,
-      withTiming(1, { duration: 400, easing: Easing.in(Easing.quad) }, (finished) => {
+      850,
+      withTiming(1, { duration: 250, easing: Easing.in(Easing.quad) }, (finished) => {
         if (finished) {
           runOnJS(onFinish)();
         }
       })
     );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const logoStyle = useAnimatedStyle(() => ({

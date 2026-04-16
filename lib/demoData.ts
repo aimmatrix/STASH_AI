@@ -134,6 +134,7 @@ export const DEMO_SUBSCRIPTIONS: Subscription[] = [
 export const DEMO_GOALS: Goal[] = [
     {
         id: 'demo-goal-1',
+        user_id: 'demo-user',
         name: 'Holiday Fund',
         emoji: '✈️',
         target_amount: 2000,
@@ -142,9 +143,12 @@ export const DEMO_GOALS: Goal[] = [
         percentage: (850 / 2000) * 100,
         is_top_goal: true,
         target_date: null,
+        is_shared: false,
+        invite_code: null,
     },
     {
         id: 'demo-goal-2',
+        user_id: 'demo-user',
         name: 'Emergency Fund',
         emoji: '🛡️',
         target_amount: 3000,
@@ -153,9 +157,12 @@ export const DEMO_GOALS: Goal[] = [
         percentage: (1200 / 3000) * 100,
         is_top_goal: false,
         target_date: null,
+        is_shared: false,
+        invite_code: null,
     },
     {
         id: 'demo-goal-3',
+        user_id: 'demo-user',
         name: 'New MacBook',
         emoji: '💻',
         target_amount: 1299,
@@ -164,6 +171,8 @@ export const DEMO_GOALS: Goal[] = [
         percentage: (340 / 1299) * 100,
         is_top_goal: false,
         target_date: null,
+        is_shared: false,
+        invite_code: null,
     },
 ];
 
@@ -239,4 +248,5 @@ export const DEMO_DASHBOARD_DATA: DashboardData = {
         })
         .reduce((sum, s) => sum + s.amount, 0),
     primaryIntent: 'Save More',
+    yesterdaySafeToSpend: safeToSpend + 5,
 };

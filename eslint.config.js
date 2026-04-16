@@ -5,6 +5,12 @@ const expoConfig = require("eslint-config-expo/flat");
 module.exports = defineConfig([
   expoConfig,
   {
-    ignores: ["dist/*"],
+    ignores: ["dist/*", "supabase/functions/**", "app.config.js"],
+    rules: {
+      // Not relevant for React Native — <Text> renders strings directly, not HTML
+      "react/no-unescaped-entities": "off",
+      // Stylistic preference — not runtime-affecting
+      "react/display-name": "off",
+    },
   }
 ]);

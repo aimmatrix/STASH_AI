@@ -34,3 +34,39 @@ enabled = true
 verify_jwt = true
 import_map = "./functions/stripe-customer-portal/deno.json"
 entrypoint = "./functions/stripe-customer-portal/index.ts"
+
+[functions.gemini-proxy]
+enabled = true
+verify_jwt = true
+import_map = "./functions/gemini-proxy/deno.json"
+entrypoint = "./functions/gemini-proxy/index.ts"
+
+[functions.analyze-bank-statement]
+enabled = true
+verify_jwt = false
+import_map = "./functions/analyze-bank-statement/deno.json"
+entrypoint = "./functions/analyze-bank-statement/index.ts"
+
+[functions.delete-user]
+enabled = true
+verify_jwt = true
+import_map = "./functions/delete-user/deno.json"
+entrypoint = "./functions/delete-user/index.ts"
+
+[functions.calculate-debt-payoff]
+enabled = true
+verify_jwt = true
+import_map = "./functions/calculate-debt-payoff/deno.json"
+entrypoint = "./functions/calculate-debt-payoff/index.ts"
+
+[functions.notify-goal-contribution]
+enabled = true
+verify_jwt = true
+import_map = "./functions/notify-goal-contribution/deno.json"
+entrypoint = "./functions/notify-goal-contribution/index.ts"
+
+[functions.revenuecat-webhook]
+enabled = true
+verify_jwt = false
+import_map = "./functions/revenuecat-webhook/deno.json"
+entrypoint = "./functions/revenuecat-webhook/index.ts"

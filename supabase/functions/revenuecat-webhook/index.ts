@@ -46,9 +46,8 @@ Deno.serve(async (req) => {
   if (activeEvents.includes(eventType)) {
     await supabase.from('profiles').update({
       is_pro: true,
-      subscription_tier: 'pro',
       subscription_status: 'active',
-      subscription_expires_at: expiresAt,
+      subscription_current_period_end: expiresAt,
     }).eq('id', userId);
 
     // Auto-add Stash AI Pro to recurring_payments
@@ -71,18 +70,22 @@ Deno.serve(async (req) => {
     }, { onConflict: 'user_id,name', ignoreDuplicates: false });
 
   } else if (inactiveEvents.includes(eventType)) {
+    const isPastDue = eventType === 'BILLING_ISSUE';
+
     await supabase.from('profiles').update({
-      is_pro: false,
-      subscription_tier: 'free',
-      subscription_status: eventType === 'BILLING_ISSUE' ? 'past_due' : 'inactive',
+      is_pro: isPastDue,
+      subscription_status: isPastDue ? 'past_due' : 'inactive',
+      subscription_current_period_end: expiresAt,
     }).eq('id', userId);
 
-    // Auto-remove Stash AI Pro from recurring_payments
-    await supabase.from('recurring_payments')
-      .delete()
-      .eq('user_id', userId)
-      .eq('name', 'Stash AI Pro')
-      .eq('source', 'stash_pro');
+    if (!isPastDue) {
+      // Auto-remove Stash AI Pro from recurring_payments once access actually ends
+      await supabase.from('recurring_payments')
+        .delete()
+        .eq('user_id', userId)
+        .eq('name', 'Stash AI Pro')
+        .eq('source', 'stash_pro');
+    }
   }
 
   return new Response(JSON.stringify({ received: true }), {

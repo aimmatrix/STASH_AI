@@ -1,5 +1,5 @@
 import { Tabs } from 'expo-router';
-import { LayoutDashboard, Lightbulb, Lock, MessageSquare, Target, User } from 'lucide-react-native';
+import { LayoutDashboard, Lock, MessageSquare, Target, User } from 'lucide-react-native';
 import React from 'react';
 import Header from '../../components/ui/Header';
 

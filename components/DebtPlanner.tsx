@@ -84,6 +84,7 @@ export const DebtPlanner = () => {
 
     useEffect(() => {
         fetchDebtStrategy(strategy);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [strategy]);
 
     const toggleStrategy = (newStrategy: DebtStrategy) => {

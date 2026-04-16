@@ -10,8 +10,20 @@ async function invokeGeminiProxy(action: string, payload: object): Promise<strin
     const { data, error } = await supabase.functions.invoke('gemini-proxy', {
         body: { action, payload },
     });
-    if (error) throw error;
-    if (data?.error) throw new Error(data.error);
+    if (error) {
+        // Supabase FunctionsHttpError includes the status in context
+        const status = (error as any)?.context?.status ?? (error as any)?.status;
+        const msg = (error as any)?.message ?? '';
+        if (status === 401) throw new Error('AUTH_ERROR');
+        if (status === 402) throw new Error('PRO_REQUIRED');
+        if (status === 429 || msg.includes('429')) throw new Error('RATE_LIMIT');
+        if (status === 500 && msg.includes('not configured')) throw new Error('SERVER_CONFIG');
+        throw error;
+    }
+    if (data?.error) {
+        if (data.error.includes('not configured')) throw new Error('SERVER_CONFIG');
+        throw new Error(data.error);
+    }
     return data?.result ?? '';
 }
 
@@ -22,8 +34,15 @@ export const getFinancialAdvice = async (history: any[], userContext: string, us
         return await invokeGeminiProxy('chat', { history, userContext, userMessage });
     } catch (error: any) {
         if (__DEV__) console.log(`[Atlas] Error: ${error.message}`);
-        if (error.message?.includes('429')) {
+        const msg = error.message ?? '';
+        if (msg === 'RATE_LIMIT' || msg.includes('429')) {
             return "My brain is a bit tired (Rate Limit Reached). Please wait a moment and try again.";
+        }
+        if (msg === 'AUTH_ERROR') {
+            return "Session expired — please sign out and sign back in.";
+        }
+        if (msg === 'SERVER_CONFIG') {
+            return "AI service is not configured on the server. Please contact support.";
         }
         return "I'm having trouble connecting right now. Please check your internet or try again later.";
     }
@@ -53,9 +72,13 @@ export const generateMonthlyAudit = async (
         return raw.replace(/```json?\s*/g, '').replace(/```/g, '').trim();
     } catch (error: any) {
         if (__DEV__) console.log(`[Atlas] Audit Error: ${error.message}`);
-        if (error.message?.includes('429')) {
+        const msg = error.message ?? '';
+        if (msg === 'RATE_LIMIT' || msg.includes('429')) {
             return "Stash AI is currently overloaded. Please try again in a minute.";
         }
+        if (msg === 'PRO_REQUIRED') return "Monthly audit requires a Pro subscription.";
+        if (msg === 'AUTH_ERROR') return "Session expired — please sign out and sign back in.";
+        if (msg === 'SERVER_CONFIG') return "AI service is not configured on the server.";
         return "Unable to generate audit at this time.";
     }
 };
@@ -67,9 +90,11 @@ export const generateMonthlyReport = async (transactions: any[], calendarEvents:
         return await invokeGeminiProxy('monthly_report', { transactions, calendarEvents, currencySymbol });
     } catch (error: any) {
         if (__DEV__) console.log(`[Atlas] Report Error: ${error.message}`);
-        if (error.message?.includes('429')) {
-            return "Audit limit reached. Please check back later.";
-        }
+        const msg = error.message ?? '';
+        if (msg === 'RATE_LIMIT' || msg.includes('429')) return "Audit limit reached. Please check back later.";
+        if (msg === 'PRO_REQUIRED') return "Monthly report requires a Pro subscription.";
+        if (msg === 'AUTH_ERROR') return "Session expired — please sign out and sign back in.";
+        if (msg === 'SERVER_CONFIG') return "AI service is not configured on the server.";
         return "Unable to generate monthly report.";
     }
 };
@@ -96,6 +121,110 @@ export const generateAIInsights = async (
         return [{ id: 'error', icon: '\u{1f916}', title: 'Thinking...', summary: 'Atlas is analyzing your data.' }];
     }
 };
+
+// ── Currency Exchange Helpers ────────────────────────────────────────────────
+
+// Maps symbols and common words → ISO 4217 codes
+const SYMBOL_TO_CODE: Record<string, string> = {
+    '£': 'GBP', '$': 'USD', '€': 'EUR', '¥': 'JPY', '₦': 'NGN', '₹': 'INR', '₨': 'PKR',
+    'dollar': 'USD', 'dollars': 'USD', 'usd': 'USD',
+    'pound': 'GBP', 'pounds': 'GBP', 'sterling': 'GBP', 'gbp': 'GBP',
+    'euro': 'EUR', 'euros': 'EUR', 'eur': 'EUR',
+    'yen': 'JPY', 'jpy': 'JPY',
+    'rupee': 'INR', 'rupees': 'INR', 'inr': 'INR',
+    'yuan': 'CNY', 'renminbi': 'CNY', 'cny': 'CNY',
+    'franc': 'CHF', 'francs': 'CHF', 'chf': 'CHF',
+    'rand': 'ZAR', 'zar': 'ZAR',
+    'naira': 'NGN', 'ngn': 'NGN',
+    'dirham': 'AED', 'dirhams': 'AED', 'aed': 'AED',
+    'riyal': 'SAR', 'riyals': 'SAR', 'sar': 'SAR',
+    'lira': 'TRY', 'try': 'TRY',
+    'cedi': 'GHS', 'cedis': 'GHS', 'ghs': 'GHS',
+    'shilling': 'KES', 'shillings': 'KES', 'kes': 'KES',
+    'peso': 'MXN', 'pesos': 'MXN',
+    'real': 'BRL', 'reais': 'BRL', 'brl': 'BRL',
+    'ringgit': 'MYR', 'myr': 'MYR',
+    'baht': 'THB', 'thb': 'THB',
+    'won': 'KRW', 'krw': 'KRW',
+    'pkr': 'PKR',
+    'cad': 'CAD', 'aud': 'AUD', 'nzd': 'NZD', 'sgd': 'SGD', 'hkd': 'HKD',
+};
+
+// Three-letter ISO codes we explicitly support
+const KNOWN_CODES = new Set([
+    'USD','GBP','EUR','JPY','CAD','AUD','CHF','CNY','INR','PKR','NGN',
+    'ZAR','BRL','MXN','SGD','HKD','NOK','SEK','DKK','NZD','AED','SAR',
+    'KWD','QAR','BHD','TRY','KES','GHS','EGP','MAD','PLN','HUF','CZK',
+    'RON','THB','IDR','MYR','PHP','VND','TWD','ILS','CLP','COP','PEN',
+]);
+
+function resolveCurrencyCode(token: string): string | null {
+    const upper = token.trim().toUpperCase();
+    if (KNOWN_CODES.has(upper)) return upper;
+    const lower = token.trim().toLowerCase();
+    return SYMBOL_TO_CODE[lower] ?? SYMBOL_TO_CODE[token.trim()] ?? null;
+}
+
+/**
+ * Detects whether a message is asking about currency exchange.
+ * Returns { from, to, amount } if detected, otherwise null.
+ */
+function detectCurrencyQuery(msg: string): { from: string; to: string; amount: number } | null {
+    const m = msg.toLowerCase();
+
+    // Must contain exchange/convert intent
+    const hasIntent = /(exchange|convert|how much is|worth in|equal|equivalent|in [a-z]+\?|to [a-z]+\?|what.{0,15}rate|what.{0,15}worth|how many|change .{0,20}to|swap .{0,20}to)/i.test(msg);
+    if (!hasIntent) return null;
+
+    // Extract all ISO code tokens
+    const codeMatches = [...msg.matchAll(/\b([A-Z]{3})\b/g)]
+        .map(m => m[1])
+        .filter(c => KNOWN_CODES.has(c));
+
+    // Extract symbol tokens
+    const symbolMatches: string[] = [];
+    for (const [sym, code] of Object.entries(SYMBOL_TO_CODE)) {
+        if (msg.includes(sym) && sym.length <= 2 && !symbolMatches.includes(code)) {
+            symbolMatches.push(code);
+        }
+    }
+
+    // Word currencies (e.g. "dollars to euros")
+    const wordMatches: string[] = [];
+    for (const [word, code] of Object.entries(SYMBOL_TO_CODE)) {
+        if (word.length > 2 && m.includes(word) && !wordMatches.includes(code)) {
+            wordMatches.push(code);
+        }
+    }
+
+    const all = [...new Set([...codeMatches, ...symbolMatches, ...wordMatches])];
+    if (all.length < 2) return null;
+
+    // Extract numeric amount (first number in the message)
+    const amtMatch = msg.match(/[\d,]+(?:\.\d+)?/);
+    const amount = amtMatch ? parseFloat(amtMatch[0].replace(/,/g, '')) : 1;
+
+    return { from: all[0], to: all[1], amount: isNaN(amount) || amount <= 0 ? 1 : amount };
+}
+
+/**
+ * Fetches a live exchange rate via the gemini-proxy edge function.
+ * Returns a formatted string to inject into Atlas context, or null on failure.
+ */
+async function fetchLiveExchangeRate(
+    from: string, to: string, amount: number,
+): Promise<string | null> {
+    try {
+        const { data, error } = await supabase.functions.invoke('gemini-proxy', {
+            body: { action: 'fetch_exchange_rate', payload: { from, to, amount } },
+        });
+        if (error || data?.error) return null;
+        const r = JSON.parse(data.result as string);
+        return `LIVE_EXCHANGE_RATE: ${r.amount} ${r.from} = ${r.converted} ${r.to} (rate: 1 ${r.from} = ${r.rate} ${r.to}, as of ${r.date})`;
+    } catch {
+        return null;
+    }
+}
 
 // ── Atlas Unified Chat (structured JSON response) ───────────────────────────
 
@@ -124,9 +253,69 @@ export interface AtlasFinancialContext {
     total_locked_in_pots: number;
     upcoming_obligations_total: number;
     pots: { name: string; amount_locked: number }[];
-    goals: { name: string; target_amount: number; current_amount: number }[];
+    goals: { name: string; target_amount: number; current_amount: number; target_date?: string | null }[];
     upcoming_obligations: { name: string; total_amount: number; next_due_date: string }[];
     all_obligations: { name: string; total_amount: number; next_due_date: string; frequency: string }[];
+    subscriptions?: { merchant: string; amount: number; cycle: string }[];
+}
+
+/**
+ * Detect currency query, using the user's configured currency as fallback
+ * when fewer than 2 currencies are mentioned in the message.
+ */
+function detectCurrencyQueryWithFallback(
+    msg: string,
+    userCurrencyCode: string,
+): { from: string; to: string; amount: number } | null {
+    const result = detectCurrencyQuery(msg);
+    if (result) return result;
+
+    // If the user has exchange intent but didn't specify both currencies,
+    // use their configured currency as base and a common counterpart.
+    const hasIntent = /(exchange|convert|rate|rates|how much is|worth in|currency|how many|what.{0,15}worth|change .{0,15}to|swap)/i.test(msg);
+    if (!hasIntent) return null;
+
+    // Try to find at least one currency in the message
+    const codeMatches = [...msg.matchAll(/\b([A-Z]{3})\b/g)]
+        .map(m => m[1])
+        .filter(c => KNOWN_CODES.has(c));
+
+    const symbolMatches: string[] = [];
+    for (const [sym, code] of Object.entries(SYMBOL_TO_CODE)) {
+        if (msg.includes(sym) && sym.length <= 2 && !symbolMatches.includes(code)) {
+            symbolMatches.push(code);
+        }
+    }
+
+    const wordMatches: string[] = [];
+    const lower = msg.toLowerCase();
+    for (const [word, code] of Object.entries(SYMBOL_TO_CODE)) {
+        if (word.length > 2 && lower.includes(word) && !wordMatches.includes(code)) {
+            wordMatches.push(code);
+        }
+    }
+
+    const found = [...new Set([...codeMatches, ...symbolMatches, ...wordMatches])];
+
+    if (found.length === 1) {
+        // User mentioned one currency — pair with their configured currency
+        const other = found[0];
+        const base = userCurrencyCode.toUpperCase();
+        return {
+            from: base === other ? other : base,
+            to: base === other ? (other === 'USD' ? 'EUR' : 'USD') : other,
+            amount: 1,
+        };
+    }
+
+    if (found.length === 0) {
+        // User just asked about "exchange rates" generically — show their currency vs USD
+        const base = userCurrencyCode.toUpperCase();
+        const target = base === 'USD' ? 'EUR' : 'USD';
+        return { from: base, to: target, amount: 1 };
+    }
+
+    return null;
 }
 
 export const getAtlasResponse = async (
@@ -135,9 +324,16 @@ export const getAtlasResponse = async (
     userMessage: string,
 ): Promise<AtlasResponse> => {
     const cs = context.currency_symbol;
+    const now = new Date();
+    const currentDate = now.toLocaleDateString('en-GB', {
+        weekday: 'long', year: 'numeric', month: 'long', day: 'numeric',
+    });
+    const currentMonth = now.toLocaleString('en-GB', { month: 'long', year: 'numeric' });
 
     // Build the context JSON string that the edge function will inject into the system prompt
     const contextJSON = JSON.stringify({
+        current_date: currentDate,
+        current_month: currentMonth,
         wallet_balance: `${cs}${context.wallet_balance.toFixed(2)}`,
         monthly_income: context.monthly_income > 0
             ? `${cs}${context.monthly_income.toFixed(2)}`
@@ -171,8 +367,25 @@ export const getAtlasResponse = async (
             target: `${cs}${g.target_amount.toFixed(2)}`,
             saved: `${cs}${g.current_amount.toFixed(2)}`,
             remaining: `${cs}${Math.max(0, g.target_amount - g.current_amount).toFixed(2)}`,
+            ...(g.target_date ? {
+                deadline: new Date(g.target_date).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' }),
+                months_remaining: Math.max(1, Math.ceil((new Date(g.target_date).getTime() - Date.now()) / (1000 * 60 * 60 * 24 * 30))),
+            } : {}),
+        })),
+        active_subscriptions: (context.subscriptions ?? []).map(s => ({
+            merchant: s.merchant,
+            amount: `${cs}${s.amount.toFixed(2)}/${s.cycle}`,
         })),
     }, null, 2);
+
+    // If the user is asking about currency exchange, fetch a live rate and inject it.
+    const exchangeQuery = detectCurrencyQueryWithFallback(userMessage, context.currency_code);
+    let exchangeRateNote: string | null = null;
+    if (exchangeQuery) {
+        exchangeRateNote = await fetchLiveExchangeRate(
+            exchangeQuery.from, exchangeQuery.to, exchangeQuery.amount,
+        );
+    }
 
     try {
         const raw = await invokeGeminiProxy('atlas_chat', {
@@ -180,6 +393,7 @@ export const getAtlasResponse = async (
             contextJSON,
             userMessage,
             currencySymbol: cs,
+            exchangeRateNote, // null when not a currency query
         });
 
         // Robustly extract JSON — handles code fences, leading/trailing text, and nested braces
@@ -220,10 +434,20 @@ export const getAtlasResponse = async (
         };
     } catch (error: any) {
         if (__DEV__) console.warn(`[Atlas] Error: ${error.message}`);
-        if (error.message?.includes('429')) {
+        const msg = error.message ?? '';
+        if (msg === 'RATE_LIMIT' || msg.includes('429')) {
             return { type: 'chat', text_reply: "My circuits are running hot \u2014 rate limit hit. Give me a moment.", simulation_data: null };
         }
-        if (error.message?.includes('network') || error.message?.includes('fetch') || error.message?.includes('Network')) {
+        if (msg === 'PRO_REQUIRED') {
+            return { type: 'chat', text_reply: "Atlas chat requires a Pro subscription. Upgrade to unlock unlimited conversations.", simulation_data: null };
+        }
+        if (msg === 'AUTH_ERROR') {
+            return { type: 'chat', text_reply: "Your session has expired. Please sign out and sign back in.", simulation_data: null };
+        }
+        if (msg === 'SERVER_CONFIG') {
+            return { type: 'chat', text_reply: "AI service is not configured on the server. Please contact support.", simulation_data: null };
+        }
+        if (msg.includes('network') || msg.includes('fetch') || msg.includes('Network')) {
             return { type: 'chat', text_reply: "Can't reach Atlas right now \u2014 check your connection and try again.", simulation_data: null };
         }
         return { type: 'chat', text_reply: "Something went wrong on my end. Try asking again!", simulation_data: null };
@@ -251,6 +475,7 @@ export const generateSubscriptionAudit = async (
     subscriptions: { merchant: string; amount: number; category: string; cycle: string }[],
     goals: { name: string; target_amount: number; current_amount: number; target_date?: string | null }[],
     currencySymbol: string,
+    monthlyIncome: number = 0,
 ): Promise<SubscriptionAuditResult> => {
     const totalMonthlyCost = subscriptions.reduce((sum, s) => sum + s.amount, 0);
 
@@ -259,6 +484,7 @@ export const generateSubscriptionAudit = async (
             subscriptions,
             goals,
             currencySymbol,
+            monthlyIncome,
         });
 
         const jsonStr = raw.replace(/```json?\s*/g, '').replace(/```/g, '').trim();
@@ -272,17 +498,15 @@ export const generateSubscriptionAudit = async (
         };
     } catch (error: any) {
         if (__DEV__) console.log(`[Atlas] Sub Audit Error: ${error.message}`);
-        if (error.message?.includes('429')) {
-            return {
-                items: [],
-                goalAccelerator: 'Rate limit reached. Try again later.',
-                totalMonthlyCost,
-                potentialSavings: 0,
-            };
-        }
+        const msg = error.message ?? '';
+        let reason = 'Unable to generate audit at this time.';
+        if (msg === 'RATE_LIMIT' || msg.includes('429')) reason = 'Rate limit reached. Try again later.';
+        else if (msg === 'PRO_REQUIRED') reason = 'Subscription audit requires a Pro subscription.';
+        else if (msg === 'AUTH_ERROR') reason = 'Session expired — please sign out and sign back in.';
+        else if (msg === 'SERVER_CONFIG') reason = 'AI service is not configured on the server.';
         return {
             items: [],
-            goalAccelerator: 'Unable to generate audit at this time.',
+            goalAccelerator: reason,
             totalMonthlyCost,
             potentialSavings: 0,
         };

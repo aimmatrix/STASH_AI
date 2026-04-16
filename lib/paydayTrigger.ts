@@ -1,4 +1,4 @@
-import { schedulePaydayNotification } from './notificationService';
+import { schedulePaydayMidnightNotification, schedulePaydayNotification } from './notificationService';
 import { supabase } from './supabase';
 
 export type PaydayResult =
@@ -120,13 +120,29 @@ export async function checkAndProcessPayday(): Promise<PaydayResult> {
 
         if (txError) {
             if (__DEV__) console.error('[PaydayTrigger] Transaction insert error:', txError);
-            // Don't block — balance is already updated, this is just the audit record
+            // Rollback: revert balance since the audit record failed to persist
+            await supabase
+                .from('profiles')
+                .update({
+                    manual_wallet_balance: currentWallet,
+                    wallet_balance: currentWallet,
+                    last_income_processed_at: profile.last_income_processed_at,
+                    next_payday: profile.next_payday,
+                })
+                .eq('id', user.id);
+            return { status: 'error', message: 'Failed to record income transaction' };
         }
 
         if (__DEV__) console.log(`[PaydayTrigger] ✅ Payday processed: ${currencySymbol}${amount}`);
 
-        // 5. Fire push notification AFTER balance is updated
+        // 5a. Fire an immediate confirmation toast so the user who just opened
+        //     the app sees "your money has landed" even though the OS-level
+        //     midnight notification already did its job at 00:00.
         schedulePaydayNotification(amount, currencySymbol).catch(() => {});
+
+        // 5b. Schedule the NEXT month's payday notification at OS level so it
+        //     fires at midnight automatically, even if the app isn't opened.
+        schedulePaydayMidnightNotification(newNextPayday, amount, currencySymbol).catch(() => {});
 
         return { status: 'success', amount, currencySymbol };
     } catch (err: any) {

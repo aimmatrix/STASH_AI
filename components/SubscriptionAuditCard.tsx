@@ -1,7 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { CheckCircle, RefreshCw, Scissors, ShieldAlert, Sparkles, Tag } from 'lucide-react-native';
+import { CheckCircle, RefreshCw, Scissors, ShieldAlert, Sparkles, Tag, Trash2 } from 'lucide-react-native';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Animated, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Alert, Animated, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { formatMoney, type CurrencyCode } from '../constants/Currencies';
 import { useGoals } from '../hooks/useGoals';
 import {
@@ -16,12 +16,15 @@ const AUDIT_CACHE_KEY = 'sub_audit_cache_v2';
 interface SubscriptionAuditCardProps {
     currencySymbol: string;
     currencyCode: string;
+    refreshKey?: number;
 }
 
-export function SubscriptionAuditCard({ currencySymbol, currencyCode }: SubscriptionAuditCardProps) {
+export function SubscriptionAuditCard({ currencySymbol, currencyCode, refreshKey }: SubscriptionAuditCardProps) {
     const [loading, setLoading] = useState(true);
     const [auditResult, setAuditResult] = useState<SubscriptionAuditResult | null>(null);
     const [subscriptions, setSubscriptions] = useState<any[]>([]);
+    // Map merchant name -> subscription DB id for delete operations
+    const [subIdMap, setSubIdMap] = useState<Record<string, string>>({});
     const [currentSlide, setCurrentSlide] = useState(0);
     const [slideWidth, setSlideWidth] = useState(0);
     const scrollRef = useRef<ScrollView>(null);
@@ -51,23 +54,36 @@ export function SubscriptionAuditCard({ currencySymbol, currencyCode }: Subscrip
             const { data: { user } } = await supabase.auth.getUser();
             if (!user) return;
 
-            // Fetch active subscriptions
+            // Fetch monthly income (drives burden-based advice)
+            const { data: profile } = await supabase
+                .from('profiles')
+                .select('monthly_income')
+                .eq('id', user.id)
+                .single();
+            const monthlyIncome = Number(profile?.monthly_income) || 0;
+
+            // Fetch active subscriptions (including id for delete)
             const { data: subs } = await supabase
                 .from('subscriptions')
-                .select('merchant, amount, category, cycle')
+                .select('id, merchant, amount, category, cycle')
                 .eq('user_id', user.id)
                 .eq('is_active', true);
 
             if (!subs || subs.length === 0) {
                 setSubscriptions([]);
+                setSubIdMap({});
                 setLoading(false);
                 return;
             }
 
             setSubscriptions(subs);
+            // Build merchant -> id lookup
+            const idMap: Record<string, string> = {};
+            subs.forEach(s => { if (s.id && s.merchant) idMap[s.merchant] = s.id; });
+            setSubIdMap(idMap);
 
-            // Check cache
-            const cacheKey = `${AUDIT_CACHE_KEY}_${new Date().toDateString()}_${subs.length}`;
+            // Check cache — key includes income so changes invalidate stale audit
+            const cacheKey = `${AUDIT_CACHE_KEY}_${new Date().toDateString()}_${subs.length}_${Math.round(monthlyIncome)}`;
             if (!forceRefresh) {
                 const cached = await AsyncStorage.getItem(cacheKey);
                 if (cached) {
@@ -91,7 +107,8 @@ export function SubscriptionAuditCard({ currencySymbol, currencyCode }: Subscrip
                     current_amount: g.current_amount,
                     target_date: g.target_date,
                 })),
-                currencySymbol
+                currencySymbol,
+                monthlyIncome
             );
 
             setAuditResult(result);
@@ -110,6 +127,55 @@ export function SubscriptionAuditCard({ currencySymbol, currencyCode }: Subscrip
     useEffect(() => {
         fetchAudit();
     }, [fetchAudit]);
+
+    // Re-fetch when parent increments refreshKey
+    const isFirstRender = useRef(true);
+    useEffect(() => {
+        if (isFirstRender.current) { isFirstRender.current = false; return; }
+        if (refreshKey !== undefined) fetchAudit(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [refreshKey]);
+
+    const handleDeleteSubscription = useCallback(async (merchant: string) => {
+        const subId = subIdMap[merchant];
+        Alert.alert(
+            'Remove Subscription',
+            `Remove "${merchant}" from your subscriptions?`,
+            [
+                { text: 'Cancel', style: 'cancel' },
+                {
+                    text: 'Remove',
+                    style: 'destructive',
+                    onPress: async () => {
+                        try {
+                            const { data: { user } } = await supabase.auth.getUser();
+                            if (user) {
+                                // Remove ALL subscriptions with this merchant name (handles duplicates)
+                                await supabase
+                                    .from('subscriptions')
+                                    .update({ is_active: false })
+                                    .eq('user_id', user.id)
+                                    .eq('merchant', merchant);
+                            } else if (subId) {
+                                // Fallback: delete by id
+                                await supabase
+                                    .from('subscriptions')
+                                    .update({ is_active: false })
+                                    .eq('id', subId);
+                            }
+                            // Clear all cached audit data so next fetch is fresh
+                            const keys = await AsyncStorage.getAllKeys();
+                            const auditKeys = keys.filter(k => k.startsWith(AUDIT_CACHE_KEY));
+                            if (auditKeys.length > 0) await AsyncStorage.multiRemove(auditKeys);
+                            fetchAudit(true);
+                        } catch (e) {
+                            console.log('[SubAudit] Delete error:', e);
+                        }
+                    },
+                },
+            ]
+        );
+    }, [subIdMap, fetchAudit]);
 
     const getVerdictConfig = (verdict: SubscriptionAuditItem['verdict']) => {
         switch (verdict) {
@@ -247,11 +313,20 @@ export function SubscriptionAuditCard({ currencySymbol, currencyCode }: Subscrip
                                         {formatMoney(item.amount, currencyCode as CurrencyCode)}/mo
                                     </Text>
                                 </View>
-                                <View style={[styles.verdictBadge, { backgroundColor: config.bgColor, borderColor: config.borderColor }]}>
-                                    <IconComponent size={12} color={config.color} />
-                                    <Text style={[styles.verdictText, { color: config.color }]}>
-                                        {config.label}
-                                    </Text>
+                                <View style={styles.subCardActions}>
+                                    <View style={[styles.verdictBadge, { backgroundColor: config.bgColor, borderColor: config.borderColor }]}>
+                                        <IconComponent size={12} color={config.color} />
+                                        <Text style={[styles.verdictText, { color: config.color }]}>
+                                            {config.label}
+                                        </Text>
+                                    </View>
+                                    <Pressable
+                                        onPress={() => handleDeleteSubscription(item.merchant)}
+                                        hitSlop={8}
+                                        style={styles.deleteBtn}
+                                    >
+                                        <Trash2 size={14} color="#EF4444" />
+                                    </Pressable>
                                 </View>
                             </View>
                             <Text style={styles.subReason}>{item.reason}</Text>
@@ -401,6 +476,16 @@ const styles = StyleSheet.create({
         flexDirection: 'row',
         justifyContent: 'space-between',
         alignItems: 'center',
+    },
+    subCardActions: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 8,
+    },
+    deleteBtn: {
+        backgroundColor: '#EF444415',
+        borderRadius: 6,
+        padding: 5,
     },
     subCardInfo: {
         flex: 1,

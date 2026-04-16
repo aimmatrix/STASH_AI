@@ -1,6 +1,5 @@
 // DEPRECATED: Atlas Planner functionality has been merged into chat.tsx
 // This tab is hidden from the tab bar via _layout.tsx (href: null)
-import { useRouter } from 'expo-router';
 import { Lightbulb, Plus, Target } from 'lucide-react-native';
 import { useEffect, useRef, useState } from 'react';
 import {
@@ -25,7 +24,6 @@ import { supabase } from '../../lib/supabase';
 
 export default function AtlasPlannerScreen() {
     const insets = useSafeAreaInsets();
-    const router = useRouter();
     const { user } = useAuth();
     const { currencySymbol } = useCurrency();
 
@@ -38,6 +36,7 @@ export default function AtlasPlannerScreen() {
 
     useEffect(() => {
         loadSuggestion();
+        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 
     const loadSuggestion = async () => {

@@ -17,10 +17,14 @@ import {
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { KeyboardDoneBar } from '../../components/KeyboardDoneBar';
 import { PotBottomSheet } from '../../components/PotBottomSheet';
+import { ProPaywallModal } from '../../components/ProPaywallModal';
 import { formatMoney } from '../../constants/Currencies';
 import { useAuth } from '../../context/AuthContext';
+import { useCurrency } from '../../context/CurrencyContext';
+import { canCreatePot, FREE_LIMITS } from '../../lib/subscription';
 import { supabase } from '../../lib/supabase';
 import { moveMoneyToPot, returnPotFundsToWallet, withdrawFromPot } from '../../lib/wallet';
+import { Analytics } from '../../lib/analytics';
 
 const INPUT_ACCESSORY_ID = 'spendingInputs';
 
@@ -29,10 +33,6 @@ interface Pot {
     name: string;
     amount_locked: number;
 }
-
-import { useCurrency } from '../../context/CurrencyContext';
-
-// ...
 
 export default function SpendingScreen() {
     const [pots, setPots] = useState<Pot[]>([]);
@@ -82,7 +82,22 @@ export default function SpendingScreen() {
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [user]);
 
-    const handleOpenBottomSheet = () => {
+    const [paywallVisible, setPaywallVisible] = useState(false);
+
+    const handleOpenBottomSheet = async () => {
+        if (!user?.id) return;
+        const allowed = await canCreatePot(user.id);
+        if (!allowed) {
+            Alert.alert(
+                'Pot Limit Reached',
+                `Free users can create up to ${FREE_LIMITS.pots} pots. Upgrade to Pro for unlimited pots.`,
+                [
+                    { text: 'Not Now', style: 'cancel' },
+                    { text: 'Upgrade to Pro', onPress: () => setPaywallVisible(true) },
+                ]
+            );
+            return;
+        }
         bottomSheetRef.current?.expand();
     };
 
@@ -198,6 +213,13 @@ export default function SpendingScreen() {
 
         setAmountLoading(false);
         await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+
+        if (amountModalMode === 'deposit') {
+            Analytics.potDeposited({ amount, pot_name: pot.name });
+        } else {
+            Analytics.potWithdrawn({ amount, pot_name: pot.name });
+        }
+
         amountSheetRef.current?.close();
         fetchPots();
     };
@@ -465,6 +487,7 @@ export default function SpendingScreen() {
                 </View>
             </BottomSheetModalProvider>
             <KeyboardDoneBar nativeID={INPUT_ACCESSORY_ID} />
+            <ProPaywallModal visible={paywallVisible} onClose={() => setPaywallVisible(false)} />
         </GestureHandlerRootView>
     );
 }

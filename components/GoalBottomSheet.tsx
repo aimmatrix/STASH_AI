@@ -1,17 +1,24 @@
 import BottomSheet, { BottomSheetScrollView, BottomSheetTextInput } from '@gorhom/bottom-sheet';
+import DateTimePicker from '@react-native-community/datetimepicker';
 import * as Haptics from 'expo-haptics';
+import { Users, Share2 } from 'lucide-react-native';
 import { forwardRef, useEffect, useState } from 'react';
 import {
     Alert,
     ActivityIndicator,
     Keyboard,
+    Platform,
     Pressable,
     ScrollView,
+    Share,
     StyleSheet,
+    Switch,
     Text,
     View,
 } from 'react-native';
 import { useAuth } from '../context/AuthContext';
+import { emitGoalsChanged, generateInviteCodeFallback } from '../lib/goals';
+import { getSubscriptionStatus } from '../lib/subscription';
 import { supabase } from '../lib/supabase';
 import { KeyboardDoneBar } from './KeyboardDoneBar';
 
@@ -20,6 +27,7 @@ interface GoalBottomSheetProps {
     currencySymbol?: string;
     initialName?: string;
     initialTargetAmount?: string;
+    initialTargetDate?: Date | null;
 }
 
 const GOAL_INPUT_ACCESSORY_ID = 'goalBottomSheetInputs';
@@ -27,17 +35,34 @@ const GOAL_INPUT_ACCESSORY_ID = 'goalBottomSheetInputs';
 const GOAL_EMOJIS = ['🎯', '🏠', '🚗', '✈️', '💍', '📱', '🎓', '💪', '🌴', '💰', '🛡️', '🎁'];
 
 export const GoalBottomSheet = forwardRef<BottomSheet, GoalBottomSheetProps>(
-    function GoalBottomSheet({ onGoalAdded, currencySymbol = '£', initialName, initialTargetAmount }, ref) {
+    function GoalBottomSheet({ onGoalAdded, currencySymbol = '£', initialName, initialTargetAmount, initialTargetDate }, ref) {
         const { user } = useAuth();
         const [name, setName] = useState(initialName || '');
         const [targetAmount, setTargetAmount] = useState(initialTargetAmount || '');
         const [selectedEmoji, setSelectedEmoji] = useState('🎯');
         const [loading, setLoading] = useState(false);
+        const [targetDate, setTargetDate] = useState<Date | null>(initialTargetDate ?? null);
+        const [showDatePicker, setShowDatePicker] = useState(false);
+        const [isShared, setIsShared] = useState(false);
+        const [createdInviteCode, setCreatedInviteCode] = useState<string | null>(null);
+        const [createdGoalId, setCreatedGoalId] = useState<string | null>(null);
 
         useEffect(() => {
             if (initialName) setName(initialName);
             if (initialTargetAmount) setTargetAmount(initialTargetAmount);
-        }, [initialName, initialTargetAmount]);
+            if (initialTargetDate) setTargetDate(initialTargetDate);
+        }, [initialName, initialTargetAmount, initialTargetDate]);
+
+        const handleSharedToggle = async (value: boolean) => {
+            if (value) {
+                const { isPro } = await getSubscriptionStatus();
+                if (!isPro) {
+                    Alert.alert('Pro Feature', 'Shared goals are available for Stash Pro users.', [{ text: 'OK' }]);
+                    return;
+                }
+            }
+            setIsShared(value);
+        };
 
         const handleSubmit = async () => {
             const target = parseFloat(targetAmount);
@@ -53,25 +78,52 @@ export const GoalBottomSheet = forwardRef<BottomSheet, GoalBottomSheetProps>(
 
             setLoading(true);
             try {
-                const { error } = await supabase.from('goals').insert({
+                const fallbackInviteCode = isShared ? generateInviteCodeFallback() : undefined;
+
+                const insertPayload: Record<string, any> = {
                     user_id: user.id,
                     name: name.trim(),
                     emoji: selectedEmoji,
                     target_amount: target,
                     current_amount: 0,
                     is_top_goal: false,
+                    is_shared: isShared,
+                    target_date: targetDate ? targetDate.toISOString().split('T')[0] : null,
                     created_at: new Date().toISOString(),
-                });
+                };
+
+                if (isShared) {
+                    insertPayload.invite_code = fallbackInviteCode;
+                    insertPayload.share_history_start_at = new Date().toISOString();
+                }
+
+                const { data: insertedGoal, error } = await supabase
+                    .from('goals')
+                    .insert(insertPayload)
+                    .select('id, invite_code')
+                    .single();
 
                 if (error) {
                     Alert.alert('Error', error.message || 'Failed to create goal.');
                     return;
                 }
 
+                emitGoalsChanged({ reason: 'created', goalId: insertedGoal.id });
                 await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+
+                if (isShared) {
+                    // Show invite code instead of closing
+                    setCreatedGoalId(insertedGoal.id);
+                    setCreatedInviteCode(insertedGoal.invite_code ?? fallbackInviteCode ?? null);
+                    setLoading(false);
+                    onGoalAdded();
+                    return;
+                }
+
                 setName('');
                 setTargetAmount('');
                 setSelectedEmoji('🎯');
+                setIsShared(false);
                 onGoalAdded();
 
                 if (ref && typeof ref !== 'function' && ref.current) {
@@ -97,6 +149,49 @@ export const GoalBottomSheet = forwardRef<BottomSheet, GoalBottomSheetProps>(
                 android_keyboardInputMode="adjustResize"
             >
                 <BottomSheetScrollView style={styles.scrollContent} contentContainerStyle={styles.content}>
+                    {/* Invite code success screen */}
+                    {createdInviteCode ? (
+                        <View style={styles.successContainer}>
+                            <Text style={{ fontSize: 64, marginBottom: 12 }}>{selectedEmoji}</Text>
+                            <Text style={styles.title}>{name}</Text>
+                            <Text style={styles.successSubtitle}>Share this code with friends so they can join</Text>
+                            <View style={styles.codeBox}>
+                                {createdInviteCode.split('').map((char, i) => (
+                                    <View key={i} style={styles.codeCharBox}>
+                                        <Text style={styles.codeCharText}>{char}</Text>
+                                    </View>
+                                ))}
+                            </View>
+                            <Pressable
+                                style={styles.shareButton}
+                                onPress={() => {
+                                    const deepLink = `stashai://join-goal/${createdInviteCode}`;
+                                    Share.share({
+                                        message: `Join my "${name}" savings goal on Stash! 🎯\n\nUse invite code: ${createdInviteCode}\n\nOr tap to join directly: ${deepLink}`,
+                                        url: deepLink,
+                                    });
+                                }}
+                            >
+                                <Share2 color="#000000" size={18} />
+                                <Text style={styles.shareButtonText}>Share Invite</Text>
+                            </Pressable>
+                            <Pressable
+                                style={styles.doneCloseButton}
+                                onPress={() => {
+                                    emitGoalsChanged({ reason: 'created', goalId: createdGoalId ?? undefined });
+                                    setCreatedInviteCode(null);
+                                    setCreatedGoalId(null);
+                                    setName('');
+                                    setTargetAmount('');
+                                    setSelectedEmoji('🎯');
+                                    setIsShared(false);
+                                    if (ref && typeof ref !== 'function' && ref.current) ref.current.close();
+                                }}
+                            >
+                                <Text style={styles.doneCloseButtonText}>Done</Text>
+                            </Pressable>
+                        </View>
+                    ) : (<>
                     {/* Header */}
                     <View style={styles.header}>
                         <Text style={styles.title}>Create Savings Goal</Text>
@@ -167,6 +262,72 @@ export const GoalBottomSheet = forwardRef<BottomSheet, GoalBottomSheetProps>(
                         </View>
                     </View>
 
+                    {/* Target Date (optional) */}
+                    <View style={styles.inputGroup}>
+                        <Text style={styles.label}>Target Date (optional)</Text>
+                        <Pressable
+                            style={styles.dateButton}
+                            onPress={() => setShowDatePicker(v => !v)}
+                        >
+                            <Text style={styles.dateButtonText}>
+                                {targetDate
+                                    ? targetDate.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })
+                                    : 'Select a date'}
+                            </Text>
+                            {targetDate && (
+                                <Pressable
+                                    onPress={() => { setTargetDate(null); setShowDatePicker(false); }}
+                                    hitSlop={8}
+                                >
+                                    <Text style={styles.dateClear}>✕</Text>
+                                </Pressable>
+                            )}
+                        </Pressable>
+                        {showDatePicker && (
+                            <View style={styles.datePickerContainer}>
+                                <DateTimePicker
+                                    value={targetDate ?? new Date()}
+                                    mode="date"
+                                    display={Platform.OS === 'ios' ? 'spinner' : 'default'}
+                                    minimumDate={new Date()}
+                                    themeVariant="dark"
+                                    onChange={(_event: any, date?: Date) => {
+                                        if (Platform.OS === 'android') setShowDatePicker(false);
+                                        if (date) setTargetDate(date);
+                                    }}
+                                />
+                                {Platform.OS === 'ios' && (
+                                    <Pressable style={styles.dateConfirm} onPress={() => setShowDatePicker(false)}>
+                                        <Text style={styles.dateConfirmText}>Confirm Date</Text>
+                                    </Pressable>
+                                )}
+                            </View>
+                        )}
+                    </View>
+
+                    {/* Shared Goal Toggle */}
+                    <View style={styles.inputGroup}>
+                        <View style={styles.toggleRow}>
+                            <View style={styles.toggleLabelGroup}>
+                                <View style={styles.toggleTitleRow}>
+                                    <Users color="#10B981" size={16} />
+                                    <Text style={styles.label}>Shared Goal</Text>
+                                    <View style={styles.proBadge}>
+                                        <Text style={styles.proBadgeText}>PRO</Text>
+                                    </View>
+                                </View>
+                                <Text style={styles.toggleHint}>Invite friends to save together</Text>
+                            </View>
+                            <Switch
+                                value={isShared}
+                                onValueChange={handleSharedToggle}
+                                trackColor={{ false: '#374151', true: '#10B981' }}
+                                thumbColor={isShared ? '#FFFFFF' : '#9CA3AF'}
+                                ios_backgroundColor="#374151"
+                            />
+                        </View>
+                    </View>
+
                     {/* Create Button */}
                     <Pressable
                         style={[styles.button, loading && styles.buttonDisabled]}
@@ -181,6 +342,7 @@ export const GoalBottomSheet = forwardRef<BottomSheet, GoalBottomSheetProps>(
                             </Text>
                         )}
                     </Pressable>
+                    </>)}
                 </BottomSheetScrollView>
                 <KeyboardDoneBar nativeID={GOAL_INPUT_ACCESSORY_ID} />
             </BottomSheet>
@@ -302,5 +464,148 @@ const styles = StyleSheet.create({
         fontSize: 16,
         fontWeight: '700',
         fontFamily: 'Inter_700Bold',
+    },
+    dateButton: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        backgroundColor: '#111827',
+        borderRadius: 12,
+        paddingHorizontal: 16,
+        paddingVertical: 14,
+        borderWidth: 1,
+        borderColor: '#222222',
+    },
+    dateButtonText: {
+        fontSize: 16,
+        color: '#FFFFFF',
+        fontFamily: 'Inter_400Regular',
+    },
+    dateClear: {
+        fontSize: 14,
+        color: '#9CA3AF',
+        paddingLeft: 8,
+    },
+    datePickerContainer: {
+        backgroundColor: '#111827',
+        borderRadius: 12,
+        marginTop: 8,
+        overflow: 'hidden',
+    },
+    dateConfirm: {
+        alignItems: 'center',
+        paddingVertical: 12,
+        borderTopWidth: 1,
+        borderTopColor: '#222222',
+    },
+    dateConfirmText: {
+        color: '#10B981',
+        fontSize: 16,
+        fontWeight: '600',
+        fontFamily: 'Inter_600SemiBold',
+    },
+    // ── Shared goal toggle ─────────────────────────────────────────────
+    toggleRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        backgroundColor: '#111827',
+        borderRadius: 12,
+        paddingHorizontal: 16,
+        paddingVertical: 14,
+        borderWidth: 1,
+        borderColor: '#222222',
+    },
+    toggleLabelGroup: {
+        flex: 1,
+        marginRight: 12,
+        gap: 4,
+    },
+    toggleTitleRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 6,
+    },
+    toggleHint: {
+        fontSize: 12,
+        color: '#666666',
+        fontFamily: 'Inter_400Regular',
+    },
+    proBadge: {
+        backgroundColor: '#10B98120',
+        borderRadius: 4,
+        paddingHorizontal: 6,
+        paddingVertical: 2,
+        borderWidth: 1,
+        borderColor: '#10B981',
+    },
+    proBadgeText: {
+        fontSize: 10,
+        color: '#10B981',
+        fontWeight: '600',
+        letterSpacing: 0.5,
+    },
+    // ── Invite code success ────────────────────────────────────────────
+    successContainer: {
+        alignItems: 'center',
+        paddingVertical: 16,
+        gap: 12,
+    },
+    successSubtitle: {
+        fontSize: 14,
+        color: '#9CA3AF',
+        textAlign: 'center',
+        fontFamily: 'Inter_400Regular',
+        marginBottom: 16,
+    },
+    codeBox: {
+        flexDirection: 'row',
+        gap: 8,
+        marginBottom: 20,
+    },
+    codeCharBox: {
+        width: 44,
+        height: 52,
+        borderRadius: 10,
+        backgroundColor: '#111827',
+        borderWidth: 1.5,
+        borderColor: '#10B981',
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    codeCharText: {
+        fontSize: 22,
+        fontWeight: '700',
+        color: '#10B981',
+    },
+    shareButton: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 8,
+        backgroundColor: '#10B981',
+        borderRadius: 12,
+        paddingVertical: 14,
+        paddingHorizontal: 32,
+        width: '100%',
+        justifyContent: 'center',
+    },
+    shareButtonText: {
+        fontSize: 16,
+        fontWeight: '700',
+        color: '#000000',
+    },
+    doneCloseButton: {
+        paddingVertical: 14,
+        paddingHorizontal: 32,
+        width: '100%',
+        alignItems: 'center',
+        borderRadius: 12,
+        borderWidth: 1,
+        borderColor: '#374151',
+    },
+    doneCloseButtonText: {
+        fontSize: 16,
+        color: '#9CA3AF',
+        fontFamily: 'Inter_400Regular',
     },
 });

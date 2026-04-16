@@ -4,6 +4,7 @@ import {
     ActivityIndicator,
     Image,
     KeyboardAvoidingView,
+    Linking,
     Platform,
     Pressable,
     StyleSheet,
@@ -11,9 +12,12 @@ import {
     TextInput,
     View
 } from 'react-native';
+import { Check } from 'lucide-react-native';
+import { LEGAL_URLS } from '../../constants/Legal';
 import { KeyboardDoneBar } from '../../components/KeyboardDoneBar';
 import { SocialAuthButtons } from '../../components/SocialAuthButtons';
 import { useAuth } from '../../context/AuthContext';
+import { Analytics } from '../../lib/analytics';
 import { authStyles } from '../../styles/authStyles';
 
 const INPUT_ACCESSORY_ID = 'signupInputs';
@@ -24,6 +28,7 @@ export default function SignupScreen() {
     const [confirmPassword, setConfirmPassword] = useState('');
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState('');
+    const [agreedToTerms, setAgreedToTerms] = useState(false);
     const { signUp } = useAuth();
     const router = useRouter();
 
@@ -44,14 +49,33 @@ export default function SignupScreen() {
             return;
         }
 
-        const passwordRegex = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[\W_]).{8,}$/;
-        if (!passwordRegex.test(password)) {
-            setError('Password must be at least 8 characters long and contain at least one uppercase letter, one lowercase letter, one number, and one special character.');
+        if (password.length < 8) {
+            setError('Password must be at least 8 characters long.');
+            return;
+        }
+
+        if (!/[A-Z]/.test(password)) {
+            setError('Password must contain at least one uppercase letter.');
+            return;
+        }
+
+        if (!/[0-9]/.test(password)) {
+            setError('Password must contain at least one number.');
+            return;
+        }
+
+        if (!/[^A-Za-z0-9]/.test(password)) {
+            setError('Password must contain at least one special character.');
             return;
         }
 
         if (password !== confirmPassword) {
             setError('Passwords do not match');
+            return;
+        }
+
+        if (!agreedToTerms) {
+            setError('You must agree to the Terms of Service and Privacy Policy to continue.');
             return;
         }
 
@@ -62,6 +86,7 @@ export default function SignupScreen() {
         if (signUpError) {
             setError(signUpError.message);
         } else {
+            Analytics.signUp();
             // Redirect to email verification screen
             router.replace({ pathname: '/(auth)/verify-email', params: { email } });
         }
@@ -109,7 +134,9 @@ export default function SignupScreen() {
                         onChangeText={onPasswordChange}
                         secureTextEntry
                         autoCorrect={false}
-                        textContentType="newPassword"
+                        spellCheck={false}
+                        autoComplete="off"
+                        textContentType="oneTimeCode"
                         inputAccessoryViewID={INPUT_ACCESSORY_ID}
                         accessible={true}
                         accessibilityLabel="Password"
@@ -122,11 +149,44 @@ export default function SignupScreen() {
                         onChangeText={onConfirmChange}
                         secureTextEntry
                         autoCorrect={false}
-                        textContentType="newPassword"
+                        spellCheck={false}
+                        autoComplete="off"
+                        textContentType="oneTimeCode"
                         inputAccessoryViewID={INPUT_ACCESSORY_ID}
                         accessible={true}
                         accessibilityLabel="Confirm password"
                     />
+
+                    {/* Terms & Privacy Consent */}
+                    <Pressable
+                        style={styles.consentRow}
+                        onPress={() => setAgreedToTerms((v) => !v)}
+                        accessible={true}
+                        accessibilityRole="checkbox"
+                        accessibilityState={{ checked: agreedToTerms }}
+                        accessibilityLabel="Agree to Terms of Service and Privacy Policy"
+                    >
+                        <View style={[styles.checkbox, agreedToTerms && styles.checkboxChecked]}>
+                            {agreedToTerms ? <Check size={14} color="#000" strokeWidth={3} /> : null}
+                        </View>
+                        <Text style={styles.consentText}>
+                            I agree to the{' '}
+                            <Text
+                                style={styles.consentLink}
+                                onPress={() => Linking.openURL(LEGAL_URLS.terms)}
+                            >
+                                Terms of Service
+                            </Text>
+                            {' '}and{' '}
+                            <Text
+                                style={styles.consentLink}
+                                onPress={() => Linking.openURL(LEGAL_URLS.privacy)}
+                            >
+                                Privacy Policy
+                            </Text>
+                            .
+                        </Text>
+                    </Pressable>
 
                     {error ? (
                         <View style={authStyles.errorContainer}>
@@ -135,9 +195,9 @@ export default function SignupScreen() {
                     ) : null}
 
                     <Pressable
-                        style={[authStyles.button, loading && authStyles.buttonDisabled]}
+                        style={[authStyles.button, (loading || !agreedToTerms) && authStyles.buttonDisabled]}
                         onPress={handleSignup}
-                        disabled={loading}
+                        disabled={loading || !agreedToTerms}
                         accessible={true}
                         accessibilityRole="button"
                         accessibilityLabel="Sign up"
@@ -174,5 +234,37 @@ const styles = StyleSheet.create({
         fontSize: 28,
         fontWeight: 'bold',
         color: '#FFFFFF',
+    },
+    consentRow: {
+        flexDirection: 'row',
+        alignItems: 'flex-start',
+        gap: 10,
+        marginTop: 4,
+        marginBottom: 8,
+        paddingHorizontal: 4,
+    },
+    checkbox: {
+        width: 20,
+        height: 20,
+        borderRadius: 4,
+        borderWidth: 1.5,
+        borderColor: '#666666',
+        alignItems: 'center',
+        justifyContent: 'center',
+        marginTop: 2,
+    },
+    checkboxChecked: {
+        backgroundColor: '#10B981',
+        borderColor: '#10B981',
+    },
+    consentText: {
+        flex: 1,
+        fontSize: 13,
+        color: '#AAAAAA',
+        lineHeight: 18,
+    },
+    consentLink: {
+        color: '#10B981',
+        textDecorationLine: 'underline',
     },
 });

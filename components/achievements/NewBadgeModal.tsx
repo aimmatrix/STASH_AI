@@ -65,6 +65,7 @@ export const NewBadgeModal = () => {
         return () => {
             supabase.removeChannel(channel);
         };
+        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 
     const playSuccessSequence = async () => {

@@ -1,5 +1,5 @@
 import { DrawerItem } from '@react-navigation/drawer';
-import { CreditCard, LifeBuoy, User } from 'lucide-react-native';
+import { LifeBuoy, User } from 'lucide-react-native';
 import { Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -18,13 +18,6 @@ export default function CustomDrawerContent(props: any) {
                     label="Account Settings"
                     labelStyle={{ color: 'white', marginLeft: -16 }}
                     icon={({ color, size }) => <User size={size} color="white" />}
-                    onPress={() => { }}
-                    style={{ backgroundColor: 'transparent' }}
-                />
-                <DrawerItem
-                    label="Link Bank"
-                    labelStyle={{ color: 'white', marginLeft: -16 }}
-                    icon={({ color, size }) => <CreditCard size={size} color="white" />}
                     onPress={() => { }}
                     style={{ backgroundColor: 'transparent' }}
                 />

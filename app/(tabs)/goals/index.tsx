@@ -1,7 +1,10 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { BottomSheetModalProvider } from '@gorhom/bottom-sheet';
 import { useFocusEffect } from '@react-navigation/native';
+import { PENDING_INVITE_KEY } from '../../join-goal/[code]';
+import * as Haptics from 'expo-haptics';
 import { useRouter } from 'expo-router';
-import { Plus, Star, Trash2 } from 'lucide-react-native';
+import { Plus, Star, Trash2, Zap } from 'lucide-react-native';
 import { useCallback, useRef, useState } from 'react';
 import {
     ActivityIndicator,
@@ -16,37 +19,73 @@ import {
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { AddSavingsBottomSheet, AddSavingsBottomSheetRef } from '../../../components/AddSavingsBottomSheet';
 import { GoalProgressCard } from '../../../components/GoalProgressCard';
+import { JoinGoalSheet, JoinGoalSheetRef } from '../../../components/JoinGoalSheet';
+import { ProPaywallModal } from '../../../components/ProPaywallModal';
 import { Goal, useGoals } from '../../../hooks/useGoals';
 import { getManualWalletBalance } from '../../../lib/wallet';
+import { canCreateGoal, FREE_LIMITS } from '../../../lib/subscription';
 import { useAuth } from '../../../context/AuthContext';
 
 export default function GoalsScreen() {
     const { goals, loading, refreshing, currencySymbol, currencyCode, refetch, addSavings, deleteGoal, setTopGoal } = useGoals();
     const { user } = useAuth();
     const addSavingsRef = useRef<AddSavingsBottomSheetRef>(null);
+    const joinGoalSheetRef = useRef<JoinGoalSheetRef>(null);
     const router = useRouter();
     const [walletBalance, setWalletBalance] = useState<number | undefined>(undefined);
+    const [paywallVisible, setPaywallVisible] = useState(false);
 
-    // Refresh data when screen comes into focus
+    // Refresh data and handle pending invite codes when screen comes into focus
     useFocusEffect(
         useCallback(() => {
             refetch();
             if (user?.id) {
                 getManualWalletBalance(user.id).then(setWalletBalance);
             }
+
+            // Pick up any pending invite code stored by the deep link handler
+            // (set when a stashai://join-goal/CODE link was opened before login)
+            AsyncStorage.getItem(PENDING_INVITE_KEY).then((pendingCode) => {
+                if (pendingCode) {
+                    AsyncStorage.removeItem(PENDING_INVITE_KEY);
+                    // Pre-fill and open the JoinGoalSheet with the code
+                    joinGoalSheetRef.current?.open(pendingCode);
+                }
+            });
         }, [refetch, user?.id])
     );
 
     const handleGoalPress = (goal: Goal) => {
-        addSavingsRef.current?.open(goal);
+        if (goal.is_shared) {
+            router.push({ pathname: '/(tabs)/goals/[id]', params: { id: goal.id } });
+        } else {
+            addSavingsRef.current?.open(goal);
+        }
     };
 
     const handleSavingsAdded = async (goalId: string, amount: number): Promise<boolean> => {
         return await addSavings(goalId, amount);
     };
 
-    const handleCreateGoal = () => {
+    const handleCreateGoal = async () => {
+        if (!user?.id) return;
+        const allowed = await canCreateGoal(user.id);
+        if (!allowed) {
+            Alert.alert(
+                'Goal Limit Reached',
+                `Free users can create up to ${FREE_LIMITS.goals} goals. Upgrade to Pro for unlimited goals.`,
+                [
+                    { text: 'Not Now', style: 'cancel' },
+                    { text: 'Upgrade to Pro', onPress: () => setPaywallVisible(true) },
+                ]
+            );
+            return;
+        }
         router.push('/goals/new');
+    };
+
+    const handleFabPress = () => {
+        handleCreateGoal();
     };
 
     const handleDeleteGoal = (goal: Goal) => {
@@ -68,6 +107,18 @@ export default function GoalsScreen() {
 
     const handleSetTopGoal = async (goal: Goal) => {
         await setTopGoal(goal.id);
+    };
+
+    const [quickAddLoading, setQuickAddLoading] = useState<string | null>(null); // `${goalId}-${amount}`
+
+    const handleQuickAdd = async (goal: Goal, amount: number) => {
+        const key = `${goal.id}-${amount}`;
+        setQuickAddLoading(key);
+        const success = await addSavings(goal.id, amount);
+        if (success) {
+            await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+        }
+        setQuickAddLoading(null);
     };
 
     if (loading) {
@@ -96,7 +147,18 @@ export default function GoalsScreen() {
                     >
                         {/* Header */}
                         <View style={styles.header}>
-                            <Text style={styles.title}>Your Goals</Text>
+                            <View style={styles.headerTop}>
+                                <Text style={styles.title}>Your Goals</Text>
+                                <Pressable
+                                    onPress={() => joinGoalSheetRef.current?.open()}
+                                    style={styles.joinLink}
+                                    accessible={true}
+                                    accessibilityRole="button"
+                                    accessibilityLabel="Join a shared goal"
+                                >
+                                    <Text style={styles.joinLinkText}>Join a Goal</Text>
+                                </Pressable>
+                            </View>
                             <Text style={styles.subtitle}>Tap a goal to add savings</Text>
                         </View>
 
@@ -113,23 +175,67 @@ export default function GoalsScreen() {
                                     onPress={handleCreateGoal}
                                     accessible={true}
                                     accessibilityRole="button"
-                                    accessibilityLabel="Create your first goal"
+                                    accessibilityLabel="Create a goal"
                                 >
-                                    <Text style={styles.createButtonText}>Create Goal</Text>
+                                    <Text style={styles.createButtonText}>Create a Goal</Text>
                                 </Pressable>
                             </View>
                         ) : (
                             <View style={styles.goalsList}>
                                 {goals.map((goal) => (
                                     <View key={goal.id} style={styles.goalItem}>
+                                        {goal.is_shared && (
+                                            <View style={styles.sharedBadge}>
+                                                <Text style={styles.sharedBadgeText}>👥 Shared Goal</Text>
+                                            </View>
+                                        )}
                                         <GoalProgressCard
                                             goal={goal}
                                             currencySymbol={currencySymbol}
                                             currencyCode={currencyCode}
                                             onPress={() => handleGoalPress(goal)}
-                                            accessibilityLabel={`${goal.name}. Tap to add savings`}
+                                            accessibilityLabel={`${goal.name}. ${goal.is_shared ? 'Tap to view group' : 'Tap to add a custom amount'}`}
                                         />
-                                        <View style={styles.goalActions}>
+
+                                        {/* Quick Add Row — hidden for shared goals (use detail screen) */}
+                                        {!goal.is_shared && (
+                                            <View style={styles.quickAddRow}>
+                                                <Zap color="#10B981" size={14} />
+                                                <Text style={styles.quickAddLabel}>Quick Add:</Text>
+                                                {[10, 25, 50].map((amount) => {
+                                                    const key = `${goal.id}-${amount}`;
+                                                    return (
+                                                        <Pressable
+                                                            key={amount}
+                                                            style={[styles.quickAddBtn, quickAddLoading === key && styles.quickAddBtnLoading]}
+                                                            onPress={() => handleQuickAdd(goal, amount)}
+                                                            disabled={quickAddLoading !== null}
+                                                            accessible={true}
+                                                            accessibilityRole="button"
+                                                            accessibilityLabel={`Quick add ${currencySymbol}${amount} to ${goal.name}`}
+                                                        >
+                                                            {quickAddLoading === key ? (
+                                                                <ActivityIndicator size="small" color="#000" />
+                                                            ) : (
+                                                                <Text style={styles.quickAddBtnText}>+{currencySymbol}{amount}</Text>
+                                                            )}
+                                                        </Pressable>
+                                                    );
+                                                })}
+                                                <Pressable
+                                                    style={styles.customAddBtn}
+                                                    onPress={() => handleGoalPress(goal)}
+                                                    accessible={true}
+                                                    accessibilityRole="button"
+                                                    accessibilityLabel={`Add custom amount to ${goal.name}`}
+                                                >
+                                                    <Text style={styles.customAddBtnText}>Custom</Text>
+                                                </Pressable>
+                                            </View>
+                                        )}
+
+                                        {/* Goal actions — only for goal owner */}
+                                        {goal.user_id === user?.id && <View style={styles.goalActions}>
                                             <Pressable
                                                 style={[styles.actionBtn, goal.is_top_goal && styles.actionBtnActive]}
                                                 onPress={() => handleSetTopGoal(goal)}
@@ -156,20 +262,20 @@ export default function GoalsScreen() {
                                                 <Trash2 color="#EF4444" size={16} />
                                                 <Text style={styles.deleteBtnText}>Delete</Text>
                                             </Pressable>
-                                        </View>
+                                        </View>}
                                     </View>
                                 ))}
                             </View>
                         )}
                     </ScrollView>
 
-                    {/* FAB to add new goal */}
+                    {/* FAB to add/join goal */}
                     <Pressable
                         style={styles.fab}
-                        onPress={handleCreateGoal}
+                        onPress={handleFabPress}
                         accessible={true}
                         accessibilityRole="button"
-                        accessibilityLabel="Create new goal"
+                        accessibilityLabel="Create or join a goal"
                     >
                         <Plus color="#000000" size={28} strokeWidth={2.5} />
                     </Pressable>
@@ -182,8 +288,16 @@ export default function GoalsScreen() {
                         onSavingsAdded={handleSavingsAdded}
                         walletBalance={walletBalance}
                     />
+
+                    {/* Join Shared Goal Sheet */}
+                    <JoinGoalSheet
+                        ref={joinGoalSheetRef}
+                        onJoined={refetch}
+                        onUpgradeNeeded={() => setPaywallVisible(true)}
+                    />
                 </View>
             </BottomSheetModalProvider>
+            <ProPaywallModal visible={paywallVisible} onClose={() => setPaywallVisible(false)} />
         </GestureHandlerRootView>
     );
 }
@@ -208,6 +322,23 @@ const styles = StyleSheet.create({
     },
     header: {
         marginBottom: 24,
+    },
+    headerTop: {
+        flexDirection: 'row',
+        justifyContent: 'space-between',
+        alignItems: 'center',
+    },
+    joinLink: {
+        paddingVertical: 6,
+        paddingHorizontal: 12,
+        borderRadius: 8,
+        borderWidth: 1,
+        borderColor: '#10B981',
+    },
+    joinLinkText: {
+        fontSize: 13,
+        color: '#10B981',
+        fontFamily: 'Inter_600SemiBold',
     },
     title: {
         fontSize: 28,
@@ -278,6 +409,50 @@ const styles = StyleSheet.create({
     goalItem: {
         gap: 8,
     },
+    quickAddRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 6,
+        paddingHorizontal: 4,
+    },
+    quickAddLabel: {
+        fontSize: 12,
+        color: '#9CA3AF',
+        fontFamily: 'Inter_500Medium',
+        marginRight: 2,
+    },
+    quickAddBtn: {
+        paddingVertical: 6,
+        paddingHorizontal: 10,
+        borderRadius: 8,
+        backgroundColor: '#10B981',
+        minWidth: 44,
+        alignItems: 'center',
+    },
+    quickAddBtnLoading: {
+        opacity: 0.6,
+    },
+    quickAddBtnText: {
+        fontSize: 12,
+        fontWeight: '700',
+        color: '#000',
+        fontFamily: 'Inter_700Bold',
+    },
+    customAddBtn: {
+        paddingVertical: 6,
+        paddingHorizontal: 10,
+        borderRadius: 8,
+        borderWidth: 1,
+        borderColor: '#374151',
+        backgroundColor: 'transparent',
+        alignItems: 'center',
+    },
+    customAddBtnText: {
+        fontSize: 12,
+        fontWeight: '500',
+        color: '#9CA3AF',
+        fontFamily: 'Inter_500Medium',
+    },
     goalActions: {
         flexDirection: 'row',
         gap: 8,
@@ -325,5 +500,21 @@ const styles = StyleSheet.create({
         fontWeight: '500',
         color: '#EF4444',
         fontFamily: 'Inter_500Medium',
+    },
+    sharedBadge: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        backgroundColor: '#10B98115',
+        borderRadius: 8,
+        paddingHorizontal: 10,
+        paddingVertical: 5,
+        alignSelf: 'flex-start',
+        borderWidth: 1,
+        borderColor: '#10B98130',
+    },
+    sharedBadgeText: {
+        fontSize: 12,
+        color: '#10B981',
+        fontFamily: 'Inter_600SemiBold',
     },
 });

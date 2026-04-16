@@ -3,29 +3,68 @@
 // Single proxy for all Gemini AI calls. Keeps the API key server-side.
 
 import { GoogleGenerativeAI } from "npm:@google/generative-ai";
+import { AuthError, authErrorResponse, requireAuthenticatedUser, requireProUser } from '../_shared/auth.ts';
 
-const corsHeaders = {
-    'Access-Control-Allow-Origin': '*',
-    'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
-};
+// Actions available to any authenticated user (free tier).
+const FREE_ACTIONS = new Set<string>([
+    'chat',                // Basic Atlas coach (AIWhisper / home card)
+    'fetch_exchange_rate', // Thin proxy over a free public API
+]);
+// Actions restricted to active Pro subscribers.
+const PRO_ACTIONS = new Set<string>([
+    'atlas_chat',
+    'monthly_audit',
+    'monthly_report',
+    'ai_insights',
+    'subscription_audit',
+    'simulate',
+    'budget',
+]);
 
-const json = (body: unknown, status = 200) =>
+const ALLOWED_ORIGINS = [
+    'https://stashai.app',
+    'https://www.stashai.app',
+    'http://localhost:8081',  // Expo dev
+    'http://localhost:19006', // Expo web
+];
+
+function getCorsHeaders(req?: Request) {
+    const origin = req?.headers.get('Origin') ?? '';
+    const allowedOrigin = ALLOWED_ORIGINS.includes(origin) ? origin : ALLOWED_ORIGINS[0];
+    return {
+        'Access-Control-Allow-Origin': allowedOrigin,
+        'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+    };
+}
+
+const json = (body: unknown, status = 200, req?: Request) =>
     new Response(JSON.stringify(body), {
         status,
-        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        headers: { ...getCorsHeaders(req), 'Content-Type': 'application/json' },
     });
 
 Deno.serve(async (req: Request) => {
-    if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
+    if (req.method === 'OPTIONS') return new Response('ok', { headers: getCorsHeaders(req) });
 
     try {
         const apiKey = Deno.env.get('GEMINI_API_KEY');
-        if (!apiKey) return json({ error: 'GEMINI_API_KEY not configured on server' }, 500);
+        if (!apiKey) return json({ error: 'GEMINI_API_KEY not configured on server' }, 500, req);
 
         const genAI = new GoogleGenerativeAI(apiKey);
 
         const { action, payload } = await req.json();
-        if (!action || !payload) return json({ error: 'Missing action or payload' }, 400);
+        if (!action || !payload) return json({ error: 'Missing action or payload' }, 400, req);
+
+        // Server-side gate: every action must be explicitly allow-listed.
+        // Pro actions require an active entitlement (the client gate is UX
+        // only; the anon key is trivially extractable from a release build).
+        if (PRO_ACTIONS.has(action)) {
+            await requireProUser(req);
+        } else if (FREE_ACTIONS.has(action)) {
+            await requireAuthenticatedUser(req);
+        } else {
+            return json({ error: `Unknown action: ${action}` }, 400, req);
+        }
 
         let result: string;
 
@@ -59,14 +98,24 @@ RULES:
 
             // ── Atlas Unified Chat (structured JSON — used by chat tab) ──────
             case 'atlas_chat': {
-                const { history, contextJSON, userMessage, currencySymbol } = payload;
+                const { history, contextJSON, userMessage, currencySymbol, exchangeRateNote } = payload;
                 const cs = currencySymbol;
+                // Inject live exchange rate into the context if available
+                let enrichedContextJSON = contextJSON as string;
+                if (exchangeRateNote) {
+                    try {
+                        const ctx = JSON.parse(enrichedContextJSON);
+                        ctx['LIVE_EXCHANGE_RATE'] = exchangeRateNote;
+                        enrichedContextJSON = JSON.stringify(ctx, null, 2);
+                    } catch { /* leave contextJSON as-is if parse fails */ }
+                }
+
                 const model = genAI.getGenerativeModel({
                     model: 'gemini-2.0-flash',
                     systemInstruction: `You are Atlas, the Stash AI Financial Copilot — a sharp, opinionated personal finance coach who always speaks from the user's ACTUAL financial situation.
 
 LIVE FINANCIAL CONTEXT:
-${contextJSON}
+${enrichedContextJSON}
 
 YOUR CORE BEHAVIOUR:
 You ALWAYS give a personal, direct opinion FIRST — referencing the user's actual balance, safe-to-spend, pots, and goals. You are like a trusted friend who happens to know every penny in your account. Never be vague. Never dodge the question. Be real.
@@ -98,7 +147,17 @@ ONLY use this when the user is EXPLICITLY asking for a forecast or what-if scena
 
 IMPORTANT: "Should I spend X?" is ADVICE (Rule 1), NOT a simulation. Give an opinion, not a forecast card.
 
+SUBSCRIPTION AWARENESS: The contextJSON includes an "active_subscriptions" list with every subscription the user pays for. When answering questions about subscriptions, bills, or recurring costs, reference this list directly. Never claim you don't have access to subscriptions — you do.
+
+CURRENCY EXCHANGE: ${exchangeRateNote
+    ? `A live exchange rate has been fetched for this query. It is in the context as "LIVE_EXCHANGE_RATE". Use ONLY this rate to answer the question — do not guess or use stale knowledge. State the rate and the converted amount clearly, then briefly note it was fetched live today.`
+    : `If the user asks for an exchange rate and no LIVE_EXCHANGE_RATE is in the context, honestly say you don't have live rate data for that specific pair and suggest they check Google, XE.com, or their banking app for the latest rate.`}
+
 PERSONALITY: Sharp, honest, and slightly witty. Like a financially savvy best friend. Always use the user's actual numbers — never ask for data you already have. Keep replies concise (3-5 sentences max for advice).
+
+CRITICAL LIMITATION: You CANNOT directly create pots, goals, or transactions in the app. You can only give advice and prompt the user to create them. NEVER say "I've created", "I've set up", "I've added", or "I've saved" anything. Instead, when suggesting a goal or pot, say something like "Tap the button below to set it up" and the app will show a creation form automatically. Always be honest that you're suggesting, not doing.
+
+GOAL/POT CREATION FLOW: When a user wants to create a goal or pot, do NOT ask them multiple follow-up questions (target amount, timeline, etc). Instead, give your advice with a suggested amount and timeline in ONE message, and end with "Tap the button below to set it up". The app will show a pre-filled creation form where they can adjust the details. If the user confirms with "yes", "sure", "do it", etc., respond with a short encouraging message and remind them to "Tap the Set Goal button below". NEVER loop back asking for more details — the creation form handles that.
 
 CRITICAL: Respond with ONLY a valid JSON object. No markdown, no code fences, zero extra text outside the JSON.
 
@@ -271,7 +330,7 @@ OUTPUT (always this exact shape):
 
             // ── Subscription Audit ───────────────────────────────────────────
             case 'subscription_audit': {
-                const { subscriptions, goals, currencySymbol } = payload;
+                const { subscriptions, goals, currencySymbol, monthlyIncome = 0 } = payload;
                 const model = genAI.getGenerativeModel({ model: 'gemini-2.0-flash' });
 
                 const subsBreakdown = (subscriptions as any[])
@@ -291,31 +350,76 @@ OUTPUT (always this exact shape):
                     })
                     .join('\n');
 
-                const prompt = `
-        You are the Stash AI Subscription Auditor. Analyze these active subscriptions and the user's savings goals.
+                // Income context lets us give proportional advice.
+                // incomeRatio = % of monthly net income spent on subscriptions.
+                const incomeNum = Number(monthlyIncome) || 0;
+                const incomeRatio = incomeNum > 0 ? (totalMonthlyCost / incomeNum) * 100 : 0;
+                let burdenBand = 'UNKNOWN';
+                if (incomeNum > 0) {
+                    if (incomeRatio < 5) burdenBand = 'LOW';          // <5% of income — fine, look for small wins only
+                    else if (incomeRatio < 12) burdenBand = 'MODERATE'; // 5–12% — trim where sensible
+                    else burdenBand = 'HIGH';                           // >12% — aggressive cuts warranted
+                }
 
-        ACTIVE SUBSCRIPTIONS (Total: ${currencySymbol}${totalMonthlyCost.toFixed(2)}/month):
+                const prompt = `
+        You are the Stash AI Subscription Auditor. Give sharp, honest, human-quality advice — not boilerplate.
+
+        USER CONTEXT:
+        - Monthly net income: ${incomeNum > 0 ? `${currencySymbol}${incomeNum.toFixed(0)}` : 'Not provided'}
+        - Total subscription spend: ${currencySymbol}${totalMonthlyCost.toFixed(2)}/month
+        - Subscriptions as % of income: ${incomeNum > 0 ? incomeRatio.toFixed(1) + '%' : 'Unknown'}
+        - Burden band: ${burdenBand}
+
+        ACTIVE SUBSCRIPTIONS:
         ${subsBreakdown}
 
         USER SAVINGS GOALS:
         ${goalsBreakdown || 'No savings goals set.'}
 
-        INSTRUCTIONS:
-        1. Identify any overlap (e.g., two music services, two cloud storage plans) or high-cost items that are delaying goals.
-        2. For EACH subscription, give a verdict: "keep", "cut", or "renegotiate" with a short reason (max 15 words).
-        3. End with a "Goal Accelerator" tip in this format: "If you cancel [Subscription], you will reach your [Goal Name] [X] months faster."
-        4. Calculate potential monthly savings from "cut" and "renegotiate" items (estimate 30% savings for renegotiate).
+        CRITICAL RULES — FOLLOW EXACTLY:
 
-        RESPOND IN VALID JSON ONLY. No markdown, no code fences. Use this exact structure:
+        1. DUPLICATE DETECTION (most important):
+           - Identify subscriptions that serve the SAME core purpose. Treat these as duplicates even if the brand differs:
+             * AI assistants / chatbots: ChatGPT, Claude (claude.ai / Anthropic), Gemini Advanced, Copilot Pro, Perplexity Pro, Grok
+             * Music streaming: Spotify, Apple Music, YouTube Music, Tidal, Deezer, Amazon Music
+             * Video streaming: Netflix, Disney+, Hulu, HBO Max, Prime Video, Paramount+, Apple TV+
+             * Cloud storage: iCloud, Google One, Dropbox, OneDrive
+             * VPN: NordVPN, ExpressVPN, Surfshark, ProtonVPN
+             * Productivity: Notion, Evernote, Obsidian Sync
+             * Design: Adobe CC, Figma paid, Canva Pro
+             * Fitness: Apple Fitness+, Peloton, Strava, ClassPass
+           - For any duplicate cluster, pick ONE to KEEP (usually the cheaper or more versatile — e.g. ChatGPT Plus tends to have wider everyday use, Claude is stronger for long writing/coding). Mark the other(s) as "cut". Be explicit in the reason: name both services and say why keeping the chosen one makes sense.
+
+        2. BURDEN-BASED POSTURE (use the burden band above):
+           - LOW (<5% of income): Subscriptions are affordable. Default to "keep" unless there is a genuine duplicate or clear waste. Goal Accelerator should mention a SMALL optimization (e.g. switching one monthly plan to annual, or cutting one unused service) specifically framed as "this could get you to [goal name] N months sooner" — even small wins count.
+           - MODERATE (5–12% of income): Balanced. Trim duplicates and anything with low usage. Suggest annual-billing switches where savings are 15%+.
+           - HIGH (>12% of income): This is eating into the user's ability to save. Recommend AGGRESSIVE cuts — every non-essential subscription should be "cut" or "renegotiate". Be direct in the reasoning ("subscriptions are ${incomeRatio.toFixed(0)}% of your income — that's too high"). Goal Accelerator should quantify how much faster goals land if they cut hard.
+           - UNKNOWN (no income): Use duplicate detection only; lean toward "keep" for the rest.
+
+        3. VERDICTS — strict definitions:
+           - "cut": Duplicates another subscription in the list, OR unused/low-value luxury given the user's burden band.
+           - "renegotiate": Priced above typical market rate, OR monthly billing where annual saves 15%+, OR a tier the user likely doesn't need (e.g. Family plan for a solo user — only flag if evidence).
+           - "keep": Reasonably priced, clear value, no overlap. DEFAULT when nothing is wrong.
+
+        4. REASONS must be specific and useful. Bad: "Consider if you still need this." Good: "You also pay for ChatGPT Plus — both are general AI assistants. Keep ChatGPT (stronger for quick everyday tasks) and cut Claude to save ${currencySymbol}20/mo."
+
+        5. GOAL ACCELERATOR:
+           - If there is at least one cut/renegotiate: quote the savings in ${currencySymbol} and tie it to a specific goal by name if any goals exist. Example: "Cutting Claude saves ${currencySymbol}240/year — that gets you to your Emergency Fund 2 months sooner."
+           - If everything is "keep" and burden is LOW: say something genuinely positive ("Your subs are well-managed at ${incomeRatio.toFixed(1)}% of income — no changes needed.")
+           - If burden is HIGH but you still marked everything keep: reconsider — you probably missed a cut. Re-evaluate.
+
+        6. potentialSavings = sum of monthly savings from cut verdicts (full amount) + renegotiate verdicts (estimate 25% of amount). Integer.
+
+        RESPOND IN VALID JSON ONLY. No markdown, no code fences:
         {
             "items": [
                 { "merchant": "...", "amount": N, "category": "...", "verdict": "keep|cut|renegotiate", "reason": "..." }
             ],
-            "goalAccelerator": "If you cancel ..., you will reach ... X months faster.",
+            "goalAccelerator": "...",
             "potentialSavings": N
         }
 
-        Use ${currencySymbol} in the goalAccelerator text. Be specific and actionable.
+        Use ${currencySymbol} in every money amount in text. Be direct, specific, and useful — not generic.
     `;
 
                 const res = await model.generateContent(prompt);
@@ -344,13 +448,14 @@ OUTPUT (always this exact shape):
                 const { profile } = payload;
                 const model = genAI.getGenerativeModel({
                     model: 'gemini-2.0-flash',
-                    systemInstruction: `You are an expert financial advisor for the UK/EU market. Your job is to create a realistic 50/30/20 budget based on the user's profile.
+                    systemInstruction: `You are an expert financial advisor. Your job is to create a realistic 50/30/20 budget based on the user's profile.
 
         Rules:
         1. Return ONLY valid JSON. No markdown formatting.
-        2. Use the local currency (${profile.currency_symbol}).
+        2. ALWAYS use the user's local currency symbol: ${profile.currency_symbol}. Never use £, $, or any other symbol unless it matches ${profile.currency_symbol}.
         3. Break down the 50% (Needs), 30% (Wants), and 20% (Savings/Debt) into specific, realistic categories for their situation.
         4. "advice" should be a short, punchy, 2-sentence strategic summary tailored to their occupation and goal.
+        5. All monetary amounts in the JSON must be numbers (not strings with currency symbols).
         `,
                 });
 
@@ -377,15 +482,42 @@ OUTPUT (always this exact shape):
                 break;
             }
 
+            // ── Live Exchange Rate (via Frankfurter public API) ───────────────
+            case 'fetch_exchange_rate': {
+                const { from, to, amount = 1 } = payload as { from: string; to: string; amount?: number };
+                if (!from || !to) return json({ error: 'Missing from/to currency' }, 400);
+
+                const url = `https://api.frankfurter.app/latest?from=${from.toUpperCase()}&to=${to.toUpperCase()}`;
+                const rateRes = await fetch(url);
+                if (!rateRes.ok) return json({ error: `Exchange rate API error: ${rateRes.status}` }, 502);
+
+                const rateData = await rateRes.json();
+                const rate = rateData.rates?.[to.toUpperCase()];
+                if (!rate) return json({ error: `No rate found for ${from}→${to}` }, 404);
+
+                result = JSON.stringify({
+                    from: from.toUpperCase(),
+                    to: to.toUpperCase(),
+                    rate,
+                    amount,
+                    converted: parseFloat((amount * rate).toFixed(2)),
+                    date: rateData.date,
+                });
+                break;
+            }
+
             default:
-                return json({ error: `Unknown action: ${action}` }, 400);
+                return json({ error: `Unknown action: ${action}` }, 400, req);
         }
 
-        return json({ result });
+        return json({ result }, 200, req);
 
     } catch (e: any) {
+        if (e instanceof AuthError) {
+            return authErrorResponse(e, getCorsHeaders(req));
+        }
         console.error('gemini-proxy error:', e.message);
         // Preserve 429 in the error message so the client can detect rate limits
-        return json({ error: e.message || 'Internal server error' });
+        return json({ error: e.message || 'Internal server error' }, 500, req);
     }
 });
