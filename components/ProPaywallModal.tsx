@@ -326,11 +326,11 @@ export function ProPaywallModal({ visible, onClose, onSubscribe }: ProPaywallMod
                                 <Text style={styles.legalLink}>Restore Purchase</Text>
                             </Pressable>
                             <Text style={styles.legalDot}>·</Text>
-                            <Pressable onPress={() => Linking.openURL('https://stash.app/terms')}>
+                            <Pressable onPress={() => Linking.openURL('https://diamond-canid-0ba.notion.site/Terms-of-Service-33dde97f67178083bb28cef2b2ae5446?pvs=73')}>
                                 <Text style={styles.legalLink}>Terms of Service</Text>
                             </Pressable>
                             <Text style={styles.legalDot}>·</Text>
-                            <Pressable onPress={() => Linking.openURL('https://stash.app/privacy')}>
+                            <Pressable onPress={() => Linking.openURL('https://diamond-canid-0ba.notion.site/Stash-AI-Privacy-Policy-31ede97f6717809591a6c8130deef04a?pvs=73')}>
                                 <Text style={styles.legalLink}>Privacy Policy</Text>
                             </Pressable>
                         </View>

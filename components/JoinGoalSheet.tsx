@@ -23,8 +23,18 @@ export interface JoinGoalSheetRef {
 }
 
 interface JoinGoalSheetProps {
-    onJoined: () => void;
+    onJoined: (goalId?: string) => void;
     onUpgradeNeeded: () => void;
+}
+
+// FIX 3: preview data shape returned by get_goal_preview_by_code RPC
+interface GoalPreview {
+    goal_id: string;
+    name: string;
+    emoji: string;
+    target_amount: number;
+    current_amount: number;
+    percent_complete: number;
 }
 
 export const JoinGoalSheet = forwardRef<JoinGoalSheetRef, JoinGoalSheetProps>(
@@ -34,8 +44,36 @@ export const JoinGoalSheet = forwardRef<JoinGoalSheetRef, JoinGoalSheetProps>(
         const [error, setError] = useState<string | null>(null);
         const [joinedGoalName, setJoinedGoalName] = useState<string | null>(null);
         const [joinedGoalEmoji, setJoinedGoalEmoji] = useState<string>('🎯');
+        const [joinedGoalId, setJoinedGoalId] = useState<string | null>(null);
+
+        // FIX 3: goal preview state
+        const [preview, setPreview] = useState<GoalPreview | null>(null);
+        const [previewLoading, setPreviewLoading] = useState(false);
+        const previewDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
         const bottomSheetRef = useRef<BottomSheet>(null);
         const inputRef = useRef<any>(null);
+        const focusInput = () => {
+            requestAnimationFrame(() => inputRef.current?.focus());
+        };
+
+        // FIX 3: fetch goal preview once code reaches 6 chars
+        const fetchPreview = async (fullCode: string) => {
+            setPreviewLoading(true);
+            setPreview(null);
+            try {
+                const { data } = await supabase.rpc('get_goal_preview_by_code', {
+                    p_invite_code: fullCode,
+                });
+                if (data && !data.error) {
+                    setPreview(data as GoalPreview);
+                }
+            } catch {
+                // Preview fetch failure is non-fatal — the join can still proceed
+            } finally {
+                setPreviewLoading(false);
+            }
+        };
 
         useImperativeHandle(ref, () => ({
             open: (prefillCode?: string) => {
@@ -45,10 +83,16 @@ export const JoinGoalSheet = forwardRef<JoinGoalSheetRef, JoinGoalSheetProps>(
                 setCode(initial);
                 setError(null);
                 setJoinedGoalName(null);
+                setJoinedGoalId(null);
+                setPreview(null);
+                setPreviewLoading(false);
                 bottomSheetRef.current?.expand();
-                // If no prefill, focus the input for manual entry
-                if (!initial) {
-                    setTimeout(() => inputRef.current?.focus(), 350);
+                // If we have a full prefill code, immediately fetch the preview
+                if (initial.length === 6) {
+                    fetchPreview(initial);
+                } else if (!initial) {
+                    // No prefill — focus for manual entry
+                    setTimeout(focusInput, 350);
                 }
             },
             close: () => {
@@ -61,6 +105,16 @@ export const JoinGoalSheet = forwardRef<JoinGoalSheetRef, JoinGoalSheetProps>(
             const cleaned = text.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
             setCode(cleaned);
             if (error) setError(null);
+
+            // FIX 3: debounce preview fetch when user finishes typing the 6th char
+            if (previewDebounceRef.current) clearTimeout(previewDebounceRef.current);
+            if (cleaned.length === 6) {
+                setPreview(null);
+                previewDebounceRef.current = setTimeout(() => fetchPreview(cleaned), 300);
+            } else {
+                setPreview(null);
+                setPreviewLoading(false);
+            }
         };
 
         const handleJoin = async () => {
@@ -97,8 +151,9 @@ export const JoinGoalSheet = forwardRef<JoinGoalSheetRef, JoinGoalSheetProps>(
                         await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
                         setJoinedGoalEmoji(data.goal_emoji || '🎯');
                         setJoinedGoalName(data.goal_name);
+                        setJoinedGoalId(data.goal_id || null);
                         emitGoalsChanged({ reason: 'joined', goalId: data.goal_id });
-                        await Promise.resolve(onJoined());
+                        await Promise.resolve(onJoined(data.goal_id));
                         break;
 
                     case 'free_tier_limit':
@@ -112,8 +167,9 @@ export const JoinGoalSheet = forwardRef<JoinGoalSheetRef, JoinGoalSheetProps>(
                             await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
                             setJoinedGoalEmoji(data.goal_emoji || '🎯');
                             setJoinedGoalName(data.goal_name);
+                            setJoinedGoalId(data.goal_id || null);
                             emitGoalsChanged({ reason: 'joined', goalId: data.goal_id });
-                            await Promise.resolve(onJoined());
+                            await Promise.resolve(onJoined(data.goal_id));
                         } else {
                             setError('Something went wrong. Please try again.');
                         }
@@ -123,6 +179,14 @@ export const JoinGoalSheet = forwardRef<JoinGoalSheetRef, JoinGoalSheetProps>(
             } finally {
                 setLoading(false);
             }
+        };
+
+        // FIX 3: format a currency amount compactly (no currency symbol — sheet is currency-agnostic)
+        const formatAmount = (amount: number) => {
+            if (amount >= 1000) {
+                return `£${(amount / 1000).toFixed(1).replace(/\.0$/, '')}k`;
+            }
+            return `£${amount.toLocaleString('en-GB', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}`;
         };
 
         return (
@@ -220,7 +284,10 @@ export const JoinGoalSheet = forwardRef<JoinGoalSheetRef, JoinGoalSheetProps>(
                                     keyboardType="default"
                                     onSubmitEditing={handleJoin}
                                     returnKeyType="join"
-                                    caretHidden
+                                    contextMenuHidden={false}
+                                    selectTextOnFocus
+                                    underlineColorAndroid="transparent"
+                                    editable={!loading}
                                     inputAccessoryViewID={JOIN_GOAL_INPUT_ACCESSORY_ID}
                                 />
                             </View>
@@ -232,6 +299,39 @@ export const JoinGoalSheet = forwardRef<JoinGoalSheetRef, JoinGoalSheetProps>(
                                 <Text style={styles.hintText}>
                                     Tap the boxes above and start typing
                                 </Text>
+                            )}
+
+                            {/* FIX 3: Goal progress preview — shown when code is complete */}
+                            {code.length === 6 && (
+                                previewLoading ? (
+                                    <View style={styles.previewCard}>
+                                        <ActivityIndicator size="small" color="#10B981" />
+                                        <Text style={styles.previewLoadingText}>Looking up goal…</Text>
+                                    </View>
+                                ) : preview ? (
+                                    <View style={styles.previewCard}>
+                                        <View style={styles.previewHeader}>
+                                            <Text style={styles.previewEmoji}>{preview.emoji}</Text>
+                                            <View style={styles.previewInfo}>
+                                                <Text style={styles.previewName} numberOfLines={1}>
+                                                    {preview.name}
+                                                </Text>
+                                                <Text style={styles.previewProgress}>
+                                                    {preview.percent_complete}% complete · {formatAmount(preview.current_amount)} of {formatAmount(preview.target_amount)}
+                                                </Text>
+                                            </View>
+                                        </View>
+                                        {/* Progress bar */}
+                                        <View style={styles.progressBarTrack}>
+                                            <View
+                                                style={[
+                                                    styles.progressBarFill,
+                                                    { width: `${Math.min(preview.percent_complete, 100)}%` as any },
+                                                ]}
+                                            />
+                                        </View>
+                                    </View>
+                                ) : null
                             )}
 
                             {/* Tracking-only notice */}
@@ -361,8 +461,9 @@ const styles = StyleSheet.create({
         left: 0,
         right: 0,
         bottom: 0,
-        opacity: 0,
+        opacity: 0.02,
         color: 'transparent',
+        backgroundColor: 'transparent',
     },
     // ── Hints & errors ───────────────────────────────────────────────────────
     hintText: {
@@ -378,6 +479,55 @@ const styles = StyleSheet.create({
         textAlign: 'center',
         fontFamily: 'Inter_400Regular',
         marginTop: -8,
+    },
+    // ── FIX 3: Goal preview card ─────────────────────────────────────────────
+    previewCard: {
+        backgroundColor: '#111827',
+        borderRadius: 12,
+        borderWidth: 1,
+        borderColor: '#10B98140',
+        padding: 14,
+        gap: 10,
+    },
+    previewHeader: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 12,
+    },
+    previewEmoji: {
+        fontSize: 32,
+    },
+    previewInfo: {
+        flex: 1,
+        gap: 2,
+    },
+    previewName: {
+        fontSize: 15,
+        fontFamily: 'Inter_700Bold',
+        color: '#FFFFFF',
+    },
+    previewProgress: {
+        fontSize: 13,
+        fontFamily: 'Inter_400Regular',
+        color: '#10B981',
+    },
+    previewLoadingText: {
+        fontSize: 13,
+        color: '#9CA3AF',
+        fontFamily: 'Inter_400Regular',
+        textAlign: 'center',
+        marginTop: 4,
+    },
+    progressBarTrack: {
+        height: 6,
+        backgroundColor: '#374151',
+        borderRadius: 3,
+        overflow: 'hidden',
+    },
+    progressBarFill: {
+        height: 6,
+        backgroundColor: '#10B981',
+        borderRadius: 3,
     },
     trackingNotice: {
         backgroundColor: '#1E3A2F',

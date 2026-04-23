@@ -1,0 +1,420 @@
+# Memory
+
+> Chronological action log. Hooks and AI append to this file automatically.
+> Old sessions are consolidated by the daemon weekly.
+
+## Session: 2026-04-21
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+| 17:30 | Unified categories to 10-item canonical list (added Housing, Savings); consolidated divergent labels in buildFallbackBudget; updated analyze-bank-statement prompt with canonical names and explicit instruction | constants/Categories.ts, lib/aiService.ts, supabase/functions/analyze-bank-statement/index.ts | All divergent labels (Rent/Groceries/Dining Out/Hobbies/Emergency Fund/Investments/Utilities & Bills) now map to 10 canonical names | ~2800 |
+| 18:10 | Fixed cold-start auth banner bug — refactored AuthContext checkSession to 8s+6s retry with Promise-based attemptGetSession returning Session|null|'TIMEOUT'; NetInfo gate prevents banner on online-but-slow; onAuthStateChange clears sessionCheckTimedOut; AuthTimeoutBanner already had 1500ms debounce | context/AuthContext.tsx, components/AuthTimeoutBanner.tsx | Banner no longer flashes on cold start for authenticated users | ~3200 |
+
+## Session: 2026-04-22
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+| 10:00 | Fixed shake-to-log-expense not working when app was killed — added Notifications.getLastNotificationResponseAsync() cold-start handler with 30s staleness guard | app/_layout.tsx | Tapping shake notification from killed-app state now opens QuickExpenseModal | ~800 |
+
+## Session: 2026-04-23
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+| 15:00 | FIX A — BUG-1a: AI Whisper Pro forceRefetch now uses a per-call nonce cache key so the refresh button always generates a fresh insight. Passive load uses a per-day Pro cache (no more time-of-day bucketing). Free-tier 1/day behavior untouched | components/AIWhisper.tsx | Pro users no longer feel capped at ~3/day — refresh = new insight | ~2400 |
+| 15:05 | FIX B — BUG-1b: openWeeklyRecap now falls back to profiles.is_pro + AsyncStorage @stashai:last_known_pro cache when RevenueCat times out. Pro user on slow network no longer sees paywall. Cache written on every resolved isPro:true | app/(tabs)/index.tsx | Cold-start RC timeout no longer paywalls Pro users from Weekly Recap | ~2800 |
+| 15:10 | FIX C — BUG-2: syncToSupabase now retries profile update after 1s on failure, logs [subscription-sync-failed] tag, returns boolean success. getSubscriptionStatus fires a background syncToSupabase whenever RC says Pro but _lastSyncedProState disagrees. Stops server gemini-proxy from paywalling Pro users due to silent sync failures | lib/subscription.ts | Monthly-audit 'subscribe to Pro' error for Pro users resolved at source | ~3200 |
+| 15:15 | FIX D — BUG-4: canUseAtlas treats used===0 && resetAt!=null as fresh quota — graceful recovery from stale legacy rows. Migration 20260423000002 cleans up the underlying rows | lib/subscription.ts, supabase/migrations/20260423000002_reset_stale_atlas_windows.sql | Brand-new accounts no longer see false '24h limit reached' countdown | ~1800 |
+| 15:20 | FIX E — BUG-7: Added detectCycle(productId) explicit-regex helper, extended _lastSyncedProState cache key to (userId, isPro, cycle), standardised cycle literal on 'yearly' (was 'annual'). Mirrored detection in revenuecat-webhook. Normalised 'annual'→'yearly' writers in OnboardingFlow and BankImportScreen. Migration 20260423000003 rewrites legacy 'annual'/'yr'/'year' rows | lib/subscription.ts, supabase/functions/revenuecat-webhook/index.ts, components/onboarding/OnboardingFlow.tsx, components/BankImportScreen.tsx, supabase/migrations/20260423000003_normalize_subscription_cycle.sql | Yearly Stash Pro now appears in tracked-subscriptions list with correct monthlyTotal contribution | ~4500 |
+
+## Session: 2026-04-20
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+| 14:30 | Redesigned SubscriptionCarousel (summary card + sheet modal) and SubscriptionConfirmModal using Taste skill | components/SubscriptionCarousel.tsx, components/SubscriptionConfirmModal.tsx | UI-only changes: better visual hierarchy, handle bar, hero amounts, icon wraps, urgent pills, improved form inputs | ~2500 |
+
+## Session: 2026-04-16 00:51
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+| 00:53 | Created supabase/functions/delete-user/index.ts | — | ~1447 |
+| 00:55 | Edited components/onboarding/OnboardingFlow.tsx | CSS: placeholder | ~118 |
+| 00:55 | Edited components/onboarding/OnboardingFlow.tsx | CSS: full_name | ~34 |
+| 00:55 | Edited components/onboarding/OnboardingFlow.tsx | added 1 condition(s) | ~102 |
+| 00:55 | Edited components/onboarding/OnboardingFlow.tsx | added nullish coalescing | ~483 |
+| 00:55 | Edited components/onboarding/OnboardingFlow.tsx | added nullish coalescing | ~124 |
+| 00:55 | Edited components/onboarding/OnboardingFlow.tsx | CSS: data, full_name | ~126 |
+| 00:56 | Edited app/(tabs)/profile.tsx | 6→8 lines | ~144 |
+| 00:56 | Edited app/(tabs)/profile.tsx | modified if() | ~248 |
+| 00:56 | Edited app/(tabs)/profile.tsx | added error handling | ~285 |
+| 00:56 | Edited app/(tabs)/profile.tsx | CSS: inputAccessoryViewID | ~648 |
+| 00:57 | Edited app/(tabs)/goals/[id].tsx | added optional chaining | ~279 |
+| 00:57 | Edited app/(tabs)/goals/[id].tsx | added optional chaining | ~142 |
+| 05:08 | Session end: 13 writes across 4 files (index.ts, OnboardingFlow.tsx, profile.tsx, [id].tsx) | 7 reads | ~54894 tok |
+| 05:08 | Edited app/(tabs)/goals/index.tsx | added 1 import(s) | ~33 |
+| 05:09 | Edited app/(tabs)/goals/index.tsx | added optional chaining | ~166 |
+| 05:09 | Edited app/(tabs)/goals/index.tsx | inline fix | ~34 |
+
+## Session: 2026-04-17 05:10
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+| 05:11 | Edited app/(tabs)/chat.tsx | CSS: firstName | ~227 |
+| 05:11 | Edited app/(tabs)/chat.tsx | 5→5 lines | ~88 |
+| 05:11 | Edited app/(tabs)/chat.tsx | CSS: firstName | ~96 |
+| 05:11 | Edited app/(tabs)/chat.tsx | CSS: user_name | ~337 |
+| 05:11 | Edited app/(tabs)/chat.tsx | modified if() | ~217 |
+| 05:11 | Edited lib/gemini_v2.ts | 17→18 lines | ~228 |
+| 05:11 | Edited lib/gemini_v2.ts | added nullish coalescing | ~97 |
+| 05:12 | Edited supabase/functions/gemini-proxy/index.ts | 9→12 lines | ~296 |
+| 05:13 | Edited components/SmartImportModal.tsx | added optional chaining | ~958 |
+| 05:14 | Edited app/(tabs)/goals/index.tsx | inline fix | ~20 |
+| 05:14 | Edited app/(tabs)/goals/index.tsx | inline fix | ~27 |
+| 05:14 | Edited app/(tabs)/goals/index.tsx | added error handling | ~468 |
+| 05:15 | Edited app/(tabs)/goals/index.tsx | expanded (+12 lines) | ~913 |
+
+## Session: 2026-04-17 05:17
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+
+## Session: 2026-04-17 07:45
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+| 08:02 | Created lib/functionAuth.ts | — | ~493 |
+| 08:02 | Edited app/(tabs)/profile.tsx | added optional chaining | ~518 |
+| 08:03 | Edited app/(tabs)/profile.tsx | modified catch() | ~699 |
+| 08:03 | Edited app/(tabs)/goals/[id].tsx | added 1 import(s) | ~98 |
+| 08:03 | Edited app/(tabs)/goals/[id].tsx | 5→6 lines | ~81 |
+| 08:03 | Edited app/(tabs)/goals/[id].tsx | added error handling | ~295 |
+| 08:03 | Edited app/(tabs)/goals/[id].tsx | expanded (+23 lines) | ~770 |
+
+## Session: 2026-04-17 08:05
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+| 08:05 | Edited app/(tabs)/goals/[id].tsx | expanded (+16 lines) | ~167 |
+| 08:05 | Session end: 1 writes across 1 files ([id].tsx) | 1 reads | ~11021 tok |
+| 01:08 | Session end: 1 writes across 1 files ([id].tsx) | 2 reads | ~12550 tok |
+
+## Session: 2026-04-20 14:36
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+
+## Session: 2026-04-20 14:41
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+| 14:42 | Edited supabase/functions/gemini-proxy/index.ts | 8→9 lines | ~116 |
+| 14:42 | Fixed Atlas chat JSON parse failures: maxOutputTokens 512→1024 + responseMimeType json in atlas_chat | supabase/functions/gemini-proxy/index.ts | Deployed to Supabase | ~6k |
+| 14:43 | Session end: 1 writes across 1 files (index.ts) | 1 reads | ~8498 tok |
+| 15:14 | Created .planning/phases/01-shake-improvements/01-CONTEXT.md | — | ~1252 |
+| 15:15 | Session end: 2 writes across 2 files (index.ts, 01-CONTEXT.md) | 4 reads | ~9840 tok |
+| 15:19 | Created lib/shakeDetector.ts | — | ~1328 |
+| 15:19 | Edited app/(tabs)/index.tsx | inline fix | ~61 |
+| 15:20 | Shake detector: 3-shake rolling window (600ms, 2.0G), resume guard, updated cooldowns + nudge copy fix | lib/shakeDetector.ts, app/(tabs)/index.tsx | Done | ~4k |
+| 15:20 | Session end: 4 writes across 4 files (index.ts, 01-CONTEXT.md, shakeDetector.ts, index.tsx) | 5 reads | ~25231 tok |
+| 15:30 | Removed fake 500 social proof fallback (FeatureGate.tsx); updated legal URLs to live Notion pages | FeatureGate.tsx, Legal.ts, ProPaywallModal.tsx, app.json | Done | ~2k |
+
+## Session: 2026-04-20 15:29
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+
+## Session: 2026-04-20 15:31
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+| 15:35 | Created components/SubscriptionCarousel.tsx | — | ~13412 |
+| 15:36 | Created components/SubscriptionConfirmModal.tsx | — | ~4610 |
+| 15:36 | Edited components/FeatureGate.tsx | 6→8 lines | ~147 |
+| 15:36 | Edited components/FeatureGate.tsx | removed 4 lines | ~4 |
+| 15:36 | Edited constants/Legal.ts | 6→6 lines | ~102 |
+| 15:36 | Edited components/ProPaywallModal.tsx | 2→2 lines | ~74 |
+| 15:36 | Session end: 6 writes across 5 files (SubscriptionCarousel.tsx, SubscriptionConfirmModal.tsx, FeatureGate.tsx, Legal.ts, ProPaywallModal.tsx) | 4 reads | ~43068 tok |
+| 15:36 | Edited components/ProPaywallModal.tsx | 3→3 lines | ~87 |
+| 15:36 | Edited app.json | 2→2 lines | ~70 |
+| 15:37 | Session end: 8 writes across 6 files (SubscriptionCarousel.tsx, SubscriptionConfirmModal.tsx, FeatureGate.tsx, Legal.ts, ProPaywallModal.tsx) | 4 reads | ~43225 tok |
+| 15:39 | Session end: 8 writes across 6 files (SubscriptionCarousel.tsx, SubscriptionConfirmModal.tsx, FeatureGate.tsx, Legal.ts, ProPaywallModal.tsx) | 6 reads | ~46013 tok |
+| 15:41 | Edited ../../.claude/skills/impeccable/SKILL.md | removed 17 lines | ~1 |
+| 15:41 | Session end: 9 writes across 7 files (SubscriptionCarousel.tsx, SubscriptionConfirmModal.tsx, FeatureGate.tsx, Legal.ts, ProPaywallModal.tsx) | 8 reads | ~48000 tok |
+| 15:47 | Edited lib/subscription.ts | added 2 condition(s) | ~194 |
+| 15:48 | Session end: 10 writes across 8 files (SubscriptionCarousel.tsx, SubscriptionConfirmModal.tsx, FeatureGate.tsx, Legal.ts, ProPaywallModal.tsx) | 21 reads | ~57594 tok |
+
+## Session: 2026-04-20 15:50
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+
+## Session: 2026-04-20 15:50
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+
+## Session: 2026-04-20 18:17
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+
+## Session: 2026-04-20 18:21
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+| 18:22 | Edited lib/shakeDetector.ts | 14→14 lines | ~200 |
+| 18:22 | Edited lib/shakeDetector.ts | inline fix | ~27 |
+| 18:23 | Edited app/(tabs)/index.tsx | removed 16 lines | ~24 |
+| 18:23 | Edited app/(tabs)/index.tsx | removed 33 lines | ~12 |
+| 18:23 | Edited app/(tabs)/index.tsx | — | ~0 |
+| 18:23 | Edited lib/gemini_v2.ts | modified if() | ~557 |
+| 18:24 | Edited lib/gemini_v2.ts | added error handling | ~585 |
+| 18:24 | Edited lib/api/geminiWrapper.ts | added optional chaining | ~980 |
+| 18:25 | Edited supabase/functions/analyze-bank-statement/index.ts | 8→11 lines | ~144 |
+| 18:25 | Edited supabase/functions/analyze-bank-statement/index.ts | added 9 condition(s) | ~586 |
+| 18:25 | Edited supabase/functions/analyze-bank-statement/index.ts | added nullish coalescing | ~481 |
+| 18:26 | Edited components/SubscriptionCarousel.tsx | modified formatMoney() | ~353 |
+| 18:26 | Edited components/SubscriptionCarousel.tsx | CSS: overflow | ~64 |
+| 18:30 | 5-bug fix pass: shake threshold (2.0→1.3G, 3→2 spikes, 20Hz sampling); removed dead bank-link paywall; JSON-envelope sanitizer in Atlas chat; statement-analysis maxOutputTokens 8k→16k + truncation recovery + relaxed binary check; subscription summary card numberOfLines cap + shorter sublabel | shakeDetector.ts, (tabs)/index.tsx, gemini_v2.ts, geminiWrapper.ts, analyze-bank-statement/index.ts, SubscriptionCarousel.tsx | Done | ~8k |
+| 18:28 | Session end: 13 writes across 6 files (shakeDetector.ts, index.tsx, gemini_v2.ts, geminiWrapper.ts, index.ts) | 10 reads | ~78855 tok |
+| 18:36 | Edited supabase/functions/gemini-proxy/index.ts | 15→16 lines | ~174 |
+| 18:36 | Edited lib/subscription.ts | modified canUseAtlas() | ~542 |
+| 18:37 | Edited lib/subscription.ts | modified canCreateNewConversation() | ~144 |
+| 18:37 | Edited app/(tabs)/chat.tsx | modified getNextResetLabel() | ~33 |
+| 18:37 | Edited app/(tabs)/chat.tsx | "⚠️ After this message you" → "⚠️ After this message you" | ~32 |
+| 18:37 | Edited app/(tabs)/chat.tsx | 4→4 lines | ~88 |
+| 18:37 | Edited app/(tabs)/chat.tsx | 9→9 lines | ~227 |
+| 18:37 | Edited app/(tabs)/chat.tsx | 4→4 lines | ~105 |
+| 18:38 | Edited lib/gemini_v2.ts | modified if() | ~111 |
+
+## Session: 2026-04-20 18:39
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+| 18:42 | Atlas free-tier + daily-quota pass: moved 'atlas_chat' from PRO_ACTIONS to FREE_ACTIONS (gemini-proxy); canUseAtlas() now resets on calendar-day change via getFullYear/getMonth/getDate; canCreateNewConversation() returns unlimited for free users so new chats don't trip a secondary block; copy updates across chat.tsx (getNextResetLabel→'tomorrow', intro/warning/blocked banners say 'daily'/'today'/'tomorrow'); PRO_REQUIRED fallback in gemini_v2.ts rewritten for safety | gemini-proxy/index.ts, lib/subscription.ts, app/(tabs)/chat.tsx, lib/gemini_v2.ts | Done | ~5k |
+| 18:43 | Logged bugs 034-036 to buglog.json (Atlas Pro-gate removal, monthly→daily quota, conversation-cap removal). Updated cerebrum.md Key Learnings with Atlas FREE_ACTIONS note + daily-reset logic + per-user (not per-conversation) counter location | .wolf/buglog.json, .wolf/cerebrum.md | Done | ~1.5k |
+| 18:46 | Edited lib/subscription.ts | added 5 condition(s) | ~1057 |
+| 18:46 | Edited app/(tabs)/chat.tsx | inline fix | ~56 |
+| 18:46 | Edited app/(tabs)/chat.tsx | CSS: resetAt | ~74 |
+| 18:46 | Edited app/(tabs)/chat.tsx | 4→5 lines | ~86 |
+| 18:46 | Edited app/(tabs)/chat.tsx | modified if() | ~298 |
+| 18:46 | Edited app/(tabs)/chat.tsx | modified if() | ~121 |
+| 18:47 | Edited app/(tabs)/chat.tsx | added nullish coalescing | ~392 |
+| 18:47 | Edited app/(tabs)/chat.tsx | getNextResetLabel() → getResetCountdown() | ~170 |
+| 18:47 | Edited app/(tabs)/chat.tsx | modified if() | ~196 |
+| 18:47 | Edited app/(tabs)/chat.tsx | getNextResetLabel() → getResetCountdown() | ~242 |
+| 18:47 | Edited app/(tabs)/chat.tsx | 5→5 lines | ~151 |
+| 18:47 | Edited lib/gemini_v2.ts | modified if() | ~120 |
+| 17:55 | Atlas rolling 24h window: canUseAtlas() now treats reset_at as window END (not day marker); first send in incrementAtlasCount() stamps reset_at = now + 24h; exposes resetAt: Date|null. Added formatTimeUntilReset formatter ("23h 45m"/"5h"/"12m"). chat.tsx: new atlasResetAt state; getResetCountdown used in blocked banner, near-limit warning, intro modal subtext, and last-message confirm modal. gemini_v2.ts PRO_REQUIRED fallback copy updated. | lib/subscription.ts, app/(tabs)/chat.tsx, lib/gemini_v2.ts | Done | ~3k |
+| 17:56 | Logged bug-041 to buglog.json (rolling 24h window + countdown). Updated cerebrum.md Key Learnings with new reset semantics + formatter + warning-banner projection note | .wolf/buglog.json, .wolf/cerebrum.md | Done | ~1k |
+| 18:49 | Session end: 12 writes across 3 files (subscription.ts, chat.tsx, gemini_v2.ts) | 3 reads | ~31216 tok |
+
+## Session: 2026-04-21 16:28
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+
+## Session: 2026-04-21 16:29
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+
+## Session: 2026-04-21 16:57
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+
+## Session: 2026-04-21 17:02
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+| 17:05 | Created .planning/POST_LAUNCH_FIXES_PLAN.md | — | ~3711 |
+| 17:06 | Edited lib/shakeDetector.ts | 6→6 lines | ~102 |
+| 17:06 | Edited lib/shakeDetector.ts | 2→2 lines | ~22 |
+| 17:07 | Edited context/AuthContext.tsx | CSS: attempt, attempt | ~1094 |
+| 17:07 | Edited components/AuthTimeoutBanner.tsx | added error handling | ~746 |
+| 17:07 | Edited components/AIWhisper.tsx | 1→5 lines | ~102 |
+| 17:07 | Edited app/(tabs)/index.tsx | CSS: isPro | ~81 |
+| 17:07 | Edited app/(tabs)/index.tsx | setWeeklyRecapVisible() → openWeeklyRecap() | ~41 |
+| 17:07 | Edited app/(tabs)/index.tsx | setWeeklyRecapVisible() → openWeeklyRecap() | ~46 |
+| 17:07 | Edited components/AIWhisper.tsx | CSS: users, users | ~889 |
+| 17:07 | Edited app/(tabs)/index.tsx | inline fix | ~14 |
+| 17:07 | Edited lib/notificationService.ts | added 1 import(s) | ~74 |
+| 17:07 | Edited components/AIWhisper.tsx | added 1 condition(s) | ~242 |
+| 17:07 | Edited app/(tabs)/chat.tsx | 6→8 lines | ~156 |
+| 17:08 | Edited lib/notificationService.ts | added 1 condition(s) | ~62 |
+| 17:08 | Edited app/(tabs)/chat.tsx | CSS: Guard, allowed | ~117 |
+| 17:08 | Edited app/(tabs)/chat.tsx | 8→8 lines | ~171 |
+| 17:08 | Edited components/AIWhisper.tsx | 8→10 lines | ~184 |
+| 00:00 | shake sensitivity tuned down | lib/shakeDetector.ts | done | ~300 |
+| 17:08 | Edited components/SubscriptionCarousel.tsx | 9→13 lines | ~95 |
+
+| 16:08 | Fix #1: cold-start auth timeout banner — raised timeout 4s→8s, added retry, added 1500ms banner delay + NetInfo gate | context/AuthContext.tsx, components/AuthTimeoutBanner.tsx | complete | ~800 |
+| 17:08 | Edited app/(tabs)/chat.tsx | inline fix | ~19 |
+| 17:08 | Edited components/SubscriptionCarousel.tsx | 20→21 lines | ~141 |
+| 17:08 | Edited components/AIWhisper.tsx | added 1 import(s) | ~220 |
+| 16:08 | Fix #6: Weekly Recap Pro gate — added openWeeklyRecap() helper, replaced 3 setWeeklyRecapVisible(true) calls, added Pro check in scheduleWeeklySummaryNotification | app/(tabs)/index.tsx, lib/notificationService.ts | done | ~800 |
+| 17:08 | Edited components/AIWhisper.tsx | CSS: whisper_free_lastFetch, userId, userId | ~234 |
+| 17:09 | Edited components/AIWhisper.tsx | 5→6 lines | ~109 |
+| 17:09 | Edited components/AIWhisper.tsx | added 2 condition(s) | ~133 |
+| 17:09 | Edited context/NetworkContext.tsx | added 1 import(s) | ~82 |
+| 17:09 | Edited components/AIWhisper.tsx | added nullish coalescing | ~372 |
+| 17:09 | Edited context/NetworkContext.tsx | 5→9 lines | ~142 |
+| 17:09 | Edited components/AIWhisper.tsx | added nullish coalescing | ~112 |
+| 17:09 | Edited context/NetworkContext.tsx | modified NetworkProvider() | ~110 |
+| 17:09 | Edited components/AIWhisper.tsx | modified return() | ~187 |
+| 17:09 | Edited context/NetworkContext.tsx | added 1 condition(s) | ~233 |
+| 17:09 | Edited constants/Categories.ts | 10→12 lines | ~193 |
+| 17:10 | Visual polish summaryCard: bg #1F2937→#111827, borderRadius:16, border #1F2937, maxWidth:100%, padding 16→18, title 13/500→15/600, amount 26→20, sub 11→12/400 | components/SubscriptionCarousel.tsx | done | ~800 |
+| 17:09 | Edited components/AIWhisper.tsx | added nullish coalescing | ~182 |
+| 17:09 | Edited context/NetworkContext.tsx | added error handling | ~535 |
+
+## Session: 2026-04-21 Fix#5
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+| 17:10 | Fix #5 — AI Whisper persistent daily-cap marker | components/AIWhisper.tsx | Added WHISPER_FETCH_MARKER_PREFIX constant; free-user marker gate before content cache and API call; marker written on successful fetch and zero-data welcome path; forceRefetch for free users shows upgrade prompt instead of calling API | ~3k |
+| 16:09 | Fixed free-tier daily rate limit bug in AIWhisper: added WHISPER_FREE_MARKER_KEY constant, hasFreeWhisperBeenFetchedToday/markFreeWhisperFetched helpers, cache-eviction fallback, refresh-button paywall guard, ProPaywallModal | components/AIWhisper.tsx | done | ~800 |
+| 17:20 | Fix duplicate Stash Pro subscription row (bug-048): created dedup+unique-index migration, replaced DELETE+INSERT with upsert, added per-user mutex Map | supabase/migrations/20260421000001_subscriptions_pro_dedup_and_unique.sql, lib/subscription.ts | done | ~1.5k |
+| 17:10 | Edited lib/aiService.ts | reduced (-14 lines) | ~660 |
+| 17:10 | Created supabase/migrations/20260421000001_subscriptions_pro_dedup_and_unique.sql | — | ~155 |
+
+## Session: 2026-04-21 (Weekly Recap Pro Gate Audit)
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+| 00:00 | Verified Pro gate on WeeklyRecap: all 3 trigger sites already route through openWeeklyRecap() helper; scheduleWeeklySummaryNotification() already has isPro early-return; logged bug-056 | app/(tabs)/index.tsx, lib/notificationService.ts | Pro gate confirmed in place; no code changes needed; wolf files updated | ~3000 |
+| 17:10 | Edited supabase/functions/analyze-bank-statement/index.ts | modified Needs() | ~75 |
+| 17:10 | Edited lib/subscription.ts | 4→9 lines | ~170 |
+| 17:10 | Edited supabase/functions/analyze-bank-statement/index.ts | 5→5 lines | ~82 |
+| 17:10 | Edited supabase/functions/analyze-bank-statement/index.ts | 1→3 lines | ~82 |
+| 17:10 | Edited context/AuthContext.tsx | added 1 import(s) | ~218 |
+| 17:10 | Session end: 42 writes across 15 files (POST_LAUNCH_FIXES_PLAN.md, shakeDetector.ts, AuthContext.tsx, AuthTimeoutBanner.tsx, AIWhisper.tsx) | 18 reads | ~112596 tok |
+| 17:10 | Edited lib/subscription.ts | added 1 condition(s) | ~1096 |
+| 17:10 | Session end: 43 writes across 15 files (POST_LAUNCH_FIXES_PLAN.md, shakeDetector.ts, AuthContext.tsx, AuthTimeoutBanner.tsx, AIWhisper.tsx) | 18 reads | ~113692 tok |
+| 17:10 | Edited context/AuthContext.tsx | added error handling | ~889 |
+| 17:10 | Session end: 44 writes across 15 files (POST_LAUNCH_FIXES_PLAN.md, shakeDetector.ts, AuthContext.tsx, AuthTimeoutBanner.tsx, AIWhisper.tsx) | 18 reads | ~116890 tok |
+
+| 00:00 | Added foreground-resume grace period to suppress false-offline banner on app resume | context/NetworkContext.tsx | OFFLINE_DEBOUNCE_MS 2500→3500ms; 3s AppState grace with HEAD probes to Supabase | ~800 |
+| 17:11 | Edited context/AuthContext.tsx | reduced (-32 lines) | ~149 |
+| 17:11 | Edited context/AuthContext.tsx | 3→1 lines | ~19 |
+| 17:11 | Session end: 46 writes across 15 files (POST_LAUNCH_FIXES_PLAN.md, shakeDetector.ts, AuthContext.tsx, AuthTimeoutBanner.tsx, AIWhisper.tsx) | 19 reads | ~125006 tok |
+| 17:11 | Edited lib/subscription.ts | modified if() | ~115 |
+| 17:11 | Edited context/AuthContext.tsx | modified if() | ~230 |
+| 17:11 | Session end: 48 writes across 15 files (POST_LAUNCH_FIXES_PLAN.md, shakeDetector.ts, AuthContext.tsx, AuthTimeoutBanner.tsx, AIWhisper.tsx) | 19 reads | ~126017 tok |
+| 17:11 | Edited context/AuthContext.tsx | modified if() | ~417 |
+| 17:11 | Edited context/AuthContext.tsx | 10→11 lines | ~210 |
+| 00:00 | bug-050: Fixed fresh-account atlas limit bug — canUseAtlas() now returns allowed:true when user is null (auth loading). lib/subscription.ts line ~204. Logged bug-050 to buglog.json, updated cerebrum.md. | lib/subscription.ts, .wolf/buglog.json, .wolf/cerebrum.md | Done | ~4k |
+| 17:13 | Edited supabase/functions/analyze-bank-statement/index.ts | 8→8 lines | ~110 |
+| 17:13 | Session end: 51 writes across 15 files (POST_LAUNCH_FIXES_PLAN.md, shakeDetector.ts, AuthContext.tsx, AuthTimeoutBanner.tsx, AIWhisper.tsx) | 20 reads | ~140501 tok |
+| 17:13 | Edited supabase/functions/analyze-bank-statement/index.ts | added error handling | ~812 |
+| 23:23 | Edited components/BankImportScreen.tsx | 7→7 lines | ~137 |
+| 23:24 | Edited components/BankImportScreen.tsx | added 1 condition(s) | ~313 |
+| 23:24 | Edited components/BankImportScreen.tsx | added 1 condition(s) | ~290 |
+| 23:45 | Fix #9 complete: bank import actionable alert (INVALID_PROVIDER_RESPONSE → Try Again/Smaller Statement) | BankImportScreen.tsx | done | ~500 |
+| 23:46 | Post-launch batch: 10/10 fixes landed, 9 Sonnet agents + 1 Opus finish | cerebrum.md, buglog.json (bug-075) | wrap | ~900 |
+| 23:25 | Edited context/NetworkContext.tsx | inline fix | ~25 |
+| 23:26 | Session end: 56 writes across 16 files (POST_LAUNCH_FIXES_PLAN.md, shakeDetector.ts, AuthContext.tsx, AuthTimeoutBanner.tsx, AIWhisper.tsx) | 21 reads | ~142772 tok |
+
+## Session: 2026-04-21 23:42
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+
+## Session: 2026-04-21 23:42
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+
+## Session: 2026-04-21 23:44
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+
+## Session: 2026-04-21 00:25
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+
+## Session: 2026-04-21 00:28
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+| 00:30 | Edited app/_layout.tsx | CSS: Cold-start | ~328 |
+| 00:31 | Session end: 1 writes across 1 files (_layout.tsx) | 2 reads | ~4807 tok |
+
+## Session: 2026-04-21 00:33
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+
+## Session: 2026-04-21 00:33
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+
+## Session: 2026-04-23 01:02
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+| 01:14 | Created .planning/BUILD-25-FIXES-PLAN.md | — | ~2063 |
+| 01:16 | Edited lib/subscriptionDetector.ts | inline fix | ~19 |
+| 01:16 | Edited lib/subscriptionDetector.ts | inline fix | ~16 |
+| 01:16 | Edited lib/subscriptionDetector.ts | inline fix | ~24 |
+| 01:16 | Edited lib/subscriptionDetector.ts | modified confirmSubscription() | ~70 |
+| 01:17 | Edited lib/subscriptionDetector.ts | added 2 condition(s) | ~482 |
+| 01:17 | Edited components/BiometricVault.tsx | 4→6 lines | ~57 |
+| 01:17 | Edited lib/subscriptionBilling.ts | added 1 condition(s) | ~228 |
+| 01:17 | Edited components/BiometricVault.tsx | modified BiometricVault() | ~42 |
+| 01:17 | Edited components/SubscriptionConfirmModal.tsx | 5→6 lines | ~79 |
+| 01:17 | Edited components/BiometricVault.tsx | added optional chaining | ~65 |
+| 01:17 | Edited components/SubscriptionConfirmModal.tsx | 3→3 lines | ~41 |
+| 01:17 | Edited components/SubscriptionConfirmModal.tsx | 3→3 lines | ~70 |
+| 01:17 | Edited components/SubscriptionCarousel.tsx | inline fix | ~34 |
+| 01:17 | Created context/BiometricUnlockContext.tsx | — | ~519 |
+| 01:17 | Edited components/SubscriptionCarousel.tsx | inline fix | ~30 |
+| 01:17 | Edited components/SubscriptionCarousel.tsx | inline fix | ~30 |
+| 01:17 | Edited app/_layout.tsx | added 1 import(s) | ~82 |
+| 01:17 | Edited components/SubscriptionCarousel.tsx | inline fix | ~28 |
+| 01:17 | Edited app/_layout.tsx | modified if() | ~65 |
+| 01:17 | Edited components/SubscriptionCarousel.tsx | added 1 condition(s) | ~89 |
+| 01:17 | Edited app/_layout.tsx | modified RootLayoutNav() | ~82 |
+| 01:17 | Edited components/SubscriptionCarousel.tsx | 5→5 lines | ~97 |
+| 01:17 | Edited app/_layout.tsx | modified if() | ~50 |
+| 01:18 | Edited app/_layout.tsx | 4→5 lines | ~60 |
+| 01:18 | Edited components/SubscriptionCarousel.tsx | inline fix | ~30 |
+| 01:18 | Edited app/_layout.tsx | 2→3 lines | ~33 |
+| 14:30 | Added yearly billing cycle to SubscriptionConfirmModal and SubscriptionCarousel | components/SubscriptionConfirmModal.tsx, components/SubscriptionCarousel.tsx, lib/subscriptionDetector.ts, lib/subscriptionBilling.ts | ok | ~3500 |
+| 01:18 | Created .planning/INVESTIGATION-bank-import.md | — | ~3708 |
+| 01:18 | Created app/join-goal/[code].tsx | — | ~3477 |
+| 01:19 | Created supabase/migrations/20260423000001_goal_preview_by_code_rpc.sql | — | ~665 |
+| 01:20 | Created components/JoinGoalSheet.tsx | — | ~6519 |
+| 01:21 | Fix 1: Added onUnlock prop to BiometricVault; created BiometricUnlockContext (subscribe/notifyUnlock); wired notifyUnlock in _layout.tsx; join-goal/[code].tsx defers haptics until vault unlocks | components/BiometricVault.tsx, context/BiometricUnlockContext.tsx, app/_layout.tsx, app/join-goal/[code].tsx | done | ~2000 |
+| 01:22 | Fix 2: Changed goToGoalDetail() to router.replace directly to /(tabs)/goals/[id] instead of two-step replace+push via goals index | app/join-goal/[code].tsx | done | ~200 |
+| 01:23 | Fix 3: Added get_goal_preview_by_code RPC migration; JoinGoalSheet now fetches and displays progress preview (emoji, name, %, bar) when 6-char code is complete; onJoined now receives goalId | supabase/migrations/20260423000001_goal_preview_by_code_rpc.sql, components/JoinGoalSheet.tsx | done | ~2500 |
+
+## Session: 2026-04-23 01:21
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+| 01:22 | Created .planning/INVESTIGATION-subscription.md | — | ~3444 |
+| 01:25 | Edited supabase/functions/analyze-bank-statement/index.ts | added optional chaining | ~628 |
+| 01:26 | Edited supabase/functions/analyze-bank-statement/index.ts | expanded (+7 lines) | ~135 |
+| 01:26 | Edited components/AIWhisper.tsx | CSS: strategy, BUG-1a | ~479 |
+| 01:26 | Edited app/(tabs)/index.tsx | added error handling | ~526 |
+| 01:26 | Edited lib/subscription.ts | added 1 condition(s) | ~638 |
+| 01:27 | Edited lib/subscription.ts | added 1 condition(s) | ~428 |
+| 01:30 | Disabled gemini-2.5-flash thinking in callGemini + added [analyze-bank-statement] diagnostic logs (thoughtsTokenCount, finishReason, prompt/pdf sizes); fixes bug-092 INVALID_PROVIDER_RESPONSE regression | supabase/functions/analyze-bank-statement/index.ts | done | ~1200 |
+| 01:27 | Edited lib/subscription.ts | added 1 condition(s) | ~396 |
+| 01:27 | Edited lib/subscription.ts | added 1 condition(s) | ~392 |
+| 01:28 | Edited lib/subscription.ts | modified detectCycle() | ~1100 |
+| 01:28 | Edited lib/subscription.ts | added optional chaining | ~278 |
+| 01:28 | Edited supabase/functions/revenuecat-webhook/index.ts | 5→7 lines | ~153 |
+| 01:28 | Edited components/onboarding/OnboardingFlow.tsx | inline fix | ~34 |
+| 01:28 | Edited components/BankImportScreen.tsx | inline fix | ~32 |
+| 01:29 | Created supabase/migrations/20260423000002_reset_stale_atlas_windows.sql | — | ~255 |
+| 01:29 | Created supabase/migrations/20260423000003_normalize_subscription_cycle.sql | — | ~247 |
+
+## Session: 2026-04-23 01:36
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|

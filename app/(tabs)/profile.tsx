@@ -29,6 +29,8 @@ import { ProWaitlistModal, type ProFeature } from '../../components/ProWaitlistM
 import { useAuth } from '../../context/AuthContext';
 import { useCurrency } from '../../context/CurrencyContext';
 import { useAchievements } from '../../hooks/useAchievements';
+import { parseFunctionInvokeError } from '../../lib/functionErrors';
+import { invokeAuthedFunction } from '../../lib/functionAuth';
 import { supabase } from '../../lib/supabase';
 import {
     calculateNextPayday,
@@ -254,35 +256,73 @@ export default function Profile() {
         await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
         setDeletingAccount(true);
 
+        // Always end in a clean signed-out state, whether the server call
+        // succeeds, fails, or times out. If the server finishes deletion
+        // after the client timeout, the stale session would otherwise leave
+        // the user stuck in a broken app where every request 401s.
+        const finalizeLocalCleanup = async () => {
+            try {
+                resetProSyncState();
+                await AsyncStorage.clear();
+                await supabase.auth.signOut({ scope: 'local' });
+            } catch (cleanupErr) {
+                console.error('Local cleanup error:', cleanupErr);
+            }
+        };
+
         try {
             const timeoutPromise = new Promise((_, reject) =>
                 setTimeout(() => reject(new Error('timeout')), 30000)
             );
             const result: any = await Promise.race([
-                supabase.rpc('delete_user_account'),
+                invokeAuthedFunction('delete-user'),
                 timeoutPromise,
             ]);
 
-            if (result?.error) {
-                console.error('Delete account error:', result.error.message);
-                Alert.alert('Delete Failed', `${result.error.message}\n\nContact ${LEGAL_URLS.supportEmail} if this persists.`);
+            const parsedError = result?.error
+                ? await parseFunctionInvokeError(result.error, {
+                    defaultMessage: 'Could not delete your account right now. Please try again.',
+                    statusMessages: {
+                        401: 'Session expired — please sign out and sign back in.',
+                        500: 'Could not delete your account right now. Please try again.',
+                    },
+                })
+                : result?.data?.error
+                    ? await parseFunctionInvokeError(result.data.error, {
+                        defaultMessage: 'Could not delete your account right now. Please try again.',
+                    })
+                    : null;
+
+            if (parsedError) {
+                console.error('Delete account error:', parsedError);
+                showDeleteFailure(parsedError.message, parsedError.status);
                 setDeletingAccount(false);
                 return;
             }
 
-            // Clear all local cache before sign-out so the account truly starts fresh
-            resetProSyncState();
-            await AsyncStorage.clear();
-            // Account deleted — sign out locally; AuthContext redirects to auth screen
-            await supabase.auth.signOut();
+            await finalizeLocalCleanup();
+            // AuthContext listener will redirect to auth screen.
         } catch (err: any) {
             console.error('Delete account error:', err);
             if (err?.message === 'timeout') {
-                Alert.alert('Deletion is taking longer than expected. Please try again or contact support.');
+                // Server may still be processing. Sign the user out locally
+                // so they land on the auth screen rather than a broken app.
+                await finalizeLocalCleanup();
+                Alert.alert(
+                    'Deletion in Progress',
+                    `We couldn't confirm deletion finished. You've been signed out. If your account still exists after a few minutes, contact ${LEGAL_URLS.supportEmail}.`,
+                );
             } else {
-                Alert.alert('Delete Failed', `${err.message ?? 'Unknown error'}\n\nContact ${LEGAL_URLS.supportEmail} if this persists.`);
+                const parsedError = await parseFunctionInvokeError(err, {
+                    defaultMessage: 'Could not delete your account right now. Please try again.',
+                    statusMessages: {
+                        401: 'Session expired — please sign out and sign back in.',
+                        500: 'Could not delete your account right now. Please try again.',
+                    },
+                });
+                showDeleteFailure(parsedError.message, parsedError.status);
+                setDeletingAccount(false);
             }
-            setDeletingAccount(false);
         }
     };
 
@@ -343,6 +383,13 @@ export default function Profile() {
     const selectedCurrency = CURRENCY_LIST.find(c => c.code === currencyCode);
 
     const inputAccessoryViewID = 'incomeInputAccessory';
+
+    const showDeleteFailure = (message: string, status?: number) => {
+        const content = status === 401
+            ? message
+            : `${message}\n\nContact ${LEGAL_URLS.supportEmail} if this persists.`;
+        Alert.alert('Delete Failed', content);
+    };
 
     return (
         <KeyboardAvoidingView

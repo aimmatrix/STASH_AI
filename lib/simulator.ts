@@ -6,6 +6,7 @@
 //   simulatePurchase(userId, question) — runs the Gemini Time-Travel analysis
 
 import { supabase } from './supabase';
+import { invokeAuthedFunction } from './functionAuth';
 
 // ── Types ──────────────────────────────────────────────────────────────────
 
@@ -221,7 +222,7 @@ OUTPUT (valid JSON only):
 
     // ── 3. Call Gemini via proxy ─────────────────────────────────────────
     try {
-        const { data, error } = await supabase.functions.invoke('gemini-proxy', {
+        const { data, error } = await invokeAuthedFunction('gemini-proxy', {
             body: { action: 'simulate', payload: { systemInstruction, prompt } },
         });
         if (error) throw error;

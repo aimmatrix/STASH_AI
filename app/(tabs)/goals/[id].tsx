@@ -1,7 +1,8 @@
 import BottomSheet, { BottomSheetScrollView, BottomSheetTextInput } from '@gorhom/bottom-sheet';
+import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { ChevronLeft, Crown, Share2, UserMinus, Users } from 'lucide-react-native';
+import { Check, ChevronLeft, Copy, Crown, Share2, UserMinus, Users } from 'lucide-react-native';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
     ActivityIndicator,
@@ -21,6 +22,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useAuth } from '../../../context/AuthContext';
 import { useCurrency } from '../../../context/CurrencyContext';
 import { emitGoalsChanged } from '../../../lib/goals';
+import { invokeAuthedFunction } from '../../../lib/functionAuth';
 import { supabase } from '../../../lib/supabase';
 import { KeyboardDoneBar } from '../../../components/KeyboardDoneBar';
 
@@ -43,7 +45,6 @@ interface GoalDetail {
 
 interface Contributor {
     user_id: string;
-    email: string;
     display_name: string;
     is_creator: boolean;
     joined_at: string;
@@ -113,6 +114,7 @@ export default function SharedGoalDetailScreen() {
     const [amount, setAmount] = useState('');
     const [note, setNote] = useState('');
     const [submitting, setSubmitting] = useState(false);
+    const [codeCopied, setCodeCopied] = useState(false);
 
     // ── Data fetching ──────────────────────────────────────────────────────
 
@@ -162,6 +164,19 @@ export default function SharedGoalDetailScreen() {
             message: `Join my "${goal.name}" savings goal on Stash! 🎯\n\nUse invite code: ${goal.invite_code}\n\nOr tap to join directly: ${deepLink}`,
             url: deepLink, // iOS: shown as a tappable link below the message
         });
+    };
+
+    const handleCopyInviteCode = async () => {
+        if (!goal?.invite_code) return;
+        try {
+            await Clipboard.setStringAsync(goal.invite_code);
+            Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+            setCodeCopied(true);
+            setTimeout(() => setCodeCopied(false), 1800);
+        } catch (err) {
+            console.error('Copy invite code failed:', err);
+            Alert.alert('Copy failed', 'Could not copy the code. Try the Share button instead.');
+        }
     };
 
     const handleRemoveContributor = (contributor: Contributor) => {
@@ -231,19 +246,16 @@ export default function SharedGoalDetailScreen() {
             await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
 
             // 3. Notify other group members (fire-and-forget)
-            const callerContributor = contributors.find((c) => c.user_id === user.id);
-            const callerName = callerContributor?.display_name ?? user.email ?? 'Someone';
-            supabase.functions.invoke('notify-goal-contribution', {
-                body: {
-                    goal_id: goal.id,
-                    contributor_id: user.id,
-                    contributor_name: callerName.split(' ')[0],
-                    amount: amt,
-                    goal_name: goal.name,
-                    goal_emoji: goal.emoji,
-                    currency_symbol: currencySymbol,
-                },
-            }).catch(() => {}); // non-blocking — notification failure shouldn't block UX
+            const contributionId = typeof data?.contribution_id === 'string'
+                ? data.contribution_id
+                : null;
+            if (contributionId) {
+                invokeAuthedFunction('notify-goal-contribution', {
+                    body: {
+                        contribution_id: contributionId,
+                    },
+                }).catch(() => {}); // non-blocking — notification failure shouldn't block UX
+            }
 
             // Check if goal is now reached
             const newTotal = (goal.current_amount ?? 0) + amt;
@@ -357,6 +369,48 @@ export default function SharedGoalDetailScreen() {
                         </View>
                     </View>
 
+                    {/* Invite Code (visible to all members for sharing) */}
+                    {goal.invite_code && (
+                        <View style={styles.inviteCodeCard}>
+                            <View style={styles.inviteCodeHeader}>
+                                <Text style={styles.inviteCodeLabel}>Invite Code</Text>
+                                <Pressable onPress={handleShareInvite} style={styles.inviteCodeShareBtn}>
+                                    <Share2 color="#10B981" size={14} />
+                                    <Text style={styles.inviteCodeShareText}>Share</Text>
+                                </Pressable>
+                            </View>
+                            <Pressable
+                                onPress={handleCopyInviteCode}
+                                style={({ pressed }) => [
+                                    styles.inviteCodeBox,
+                                    pressed && styles.inviteCodeBoxPressed,
+                                ]}
+                                accessibilityRole="button"
+                                accessibilityLabel="Tap to copy invite code"
+                                accessibilityHint="Copies the invite code to your clipboard"
+                            >
+                                <Text style={styles.inviteCodeText}>{goal.invite_code}</Text>
+                            </Pressable>
+                            <View style={styles.inviteCodeCopyRow}>
+                                {codeCopied ? (
+                                    <>
+                                        <Check color="#10B981" size={14} />
+                                        <Text style={[styles.inviteCodeHint, styles.inviteCodeCopiedText]}>
+                                            Copied to clipboard
+                                        </Text>
+                                    </>
+                                ) : (
+                                    <>
+                                        <Copy color="#6B7280" size={12} />
+                                        <Text style={styles.inviteCodeHint}>
+                                            Tap code to copy · anyone with it can join via Goals → Join a Goal
+                                        </Text>
+                                    </>
+                                )}
+                            </View>
+                        </View>
+                    )}
+
                     {/* Contributors */}
                     <View style={styles.section}>
                         <View style={styles.sectionHeader}>
@@ -389,7 +443,7 @@ export default function SharedGoalDetailScreen() {
                                         )}
                                     </View>
                                     <Text style={styles.contributorName} numberOfLines={1}>
-                                        {c.display_name.split(' ')[0]}
+                                        {c.user_id === user?.id ? 'You' : c.display_name.split(' ')[0]}
                                     </Text>
                                     {callerIsCreator && !c.is_creator && (
                                         <Pressable
@@ -427,7 +481,7 @@ export default function SharedGoalDetailScreen() {
                                         <View style={styles.historyDetails}>
                                             <View style={styles.historyTopRow}>
                                                 <Text style={styles.historyName}>
-                                                    {c.display_name.split(' ')[0]}
+                                                    {c.contributor_id === user?.id ? 'You' : c.display_name.split(' ')[0]}
                                                     {c.is_creator ? ' 👑' : ''}
                                                 </Text>
                                                 <Text style={styles.historyAmount}>
@@ -711,6 +765,81 @@ const styles = StyleSheet.create({
     },
     inviteChipText: {
         fontSize: 13,
+        color: '#10B981',
+        fontFamily: 'Inter_600SemiBold',
+    },
+    // Invite code card (visible to members)
+    inviteCodeCard: {
+        backgroundColor: '#1F2937',
+        borderRadius: 16,
+        padding: 18,
+        gap: 12,
+        borderWidth: 1,
+        borderColor: '#10B98130',
+    },
+    inviteCodeHeader: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+    },
+    inviteCodeLabel: {
+        fontSize: 14,
+        fontFamily: 'Inter_600SemiBold',
+        color: '#FFFFFF',
+    },
+    inviteCodeShareBtn: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 6,
+        backgroundColor: '#10B98120',
+        paddingHorizontal: 12,
+        paddingVertical: 6,
+        borderRadius: 20,
+        borderWidth: 1,
+        borderColor: '#10B981',
+    },
+    inviteCodeShareText: {
+        fontSize: 13,
+        fontFamily: 'Inter_600SemiBold',
+        color: '#10B981',
+    },
+    inviteCodeBox: {
+        flexDirection: 'row',
+        justifyContent: 'center',
+        alignItems: 'center',
+        paddingVertical: 16,
+        paddingHorizontal: 24,
+        backgroundColor: '#111827',
+        borderRadius: 12,
+        borderWidth: 1.5,
+        borderColor: '#10B981',
+    },
+    inviteCodeText: {
+        fontSize: 24,
+        fontFamily: 'Inter_700Bold',
+        color: '#10B981',
+        letterSpacing: 8,
+    },
+    inviteCodeHint: {
+        fontSize: 12,
+        color: '#888888',
+        textAlign: 'center',
+        fontFamily: 'Inter_400Regular',
+        lineHeight: 17,
+    },
+    inviteCodeBoxPressed: {
+        opacity: 0.65,
+        transform: [{ scale: 0.98 }],
+    },
+    inviteCodeCopyRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 6,
+        marginTop: 8,
+        paddingHorizontal: 16,
+    },
+    inviteCodeCopiedText: {
         color: '#10B981',
         fontFamily: 'Inter_600SemiBold',
     },

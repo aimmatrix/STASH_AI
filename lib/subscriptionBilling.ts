@@ -18,13 +18,15 @@ export interface BillingResult {
 /**
  * Calculates the next billing date after a given date.
  */
-export function getNextCycleDate(from: Date, cycle: 'weekly' | 'biweekly' | 'monthly', billingDay: number): Date {
+export function getNextCycleDate(from: Date, cycle: 'weekly' | 'biweekly' | 'monthly' | 'yearly', billingDay: number): Date {
     const next = new Date(from);
 
     if (cycle === 'weekly') {
         next.setDate(next.getDate() + 7);
     } else if (cycle === 'biweekly') {
         next.setDate(next.getDate() + 14);
+    } else if (cycle === 'yearly') {
+        next.setFullYear(next.getFullYear() + 1);
     } else {
         // Monthly: same day next month
         const nextMonth = next.getMonth() + 1;

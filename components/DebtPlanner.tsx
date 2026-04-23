@@ -2,6 +2,7 @@ import { Flame, Snowflake } from 'lucide-react-native';
 import React, { useEffect, useState } from 'react';
 import { ActivityIndicator, LayoutAnimation, Platform, Pressable, ScrollView, StyleSheet, Text, UIManager, View } from 'react-native';
 import { supabase } from '../lib/supabase';
+import { invokeAuthedFunction } from '../lib/functionAuth';
 
 // Enable LayoutAnimation on Android
 if (Platform.OS === 'android' && UIManager.setLayoutAnimationEnabledExperimental) {
@@ -29,7 +30,7 @@ export const DebtPlanner = () => {
         setLoading(true);
         try {
             // Hit the edge function to calculate debt payoff
-            const { data, error } = await supabase.functions.invoke('calculate-debt-payoff', {
+            const { data, error } = await invokeAuthedFunction('calculate-debt-payoff', {
                 body: { strategy: currentStrategy },
             });
 

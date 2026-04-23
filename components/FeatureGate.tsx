@@ -24,9 +24,6 @@ export function FeatureGate({ featureSlug, title, description, icon }: FeatureGa
         }
     };
 
-    // calculate a fake "people waiting" count if totalWaitlist is 0 (for demo/fallback)
-    const socialProofCount = totalWaitlist > 0 ? totalWaitlist : 500;
-
     return (
         <View style={styles.container}>
             {/* Background Gradient/Glass effect container */}
@@ -78,12 +75,14 @@ export function FeatureGate({ featureSlug, title, description, icon }: FeatureGa
                                 <Text style={styles.positionNumber}>#{position?.toLocaleString() ?? '-'}</Text>
                             </View>
 
-                            <View style={styles.socialProof}>
-                                <Users size={14} color="#666" style={{ marginRight: 6 }} />
-                                <Text style={styles.socialProofText}>
-                                    Join {socialProofCount.toLocaleString()}+ others waiting for this feature.
-                                </Text>
-                            </View>
+                            {totalWaitlist > 0 && (
+                                <View style={styles.socialProof}>
+                                    <Users size={14} color="#666" style={{ marginRight: 6 }} />
+                                    <Text style={styles.socialProofText}>
+                                        Join {totalWaitlist.toLocaleString()}+ others waiting for this feature.
+                                    </Text>
+                                </View>
+                            )}
                         </Animated.View>
                     )}
                 </Animated.View>

@@ -1,7 +1,7 @@
-import { supabase } from './supabase';
+import { invokeAuthedFunction } from './functionAuth';
 
 async function invokeGeminiProxy(action: string, payload: object): Promise<string> {
-    const { data, error } = await supabase.functions.invoke('gemini-proxy', {
+    const { data, error } = await invokeAuthedFunction('gemini-proxy', {
         body: { action, payload },
     });
     if (error) throw error;

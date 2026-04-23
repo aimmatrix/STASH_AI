@@ -27,7 +27,7 @@ import { SimulationCard } from '../../components/SimulationCard';
 import { useAuth } from '../../context/AuthContext';
 import { safeParseGeminiResponse } from '../../lib/api/geminiWrapper';
 import { AtlasResponse, getAtlasResponse } from '../../lib/gemini_v2';
-import { canCreateGoal, canCreatePot, canUseAtlas, incrementAtlasCount, getSubscriptionStatus, ensureStashProSync, canCreateNewConversation } from '../../lib/subscription';
+import { canCreateGoal, canCreatePot, canUseAtlas, incrementAtlasCount, getSubscriptionStatus, ensureStashProSync, canCreateNewConversation, formatTimeUntilReset } from '../../lib/subscription';
 import { Analytics } from '../../lib/analytics';
 import { PotBottomSheet } from '../../components/PotBottomSheet';
 import { supabase } from '../../lib/supabase';
@@ -159,10 +159,10 @@ function extractGoalDataFromText(text: string): { name: string; targetAmount: st
     return { name, targetAmount, targetDate };
 }
 
-function getNextResetLabel(): string {
-    const now = new Date();
-    const reset = new Date(now.getFullYear(), now.getMonth() + 1, 1);
-    return reset.toLocaleDateString('en-GB', { day: 'numeric', month: 'long' });
+// Human-readable "Resets in 23h 45m" / "Resets in 5h" / "Resets in 12m".
+// Falls back to "soon" when no window is active yet (i.e. user has full quota).
+function getResetCountdown(resetAt: Date | null): string {
+    return formatTimeUntilReset(resetAt);
 }
 
 interface FinancialContext {
@@ -182,6 +182,7 @@ interface FinancialContext {
     currencySymbol: string;
     currencyCode: string;
     region: string;
+    firstName: string;
 }
 
 export default function Chat() {
@@ -207,7 +208,10 @@ export default function Chat() {
     // Atlas free-tier UI state
     const [atlasIntroVisible, setAtlasIntroVisible] = useState(false);
     const [atlasRemaining, setAtlasRemaining] = useState(FREE_ATLAS_LIMIT);
-    const [isPro, setIsPro] = useState(false);
+    const [atlasResetAt, setAtlasResetAt] = useState<Date | null>(null);
+    // null = not yet resolved; false = free user; true = Pro.
+    // The hard-block banner must NOT render until this is resolved (not null).
+    const [isPro, setIsPro] = useState<boolean | null>(null);
     const [lastMessageConfirmVisible, setLastMessageConfirmVisible] = useState(false);
     const pendingLastMessage = useRef('');
     const bypassLastMsgCheck = useRef(false);
@@ -243,7 +247,7 @@ export default function Chat() {
                     const [profileRes, potsRes, goalsRes, obligationsRes, subsRes] = await Promise.all([
                         supabase
                             .from('profiles')
-                            .select('monthly_income, manual_wallet_balance, wallet_balance, currency_symbol, currency_code, region')
+                            .select('monthly_income, manual_wallet_balance, wallet_balance, currency_symbol, currency_code, region, full_name')
                             .eq('id', user.id)
                             .single(),
                         supabase
@@ -340,6 +344,7 @@ export default function Chat() {
                         currencySymbol: profile?.currency_symbol ?? '$',
                         currencyCode: profile?.currency_code ?? 'USD',
                         region: profile?.region ?? 'Unknown',
+                        firstName: ((profile?.full_name ?? '') as string).trim().split(/\s+/)[0] ?? '',
                     });
                 } catch (error) {
                     if (__DEV__) console.error('Error fetching context:', error);
@@ -350,6 +355,7 @@ export default function Chat() {
                     const { isPro: proStatus } = await getSubscriptionStatus();
                     setIsPro(proStatus);
                     const atlasStatus = await canUseAtlas();
+                    setAtlasResetAt(atlasStatus.resetAt);
                     if (proStatus) {
                         // Pro user — unlimited, clear any banners
                         setAtlasRemaining(Infinity);
@@ -454,8 +460,11 @@ export default function Chat() {
         const sym = context.currencySymbol;
         const income = context.monthlyIncome;
         const safe = context.safeToSpend;
+        const name = context.firstName;
         // Build a plain-text opener from context — no AI call to avoid simulation format errors
-        let opener = `👋 Hi! I'm Atlas, your AI financial coach.`;
+        let opener = name
+            ? `👋 Hey ${name}! I'm Atlas, your AI financial coach.`
+            : `👋 Hi! I'm Atlas, your AI financial coach.`;
         if (income > 0) {
             opener += ` You're working with ${sym}${income.toFixed(0)}/month.`;
         }
@@ -508,6 +517,7 @@ export default function Chat() {
         setIsPro(liveIsPro);
 
         const atlasCheck = await canUseAtlas();
+        setAtlasResetAt(atlasCheck.resetAt);
         if (!atlasCheck.allowed) {
             setAtlasRemaining(0);
             Analytics.paywallViewed({ trigger: 'atlas_limit' });
@@ -635,6 +645,7 @@ export default function Chat() {
                         upcoming_obligations: context!.upcomingObligations,
                         all_obligations: context!.obligations,
                         subscriptions: context!.subscriptions,
+                        user_name: context!.firstName,
                     },
                     userMessage,
                 ),
@@ -687,7 +698,7 @@ export default function Chat() {
 
             await incrementAtlasCount();
             setAtlasRemaining(prev => Math.max(0, prev - 1));
-            Analytics.atlasMessageSent({ isPro });
+            Analytics.atlasMessageSent({ isPro: isPro === true });
 
             await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
 
@@ -731,6 +742,7 @@ export default function Chat() {
 
         // Check Atlas message limit for free users
         const atlasCheck = await canUseAtlas();
+        setAtlasResetAt(atlasCheck.resetAt);
         if (!atlasCheck.allowed) {
             setPaywallVisible(true);
             setAtlasRemaining(0);
@@ -748,10 +760,13 @@ export default function Chat() {
             }
             bypassLastMsgCheck.current = false;
 
-            // Near-limit warning banner
+            // Near-limit warning banner. If a window is already active, project
+            // the countdown; otherwise this send is about to start the window,
+            // so the reset will land ~24h from now.
             if (remaining === 2) {
+                const projectedReset = atlasCheck.resetAt ?? new Date(Date.now() + 24 * 60 * 60 * 1000);
                 setAtlasUsageWarning(
-                    `⚠️ After this message you have 1 Atlas message left this month. Resets ${getNextResetLabel()}.`
+                    `⚠️ After this message you have 1 Atlas message left. Resets in ${formatTimeUntilReset(projectedReset)}.`
                 );
             } else if (remaining > 2) {
                 setAtlasUsageWarning(null);
@@ -956,11 +971,14 @@ export default function Chat() {
                 }
             />
 
-            {/* Hard-block banner when limit is reached (only for free users) */}
-            {atlasRemaining === 0 && !isPro && (
+            {/* Hard-block banner when limit is reached (only for free users).
+                Guard: do not render until Pro status AND atlasCheck have both resolved —
+                prevents a "limit reached" flash for new accounts during auth transition
+                where canUseAtlas() may momentarily return allowed:false (user is null). */}
+            {isPro === false && atlasRemaining === 0 && (
                 <Pressable style={styles.usageBlockedBanner} onPress={() => setPaywallVisible(true)}>
                     <Text style={styles.usageBlockedText}>
-                        You've used all 5 free messages this month. Resets {getNextResetLabel()}.{' '}
+                        You've used all 5 free Atlas messages. Resets in {getResetCountdown(atlasResetAt)}.{' '}
                         <Text style={{ color: '#10B981', fontFamily: 'Inter_600SemiBold' }}>Upgrade to Pro →</Text>
                     </Text>
                 </Pressable>
@@ -976,14 +994,14 @@ export default function Chat() {
             {/* Input */}
             <View style={styles.inputContainer}>
                 <TextInput
-                    style={[styles.input, (atlasRemaining === 0 && !isPro) && styles.inputLocked]}
-                    placeholder={atlasRemaining === 0 && !isPro ? "Upgrade to Pro to keep chatting →" : "Ask Stash AI..."}
-                    placeholderTextColor={atlasRemaining === 0 && !isPro ? "#EF4444" : "#666666"}
+                    style={[styles.input, (isPro === false && atlasRemaining === 0) && styles.inputLocked]}
+                    placeholder={isPro === false && atlasRemaining === 0 ? "Upgrade to Pro to keep chatting →" : "Ask Stash AI..."}
+                    placeholderTextColor={isPro === false && atlasRemaining === 0 ? "#EF4444" : "#666666"}
                     value={inputText}
                     onChangeText={setInputText}
                     multiline
                     maxLength={500}
-                    editable={!sending && (isPro || atlasRemaining > 0)}
+                    editable={!sending && (isPro === true || isPro === null || atlasRemaining > 0)}
                     inputAccessoryViewID={INPUT_ACCESSORY_ID}
                     accessible={true}
                     accessibilityLabel="Type a message to Atlas"
@@ -993,6 +1011,7 @@ export default function Chat() {
                         setIsPro(liveIsPro);
                         if (!liveIsPro) {
                             const check = await canUseAtlas();
+                            setAtlasResetAt(check.resetAt);
                             if (!check.allowed) {
                                 setAtlasRemaining(0);
                                 Keyboard.dismiss();
@@ -1074,13 +1093,13 @@ export default function Chat() {
                         <Text style={styles.modalEmoji}>🤖</Text>
                         <Text style={styles.modalTitle}>Meet Atlas</Text>
                         <Text style={styles.modalBody}>
-                            As a free user you're only entitled to <Text style={styles.modalHighlight}>{FREE_ATLAS_LIMIT} Atlas messages per month</Text>.
-                            {'\n\n'}These reset on the 1st of each month. Make them count — Atlas can help you budget, plan, and understand your finances.
+                            Every user gets <Text style={styles.modalHighlight}>{FREE_ATLAS_LIMIT} Atlas messages every 24 hours</Text> — free.
+                            {'\n\n'}Your count resets 24 hours after your first message. Make them count — Atlas can help you budget, plan, and understand your finances.
                         </Text>
                         <Text style={styles.modalSubtext}>
                             {atlasRemaining < FREE_ATLAS_LIMIT
-                                ? `You have ${atlasRemaining} message${atlasRemaining === 1 ? '' : 's'} remaining. Resets ${getNextResetLabel()}.`
-                                : `You have all ${FREE_ATLAS_LIMIT} messages ready to use. Resets ${getNextResetLabel()}.`}
+                                ? `You have ${atlasRemaining} message${atlasRemaining === 1 ? '' : 's'} left. Resets in ${getResetCountdown(atlasResetAt)}.`
+                                : `You have all ${FREE_ATLAS_LIMIT} messages ready. The 24-hour window starts on your next message.`}
                         </Text>
                         <TouchableOpacity style={styles.modalPrimaryBtn} onPress={dismissIntro}>
                             <Text style={styles.modalPrimaryBtnText}>Got it</Text>
@@ -1102,7 +1121,7 @@ export default function Chat() {
                         <Text style={styles.modalEmoji}>⚠️</Text>
                         <Text style={styles.modalTitle}>Last Free Message</Text>
                         <Text style={styles.modalBody}>
-                            This is your <Text style={styles.modalHighlight}>last free Atlas message</Text> for this month.{'\n\n'}After this, you'll need Pro for unlimited access.
+                            This is your <Text style={styles.modalHighlight}>last free Atlas message</Text> in this 24-hour window.{'\n\n'}Your count resets in {getResetCountdown(atlasResetAt) === 'soon' ? 'about 24h' : getResetCountdown(atlasResetAt)} — or upgrade to Pro for unlimited chat.
                         </Text>
                         <TouchableOpacity
                             style={styles.modalPrimaryBtn}

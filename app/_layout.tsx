@@ -25,6 +25,7 @@ import { ErrorBoundary } from '../components/ErrorBoundary';
 import { OfflineBanner } from '../components/OfflineBanner';
 import { AuthTimeoutBanner } from '../components/AuthTimeoutBanner';
 import { AuthProvider, useAuth } from '../context/AuthContext';
+import { BiometricUnlockProvider, useBiometricUnlock } from '../context/BiometricUnlockContext';
 import { CurrencyProvider } from '../context/CurrencyContext';
 import { NetworkProvider } from '../context/NetworkContext';
 import { startShakeDetector, stopShakeDetector, onShake } from '../lib/shakeDetector';
@@ -66,6 +67,7 @@ try {
 
 function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
   const { isLoading, user } = useAuth();
+  const { notifyUnlock } = useBiometricUnlock();
   const [quickExpenseVisible, setQuickExpenseVisible] = useState(false);
   const quickExpenseVisibleRef = useRef(false);
 
@@ -128,6 +130,17 @@ function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
 
   // Handle "Quick Expense" notification tap — opens the quick expense modal
   useEffect(() => {
+    // Cold-start: app was killed when user tapped the notification
+    Notifications.getLastNotificationResponseAsync().then((response) => {
+      if (!response) return;
+      const ageMs = Date.now() - response.notification.date * 1000;
+      if (ageMs > 30000) return; // ignore stale responses older than 30 s
+      const data = response.notification.request.content.data;
+      if (data?.action === 'quick_expense' && !quickExpenseVisibleRef.current) {
+        setQuickExpenseVisible(true);
+      }
+    }).catch(() => {});
+
     const sub = Notifications.addNotificationResponseReceivedListener((response) => {
       const data = response.notification.request.content.data;
       if (data?.action === 'quick_expense' && !quickExpenseVisibleRef.current) {
@@ -166,7 +179,7 @@ function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
 
   if (user) {
     return (
-      <BiometricVault splashFinished={splashFinished}>
+      <BiometricVault splashFinished={splashFinished} onUnlock={notifyUnlock}>
         {content}
         {modal}
       </BiometricVault>
@@ -280,6 +293,7 @@ export default function RootLayout() {
             >
               <NetworkProvider>
                 <AuthProvider>
+                  <BiometricUnlockProvider>
                   <CurrencyProvider>
                     <RootLayoutNav splashFinished={!showSplash} />
                     <NewBadgeModal />
@@ -288,6 +302,7 @@ export default function RootLayout() {
                     <StatusBar style="light" />
                     {splashVisible && <AnimatedSplashScreen onFinish={handleSplashFinish} />}
                   </CurrencyProvider>
+                  </BiometricUnlockProvider>
                 </AuthProvider>
               </NetworkProvider>
             </PostHogProvider>

@@ -4,6 +4,7 @@ import Papa from 'papaparse';
 import React, { useState } from 'react';
 import { ActivityIndicator, Alert, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { supabase } from '../lib/supabase';
+import { invokeAuthedFunction } from '../lib/functionAuth';
 import { getSubscriptionStatus } from '../lib/subscription';
 
 interface Props {
@@ -56,25 +57,86 @@ export default function SmartImportModal({ onPaywallRequest }: Props) {
         }
     };
 
+    const applyFallbackBudget = async (): Promise<boolean> => {
+        try {
+            const { data: { user } } = await supabase.auth.getUser();
+            if (!user) return false;
+
+            const { data: profile } = await supabase
+                .from('profiles')
+                .select('monthly_income')
+                .eq('id', user.id)
+                .single();
+
+            const income = Number(profile?.monthly_income) || 0;
+            if (income <= 0) return false;
+
+            const needs = Math.round(income * 0.5);
+            const wants = Math.round(income * 0.3);
+            const savings = Math.round(income * 0.2);
+
+            const budget_limits = {
+                needs: { total: needs, categories: {} },
+                wants: { total: wants, categories: {} },
+                savings: { total: savings, categories: {} },
+            };
+
+            const { error } = await supabase
+                .from('profiles')
+                .update({
+                    budget_limits,
+                    monthly_budget: needs + wants,
+                })
+                .eq('id', user.id);
+
+            return !error;
+        } catch {
+            return false;
+        }
+    };
+
     const processWithGemini = async (rawData: any) => {
         try {
-            const { data, error } = await supabase.functions.invoke('process-csv', {
+            const { data, error } = await invokeAuthedFunction('process-csv', {
                 body: { rawCsvData: rawData },
             });
 
-            setIsUploading(false);
-
-            if (error) {
-                Alert.alert('Something went wrong', 'Atlas couldn\'t process this file right now. Please try again.');
-                console.error(error);
+            if (error || !data?.count) {
+                console.error('Import failed:', error);
+                const applied = await applyFallbackBudget();
+                setIsUploading(false);
+                if (applied) {
+                    Alert.alert(
+                        'We set up a starter budget',
+                        'Atlas couldn\'t read that CSV cleanly, so we\'ve set up a standard 50/30/20 budget (50% needs, 30% wants, 20% savings) from your monthly income. You can tweak it anytime from Profile → Budget.',
+                    );
+                } else {
+                    Alert.alert(
+                        'Couldn\'t import',
+                        'Atlas couldn\'t process that file and we don\'t have your monthly income yet. Add your income under Profile → Your Income, then try again — or use a different CSV.',
+                    );
+                }
                 return;
             }
 
+            setIsUploading(false);
             Alert.alert('Success!', `Atlas categorized ${data.count} transactions. They are waiting in your Review Queue!`);
 
-        } catch {
+        } catch (err) {
+            console.error('Import exception:', err);
+            const applied = await applyFallbackBudget();
             setIsUploading(false);
-            Alert.alert('Something went wrong', 'Please try again.');
+            if (applied) {
+                Alert.alert(
+                    'We set up a starter budget',
+                    'Atlas couldn\'t read that CSV cleanly, so we\'ve set up a standard 50/30/20 budget (50% needs, 30% wants, 20% savings) from your monthly income. You can tweak it anytime from Profile → Budget.',
+                );
+            } else {
+                Alert.alert(
+                    'Couldn\'t import',
+                    'Atlas couldn\'t process that file and we don\'t have your monthly income yet. Add your income under Profile → Your Income, then try again — or use a different CSV.',
+                );
+            }
         }
     };
 

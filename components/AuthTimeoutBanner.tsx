@@ -1,20 +1,63 @@
+import NetInfo from '@react-native-community/netinfo';
 import { AlertTriangle } from 'lucide-react-native';
+import { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAuth } from '../context/AuthContext';
 
 /**
- * Shown when the initial session check hit its 4s timeout. The app is
- * still usable (in a signed-out state), but the user is almost certainly
- * on a flaky network or hit a transient Supabase issue. Surfacing a retry
- * here is better than silently dropping them into the login screen when
- * they actually have a valid session.
+ * Shown when the initial session check hit its timeout. The app is still
+ * usable (in a signed-out state), but the user is almost certainly on a
+ * flaky network or hit a transient Supabase issue. Surfacing a retry here
+ * is better than silently dropping them into the login screen when they
+ * actually have a valid session.
+ *
+ * Two guards prevent false-positive flashes:
+ *  1. A 1 500 ms delay before rendering — normal session restore completes
+ *     well within that window on a healthy connection, so the banner never
+ *     appears for well-behaved cold starts.
+ *  2. A NetInfo check — if the device is confirmed online we log instead of
+ *     showing the banner (the timeout was a server blip, not a connectivity
+ *     issue the user can act on).
  */
 export function AuthTimeoutBanner() {
     const { sessionCheckTimedOut, retrySessionCheck, isLoading } = useAuth();
     const insets = useSafeAreaInsets();
+    const [shouldShow, setShouldShow] = useState(false);
 
-    if (!sessionCheckTimedOut || isLoading) return null;
+    useEffect(() => {
+        if (!sessionCheckTimedOut || isLoading) {
+            setShouldShow(false);
+            return;
+        }
+
+        // Wait 1 500 ms before committing to show the banner. This prevents
+        // a flash during normal session restore that resolves just after the
+        // timeout fires.
+        const delayId = setTimeout(async () => {
+            try {
+                const netState = await NetInfo.fetch();
+                const isOnline =
+                    netState.isConnected !== false && netState.isInternetReachable !== false;
+
+                if (isOnline) {
+                    // Device is online — timeout was a server blip. Log it but
+                    // don't surface noise to the user.
+                    console.warn('[AuthTimeoutBanner] Session check timed out but device appears online. Suppressing banner.');
+                    setShouldShow(false);
+                } else {
+                    setShouldShow(true);
+                }
+            } catch {
+                // NetInfo threw — fall back to showing the banner.
+                setShouldShow(true);
+            }
+        }, 1500);
+
+        return () => clearTimeout(delayId);
+    }, [sessionCheckTimedOut, isLoading]);
+
+    if (!shouldShow) return null;
 
     return (
         <View style={[styles.container, { top: insets.top + 8 }]} pointerEvents="box-none">

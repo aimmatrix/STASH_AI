@@ -19,7 +19,29 @@ const ENTITLEMENT_ID = 'stash_ai_pro';
 type ProSyncState = {
   userId: string;
   isPro: boolean;
+  cycle: 'monthly' | 'yearly';
 };
+
+// FIX E — BUG-7: robust billing-cycle detection that doesn't rely on
+// substring matches like productId.includes('year'). Explicit tokens catch
+// RevenueCat product IDs like `pro_1y`, `pro.yearly`, `stash_pro:annual`,
+// `stash_ai_pro-annual`, `pro_12m`, etc. Falls back to monthly for anything
+// unrecognised (safer default — misbilling a monthly as yearly would cause
+// worse UX than the other way around).
+//
+// This is a pure function, unit-testable and mirrored in the RevenueCat
+// webhook. If the actual product IDs differ, extend the regex — the cerebrum
+// note + migration (20260423000003_normalize_subscription_cycle.sql) will
+// still keep DB state tidy.
+export function detectCycle(productId: string): 'monthly' | 'yearly' {
+  if (!productId) return 'monthly';
+  const id = productId.toLowerCase();
+  // Explicit yearly tokens: `_1y`, `_y`, `-y`, `.yearly`, `:yearly`, `_yearly`,
+  // `_annual`, whole words `yearly`/`annual`, and suffixes `12m` / `_12m` (some
+  // stores list yearly as a 12-month renewal).
+  const YEARLY_PATTERNS = /(?:\b(?:yearly|annual)\b)|(?:[_.\-:](?:yearly|annual|y|1y|12m))(?:$|[_.\-:])|(?:[_.\-:]?12m(?:$|[_.\-:]))|(?:[_.\-]1?y$)/i;
+  return YEARLY_PATTERNS.test(id) ? 'yearly' : 'monthly';
+}
 
 // ─── Initialisation ──────────────────────────────────────────────────────────
 
@@ -93,8 +115,32 @@ export async function getSubscriptionStatus(): Promise<{
     );
     const customerInfo = await Promise.race([Purchases.getCustomerInfo(), timeout]);
     const entitlement = customerInfo.entitlements.active[ENTITLEMENT_ID];
+    const isPro = !!entitlement;
+
+    // FIX C — BUG-2: if RC says Pro but the server-side profile row may be
+    // stale (profile.is_pro=false → server paywalls gemini-proxy Pro actions),
+    // fire a sync in the background. Guard with _lastSyncedProState so we
+    // don't hammer the DB on every call.
+    // FIX E — BUG-7: also re-sync if the detected cycle has changed (e.g.
+    // monthly → yearly upgrade) so the subscriptions row is refreshed.
+    if (isPro) {
+      const productId = (entitlement as any)?.productIdentifier ?? '';
+      const currentCycle = detectCycle(productId);
+      const cached = _lastSyncedProState;
+      const needsSync =
+        !cached ||
+        cached.isPro !== true ||
+        cached.cycle !== currentCycle;
+      if (needsSync) {
+        // Fire-and-forget — must not block the caller.
+        syncToSupabase(customerInfo).catch((e) =>
+          console.error('[subscription-sync-failed] background sync from getSubscriptionStatus:', e)
+        );
+      }
+    }
+
     return {
-      isPro: !!entitlement,
+      isPro,
       expiresAt: entitlement?.expirationDate
         ? new Date(entitlement.expirationDate)
         : null,
@@ -118,7 +164,7 @@ export async function getCurrentOffering(): Promise<PurchasesOffering | null> {
   try {
     const offerings = await Purchases.getOfferings();
     if (!offerings.current) {
-      console.error('[RevenueCat] Error fetching offerings:', JSON.stringify({
+      if (__DEV__) console.error('[RevenueCat] Error fetching offerings:', JSON.stringify({
         all: Object.keys(offerings.all),
         current: offerings.current,
       }));
@@ -127,7 +173,7 @@ export async function getCurrentOffering(): Promise<PurchasesOffering | null> {
   } catch (e: any) {
     // Error code 23 = CONFIGURATION_ERROR — products not found in App Store Connect
     if (e?.code === 23 || e?.message?.includes('configuration')) {
-      console.error(
+      if (__DEV__) console.error(
         '[RevenueCat] Configuration error: Products could not be fetched from App Store Connect. ' +
         'Ensure products are created in App Store Connect and API credentials are set in RevenueCat.'
       );
@@ -183,18 +229,29 @@ export async function restorePurchases(): Promise<{
 // ─── Atlas message gating ────────────────────────────────────────────────────
 
 const FREE_ATLAS_LIMIT = 5;
+const ATLAS_WINDOW_MS = 24 * 60 * 60 * 1000;
 
+// Re-uses the existing atlas_messages_this_month / atlas_messages_reset_at
+// columns on profiles. Semantics: reset_at is the *end* of the current
+// rolling 24h window (first_message_time + 24h). When null or in the past,
+// the user has a fresh quota and the next send starts a new window.
 export async function canUseAtlas(): Promise<{
   allowed: boolean;
   used: number;
   limit: number;
+  resetAt: Date | null;
   reason?: string;
 }> {
   const { isPro } = await getSubscriptionStatus();
-  if (isPro) return { allowed: true, used: 0, limit: Infinity };
+  if (isPro) return { allowed: true, used: 0, limit: Infinity, resetAt: null };
 
   const { data: { user } } = await supabase.auth.getUser();
-  if (!user) return { allowed: false, used: 0, limit: FREE_ATLAS_LIMIT, reason: 'Not logged in' };
+  if (!user) {
+    // Auth is still resolving — return optimistic allow so the client never
+    // pre-emptively blocks a fresh account. The server (gemini-proxy) will
+    // reject any unauthenticated request anyway, making this safe.
+    return { allowed: true, used: 0, limit: FREE_ATLAS_LIMIT, resetAt: null, reason: 'Auth loading' };
+  }
 
   const { data: profile } = await supabase
     .from('profiles')
@@ -204,32 +261,52 @@ export async function canUseAtlas(): Promise<{
 
   const resetAt = profile?.atlas_messages_reset_at
     ? new Date(profile.atlas_messages_reset_at)
-    : new Date(0);
-
+    : null;
   const now = new Date();
-  const isNewMonth =
-    now.getMonth() !== resetAt.getMonth() ||
-    now.getFullYear() !== resetAt.getFullYear();
+  const used = profile?.atlas_messages_this_month ?? 0;
 
-  if (isNewMonth) {
-    await supabase
-      .from('profiles')
-      .update({ atlas_messages_this_month: 0, atlas_messages_reset_at: now.toISOString() })
-      .eq('id', user.id);
-    return { allowed: true, used: 0, limit: FREE_ATLAS_LIMIT };
+  // FIX D — BUG-4: legacy/stale rows can have reset_at populated while the
+  // counter is still 0 (no message has actually been sent). Without this
+  // guard, brand-new accounts see a countdown banner and the chat tab looks
+  // blocked even though nothing has been used. We recover gracefully: treat
+  // used === 0 && resetAt != null as a fresh quota. The migration
+  // 20260423000002_reset_stale_atlas_windows.sql cleans these rows up; this
+  // code path protects users whose profile row predates the migration.
+  if (used === 0 && resetAt !== null) {
+    return { allowed: true, used: 0, limit: FREE_ATLAS_LIMIT, resetAt: null };
   }
 
-  const used = profile?.atlas_messages_this_month ?? 0;
+  // No active window (first use or previous window expired) → full quota.
+  // The window is actually *started* on the next incrementAtlasCount() call,
+  // so the 24h counter begins at the first message, not at the check.
+  if (!resetAt || now >= resetAt) {
+    return { allowed: true, used: 0, limit: FREE_ATLAS_LIMIT, resetAt: null };
+  }
+
   if (used >= FREE_ATLAS_LIMIT) {
     return {
       allowed: false,
       used,
       limit: FREE_ATLAS_LIMIT,
-      reason: `You've used all ${FREE_ATLAS_LIMIT} free Atlas messages this month. Upgrade to Pro for unlimited access.`,
+      resetAt,
+      reason: `You've used all ${FREE_ATLAS_LIMIT} free Atlas messages. Resets in ${formatTimeUntilReset(resetAt, now)} — or upgrade to Pro for unlimited chat.`,
     };
   }
 
-  return { allowed: true, used, limit: FREE_ATLAS_LIMIT };
+  return { allowed: true, used, limit: FREE_ATLAS_LIMIT, resetAt };
+}
+
+// Format a countdown like "23h 45m", "5h", "12m" for user-facing banners.
+export function formatTimeUntilReset(resetAt: Date | null, now: Date = new Date()): string {
+  if (!resetAt) return 'soon';
+  const ms = resetAt.getTime() - now.getTime();
+  if (ms <= 0) return 'any moment';
+  const totalMinutes = Math.ceil(ms / 60_000);
+  const hours = Math.floor(totalMinutes / 60);
+  const minutes = totalMinutes % 60;
+  if (hours >= 1 && minutes > 0) return `${hours}h ${minutes}m`;
+  if (hours >= 1) return `${hours}h`;
+  return `${minutes}m`;
 }
 
 export async function incrementAtlasCount(): Promise<void> {
@@ -239,14 +316,40 @@ export async function incrementAtlasCount(): Promise<void> {
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) return;
 
-  // Atomic server-side increment — avoids read-modify-write race and is
-  // naturally idempotent on retry because the DB does the addition.
+  // Fetch current window state so we know whether to start a new 24h window
+  // or bump the counter within the active one.
+  const { data: profile } = await supabase
+    .from('profiles')
+    .select('atlas_messages_reset_at')
+    .eq('id', user.id)
+    .single();
+
+  const resetAt = profile?.atlas_messages_reset_at
+    ? new Date(profile.atlas_messages_reset_at)
+    : null;
+  const now = new Date();
+
+  if (!resetAt || now >= resetAt) {
+    // First message of a new window — stamp reset_at at now + 24h, count = 1.
+    const nextReset = new Date(now.getTime() + ATLAS_WINDOW_MS);
+    await supabase
+      .from('profiles')
+      .update({
+        atlas_messages_this_month: 1,
+        atlas_messages_reset_at: nextReset.toISOString(),
+      })
+      .eq('id', user.id);
+    return;
+  }
+
+  // Inside active window — atomic server-side increment (idempotent on retry).
   await supabase.rpc('increment_atlas_count', { user_id: user.id });
 }
 
 // ─── New conversation gating ─────────────────────────────────────────────────
-
-const FREE_CONVERSATIONS_PER_MONTH = 5;
+// Conversations are unlimited for all users — the daily Atlas message counter
+// (canUseAtlas) is the only thing that limits usage. Starting a new chat does
+// NOT reset the daily count, which is stored per-user on the profile.
 
 export async function canCreateNewConversation(): Promise<{
   allowed: boolean;
@@ -254,61 +357,60 @@ export async function canCreateNewConversation(): Promise<{
   limit: number;
   reason?: string;
 }> {
-  const { isPro } = await getSubscriptionStatus();
-  if (isPro) return { allowed: true, used: 0, limit: Infinity };
-
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) return { allowed: false, used: 0, limit: FREE_CONVERSATIONS_PER_MONTH, reason: 'Not logged in' };
-
-  // Count conversations created this calendar month
-  const now = new Date();
-  const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1).toISOString();
-
-  const { count } = await supabase
-    .from('conversations')
-    .select('id', { count: 'exact', head: true })
-    .eq('user_id', user.id)
-    .gte('created_at', startOfMonth);
-
-  const used = count ?? 0;
-  if (used >= FREE_CONVERSATIONS_PER_MONTH) {
-    return {
-      allowed: false,
-      used,
-      limit: FREE_CONVERSATIONS_PER_MONTH,
-      reason: `Free users can start ${FREE_CONVERSATIONS_PER_MONTH} new conversations per month. Upgrade to Pro for unlimited chats.`,
-    };
-  }
-
-  return { allowed: true, used, limit: FREE_CONVERSATIONS_PER_MONTH };
+  return { allowed: true, used: 0, limit: Infinity };
 }
 
 // ─── Sync to Supabase ────────────────────────────────────────────────────────
 
-async function syncToSupabase(customerInfo: CustomerInfo): Promise<void> {
+// FIX C — BUG-2: when this function silently swallows errors the server-side
+// `requireProUser` check (which reads profiles.is_pro) can incorrectly reject
+// Pro users. We now: (1) retry the profile update once after 1s on failure,
+// (2) log every failure with a tag so it's grep-able in telemetry, and
+// (3) return a boolean success result so callers can decide how to respond.
+async function syncToSupabase(customerInfo: CustomerInfo): Promise<boolean> {
   try {
     const { data: { user } } = await supabase.auth.getUser();
-    if (!user) return;
+    if (!user) return false;
 
     const entitlement = customerInfo.entitlements.active[ENTITLEMENT_ID];
     const isPro = !!entitlement;
     const expiresAt = entitlement?.expirationDate ?? null;
 
-    // 1. Update profiles table
-    await supabase
-      .from('profiles')
-      .update({
-        is_pro: isPro,
-        subscription_status: isPro ? 'active' : 'inactive',
-        subscription_current_period_end: expiresAt,
-      })
-      .eq('id', user.id);
+    const runProfileUpdate = async () =>
+      await supabase
+        .from('profiles')
+        .update({
+          is_pro: isPro,
+          subscription_status: isPro ? 'active' : 'inactive',
+          subscription_current_period_end: expiresAt,
+        })
+        .eq('id', user.id);
+
+    // 1. Update profiles table — with one retry on failure.
+    let { error: profileErr } = await runProfileUpdate();
+    if (profileErr) {
+      console.error('[subscription-sync-failed] profile update failed, retrying in 1s:', profileErr.message);
+      await new Promise((r) => setTimeout(r, 1000));
+      const retry = await runProfileUpdate();
+      if (retry.error) {
+        console.error('[subscription-sync-failed] profile update retry ALSO failed:', retry.error.message);
+        // Best-effort: keep going to attempt the subscriptions/recurring_payments sync
+        // but return false so callers know this Pro status may not be visible server-side.
+        try {
+          await syncStashProSubscription(user.id, isPro, customerInfo);
+        } catch {
+          // already logged downstream
+        }
+        return false;
+      }
+    }
 
     // 2. Auto-manage "Stash AI Pro" in recurring_payments
     await syncStashProSubscription(user.id, isPro, customerInfo);
-
+    return true;
   } catch (e) {
-    if (__DEV__) console.error('[RevenueCat] syncToSupabase error:', e);
+    console.error('[subscription-sync-failed] syncToSupabase threw:', (e as Error)?.message ?? e);
+    return false;
   }
 }
 
@@ -316,6 +418,11 @@ async function syncToSupabase(customerInfo: CustomerInfo): Promise<void> {
 // Module-level guard: track last synced Pro state so we don't hammer the DB
 // on every app focus. Reset to null on module load (app restart) or sign-out.
 let _lastSyncedProState: ProSyncState | null = null;
+
+// Per-user mutex: prevents concurrent callers (addCustomerInfoUpdateListener +
+// ensureStashProSync racing on subscribe) from both running DELETE+INSERT at
+// the same time, which would produce duplicate rows even with the unique index.
+const _stashProSyncInProgress = new Map<string, Promise<void>>();
 
 /** Call on sign-out / account deletion so the next user syncs from scratch. */
 export function resetProSyncState(): void {
@@ -327,98 +434,111 @@ export async function syncStashProSubscription(
   isPro: boolean,
   customerInfo: CustomerInfo,
 ): Promise<void> {
-  try {
-    const STASH_PRO_NAME = 'Stash AI Pro';
+  // Per-user mutex: if a sync is already running for this user, await it and return.
+  // This prevents the RevenueCat listener and ensureStashProSync from racing and
+  // both inserting a row before the unique index can protect against it.
+  const existing = _stashProSyncInProgress.get(userId);
+  if (existing) { await existing; return; }
 
-    // Skip if state hasn't changed since last sync (prevents duplicate DB writes on every app focus)
-    if (
-      _lastSyncedProState?.userId === userId &&
-      _lastSyncedProState.isPro === isPro
-    ) {
-      return;
-    }
+  const task = (async () => {
+    try {
+      const STASH_PRO_NAME = 'Stash AI Pro';
 
-    if (isPro) {
-      // Determine billing period and price from the active package
+      // Determine cycle up front so we can include it in the dedup cache key.
+      // FIX E — BUG-7 defect #2: substring-based detection was fragile and
+      // missed IDs like `pro_1y`. detectCycle uses explicit regex patterns.
       const entitlement = customerInfo.entitlements.active[ENTITLEMENT_ID];
-
-      // Try to detect billing period from productIdentifier
       const productId = (entitlement as any)?.productIdentifier ?? '';
-      const isAnnual = productId.toLowerCase().includes('annual') ||
-        productId.toLowerCase().includes('yearly') ||
-        productId.toLowerCase().includes('year');
+      const cycle: 'monthly' | 'yearly' = isPro ? detectCycle(productId) : 'monthly';
 
-      const frequency = isAnnual ? 'yearly' : 'monthly';
-      const amount = isAnnual ? 49.99 : 4.99;   // fallback prices; real price comes from RC
+      // FIX E — BUG-7 defect #1: the previous cache key was (userId, isPro)
+      // which caused monthly→yearly upgrades to early-return without touching
+      // the DB. Extending the key to (userId, isPro, cycle) ensures plan
+      // changes always trigger a fresh sync.
+      if (
+        _lastSyncedProState?.userId === userId &&
+        _lastSyncedProState.isPro === isPro &&
+        _lastSyncedProState.cycle === cycle
+      ) {
+        return;
+      }
 
-      // Use expiration date as next_due_date if available
-      const expiresAt = entitlement?.expirationDate;
-      const nextDueDate = expiresAt
-        ? new Date(expiresAt).toISOString().split('T')[0]
-        : (() => {
-          const d = new Date();
-          if (isAnnual) d.setFullYear(d.getFullYear() + 1);
-          else d.setMonth(d.getMonth() + 1);
-          return d.toISOString().split('T')[0];
-        })();
+      if (isPro) {
+        const isAnnual = cycle === 'yearly';
+        const frequency = cycle;   // 'monthly' | 'yearly' — no 'annual' remap.
+        const amount = isAnnual ? 49.99 : 4.99;   // fallback prices; real price comes from RC
 
-      // Write to recurring_payments (billing tracker)
-      await supabase
-        .from('recurring_payments')
-        .upsert({
-          user_id: userId,
-          name: STASH_PRO_NAME,
-          amount,
-          frequency,
-          next_due_date: nextDueDate,
-          source: 'stash_pro',
-        }, { onConflict: 'user_id,name', ignoreDuplicates: false });
+        // Use expiration date as next_due_date if available
+        const expiresAt = entitlement?.expirationDate;
+        const nextDueDate = expiresAt
+          ? new Date(expiresAt).toISOString().split('T')[0]
+          : (() => {
+            const d = new Date();
+            if (isAnnual) d.setFullYear(d.getFullYear() + 1);
+            else d.setMonth(d.getMonth() + 1);
+            return d.toISOString().split('T')[0];
+          })();
 
-      // Also write to subscriptions table so it appears in the Subscriptions tab
-      // Delete all existing Stash Pro rows first (prevents duplicates across app opens)
-      await supabase
-        .from('subscriptions')
-        .delete()
-        .eq('user_id', userId)
-        .eq('merchant', STASH_PRO_NAME);
+        // Write to recurring_payments (billing tracker)
+        await supabase
+          .from('recurring_payments')
+          .upsert({
+            user_id: userId,
+            name: STASH_PRO_NAME,
+            amount,
+            frequency,
+            next_due_date: nextDueDate,
+            source: 'stash_pro',
+          }, { onConflict: 'user_id,name', ignoreDuplicates: false });
 
-      // Insert a single clean row
-      await supabase
-        .from('subscriptions')
-        .insert({
-          user_id: userId,
-          name: STASH_PRO_NAME,
-          merchant: STASH_PRO_NAME,
-          amount,
-          cycle: frequency === 'yearly' ? 'annual' : 'monthly',
-          category: 'Software',
-          billing_day: new Date().getDate(),
-          next_billing_date: nextDueDate,
-          is_active: true,
-        });
+        // Write to subscriptions table using upsert to prevent duplicate rows.
+        // The unique index on (user_id, merchant) — added in migration
+        // 20260421000001 — ensures concurrent callers cannot create two rows.
+        // FIX E — BUG-7 defect #3: writer previously stored `'annual'`, but
+        // the reader (SubscriptionCarousel and monthlyTotal) only understood
+        // `'yearly'`. Standardise on `'yearly'`. Migration
+        // 20260423000003_normalize_subscription_cycle.sql rewrites existing
+        // rows so carousel totals + yearly-plan detection finally agree.
+        await supabase
+          .from('subscriptions')
+          .upsert({
+            user_id: userId,
+            name: STASH_PRO_NAME,
+            merchant: STASH_PRO_NAME,
+            amount,
+            cycle,
+            category: 'Software',
+            billing_day: new Date().getDate(),
+            next_billing_date: nextDueDate,
+            is_active: true,
+          }, { onConflict: 'user_id,merchant' });
 
-    } else {
-      // Remove Stash Pro from recurring payments on unsubscribe
-      await supabase
-        .from('recurring_payments')
-        .delete()
-        .eq('user_id', userId)
-        .eq('name', STASH_PRO_NAME)
-        .eq('source', 'stash_pro');
+      } else {
+        // Remove Stash Pro from recurring payments on unsubscribe
+        await supabase
+          .from('recurring_payments')
+          .delete()
+          .eq('user_id', userId)
+          .eq('name', STASH_PRO_NAME)
+          .eq('source', 'stash_pro');
 
-      // Deactivate in subscriptions table
-      await supabase
-        .from('subscriptions')
-        .update({ is_active: false })
-        .eq('user_id', userId)
-        .eq('merchant', STASH_PRO_NAME);
+        // Deactivate in subscriptions table
+        await supabase
+          .from('subscriptions')
+          .update({ is_active: false })
+          .eq('user_id', userId)
+          .eq('merchant', STASH_PRO_NAME);
+      }
+
+      // Mark this state as synced so we skip redundant writes next time
+      _lastSyncedProState = { userId, isPro, cycle };
+    } catch (e) {
+      if (__DEV__) console.warn('[RevenueCat] syncStashProSubscription error:', e);
     }
+  })();
 
-    // Mark this state as synced so we skip redundant writes next time
-    _lastSyncedProState = { userId, isPro };
-  } catch (e) {
-    if (__DEV__) console.warn('[RevenueCat] syncStashProSubscription error:', e);
-  }
+  _stashProSyncInProgress.set(userId, task);
+  try { await task; } finally { _stashProSyncInProgress.delete(userId); }
 }
 
 // ─── Ensure Stash Pro sync on demand (call on app focus) ────────────────────

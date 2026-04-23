@@ -4,8 +4,9 @@ import { useFocusEffect } from '@react-navigation/native';
 import { PENDING_INVITE_KEY } from '../../join-goal/[code]';
 import * as Haptics from 'expo-haptics';
 import { useRouter } from 'expo-router';
-import { Plus, Star, Trash2, Zap } from 'lucide-react-native';
-import { useCallback, useRef, useState } from 'react';
+import { Plus, Share2, Star, Trash2, Zap } from 'lucide-react-native';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { supabase } from '../../../lib/supabase';
 import {
     ActivityIndicator,
     Alert,
@@ -23,7 +24,7 @@ import { JoinGoalSheet, JoinGoalSheetRef } from '../../../components/JoinGoalShe
 import { ProPaywallModal } from '../../../components/ProPaywallModal';
 import { Goal, useGoals } from '../../../hooks/useGoals';
 import { getManualWalletBalance } from '../../../lib/wallet';
-import { canCreateGoal, FREE_LIMITS } from '../../../lib/subscription';
+import { canCreateGoal, FREE_LIMITS, getSubscriptionStatus } from '../../../lib/subscription';
 import { useAuth } from '../../../context/AuthContext';
 
 export default function GoalsScreen() {
@@ -34,6 +35,20 @@ export default function GoalsScreen() {
     const router = useRouter();
     const [walletBalance, setWalletBalance] = useState<number | undefined>(undefined);
     const [paywallVisible, setPaywallVisible] = useState(false);
+    const [firstName, setFirstName] = useState<string>('');
+
+    useEffect(() => {
+        if (!user?.id) return;
+        supabase
+            .from('profiles')
+            .select('full_name')
+            .eq('id', user.id)
+            .single()
+            .then(({ data }) => {
+                const name = (data?.full_name ?? '').trim().split(/\s+/)[0];
+                setFirstName(name);
+            });
+    }, [user?.id]);
 
     // Refresh data and handle pending invite codes when screen comes into focus
     useFocusEffect(
@@ -109,6 +124,41 @@ export default function GoalsScreen() {
         await setTopGoal(goal.id);
     };
 
+    const handleConvertToShared = (goal: Goal) => {
+        Alert.alert(
+            'Turn this into a shared goal?',
+            `"${goal.name}" will become a group goal. You'll get an invite code to share with friends or family so they can contribute too. Your current balance carries over, but the contribution history starts fresh.`,
+            [
+                { text: 'Cancel', style: 'cancel' },
+                {
+                    text: 'Make It Shared',
+                    onPress: async () => {
+                        const { isPro } = await getSubscriptionStatus().catch(() => ({ isPro: false }));
+                        if (!isPro) {
+                            setPaywallVisible(true);
+                            return;
+                        }
+
+                        const { error } = await supabase
+                            .from('goals')
+                            .update({ is_shared: true })
+                            .eq('id', goal.id)
+                            .eq('user_id', user!.id);
+
+                        if (error) {
+                            Alert.alert('Could not convert', error.message || 'Please try again.');
+                            return;
+                        }
+
+                        await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+                        await refetch();
+                        router.push({ pathname: '/(tabs)/goals/[id]', params: { id: goal.id } });
+                    },
+                },
+            ]
+        );
+    };
+
     const [quickAddLoading, setQuickAddLoading] = useState<string | null>(null); // `${goalId}-${amount}`
 
     const handleQuickAdd = async (goal: Goal, amount: number) => {
@@ -148,7 +198,7 @@ export default function GoalsScreen() {
                         {/* Header */}
                         <View style={styles.header}>
                             <View style={styles.headerTop}>
-                                <Text style={styles.title}>Your Goals</Text>
+                                <Text style={styles.title}>{firstName ? `${firstName}'s Goals` : 'Your Goals'}</Text>
                                 <Pressable
                                     onPress={() => joinGoalSheetRef.current?.open()}
                                     style={styles.joinLink}
@@ -252,6 +302,18 @@ export default function GoalsScreen() {
                                                     {goal.is_top_goal ? 'Top Goal' : 'Set as Top'}
                                                 </Text>
                                             </Pressable>
+                                            {!goal.is_shared && (
+                                                <Pressable
+                                                    style={styles.actionBtn}
+                                                    onPress={() => handleConvertToShared(goal)}
+                                                    accessible={true}
+                                                    accessibilityRole="button"
+                                                    accessibilityLabel={`Convert ${goal.name} to a shared goal`}
+                                                >
+                                                    <Share2 color="#10B981" size={16} />
+                                                    <Text style={styles.actionBtnText}>Make Shared</Text>
+                                                </Pressable>
+                                            )}
                                             <Pressable
                                                 style={styles.deleteBtn}
                                                 onPress={() => handleDeleteGoal(goal)}

@@ -3,11 +3,56 @@
 // The API key lives server-side — never exposed to the client.
 
 import { supabase } from './supabase';
+import { invokeAuthedFunction } from './functionAuth';
 
 // ── Proxy helper ─────────────────────────────────────────────────────────────
 
+/**
+ * Strip any JSON structure from a model reply so raw JSON never leaks to the UI.
+ * Handles: {"type":"chat","text_reply":"..."}, code fences, stray braces/quotes,
+ * and cases where the AI nests a JSON envelope inside a text_reply field.
+ */
+function sanitizeReplyText(raw: string): string {
+    if (!raw) return "I hit a snag — try that again?";
+    let s = raw.replace(/```json?\s*/gi, '').replace(/```/g, '').trim();
+
+    // If it looks like a JSON object, try to extract the text_reply field directly.
+    if (s.includes('"text_reply"') || (s.startsWith('{') && s.endsWith('}'))) {
+        // Try up to 2 levels of nesting
+        for (let i = 0; i < 2; i++) {
+            try {
+                const firstBrace = s.indexOf('{');
+                const lastBrace = s.lastIndexOf('}');
+                if (firstBrace === -1 || lastBrace <= firstBrace) break;
+                const parsed = JSON.parse(s.slice(firstBrace, lastBrace + 1));
+                if (typeof parsed?.text_reply === 'string') {
+                    s = parsed.text_reply.trim();
+                    if (!s.includes('"text_reply"')) break;
+                } else {
+                    break;
+                }
+            } catch {
+                // Fall through to regex extraction
+                const match = s.match(/"text_reply"\s*:\s*"((?:[^"\\]|\\.)*)"/);
+                if (match) {
+                    s = match[1].replace(/\\"/g, '"').replace(/\\n/g, '\n').trim();
+                }
+                break;
+            }
+        }
+    }
+
+    // Final scrub — if structural remnants remain, strip braces/brackets/quotes.
+    if (/[{}\[\]]/.test(s) && /"(type|text_reply|simulation_data)"/.test(s)) {
+        s = s.replace(/[{}\[\]"]/g, '').replace(/\s+/g, ' ').trim();
+    }
+
+    const clean = s.slice(0, 800).trim();
+    return clean.length > 0 ? clean : "I hit a snag — try that again?";
+}
+
 async function invokeGeminiProxy(action: string, payload: object): Promise<string> {
-    const { data, error } = await supabase.functions.invoke('gemini-proxy', {
+    const { data, error } = await invokeAuthedFunction('gemini-proxy', {
         body: { action, payload },
     });
     if (error) {
@@ -215,7 +260,7 @@ async function fetchLiveExchangeRate(
     from: string, to: string, amount: number,
 ): Promise<string | null> {
     try {
-        const { data, error } = await supabase.functions.invoke('gemini-proxy', {
+        const { data, error } = await invokeAuthedFunction('gemini-proxy', {
             body: { action: 'fetch_exchange_rate', payload: { from, to, amount } },
         });
         if (error || data?.error) return null;
@@ -257,6 +302,7 @@ export interface AtlasFinancialContext {
     upcoming_obligations: { name: string; total_amount: number; next_due_date: string }[];
     all_obligations: { name: string; total_amount: number; next_due_date: string; frequency: string }[];
     subscriptions?: { merchant: string; amount: number; cycle: string }[];
+    user_name?: string;
 }
 
 /**
@@ -332,6 +378,7 @@ export const getAtlasResponse = async (
 
     // Build the context JSON string that the edge function will inject into the system prompt
     const contextJSON = JSON.stringify({
+        user_name: (context.user_name ?? '').trim() || null,
         current_date: currentDate,
         current_month: currentMonth,
         wallet_balance: `${cs}${context.wallet_balance.toFixed(2)}`,
@@ -412,13 +459,15 @@ export const getAtlasResponse = async (
         } catch (parseErr) {
             // If JSON parse still fails, return what Gemini actually said as a plain chat
             if (__DEV__) console.warn('[Atlas] JSON parse failed, raw:', raw.substring(0, 300));
-            const fallbackReply = raw.length > 20 ? raw.replace(/[{}"]/g, '').trim().slice(0, 400) : "I hit a snag — try that again?";
-            return { type: 'chat', text_reply: fallbackReply, simulation_data: null };
+            return { type: 'chat', text_reply: sanitizeReplyText(raw), simulation_data: null };
         }
+
+        // Guard against the AI nesting JSON inside text_reply itself
+        const cleanReply = sanitizeReplyText(String(parsed.text_reply ?? ''));
 
         return {
             type: parsed.type === 'simulation' ? 'simulation' : 'chat',
-            text_reply: String(parsed.text_reply ?? ''),
+            text_reply: cleanReply,
             simulation_data: parsed.simulation_data
                 ? {
                     is_affordable: Boolean(parsed.simulation_data.is_affordable),
@@ -439,7 +488,9 @@ export const getAtlasResponse = async (
             return { type: 'chat', text_reply: "My circuits are running hot \u2014 rate limit hit. Give me a moment.", simulation_data: null };
         }
         if (msg === 'PRO_REQUIRED') {
-            return { type: 'chat', text_reply: "Atlas chat requires a Pro subscription. Upgrade to unlock unlimited conversations.", simulation_data: null };
+            // Atlas chat is free with a rolling 24h limit — this branch should
+            // no longer fire, but kept for safety in case an older build hits it.
+            return { type: 'chat', text_reply: "You've used your 5 free Atlas messages. Your count resets 24 hours after your first message — or upgrade to Pro for unlimited chat.", simulation_data: null };
         }
         if (msg === 'AUTH_ERROR') {
             return { type: 'chat', text_reply: "Your session has expired. Please sign out and sign back in.", simulation_data: null };

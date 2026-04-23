@@ -38,7 +38,9 @@ import { detectDefaultCurrency } from '../../lib/regionDetector';
 import { getSubscriptionStatus } from '../../lib/subscription';
 import { schedulePaydayMidnightNotification } from '../../lib/notificationService';
 import { Analytics } from '../../lib/analytics';
+import { parseFunctionInvokeError } from '../../lib/functionErrors';
 import { supabase } from '../../lib/supabase';
+import { invokeAuthedFunction } from '../../lib/functionAuth';
 import { ProPaywallModal } from '../ProPaywallModal';
 
 
@@ -268,6 +270,14 @@ interface OnboardingFlowProps {
 
 const ONBOARDING_STATE_KEY = 'onboarding_saved_state';
 
+const ANALYSIS_ERROR_MESSAGES = {
+    401: 'Your session has expired. Please sign out and sign back in.',
+    402: 'Bank statement analysis requires a Pro subscription.',
+    429: 'Bank statement analysis is busy right now. Please try again in a minute.',
+    500: 'The AI service is not configured on the server. Please contact support.',
+    502: 'The AI provider rejected the analysis request. Please try again later.',
+};
+
 export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps) {
     const { user } = useAuth();
     const { refreshCurrency } = useCurrency();
@@ -446,42 +456,22 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                 }
             }
 
-            // Get current session for explicit auth
-            const { data: { session } } = await supabase.auth.getSession();
-            if (!session) {
-                Alert.alert('Session Expired', 'Please sign in again.');
-                setSmartImportAnalyzing(false);
-                return;
-            }
-
-            // Call edge function with explicit auth header
-            const { data, error } = await supabase.functions.invoke('analyze-bank-statement', {
+            const { data, error } = await invokeAuthedFunction('analyze-bank-statement', {
                 body: {
                     file_texts: fileTexts,
                     file_pdfs: filePdfs,
                 },
-                headers: { Authorization: `Bearer ${session.access_token}` },
             });
 
             if (error || !data?.analysis) {
-                // Supabase returns FunctionsHttpError on non-2xx with a raw
-                // "Edge Function returned a non-2xx status code" message. The
-                // useful detail is on the response body — parse it out so the
-                // user sees the real reason (e.g. "Pro subscription required",
-                // "File exceeds 10 MB", "All files appear empty").
-                let reason = 'Could not analyse your statements. Continuing with manual setup.';
-                const ctx: any = (error as any)?.context;
-                if (ctx && typeof ctx.json === 'function') {
-                    try {
-                        const body = await ctx.json();
-                        if (body?.error) reason = body.error;
-                    } catch { /* fall through to generic message */ }
-                } else if (data?.error) {
-                    reason = data.error;
-                } else if ((error as any)?.message && !/non-2xx/i.test((error as any).message)) {
-                    reason = (error as any).message;
-                }
-                Alert.alert('Analysis Failed', reason);
+                const parsedError = await parseFunctionInvokeError(
+                    error ?? data?.error ?? 'Could not analyse your statements. Continuing with manual setup.',
+                    {
+                        defaultMessage: 'Could not analyse your statements. Continuing with manual setup.',
+                        statusMessages: ANALYSIS_ERROR_MESSAGES,
+                    },
+                );
+                Alert.alert('Analysis Failed', parsedError.message);
                 handleNext();
                 return;
             }
@@ -558,7 +548,11 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
             // Jump straight to the budget review plan view
             setStep('plan');
         } catch (e: any) {
-            Alert.alert('Error', e.message || 'Something went wrong. Continuing with manual setup.');
+            const parsedError = await parseFunctionInvokeError(e, {
+                defaultMessage: 'Something went wrong. Continuing with manual setup.',
+                statusMessages: ANALYSIS_ERROR_MESSAGES,
+            });
+            Alert.alert('Analysis Failed', parsedError.message);
             handleNext();
         } finally {
             setSmartImportAnalyzing(false);
@@ -826,7 +820,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                             name: sub.name,
                             merchant: sub.name,
                             amount: sub.amount,
-                            cycle: (sub.frequency === 'yearly' || sub.frequency === 'annual') ? 'annual' : 'monthly',
+                            cycle: (sub.frequency === 'yearly' || sub.frequency === 'annual') ? 'yearly' : 'monthly',
                             category: 'Subscriptions',
                             billing_day: today.getDate(),
                             next_billing_date: sub.next_due_date || subRows[0]?.next_due_date,

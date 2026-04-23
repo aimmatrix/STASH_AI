@@ -3,15 +3,18 @@ import { Fingerprint } from 'lucide-react-native';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState, Pressable, StyleSheet, Text, View } from 'react-native';
 import { supabase } from '../lib/supabase';
+import { invokeAuthedFunction } from '../lib/functionAuth';
 import { checkAndProcessPayday, PaydayResult } from '../lib/paydayTrigger';
 import { PaydaySuccessModal } from './PaydaySuccessModal';
 
 interface BiometricVaultProps {
     children: React.ReactNode;
     splashFinished: boolean;
+    /** Called once each time the vault transitions from locked → unlocked. */
+    onUnlock?: () => void;
 }
 
-export function BiometricVault({ children, splashFinished }: BiometricVaultProps) {
+export function BiometricVault({ children, splashFinished, onUnlock }: BiometricVaultProps) {
     const [isLocked, setIsLocked] = useState(true);
     const [hasBiometrics, setHasBiometrics] = useState(false);
     const appState = useRef(AppState.currentState);
@@ -28,7 +31,7 @@ export function BiometricVault({ children, splashFinished }: BiometricVaultProps
     const generateFreshStartWhisper = useCallback(async (amount: number, currencySymbol: string) => {
         try {
             const userMessage = `The user just received their payday of ${currencySymbol}${amount.toLocaleString()}. Generate ONE short, motivating "Fresh Start" message (max 25 words). Be warm, encouraging, and specific to the amount. No emojis. Example: "New month, new goals. Your ${currencySymbol}${amount.toLocaleString()} is ready to work for you."`;
-            const { data, error } = await supabase.functions.invoke('gemini-proxy', {
+            const { data, error } = await invokeAuthedFunction('gemini-proxy', {
                 body: { action: 'chat', payload: { history: [], userContext: '', userMessage } },
             });
             if (error) throw error;
@@ -85,12 +88,13 @@ export function BiometricVault({ children, splashFinished }: BiometricVaultProps
         checkBiometrics();
     }, [splashFinished]);
 
-    // Trigger payday check when vault unlocks
+    // Trigger payday check + onUnlock callback when vault unlocks
     useEffect(() => {
         if (!isLocked) {
             runPaydayCheck();
+            onUnlock?.();
         }
-    }, [isLocked, runPaydayCheck]);
+    }, [isLocked, runPaydayCheck, onUnlock]);
 
     // AppState listener for background/foreground
     useEffect(() => {

@@ -1,5 +1,6 @@
-import { serve } from "https://deno.land/std@0.168.0/http/server.ts"
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
+import { serve } from 'https://deno.land/std@0.168.0/http/server.ts';
+import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { GoogleGenerativeAI } from 'npm:@google/generative-ai';
 
 const ALLOWED_ORIGINS = [
   'https://stashai.app',
@@ -7,6 +8,8 @@ const ALLOWED_ORIGINS = [
   'http://localhost:8081',
   'http://localhost:19006',
 ];
+
+const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
 
 function getCorsHeaders(req?: Request) {
   const origin = req?.headers.get('Origin') ?? '';
@@ -17,107 +20,206 @@ function getCorsHeaders(req?: Request) {
   };
 }
 
+function jsonResponse(body: unknown, status = 200, req?: Request) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { ...getCorsHeaders(req), 'Content-Type': 'application/json' },
+  });
+}
+
+class FunctionHttpError extends Error {
+  status: number;
+  code: string;
+
+  constructor(status: number, message: string, code: string) {
+    super(message);
+    this.name = 'FunctionHttpError';
+    this.status = status;
+    this.code = code;
+  }
+}
+
+function buildGeminiError(error: unknown) {
+  const status = typeof (error as any)?.status === 'number'
+    ? (error as any).status
+    : undefined;
+  const details = Array.isArray((error as any)?.errorDetails)
+    ? JSON.stringify((error as any).errorDetails)
+    : '';
+  const message = error instanceof Error ? error.message : String(error ?? '');
+  const lower = `${message} ${details}`.toLowerCase();
+
+  if (status === 429 || lower.includes('resource_exhausted') || lower.includes('quota') || lower.includes('rate limit')) {
+    return new FunctionHttpError(429, 'AI import is busy right now. Please try again in a minute.', 'RATE_LIMIT');
+  }
+
+  if (status === 404 || lower.includes('models/') || lower.includes('model') || lower.includes('not found')) {
+    return new FunctionHttpError(502, 'The configured AI model is unavailable on the server. Please contact support.', 'GEMINI_MODEL_UNAVAILABLE');
+  }
+
+  if ([400, 401, 403].includes(status ?? -1) || lower.includes('api key') || lower.includes('permission') || lower.includes('billing')) {
+    return new FunctionHttpError(502, 'The AI provider rejected the import request. Please contact support.', 'GEMINI_REJECTED');
+  }
+
+  if ((status ?? 0) >= 500) {
+    return new FunctionHttpError(502, 'The AI provider is temporarily unavailable. Please try again later.', 'GEMINI_UPSTREAM');
+  }
+
+  return new FunctionHttpError(502, 'The AI provider rejected the import request. Please try again later.', 'GEMINI_UPSTREAM');
+}
+
+async function callGemini(rawCsvData: unknown[]) {
+  const geminiApiKey = Deno.env.get('GEMINI_API_KEY');
+  if (!geminiApiKey) {
+    throw new FunctionHttpError(500, 'AI service is not configured on the server. Please contact support.', 'SERVER_CONFIG');
+  }
+
+  const genAI = new GoogleGenerativeAI(geminiApiKey);
+  const model = genAI.getGenerativeModel({ model: DEFAULT_GEMINI_MODEL });
+  const prompt = `You are a strict financial data parser. Clean the merchant names, assign a category, and ensure amounts are formatted correctly.
+
+Return ONLY a valid JSON array of objects matching this exact schema:
+[{"date":"YYYY-MM-DD","name":"Clean Merchant Name","amount":0,"category":"Category Name","type":"expense or income","is_reviewed":false}]
+
+Rules:
+- Keep the response compact.
+- Use one object per input row.
+- Do not use markdown or code fences.
+- If a field is missing, infer the best value from the row.
+
+Raw Data: ${JSON.stringify(rawCsvData.slice(0, 50))}`;
+
+  try {
+    const result = await model.generateContent({
+      contents: [{ role: 'user', parts: [{ text: prompt }] }],
+      generationConfig: {
+        temperature: 0.1,
+        maxOutputTokens: 8192,
+        responseMimeType: 'application/json',
+      },
+    });
+
+    let rawText = result.response.text().trim();
+    rawText = rawText.replace(/```json/g, '').replace(/```/g, '').trim();
+    const parsed = JSON.parse(rawText);
+
+    if (!Array.isArray(parsed)) {
+      throw new FunctionHttpError(502, 'AI import returned an invalid format. Please try again.', 'INVALID_PROVIDER_RESPONSE');
+    }
+
+    return parsed;
+  } catch (error) {
+    if (error instanceof FunctionHttpError) {
+      throw error;
+    }
+
+    console.error('process-csv Gemini error:', {
+      status: typeof (error as any)?.status === 'number' ? (error as any).status : null,
+      message: error instanceof Error ? error.message : String(error),
+      details: (error as any)?.errorDetails ?? null,
+    });
+
+    if (error instanceof SyntaxError) {
+      throw new FunctionHttpError(502, 'AI import returned an invalid format. Please try again.', 'INVALID_PROVIDER_RESPONSE');
+    }
+
+    throw buildGeminiError(error);
+  }
+}
+
 serve(async (req) => {
-  // Handle CORS preflight requests
   if (req.method === 'OPTIONS') {
-    return new Response('ok', { headers: getCorsHeaders(req) })
+    return new Response('ok', { headers: getCorsHeaders(req) });
   }
 
   try {
-    const { rawCsvData } = await req.json()
+    const authHeader = req.headers.get('Authorization');
+    if (!authHeader) {
+      throw new FunctionHttpError(401, 'Missing Authorization header.', 'MISSING_AUTH_HEADER');
+    }
 
-    // 1. Get the Auth user making the request
-    const authHeader = req.headers.get('Authorization')!
-    const supabase = createClient(
-      Deno.env.get('SUPABASE_URL') ?? '',
-      Deno.env.get('SUPABASE_ANON_KEY') ?? '',
-      { global: { headers: { Authorization: authHeader } } }
-    )
+    const supabaseUrl = Deno.env.get('SUPABASE_URL') ?? '';
+    const supabaseAnonKey = Deno.env.get('SUPABASE_ANON_KEY') ?? '';
+    const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '';
 
-    const { data: { user }, error: userError } = await supabase.auth.getUser()
-    if (userError || !user) throw new Error("Unauthorized")
+    if (!supabaseUrl || !supabaseAnonKey || !serviceRoleKey) {
+      throw new FunctionHttpError(500, 'Edge function not configured correctly.', 'SERVER_CONFIG');
+    }
 
-    // 1b. Server-side Pro gate — client gates are UX-only; anon key is
-    // extractable from release builds, so verify entitlement here too.
-    // Source of truth = profiles (webhooks write here). The older check
-    // queried `subscriptions.tier/status`, but that table holds detected
-    // recurring payments, not Pro entitlement, so it rejected everyone.
-    const serviceClient = createClient(
-      Deno.env.get('SUPABASE_URL') ?? '',
-      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? ''
-    )
+    const body = await req.json();
+    const rawCsvData = Array.isArray(body?.rawCsvData) ? body.rawCsvData : null;
+    if (!rawCsvData || rawCsvData.length === 0) {
+      throw new FunctionHttpError(400, 'Missing or invalid rawCsvData.', 'INVALID_REQUEST');
+    }
+
+    const serviceClient = createClient(supabaseUrl, serviceRoleKey);
+    const jwt = authHeader.replace('Bearer ', '');
+    const { data: { user }, error: userError } = await serviceClient.auth.getUser(jwt);
+    if (userError || !user) {
+      throw new FunctionHttpError(401, 'Invalid or expired session. Please sign out and sign back in.', 'INVALID_SESSION');
+    }
+
+    const supabase = createClient(supabaseUrl, supabaseAnonKey, {
+      global: { headers: { Authorization: authHeader } },
+    });
+
     const { data: profile } = await serviceClient
       .from('profiles')
       .select('is_pro, subscription_status, subscription_current_period_end')
       .eq('id', user.id)
-      .maybeSingle()
-    const now = new Date()
+      .maybeSingle();
+
+    const now = new Date();
     const periodEnd = profile?.subscription_current_period_end
       ? new Date(profile.subscription_current_period_end)
-      : null
+      : null;
     const statusOk = !profile?.subscription_status
       || profile.subscription_status === 'active'
       || profile.subscription_status === 'trialing'
-      || profile.subscription_status === 'past_due'
-    const isPro = !!profile?.is_pro && statusOk && (!periodEnd || periodEnd > now)
+      || profile.subscription_status === 'past_due';
+    const isPro = !!profile?.is_pro && statusOk && (!periodEnd || periodEnd > now);
     if (!isPro) {
-      return new Response(JSON.stringify({ error: 'Pro subscription required' }), {
-        status: 402,
-        headers: { ...getCorsHeaders(req), 'Content-Type': 'application/json' },
-      })
+      throw new FunctionHttpError(402, 'Pro subscription required', 'PRO_REQUIRED');
     }
 
-    // 2. Call the Gemini API (REST approach for Deno)
-    const geminiApiKey = Deno.env.get('GEMINI_API_KEY')
-    const prompt = `
-      You are a strict financial data parser. I am providing raw JSON from a bank CSV.
-      Clean the merchant names, assign a category, and ensure amounts are formatted correctly.
-      Return ONLY a valid JSON array of objects matching this exact schema:
-      [{ "date": "YYYY-MM-DD", "name": "Clean Merchant Name", "amount": Number, "category": "Category Name", "type": "expense or income", "is_reviewed": false }]
-      
-      Raw Data: ${JSON.stringify(rawCsvData.slice(0, 50))} // Limiting to 50 for safety
-    `
+    const cleanedTransactions = await callGemini(rawCsvData);
+    const recordsToInsert = cleanedTransactions.map((txn: any) => {
+      const parsedAmount = Number(txn?.amount);
+      const fallbackDate = new Date().toISOString();
+      const createdAt = typeof txn?.date === 'string' && !Number.isNaN(Date.parse(txn.date))
+        ? new Date(txn.date).toISOString()
+        : fallbackDate;
 
-    const geminiRes = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${geminiApiKey}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }] })
-    })
+      return {
+        user_id: user.id,
+        amount: Number.isFinite(parsedAmount) ? parsedAmount : 0,
+        merchant: String(txn?.name ?? txn?.merchant ?? 'Imported transaction').trim() || 'Imported transaction',
+        category: String(txn?.category ?? 'General').trim() || 'General',
+        type: txn?.type === 'income' || txn?.type === 'expense'
+          ? txn.type
+          : (Number.isFinite(parsedAmount) && parsedAmount >= 0 ? 'income' : 'expense'),
+        description: typeof txn?.name === 'string' ? txn.name : null,
+        is_reviewed: false,
+        created_at: createdAt,
+      };
+    });
 
-    const geminiData = await geminiRes.json()
-
-    // 3. Parse the AI's response
-    let cleanedTransactions: any[] = []
-    try {
-      // Clean markdown formatting if Gemini added it
-      let rawText = geminiData.candidates[0].content.parts[0].text
-      rawText = rawText.replace(/```json/g, '').replace(/```/g, '').trim()
-      cleanedTransactions = JSON.parse(rawText)
-    } catch (e) {
-      throw new Error("Failed to parse Gemini output")
-    }
-
-    // 4. Attach the user's ID to every transaction
-    const recordsToInsert = cleanedTransactions.map((txn: any) => ({
-      ...txn,
-      user_id: user.id
-    }))
-
-    // 5. Insert directly into your Supabase transactions table
     const { error: insertError } = await supabase
       .from('transactions')
-      .insert(recordsToInsert)
+      .insert(recordsToInsert);
 
-    if (insertError) throw insertError
+    if (insertError) {
+      console.error('process-csv insert error:', insertError);
+      throw new FunctionHttpError(500, 'Could not save imported transactions. Please try again.', 'INSERT_FAILED');
+    }
 
-    return new Response(JSON.stringify({ success: true, count: recordsToInsert.length }), {
-      headers: { ...getCorsHeaders(req), 'Content-Type': 'application/json' },
-      status: 200,
-    })
+    return jsonResponse({ success: true, count: recordsToInsert.length }, 200, req);
   } catch (error: any) {
-    return new Response(JSON.stringify({ error: error.message }), {
-      headers: { ...getCorsHeaders(req), 'Content-Type': 'application/json' },
-      status: 400,
-    })
+    if (error instanceof FunctionHttpError) {
+      return jsonResponse({ error: error.message, code: error.code }, error.status, req);
+    }
+
+    console.error('process-csv error:', error);
+    return jsonResponse({ error: 'Internal server error', code: 'INTERNAL_ERROR' }, 500, req);
   }
-})
+});

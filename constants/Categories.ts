@@ -17,11 +17,13 @@ export interface CategoryDefinition {
 export const CATEGORIES: CategoryDefinition[] = [
     { name: 'Food',          emoji: '🍔', color: '#F59E0B' },
     { name: 'Transport',     emoji: '🚆', color: '#3B82F6' },
+    { name: 'Housing',       emoji: '🏠', color: '#06B6D4' },
+    { name: 'Bills',         emoji: '💡', color: '#EF4444' },
     { name: 'Shopping',      emoji: '🛍️', color: '#EC4899' },
     { name: 'Entertainment', emoji: '🎬', color: '#8B5CF6' },
-    { name: 'Bills',         emoji: '💡', color: '#EF4444' },
     { name: 'Health',        emoji: '💊', color: '#14B8A6' },
     { name: 'Subscriptions', emoji: '🔁', color: '#6366F1' },
+    { name: 'Savings',       emoji: '💰', color: '#10B981' },
     { name: 'Other',         emoji: '📦', color: '#64748B' },
 ];
 

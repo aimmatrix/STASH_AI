@@ -2,7 +2,8 @@
 // Supabase Edge Function — Deno Runtime
 // Sends push notifications to all shared goal members when someone contributes.
 
-import { createClient } from 'npm:@supabase/supabase-js@2';
+import type { SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { AuthError, authErrorResponse, requireAuthenticatedUser } from '../_shared/auth.ts';
 
 const ALLOWED_ORIGINS = [
     'https://stashai.app',
@@ -27,64 +28,107 @@ const json = (body: unknown, status = 200, req?: Request) =>
     });
 
 interface NotifyPayload {
-    goal_id: string;
-    contributor_id: string;
-    contributor_name: string;
-    amount: number;
-    goal_name: string;
-    goal_emoji: string;
-    currency_symbol: string;
+    contribution_id: string;
 }
 
 Deno.serve(async (req: Request) => {
     if (req.method === 'OPTIONS') return new Response('ok', { headers: getCorsHeaders(req) });
 
+    let claimStamp: string | null = null;
+    let claimedContributionId: string | null = null;
+    let serviceClient: SupabaseClient | null = null;
+
     try {
-        const supabaseUrl = Deno.env.get('SUPABASE_URL');
-        const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
-
-        if (!supabaseUrl || !serviceRoleKey) {
-            return json({ error: 'Supabase env vars not configured' }, 500, req);
-        }
-
-        const admin = createClient(supabaseUrl, serviceRoleKey);
+        const authCtx = await requireAuthenticatedUser(req);
+        const { user } = authCtx;
+        serviceClient = authCtx.serviceClient;
 
         const body: NotifyPayload = await req.json();
-        const { goal_id, contributor_id, contributor_name, amount, goal_name, goal_emoji, currency_symbol } = body;
+        const contributionId = body?.contribution_id?.trim();
 
-        if (!goal_id || !contributor_id) {
-            return json({ error: 'Missing required fields' }, 400, req);
+        if (!contributionId) {
+            return json({ error: 'Missing contribution_id' }, 400, req);
         }
 
-        // Fetch push tokens for all goal members except the contributor
-        const { data: contributors, error: contribErr } = await admin
+        const { data: contribution, error: contributionErr } = await serviceClient
+            .from('goal_contributions')
+            .select('id, goal_id, contributor_id, amount')
+            .eq('id', contributionId)
+            .eq('contributor_id', user.id)
+            .maybeSingle();
+
+        if (contributionErr) {
+            console.error('Failed to fetch contribution:', contributionErr);
+            return json({ error: 'Failed to fetch contribution' }, 500, req);
+        }
+
+        if (!contribution) {
+            return json({ sent: 0 }, 200, req);
+        }
+
+        claimStamp = new Date().toISOString();
+        claimedContributionId = contribution.id;
+
+        const { data: claimedContribution, error: claimErr } = await serviceClient
+            .from('goal_contributions')
+            .update({ notification_sent_at: claimStamp })
+            .eq('id', contribution.id)
+            .eq('contributor_id', user.id)
+            .is('notification_sent_at', null)
+            .select('id')
+            .maybeSingle();
+
+        if (claimErr) {
+            console.error('Failed to claim contribution notification:', claimErr);
+            return json({ error: 'Failed to claim contribution notification' }, 500, req);
+        }
+
+        if (!claimedContribution) {
+            return json({ sent: 0 }, 200, req);
+        }
+
+        const { data: goalRow, error: goalErr } = await serviceClient
+            .from('goals')
+            .select('id, user_id, name, emoji')
+            .eq('id', contribution.goal_id)
+            .single();
+
+        if (goalErr || !goalRow) {
+            console.error('Failed to fetch goal:', goalErr);
+            throw new Error('Failed to fetch goal');
+        }
+
+        const { data: contributors, error: contribErr } = await serviceClient
             .from('goal_contributors')
             .select('user_id')
-            .eq('goal_id', goal_id)
-            .neq('user_id', contributor_id);
+            .eq('goal_id', contribution.goal_id)
+            .neq('user_id', user.id);
 
         if (contribErr) {
             console.error('Failed to fetch contributors:', contribErr);
-            return json({ error: 'Failed to fetch contributors' }, 500, req);
+            throw new Error('Failed to fetch contributors');
         }
 
-        // Also include the goal creator if they're not the contributor
-        const { data: goalRow, error: goalErr } = await admin
-            .from('goals')
-            .select('user_id')
-            .eq('id', goal_id)
-            .single();
+        const { data: profile } = await serviceClient
+            .from('profiles')
+            .select('currency_symbol')
+            .eq('id', user.id)
+            .maybeSingle();
 
-        if (goalErr) {
-            console.error('Failed to fetch goal:', goalErr);
-            return json({ error: 'Failed to fetch goal' }, 500, req);
-        }
+        const contributorName = (
+            typeof user.user_metadata?.full_name === 'string' && user.user_metadata.full_name.trim()
+                ? user.user_metadata.full_name.trim()
+                : typeof user.user_metadata?.name === 'string' && user.user_metadata.name.trim()
+                    ? user.user_metadata.name.trim()
+                    : (user.email?.split('@')[0] ?? 'Someone')
+        ).split(' ')[0];
 
-        // Collect all unique user IDs to notify (members + creator, excluding contributor)
+        const currencySymbol = profile?.currency_symbol || '£';
+
         const userIds = new Set<string>(
             (contributors || []).map((c: { user_id: string }) => c.user_id)
         );
-        if (goalRow?.user_id && goalRow.user_id !== contributor_id) {
+        if (goalRow.user_id && goalRow.user_id !== user.id) {
             userIds.add(goalRow.user_id);
         }
 
@@ -92,37 +136,34 @@ Deno.serve(async (req: Request) => {
             return json({ sent: 0 }, 200, req);
         }
 
-        // Fetch push tokens for those users
-        const { data: tokens, error: tokenErr } = await admin
+        const { data: tokens, error: tokenErr } = await serviceClient
             .from('push_tokens')
             .select('token')
             .in('user_id', Array.from(userIds));
 
         if (tokenErr) {
             console.error('Failed to fetch push tokens:', tokenErr);
-            return json({ error: 'Failed to fetch push tokens' }, 500, req);
+            throw new Error('Failed to fetch push tokens');
         }
 
         if (!tokens || tokens.length === 0) {
             return json({ sent: 0 }, 200, req);
         }
 
-        // Format amount
-        const formattedAmount = `${currency_symbol}${amount.toLocaleString('en-GB', {
+        const contributionAmount = Number(contribution.amount) || 0;
+        const formattedAmount = `${currencySymbol}${contributionAmount.toLocaleString('en-GB', {
             minimumFractionDigits: 0,
             maximumFractionDigits: 2,
         })}`;
 
-        // Build Expo push messages
         const messages = tokens.map((t: { token: string }) => ({
             to: t.token,
             sound: 'default',
-            title: `${goal_emoji} ${goal_name}`,
-            body: `${contributor_name} added ${formattedAmount} to the group goal!`,
-            data: { goal_id, type: 'shared_goal_contribution' },
+            title: `${goalRow.emoji} ${goalRow.name}`,
+            body: `${contributorName} added ${formattedAmount} to the group goal!`,
+            data: { goal_id: contribution.goal_id, type: 'shared_goal_contribution' },
         }));
 
-        // Send via Expo Push API
         const expoRes = await fetch('https://exp.host/--/api/v2/push/send', {
             method: 'POST',
             headers: {
@@ -136,11 +177,21 @@ Deno.serve(async (req: Request) => {
         if (!expoRes.ok) {
             const errText = await expoRes.text();
             console.error('Expo push failed:', errText);
-            return json({ error: 'Expo push API error' }, 500, req);
+            throw new Error('Expo push API error');
         }
 
         return json({ sent: messages.length }, 200, req);
     } catch (err) {
+        if (!(err instanceof AuthError) && claimStamp && claimedContributionId && serviceClient) {
+            await serviceClient
+                .from('goal_contributions')
+                .update({ notification_sent_at: null })
+                .eq('id', claimedContributionId)
+                .eq('notification_sent_at', claimStamp);
+        }
+        if (err instanceof AuthError) {
+            return authErrorResponse(err, getCorsHeaders(req));
+        }
         console.error('notify-goal-contribution error:', err);
         return json({ error: 'Internal server error' }, 500, req);
     }

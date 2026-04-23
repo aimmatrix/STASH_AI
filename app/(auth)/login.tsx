@@ -23,6 +23,7 @@ export default function LoginScreen() {
     const [password, setPassword] = useState('');
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState('');
+    const [hidePassword, setHidePassword] = useState(true);
     const { signIn } = useAuth();
 
     const onEmailChange = useCallback((text: string) => setEmail(text), []);
@@ -84,19 +85,36 @@ export default function LoginScreen() {
                         accessible={true}
                         accessibilityLabel="Email address"
                     />
-                    <TextInput
-                        style={authStyles.input}
-                        placeholder="Password"
-                        placeholderTextColor="#666666"
-                        value={password}
-                        onChangeText={onPasswordChange}
-                        secureTextEntry
-                        autoCorrect={false}
-                        textContentType="password"
-                        inputAccessoryViewID={INPUT_ACCESSORY_ID}
-                        accessible={true}
-                        accessibilityLabel="Password"
-                    />
+                    <View style={authStyles.inputRow}>
+                        <TextInput
+                            style={authStyles.inputField}
+                            placeholder="Password"
+                            placeholderTextColor="#666666"
+                            value={password}
+                            onChangeText={onPasswordChange}
+                            secureTextEntry={hidePassword}
+                            autoCorrect={false}
+                            autoCapitalize="none"
+                            spellCheck={false}
+                            textContentType="password"
+                            autoComplete="password"
+                            keyboardType={hidePassword ? 'default' : 'visible-password'}
+                            inputAccessoryViewID={INPUT_ACCESSORY_ID}
+                            accessible={true}
+                            accessibilityLabel="Password"
+                        />
+                        <Pressable
+                            style={authStyles.inputToggle}
+                            onPress={() => setHidePassword((prev) => !prev)}
+                            accessible={true}
+                            accessibilityRole="button"
+                            accessibilityLabel={hidePassword ? 'Show password' : 'Hide password'}
+                        >
+                            <Text style={authStyles.inputToggleText}>
+                                {hidePassword ? 'Show' : 'Hide'}
+                            </Text>
+                        </Pressable>
+                    </View>
 
                     {error ? (
                         <View style={authStyles.errorContainer}>

@@ -70,37 +70,33 @@ function getDaysUntil(dateStr: string): number {
     return Math.ceil((targetDay.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
 }
 
-const CYCLE_OPTIONS: ('weekly' | 'biweekly' | 'monthly')[] = ['weekly', 'biweekly', 'monthly'];
+const CYCLE_OPTIONS: ('weekly' | 'biweekly' | 'monthly' | 'yearly')[] = ['weekly', 'biweekly', 'monthly', 'yearly'];
 const CATEGORY_OPTIONS = CATEGORY_NAMES;
 
 export function SubscriptionCarousel({ currencySymbol, currencyCode, onUpdate, compact = false }: SubscriptionCarouselProps) {
     const [subscriptions, setSubscriptions] = useState<Subscription[]>([]);
     const [loading, setLoading] = useState(true);
-    // Single modal with mode switching: 'list' | 'edit' | 'add'
     const [modalVisible, setModalVisible] = useState(false);
     const [modalMode, setModalMode] = useState<'list' | 'edit' | 'add'>('list');
 
-    // Edit state
     const [selectedSub, setSelectedSub] = useState<Subscription | null>(null);
     const [editMerchant, setEditMerchant] = useState('');
     const [editAmount, setEditAmount] = useState('');
     const [editCategory, setEditCategory] = useState('Bills');
     const [editNextDate, setEditNextDate] = useState(new Date());
     const [showEditDatePicker, setShowEditDatePicker] = useState(false);
-    const [editCycle, setEditCycle] = useState<'weekly' | 'biweekly' | 'monthly'>('monthly');
+    const [editCycle, setEditCycle] = useState<'weekly' | 'biweekly' | 'monthly' | 'yearly'>('monthly');
     const [saving, setSaving] = useState(false);
 
-    // Add state
     const [addMerchant, setAddMerchant] = useState('');
     const [addAmount, setAddAmount] = useState('');
     const [addCategory, setAddCategory] = useState('Bills');
     const [addNextDate, setAddNextDate] = useState(new Date());
     const [showAddDatePicker, setShowAddDatePicker] = useState(false);
-    const [addCycle, setAddCycle] = useState<'weekly' | 'biweekly' | 'monthly'>('monthly');
+    const [addCycle, setAddCycle] = useState<'weekly' | 'biweekly' | 'monthly' | 'yearly'>('monthly');
     const [addSaving, setAddSaving] = useState(false);
 
     const fetchSubscriptions = useCallback(async () => {
-        // ── Demo mode ──
         if (__DEV__ && USE_DEMO_DATA) {
             setSubscriptions(DEMO_SUBSCRIPTIONS);
             setLoading(false);
@@ -166,7 +162,7 @@ export function SubscriptionCarousel({ currencySymbol, currencyCode, onUpdate, c
         setEditCategory(sub.category || 'Bills');
         setEditNextDate(sub.next_billing_date ? new Date(sub.next_billing_date) : new Date());
         setShowEditDatePicker(false);
-        setEditCycle((sub.cycle as 'weekly' | 'biweekly' | 'monthly') || 'monthly');
+        setEditCycle((sub.cycle as 'weekly' | 'biweekly' | 'monthly' | 'yearly') || 'monthly');
         setModalMode('edit');
     };
 
@@ -264,8 +260,9 @@ export function SubscriptionCarousel({ currencySymbol, currencyCode, onUpdate, c
 
     const monthlyTotal = subscriptions.reduce((sum, s) => {
         const amt = Number(s.amount);
-        if (s.cycle === 'weekly') return sum + amt * 4;
-        if (s.cycle === 'biweekly') return sum + amt * 2;
+        if (s.cycle === 'weekly') return sum + amt * 4.33;
+        if (s.cycle === 'biweekly') return sum + amt * 2.17;
+        if (s.cycle === 'yearly') return sum + amt / 12;
         return sum + amt;
     }, 0);
 
@@ -279,7 +276,7 @@ export function SubscriptionCarousel({ currencySymbol, currencyCode, onUpdate, c
 
     return (
         <View style={[styles.container, compact && styles.containerCompact]}>
-            {/* Tappable summary card */}
+            {/* ── Summary Card ── */}
             <View style={styles.summaryRow}>
                 <Pressable
                     style={({ pressed }) => [
@@ -288,32 +285,32 @@ export function SubscriptionCarousel({ currencySymbol, currencyCode, onUpdate, c
                     ]}
                     onPress={() => { setModalMode('list'); setModalVisible(true); }}
                 >
-                    <View style={styles.summaryLeft}>
-                        <CreditCard size={24} color="#10B981" strokeWidth={1.5} />
-                        <Text style={styles.summaryTitle}>Subscriptions</Text>
-                        <ChevronRight size={12} color="#4B5563" style={{ marginLeft: 'auto' }} />
+                    {/* Top row: icon label + chevron */}
+                    <View style={styles.summaryHeader}>
+                        <View style={styles.summaryIconWrap}>
+                            <CreditCard size={13} color="#10B981" strokeWidth={2.2} />
+                        </View>
+                        <Text style={styles.summaryTitle} numberOfLines={1} ellipsizeMode="tail">
+                            Subscriptions
+                        </Text>
+                        <ChevronRight size={13} color="#374151" />
                     </View>
 
-                    {subscriptions.length > 0 ? (
-                        <>
-                            <Text style={styles.summaryAmount} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.5}>
-                                {formatMoney(monthlyTotal, currencyCode as CurrencyCode)}
-                            </Text>
-                            <Text style={styles.summarySub}>{subscriptions.length} active</Text>
-                            <Text style={styles.summaryTapHint}>Tap to manage</Text>
-                        </>
-                    ) : (
-                        <>
-                            <Text style={styles.summaryAmount}>--</Text>
-                            <Text style={styles.summarySub}>No subscriptions</Text>
-                            <Text style={styles.summaryTapHint}>Tap to manage</Text>
-                        </>
-                    )}
+                    {/* Hero amount */}
+                    <Text style={styles.summaryAmount} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.5}>
+                        {subscriptions.length > 0 ? formatMoney(monthlyTotal, currencyCode as CurrencyCode) : '—'}
+                    </Text>
 
+                    {/* Sub label */}
+                    <Text style={styles.summarySub} numberOfLines={1} ellipsizeMode="tail" adjustsFontSizeToFit minimumFontScale={0.8}>
+                        {subscriptions.length > 0
+                            ? `${subscriptions.length} active · est. monthly`
+                            : 'None tracked'}
+                    </Text>
                 </Pressable>
             </View>
 
-            {/* ===== Single Subscription Modal (list / edit / add) ===== */}
+            {/* ===== Subscription Sheet Modal ===== */}
             <Modal
                 visible={modalVisible}
                 animationType="slide"
@@ -324,27 +321,39 @@ export function SubscriptionCarousel({ currencySymbol, currencyCode, onUpdate, c
                 }}
             >
                 <View style={styles.sheetContainer}>
+                    {/* Drag handle */}
+                    <View style={styles.sheetHandle} />
+
                     {/* ── LIST VIEW ── */}
                     {modalMode === 'list' && (
                         <>
                             <View style={styles.sheetHeader}>
                                 <Text style={styles.sheetTitle}>Subscriptions</Text>
-                                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 16 }}>
-                                    <Pressable onPress={handleOpenAddModal} hitSlop={20}>
-                                        <Plus size={24} color="#10B981" />
+                                <View style={styles.sheetHeaderActions}>
+                                    <Pressable style={styles.sheetAddBtn} onPress={handleOpenAddModal} hitSlop={20}>
+                                        <Plus size={16} color="#10B981" />
                                     </Pressable>
                                     <Pressable onPress={() => setModalVisible(false)} hitSlop={20}>
-                                        <X size={24} color="#666" />
+                                        <View style={styles.sheetCloseBtn}>
+                                            <X size={16} color="#9CA3AF" />
+                                        </View>
                                     </Pressable>
                                 </View>
                             </View>
 
                             {subscriptions.length > 0 && (
                                 <View style={styles.sheetTotalRow}>
-                                    <Text style={styles.sheetTotalLabel}>Monthly Total</Text>
-                                    <Text style={styles.sheetTotalAmount}>
-                                        {formatMoney(monthlyTotal, currencyCode as CurrencyCode)}
-                                    </Text>
+                                    <View>
+                                        <Text style={styles.sheetTotalLabel}>Est. Monthly Total</Text>
+                                        <Text style={styles.sheetTotalAmount}>
+                                            {formatMoney(monthlyTotal, currencyCode as CurrencyCode)}
+                                        </Text>
+                                    </View>
+                                    <View style={styles.sheetTotalBadge}>
+                                        <Text style={styles.sheetTotalBadgeText}>
+                                            {subscriptions.length} active
+                                        </Text>
+                                    </View>
                                 </View>
                             )}
 
@@ -356,10 +365,10 @@ export function SubscriptionCarousel({ currencySymbol, currencyCode, onUpdate, c
                                 {subscriptions.length === 0 ? (
                                     <View style={styles.emptyState}>
                                         <View style={styles.emptyIconCircle}>
-                                            <CreditCard size={28} color="#10B981" />
+                                            <CreditCard size={26} color="#10B981" />
                                         </View>
                                         <Text style={styles.emptyTitle}>No subscriptions yet</Text>
-                                        <Text style={styles.emptySub}>Add your first subscription below</Text>
+                                        <Text style={styles.emptySub}>Track recurring charges in one place</Text>
                                         <Pressable
                                             style={({ pressed }) => [
                                                 styles.emptyAddBtn,
@@ -367,7 +376,7 @@ export function SubscriptionCarousel({ currencySymbol, currencyCode, onUpdate, c
                                             ]}
                                             onPress={handleOpenAddModal}
                                         >
-                                            <Plus size={18} color="#000000" />
+                                            <Plus size={16} color="#000000" />
                                             <Text style={styles.emptyAddBtnText}>Add Subscription</Text>
                                         </Pressable>
                                     </View>
@@ -376,25 +385,44 @@ export function SubscriptionCarousel({ currencySymbol, currencyCode, onUpdate, c
                                         {subscriptions.map((sub, index) => {
                                             const IconComp = getCategoryIcon(sub.category);
                                             const daysUntil = getDaysUntil(sub.next_billing_date);
+                                            const cycleLabel = sub.cycle.charAt(0).toUpperCase() + sub.cycle.slice(1);
+                                            const dateLabel = daysUntil <= 0
+                                                ? 'Due today'
+                                                : daysUntil === 1
+                                                    ? 'Tomorrow'
+                                                    : new Date(sub.next_billing_date).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+                                            const isUrgent = daysUntil > 0 && daysUntil <= 5;
+
                                             return (
                                                 <Pressable
                                                     key={sub.id}
                                                     style={({ pressed }) => [
                                                         styles.subRow,
-                                                        pressed && { opacity: 0.7 },
-                                                        index === subscriptions.length - 1 && { borderBottomWidth: 0 }
+                                                        pressed && { opacity: 0.72 },
                                                     ]}
                                                     onPress={() => handleOpenEdit(sub)}
                                                 >
                                                     <View style={styles.subRowLeft}>
                                                         <View style={styles.subRowIcon}>
-                                                            <IconComp size={20} color="#10B981" />
+                                                            <IconComp size={17} color="#10B981" />
                                                         </View>
                                                         <View style={styles.subRowInfo}>
                                                             <Text style={styles.subRowName}>{sub.merchant}</Text>
-                                                            <Text style={styles.subRowMeta}>
-                                                                {sub.cycle} · {daysUntil <= 0 ? 'Due today' : daysUntil === 1 ? 'Tomorrow' : `${new Date(sub.next_billing_date).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })} (${daysUntil}d)`}
-                                                            </Text>
+                                                            <View style={styles.subMetaRow}>
+                                                                <Text style={styles.subMetaText}>{cycleLabel}</Text>
+                                                                <View style={styles.metaDot} />
+                                                                <Text style={styles.subMetaText}>{dateLabel}</Text>
+                                                                {isUrgent && (
+                                                                    <View style={styles.urgentPill}>
+                                                                        <Text style={styles.urgentPillText}>{daysUntil}d</Text>
+                                                                    </View>
+                                                                )}
+                                                                {daysUntil <= 0 && (
+                                                                    <View style={styles.duePill}>
+                                                                        <Text style={styles.duePillText}>due</Text>
+                                                                    </View>
+                                                                )}
+                                                            </View>
                                                         </View>
                                                     </View>
                                                     <View style={styles.subRowRight}>
@@ -409,7 +437,7 @@ export function SubscriptionCarousel({ currencySymbol, currencyCode, onUpdate, c
                                                             }}
                                                             hitSlop={10}
                                                         >
-                                                            <Trash2 size={18} color="#EF4444" />
+                                                            <Trash2 size={15} color="#EF4444" />
                                                         </Pressable>
                                                     </View>
                                                 </Pressable>
@@ -418,7 +446,6 @@ export function SubscriptionCarousel({ currencySymbol, currencyCode, onUpdate, c
                                     </View>
                                 )}
                             </ScrollView>
-
                         </>
                     )}
 
@@ -428,7 +455,9 @@ export function SubscriptionCarousel({ currencySymbol, currencyCode, onUpdate, c
                             <View style={styles.sheetHeader}>
                                 <Text style={styles.sheetTitle}>Edit Subscription</Text>
                                 <Pressable onPress={() => setModalMode('list')} hitSlop={20}>
-                                    <X size={24} color="#666" />
+                                    <View style={styles.sheetCloseBtn}>
+                                        <X size={16} color="#9CA3AF" />
+                                    </View>
                                 </Pressable>
                             </View>
 
@@ -444,7 +473,7 @@ export function SubscriptionCarousel({ currencySymbol, currencyCode, onUpdate, c
                                     value={editMerchant}
                                     onChangeText={setEditMerchant}
                                     placeholder="e.g. Netflix"
-                                    placeholderTextColor="#444444"
+                                    placeholderTextColor="#4B5563"
                                     inputAccessoryViewID={INPUT_ACCESSORY_ID}
                                 />
 
@@ -457,7 +486,7 @@ export function SubscriptionCarousel({ currencySymbol, currencyCode, onUpdate, c
                                         onChangeText={setEditAmount}
                                         keyboardType="decimal-pad"
                                         placeholder="0.00"
-                                        placeholderTextColor="#444444"
+                                        placeholderTextColor="#4B5563"
                                         inputAccessoryViewID={INPUT_ACCESSORY_ID}
                                     />
                                 </View>
@@ -484,7 +513,7 @@ export function SubscriptionCarousel({ currencySymbol, currencyCode, onUpdate, c
                                     style={styles.datePickerBtn}
                                     onPress={() => setShowEditDatePicker(!showEditDatePicker)}
                                 >
-                                    <Calendar size={18} color="#10B981" />
+                                    <Calendar size={16} color="#10B981" />
                                     <Text style={styles.datePickerBtnText}>
                                         {editNextDate.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}
                                     </Text>
@@ -559,7 +588,9 @@ export function SubscriptionCarousel({ currencySymbol, currencyCode, onUpdate, c
                             <View style={styles.sheetHeader}>
                                 <Text style={styles.sheetTitle}>Add Subscription</Text>
                                 <Pressable onPress={() => setModalMode('list')} hitSlop={20}>
-                                    <X size={24} color="#666" />
+                                    <View style={styles.sheetCloseBtn}>
+                                        <X size={16} color="#9CA3AF" />
+                                    </View>
                                 </Pressable>
                             </View>
 
@@ -575,7 +606,7 @@ export function SubscriptionCarousel({ currencySymbol, currencyCode, onUpdate, c
                                     value={addMerchant}
                                     onChangeText={setAddMerchant}
                                     placeholder="e.g. Netflix"
-                                    placeholderTextColor="#444444"
+                                    placeholderTextColor="#4B5563"
                                     autoFocus
                                     inputAccessoryViewID={INPUT_ACCESSORY_ID}
                                 />
@@ -589,7 +620,7 @@ export function SubscriptionCarousel({ currencySymbol, currencyCode, onUpdate, c
                                         onChangeText={setAddAmount}
                                         keyboardType="decimal-pad"
                                         placeholder="0.00"
-                                        placeholderTextColor="#444444"
+                                        placeholderTextColor="#4B5563"
                                         inputAccessoryViewID={INPUT_ACCESSORY_ID}
                                     />
                                 </View>
@@ -616,7 +647,7 @@ export function SubscriptionCarousel({ currencySymbol, currencyCode, onUpdate, c
                                     style={styles.datePickerBtn}
                                     onPress={() => setShowAddDatePicker(!showAddDatePicker)}
                                 >
-                                    <Calendar size={18} color="#10B981" />
+                                    <Calendar size={16} color="#10B981" />
                                     <Text style={styles.datePickerBtnText}>
                                         {addNextDate.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}
                                     </Text>
@@ -695,140 +726,165 @@ const styles = StyleSheet.create({
         justifyContent: 'center',
     },
 
-    // Summary Row (card + add button)
+    // ── Summary Card ──
     summaryRow: {
         flexDirection: 'row',
         alignItems: 'center',
         gap: 12,
         height: '100%',
     },
-    // Summary Card (tappable entry point)
     summaryCard: {
         flex: 1,
         flexDirection: 'column',
-        backgroundColor: '#1F2937', // Matches other grid cards
-        padding: 20,
-        height: '100%', // Fills the container
+        backgroundColor: '#111827',
+        padding: 18,
+        height: '100%',
+        justifyContent: 'flex-start',
+        overflow: 'hidden',
+        borderRadius: 16,
+        borderWidth: 1,
+        borderColor: '#1F2937',
+        maxWidth: '100%',
     },
     summaryCardPressed: {
-        opacity: 0.8,
+        opacity: 0.78,
     },
-    summaryAddBtn: {
-        position: 'absolute',
-        bottom: 16,
-        right: 16,
-        width: 32,
-        height: 32,
-        borderRadius: 16,
-        backgroundColor: '#10B98120',
+    summaryHeader: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 7,
+        marginBottom: 14,
+    },
+    summaryIconWrap: {
+        width: 26,
+        height: 26,
+        borderRadius: 8,
+        backgroundColor: 'rgba(16, 185, 129, 0.13)',
         alignItems: 'center',
         justifyContent: 'center',
     },
-    summaryAddBtnPressed: {
-        opacity: 0.8,
-    },
-    summaryLeft: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 8,
-        marginBottom: 16,
-    },
-    summaryIconCircle: {
-        // Remove icon circle background to match other cards which just use straight icons
-        width: 'auto',
-        height: 'auto',
-        backgroundColor: 'transparent',
-    },
     summaryTitle: {
-        fontSize: 14,
-        color: '#FFFFFF',
+        fontSize: 15,
+        color: '#9CA3AF',
         fontWeight: '600',
         fontFamily: 'Inter_600SemiBold',
-    },
-    summarySub: {
-        fontSize: 12, // Matches cardLabel on other cards
-        color: '#666666',
-        fontFamily: 'Inter_400Regular',
+        flex: 1,
     },
     summaryAmount: {
-        fontSize: 28, // Matches cardAmount on other cards
+        fontSize: 20,
         fontWeight: '700',
         color: '#FFFFFF',
         fontFamily: 'Inter_700Bold',
-        marginBottom: 4,
+        marginBottom: 5,
+        letterSpacing: -0.5,
     },
-    summaryPeriod: {
-        fontSize: 12, // Reduced to match label size
-        color: '#666666',
+    summarySub: {
+        fontSize: 12,
+        color: '#6B7280',
+        fontFamily: 'Inter_400Regular',
         fontWeight: '400',
     },
-    summaryTapHint: {
-        fontSize: 10,
-        color: '#374151',
-        fontFamily: 'Inter_400Regular',
-        marginTop: 4,
-    },
 
-
-    // Sheet Modal (matches EditBudgetModal)
+    // ── Sheet Modal ──
     sheetContainer: {
         flex: 1,
         backgroundColor: '#111827',
+    },
+    sheetHandle: {
+        width: 36,
+        height: 4,
+        borderRadius: 2,
+        backgroundColor: '#374151',
+        alignSelf: 'center',
+        marginTop: 12,
+        marginBottom: 4,
     },
     sheetHeader: {
         flexDirection: 'row',
         justifyContent: 'space-between',
         alignItems: 'center',
         paddingHorizontal: 20,
-        paddingTop: 24,
-        paddingBottom: 20,
+        paddingTop: 20,
+        paddingBottom: 18,
         borderBottomWidth: 1,
         borderBottomColor: '#1F2937',
     },
     sheetTitle: {
         fontSize: 18,
         fontWeight: '700',
-        color: '#fff',
+        color: '#FFFFFF',
         fontFamily: 'Inter_700Bold',
     },
     sheetHeaderActions: {
         flexDirection: 'row',
         alignItems: 'center',
-        gap: 16,
+        gap: 10,
     },
-    sheetHeaderBtn: {
-        width: 36,
-        height: 36,
-        borderRadius: 18,
-        backgroundColor: '#10B981',
+    sheetAddBtn: {
+        width: 34,
+        height: 34,
+        borderRadius: 10,
+        backgroundColor: 'rgba(16, 185, 129, 0.12)',
+        borderWidth: 1,
+        borderColor: 'rgba(16, 185, 129, 0.2)',
         alignItems: 'center',
         justifyContent: 'center',
     },
+    sheetCloseBtn: {
+        width: 34,
+        height: 34,
+        borderRadius: 10,
+        backgroundColor: '#1F2937',
+        borderWidth: 1,
+        borderColor: '#2D3748',
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+
+    // Total row
     sheetTotalRow: {
         flexDirection: 'row',
         justifyContent: 'space-between',
         alignItems: 'center',
         paddingHorizontal: 20,
-        paddingVertical: 16,
+        paddingVertical: 18,
         borderBottomWidth: 1,
-        borderBottomColor: '#1A1A1A',
+        borderBottomColor: '#1F2937',
     },
     sheetTotalLabel: {
-        color: '#999',
-        fontSize: 14,
+        color: '#6B7280',
+        fontSize: 11,
         fontFamily: 'Inter_500Medium',
+        textTransform: 'uppercase',
+        letterSpacing: 0.6,
+        marginBottom: 4,
     },
     sheetTotalAmount: {
         color: '#10B981',
-        fontSize: 22,
+        fontSize: 26,
         fontWeight: '700',
         fontFamily: 'Inter_700Bold',
+        letterSpacing: -0.5,
     },
+    sheetTotalBadge: {
+        backgroundColor: 'rgba(16, 185, 129, 0.1)',
+        borderRadius: 20,
+        paddingHorizontal: 12,
+        paddingVertical: 7,
+        borderWidth: 1,
+        borderColor: 'rgba(16, 185, 129, 0.2)',
+    },
+    sheetTotalBadgeText: {
+        color: '#10B981',
+        fontSize: 12,
+        fontFamily: 'Inter_600SemiBold',
+    },
+
     sheetScroll: {
         flex: 1,
     },
     sheetScrollContent: {
-        padding: 20,
+        padding: 16,
         paddingBottom: 100,
     },
     formContent: {
@@ -836,18 +892,19 @@ const styles = StyleSheet.create({
         paddingBottom: 40,
     },
     sheetList: {
-        gap: 12,
+        gap: 10,
     },
 
-    // Subscription row card
+    // ── Subscription Row ──
     subRow: {
         flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'space-between',
-        backgroundColor: '#1F2937',
-        borderRadius: 16,
-        padding: 16,
-        borderWidth: 0,
+        backgroundColor: '#1A2332',
+        borderRadius: 14,
+        padding: 14,
+        borderWidth: 1,
+        borderColor: '#243044',
     },
     subRowLeft: {
         flexDirection: 'row',
@@ -856,54 +913,94 @@ const styles = StyleSheet.create({
         flex: 1,
     },
     subRowIcon: {
-        width: 40,
-        height: 40,
-        borderRadius: 20,
-        backgroundColor: '#10B98115',
+        width: 38,
+        height: 38,
+        borderRadius: 11,
+        backgroundColor: 'rgba(16, 185, 129, 0.1)',
+        borderWidth: 1,
+        borderColor: 'rgba(16, 185, 129, 0.15)',
         alignItems: 'center',
         justifyContent: 'center',
     },
     subRowInfo: {
         justifyContent: 'center',
+        flex: 1,
     },
     subRowName: {
-        color: '#FFFFFF',
-        fontSize: 16,
+        color: '#F3F4F6',
+        fontSize: 15,
         fontWeight: '600',
         fontFamily: 'Inter_600SemiBold',
-        marginBottom: 2,
+        marginBottom: 4,
     },
-    subRowMeta: {
-        color: '#666666',
-        fontSize: 12,
+    subMetaRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 5,
+        flexWrap: 'nowrap',
+    },
+    subMetaText: {
+        color: '#6B7280',
+        fontSize: 11,
         fontFamily: 'Inter_400Regular',
-        textTransform: 'capitalize',
+    },
+    metaDot: {
+        width: 3,
+        height: 3,
+        borderRadius: 1.5,
+        backgroundColor: '#374151',
+    },
+    urgentPill: {
+        backgroundColor: 'rgba(239, 68, 68, 0.12)',
+        borderRadius: 5,
+        paddingHorizontal: 5,
+        paddingVertical: 1,
+    },
+    urgentPillText: {
+        fontSize: 10,
+        color: '#EF4444',
+        fontFamily: 'Inter_600SemiBold',
+    },
+    duePill: {
+        backgroundColor: 'rgba(245, 158, 11, 0.12)',
+        borderRadius: 5,
+        paddingHorizontal: 5,
+        paddingVertical: 1,
+    },
+    duePillText: {
+        fontSize: 10,
+        color: '#F59E0B',
+        fontFamily: 'Inter_600SemiBold',
+        textTransform: 'uppercase',
     },
     subRowRight: {
         flexDirection: 'row',
         alignItems: 'center',
-        gap: 12,
+        gap: 10,
     },
     subRowAmount: {
-        color: '#FFFFFF',
-        fontSize: 16,
+        color: '#F9FAFB',
+        fontSize: 15,
         fontWeight: '700',
         fontFamily: 'Inter_700Bold',
     },
     inlineDeleteBtn: {
-        padding: 8,
-        backgroundColor: 'rgba(239, 68, 68, 0.1)',
+        padding: 7,
+        backgroundColor: 'rgba(239, 68, 68, 0.08)',
         borderRadius: 8,
+        borderWidth: 1,
+        borderColor: 'rgba(239, 68, 68, 0.15)',
     },
 
-
-    // Delete button (inside edit modal)
+    // ── Delete Button ──
     deleteBtn: {
         marginTop: 16,
         paddingVertical: 14,
         borderRadius: 12,
-        backgroundColor: '#EF444415',
+        backgroundColor: 'rgba(239, 68, 68, 0.08)',
         alignItems: 'center',
+        borderWidth: 1,
+        borderColor: 'rgba(239, 68, 68, 0.15)',
     },
     deleteBtnText: {
         fontSize: 14,
@@ -912,93 +1009,66 @@ const styles = StyleSheet.create({
         fontFamily: 'Inter_600SemiBold',
     },
 
-
-
-    // Empty State
+    // ── Empty State ──
     emptyState: {
         alignItems: 'center',
         justifyContent: 'center',
-        paddingVertical: 48,
+        paddingVertical: 52,
         gap: 8,
     },
     emptyIconCircle: {
-        width: 56,
-        height: 56,
-        borderRadius: 28,
-        backgroundColor: '#10B98110',
+        width: 60,
+        height: 60,
+        borderRadius: 18,
+        backgroundColor: 'rgba(16, 185, 129, 0.08)',
+        borderWidth: 1,
+        borderColor: 'rgba(16, 185, 129, 0.15)',
         alignItems: 'center',
         justifyContent: 'center',
-        marginBottom: 8,
+        marginBottom: 10,
     },
     emptyTitle: {
         fontSize: 16,
-        color: '#FFFFFF',
+        color: '#F3F4F6',
         fontWeight: '600',
         fontFamily: 'Inter_600SemiBold',
     },
     emptySub: {
         fontSize: 13,
-        color: '#555555',
+        color: '#6B7280',
         fontFamily: 'Inter_400Regular',
+        textAlign: 'center',
+        maxWidth: 220,
     },
     emptyAddBtn: {
         flexDirection: 'row',
         alignItems: 'center',
         gap: 8,
-        marginTop: 20,
+        marginTop: 22,
         backgroundColor: '#10B981',
-        paddingVertical: 14,
+        paddingVertical: 13,
         paddingHorizontal: 24,
-        borderRadius: 14,
+        borderRadius: 12,
     },
     emptyAddBtnText: {
-        fontSize: 15,
+        fontSize: 14,
         color: '#000000',
         fontWeight: '700',
         fontFamily: 'Inter_700Bold',
     },
 
-    // Modals (shared)
-    modalOverlay: {
-        flex: 1,
-        justifyContent: 'center',
-        alignItems: 'center',
-        backgroundColor: 'rgba(0, 0, 0, 0.8)',
-    },
-
-    // Edit Modal
-    editCard: {
-        width: '80%',
-        backgroundColor: '#1F2937',
-        borderRadius: 18,
-        padding: 24,
-        borderWidth: 1,
-        borderColor: '#374151',
-    },
-    editTitle: {
-        fontSize: 16,
-        color: '#FFFFFF',
-        fontWeight: '700',
-        fontFamily: 'Inter_700Bold',
-        marginBottom: 4,
-    },
-    editMerchant: {
-        fontSize: 13,
-        color: '#666666',
-        fontFamily: 'Inter_400Regular',
-        marginBottom: 20,
-    },
+    // ── Form Fields ──
     editInputContainer: {
         flexDirection: 'row',
         alignItems: 'center',
-        backgroundColor: '#1F2937',
+        backgroundColor: '#1A2332',
         borderRadius: 12,
         borderWidth: 1,
-        borderColor: '#374151',
+        borderColor: '#2D3748',
         marginBottom: 20,
     },
     editPrefix: {
-        fontSize: 18,
+        fontSize: 17,
         color: '#10B981',
         fontWeight: '600',
         paddingLeft: 14,
@@ -1006,8 +1076,8 @@ const styles = StyleSheet.create({
     },
     editInput: {
         flex: 1,
-        fontSize: 18,
-        color: '#FFFFFF',
+        fontSize: 17,
+        color: '#F9FAFB',
         paddingVertical: 14,
         paddingHorizontal: 10,
         fontFamily: 'Inter_400Regular',
@@ -1018,27 +1088,27 @@ const styles = StyleSheet.create({
     },
     editCancel: {
         flex: 1,
-        paddingVertical: 13,
+        paddingVertical: 14,
         borderRadius: 12,
         alignItems: 'center',
-        backgroundColor: '#1F2937',
+        backgroundColor: '#1A2332',
         borderWidth: 1,
-        borderColor: '#374151',
+        borderColor: '#2D3748',
     },
     editCancelText: {
         fontSize: 14,
-        color: '#888888',
+        color: '#9CA3AF',
         fontFamily: 'Inter_600SemiBold',
     },
     editSave: {
         flex: 1.5,
-        paddingVertical: 13,
+        paddingVertical: 14,
         borderRadius: 12,
         alignItems: 'center',
         backgroundColor: '#10B981',
     },
     editSaveDisabled: {
-        opacity: 0.7,
+        opacity: 0.6,
     },
     editSaveText: {
         fontSize: 14,
@@ -1047,70 +1117,53 @@ const styles = StyleSheet.create({
         fontFamily: 'Inter_700Bold',
     },
 
-    // Add Modal
-    addModalCard: {
-        width: '88%',
-        maxHeight: '80%',
-        backgroundColor: '#1F2937',
-        borderRadius: 18,
-        padding: 24,
-        borderWidth: 1,
-        borderColor: '#374151',
-    },
-    addModalTitle: {
-        fontSize: 20,
-        color: '#FFFFFF',
-        fontWeight: '700',
-        fontFamily: 'Inter_700Bold',
-        marginBottom: 20,
-    },
     addLabel: {
-        fontSize: 13,
-        color: '#888888',
+        fontSize: 11,
+        color: '#6B7280',
         fontFamily: 'Inter_500Medium',
         marginBottom: 8,
         textTransform: 'uppercase',
-        letterSpacing: 0.5,
+        letterSpacing: 0.6,
     },
     addInput: {
-        backgroundColor: '#1F2937',
+        backgroundColor: '#1A2332',
         borderRadius: 12,
         borderWidth: 1,
-        borderColor: '#374151',
+        borderColor: '#2D3748',
         paddingVertical: 14,
         paddingHorizontal: 14,
         fontSize: 16,
-        color: '#FFFFFF',
+        color: '#F9FAFB',
         fontFamily: 'Inter_400Regular',
         marginBottom: 16,
     },
 
-    // Date Picker
+    // ── Date Picker ──
     datePickerBtn: {
         flexDirection: 'row',
         alignItems: 'center',
         gap: 10,
-        backgroundColor: '#1F2937',
+        backgroundColor: '#1A2332',
         borderRadius: 12,
         borderWidth: 1,
-        borderColor: '#374151',
+        borderColor: '#2D3748',
         paddingVertical: 14,
         paddingHorizontal: 14,
         marginBottom: 16,
     },
     datePickerBtnText: {
-        fontSize: 16,
-        color: '#FFFFFF',
+        fontSize: 15,
+        color: '#F9FAFB',
         fontFamily: 'Inter_400Regular',
     },
     datePickerContainer: {
-        backgroundColor: '#1F2937',
+        backgroundColor: '#1A2332',
         borderRadius: 12,
         marginBottom: 16,
         overflow: 'hidden',
     },
 
-    // Chips
+    // ── Chips ──
     chipScroll: {
         marginBottom: 16,
     },
@@ -1124,22 +1177,22 @@ const styles = StyleSheet.create({
         paddingVertical: 8,
         paddingHorizontal: 14,
         borderRadius: 20,
-        backgroundColor: '#1F2937',
+        backgroundColor: '#1A2332',
         borderWidth: 1,
-        borderColor: '#374151',
+        borderColor: '#2D3748',
     },
     chipActive: {
-        backgroundColor: '#10B98120',
+        backgroundColor: 'rgba(16, 185, 129, 0.12)',
         borderColor: '#10B981',
     },
     chipText: {
         fontSize: 13,
-        color: '#888888',
+        color: '#6B7280',
         fontFamily: 'Inter_400Regular',
     },
     chipTextActive: {
         color: '#10B981',
         fontWeight: '600',
+        fontFamily: 'Inter_600SemiBold',
     },
 });
-

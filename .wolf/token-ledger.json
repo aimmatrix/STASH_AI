@@ -1,0 +1,4022 @@
+{
+  "version": 1,
+  "created_at": "2026-04-16T23:49:46.906Z",
+  "lifetime": {
+    "total_tokens_estimated": 1451083,
+    "total_reads": 234,
+    "total_writes": 419,
+    "total_sessions": 28,
+    "anatomy_hits": 160,
+    "anatomy_misses": 66,
+    "repeated_reads_blocked": 274,
+    "estimated_savings_vs_bare_cli": 2522010
+  },
+  "sessions": [
+    {
+      "id": "session-2026-04-16-0051",
+      "started": "2026-04-16T23:51:36.912Z",
+      "ended": "2026-04-16T23:53:09.118Z",
+      "reads": [
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/supabase/migrations/20260417010000_shared_goal_notification_and_privacy_fixes.sql",
+          "tokens_estimated": 0,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/supabase/migrations/20260417020000_fix_delete_user_account_goal_cleanup.sql",
+          "tokens_estimated": 0,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/supabase/functions/delete-user/index.ts",
+          "tokens_estimated": 0,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        }
+      ],
+      "writes": [],
+      "totals": {
+        "input_tokens_estimated": 0,
+        "output_tokens_estimated": 0,
+        "reads_count": 3,
+        "writes_count": 0,
+        "repeated_reads_blocked": 0,
+        "anatomy_lookups": 0
+      }
+    },
+    {
+      "id": "session-2026-04-16-0051",
+      "started": "2026-04-16T23:51:36.912Z",
+      "ended": "2026-04-17T04:08:08.369Z",
+      "reads": [
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/supabase/migrations/20260417010000_shared_goal_notification_and_privacy_fixes.sql",
+          "tokens_estimated": 0,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/supabase/migrations/20260417020000_fix_delete_user_account_goal_cleanup.sql",
+          "tokens_estimated": 0,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/supabase/functions/delete-user/index.ts",
+          "tokens_estimated": 1447,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/supabase/functions/delete-user/deno.json",
+          "tokens_estimated": 0,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/onboarding/OnboardingFlow.tsx",
+          "tokens_estimated": 23145,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/app/(tabs)/profile.tsx",
+          "tokens_estimated": 15856,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/app/(tabs)/goals/[id].tsx",
+          "tokens_estimated": 10266,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        }
+      ],
+      "writes": [
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/supabase/functions/delete-user/index.ts",
+          "tokens_estimated": 1447,
+          "action": "create"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/onboarding/OnboardingFlow.tsx",
+          "tokens_estimated": 118,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/onboarding/OnboardingFlow.tsx",
+          "tokens_estimated": 34,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/onboarding/OnboardingFlow.tsx",
+          "tokens_estimated": 102,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/onboarding/OnboardingFlow.tsx",
+          "tokens_estimated": 483,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/onboarding/OnboardingFlow.tsx",
+          "tokens_estimated": 124,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/onboarding/OnboardingFlow.tsx",
+          "tokens_estimated": 126,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/app/(tabs)/profile.tsx",
+          "tokens_estimated": 144,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/app/(tabs)/profile.tsx",
+          "tokens_estimated": 248,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/app/(tabs)/profile.tsx",
+          "tokens_estimated": 285,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/app/(tabs)/profile.tsx",
+          "tokens_estimated": 648,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/app/(tabs)/goals/[id].tsx",
+          "tokens_estimated": 279,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/app/(tabs)/goals/[id].tsx",
+          "tokens_estimated": 142,
+          "action": "edit"
+        }
+      ],
+      "totals": {
+        "input_tokens_estimated": 50714,
+        "output_tokens_estimated": 4180,
+        "reads_count": 7,
+        "writes_count": 13,
+        "repeated_reads_blocked": 16,
+        "anatomy_lookups": 3
+      }
+    },
+    {
+      "id": "session-2026-04-17-0517",
+      "started": "2026-04-17T04:17:02.292Z",
+      "ended": "2026-04-17T04:25:04.872Z",
+      "reads": [
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/eas.json",
+          "tokens_estimated": 764,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        }
+      ],
+      "writes": [],
+      "totals": {
+        "input_tokens_estimated": 764,
+        "output_tokens_estimated": 0,
+        "reads_count": 1,
+        "writes_count": 0,
+        "repeated_reads_blocked": 0,
+        "anatomy_lookups": 1
+      }
+    },
+    {
+      "id": "session-2026-04-17-0517",
+      "started": "2026-04-17T04:17:02.292Z",
+      "ended": "2026-04-17T04:26:03.411Z",
+      "reads": [
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/eas.json",
+          "tokens_estimated": 764,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        }
+      ],
+      "writes": [],
+      "totals": {
+        "input_tokens_estimated": 764,
+        "output_tokens_estimated": 0,
+        "reads_count": 1,
+        "writes_count": 0,
+        "repeated_reads_blocked": 0,
+        "anatomy_lookups": 1
+      }
+    },
+    {
+      "id": "session-2026-04-17-0745",
+      "started": "2026-04-17T06:45:49.799Z",
+      "ended": "2026-04-17T06:48:50.385Z",
+      "reads": [
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/supabase/functions/delete-user/index.ts",
+          "tokens_estimated": 1447,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/app/(tabs)/profile.tsx",
+          "tokens_estimated": 16682,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/functionAuth.ts",
+          "tokens_estimated": 0,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/aiService.ts",
+          "tokens_estimated": 0,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/app/(tabs)/chat.tsx",
+          "tokens_estimated": 17091,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/gemini_v2.ts",
+          "tokens_estimated": 6279,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/supabase/functions/gemini-proxy/index.ts",
+          "tokens_estimated": 8382,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/supabase/migrations/20260417020000_fix_delete_user_account_goal_cleanup.sql",
+          "tokens_estimated": 0,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/supabase/functions/_shared/auth.ts",
+          "tokens_estimated": 0,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        }
+      ],
+      "writes": [],
+      "totals": {
+        "input_tokens_estimated": 49881,
+        "output_tokens_estimated": 0,
+        "reads_count": 9,
+        "writes_count": 0,
+        "repeated_reads_blocked": 5,
+        "anatomy_lookups": 5
+      }
+    },
+    {
+      "id": "session-2026-04-17-0805",
+      "started": "2026-04-17T07:05:15.260Z",
+      "ended": "2026-04-17T07:05:35.569Z",
+      "reads": [
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/app/(tabs)/goals/[id].tsx",
+          "tokens_estimated": 10854,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        }
+      ],
+      "writes": [
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/app/(tabs)/goals/[id].tsx",
+          "tokens_estimated": 167,
+          "action": "edit"
+        }
+      ],
+      "totals": {
+        "input_tokens_estimated": 10854,
+        "output_tokens_estimated": 167,
+        "reads_count": 1,
+        "writes_count": 1,
+        "repeated_reads_blocked": 0,
+        "anatomy_lookups": 1
+      }
+    },
+    {
+      "id": "session-2026-04-17-0805",
+      "started": "2026-04-17T07:05:15.260Z",
+      "ended": "2026-04-18T00:08:32.024Z",
+      "reads": [
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/app/(tabs)/goals/[id].tsx",
+          "tokens_estimated": 10854,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/APP_STORE_LISTING.md",
+          "tokens_estimated": 1529,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        }
+      ],
+      "writes": [
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/app/(tabs)/goals/[id].tsx",
+          "tokens_estimated": 167,
+          "action": "edit"
+        }
+      ],
+      "totals": {
+        "input_tokens_estimated": 12383,
+        "output_tokens_estimated": 167,
+        "reads_count": 2,
+        "writes_count": 1,
+        "repeated_reads_blocked": 0,
+        "anatomy_lookups": 2
+      }
+    },
+    {
+      "id": "session-2026-04-20-1441",
+      "started": "2026-04-20T13:41:54.390Z",
+      "ended": "2026-04-20T13:43:17.387Z",
+      "reads": [
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/supabase/functions/gemini-proxy/index.ts",
+          "tokens_estimated": 8382,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        }
+      ],
+      "writes": [
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/supabase/functions/gemini-proxy/index.ts",
+          "tokens_estimated": 116,
+          "action": "edit"
+        }
+      ],
+      "totals": {
+        "input_tokens_estimated": 8382,
+        "output_tokens_estimated": 116,
+        "reads_count": 1,
+        "writes_count": 1,
+        "repeated_reads_blocked": 0,
+        "anatomy_lookups": 1
+      }
+    },
+    {
+      "id": "session-2026-04-20-1441",
+      "started": "2026-04-20T13:41:54.390Z",
+      "ended": "2026-04-20T14:15:06.592Z",
+      "reads": [
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/supabase/functions/gemini-proxy/index.ts",
+          "tokens_estimated": 8382,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/.claude/get-shit-done/workflows/discuss-phase.md",
+          "tokens_estimated": 0,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/shakePrefs.ts",
+          "tokens_estimated": 0,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/shakeDetector.ts",
+          "tokens_estimated": 0,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        }
+      ],
+      "writes": [
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/supabase/functions/gemini-proxy/index.ts",
+          "tokens_estimated": 116,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/.planning/phases/01-shake-improvements/01-CONTEXT.md",
+          "tokens_estimated": 1342,
+          "action": "create"
+        }
+      ],
+      "totals": {
+        "input_tokens_estimated": 8382,
+        "output_tokens_estimated": 1458,
+        "reads_count": 4,
+        "writes_count": 2,
+        "repeated_reads_blocked": 0,
+        "anatomy_lookups": 1
+      }
+    },
+    {
+      "id": "session-2026-04-20-1441",
+      "started": "2026-04-20T13:41:54.390Z",
+      "ended": "2026-04-20T14:20:31.615Z",
+      "reads": [
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/supabase/functions/gemini-proxy/index.ts",
+          "tokens_estimated": 8382,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/.claude/get-shit-done/workflows/discuss-phase.md",
+          "tokens_estimated": 0,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/shakePrefs.ts",
+          "tokens_estimated": 0,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/shakeDetector.ts",
+          "tokens_estimated": 0,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/app/(tabs)/index.tsx",
+          "tokens_estimated": 14002,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        }
+      ],
+      "writes": [
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/supabase/functions/gemini-proxy/index.ts",
+          "tokens_estimated": 116,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/.planning/phases/01-shake-improvements/01-CONTEXT.md",
+          "tokens_estimated": 1342,
+          "action": "create"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/shakeDetector.ts",
+          "tokens_estimated": 1328,
+          "action": "create"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/app/(tabs)/index.tsx",
+          "tokens_estimated": 61,
+          "action": "edit"
+        }
+      ],
+      "totals": {
+        "input_tokens_estimated": 22384,
+        "output_tokens_estimated": 2847,
+        "reads_count": 5,
+        "writes_count": 4,
+        "repeated_reads_blocked": 0,
+        "anatomy_lookups": 2
+      }
+    },
+    {
+      "id": "session-2026-04-20-1529",
+      "started": "2026-04-20T14:29:46.091Z",
+      "ended": "2026-04-20T14:30:44.044Z",
+      "reads": [
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/CODE_REVIEW_REPORT.md",
+          "tokens_estimated": 4385,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/LAUNCH_CHECKLIST.md",
+          "tokens_estimated": 834,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/app.json",
+          "tokens_estimated": 790,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/constants/Legal.ts",
+          "tokens_estimated": 181,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        }
+      ],
+      "writes": [],
+      "totals": {
+        "input_tokens_estimated": 6190,
+        "output_tokens_estimated": 0,
+        "reads_count": 4,
+        "writes_count": 0,
+        "repeated_reads_blocked": 0,
+        "anatomy_lookups": 4
+      }
+    },
+    {
+      "id": "session-2026-04-20-1531",
+      "started": "2026-04-20T14:31:35.870Z",
+      "ended": "2026-04-20T14:36:36.307Z",
+      "reads": [
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/SubscriptionConfirmModal.tsx",
+          "tokens_estimated": 3716,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/SubscriptionCarousel.tsx",
+          "tokens_estimated": 12660,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/FeatureGate.tsx",
+          "tokens_estimated": 2161,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/ProPaywallModal.tsx",
+          "tokens_estimated": 6182,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        }
+      ],
+      "writes": [
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/SubscriptionCarousel.tsx",
+          "tokens_estimated": 13412,
+          "action": "create"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/SubscriptionConfirmModal.tsx",
+          "tokens_estimated": 4610,
+          "action": "create"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/FeatureGate.tsx",
+          "tokens_estimated": 147,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/FeatureGate.tsx",
+          "tokens_estimated": 4,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/constants/Legal.ts",
+          "tokens_estimated": 102,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/ProPaywallModal.tsx",
+          "tokens_estimated": 74,
+          "action": "edit"
+        }
+      ],
+      "totals": {
+        "input_tokens_estimated": 24719,
+        "output_tokens_estimated": 18349,
+        "reads_count": 4,
+        "writes_count": 6,
+        "repeated_reads_blocked": 1,
+        "anatomy_lookups": 3
+      }
+    },
+    {
+      "id": "session-2026-04-20-1531",
+      "started": "2026-04-20T14:31:35.870Z",
+      "ended": "2026-04-20T14:37:06.281Z",
+      "reads": [
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/SubscriptionConfirmModal.tsx",
+          "tokens_estimated": 3716,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/SubscriptionCarousel.tsx",
+          "tokens_estimated": 12660,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/FeatureGate.tsx",
+          "tokens_estimated": 2161,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/ProPaywallModal.tsx",
+          "tokens_estimated": 6182,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        }
+      ],
+      "writes": [
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/SubscriptionCarousel.tsx",
+          "tokens_estimated": 13412,
+          "action": "create"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/SubscriptionConfirmModal.tsx",
+          "tokens_estimated": 4610,
+          "action": "create"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/FeatureGate.tsx",
+          "tokens_estimated": 147,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/FeatureGate.tsx",
+          "tokens_estimated": 4,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/constants/Legal.ts",
+          "tokens_estimated": 102,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/ProPaywallModal.tsx",
+          "tokens_estimated": 74,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/ProPaywallModal.tsx",
+          "tokens_estimated": 87,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/app.json",
+          "tokens_estimated": 70,
+          "action": "edit"
+        }
+      ],
+      "totals": {
+        "input_tokens_estimated": 24719,
+        "output_tokens_estimated": 18506,
+        "reads_count": 4,
+        "writes_count": 8,
+        "repeated_reads_blocked": 1,
+        "anatomy_lookups": 3
+      }
+    },
+    {
+      "id": "session-2026-04-20-1531",
+      "started": "2026-04-20T14:31:35.870Z",
+      "ended": "2026-04-20T14:39:13.879Z",
+      "reads": [
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/SubscriptionConfirmModal.tsx",
+          "tokens_estimated": 3716,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/SubscriptionCarousel.tsx",
+          "tokens_estimated": 12660,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/FeatureGate.tsx",
+          "tokens_estimated": 2161,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/ProPaywallModal.tsx",
+          "tokens_estimated": 6182,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/PRIVACY_POLICY.md",
+          "tokens_estimated": 2246,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/LEGAL_SUBPROCESSORS.md",
+          "tokens_estimated": 542,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        }
+      ],
+      "writes": [
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/SubscriptionCarousel.tsx",
+          "tokens_estimated": 13412,
+          "action": "create"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/SubscriptionConfirmModal.tsx",
+          "tokens_estimated": 4610,
+          "action": "create"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/FeatureGate.tsx",
+          "tokens_estimated": 147,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/FeatureGate.tsx",
+          "tokens_estimated": 4,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/constants/Legal.ts",
+          "tokens_estimated": 102,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/ProPaywallModal.tsx",
+          "tokens_estimated": 74,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/ProPaywallModal.tsx",
+          "tokens_estimated": 87,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/app.json",
+          "tokens_estimated": 70,
+          "action": "edit"
+        }
+      ],
+      "totals": {
+        "input_tokens_estimated": 27507,
+        "output_tokens_estimated": 18506,
+        "reads_count": 6,
+        "writes_count": 8,
+        "repeated_reads_blocked": 1,
+        "anatomy_lookups": 5
+      }
+    },
+    {
+      "id": "session-2026-04-20-1531",
+      "started": "2026-04-20T14:31:35.870Z",
+      "ended": "2026-04-20T14:41:56.730Z",
+      "reads": [
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/SubscriptionConfirmModal.tsx",
+          "tokens_estimated": 3716,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/SubscriptionCarousel.tsx",
+          "tokens_estimated": 12660,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/FeatureGate.tsx",
+          "tokens_estimated": 2161,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/ProPaywallModal.tsx",
+          "tokens_estimated": 6182,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/PRIVACY_POLICY.md",
+          "tokens_estimated": 2246,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/LEGAL_SUBPROCESSORS.md",
+          "tokens_estimated": 542,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/.claude/skills/impeccable/SKILL.md",
+          "tokens_estimated": 0,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/LAUNCH_ROADMAP.md",
+          "tokens_estimated": 1986,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        }
+      ],
+      "writes": [
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/SubscriptionCarousel.tsx",
+          "tokens_estimated": 13412,
+          "action": "create"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/SubscriptionConfirmModal.tsx",
+          "tokens_estimated": 4610,
+          "action": "create"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/FeatureGate.tsx",
+          "tokens_estimated": 147,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/FeatureGate.tsx",
+          "tokens_estimated": 4,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/constants/Legal.ts",
+          "tokens_estimated": 102,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/ProPaywallModal.tsx",
+          "tokens_estimated": 74,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/ProPaywallModal.tsx",
+          "tokens_estimated": 87,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/app.json",
+          "tokens_estimated": 70,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/.claude/skills/impeccable/SKILL.md",
+          "tokens_estimated": 1,
+          "action": "edit"
+        }
+      ],
+      "totals": {
+        "input_tokens_estimated": 29493,
+        "output_tokens_estimated": 18507,
+        "reads_count": 8,
+        "writes_count": 9,
+        "repeated_reads_blocked": 1,
+        "anatomy_lookups": 6
+      }
+    },
+    {
+      "id": "session-2026-04-20-1531",
+      "started": "2026-04-20T14:31:35.870Z",
+      "ended": "2026-04-20T14:48:06.464Z",
+      "reads": [
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/SubscriptionConfirmModal.tsx",
+          "tokens_estimated": 3716,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/SubscriptionCarousel.tsx",
+          "tokens_estimated": 12660,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/FeatureGate.tsx",
+          "tokens_estimated": 2161,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/ProPaywallModal.tsx",
+          "tokens_estimated": 6182,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/PRIVACY_POLICY.md",
+          "tokens_estimated": 2246,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/LEGAL_SUBPROCESSORS.md",
+          "tokens_estimated": 542,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/.claude/skills/impeccable/SKILL.md",
+          "tokens_estimated": 0,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/LAUNCH_ROADMAP.md",
+          "tokens_estimated": 1986,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/notificationService.ts",
+          "tokens_estimated": 0,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/subscriptionNotifications.ts",
+          "tokens_estimated": 0,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/gemini.ts",
+          "tokens_estimated": 0,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/subscriptionDetector.ts",
+          "tokens_estimated": 0,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/subscriptionBilling.ts",
+          "tokens_estimated": 0,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/security.ts",
+          "tokens_estimated": 0,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/gemini_v2.ts",
+          "tokens_estimated": 6279,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/supabase.ts",
+          "tokens_estimated": 0,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/paydayTrigger.ts",
+          "tokens_estimated": 0,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/subscription.ts",
+          "tokens_estimated": 0,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/aiService.ts",
+          "tokens_estimated": 0,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/envCheck.ts",
+          "tokens_estimated": 0,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/app/_layout.tsx",
+          "tokens_estimated": 3121,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        }
+      ],
+      "writes": [
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/SubscriptionCarousel.tsx",
+          "tokens_estimated": 13412,
+          "action": "create"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/SubscriptionConfirmModal.tsx",
+          "tokens_estimated": 4610,
+          "action": "create"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/FeatureGate.tsx",
+          "tokens_estimated": 147,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/FeatureGate.tsx",
+          "tokens_estimated": 4,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/constants/Legal.ts",
+          "tokens_estimated": 102,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/ProPaywallModal.tsx",
+          "tokens_estimated": 74,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/ProPaywallModal.tsx",
+          "tokens_estimated": 87,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/app.json",
+          "tokens_estimated": 70,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/.claude/skills/impeccable/SKILL.md",
+          "tokens_estimated": 1,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/subscription.ts",
+          "tokens_estimated": 194,
+          "action": "edit"
+        }
+      ],
+      "totals": {
+        "input_tokens_estimated": 38893,
+        "output_tokens_estimated": 18701,
+        "reads_count": 21,
+        "writes_count": 10,
+        "repeated_reads_blocked": 2,
+        "anatomy_lookups": 8
+      }
+    },
+    {
+      "id": "session-2026-04-20-1821",
+      "started": "2026-04-20T17:21:35.496Z",
+      "ended": "2026-04-20T17:28:13.364Z",
+      "reads": [
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/shakeDetector.ts",
+          "tokens_estimated": 1328,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/app/_layout.tsx",
+          "tokens_estimated": 3121,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/subscriptionNotifications.ts",
+          "tokens_estimated": 0,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/app/(tabs)/index.tsx",
+          "tokens_estimated": 13880,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/gemini_v2.ts",
+          "tokens_estimated": 6280,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/api/geminiWrapper.ts",
+          "tokens_estimated": 0,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/supabase/functions/analyze-bank-statement/index.ts",
+          "tokens_estimated": 0,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/BankImportScreen.tsx",
+          "tokens_estimated": 13587,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/onboarding/OnboardingFlow.tsx",
+          "tokens_estimated": 23234,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/SubscriptionCarousel.tsx",
+          "tokens_estimated": 13412,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        }
+      ],
+      "writes": [
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/shakeDetector.ts",
+          "tokens_estimated": 200,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/shakeDetector.ts",
+          "tokens_estimated": 27,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/app/(tabs)/index.tsx",
+          "tokens_estimated": 24,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/app/(tabs)/index.tsx",
+          "tokens_estimated": 12,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/app/(tabs)/index.tsx",
+          "tokens_estimated": 0,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/gemini_v2.ts",
+          "tokens_estimated": 557,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/gemini_v2.ts",
+          "tokens_estimated": 585,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/api/geminiWrapper.ts",
+          "tokens_estimated": 980,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/supabase/functions/analyze-bank-statement/index.ts",
+          "tokens_estimated": 144,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/supabase/functions/analyze-bank-statement/index.ts",
+          "tokens_estimated": 586,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/supabase/functions/analyze-bank-statement/index.ts",
+          "tokens_estimated": 481,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/SubscriptionCarousel.tsx",
+          "tokens_estimated": 353,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/SubscriptionCarousel.tsx",
+          "tokens_estimated": 64,
+          "action": "edit"
+        }
+      ],
+      "totals": {
+        "input_tokens_estimated": 74842,
+        "output_tokens_estimated": 4013,
+        "reads_count": 10,
+        "writes_count": 13,
+        "repeated_reads_blocked": 5,
+        "anatomy_lookups": 7
+      }
+    },
+    {
+      "id": "session-2026-04-20-1839",
+      "started": "2026-04-20T17:39:58.092Z",
+      "ended": "2026-04-20T17:49:23.043Z",
+      "reads": [
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/subscription.ts",
+          "tokens_estimated": 4328,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/app/(tabs)/chat.tsx",
+          "tokens_estimated": 17056,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/gemini_v2.ts",
+          "tokens_estimated": 6869,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        }
+      ],
+      "writes": [
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/subscription.ts",
+          "tokens_estimated": 1057,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/app/(tabs)/chat.tsx",
+          "tokens_estimated": 56,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/app/(tabs)/chat.tsx",
+          "tokens_estimated": 74,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/app/(tabs)/chat.tsx",
+          "tokens_estimated": 86,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/app/(tabs)/chat.tsx",
+          "tokens_estimated": 298,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/app/(tabs)/chat.tsx",
+          "tokens_estimated": 121,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/app/(tabs)/chat.tsx",
+          "tokens_estimated": 392,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/app/(tabs)/chat.tsx",
+          "tokens_estimated": 170,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/app/(tabs)/chat.tsx",
+          "tokens_estimated": 196,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/app/(tabs)/chat.tsx",
+          "tokens_estimated": 242,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/app/(tabs)/chat.tsx",
+          "tokens_estimated": 151,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/gemini_v2.ts",
+          "tokens_estimated": 120,
+          "action": "edit"
+        }
+      ],
+      "totals": {
+        "input_tokens_estimated": 28253,
+        "output_tokens_estimated": 2963,
+        "reads_count": 3,
+        "writes_count": 12,
+        "repeated_reads_blocked": 6,
+        "anatomy_lookups": 3
+      }
+    },
+    {
+      "id": "session-2026-04-21-1702",
+      "started": "2026-04-21T16:02:29.292Z",
+      "ended": "2026-04-21T16:10:37.218Z",
+      "reads": [
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/supabase/migrations/20260409000002_increment_atlas_count_rpc.sql",
+          "tokens_estimated": 0,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/onboarding/OnboardingFlow.tsx",
+          "tokens_estimated": 23234,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/supabase/functions/analyze-bank-statement/index.ts",
+          "tokens_estimated": 6262,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/subscription.ts",
+          "tokens_estimated": 4720,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/context/AuthContext.tsx",
+          "tokens_estimated": 3743,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/AuthTimeoutBanner.tsx",
+          "tokens_estimated": 1129,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/context/NetworkContext.tsx",
+          "tokens_estimated": 977,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/shakeDetector.ts",
+          "tokens_estimated": 1358,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/.planning/POST_LAUNCH_FIXES_PLAN.md",
+          "tokens_estimated": 3479,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/app/(tabs)/chat.tsx",
+          "tokens_estimated": 17457,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/AIWhisper.tsx",
+          "tokens_estimated": 4985,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/supabase/migrations/add_missing_profile_columns.sql",
+          "tokens_estimated": 0,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/app/(tabs)/index.tsx",
+          "tokens_estimated": 13496,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/notificationService.ts",
+          "tokens_estimated": 5198,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/SubscriptionCarousel.tsx",
+          "tokens_estimated": 13470,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/supabase.ts",
+          "tokens_estimated": 0,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/constants/Categories.ts",
+          "tokens_estimated": 417,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/aiService.ts",
+          "tokens_estimated": 0,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        }
+      ],
+      "writes": [
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/.planning/POST_LAUNCH_FIXES_PLAN.md",
+          "tokens_estimated": 3976,
+          "action": "create"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/shakeDetector.ts",
+          "tokens_estimated": 102,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/shakeDetector.ts",
+          "tokens_estimated": 22,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/context/AuthContext.tsx",
+          "tokens_estimated": 1094,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/AuthTimeoutBanner.tsx",
+          "tokens_estimated": 746,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/AIWhisper.tsx",
+          "tokens_estimated": 102,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/app/(tabs)/index.tsx",
+          "tokens_estimated": 81,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/app/(tabs)/index.tsx",
+          "tokens_estimated": 41,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/app/(tabs)/index.tsx",
+          "tokens_estimated": 46,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/AIWhisper.tsx",
+          "tokens_estimated": 889,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/app/(tabs)/index.tsx",
+          "tokens_estimated": 14,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/notificationService.ts",
+          "tokens_estimated": 74,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/AIWhisper.tsx",
+          "tokens_estimated": 242,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/app/(tabs)/chat.tsx",
+          "tokens_estimated": 156,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/notificationService.ts",
+          "tokens_estimated": 62,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/app/(tabs)/chat.tsx",
+          "tokens_estimated": 117,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/app/(tabs)/chat.tsx",
+          "tokens_estimated": 171,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/AIWhisper.tsx",
+          "tokens_estimated": 184,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/SubscriptionCarousel.tsx",
+          "tokens_estimated": 95,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/app/(tabs)/chat.tsx",
+          "tokens_estimated": 19,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/SubscriptionCarousel.tsx",
+          "tokens_estimated": 141,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/AIWhisper.tsx",
+          "tokens_estimated": 220,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/AIWhisper.tsx",
+          "tokens_estimated": 234,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/AIWhisper.tsx",
+          "tokens_estimated": 109,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/AIWhisper.tsx",
+          "tokens_estimated": 133,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/context/NetworkContext.tsx",
+          "tokens_estimated": 82,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/AIWhisper.tsx",
+          "tokens_estimated": 372,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/context/NetworkContext.tsx",
+          "tokens_estimated": 142,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/AIWhisper.tsx",
+          "tokens_estimated": 112,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/context/NetworkContext.tsx",
+          "tokens_estimated": 110,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/AIWhisper.tsx",
+          "tokens_estimated": 187,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/context/NetworkContext.tsx",
+          "tokens_estimated": 233,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/constants/Categories.ts",
+          "tokens_estimated": 193,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/AIWhisper.tsx",
+          "tokens_estimated": 182,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/context/NetworkContext.tsx",
+          "tokens_estimated": 535,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/aiService.ts",
+          "tokens_estimated": 660,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/supabase/migrations/20260421000001_subscriptions_pro_dedup_and_unique.sql",
+          "tokens_estimated": 166,
+          "action": "create"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/supabase/functions/analyze-bank-statement/index.ts",
+          "tokens_estimated": 75,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/subscription.ts",
+          "tokens_estimated": 170,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/supabase/functions/analyze-bank-statement/index.ts",
+          "tokens_estimated": 82,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/supabase/functions/analyze-bank-statement/index.ts",
+          "tokens_estimated": 82,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/context/AuthContext.tsx",
+          "tokens_estimated": 218,
+          "action": "edit"
+        }
+      ],
+      "totals": {
+        "input_tokens_estimated": 99925,
+        "output_tokens_estimated": 12671,
+        "reads_count": 18,
+        "writes_count": 42,
+        "repeated_reads_blocked": 23,
+        "anatomy_lookups": 13
+      }
+    },
+    {
+      "id": "session-2026-04-21-1702",
+      "started": "2026-04-21T16:02:29.292Z",
+      "ended": "2026-04-21T16:10:42.281Z",
+      "reads": [
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/supabase/migrations/20260409000002_increment_atlas_count_rpc.sql",
+          "tokens_estimated": 0,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/onboarding/OnboardingFlow.tsx",
+          "tokens_estimated": 23234,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/supabase/functions/analyze-bank-statement/index.ts",
+          "tokens_estimated": 6262,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/subscription.ts",
+          "tokens_estimated": 4720,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/context/AuthContext.tsx",
+          "tokens_estimated": 3743,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/AuthTimeoutBanner.tsx",
+          "tokens_estimated": 1129,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/context/NetworkContext.tsx",
+          "tokens_estimated": 977,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/shakeDetector.ts",
+          "tokens_estimated": 1358,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/.planning/POST_LAUNCH_FIXES_PLAN.md",
+          "tokens_estimated": 3479,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/app/(tabs)/chat.tsx",
+          "tokens_estimated": 17457,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/AIWhisper.tsx",
+          "tokens_estimated": 4985,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/supabase/migrations/add_missing_profile_columns.sql",
+          "tokens_estimated": 0,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/app/(tabs)/index.tsx",
+          "tokens_estimated": 13496,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/notificationService.ts",
+          "tokens_estimated": 5198,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/SubscriptionCarousel.tsx",
+          "tokens_estimated": 13470,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/supabase.ts",
+          "tokens_estimated": 0,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/constants/Categories.ts",
+          "tokens_estimated": 417,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/aiService.ts",
+          "tokens_estimated": 0,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        }
+      ],
+      "writes": [
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/.planning/POST_LAUNCH_FIXES_PLAN.md",
+          "tokens_estimated": 3976,
+          "action": "create"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/shakeDetector.ts",
+          "tokens_estimated": 102,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/shakeDetector.ts",
+          "tokens_estimated": 22,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/context/AuthContext.tsx",
+          "tokens_estimated": 1094,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/AuthTimeoutBanner.tsx",
+          "tokens_estimated": 746,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/AIWhisper.tsx",
+          "tokens_estimated": 102,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/app/(tabs)/index.tsx",
+          "tokens_estimated": 81,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/app/(tabs)/index.tsx",
+          "tokens_estimated": 41,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/app/(tabs)/index.tsx",
+          "tokens_estimated": 46,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/AIWhisper.tsx",
+          "tokens_estimated": 889,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/app/(tabs)/index.tsx",
+          "tokens_estimated": 14,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/notificationService.ts",
+          "tokens_estimated": 74,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/AIWhisper.tsx",
+          "tokens_estimated": 242,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/app/(tabs)/chat.tsx",
+          "tokens_estimated": 156,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/notificationService.ts",
+          "tokens_estimated": 62,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/app/(tabs)/chat.tsx",
+          "tokens_estimated": 117,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/app/(tabs)/chat.tsx",
+          "tokens_estimated": 171,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/AIWhisper.tsx",
+          "tokens_estimated": 184,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/SubscriptionCarousel.tsx",
+          "tokens_estimated": 95,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/app/(tabs)/chat.tsx",
+          "tokens_estimated": 19,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/SubscriptionCarousel.tsx",
+          "tokens_estimated": 141,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/AIWhisper.tsx",
+          "tokens_estimated": 220,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/AIWhisper.tsx",
+          "tokens_estimated": 234,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/AIWhisper.tsx",
+          "tokens_estimated": 109,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/AIWhisper.tsx",
+          "tokens_estimated": 133,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/context/NetworkContext.tsx",
+          "tokens_estimated": 82,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/AIWhisper.tsx",
+          "tokens_estimated": 372,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/context/NetworkContext.tsx",
+          "tokens_estimated": 142,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/AIWhisper.tsx",
+          "tokens_estimated": 112,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/context/NetworkContext.tsx",
+          "tokens_estimated": 110,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/AIWhisper.tsx",
+          "tokens_estimated": 187,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/context/NetworkContext.tsx",
+          "tokens_estimated": 233,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/constants/Categories.ts",
+          "tokens_estimated": 193,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/AIWhisper.tsx",
+          "tokens_estimated": 182,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/context/NetworkContext.tsx",
+          "tokens_estimated": 535,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/aiService.ts",
+          "tokens_estimated": 660,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/supabase/migrations/20260421000001_subscriptions_pro_dedup_and_unique.sql",
+          "tokens_estimated": 166,
+          "action": "create"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/supabase/functions/analyze-bank-statement/index.ts",
+          "tokens_estimated": 75,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/subscription.ts",
+          "tokens_estimated": 170,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/supabase/functions/analyze-bank-statement/index.ts",
+          "tokens_estimated": 82,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/supabase/functions/analyze-bank-statement/index.ts",
+          "tokens_estimated": 82,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/context/AuthContext.tsx",
+          "tokens_estimated": 218,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/subscription.ts",
+          "tokens_estimated": 1096,
+          "action": "edit"
+        }
+      ],
+      "totals": {
+        "input_tokens_estimated": 99925,
+        "output_tokens_estimated": 13767,
+        "reads_count": 18,
+        "writes_count": 43,
+        "repeated_reads_blocked": 24,
+        "anatomy_lookups": 13
+      }
+    },
+    {
+      "id": "session-2026-04-21-1702",
+      "started": "2026-04-21T16:02:29.292Z",
+      "ended": "2026-04-21T16:10:53.983Z",
+      "reads": [
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/supabase/migrations/20260409000002_increment_atlas_count_rpc.sql",
+          "tokens_estimated": 0,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/onboarding/OnboardingFlow.tsx",
+          "tokens_estimated": 23234,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/supabase/functions/analyze-bank-statement/index.ts",
+          "tokens_estimated": 6262,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/subscription.ts",
+          "tokens_estimated": 4969,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/context/AuthContext.tsx",
+          "tokens_estimated": 4210,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/AuthTimeoutBanner.tsx",
+          "tokens_estimated": 1129,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/context/NetworkContext.tsx",
+          "tokens_estimated": 977,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/shakeDetector.ts",
+          "tokens_estimated": 1358,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/.planning/POST_LAUNCH_FIXES_PLAN.md",
+          "tokens_estimated": 3479,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/app/(tabs)/chat.tsx",
+          "tokens_estimated": 17457,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/AIWhisper.tsx",
+          "tokens_estimated": 4985,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/supabase/migrations/add_missing_profile_columns.sql",
+          "tokens_estimated": 0,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/app/(tabs)/index.tsx",
+          "tokens_estimated": 13496,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/notificationService.ts",
+          "tokens_estimated": 5198,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/SubscriptionCarousel.tsx",
+          "tokens_estimated": 13470,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/supabase.ts",
+          "tokens_estimated": 0,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/constants/Categories.ts",
+          "tokens_estimated": 417,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/aiService.ts",
+          "tokens_estimated": 1593,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        }
+      ],
+      "writes": [
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/.planning/POST_LAUNCH_FIXES_PLAN.md",
+          "tokens_estimated": 3976,
+          "action": "create"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/shakeDetector.ts",
+          "tokens_estimated": 102,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/shakeDetector.ts",
+          "tokens_estimated": 22,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/context/AuthContext.tsx",
+          "tokens_estimated": 1094,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/AuthTimeoutBanner.tsx",
+          "tokens_estimated": 746,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/AIWhisper.tsx",
+          "tokens_estimated": 102,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/app/(tabs)/index.tsx",
+          "tokens_estimated": 81,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/app/(tabs)/index.tsx",
+          "tokens_estimated": 41,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/app/(tabs)/index.tsx",
+          "tokens_estimated": 46,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/AIWhisper.tsx",
+          "tokens_estimated": 889,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/app/(tabs)/index.tsx",
+          "tokens_estimated": 14,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/notificationService.ts",
+          "tokens_estimated": 74,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/AIWhisper.tsx",
+          "tokens_estimated": 242,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/app/(tabs)/chat.tsx",
+          "tokens_estimated": 156,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/notificationService.ts",
+          "tokens_estimated": 62,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/app/(tabs)/chat.tsx",
+          "tokens_estimated": 117,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/app/(tabs)/chat.tsx",
+          "tokens_estimated": 171,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/AIWhisper.tsx",
+          "tokens_estimated": 184,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/SubscriptionCarousel.tsx",
+          "tokens_estimated": 95,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/app/(tabs)/chat.tsx",
+          "tokens_estimated": 19,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/SubscriptionCarousel.tsx",
+          "tokens_estimated": 141,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/AIWhisper.tsx",
+          "tokens_estimated": 220,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/AIWhisper.tsx",
+          "tokens_estimated": 234,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/AIWhisper.tsx",
+          "tokens_estimated": 109,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/AIWhisper.tsx",
+          "tokens_estimated": 133,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/context/NetworkContext.tsx",
+          "tokens_estimated": 82,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/AIWhisper.tsx",
+          "tokens_estimated": 372,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/context/NetworkContext.tsx",
+          "tokens_estimated": 142,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/AIWhisper.tsx",
+          "tokens_estimated": 112,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/context/NetworkContext.tsx",
+          "tokens_estimated": 110,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/AIWhisper.tsx",
+          "tokens_estimated": 187,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/context/NetworkContext.tsx",
+          "tokens_estimated": 233,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/constants/Categories.ts",
+          "tokens_estimated": 193,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/AIWhisper.tsx",
+          "tokens_estimated": 182,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/context/NetworkContext.tsx",
+          "tokens_estimated": 535,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/aiService.ts",
+          "tokens_estimated": 660,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/supabase/migrations/20260421000001_subscriptions_pro_dedup_and_unique.sql",
+          "tokens_estimated": 166,
+          "action": "create"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/supabase/functions/analyze-bank-statement/index.ts",
+          "tokens_estimated": 75,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/subscription.ts",
+          "tokens_estimated": 170,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/supabase/functions/analyze-bank-statement/index.ts",
+          "tokens_estimated": 82,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/supabase/functions/analyze-bank-statement/index.ts",
+          "tokens_estimated": 82,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/context/AuthContext.tsx",
+          "tokens_estimated": 218,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/subscription.ts",
+          "tokens_estimated": 1096,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/context/AuthContext.tsx",
+          "tokens_estimated": 889,
+          "action": "edit"
+        }
+      ],
+      "totals": {
+        "input_tokens_estimated": 102234,
+        "output_tokens_estimated": 14656,
+        "reads_count": 18,
+        "writes_count": 44,
+        "repeated_reads_blocked": 30,
+        "anatomy_lookups": 13
+      }
+    },
+    {
+      "id": "session-2026-04-21-1702",
+      "started": "2026-04-21T16:02:29.292Z",
+      "ended": "2026-04-21T16:11:18.216Z",
+      "reads": [
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/supabase/migrations/20260409000002_increment_atlas_count_rpc.sql",
+          "tokens_estimated": 0,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/onboarding/OnboardingFlow.tsx",
+          "tokens_estimated": 23234,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/supabase/functions/analyze-bank-statement/index.ts",
+          "tokens_estimated": 6262,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/subscription.ts",
+          "tokens_estimated": 4969,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/context/AuthContext.tsx",
+          "tokens_estimated": 3698,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/AuthTimeoutBanner.tsx",
+          "tokens_estimated": 1129,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/context/NetworkContext.tsx",
+          "tokens_estimated": 977,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/shakeDetector.ts",
+          "tokens_estimated": 1358,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/.planning/POST_LAUNCH_FIXES_PLAN.md",
+          "tokens_estimated": 3479,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/app/(tabs)/chat.tsx",
+          "tokens_estimated": 17457,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/AIWhisper.tsx",
+          "tokens_estimated": 4985,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/supabase/migrations/add_missing_profile_columns.sql",
+          "tokens_estimated": 0,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/app/(tabs)/index.tsx",
+          "tokens_estimated": 13496,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/notificationService.ts",
+          "tokens_estimated": 5198,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/SubscriptionCarousel.tsx",
+          "tokens_estimated": 13470,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/supabase.ts",
+          "tokens_estimated": 0,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/constants/Categories.ts",
+          "tokens_estimated": 417,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/aiService.ts",
+          "tokens_estimated": 1593,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/supabase/functions/gemini-proxy/index.ts",
+          "tokens_estimated": 8460,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        }
+      ],
+      "writes": [
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/.planning/POST_LAUNCH_FIXES_PLAN.md",
+          "tokens_estimated": 3976,
+          "action": "create"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/shakeDetector.ts",
+          "tokens_estimated": 102,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/shakeDetector.ts",
+          "tokens_estimated": 22,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/context/AuthContext.tsx",
+          "tokens_estimated": 1094,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/AuthTimeoutBanner.tsx",
+          "tokens_estimated": 746,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/AIWhisper.tsx",
+          "tokens_estimated": 102,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/app/(tabs)/index.tsx",
+          "tokens_estimated": 81,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/app/(tabs)/index.tsx",
+          "tokens_estimated": 41,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/app/(tabs)/index.tsx",
+          "tokens_estimated": 46,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/AIWhisper.tsx",
+          "tokens_estimated": 889,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/app/(tabs)/index.tsx",
+          "tokens_estimated": 14,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/notificationService.ts",
+          "tokens_estimated": 74,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/AIWhisper.tsx",
+          "tokens_estimated": 242,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/app/(tabs)/chat.tsx",
+          "tokens_estimated": 156,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/notificationService.ts",
+          "tokens_estimated": 62,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/app/(tabs)/chat.tsx",
+          "tokens_estimated": 117,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/app/(tabs)/chat.tsx",
+          "tokens_estimated": 171,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/AIWhisper.tsx",
+          "tokens_estimated": 184,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/SubscriptionCarousel.tsx",
+          "tokens_estimated": 95,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/app/(tabs)/chat.tsx",
+          "tokens_estimated": 19,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/SubscriptionCarousel.tsx",
+          "tokens_estimated": 141,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/AIWhisper.tsx",
+          "tokens_estimated": 220,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/AIWhisper.tsx",
+          "tokens_estimated": 234,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/AIWhisper.tsx",
+          "tokens_estimated": 109,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/AIWhisper.tsx",
+          "tokens_estimated": 133,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/context/NetworkContext.tsx",
+          "tokens_estimated": 82,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/AIWhisper.tsx",
+          "tokens_estimated": 372,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/context/NetworkContext.tsx",
+          "tokens_estimated": 142,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/AIWhisper.tsx",
+          "tokens_estimated": 112,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/context/NetworkContext.tsx",
+          "tokens_estimated": 110,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/AIWhisper.tsx",
+          "tokens_estimated": 187,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/context/NetworkContext.tsx",
+          "tokens_estimated": 233,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/constants/Categories.ts",
+          "tokens_estimated": 193,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/AIWhisper.tsx",
+          "tokens_estimated": 182,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/context/NetworkContext.tsx",
+          "tokens_estimated": 535,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/aiService.ts",
+          "tokens_estimated": 660,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/supabase/migrations/20260421000001_subscriptions_pro_dedup_and_unique.sql",
+          "tokens_estimated": 166,
+          "action": "create"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/supabase/functions/analyze-bank-statement/index.ts",
+          "tokens_estimated": 75,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/subscription.ts",
+          "tokens_estimated": 170,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/supabase/functions/analyze-bank-statement/index.ts",
+          "tokens_estimated": 82,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/supabase/functions/analyze-bank-statement/index.ts",
+          "tokens_estimated": 82,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/context/AuthContext.tsx",
+          "tokens_estimated": 218,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/subscription.ts",
+          "tokens_estimated": 1096,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/context/AuthContext.tsx",
+          "tokens_estimated": 889,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/context/AuthContext.tsx",
+          "tokens_estimated": 149,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/context/AuthContext.tsx",
+          "tokens_estimated": 19,
+          "action": "edit"
+        }
+      ],
+      "totals": {
+        "input_tokens_estimated": 110182,
+        "output_tokens_estimated": 14824,
+        "reads_count": 19,
+        "writes_count": 46,
+        "repeated_reads_blocked": 32,
+        "anatomy_lookups": 14
+      }
+    },
+    {
+      "id": "session-2026-04-21-1702",
+      "started": "2026-04-21T16:02:29.292Z",
+      "ended": "2026-04-21T16:11:37.312Z",
+      "reads": [
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/supabase/migrations/20260409000002_increment_atlas_count_rpc.sql",
+          "tokens_estimated": 0,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/onboarding/OnboardingFlow.tsx",
+          "tokens_estimated": 23234,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/supabase/functions/analyze-bank-statement/index.ts",
+          "tokens_estimated": 6262,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/subscription.ts",
+          "tokens_estimated": 4969,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/context/AuthContext.tsx",
+          "tokens_estimated": 3686,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/AuthTimeoutBanner.tsx",
+          "tokens_estimated": 1129,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/context/NetworkContext.tsx",
+          "tokens_estimated": 1655,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/shakeDetector.ts",
+          "tokens_estimated": 1358,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/.planning/POST_LAUNCH_FIXES_PLAN.md",
+          "tokens_estimated": 3479,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/app/(tabs)/chat.tsx",
+          "tokens_estimated": 17457,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/AIWhisper.tsx",
+          "tokens_estimated": 4985,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/supabase/migrations/add_missing_profile_columns.sql",
+          "tokens_estimated": 0,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/app/(tabs)/index.tsx",
+          "tokens_estimated": 13496,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/notificationService.ts",
+          "tokens_estimated": 5198,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/SubscriptionCarousel.tsx",
+          "tokens_estimated": 13470,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/supabase.ts",
+          "tokens_estimated": 0,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/constants/Categories.ts",
+          "tokens_estimated": 417,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/aiService.ts",
+          "tokens_estimated": 1593,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/supabase/functions/gemini-proxy/index.ts",
+          "tokens_estimated": 8460,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        }
+      ],
+      "writes": [
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/.planning/POST_LAUNCH_FIXES_PLAN.md",
+          "tokens_estimated": 3976,
+          "action": "create"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/shakeDetector.ts",
+          "tokens_estimated": 102,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/shakeDetector.ts",
+          "tokens_estimated": 22,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/context/AuthContext.tsx",
+          "tokens_estimated": 1094,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/AuthTimeoutBanner.tsx",
+          "tokens_estimated": 746,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/AIWhisper.tsx",
+          "tokens_estimated": 102,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/app/(tabs)/index.tsx",
+          "tokens_estimated": 81,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/app/(tabs)/index.tsx",
+          "tokens_estimated": 41,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/app/(tabs)/index.tsx",
+          "tokens_estimated": 46,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/AIWhisper.tsx",
+          "tokens_estimated": 889,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/app/(tabs)/index.tsx",
+          "tokens_estimated": 14,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/notificationService.ts",
+          "tokens_estimated": 74,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/AIWhisper.tsx",
+          "tokens_estimated": 242,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/app/(tabs)/chat.tsx",
+          "tokens_estimated": 156,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/notificationService.ts",
+          "tokens_estimated": 62,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/app/(tabs)/chat.tsx",
+          "tokens_estimated": 117,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/app/(tabs)/chat.tsx",
+          "tokens_estimated": 171,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/AIWhisper.tsx",
+          "tokens_estimated": 184,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/SubscriptionCarousel.tsx",
+          "tokens_estimated": 95,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/app/(tabs)/chat.tsx",
+          "tokens_estimated": 19,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/SubscriptionCarousel.tsx",
+          "tokens_estimated": 141,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/AIWhisper.tsx",
+          "tokens_estimated": 220,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/AIWhisper.tsx",
+          "tokens_estimated": 234,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/AIWhisper.tsx",
+          "tokens_estimated": 109,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/AIWhisper.tsx",
+          "tokens_estimated": 133,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/context/NetworkContext.tsx",
+          "tokens_estimated": 82,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/AIWhisper.tsx",
+          "tokens_estimated": 372,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/context/NetworkContext.tsx",
+          "tokens_estimated": 142,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/AIWhisper.tsx",
+          "tokens_estimated": 112,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/context/NetworkContext.tsx",
+          "tokens_estimated": 110,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/AIWhisper.tsx",
+          "tokens_estimated": 187,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/context/NetworkContext.tsx",
+          "tokens_estimated": 233,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/constants/Categories.ts",
+          "tokens_estimated": 193,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/AIWhisper.tsx",
+          "tokens_estimated": 182,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/context/NetworkContext.tsx",
+          "tokens_estimated": 535,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/aiService.ts",
+          "tokens_estimated": 660,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/supabase/migrations/20260421000001_subscriptions_pro_dedup_and_unique.sql",
+          "tokens_estimated": 166,
+          "action": "create"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/supabase/functions/analyze-bank-statement/index.ts",
+          "tokens_estimated": 75,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/subscription.ts",
+          "tokens_estimated": 170,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/supabase/functions/analyze-bank-statement/index.ts",
+          "tokens_estimated": 82,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/supabase/functions/analyze-bank-statement/index.ts",
+          "tokens_estimated": 82,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/context/AuthContext.tsx",
+          "tokens_estimated": 218,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/subscription.ts",
+          "tokens_estimated": 1096,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/context/AuthContext.tsx",
+          "tokens_estimated": 889,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/context/AuthContext.tsx",
+          "tokens_estimated": 149,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/context/AuthContext.tsx",
+          "tokens_estimated": 19,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/subscription.ts",
+          "tokens_estimated": 115,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/context/AuthContext.tsx",
+          "tokens_estimated": 230,
+          "action": "edit"
+        }
+      ],
+      "totals": {
+        "input_tokens_estimated": 110848,
+        "output_tokens_estimated": 15169,
+        "reads_count": 19,
+        "writes_count": 48,
+        "repeated_reads_blocked": 37,
+        "anatomy_lookups": 14
+      }
+    },
+    {
+      "id": "session-2026-04-21-1702",
+      "started": "2026-04-21T16:02:29.292Z",
+      "ended": "2026-04-21T16:13:32.460Z",
+      "reads": [
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/supabase/migrations/20260409000002_increment_atlas_count_rpc.sql",
+          "tokens_estimated": 0,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/onboarding/OnboardingFlow.tsx",
+          "tokens_estimated": 23234,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/supabase/functions/analyze-bank-statement/index.ts",
+          "tokens_estimated": 6295,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/subscription.ts",
+          "tokens_estimated": 4969,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/context/AuthContext.tsx",
+          "tokens_estimated": 3813,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/AuthTimeoutBanner.tsx",
+          "tokens_estimated": 1129,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/context/NetworkContext.tsx",
+          "tokens_estimated": 1655,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/shakeDetector.ts",
+          "tokens_estimated": 1358,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/.planning/POST_LAUNCH_FIXES_PLAN.md",
+          "tokens_estimated": 3479,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/app/(tabs)/chat.tsx",
+          "tokens_estimated": 17457,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/AIWhisper.tsx",
+          "tokens_estimated": 4985,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/supabase/migrations/add_missing_profile_columns.sql",
+          "tokens_estimated": 0,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/app/(tabs)/index.tsx",
+          "tokens_estimated": 13496,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/notificationService.ts",
+          "tokens_estimated": 5198,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/SubscriptionCarousel.tsx",
+          "tokens_estimated": 13470,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/supabase.ts",
+          "tokens_estimated": 0,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/constants/Categories.ts",
+          "tokens_estimated": 417,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/aiService.ts",
+          "tokens_estimated": 1593,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/supabase/functions/gemini-proxy/index.ts",
+          "tokens_estimated": 8460,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/BankImportScreen.tsx",
+          "tokens_estimated": 13587,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        }
+      ],
+      "writes": [
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/.planning/POST_LAUNCH_FIXES_PLAN.md",
+          "tokens_estimated": 3976,
+          "action": "create"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/shakeDetector.ts",
+          "tokens_estimated": 102,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/shakeDetector.ts",
+          "tokens_estimated": 22,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/context/AuthContext.tsx",
+          "tokens_estimated": 1094,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/AuthTimeoutBanner.tsx",
+          "tokens_estimated": 746,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/AIWhisper.tsx",
+          "tokens_estimated": 102,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/app/(tabs)/index.tsx",
+          "tokens_estimated": 81,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/app/(tabs)/index.tsx",
+          "tokens_estimated": 41,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/app/(tabs)/index.tsx",
+          "tokens_estimated": 46,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/AIWhisper.tsx",
+          "tokens_estimated": 889,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/app/(tabs)/index.tsx",
+          "tokens_estimated": 14,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/notificationService.ts",
+          "tokens_estimated": 74,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/AIWhisper.tsx",
+          "tokens_estimated": 242,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/app/(tabs)/chat.tsx",
+          "tokens_estimated": 156,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/notificationService.ts",
+          "tokens_estimated": 62,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/app/(tabs)/chat.tsx",
+          "tokens_estimated": 117,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/app/(tabs)/chat.tsx",
+          "tokens_estimated": 171,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/AIWhisper.tsx",
+          "tokens_estimated": 184,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/SubscriptionCarousel.tsx",
+          "tokens_estimated": 95,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/app/(tabs)/chat.tsx",
+          "tokens_estimated": 19,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/SubscriptionCarousel.tsx",
+          "tokens_estimated": 141,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/AIWhisper.tsx",
+          "tokens_estimated": 220,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/AIWhisper.tsx",
+          "tokens_estimated": 234,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/AIWhisper.tsx",
+          "tokens_estimated": 109,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/AIWhisper.tsx",
+          "tokens_estimated": 133,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/context/NetworkContext.tsx",
+          "tokens_estimated": 82,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/AIWhisper.tsx",
+          "tokens_estimated": 372,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/context/NetworkContext.tsx",
+          "tokens_estimated": 142,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/AIWhisper.tsx",
+          "tokens_estimated": 112,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/context/NetworkContext.tsx",
+          "tokens_estimated": 110,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/AIWhisper.tsx",
+          "tokens_estimated": 187,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/context/NetworkContext.tsx",
+          "tokens_estimated": 233,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/constants/Categories.ts",
+          "tokens_estimated": 193,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/AIWhisper.tsx",
+          "tokens_estimated": 182,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/context/NetworkContext.tsx",
+          "tokens_estimated": 535,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/aiService.ts",
+          "tokens_estimated": 660,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/supabase/migrations/20260421000001_subscriptions_pro_dedup_and_unique.sql",
+          "tokens_estimated": 166,
+          "action": "create"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/supabase/functions/analyze-bank-statement/index.ts",
+          "tokens_estimated": 75,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/subscription.ts",
+          "tokens_estimated": 170,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/supabase/functions/analyze-bank-statement/index.ts",
+          "tokens_estimated": 82,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/supabase/functions/analyze-bank-statement/index.ts",
+          "tokens_estimated": 82,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/context/AuthContext.tsx",
+          "tokens_estimated": 218,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/subscription.ts",
+          "tokens_estimated": 1096,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/context/AuthContext.tsx",
+          "tokens_estimated": 889,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/context/AuthContext.tsx",
+          "tokens_estimated": 149,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/context/AuthContext.tsx",
+          "tokens_estimated": 19,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/subscription.ts",
+          "tokens_estimated": 115,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/context/AuthContext.tsx",
+          "tokens_estimated": 230,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/context/AuthContext.tsx",
+          "tokens_estimated": 417,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/context/AuthContext.tsx",
+          "tokens_estimated": 210,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/supabase/functions/analyze-bank-statement/index.ts",
+          "tokens_estimated": 110,
+          "action": "edit"
+        }
+      ],
+      "totals": {
+        "input_tokens_estimated": 124595,
+        "output_tokens_estimated": 15906,
+        "reads_count": 20,
+        "writes_count": 51,
+        "repeated_reads_blocked": 42,
+        "anatomy_lookups": 15
+      }
+    },
+    {
+      "id": "session-2026-04-21-1702",
+      "started": "2026-04-21T16:02:29.292Z",
+      "ended": "2026-04-21T22:26:11.037Z",
+      "reads": [
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/supabase/migrations/20260409000002_increment_atlas_count_rpc.sql",
+          "tokens_estimated": 0,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/onboarding/OnboardingFlow.tsx",
+          "tokens_estimated": 23234,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/supabase/functions/analyze-bank-statement/index.ts",
+          "tokens_estimated": 6989,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/subscription.ts",
+          "tokens_estimated": 4969,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/context/AuthContext.tsx",
+          "tokens_estimated": 3813,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/AuthTimeoutBanner.tsx",
+          "tokens_estimated": 1129,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/context/NetworkContext.tsx",
+          "tokens_estimated": 1655,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/shakeDetector.ts",
+          "tokens_estimated": 1358,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/.planning/POST_LAUNCH_FIXES_PLAN.md",
+          "tokens_estimated": 3479,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/app/(tabs)/chat.tsx",
+          "tokens_estimated": 17457,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/AIWhisper.tsx",
+          "tokens_estimated": 4985,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/supabase/migrations/add_missing_profile_columns.sql",
+          "tokens_estimated": 0,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/app/(tabs)/index.tsx",
+          "tokens_estimated": 13496,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/notificationService.ts",
+          "tokens_estimated": 5198,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/SubscriptionCarousel.tsx",
+          "tokens_estimated": 13470,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/supabase.ts",
+          "tokens_estimated": 0,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/constants/Categories.ts",
+          "tokens_estimated": 417,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/aiService.ts",
+          "tokens_estimated": 1593,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/supabase/functions/gemini-proxy/index.ts",
+          "tokens_estimated": 8460,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/BankImportScreen.tsx",
+          "tokens_estimated": 13587,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/functionErrors.ts",
+          "tokens_estimated": 0,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        }
+      ],
+      "writes": [
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/.planning/POST_LAUNCH_FIXES_PLAN.md",
+          "tokens_estimated": 3976,
+          "action": "create"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/shakeDetector.ts",
+          "tokens_estimated": 102,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/shakeDetector.ts",
+          "tokens_estimated": 22,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/context/AuthContext.tsx",
+          "tokens_estimated": 1094,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/AuthTimeoutBanner.tsx",
+          "tokens_estimated": 746,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/AIWhisper.tsx",
+          "tokens_estimated": 102,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/app/(tabs)/index.tsx",
+          "tokens_estimated": 81,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/app/(tabs)/index.tsx",
+          "tokens_estimated": 41,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/app/(tabs)/index.tsx",
+          "tokens_estimated": 46,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/AIWhisper.tsx",
+          "tokens_estimated": 889,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/app/(tabs)/index.tsx",
+          "tokens_estimated": 14,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/notificationService.ts",
+          "tokens_estimated": 74,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/AIWhisper.tsx",
+          "tokens_estimated": 242,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/app/(tabs)/chat.tsx",
+          "tokens_estimated": 156,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/notificationService.ts",
+          "tokens_estimated": 62,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/app/(tabs)/chat.tsx",
+          "tokens_estimated": 117,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/app/(tabs)/chat.tsx",
+          "tokens_estimated": 171,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/AIWhisper.tsx",
+          "tokens_estimated": 184,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/SubscriptionCarousel.tsx",
+          "tokens_estimated": 95,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/app/(tabs)/chat.tsx",
+          "tokens_estimated": 19,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/SubscriptionCarousel.tsx",
+          "tokens_estimated": 141,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/AIWhisper.tsx",
+          "tokens_estimated": 220,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/AIWhisper.tsx",
+          "tokens_estimated": 234,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/AIWhisper.tsx",
+          "tokens_estimated": 109,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/AIWhisper.tsx",
+          "tokens_estimated": 133,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/context/NetworkContext.tsx",
+          "tokens_estimated": 82,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/AIWhisper.tsx",
+          "tokens_estimated": 372,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/context/NetworkContext.tsx",
+          "tokens_estimated": 142,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/AIWhisper.tsx",
+          "tokens_estimated": 112,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/context/NetworkContext.tsx",
+          "tokens_estimated": 110,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/AIWhisper.tsx",
+          "tokens_estimated": 187,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/context/NetworkContext.tsx",
+          "tokens_estimated": 233,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/constants/Categories.ts",
+          "tokens_estimated": 193,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/AIWhisper.tsx",
+          "tokens_estimated": 182,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/context/NetworkContext.tsx",
+          "tokens_estimated": 535,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/aiService.ts",
+          "tokens_estimated": 660,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/supabase/migrations/20260421000001_subscriptions_pro_dedup_and_unique.sql",
+          "tokens_estimated": 166,
+          "action": "create"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/supabase/functions/analyze-bank-statement/index.ts",
+          "tokens_estimated": 75,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/subscription.ts",
+          "tokens_estimated": 170,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/supabase/functions/analyze-bank-statement/index.ts",
+          "tokens_estimated": 82,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/supabase/functions/analyze-bank-statement/index.ts",
+          "tokens_estimated": 82,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/context/AuthContext.tsx",
+          "tokens_estimated": 218,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/subscription.ts",
+          "tokens_estimated": 1096,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/context/AuthContext.tsx",
+          "tokens_estimated": 889,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/context/AuthContext.tsx",
+          "tokens_estimated": 149,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/context/AuthContext.tsx",
+          "tokens_estimated": 19,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/subscription.ts",
+          "tokens_estimated": 115,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/context/AuthContext.tsx",
+          "tokens_estimated": 230,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/context/AuthContext.tsx",
+          "tokens_estimated": 417,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/context/AuthContext.tsx",
+          "tokens_estimated": 210,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/supabase/functions/analyze-bank-statement/index.ts",
+          "tokens_estimated": 110,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/supabase/functions/analyze-bank-statement/index.ts",
+          "tokens_estimated": 812,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/BankImportScreen.tsx",
+          "tokens_estimated": 137,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/BankImportScreen.tsx",
+          "tokens_estimated": 313,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/BankImportScreen.tsx",
+          "tokens_estimated": 290,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/context/NetworkContext.tsx",
+          "tokens_estimated": 25,
+          "action": "edit"
+        }
+      ],
+      "totals": {
+        "input_tokens_estimated": 125289,
+        "output_tokens_estimated": 17483,
+        "reads_count": 21,
+        "writes_count": 56,
+        "repeated_reads_blocked": 47,
+        "anatomy_lookups": 15
+      }
+    },
+    {
+      "id": "session-2026-04-21-2344",
+      "started": "2026-04-21T22:44:34.567Z",
+      "ended": "2026-04-21T22:44:59.285Z",
+      "reads": [
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/app/(tabs)/calendar.tsx",
+          "tokens_estimated": 7453,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        }
+      ],
+      "writes": [],
+      "totals": {
+        "input_tokens_estimated": 7453,
+        "output_tokens_estimated": 0,
+        "reads_count": 1,
+        "writes_count": 0,
+        "repeated_reads_blocked": 0,
+        "anatomy_lookups": 1
+      }
+    },
+    {
+      "id": "session-2026-04-21-2344",
+      "started": "2026-04-21T22:44:34.567Z",
+      "ended": "2026-04-21T23:10:51.790Z",
+      "reads": [
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/app/(tabs)/calendar.tsx",
+          "tokens_estimated": 7453,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/components/onboarding/OnboardingFlow.tsx",
+          "tokens_estimated": 23234,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        }
+      ],
+      "writes": [],
+      "totals": {
+        "input_tokens_estimated": 30687,
+        "output_tokens_estimated": 0,
+        "reads_count": 2,
+        "writes_count": 0,
+        "repeated_reads_blocked": 1,
+        "anatomy_lookups": 2
+      }
+    },
+    {
+      "id": "session-2026-04-21-0025",
+      "started": "2026-04-21T23:25:28.182Z",
+      "ended": "2026-04-21T23:26:28.602Z",
+      "reads": [
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/APP_STORE_LISTING.md",
+          "tokens_estimated": 1529,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        }
+      ],
+      "writes": [],
+      "totals": {
+        "input_tokens_estimated": 1529,
+        "output_tokens_estimated": 0,
+        "reads_count": 1,
+        "writes_count": 0,
+        "repeated_reads_blocked": 0,
+        "anatomy_lookups": 1
+      }
+    },
+    {
+      "id": "session-2026-04-21-0025",
+      "started": "2026-04-21T23:25:28.182Z",
+      "ended": "2026-04-21T23:27:41.228Z",
+      "reads": [
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/APP_STORE_LISTING.md",
+          "tokens_estimated": 1529,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        }
+      ],
+      "writes": [],
+      "totals": {
+        "input_tokens_estimated": 1529,
+        "output_tokens_estimated": 0,
+        "reads_count": 1,
+        "writes_count": 0,
+        "repeated_reads_blocked": 0,
+        "anatomy_lookups": 1
+      }
+    },
+    {
+      "id": "session-2026-04-21-0028",
+      "started": "2026-04-21T23:28:49.963Z",
+      "ended": "2026-04-21T23:31:56.589Z",
+      "reads": [
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/lib/shakeDetector.ts",
+          "tokens_estimated": 1358,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/app/_layout.tsx",
+          "tokens_estimated": 3121,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        }
+      ],
+      "writes": [
+        {
+          "file": "/Users/ammad/Downloads/STASH_AI-main/app/_layout.tsx",
+          "tokens_estimated": 328,
+          "action": "edit"
+        }
+      ],
+      "totals": {
+        "input_tokens_estimated": 4479,
+        "output_tokens_estimated": 328,
+        "reads_count": 2,
+        "writes_count": 1,
+        "repeated_reads_blocked": 0,
+        "anatomy_lookups": 2
+      }
+    }
+  ],
+  "daemon_usage": [],
+  "waste_flags": [],
+  "optimization_report": {
+    "last_generated": null,
+    "patterns": []
+  }
+}

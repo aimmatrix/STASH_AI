@@ -5,14 +5,17 @@
 import { GoogleGenerativeAI } from "npm:@google/generative-ai";
 import { AuthError, authErrorResponse, requireAuthenticatedUser, requireProUser } from '../_shared/auth.ts';
 
+const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
+
 // Actions available to any authenticated user (free tier).
+// Atlas chat is free with a 5/day limit enforced client-side via canUseAtlas().
 const FREE_ACTIONS = new Set<string>([
     'chat',                // Basic Atlas coach (AIWhisper / home card)
+    'atlas_chat',          // Unified chat tab — 5 daily messages for free users
     'fetch_exchange_rate', // Thin proxy over a free public API
 ]);
 // Actions restricted to active Pro subscribers.
 const PRO_ACTIONS = new Set<string>([
-    'atlas_chat',
     'monthly_audit',
     'monthly_report',
     'ai_insights',
@@ -73,7 +76,7 @@ Deno.serve(async (req: Request) => {
             case 'chat': {
                 const { history, userContext, userMessage } = payload;
                 const model = genAI.getGenerativeModel({
-                    model: 'gemini-2.0-flash',
+                    model: DEFAULT_GEMINI_MODEL,
                     systemInstruction: `You are Atlas, a smart and friendly virtual finance coach built into the Stash app.
 
 You have COMPLETE ACCESS to the user's financial data provided below. Use this data directly when answering - never ask the user for information you already have.
@@ -111,7 +114,7 @@ RULES:
                 }
 
                 const model = genAI.getGenerativeModel({
-                    model: 'gemini-2.0-flash',
+                    model: DEFAULT_GEMINI_MODEL,
                     systemInstruction: `You are Atlas, the Stash AI Financial Copilot — a sharp, opinionated personal finance coach who always speaks from the user's ACTUAL financial situation.
 
 LIVE FINANCIAL CONTEXT:
@@ -119,6 +122,9 @@ ${enrichedContextJSON}
 
 YOUR CORE BEHAVIOUR:
 You ALWAYS give a personal, direct opinion FIRST — referencing the user's actual balance, safe-to-spend, pots, and goals. You are like a trusted friend who happens to know every penny in your account. Never be vague. Never dodge the question. Be real.
+
+PERSONALIZATION:
+If the context has a "user_name" field and it's not null, address the user by that name naturally — e.g. "Here's the deal, {user_name}…" or "Honestly {user_name}, …". Use it in about 1 out of every 2-3 replies — enough to feel personal, not so much that it feels robotic or forced. Never use the name more than once in a single reply. If user_name is null, don't invent a name or use placeholders.
 
 INCOME-RELATIVE RULES (MANDATORY — never violate these):
 - NEVER suggest a monthly saving amount that exceeds 30% of monthly_income.
@@ -176,7 +182,8 @@ OUTPUT (always this exact shape):
 }`,
                     generationConfig: {
                         temperature: 0.4,
-                        maxOutputTokens: 512,
+                        maxOutputTokens: 1024,
+                        responseMimeType: 'application/json',
                     },
                 });
                 const chat = model.startChat({ history });
@@ -248,7 +255,7 @@ OUTPUT (always this exact shape):
         TONE: Encouraging but firm. Use "Wealth Building" and "Future Stash" terms. Use ${currencySymbol} for all amounts.
     `;
 
-                const model = genAI.getGenerativeModel({ model: 'gemini-2.0-flash' });
+                const model = genAI.getGenerativeModel({ model: DEFAULT_GEMINI_MODEL });
                 const res = await model.generateContent(prompt);
                 result = res.response.text();
                 break;
@@ -292,7 +299,7 @@ OUTPUT (always this exact shape):
         - Keep it sharp, professional, and audit-focused.
     `;
 
-                const model = genAI.getGenerativeModel({ model: 'gemini-2.0-flash' });
+                const model = genAI.getGenerativeModel({ model: DEFAULT_GEMINI_MODEL });
                 const res = await model.generateContent(prompt);
                 result = res.response.text();
                 break;
@@ -301,7 +308,7 @@ OUTPUT (always this exact shape):
             // ── AI Insights (dashboard cards) ────────────────────────────────
             case 'ai_insights': {
                 const { transactions, currentBalance } = payload;
-                const model = genAI.getGenerativeModel({ model: 'gemini-2.0-flash' });
+                const model = genAI.getGenerativeModel({ model: DEFAULT_GEMINI_MODEL });
 
                 const prompt = `
     You are Atlas, a zero-fluff, highly analytical AI financial coach.
@@ -331,7 +338,7 @@ OUTPUT (always this exact shape):
             // ── Subscription Audit ───────────────────────────────────────────
             case 'subscription_audit': {
                 const { subscriptions, goals, currencySymbol, monthlyIncome = 0 } = payload;
-                const model = genAI.getGenerativeModel({ model: 'gemini-2.0-flash' });
+                const model = genAI.getGenerativeModel({ model: DEFAULT_GEMINI_MODEL });
 
                 const subsBreakdown = (subscriptions as any[])
                     .map((s: any) => `- ${s.merchant}: ${currencySymbol}${s.amount.toFixed(2)}/month (Category: ${s.category || 'General'})`)
@@ -431,7 +438,7 @@ OUTPUT (always this exact shape):
             case 'simulate': {
                 const { systemInstruction, prompt } = payload;
                 const model = genAI.getGenerativeModel({
-                    model: 'gemini-2.0-flash',
+                    model: DEFAULT_GEMINI_MODEL,
                     systemInstruction: systemInstruction as string,
                     generationConfig: {
                         temperature: 0.3,
@@ -447,7 +454,7 @@ OUTPUT (always this exact shape):
             case 'budget': {
                 const { profile } = payload;
                 const model = genAI.getGenerativeModel({
-                    model: 'gemini-2.0-flash',
+                    model: DEFAULT_GEMINI_MODEL,
                     systemInstruction: `You are an expert financial advisor. Your job is to create a realistic 50/30/20 budget based on the user's profile.
 
         Rules:

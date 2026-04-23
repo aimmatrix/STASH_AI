@@ -19,8 +19,10 @@ import {
 import { formatMoney } from '../constants/Currencies';
 import { useAuth } from '../context/AuthContext';
 import { useCurrency } from '../context/CurrencyContext';
+import { parseFunctionInvokeError } from '../lib/functionErrors';
 import { getCurrentOffering, getSubscriptionStatus, purchasePackage } from '../lib/subscription';
 import { supabase } from '../lib/supabase';
+import { invokeAuthedFunction } from '../lib/functionAuth';
 
 interface SubscriptionMatch {
     name: string;
@@ -55,6 +57,14 @@ const BUCKET_LABELS: Record<BucketKey, string> = {
 };
 
 const MAX_FILES = 3;
+
+const ANALYSIS_ERROR_MESSAGES = {
+    401: 'Your session has expired. Please sign out and sign back in.',
+    402: 'Bank statement analysis requires a Pro subscription.',
+    429: 'Bank statement analysis is busy right now. Please try again in a minute.',
+    500: 'The AI service is not configured on the server. Please contact support.',
+    502: 'Atlas couldn\'t read this statement. It may be too long or in an unusual format — try a shorter date range or a CSV export.',
+};
 
 export function BankImportScreen() {
     const { user } = useAuth();
@@ -217,38 +227,32 @@ export function BankImportScreen() {
                 }
             }
 
-            // Get current session for explicit auth
-            const { data: { session } } = await supabase.auth.getSession();
-            if (!session) {
-                Alert.alert('Session Expired', 'Please restart the app and try again.');
-                setIsAnalyzing(false);
-                return;
-            }
-
-            // Call Edge Function with explicit auth header
-            const { data, error } = await supabase.functions.invoke('analyze-bank-statement', {
+            const { data, error } = await invokeAuthedFunction('analyze-bank-statement', {
                 body: {
                     file_texts: fileTexts,
                     file_pdfs: filePdfs,
                 },
-                headers: { Authorization: `Bearer ${session.access_token}` },
             });
 
             if (error) {
                 console.error('Edge Function Error:', error);
-                const status = (error as any)?.context?.status ?? (error as any)?.status;
-                let msg: string;
-                if (status === 401) {
-                    msg = 'Your session has expired. Please sign out and sign back in.';
-                } else if (status === 402) {
-                    msg = 'Bank statement analysis requires a Pro subscription.';
-                } else if (status === 500) {
-                    msg = 'The AI service is not configured on the server. Please contact support.';
-                } else {
-                    msg = typeof error === 'object' && error.message ? error.message : 'There was an error analyzing your statements.';
-                }
-                Alert.alert('Analysis Failed', msg);
+                const parsedError = await parseFunctionInvokeError(error, {
+                    defaultMessage: 'There was an error analyzing your statements.',
+                    statusMessages: ANALYSIS_ERROR_MESSAGES,
+                });
                 setIsAnalyzing(false);
+                if (parsedError.code === 'INVALID_PROVIDER_RESPONSE') {
+                    Alert.alert(
+                        'Analysis Failed',
+                        'Atlas couldn\'t read this statement. It may be too long or in an unusual format. Try uploading fewer months or export your statement as CSV instead.',
+                        [
+                            { text: 'Use a Smaller Statement', style: 'cancel' },
+                            { text: 'Try Again', onPress: () => { void handleAnalyse(); } },
+                        ],
+                    );
+                    return;
+                }
+                Alert.alert('Analysis Failed', parsedError.message);
                 return;
             }
 
@@ -322,7 +326,22 @@ export function BankImportScreen() {
 
         } catch (error: any) {
             console.error('Analysis Error:', error);
-            Alert.alert('Error', 'Failed to analyse the statements.');
+            const parsedError = await parseFunctionInvokeError(error, {
+                defaultMessage: 'Failed to analyse the statements.',
+                statusMessages: ANALYSIS_ERROR_MESSAGES,
+            });
+            if (parsedError.code === 'INVALID_PROVIDER_RESPONSE') {
+                Alert.alert(
+                    'Analysis Failed',
+                    'Atlas couldn\'t read this statement. It may be too long or in an unusual format. Try uploading fewer months or export your statement as CSV instead.',
+                    [
+                        { text: 'Use a Smaller Statement', style: 'cancel' },
+                        { text: 'Try Again', onPress: () => { void handleAnalyse(); } },
+                    ],
+                );
+            } else {
+                Alert.alert('Analysis Failed', parsedError.message);
+            }
         } finally {
             setIsAnalyzing(false);
         }
@@ -401,7 +420,7 @@ export function BankImportScreen() {
                     name: sub.name,
                     merchant: sub.name,
                     amount: sub.amount,
-                    cycle: (sub.frequency === 'yearly' || sub.frequency === 'annual') ? 'annual' : 'monthly',
+                    cycle: (sub.frequency === 'yearly' || sub.frequency === 'annual') ? 'yearly' : 'monthly',
                     category: 'Subscriptions',
                     billing_day: today.getDate(),
                     next_billing_date: nextDueDate,

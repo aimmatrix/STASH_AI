@@ -15,6 +15,7 @@ import { Goal } from '../hooks/useGoals';
 import { DEMO_AI_INSIGHT, USE_DEMO_DATA } from '../lib/demoData';
 import { getFinancialAdvice } from '../lib/gemini_v2';
 import { getSubscriptionStatus } from '../lib/subscription';
+import { ProPaywallModal } from './ProPaywallModal';
 
 interface BudgetInsightCardProps {
     safeToSpend: number;
@@ -32,6 +33,21 @@ interface BudgetInsightCardProps {
 }
 
 const INSIGHT_STORAGE_KEY = 'budget_insight_cache_v2';
+// Persistent daily-fetch marker — survives content cache eviction and sign-out/sign-in cycles.
+// Key format: @stashai:whisper_free_lastFetch:{userId}:{YYYY-MM-DD}
+// Value: '1' (just a flag — the insight itself is stored in the content cache key)
+const WHISPER_FREE_MARKER_KEY = '@stashai:whisper_free_lastFetch';
+
+async function hasFreeWhisperBeenFetchedToday(userId: string): Promise<boolean> {
+    const key = `${WHISPER_FREE_MARKER_KEY}:${userId}:${new Date().toDateString()}`;
+    const value = await AsyncStorage.getItem(key);
+    return value === '1';
+}
+
+async function markFreeWhisperFetched(userId: string): Promise<void> {
+    const key = `${WHISPER_FREE_MARKER_KEY}:${userId}:${new Date().toDateString()}`;
+    await AsyncStorage.setItem(key, '1');
+}
 
 export interface AIWhisperRef {
     fetchAIWhisper: (forceRefetch?: boolean) => void;
@@ -55,6 +71,7 @@ export const AIWhisper = forwardRef<AIWhisperRef, BudgetInsightCardProps>(({
     const [loading, setLoading] = useState(true);
     const [backgroundLoading, setBackgroundLoading] = useState(false);
     const [showUpgradePrompt, setShowUpgradePrompt] = useState(false);
+    const [paywallVisible, setPaywallVisible] = useState(false);
     const [pulseAnim] = useState(new Animated.Value(0.3));
 
     // Pulse animation for skeleton loader
@@ -84,7 +101,15 @@ export const AIWhisper = forwardRef<AIWhisperRef, BudgetInsightCardProps>(({
     );
 
     useImperativeHandle(ref, () => ({
-        fetchAIWhisper: (forceRefetch = true) => {
+        fetchAIWhisper: async (forceRefetch = true) => {
+            if (forceRefetch) {
+                // Check subscription status before allowing a manual refresh
+                const { isPro } = await getSubscriptionStatus();
+                if (!isPro) {
+                    setPaywallVisible(true);
+                    return;
+                }
+            }
             fetchInsight(forceRefetch);
         }
     }));
@@ -101,7 +126,8 @@ export const AIWhisper = forwardRef<AIWhisperRef, BudgetInsightCardProps>(({
             // Check subscription status — free users get 1 whisper per day
             const { isPro } = await getSubscriptionStatus();
 
-            // Determine time of day
+            // Determine time of day (used only for prompt context; no longer
+            // drives the Pro cache key so refresh always generates fresh content)
             const hour = new Date().getHours();
             let timeOfDay = 'Day';
             if (hour < 12) timeOfDay = 'Morning';
@@ -110,11 +136,46 @@ export const AIWhisper = forwardRef<AIWhisperRef, BudgetInsightCardProps>(({
             // Calculate Weekly Metrics
             const weeklyAllowance = monthlyBudget > 0 ? monthlyBudget / 4 : 0;
 
-            // Pro users get a fresh whisper each time-of-day segment; free users get 1 per day
-            // Cache is scoped to userId so different users on the same device don't share insights
+            // Cache-key strategy:
+            // • Free users — 1 insight per day (date-bucketed), enforced by the
+            //   daily-fetch marker below. DO NOT change (bug-fix5-whisper-daily-cap).
+            // • Pro users on forceRefetch — bypass cache entirely by using a
+            //   per-call nonce so the refresh button always yields a fresh insight.
+            //   (FIX A — BUG-1a: the previous time-of-day bucketing made Pro
+            //    users feel capped because the same cached insight was served
+            //    until the clock crossed 12 or 18.)
+            // • Pro users on passive load — use a lightweight per-day cache so
+            //   we don't hammer Gemini when the dashboard re-mounts.
             const cacheKey = isPro
-                ? `${INSIGHT_STORAGE_KEY}_${userId}_${new Date().toDateString()}_${timeOfDay}`
+                ? (forceRefetch
+                    ? `${INSIGHT_STORAGE_KEY}_${userId}_pro_nonce_${Date.now()}`
+                    : `${INSIGHT_STORAGE_KEY}_${userId}_pro_${new Date().toDateString()}`)
                 : `${INSIGHT_STORAGE_KEY}_${userId}_free_${new Date().toDateString()}`;
+
+            // ── Persistent daily-fetch marker (free users only) ──
+            // Uses a separate key from the insight content cache so the daily cap
+            // survives cache eviction and sign-out/sign-in cycles.
+            if (!isPro) {
+                const alreadyFetchedToday = await hasFreeWhisperBeenFetchedToday(userId ?? '');
+                if (alreadyFetchedToday) {
+                    // Daily cap reached. Try to serve the cached insight first.
+                    const cachedInsight = await AsyncStorage.getItem(cacheKey);
+                    if (cachedInsight) {
+                        setInsight(cachedInsight);
+                        setShowUpgradePrompt(false);
+                    } else {
+                        // Cache was evicted — show the "come back tomorrow" fallback.
+                        // Do NOT call Gemini.
+                        setInsight('Come back tomorrow for your next insight 🌙');
+                        setShowUpgradePrompt(false);
+                    }
+                    setLoading(false);
+                    setBackgroundLoading(false);
+                    return;
+                }
+                // Marker missing → first fetch of the day. Fall through to content cache
+                // check and then API call below.
+            }
 
             const cachedInsight = await AsyncStorage.getItem(cacheKey);
 
@@ -126,17 +187,9 @@ export const AIWhisper = forwardRef<AIWhisperRef, BudgetInsightCardProps>(({
                 return;
             }
 
-            // Free users who have already fetched today and are forcing a refresh
-            // should see the upgrade prompt instead of burning another API call
-            if (!isPro && !forceRefetch) {
-                // No cache means this is the first fetch — proceed normally
-            } else if (!isPro && forceRefetch) {
-                // They tapped refresh — show upgrade prompt
-                setShowUpgradePrompt(true);
-                setLoading(false);
-                setBackgroundLoading(false);
-                return;
-            }
+            // Pro users: forceRefetch bypasses the content cache (existing behaviour).
+            // Free users: by this point the marker was missing so this is their first
+            // fetch of the day — forceRefetch is irrelevant for them here.
 
             // Start pulse animation while loading
             startPulse();
@@ -188,6 +241,8 @@ export const AIWhisper = forwardRef<AIWhisperRef, BudgetInsightCardProps>(({
                     'Welcome to Stash AI. Start logging your expenses or import your bank statement to get your first personalized audit.';
                 setInsight(welcome);
                 await AsyncStorage.setItem(cacheKey, welcome);
+                // Also write the daily-fetch marker so this path is gated the same way
+                await markFreeWhisperFetched(userId ?? '');
                 return;
             }
 
@@ -258,6 +313,11 @@ export const AIWhisper = forwardRef<AIWhisperRef, BudgetInsightCardProps>(({
                 || response.includes('Keep your eyes on the prize');
             if (!isErrorResponse) {
                 await AsyncStorage.setItem(cacheKey, response);
+                // Write the persistent daily-fetch marker for free users so future
+                // fetches (including after cache eviction or re-login) are gated.
+                if (!isPro) {
+                    await markFreeWhisperFetched(userId ?? '');
+                }
             }
 
             setInsight(response);
@@ -309,6 +369,11 @@ export const AIWhisper = forwardRef<AIWhisperRef, BudgetInsightCardProps>(({
             ) : (
                 cardInner
             )}
+            <ProPaywallModal
+                visible={paywallVisible}
+                onClose={() => setPaywallVisible(false)}
+                onSubscribe={() => setPaywallVisible(false)}
+            />
         </View>
     );
 });

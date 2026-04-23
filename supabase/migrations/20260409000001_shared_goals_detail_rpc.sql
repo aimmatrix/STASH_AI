@@ -75,7 +75,6 @@ BEGIN
     SELECT jsonb_agg(
         jsonb_build_object(
             'user_id',      m.uid,
-            'email',        u.email,
             'display_name', COALESCE(
                                 NULLIF(TRIM(u.raw_user_meta_data->>'full_name'), ''),
                                 NULLIF(TRIM(u.raw_user_meta_data->>'name'), ''),

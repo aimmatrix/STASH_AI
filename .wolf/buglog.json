@@ -1,0 +1,1708 @@
+{
+  "version": 1,
+  "bugs": [
+    {
+      "id": "bug-001",
+      "timestamp": "2026-04-16T23:55:25.248Z",
+      "error_message": "Null/undefined access in ",
+      "file": "components/onboarding/OnboardingFlow.tsx",
+      "root_cause": "Property access on potentially null/undefined value",
+      "fix": "Added null safety (optional chaining or null check) | Also: const trimmedName = (formData.full_name ?? '').trim();; ...(trimmedName ? { full_name: trimmedName } : {}),",
+      "tags": [
+        "auto-detected",
+        "null-safety",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 2,
+      "last_seen": "2026-04-16T23:55:32.511Z"
+    },
+    {
+      "id": "bug-002",
+      "timestamp": "2026-04-16T23:55:42.175Z",
+      "error_message": "Missing error handling in unknown",
+      "file": "components/onboarding/OnboardingFlow.tsx",
+      "root_cause": "Code path had no error handling — exceptions would propagate uncaught",
+      "fix": "Added try/catch block",
+      "tags": [
+        "auto-detected",
+        "error-handling",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-04-16T23:55:42.175Z"
+    },
+    {
+      "id": "bug-003",
+      "timestamp": "2026-04-16T23:56:31.452Z",
+      "error_message": "Missing error handling in unknown",
+      "file": "app/(tabs)/profile.tsx",
+      "root_cause": "Code path had no error handling — exceptions would propagate uncaught",
+      "fix": "Added try/catch block",
+      "tags": [
+        "auto-detected",
+        "error-handling",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-04-16T23:56:31.452Z"
+    },
+    {
+      "id": "bug-004",
+      "timestamp": "2026-04-16T23:57:24.336Z",
+      "error_message": "Null/undefined access in ",
+      "file": "app/(tabs)/goals/[id].tsx",
+      "root_cause": "Property access on potentially null/undefined value",
+      "fix": "Added null safety (optional chaining or null check) | Also: {c.contributor_id === user?.id ? 'You' : c.display_name.spli",
+      "tags": [
+        "auto-detected",
+        "null-safety",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 2,
+      "last_seen": "2026-04-16T23:57:28.840Z"
+    },
+    {
+      "id": "bug-005",
+      "timestamp": "2026-04-17T04:09:07.296Z",
+      "error_message": "Null/undefined access in ",
+      "file": "app/(tabs)/goals/index.tsx",
+      "root_cause": "Property access on potentially null/undefined value",
+      "fix": "Added null safety (optional chaining or null check)",
+      "tags": [
+        "auto-detected",
+        "null-safety",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-04-17T04:09:07.296Z"
+    },
+    {
+      "id": "bug-006",
+      "timestamp": "2026-04-17T04:09:10.722Z",
+      "error_message": "Type error",
+      "file": "app/(tabs)/goals/index.tsx",
+      "root_cause": "Missing or incorrect type annotation",
+      "fix": "Added type assertion/annotation",
+      "tags": [
+        "auto-detected",
+        "type-fix",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-04-17T04:09:10.722Z"
+    },
+    {
+      "id": "bug-007",
+      "timestamp": "2026-04-17T04:11:28.451Z",
+      "error_message": "Type error",
+      "file": "app/(tabs)/chat.tsx",
+      "root_cause": "Missing or incorrect type annotation",
+      "fix": "Added type assertion/annotation",
+      "tags": [
+        "auto-detected",
+        "type-fix",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-04-17T04:11:28.451Z"
+    },
+    {
+      "id": "bug-008",
+      "timestamp": "2026-04-17T04:11:57.850Z",
+      "error_message": "Null/undefined access in ",
+      "file": "lib/gemini_v2.ts",
+      "root_cause": "Property access on potentially null/undefined value",
+      "fix": "Added null safety (optional chaining or null check)",
+      "tags": [
+        "auto-detected",
+        "null-safety",
+        "ts"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-04-17T04:11:57.850Z"
+    },
+    {
+      "id": "bug-009",
+      "timestamp": "2026-04-17T04:13:43.221Z",
+      "error_message": "Null/undefined access in ",
+      "file": "components/SmartImportModal.tsx",
+      "root_cause": "Property access on potentially null/undefined value",
+      "fix": "Added null safety (optional chaining or null check)",
+      "tags": [
+        "auto-detected",
+        "null-safety",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-04-17T04:13:43.221Z"
+    },
+    {
+      "id": "bug-010",
+      "timestamp": "2026-04-17T04:14:50.398Z",
+      "error_message": "Missing error handling in unknown",
+      "file": "app/(tabs)/goals/index.tsx",
+      "root_cause": "Code path had no error handling — exceptions would propagate uncaught",
+      "fix": "Added try/catch block",
+      "tags": [
+        "auto-detected",
+        "error-handling",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-04-17T04:14:50.398Z"
+    },
+    {
+      "id": "bug-011",
+      "timestamp": "2026-04-17T07:02:51.338Z",
+      "error_message": "Null/undefined access in ",
+      "file": "app/(tabs)/profile.tsx",
+      "root_cause": "Property access on potentially null/undefined value",
+      "fix": "Added null safety (optional chaining or null check)",
+      "tags": [
+        "auto-detected",
+        "null-safety",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-04-17T07:02:51.338Z"
+    },
+    {
+      "id": "bug-012",
+      "timestamp": "2026-04-17T07:03:08.847Z",
+      "error_message": "Significant refactor of ",
+      "file": "app/(tabs)/profile.tsx",
+      "root_cause": "3 lines replaced/restructured",
+      "fix": "Rewrote 36→53 lines (3 removed)",
+      "tags": [
+        "auto-detected",
+        "refactor",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-04-17T07:03:08.847Z"
+    },
+    {
+      "id": "bug-013",
+      "timestamp": "2026-04-17T07:03:30.958Z",
+      "error_message": "Missing error handling in unknown",
+      "file": "app/(tabs)/goals/[id].tsx",
+      "root_cause": "Code path had no error handling — exceptions would propagate uncaught",
+      "fix": "Added try/catch block",
+      "tags": [
+        "auto-detected",
+        "error-handling",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-04-17T07:03:30.958Z"
+    },
+    {
+      "id": "bug-014",
+      "timestamp": "2026-04-17T07:03:43.200Z",
+      "error_message": "Significant refactor of ",
+      "file": "app/(tabs)/goals/[id].tsx",
+      "root_cause": "2 lines replaced/restructured",
+      "fix": "Rewrote 22→45 lines (2 removed)",
+      "tags": [
+        "auto-detected",
+        "refactor",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-04-17T07:03:43.200Z"
+    },
+    {
+      "id": "bug-015",
+      "timestamp": "2026-04-17T07:05:32.448Z",
+      "error_message": "CSS fix: color, fontFamily",
+      "file": "app/(tabs)/goals/[id].tsx",
+      "root_cause": "color: '#888888', → '#10B981',; fontFamily: 'Inter_400Regular', → 'Inter_600SemiBold',",
+      "fix": "Changed color: '#888888', → '#10B981',; fontFamily: 'Inter_400Regular', → 'Inter_600SemiBold',",
+      "tags": [
+        "auto-detected",
+        "style-fix",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-04-17T07:05:32.448Z"
+    },
+    {
+      "id": "bug-016",
+      "timestamp": "2026-04-20T14:36:25.160Z",
+      "error_message": "Significant refactor of ",
+      "file": "constants/Legal.ts",
+      "root_cause": "2 lines replaced/restructured",
+      "fix": "Rewrote 6→6 lines (2 removed)",
+      "tags": [
+        "auto-detected",
+        "refactor",
+        "ts"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-04-20T14:36:25.160Z"
+    },
+    {
+      "id": "bug-017",
+      "timestamp": "2026-04-20T14:36:26.766Z",
+      "error_message": "Incorrect value in code",
+      "file": "components/ProPaywallModal.tsx",
+      "root_cause": "Had 'https://stash.app/terms'",
+      "fix": "Changed to 'https://diamond-canid-0ba.notion.site/Terms-of-Se",
+      "tags": [
+        "auto-detected",
+        "wrong-value",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 2,
+      "last_seen": "2026-04-20T14:36:36.774Z"
+    },
+    {
+      "id": "bug-018",
+      "timestamp": "2026-04-20T14:36:41.839Z",
+      "error_message": "Incorrect value in code",
+      "file": "app.json",
+      "root_cause": "Had \"https://diamond-canid-0ba.notion.site/Stash-AI-Pr",
+      "fix": "Changed to \"https://diamond-canid-0ba.notion.site/Stash-AI-Pr",
+      "tags": [
+        "auto-detected",
+        "wrong-value",
+        "json"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-04-20T14:36:41.839Z"
+    },
+    {
+      "id": "bug-019",
+      "timestamp": "2026-04-20T17:24:09.972Z",
+      "error_message": "Missing error handling in sanitizeReplyText",
+      "file": "lib/gemini_v2.ts",
+      "root_cause": "Code path had no error handling — exceptions would propagate uncaught",
+      "fix": "Added try/catch block",
+      "tags": [
+        "auto-detected",
+        "error-handling",
+        "ts"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-04-20T17:24:09.972Z"
+    },
+    {
+      "id": "bug-020",
+      "timestamp": "2026-04-20T17:24:41.377Z",
+      "error_message": "Null/undefined access in ",
+      "file": "lib/api/geminiWrapper.ts",
+      "root_cause": "Property access on potentially null/undefined value",
+      "fix": "Added null safety (optional chaining or null check)",
+      "tags": [
+        "auto-detected",
+        "null-safety",
+        "ts"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-04-20T17:24:41.377Z"
+    },
+    {
+      "id": "bug-021",
+      "timestamp": "2026-04-20T17:25:30.479Z",
+      "error_message": "Missing guard clause",
+      "file": "supabase/functions/analyze-bank-statement/index.ts",
+      "root_cause": "No early return/throw for edge case: text.startsWith('%PDF'",
+      "fix": "Added guard clause: if (text.startsWith('%PDF')",
+      "tags": [
+        "auto-detected",
+        "guard-clause",
+        "ts"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-04-20T17:25:30.479Z"
+    },
+    {
+      "id": "bug-022",
+      "timestamp": "2026-04-20T17:25:42.635Z",
+      "error_message": "Null/undefined access in ",
+      "file": "supabase/functions/analyze-bank-statement/index.ts",
+      "root_cause": "Property access on potentially null/undefined value",
+      "fix": "Added null safety (optional chaining or null check)",
+      "tags": [
+        "auto-detected",
+        "null-safety",
+        "ts"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-04-20T17:25:42.635Z"
+    },
+    {
+      "id": "bug-023",
+      "timestamp": "2026-04-20T17:26:26.768Z",
+      "error_message": "CSS fix: padding",
+      "file": "components/SubscriptionCarousel.tsx",
+      "root_cause": "padding: 18, → 16,",
+      "fix": "Changed padding: 18, → 16,",
+      "tags": [
+        "auto-detected",
+        "style-fix",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-04-20T17:26:26.768Z"
+    },
+    {
+      "id": "bug-024",
+      "timestamp": "2026-04-20T17:30:00.000Z",
+      "error_message": "Shake-to-log doesn't trigger when user shakes phone",
+      "file": "lib/shakeDetector.ts",
+      "root_cause": "Threshold 2.0G + 3 required spikes within 600ms at 10 Hz sampling was too strict for normal-strength shakes. Most shakes peak at 1.4–1.8G over 300–500ms.",
+      "fix": "Lowered SHAKE_THRESHOLD 2.0→1.3, REQUIRED_SPIKES 3→2, SHAKE_WINDOW_MS 600→800, bumped sampling to 20 Hz (50ms interval). Kept multi-spike guard to avoid single-tap false positives.",
+      "tags": [
+        "shake",
+        "accelerometer",
+        "sensitivity",
+        "user-reported"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-04-20T17:30:00.000Z"
+    },
+    {
+      "id": "bug-025",
+      "timestamp": "2026-04-20T17:30:30.000Z",
+      "error_message": "Paywall shown when free user logs expense promotes removed bank-link feature",
+      "file": "app/(tabs)/index.tsx",
+      "root_cause": "handleOpenBottomSheet gated non-pro users with a 3-day-interval nudge advertising 'automatic expense tracking by linking to bank' — that feature no longer exists in the app.",
+      "fix": "Removed the !isPro gate and the entire logNudgeVisible Modal. All users now open the manual log bottom sheet directly.",
+      "tags": [
+        "paywall",
+        "dead-feature",
+        "user-reported"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-04-20T17:30:30.000Z"
+    },
+    {
+      "id": "bug-026",
+      "timestamp": "2026-04-20T17:31:00.000Z",
+      "error_message": "Raw JSON leaked into Atlas chat message bubble",
+      "file": "lib/gemini_v2.ts, lib/api/geminiWrapper.ts",
+      "root_cause": "When gemini-2.5-flash occasionally wrapped its response inside another JSON envelope (nested {\"type\":\"chat\",\"text_reply\":\"{\\\"type\\\":...}\"}) or emitted a malformed structure, the existing parser extracted parsed.text_reply verbatim and rendered it — resulting in the JSON structure showing to the user. The parse-fail fallback only stripped {}\" but kept the rest.",
+      "fix": "Added sanitizeReplyText/stripJsonEnvelope helper that unwraps up to 2 levels of nested JSON via JSON.parse then regex fallback (/\"text_reply\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"/), and scrubs residual structural chars if 'type'/'text_reply'/'simulation_data' markers remain. Applied on both parse-success (belt-and-suspenders) and parse-fail paths.",
+      "tags": [
+        "gemini",
+        "json-leak",
+        "atlas-chat",
+        "user-reported"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-04-20T17:31:00.000Z"
+    },
+    {
+      "id": "bug-027",
+      "timestamp": "2026-04-20T17:31:30.000Z",
+      "error_message": "Upload history PDF and TXT returns 'AI analysis returned an invalid format'",
+      "file": "supabase/functions/analyze-bank-statement/index.ts",
+      "root_cause": "Two root causes: (1) maxOutputTokens: 8192 was insufficient — gemini-2.5-flash thinking tokens eat output budget, truncating JSON mid-object. (2) Parse-fail path had no recovery — one bad char killed the whole analysis. (3) isBinaryContent was over-aggressive (10% non-printable in 200 chars) — could false-positive on TXT files with BOM or form-feed chars.",
+      "fix": "Bumped maxOutputTokens to 16384. Added repairTruncatedJson() that closes unterminated strings/braces/brackets and strips trailing commas — called on first JSON.parse failure. Relaxed isBinaryContent: strip BOM, sample 500 chars, 30% non-printable threshold. Added safety-net shape normalisation so missing fields don't crash the client.",
+      "tags": [
+        "gemini",
+        "json-truncation",
+        "bank-import",
+        "user-reported"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-04-20T17:31:30.000Z"
+    },
+    {
+      "id": "bug-028",
+      "timestamp": "2026-04-20T17:32:00.000Z",
+      "error_message": "Subscription summary card text wraps / overflows",
+      "file": "components/SubscriptionCarousel.tsx",
+      "root_cause": "summaryTitle had flex: 1 with no numberOfLines cap, so on narrow widths 'Subscriptions' could wrap. summarySub 'X active · per month' also lacked a line cap. Padding 18px left too little room.",
+      "fix": "Added numberOfLines={1}+ellipsizeMode='tail' to summaryTitle, shortened summarySub to 'X active · monthly' with numberOfLines=1 and adjustsFontSizeToFit. Reduced card padding 18→16 and added overflow: 'hidden'.",
+      "tags": [
+        "ui",
+        "text-overflow",
+        "user-reported"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-04-20T17:32:00.000Z"
+    },
+    {
+      "id": "bug-029",
+      "timestamp": "2026-04-20T17:36:43.714Z",
+      "error_message": "Type error",
+      "file": "lib/subscription.ts",
+      "root_cause": "Missing or incorrect type annotation",
+      "fix": "Added type assertion/annotation",
+      "tags": [
+        "auto-detected",
+        "type-fix",
+        "ts"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-04-20T17:36:43.714Z"
+    },
+    {
+      "id": "bug-030",
+      "timestamp": "2026-04-20T17:37:01.668Z",
+      "error_message": "Significant refactor of ",
+      "file": "lib/subscription.ts",
+      "root_cause": "22 lines replaced/restructured",
+      "fix": "Rewrote 38→13 lines (22 removed)",
+      "tags": [
+        "auto-detected",
+        "refactor",
+        "ts"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-04-20T17:37:01.668Z"
+    },
+    {
+      "id": "bug-031",
+      "timestamp": "2026-04-20T17:37:23.011Z",
+      "error_message": "Wrong return value",
+      "file": "app/(tabs)/chat.tsx",
+      "root_cause": "Was returning: reset.toLocaleDateString('en-GB', { day: 'numeric'",
+      "fix": "Now returns: 'tomorrow';",
+      "tags": [
+        "auto-detected",
+        "return-value",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-04-20T17:37:23.011Z"
+    },
+    {
+      "id": "bug-032",
+      "timestamp": "2026-04-20T17:37:27.635Z",
+      "error_message": "Incorrect value in code",
+      "file": "app/(tabs)/chat.tsx",
+      "root_cause": "Had `⚠️ After this message you have 1 Atlas message le",
+      "fix": "Changed to `⚠️ After this message you have 1 Atlas message le",
+      "tags": [
+        "auto-detected",
+        "wrong-value",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-04-20T17:37:27.635Z"
+    },
+    {
+      "id": "bug-033",
+      "timestamp": "2026-04-20T17:38:24.946Z",
+      "error_message": "Wrong return value",
+      "file": "lib/gemini_v2.ts",
+      "root_cause": "Was returning: { type: 'chat', text_reply: \"Atlas chat requires a",
+      "fix": "Now returns: { type: 'chat', text_reply: \"You've used your 5 da",
+      "tags": [
+        "auto-detected",
+        "return-value",
+        "ts"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-04-20T17:38:24.946Z"
+    },
+    {
+      "id": "bug-034",
+      "timestamp": "2026-04-20T17:40:00.000Z",
+      "error_message": "Atlas chat tells free users 'you need to subscribe to Stash Pro'",
+      "file": "supabase/functions/gemini-proxy/index.ts",
+      "root_cause": "'atlas_chat' was in the PRO_ACTIONS Set which triggers requireProUser() and returns 402 PRO_REQUIRED for any non-Pro user. Atlas was supposed to be free with a quota, but the server gate was blocking it entirely.",
+      "fix": "Moved 'atlas_chat' from PRO_ACTIONS Set to FREE_ACTIONS Set in gemini-proxy/index.ts. The daily quota is now enforced client-side via canUseAtlas() in lib/subscription.ts using the atomic increment_atlas_count RPC.",
+      "tags": [
+        "atlas",
+        "subscription",
+        "pro-gate",
+        "user-reported"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-04-20T17:40:00.000Z"
+    },
+    {
+      "id": "bug-035",
+      "timestamp": "2026-04-20T17:40:30.000Z",
+      "error_message": "Atlas free limit was 5/month instead of 5/day",
+      "file": "lib/subscription.ts",
+      "root_cause": "canUseAtlas() reset logic compared atlas_messages_reset_at against a 30-day sliding window, which made the 5-message cap monthly. Product wanted 5/day instead. Column names still say 'month' but the semantics are now daily.",
+      "fix": "canUseAtlas() now resets when the calendar day rolls over using getFullYear/getMonth/getDate comparison. Reset column is only updated on day-change (not reset each call). Retained column names atlas_messages_this_month and atlas_messages_reset_at — no DB migration needed.",
+      "tags": [
+        "atlas",
+        "subscription",
+        "quota",
+        "user-reported"
+      ],
+      "related_bugs": [
+        "bug-034"
+      ],
+      "occurrences": 1,
+      "last_seen": "2026-04-20T17:40:30.000Z"
+    },
+    {
+      "id": "bug-036",
+      "timestamp": "2026-04-20T17:41:00.000Z",
+      "error_message": "Creating a new Atlas chat could reset the free user's remaining quota (and conversation cap blocked new chats)",
+      "file": "lib/subscription.ts",
+      "root_cause": "canCreateNewConversation() enforced a 5-conversation/month cap for free users by counting conversations rows. Combined with per-month atlas quota, free users could hit a secondary block when starting a new chat. User wanted: new chat simply continues with remaining daily quota (no reset, no conversation cap).",
+      "fix": "canCreateNewConversation() now returns { allowed: true, used: 0, limit: Infinity } — free users can create unlimited chats. The quota counter lives on profiles.atlas_messages_this_month (per-user, not per-conversation), so starting a new conversation already doesn't reset it.",
+      "tags": [
+        "atlas",
+        "subscription",
+        "conversation-cap",
+        "user-reported"
+      ],
+      "related_bugs": [
+        "bug-034",
+        "bug-035"
+      ],
+      "occurrences": 1,
+      "last_seen": "2026-04-20T17:41:00.000Z"
+    },
+    {
+      "id": "bug-037",
+      "timestamp": "2026-04-20T17:46:02.235Z",
+      "error_message": "Wrong operator: !== should be <=",
+      "file": "lib/subscription.ts",
+      "root_cause": "Used \"!==\" instead of \"<=\"",
+      "fix": "Changed operator !== → <=",
+      "tags": [
+        "auto-detected",
+        "operator-fix",
+        "ts"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-04-20T17:46:02.235Z"
+    },
+    {
+      "id": "bug-038",
+      "timestamp": "2026-04-20T17:46:26.685Z",
+      "error_message": "Wrong return value",
+      "file": "app/(tabs)/chat.tsx",
+      "root_cause": "Was returning: 'tomorrow';",
+      "fix": "Now returns: formatTimeUntilReset(resetAt);",
+      "tags": [
+        "auto-detected",
+        "return-value",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-04-20T17:46:26.685Z"
+    },
+    {
+      "id": "bug-039",
+      "timestamp": "2026-04-20T17:47:01.488Z",
+      "error_message": "Null/undefined access in ",
+      "file": "app/(tabs)/chat.tsx",
+      "root_cause": "Property access on potentially null/undefined value",
+      "fix": "Added null safety (optional chaining or null check)",
+      "tags": [
+        "auto-detected",
+        "null-safety",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-04-20T17:47:01.488Z"
+    },
+    {
+      "id": "bug-040",
+      "timestamp": "2026-04-20T17:47:44.286Z",
+      "error_message": "Wrong return value",
+      "file": "lib/gemini_v2.ts",
+      "root_cause": "Was returning: { type: 'chat', text_reply: \"You've used your 5 da",
+      "fix": "Now returns: { type: 'chat', text_reply: \"You've used your 5 fr",
+      "tags": [
+        "auto-detected",
+        "return-value",
+        "ts"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-04-20T17:47:44.286Z"
+    },
+    {
+      "id": "bug-041",
+      "timestamp": "2026-04-20T17:55:00.000Z",
+      "error_message": "Atlas daily quota reset at midnight (calendar day) instead of rolling 24h from first message; blocked banner said 'Resets tomorrow' with no time estimate",
+      "file": "lib/subscription.ts, app/(tabs)/chat.tsx, lib/gemini_v2.ts",
+      "root_cause": "canUseAtlas() compared getFullYear/getMonth/getDate(reset_at, now) so the window reset at local midnight regardless of when the user sent their first message. resetAt was never exposed to the UI — chat.tsx had a static getNextResetLabel() returning 'tomorrow', so the blocked banner could never show 'Resets in X hrs'.",
+      "fix": "Changed semantics of profiles.atlas_messages_reset_at to 'end of current 24h window' (first_message_time + 24h). canUseAtlas() now treats null/past reset_at as 'no active window' and returns { allowed: true, used: 0, resetAt: null } — the 24h window is started by incrementAtlasCount() which stamps reset_at = now + 24h on the first message of a fresh window. canUseAtlas() return type now includes resetAt: Date | null. Added formatTimeUntilReset(resetAt) helper returning '23h 45m' / '5h' / '12m'. In chat.tsx, new atlasResetAt state is hydrated from every canUseAtlas() call site; blocked banner, near-limit warning banner, intro modal subtext, and last-message confirm modal all show 'Resets in Xh Ym' via getResetCountdown.",
+      "tags": [
+        "atlas",
+        "subscription",
+        "rolling-window",
+        "ux",
+        "countdown"
+      ],
+      "related_bugs": [
+        "bug-034",
+        "bug-035",
+        "bug-036"
+      ],
+      "occurrences": 1,
+      "last_seen": "2026-04-20T17:55:00.000Z"
+    },
+    {
+      "id": "bug-042",
+      "timestamp": "2026-04-21T00:00:00Z",
+      "error_message": "Shake feature triggers too easily — accidental movements fire it",
+      "file": "lib/shakeDetector.ts",
+      "root_cause": "Bug-024 tuned shake too sensitive (1.3G/2-spikes) — users complained of accidental triggers",
+      "fix": "Raised threshold 1.3→1.7G, spikes 2→3, window 800→700ms, cooldown 2000→2500ms",
+      "tags": [
+        "shake",
+        "sensitivity",
+        "ux"
+      ],
+      "related_bugs": [
+        "bug-024"
+      ],
+      "occurrences": 1,
+      "last_seen": "2026-04-21T00:00:00Z"
+    },
+    {
+      "id": "bug-043",
+      "timestamp": "2026-04-21T16:07:10.731Z",
+      "error_message": "Missing guard clause",
+      "file": "context/AuthContext.tsx",
+      "root_cause": "No early return/throw for edge case: error",
+      "fix": "Added guard clause: if (error)",
+      "tags": [
+        "auto-detected",
+        "guard-clause",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-04-21T16:07:10.731Z"
+    },
+    {
+      "id": "bug-043",
+      "timestamp": "2026-04-21T00:00:00Z",
+      "error_message": "Shake feature triggers on accidental phone movement",
+      "file": "lib/shakeDetector.ts",
+      "root_cause": "Previous tune (bug-024) overcorrected — 1.3G/2-spikes/800ms was too permissive; phones hit ~1.4-1.8G during normal pocket movement",
+      "fix": "Retuned to 3 spikes ≥ 1.7G within 700ms, 2500ms cooldown — Goldilocks between original 2.0G/3-spikes and too-loose 1.3G/2-spikes",
+      "tags": [
+        "shake",
+        "accelerometer",
+        "sensitivity",
+        "retune"
+      ],
+      "related_bugs": [
+        "bug-024"
+      ],
+      "occurrences": 1,
+      "last_seen": "2026-04-21T00:00:00Z"
+    },
+    {
+      "id": "bug-045",
+      "timestamp": "2026-04-21T16:07:28.093Z",
+      "error_message": "Missing error handling in AuthTimeoutBanner",
+      "file": "components/AuthTimeoutBanner.tsx",
+      "root_cause": "Code path had no error handling — exceptions would propagate uncaught",
+      "fix": "Added try/catch block",
+      "tags": [
+        "auto-detected",
+        "error-handling",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-04-21T16:07:28.093Z"
+    },
+    {
+      "id": "bug-046",
+      "timestamp": "2026-04-21T16:07:29.584Z",
+      "error_message": "Type error",
+      "file": "components/AIWhisper.tsx",
+      "root_cause": "Missing or incorrect type annotation",
+      "fix": "Added type assertion/annotation",
+      "tags": [
+        "auto-detected",
+        "type-fix",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-04-21T16:07:29.584Z"
+    },
+    {
+      "id": "bug-047",
+      "timestamp": "2026-04-21T16:07:39.099Z",
+      "error_message": "Missing await",
+      "file": "app/(tabs)/index.tsx",
+      "root_cause": "Async call without await — returned Promise instead of value",
+      "fix": "Added await to async call",
+      "tags": [
+        "auto-detected",
+        "async-fix",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-04-21T16:07:39.099Z"
+    },
+    {
+      "id": "bug-048",
+      "timestamp": "2026-04-21T16:07:50.220Z",
+      "error_message": "Null/undefined access in ",
+      "file": "components/AIWhisper.tsx",
+      "root_cause": "Property access on potentially null/undefined value",
+      "fix": "Added null safety (optional chaining or null check) | Also: // Uses a separate key from the insight content cache so the; // survives cache eviction and sign-out/sign-in cycles. | Also: await markFreeWhisperFetched(userId ?? '');",
+      "tags": [
+        "auto-detected",
+        "null-safety",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 4,
+      "last_seen": "2026-04-21T16:09:42.697Z"
+    },
+    {
+      "id": "bug-049",
+      "timestamp": "2026-04-21T16:07:50.678Z",
+      "error_message": "Wrong reference: setWeeklyRecapVisible should be openWeeklyRecap",
+      "file": "app/(tabs)/index.tsx",
+      "root_cause": "Used \"setWeeklyRecapVisible\" instead of \"openWeeklyRecap\"",
+      "fix": "Changed setWeeklyRecapVisible → openWeeklyRecap",
+      "tags": [
+        "auto-detected",
+        "wrong-reference",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-04-21T16:07:50.678Z"
+    },
+    {
+      "id": "bug-050",
+      "timestamp": "2026-04-21T16:08:00.160Z",
+      "error_message": "Missing guard clause",
+      "file": "lib/notificationService.ts",
+      "root_cause": "No early return/throw for edge case: !isPro",
+      "fix": "Added guard clause: if (!isPro)",
+      "tags": [
+        "auto-detected",
+        "guard-clause",
+        "ts"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-04-21T16:08:00.160Z"
+    },
+    {
+      "id": "bug-051",
+      "timestamp": "2026-04-21T16:08:04.738Z",
+      "error_message": "Type error",
+      "file": "app/(tabs)/chat.tsx",
+      "root_cause": "Missing or incorrect type annotation",
+      "fix": "Added type assertion/annotation | Also: Analytics.atlasMessageSent({ isPro: isPro === true });",
+      "tags": [
+        "auto-detected",
+        "type-fix",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 2,
+      "last_seen": "2026-04-21T16:08:31.367Z"
+    },
+    {
+      "id": "bug-052",
+      "timestamp": "2026-04-21T00:00:00.000Z",
+      "error_message": "Cold start shows 'Couldn't reach the server' banner",
+      "file": "context/AuthContext.tsx, components/AuthTimeoutBanner.tsx",
+      "root_cause": "AuthContext had a 4 s timeout on supabase.auth.getSession(). On cold start, Supabase SecureStore-backed session restore sometimes takes longer than 4 s, triggering setSessionCheckTimedOut(true) and flashing the AuthTimeoutBanner even when the user is authenticated.",
+      "fix": "1) Raised initial timeout 4000 → 8000 ms in AuthContext.tsx. 2) Added auto-retry on timeout: fires another attemptGetSession() with a nested 6000 ms window; only sets sessionCheckTimedOut(true) if the retry also expires. 3) AuthTimeoutBanner.tsx: added 1500 ms shouldShow delay via useEffect+setTimeout so banner never flashes during normal restore. 4) Added NetInfo.fetch() gate — if device is online, suppress banner and log console.warn instead.",
+      "tags": [
+        "auth",
+        "cold-start",
+        "timeout",
+        "banner"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-04-21T00:00:00.000Z"
+    },
+    {
+      "id": "bug-053",
+      "timestamp": "2026-04-21T16:08:27.779Z",
+      "error_message": "CSS fix: backgroundColor, padding",
+      "file": "components/SubscriptionCarousel.tsx",
+      "root_cause": "backgroundColor: '#1F2937', → '#111827',; padding: 16, → 18,",
+      "fix": "Changed backgroundColor: '#1F2937', → '#111827',; padding: 16, → 18,",
+      "tags": [
+        "auto-detected",
+        "style-fix",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 2,
+      "last_seen": "2026-04-21T16:08:33.745Z"
+    },
+    {
+      "id": "bug-054",
+      "timestamp": "2026-04-21T00:00:00Z",
+      "error_message": "Weekly Recap accessible to free users — no Pro gate on any trigger point",
+      "file": "app/(tabs)/index.tsx, lib/notificationService.ts",
+      "root_cause": "All three call sites (notification tap, auto-show Sunday/Monday, AIWhisper onPress) called setWeeklyRecapVisible(true) directly without checking subscription status. scheduleWeeklySummaryNotification() also fired for free users.",
+      "fix": "Added openWeeklyRecap() helper inside DashboardScreen that checks getSubscriptionStatus().isPro — free users see ProPaywallModal (setPaywallVisible) instead. Replaced all 3 setWeeklyRecapVisible(true) calls with openWeeklyRecap(). Added getSubscriptionStatus import and early-return Pro check inside scheduleWeeklySummaryNotification() in lib/notificationService.ts.",
+      "tags": [
+        "pro-gate",
+        "weekly-recap",
+        "subscription",
+        "paywall",
+        "fix-6"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-04-21T00:00:00Z"
+    },
+    {
+      "id": "bug-055",
+      "timestamp": "2026-04-21T16:08:55.482Z",
+      "error_message": "Missing await",
+      "file": "components/AIWhisper.tsx",
+      "root_cause": "Async call without await — returned Promise instead of value",
+      "fix": "Added await to async call | Also: fetchAIWhisper: async (forceRefetch = true) => {; if (forceRefetch) {",
+      "tags": [
+        "auto-detected",
+        "async-fix",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 2,
+      "last_seen": "2026-04-21T16:09:05.789Z"
+    },
+    {
+      "id": "bug-043",
+      "timestamp": "2026-04-21T17:10:00.000Z",
+      "error_message": "summaryCard on subscription dashboard clashes visually — mid-grey bg, no border radius, typography inconsistent",
+      "file": "components/SubscriptionCarousel.tsx",
+      "root_cause": "summaryCard used #1F2937 backgroundColor (mid-grey) against #0a0a0a dashboard, had no borderRadius, padding was 16, and typography sizes (summaryTitle 13/500, summaryAmount 26/700, summarySub 11) were not normalized to design scale",
+      "fix": "backgroundColor #1F2937→#111827; added borderRadius:16, borderWidth:1, borderColor:'#1F2937', maxWidth:'100%'; padding 16→18; summaryTitle fontSize 13→15 fontWeight '500'→'600'; summaryAmount fontSize 26→20; summarySub fontSize 11→12 fontWeight explicit '400'",
+      "tags": [
+        "ui",
+        "subscription",
+        "dashboard"
+      ],
+      "related_bugs": [
+        "bug-028",
+        "bug-053"
+      ],
+      "occurrences": 1,
+      "last_seen": "2026-04-21T17:10:00.000Z"
+    },
+    {
+      "id": "bug-fix5-whisper-daily-cap",
+      "timestamp": "2026-04-21T17:10:00.000Z",
+      "error_message": "Free users could receive more than 1 AI Whisper per day after cache eviction or sign-out/sign-in",
+      "file": "components/AIWhisper.tsx",
+      "root_cause": "AI Whisper daily cap relied solely on AsyncStorage content cache (budget_insight_cache_v2_{userId}_free_{dateString}). AsyncStorage can be evicted by the OS under memory pressure, and signing out then back in starts a new session with a clean cache — both scenarios allowed free users to trigger a fresh Gemini call beyond the 1/day limit.",
+      "fix": "Added a persistent daily-fetch marker independent of the insight content cache. Key format: @stashai:whisper_lastFetch:{userId}:{YYYY-MM-DD}. Value: the insight text served that day. Gate logic: (1) for !isPro users, check marker BEFORE the content cache and API call — if marker exists and forceRefetch=true, show upgrade prompt; if marker exists and forceRefetch=false, serve stored insight directly; (2) after a successful API response, write marker alongside content cache; (3) zero-data welcome path also writes the marker. Pro user behaviour (3x daily with time-of-day segments) is unchanged.",
+      "tags": [
+        "ai-whisper",
+        "daily-cap",
+        "asyncstorage",
+        "free-tier",
+        "subscription",
+        "fix-5"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-04-21T17:10:00.000Z"
+    },
+    {
+      "id": "bug-058",
+      "timestamp": "2026-04-21T16:09:46.750Z",
+      "error_message": "Missing error handling in unknown",
+      "file": "context/NetworkContext.tsx",
+      "root_cause": "Code path had no error handling — exceptions would propagate uncaught",
+      "fix": "Added try/catch block",
+      "tags": [
+        "auto-detected",
+        "error-handling",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-04-21T16:09:46.750Z"
+    },
+    {
+      "id": "bug-056",
+      "timestamp": "2026-04-21T00:00:00.000Z",
+      "error_message": "WeeklyRecapModal opened for free users — Pro-only feature unguarded at 3 trigger points",
+      "file": "app/(tabs)/index.tsx, lib/notificationService.ts",
+      "root_cause": "All three setWeeklyRecapVisible(true) call sites (notification tap handler, auto-show Sunday/Monday setTimeout, AIWhisper onPress) fired without checking subscription status. scheduleWeeklySummaryNotification() similarly lacked a Pro gate.",
+      "fix": "All 3 trigger sites route through openWeeklyRecap() helper which calls getSubscriptionStatus() and shows ProPaywallModal (setPaywallVisible) for free users. scheduleWeeklySummaryNotification() early-returns if !isPro.",
+      "tags": [
+        "paywall",
+        "weekly-recap",
+        "pro-gate"
+      ],
+      "related_bugs": [
+        "bug-054"
+      ],
+      "occurrences": 1,
+      "last_seen": "2026-04-21T00:00:00.000Z"
+    },
+    {
+      "id": "bug-044",
+      "timestamp": "2026-04-21T00:00:00.000Z",
+      "error_message": "New account sees 'limit reached' on Atlas chat despite never sending a message",
+      "file": "app/(tabs)/chat.tsx",
+      "root_cause": "isPro state initialized as `false` (boolean) instead of `null`. During auth transition, canUseAtlas() returns {allowed: false, reason: 'Not logged in'} when Supabase user is null. startNewChat() and the TextInput onFocus handler both call setAtlasRemaining(0) when !atlasCheck.allowed. Banner condition was `atlasRemaining === 0 && !isPro` — with isPro=false (initial) this evaluates true the moment atlasRemaining becomes 0, before fetchContext resolves the real Pro status. New accounts see hard-block banner on chat tab open with 0 messages sent. Migration: atlas_messages_this_month starts null (safe; COALESCE in RPC). incrementAtlasCount() only called at chat.tsx:697 after a successful AI response — no rogue calls in aiService.ts or onboarding.",
+      "fix": "1) Changed isPro from useState(false) to useState<boolean | null>(null). 2) Changed banner render condition from `atlasRemaining === 0 && !isPro` to `isPro === false && atlasRemaining === 0` — null means loading, banner suppressed. 3) Updated TextInput editable/style/placeholder/placeholderTextColor props to use `isPro === false` instead of `!isPro`. 4) Fixed Analytics.atlasMessageSent({ isPro: isPro === true }) to coerce boolean|null to boolean.",
+      "tags": [
+        "atlas",
+        "banner",
+        "auth-transition",
+        "race-condition",
+        "new-account",
+        "isPro-null-guard",
+        "fix3"
+      ],
+      "related_bugs": [
+        "bug-041"
+      ],
+      "occurrences": 1,
+      "last_seen": "2026-04-21T00:00:00.000Z"
+    },
+    {
+      "id": "bug-061",
+      "timestamp": "2026-04-21T16:10:18.403Z",
+      "error_message": "Type error",
+      "file": "supabase/functions/analyze-bank-statement/index.ts",
+      "root_cause": "Missing or incorrect type annotation",
+      "fix": "Added type assertion/annotation",
+      "tags": [
+        "auto-detected",
+        "type-fix",
+        "ts"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-04-21T16:10:18.403Z"
+    },
+    {
+      "id": "bug-044",
+      "timestamp": "2026-04-21T16:09:00.000Z",
+      "error_message": "Free users could get more than 1 AI Whisper insight per day if the AsyncStorage content cache was evicted",
+      "file": "components/AIWhisper.tsx",
+      "root_cause": "Rate-limiting relied solely on the insight content cache key. If AsyncStorage evicted that entry, hasFreeWhisperBeenFetchedToday would return false (key missing) and the component would fire a fresh Gemini API call, bypassing the 1/day cap. Also, the refresh button's forceRefetch path had no free-user guard — it could reach the API unconditionally.",
+      "fix": "1) Added WHISPER_FREE_MARKER_KEY constant (@stashai:whisper_free_lastFetch) separate from the insight content cache. 2) Added hasFreeWhisperBeenFetchedToday(userId) helper — reads marker key, returns true if value is '1'. 3) Added markFreeWhisperFetched(userId) helper — writes '1' to marker key. 4) In fetch path: if marker is set but content cache evicted, show 'Come back tomorrow for your next insight 🌙' fallback without calling Gemini. 5) On success, call markFreeWhisperFetched() in addition to writing content cache. 6) In useImperativeHandle fetchAIWhisper: if forceRefetch && !isPro, show ProPaywallModal instead of hitting the API. 7) Added ProPaywallModal import and paywallVisible state.",
+      "tags": [
+        "whisper",
+        "rate-limit",
+        "free-tier"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-04-21T16:09:00.000Z"
+    },
+    {
+      "id": "bug-063",
+      "timestamp": "2026-04-21T16:10:45.311Z",
+      "error_message": "Missing error handling in unknown",
+      "file": "context/AuthContext.tsx",
+      "root_cause": "Code path had no error handling — exceptions would propagate uncaught",
+      "fix": "Added try/catch block",
+      "tags": [
+        "auto-detected",
+        "error-handling",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-04-21T16:10:45.311Z"
+    },
+    {
+      "id": "bug-046",
+      "timestamp": "2026-04-21T00:00:00.000Z",
+      "error_message": "False 'No internet' banner appears when user returns app from background — NetInfo briefly reports offline while OS re-wakes the radio",
+      "file": "context/NetworkContext.tsx",
+      "root_cause": "NetInfo fires offline events during the OS radio wake-up period (~1-2s) on foreground resume. Existing OFFLINE_DEBOUNCE_MS (2500ms) only guarded cold-start, not AppState active transitions.",
+      "fix": "Added 3s foreground-resume grace period via AppState listener. inResumeGraceRef suppresses NetInfo offline events during grace. Active HEAD probes to Supabase REST root (EXPO_PUBLIC_SUPABASE_URL/rest/v1/) every 1s confirm real connectivity and clear grace early if network is up. OFFLINE_DEBOUNCE_MS raised 2500->3500ms.",
+      "tags": [
+        "network",
+        "foreground",
+        "offline",
+        "debounce"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-04-21T00:00:00.000Z"
+    },
+    {
+      "id": "bug-065",
+      "timestamp": "2026-04-21T16:11:04.476Z",
+      "error_message": "Significant refactor of ",
+      "file": "context/AuthContext.tsx",
+      "root_cause": "34 lines replaced/restructured",
+      "fix": "Rewrote 41→9 lines (34 removed)",
+      "tags": [
+        "auto-detected",
+        "refactor",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-04-21T16:11:04.476Z"
+    },
+    {
+      "id": "bug-048",
+      "timestamp": "2026-04-21T00:00:00.000Z",
+      "error_message": "After subscribing to Stash Pro, TWO rows appear in the Subscriptions tab instead of one",
+      "file": "lib/subscription.ts, supabase/migrations/20260421000001_subscriptions_pro_dedup_and_unique.sql",
+      "root_cause": "DELETE+INSERT pattern without unique constraint raced between RevenueCat addCustomerInfoUpdateListener and ensureStashProSync. Both callers deleted (no-op on the second), then both inserted, producing 2 Stash Pro rows in the subscriptions table.",
+      "fix": "Added unique index on (user_id, merchant) via migration 20260421000001. Switched subscriptions insert to .upsert({...}, { onConflict: 'user_id,merchant' }) — idempotent on concurrent calls. Added module-level _stashProSyncInProgress Map mutex: concurrent calls for the same userId await the first promise and return early, preventing the race entirely.",
+      "tags": [
+        "revenuecat",
+        "subscription",
+        "race-condition",
+        "duplicate"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-04-21T00:00:00.000Z"
+    },
+    {
+      "id": "bug-067",
+      "timestamp": "2026-04-21T16:11:26.025Z",
+      "error_message": "Wrong return value",
+      "file": "lib/subscription.ts",
+      "root_cause": "Was returning: { allowed: false, used: 0, limit: FREE_ATLAS_LIMIT",
+      "fix": "Now returns: optimistic allow so the client never",
+      "tags": [
+        "auto-detected",
+        "return-value",
+        "ts"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-04-21T16:11:26.025Z"
+    },
+    {
+      "id": "bug-068",
+      "timestamp": "2026-04-21T16:11:38.110Z",
+      "error_message": "Type error",
+      "file": "context/AuthContext.tsx",
+      "root_cause": "Missing or incorrect type annotation",
+      "fix": "Added type assertion/annotation",
+      "tags": [
+        "auto-detected",
+        "type-fix",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-04-21T16:11:38.110Z"
+    },
+    {
+      "id": "bug-047",
+      "timestamp": "2026-04-21T17:30:00.000Z",
+      "error_message": "Inconsistent category names between CATEGORIES constant, generateStashBudget fallback, and analyze-bank-statement AI prompt",
+      "file": "constants/Categories.ts, lib/aiService.ts, supabase/functions/analyze-bank-statement/index.ts",
+      "root_cause": "CATEGORIES had 8 items (no Housing, no Savings). buildFallbackBudget used divergent labels: Rent/Mortgage/Home Upkeep/Housing Contribution, Utilities & Bills, Groceries, Dining Out, Hobbies, Emergency Fund, Investments. The bank-statement prompt asked AI to output Rent, Groceries, Dining Out, Emergency Fund, Investments. All three surfaces were out of sync, causing mismatched category keys in the budget breakdown UI.",
+      "fix": "Expanded CATEGORIES to 10 items: added Housing (🏠 #06B6D4) and Savings (💰 #10B981). Updated buildFallbackBudget: all housing variants → Housing, Utilities & Bills → Bills, Groceries → Food, Dining Out → Food (summed), Hobbies → Entertainment (summed), Emergency Fund + Investments → Savings (single entry). Updated analyze-bank-statement prompt: 50/30/20 bullet list uses canonical names, example JSON uses canonical keys (Housing/Bills/Food/Transport for needs; Food/Entertainment/Shopping for wants; Savings for savings), added explicit instruction line listing all 10 allowed names.",
+      "tags": [
+        "categories",
+        "budget",
+        "unification"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-04-21T17:30:00.000Z"
+    },
+    {
+      "id": "bug-049",
+      "timestamp": "2026-04-21T00:00:00.000Z",
+      "error_message": "On first app launch, banner 'Couldn't reach the server. You may be in a signed-out state.' appears even when user is authenticated",
+      "file": "context/AuthContext.tsx, components/AuthTimeoutBanner.tsx",
+      "root_cause": "4s timeout on initial supabase.auth.getSession() fired the banner during cold start when JS bundle, SecureStore, and native Supabase SDK weren't warm yet — SecureStore-backed session restore can take >4s on first launch",
+      "fix": "Extended to 8s primary timeout + 6s retry using Promise-based attemptGetSession(timeoutMs) returning Session|null|'TIMEOUT'. After both timeouts: if NetInfo.isConnected===false set sessionCheckTimedOut=true; if online keep isLoading=true and wait for onAuthStateChange. onAuthStateChange now always calls setSessionCheckTimedOut(false)+setIsLoading(false) to resolve the 'online but slow' path. AuthTimeoutBanner already has 1500ms visibility debounce and NetInfo online-suppression gate.",
+      "tags": [
+        "auth",
+        "cold-start",
+        "timeout",
+        "banner"
+      ],
+      "related_bugs": [
+        "bug-052"
+      ],
+      "occurrences": 1,
+      "last_seen": "2026-04-21T00:00:00.000Z"
+    },
+    {
+      "id": "bug-050",
+      "timestamp": "2026-04-21T00:00:00.000Z",
+      "error_message": "Fresh new-signup accounts see 'limit reached' on Atlas chat despite never having sent any message",
+      "file": "lib/subscription.ts",
+      "root_cause": "canUseAtlas() returned {allowed: false, reason: 'Not logged in'} when supabase.auth.getUser() returned null — which happens briefly during auth session hydration on app start. startNewChat() and sendMessage() in chat.tsx call canUseAtlas() independently (outside fetchContext which is gated on !user) and would call setAtlasRemaining(0) + setPaywallVisible(true) when !atlasCheck.allowed. No rogue atlas_chat calls during onboarding: generateStashBudget uses action 'budget' (PRO_ACTIONS), does not call atlas_chat. No migration sets a non-zero DEFAULT on atlas_messages_this_month. atlas_messages_this_month only referenced in increment RPC with COALESCE to 0.",
+      "fix": "Fix B: In canUseAtlas() (lib/subscription.ts), changed the user-null branch from {allowed: false, reason: 'Not logged in'} to {allowed: true, used: 0, limit: FREE_ATLAS_LIMIT, resetAt: null, reason: 'Auth loading'}. Safe because gemini-proxy rejects unauthenticated requests server-side. Fix A was already in place (isPro initialized as null, banner condition isPro === false). Fix C not needed (onboarding uses 'budget' action, not atlas_chat). Fix D not needed (no incorrect DB default found).",
+      "tags": [
+        "atlas",
+        "fresh-account",
+        "limit",
+        "signup",
+        "auth-transition",
+        "canUseAtlas",
+        "user-null"
+      ],
+      "related_bugs": [
+        "bug-044"
+      ],
+      "occurrences": 1,
+      "last_seen": "2026-04-21T00:00:00.000Z"
+    },
+    {
+      "id": "bug-072",
+      "timestamp": "2026-04-21T16:13:35.876Z",
+      "error_message": "Missing error handling in unknown",
+      "file": "supabase/functions/analyze-bank-statement/index.ts",
+      "root_cause": "Code path had no error handling — exceptions would propagate uncaught",
+      "fix": "Added try/catch block",
+      "tags": [
+        "auto-detected",
+        "error-handling",
+        "ts"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-04-21T16:13:35.876Z"
+    },
+    {
+      "id": "bug-073",
+      "timestamp": "2026-04-21T22:23:51.170Z",
+      "error_message": "CSS fix: 502",
+      "file": "components/BankImportScreen.tsx",
+      "root_cause": "502: 'The AI provider rejected the analysis request. Please try again later.', → 'Atlas couldn\\'t read this statement. It may be too long or in an unusual format — try a shorter date range or a CSV export.',",
+      "fix": "Changed 502: 'The AI provider rejected the analysis request. Please try again later.', → 'Atlas couldn\\'t read this statement. It may be too long or in an unusual format — try a shorter date range or a CSV export.',",
+      "tags": [
+        "auto-detected",
+        "style-fix",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-04-21T22:23:51.170Z"
+    },
+    {
+      "id": "bug-074",
+      "timestamp": "2026-04-21T22:24:03.755Z",
+      "error_message": "Type error",
+      "file": "components/BankImportScreen.tsx",
+      "root_cause": "Missing or incorrect type annotation",
+      "fix": "Added type assertion/annotation | Also: if (parsedError.code === 'INVALID_PROVIDER_RESPONSE') {; Alert.alert(",
+      "tags": [
+        "auto-detected",
+        "type-fix",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 2,
+      "last_seen": "2026-04-21T22:24:10.545Z"
+    },
+    {
+      "id": "bug-075",
+      "timestamp": "2026-04-21T22:45:00.000Z",
+      "error_message": "Bank statement upload: 'AI analysis returned an invalid format'",
+      "file": "supabase/functions/analyze-bank-statement/index.ts, components/BankImportScreen.tsx",
+      "root_cause": "Gemini occasionally truncates or returns malformed JSON for long/complex statements despite 16k budget and repair logic; client had no actionable error UX to recover",
+      "fix": "Bumped maxOutputTokens 16384→24576, added one-shot simplified-prompt retry on parse fail (drops insights/warnings, truncates tx data to 4000 chars), expanded error logging (first 400 + last 400 chars + response length). Client BankImportScreen.tsx now shows an actionable alert with 'Try Again' (re-calls handleAnalyse) and 'Use a Smaller Statement' (dismiss) buttons when parsedError.code === 'INVALID_PROVIDER_RESPONSE'. 502 error message copy updated to mention smaller/clearer statement.",
+      "tags": [
+        "bank-statement",
+        "gemini",
+        "parse-error",
+        "retry",
+        "ux"
+      ],
+      "related_bugs": [
+        "bug-027"
+      ],
+      "occurrences": 1,
+      "last_seen": "2026-04-21T22:45:00.000Z"
+    },
+    {
+      "id": "bug-076",
+      "timestamp": "2026-04-21T23:30:59.315Z",
+      "error_message": "Missing guard clause",
+      "file": "app/_layout.tsx",
+      "root_cause": "No early return/throw for edge case: !response",
+      "fix": "Added guard clause: if (!response)",
+      "tags": [
+        "auto-detected",
+        "guard-clause",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-04-21T23:30:59.315Z"
+    },
+    {
+      "id": "bug-077",
+      "timestamp": "2026-04-22T10:00:00.000Z",
+      "error_message": "Shake phone after exiting app — QuickExpense modal never opens when tapping notification",
+      "file": "app/_layout.tsx",
+      "root_cause": "addNotificationResponseReceivedListener is registered after mount. When app was fully killed, the notification response that relaunched it was delivered before the listener existed — tap was silently dropped. getLastNotificationResponseAsync() was never called.",
+      "fix": "Added Notifications.getLastNotificationResponseAsync() in the notification useEffect. Checks freshness (< 30s via notification.date * 1000) then calls setQuickExpenseVisible(true) if action === 'quick_expense'. Existing listener still handles backgrounded-app taps.",
+      "tags": [
+        "shake",
+        "notification",
+        "cold-start",
+        "quick-expense",
+        "user-reported"
+      ],
+      "related_bugs": [
+        "bug-024",
+        "bug-042"
+      ],
+      "occurrences": 1,
+      "last_seen": "2026-04-22T10:00:00.000Z"
+    },
+    {
+      "id": "bug-078",
+      "timestamp": "2026-04-23T00:16:53.848Z",
+      "error_message": "Incorrect value in code",
+      "file": "lib/subscriptionDetector.ts",
+      "root_cause": "Had 'monthly'",
+      "fix": "Changed to 'yearly'",
+      "tags": [
+        "auto-detected",
+        "wrong-value",
+        "ts"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-04-23T00:16:53.848Z"
+    },
+    {
+      "id": "bug-079",
+      "timestamp": "2026-04-23T00:17:22.147Z",
+      "error_message": "CSS fix: value, label",
+      "file": "components/SubscriptionConfirmModal.tsx",
+      "root_cause": "value: 'weekly' | 'biweekly' | 'monthly' → 'weekly' | 'biweekly' | 'monthly' | 'yearly'; label: 'Monthly', value: 'monthly' → 'Yearly', value: 'yearly'",
+      "fix": "Changed value: 'weekly' | 'biweekly' | 'monthly' → 'weekly' | 'biweekly' | 'monthly' | 'yearly'; label: 'Monthly', value: 'monthly' → 'Yearly', value: 'yearly'",
+      "tags": [
+        "auto-detected",
+        "style-fix",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-04-23T00:17:22.147Z"
+    },
+    {
+      "id": "bug-080",
+      "timestamp": "2026-04-23T00:17:25.179Z",
+      "error_message": "Null/undefined access in ",
+      "file": "components/BiometricVault.tsx",
+      "root_cause": "Property access on potentially null/undefined value",
+      "fix": "Added null safety (optional chaining or null check)",
+      "tags": [
+        "auto-detected",
+        "null-safety",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-04-23T00:17:25.179Z"
+    },
+    {
+      "id": "bug-081",
+      "timestamp": "2026-04-23T00:17:26.179Z",
+      "error_message": "Incorrect value in code",
+      "file": "components/SubscriptionConfirmModal.tsx",
+      "root_cause": "Had 'monthly'",
+      "fix": "Changed to 'yearly'",
+      "tags": [
+        "auto-detected",
+        "wrong-value",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 2,
+      "last_seen": "2026-04-23T00:17:31.741Z"
+    },
+    {
+      "id": "bug-082",
+      "timestamp": "2026-04-23T00:17:35.198Z",
+      "error_message": "Incorrect value in code",
+      "file": "components/SubscriptionCarousel.tsx",
+      "root_cause": "Had 'weekly'",
+      "fix": "Changed to 'yearly'",
+      "tags": [
+        "auto-detected",
+        "wrong-value",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 4,
+      "last_seen": "2026-04-23T00:17:45.960Z"
+    },
+    {
+      "id": "bug-083",
+      "timestamp": "2026-04-23T00:18:03.988Z",
+      "error_message": "Wrong reference: AuthProvider should be BiometricUnlockProvider",
+      "file": "app/_layout.tsx",
+      "root_cause": "Used \"AuthProvider\" instead of \"BiometricUnlockProvider\"",
+      "fix": "Changed AuthProvider → BiometricUnlockProvider",
+      "tags": [
+        "auto-detected",
+        "wrong-reference",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-04-23T00:18:03.988Z"
+    },
+    {
+      "id": "bug-084",
+      "timestamp": "2026-04-23T14:30:00.000Z",
+      "error_message": "No 'Yearly' billing cycle option in Log Subscription flow; yearly subs contribute wrong amount to summary card monthly total",
+      "file": "components/SubscriptionConfirmModal.tsx, components/SubscriptionCarousel.tsx, lib/subscriptionDetector.ts, lib/subscriptionBilling.ts",
+      "root_cause": "CYCLE_OPTIONS in both components only listed weekly/biweekly/monthly. TypeScript unions in Subscription, DetectedSubscription, confirmSubscription, getNextCycleDate, getNextBillingDate all excluded 'yearly'. monthlyTotal reducer had no yearly branch so yearly amounts would pass through as-is (no /12 normalisation). Summary subtitle hardcoded '· monthly'.",
+      "fix": "Added 'yearly' to all type unions across subscriptionDetector.ts and subscriptionBilling.ts. Added yearly date logic (same month/day next year, +1 year for getNextCycleDate). Added { label: 'Yearly', value: 'yearly' } chip to SubscriptionConfirmModal CYCLE_OPTIONS. Added 'yearly' to SubscriptionCarousel CYCLE_OPTIONS array and all useState/cast types. Updated monthlyTotal: weekly *4.33, biweekly *2.17, yearly /12, monthly unchanged. Updated summary subtitle to 'est. monthly' and sheet label to 'Est. Monthly Total'. Billing day picker label now shows 'year' for yearly cycle.",
+      "tags": [
+        "subscription",
+        "yearly",
+        "billing-cycle",
+        "ui",
+        "feature"
+      ],
+      "related_bugs": [
+        "bug-028",
+        "bug-053"
+      ],
+      "occurrences": 1,
+      "last_seen": "2026-04-23T14:30:00.000Z"
+    },
+    {
+      "id": "bug-085",
+      "timestamp": "2026-04-23T00:00:00.000Z",
+      "error_message": "BiometricVault covers success haptics/animation on deep-link join from cold start",
+      "file": "components/BiometricVault.tsx, context/BiometricUnlockContext.tsx, app/_layout.tsx, app/join-goal/[code].tsx",
+      "root_cause": "BiometricVault renders lock UI over all children on cold start. Join RPC resolved and fired Haptics before user had unlocked — haptic feedback was lost.",
+      "fix": "Added onUnlock?: () => void prop to BiometricVault (called in isLocked=false effect). Created BiometricUnlockContext (subscribe/notifyUnlock pub/sub). join-goal/[code].tsx uses vaultUnlockedRef + pendingHapticsRef: fires haptics immediately if already unlocked, otherwise defers via subscribe() listener.",
+      "tags": [
+        "biometric",
+        "deep-link",
+        "join-goal",
+        "haptics",
+        "cold-start",
+        "fix-1"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-04-23T00:00:00.000Z"
+    },
+    {
+      "id": "bug-086",
+      "timestamp": "2026-04-23T00:00:00.000Z",
+      "error_message": "After joining via deep link, user lands on goals index instead of the joined goal detail page",
+      "file": "app/join-goal/[code].tsx",
+      "root_cause": "goToGoalDetail() did router.replace('/(tabs)/goals') then setTimeout(100)+router.push — two navigations with a race-prone delay.",
+      "fix": "Single router.replace({ pathname: '/(tabs)/goals/[id]', params: { id: goalId } }) — direct navigation to goal detail, no intermediate stop.",
+      "tags": [
+        "navigation",
+        "join-goal",
+        "deep-link",
+        "fix-2"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-04-23T00:00:00.000Z"
+    },
+    {
+      "id": "bug-087",
+      "timestamp": "2026-04-23T00:00:00.000Z",
+      "error_message": "JoinGoalSheet shows no current progress before joining — user has no context on how far along the goal is",
+      "file": "components/JoinGoalSheet.tsx, supabase/migrations/20260423000001_goal_preview_by_code_rpc.sql",
+      "root_cause": "get_shared_goal_detail requires membership; no pre-join preview RPC existed.",
+      "fix": "Created get_goal_preview_by_code(TEXT) SECURITY DEFINER RPC returning name/emoji/target_amount/current_amount/percent_complete by invite_code (no membership check). JoinGoalSheet fetches on 6-char code completion (300ms debounce, immediate on prefill), shows emoji + name + '% complete · £X of £Y' line + progress bar above Join button.",
+      "tags": [
+        "join-goal",
+        "progress-preview",
+        "rpc",
+        "ux",
+        "fix-3"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-04-23T00:00:00.000Z"
+    },
+    {
+      "id": "bug-088",
+      "timestamp": "2026-04-23T00:25:53.192Z",
+      "error_message": "Null/undefined access in ",
+      "file": "supabase/functions/analyze-bank-statement/index.ts",
+      "root_cause": "Property access on potentially null/undefined value",
+      "fix": "Added null safety (optional chaining or null check)",
+      "tags": [
+        "auto-detected",
+        "null-safety",
+        "ts"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-04-23T00:25:53.192Z"
+    },
+    {
+      "id": "bug-089",
+      "timestamp": "2026-04-23T00:26:00.005Z",
+      "error_message": "Type error",
+      "file": "supabase/functions/analyze-bank-statement/index.ts",
+      "root_cause": "Missing or incorrect type annotation",
+      "fix": "Added type assertion/annotation",
+      "tags": [
+        "auto-detected",
+        "type-fix",
+        "ts"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-04-23T00:26:00.005Z"
+    },
+    {
+      "id": "bug-090",
+      "timestamp": "2026-04-23T00:26:29.993Z",
+      "error_message": "Significant refactor of ",
+      "file": "components/AIWhisper.tsx",
+      "root_cause": "4 lines replaced/restructured",
+      "fix": "Rewrote 18→29 lines (4 removed)",
+      "tags": [
+        "auto-detected",
+        "refactor",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-04-23T00:26:29.993Z"
+    },
+    {
+      "id": "bug-091",
+      "timestamp": "2026-04-23T00:26:43.657Z",
+      "error_message": "Missing error handling in unknown",
+      "file": "app/(tabs)/index.tsx",
+      "root_cause": "Code path had no error handling — exceptions would propagate uncaught",
+      "fix": "Added try/catch block",
+      "tags": [
+        "auto-detected",
+        "error-handling",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-04-23T00:26:43.657Z"
+    },
+    {
+      "id": "bug-092",
+      "timestamp": "2026-04-23T00:30:00.000Z",
+      "error_message": "Bank statement import fails with INVALID_PROVIDER_RESPONSE on all formats after gemini-2.5-flash switch",
+      "file": "supabase/functions/analyze-bank-statement/index.ts",
+      "root_cause": "gemini-2.5-flash has thinking mode enabled by default. Thinking tokens count against maxOutputTokens; on long/complex statements thinking eats the 24k budget leaving JSON empty or truncated. Commit 5bc0410 switched models without setting thinkingConfig.",
+      "fix": "Added thinkingConfig: { thinkingBudget: 0 } to generationConfig in callGemini (single site — both primary prompt and simplified retry route through it). Added diagnostic logging of thoughtsTokenCount + candidatesTokenCount + totalTokenCount + finishReason + prompt/pdf/readableText lengths under [analyze-bank-statement] tag for live-traffic verification. generationConfig cast to `any` because @google/generative-ai@0.24.1 typings lag runtime support for thinkingConfig.",
+      "tags": [
+        "gemini",
+        "thinking-mode",
+        "bank-import",
+        "regression",
+        "edge-function"
+      ],
+      "related_bugs": [
+        "bug-027",
+        "bug-075"
+      ],
+      "occurrences": 1,
+      "last_seen": "2026-04-23T00:30:00.000Z"
+    },
+    {
+      "id": "bug-093",
+      "timestamp": "2026-04-23T00:26:59.548Z",
+      "error_message": "Type error",
+      "file": "lib/subscription.ts",
+      "root_cause": "Missing or incorrect type annotation",
+      "fix": "Added type assertion/annotation",
+      "tags": [
+        "auto-detected",
+        "type-fix",
+        "ts"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-04-23T00:26:59.548Z"
+    },
+    {
+      "id": "bug-094",
+      "timestamp": "2026-04-23T00:27:24.809Z",
+      "error_message": "Null/undefined access in ",
+      "file": "lib/subscription.ts",
+      "root_cause": "Property access on potentially null/undefined value",
+      "fix": "Added null safety (optional chaining or null check) | Also: // FIX E — BUG-7: also re-sync if the detected cycle has cha; // monthly → yearly upgrade) so the subscriptions row is ref",
+      "tags": [
+        "auto-detected",
+        "null-safety",
+        "ts"
+      ],
+      "related_bugs": [],
+      "occurrences": 2,
+      "last_seen": "2026-04-23T00:28:27.857Z"
+    },
+    {
+      "id": "bug-095",
+      "timestamp": "2026-04-23T00:27:42.939Z",
+      "error_message": "Missing error handling in detectCycle",
+      "file": "lib/subscription.ts",
+      "root_cause": "Code path had no error handling — exceptions would propagate uncaught",
+      "fix": "Added try/catch block",
+      "tags": [
+        "auto-detected",
+        "error-handling",
+        "ts"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-04-23T00:27:42.939Z"
+    },
+    {
+      "id": "bug-096",
+      "timestamp": "2026-04-23T00:28:37.026Z",
+      "error_message": "Significant refactor of ",
+      "file": "supabase/functions/revenuecat-webhook/index.ts",
+      "root_cause": "3 lines replaced/restructured",
+      "fix": "Rewrote 5→7 lines (3 removed)",
+      "tags": [
+        "auto-detected",
+        "refactor",
+        "ts"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-04-23T00:28:37.026Z"
+    },
+    {
+      "id": "bug-097",
+      "timestamp": "2026-04-23T00:28:42.230Z",
+      "error_message": "Incorrect value in code",
+      "file": "components/onboarding/OnboardingFlow.tsx",
+      "root_cause": "Had 'annual'",
+      "fix": "Changed to 'yearly'",
+      "tags": [
+        "auto-detected",
+        "wrong-value",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-04-23T00:28:42.230Z"
+    },
+    {
+      "id": "bug-098",
+      "timestamp": "2026-04-23T00:28:53.410Z",
+      "error_message": "Incorrect value in code",
+      "file": "components/BankImportScreen.tsx",
+      "root_cause": "Had 'annual'",
+      "fix": "Changed to 'yearly'",
+      "tags": [
+        "auto-detected",
+        "wrong-value",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-04-23T00:28:53.410Z"
+    },
+    {
+      "id": "bug-100-fix-A",
+      "timestamp": "2026-04-23T15:00:00.000Z",
+      "error_message": "AI Whisper feels capped at ~3 insights/day for Pro users — refresh button returns the same cached insight until the clock crosses 12 or 18",
+      "file": "components/AIWhisper.tsx",
+      "root_cause": "Pro cache key was `${INSIGHT_STORAGE_KEY}_${userId}_${date}_${timeOfDay}` where timeOfDay was a Morning/Day/Evening bucket. Because a cache hit short-circuited the Gemini call, forceRefetch inside the same bucket returned the stored insight every time. Pro users mentally model 'Pro = unlimited' and saw the same 3 insights per day.",
+      "fix": "For Pro users, forceRefetch now uses a per-call nonce `${INSIGHT_STORAGE_KEY}_${userId}_pro_nonce_${Date.now()}` so the cache lookup always misses and the refresh button always generates a new insight. Pro passive loads use a per-day cache `${INSIGHT_STORAGE_KEY}_${userId}_pro_${date}` (no time-of-day bucketing) to still avoid hammering Gemini on dashboard re-mounts. Free-tier 1/day cap with WHISPER_FREE_MARKER_KEY is untouched.",
+      "tags": ["ai-whisper", "pro", "cache", "refresh", "fix-A", "bug-1a"],
+      "related_bugs": ["bug-fix5-whisper-daily-cap"],
+      "occurrences": 1,
+      "last_seen": "2026-04-23T15:00:00.000Z"
+    },
+    {
+      "id": "bug-101-fix-B",
+      "timestamp": "2026-04-23T15:05:00.000Z",
+      "error_message": "Weekly Recap paywall shown to Pro users on cold start when RevenueCat is slow or offline",
+      "file": "app/(tabs)/index.tsx",
+      "root_cause": "openWeeklyRecap() called getSubscriptionStatus() which has a 5s RevenueCat timeout and returns {isPro:false} on failure. If RC is cold-started or the network is slow/offline, a Pro user sees the paywall even though profiles.is_pro=true. This is gate-by-RC not gate-by-DB — it ignores the DB source of truth.",
+      "fix": "openWeeklyRecap now (1) short-circuits to Weekly Recap if RC says Pro AND writes optimistic cache @stashai:last_known_pro, (2) on RC=false falls back to a direct profiles.is_pro lookup against Supabase, (3) if DB also says free, checks @stashai:last_known_pro — if it was ever '1', grants optimistic access with a console.warn. Only if all three paths agree the user is free does the paywall show.",
+      "tags": ["paywall", "weekly-recap", "pro-gate", "revenuecat-timeout", "fix-B", "bug-1b"],
+      "related_bugs": ["bug-054", "bug-056"],
+      "occurrences": 1,
+      "last_seen": "2026-04-23T15:05:00.000Z"
+    },
+    {
+      "id": "bug-102-fix-C",
+      "timestamp": "2026-04-23T15:10:00.000Z",
+      "error_message": "Monthly audit / Subscription audit says 'Subscription audit requires a Pro subscription' for users with active Pro entitlement",
+      "file": "lib/subscription.ts",
+      "root_cause": "Server-side requireProUser() in supabase/functions/_shared/auth.ts reads profiles.is_pro. That column is written client-side by syncToSupabase which caught ALL errors silently in a try/catch with `if (__DEV__) console.error(...)`. Any of: client offline, first launch before sync, transient Supabase error — left profiles.is_pro=false on the server even though RevenueCat said Pro. When gemini-proxy hit monthly_audit it returned 402 PRO_REQUIRED, which lib/gemini_v2.ts:555 surfaced as the error string.",
+      "fix": "(1) syncToSupabase now retries the profile update once after 1s on failure, logs every failure with the [subscription-sync-failed] tag (regardless of __DEV__), and returns boolean success. (2) getSubscriptionStatus fires a background syncToSupabase whenever RC reports isPro:true but _lastSyncedProState disagrees (including cycle differences). This closes the window between RC saying Pro and the server seeing it.",
+      "tags": ["pro-entitlement", "requireProUser", "syncToSupabase", "server-gate", "monthly-audit", "fix-C", "bug-2"],
+      "related_bugs": ["bug-048"],
+      "occurrences": 1,
+      "last_seen": "2026-04-23T15:10:00.000Z"
+    },
+    {
+      "id": "bug-103-fix-D",
+      "timestamp": "2026-04-23T15:15:00.000Z",
+      "error_message": "Atlas '24h limit reached' shown to brand-new accounts with 0 messages sent",
+      "file": "lib/subscription.ts, supabase/migrations/20260423000002_reset_stale_atlas_windows.sql",
+      "root_cause": "Legacy/stale rows in profiles had atlas_messages_reset_at populated (future timestamp) while atlas_messages_this_month=0. canUseAtlas returned allowed:false with a countdown even though the user had never sent a message. Only one writer stamps reset_at (incrementAtlasCount), but some accounts had residual values from pre-rolling-window schema migrations.",
+      "fix": "(1) canUseAtlas now treats used===0 && resetAt!=null as a fresh quota — returns {allowed:true, used:0, limit:FREE_ATLAS_LIMIT, resetAt:null}. (2) Migration 20260423000002 performs one-time cleanup: UPDATE profiles SET atlas_messages_reset_at=NULL WHERE atlas_messages_this_month=0 AND atlas_messages_reset_at IS NOT NULL. The WHERE clause guarantees legitimate active windows (user sent >=1 msg in last 24h) are preserved.",
+      "tags": ["atlas", "canUseAtlas", "stale-quota", "rolling-window", "migration", "fix-D", "bug-4"],
+      "related_bugs": ["bug-044", "bug-050"],
+      "occurrences": 1,
+      "last_seen": "2026-04-23T15:15:00.000Z"
+    },
+    {
+      "id": "bug-104-fix-E",
+      "timestamp": "2026-04-23T15:20:00.000Z",
+      "error_message": "Yearly Stash Pro subscription does not appear in the tracked-subscriptions list on the dashboard",
+      "file": "lib/subscription.ts, supabase/functions/revenuecat-webhook/index.ts, components/onboarding/OnboardingFlow.tsx, components/BankImportScreen.tsx, supabase/migrations/20260423000003_normalize_subscription_cycle.sql",
+      "root_cause": "Three interlocking defects in syncStashProSubscription: (1) _lastSyncedProState cache key was (userId, isPro:bool) — a monthly→yearly upgrade kept isPro=true so the cache early-returned without touching the DB; (2) productId.toLowerCase().includes('year') failed for IDs like pro_1y or stash_pro:12m; (3) writer stored literal 'annual' but reader SubscriptionCarousel.tsx:265 filters on cycle==='yearly' — pure string mismatch hid yearly rows. Same substring detection was mirrored in revenuecat-webhook.",
+      "fix": "(1) Extended _lastSyncedProState cache key to (userId, isPro, cycle) so cycle changes bust the cache. (2) Added exported helper detectCycle(productId) in lib/subscription.ts using an explicit regex /(?:\\b(?:yearly|annual)\\b)|(?:[_.\\-:](?:yearly|annual|y|1y|12m))(?:$|[_.\\-:])|(?:[_.\\-:]?12m(?:$|[_.\\-:]))|(?:[_.\\-]1?y$)/i. Mirrored the same regex in supabase/functions/revenuecat-webhook/index.ts. (3) Standardised the writer on 'yearly' (removed the 'annual' remap at line 419). Updated OnboardingFlow.tsx:823 and BankImportScreen.tsx:423 which also wrote 'annual'. (4) Migration 20260423000003 rewrites legacy rows: UPDATE subscriptions SET cycle='yearly' WHERE cycle IN ('annual','yr','year').",
+      "tags": ["subscription", "yearly", "billing-cycle", "pro-sync", "revenuecat", "cycle-mismatch", "fix-E", "bug-7"],
+      "related_bugs": ["bug-084"],
+      "occurrences": 1,
+      "last_seen": "2026-04-23T15:20:00.000Z"
+    }
+  ]
+}

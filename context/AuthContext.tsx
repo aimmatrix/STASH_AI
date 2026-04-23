@@ -2,6 +2,7 @@ import * as AppleAuthentication from 'expo-apple-authentication';
 import * as AuthSession from 'expo-auth-session';
 import * as Notifications from 'expo-notifications';
 import * as WebBrowser from 'expo-web-browser';
+import NetInfo from '@react-native-community/netinfo';
 import { Session, User } from '@supabase/supabase-js';
 import { useRootNavigationState, useRouter, useSegments } from 'expo-router';
 import React, { createContext, useContext, useEffect, useState } from 'react';
@@ -94,65 +95,90 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     };
 
     useEffect(() => {
-        // Check current session — with a short timeout guard so the spinner
-        // never hangs indefinitely if Supabase is slow to respond. Cold
-        // starts on flaky networks were leaving users staring at a spinner
-        // for up to 10 seconds; 4 seconds is more than enough for a local
-        // session read, and the auth state listener will still update the
-        // UI once the network call finally resolves in the background.
-        let timedOut = false;
-        const checkSession = async () => {
-            const timeoutId = setTimeout(() => {
-                // Force loading to false so the user sees the app instead of a spinner.
-                // Also surface a banner so the user knows auth didn't fully load and
-                // can retry rather than being silently stuck in a logged-out state.
-                timedOut = true;
-                setSessionCheckTimedOut(true);
-                setIsLoading(false);
-            }, 4000);
+        // Check current session — with a timeout guard so the spinner never
+        // hangs indefinitely if Supabase is slow to respond. On cold start,
+        // SecureStore-backed session restore can take several seconds, so we
+        // give it 8 s before declaring a timeout, then retry once with 6 s.
+        // Only after both attempts fail AND NetInfo reports offline do we
+        // surface the AuthTimeoutBanner.
 
-            try {
-                const { data: { session }, error } = await supabase.auth.getSession();
-                if (error) {
-                    throw error;
-                }
-                setSession(session);
-                setUser(session?.user ?? null);
-                if (session?.user) {
-                    await fetchProfileStatus(session.user.id);
-                    posthog.identify(session.user.id, {
-                        $set: { email: session.user.email ?? '' },
-                        $set_once: { first_seen_at: session.user.created_at },
+        // Wraps supabase.auth.getSession() with a hard timeout.
+        // Resolves with the Session, null (no session), or the sentinel
+        // string 'TIMEOUT' if the call doesn't complete within timeoutMs.
+        const attemptGetSession = (timeoutMs: number): Promise<Session | null | 'TIMEOUT'> =>
+            new Promise<Session | null | 'TIMEOUT'>((resolve) => {
+                let done = false;
+                const to = setTimeout(() => {
+                    if (!done) { done = true; resolve('TIMEOUT'); }
+                }, timeoutMs);
+                supabase.auth.getSession()
+                    .then(({ data }) => {
+                        if (!done) { done = true; clearTimeout(to); resolve(data.session ?? null); }
+                    })
+                    .catch(() => {
+                        if (!done) { done = true; clearTimeout(to); resolve(null); }
                     });
-                    // initRevenueCat is non-critical — let it run without blocking the session check
-                    initRevenueCat(session.user.id).catch(() => {});
-                    registerPushToken(session.user.id).catch(() => {});
-                }
-            } catch (error: any) {
-                console.error('Auth Session Error:', error);
-                // If refresh token is invalid, sign out to clear state
-                if (error.message && (error.message.includes('Invalid Refresh Token') || error.message.includes('Refresh Token Not Found'))) {
-                    await supabase.auth.signOut();
-                    setSession(null);
-                    setUser(null);
-                    setHasCompletedOnboarding(null);
-                    Alert.alert('Session Expired', 'Your session has expired. Please log in again.');
-                }
-            } finally {
-                clearTimeout(timeoutId);
-                // If we got here before the timeout fired, clear the banner
-                // (the real call resolved — all good).
-                if (!timedOut) setSessionCheckTimedOut(false);
-                setIsLoading(false);
+            });
+
+        const checkSession = async () => {
+            // ── First attempt: 8 000 ms ─────────────────────────────────────
+            let result: Session | null | 'TIMEOUT' = await attemptGetSession(8000);
+
+            if (result === 'TIMEOUT') {
+                console.warn('[Auth] Initial session check timed out (8 s). Retrying with 6 s window…');
+                // ── Retry attempt: 6 000 ms ──────────────────────────────────
+                result = await attemptGetSession(6000);
             }
+
+            if (result === 'TIMEOUT') {
+                // Both attempts timed out — gate banner on connectivity
+                const netState = await NetInfo.fetch();
+                if (netState.isConnected === false) {
+                    // Confirmed offline: surface the banner
+                    setSessionCheckTimedOut(true);
+                    setIsLoading(false);
+                } else {
+                    // Online but slow — keep spinner; onAuthStateChange will resolve later
+                    console.warn('[Auth] Both session checks timed out but device appears online. Keeping loader; waiting for onAuthStateChange.');
+                    // isLoading stays true intentionally — onAuthStateChange will call setIsLoading(false)
+                }
+                return;
+            }
+
+            // Session resolved successfully
+            const resolvedSession = result as Session | null;
+            setSession(resolvedSession);
+            setUser(resolvedSession?.user ?? null);
+            setSessionCheckTimedOut(false);
+
+            if (resolvedSession?.user) {
+                try {
+                    await fetchProfileStatus(resolvedSession.user.id);
+                } catch { /* non-fatal */ }
+                posthog.identify(resolvedSession.user.id, {
+                    $set: { email: resolvedSession.user.email ?? '' },
+                    $set_once: { first_seen_at: resolvedSession.user.created_at },
+                });
+                initRevenueCat(resolvedSession.user.id).catch(() => {});
+                registerPushToken(resolvedSession.user.id).catch(() => {});
+            }
+
+            setIsLoading(false);
         };
 
         checkSession();
 
-        // Listen for auth changes
+        // Listen for auth changes.
+        // Also serves as the fallback resolver for the "online but slow" path
+        // where both getSession() timeouts expired — when this fires we clear
+        // sessionCheckTimedOut and finish loading so navigation can proceed.
         const { data: { subscription } } = supabase.auth.onAuthStateChange(async (_event, session) => {
             setSession(session);
             setUser(session?.user ?? null);
+            // Clear any timeout banner that may have been set, and ensure
+            // isLoading is false so the UI can proceed.
+            setSessionCheckTimedOut(false);
+            setIsLoading(false);
 
             if (session?.user) {
                 await fetchProfileStatus(session.user.id);

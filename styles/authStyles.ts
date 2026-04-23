@@ -40,6 +40,33 @@ export const authStyles = StyleSheet.create({
         fontSize: 16,
         color: '#FFFFFF',
     },
+    inputRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        backgroundColor: '#1A1A1A',
+        borderWidth: 1,
+        borderColor: '#2A2A2A',
+        borderRadius: 12,
+        paddingLeft: 16,
+        paddingRight: 10,
+    },
+    inputField: {
+        flex: 1,
+        paddingVertical: 14,
+        fontSize: 16,
+        color: '#FFFFFF',
+    },
+    inputToggle: {
+        minWidth: 48,
+        paddingVertical: 8,
+        paddingHorizontal: 6,
+        alignItems: 'center',
+    },
+    inputToggleText: {
+        color: '#10B981',
+        fontSize: 14,
+        fontWeight: '600',
+    },
     errorContainer: {
         backgroundColor: '#2D1515',
         borderRadius: 8,

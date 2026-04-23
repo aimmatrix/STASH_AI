@@ -1,5 +1,5 @@
 import * as Haptics from 'expo-haptics';
-import { Calendar, Check, ChevronDown, RefreshCw } from 'lucide-react-native';
+import { Calendar, Check, ChevronDown, CreditCard } from 'lucide-react-native';
 import React, { useState } from 'react';
 import {
     ActivityIndicator,
@@ -26,10 +26,11 @@ interface SubscriptionConfirmModalProps {
     onDismiss: () => void;
 }
 
-const CYCLE_OPTIONS: { label: string; value: 'weekly' | 'biweekly' | 'monthly' }[] = [
+const CYCLE_OPTIONS: { label: string; value: 'weekly' | 'biweekly' | 'monthly' | 'yearly' }[] = [
     { label: 'Weekly', value: 'weekly' },
     { label: 'Bi-weekly', value: 'biweekly' },
     { label: 'Monthly', value: 'monthly' },
+    { label: 'Yearly', value: 'yearly' },
 ];
 
 export function SubscriptionConfirmModal({
@@ -41,13 +42,12 @@ export function SubscriptionConfirmModal({
     onDismiss,
 }: SubscriptionConfirmModalProps) {
     const [billingDay, setBillingDay] = useState(subscription?.estimatedBillingDay || 1);
-    const [cycle, setCycle] = useState<'weekly' | 'biweekly' | 'monthly'>(
+    const [cycle, setCycle] = useState<'weekly' | 'biweekly' | 'monthly' | 'yearly'>(
         subscription?.suggestedCycle || 'monthly'
     );
     const [saving, setSaving] = useState(false);
     const [showDayPicker, setShowDayPicker] = useState(false);
 
-    // Sync state when subscription changes
     React.useEffect(() => {
         if (subscription) {
             setBillingDay(subscription.estimatedBillingDay);
@@ -93,49 +93,62 @@ export function SubscriptionConfirmModal({
         >
             <Pressable style={styles.overlay} onPress={onDismiss}>
                 <View style={styles.card} onStartShouldSetResponder={() => true}>
-                    {/* Header */}
+
+                    {/* ── Header ── */}
                     <View style={styles.header}>
-                        <RefreshCw size={20} color="#10B981" />
-                        <Text style={styles.headerTitle}>Confirm Subscription</Text>
-                    </View>
-
-                    {/* Merchant & Amount */}
-                    <View style={styles.summaryRow}>
-                        <View>
-                            <Text style={styles.merchantName}>{subscription.merchant}</Text>
-                            <Text style={styles.merchantCategory}>{subscription.category}</Text>
+                        <View style={styles.headerIconWrap}>
+                            <CreditCard size={16} color="#10B981" strokeWidth={2} />
                         </View>
-                        <Text style={styles.amountText}>
-                            {formatMoney(subscription.amount, currencyCode as CurrencyCode)}
-                        </Text>
+                        <View style={styles.headerText}>
+                            <Text style={styles.headerEyebrow}>Recurring charge detected</Text>
+                            <Text style={styles.headerTitle}>Confirm Subscription</Text>
+                        </View>
                     </View>
 
-                    <View style={styles.detailRow}>
-                        <Text style={styles.detailLabel}>
-                            Seen {subscription.occurrences} times in 60 days
+                    {/* ── Merchant Hero Block ── */}
+                    <View style={styles.merchantBlock}>
+                        <View style={styles.merchantLeft}>
+                            <Text style={styles.merchantName}>{subscription.merchant}</Text>
+                            <View style={styles.categoryPill}>
+                                <Text style={styles.categoryPillText}>{subscription.category}</Text>
+                            </View>
+                        </View>
+                        <View style={styles.amountBlock}>
+                            <Text style={styles.amountText}>
+                                {formatMoney(subscription.amount, currencyCode as CurrencyCode)}
+                            </Text>
+                            <Text style={styles.amountSub}>per cycle</Text>
+                        </View>
+                    </View>
+
+                    {/* Occurrences note */}
+                    <View style={styles.occurrenceRow}>
+                        <View style={styles.occurrenceDot} />
+                        <Text style={styles.occurrenceText}>
+                            Seen {subscription.occurrences}× in the last 60 days
                         </Text>
                     </View>
 
                     <View style={styles.divider} />
 
-                    {/* Billing Day */}
+                    {/* ── Billing Day ── */}
                     <View style={styles.field}>
                         <Text style={styles.fieldLabel}>Billing Day</Text>
                         <Pressable
-                            style={styles.picker}
+                            style={({ pressed }) => [styles.picker, pressed && { opacity: 0.8 }]}
                             onPress={() => setShowDayPicker(true)}
                         >
                             <View style={styles.pickerContent}>
-                                <Calendar size={16} color="#10B981" />
+                                <Calendar size={15} color="#10B981" />
                                 <Text style={styles.pickerText}>
-                                    {getOrdinal(billingDay)} of each {cycle === 'monthly' ? 'month' : 'period'}
+                                    {getOrdinal(billingDay)} of each {cycle === 'monthly' ? 'month' : cycle === 'yearly' ? 'year' : 'period'}
                                 </Text>
                             </View>
-                            <ChevronDown size={18} color="#666666" />
+                            <ChevronDown size={16} color="#6B7280" />
                         </Pressable>
                     </View>
 
-                    {/* Cycle */}
+                    {/* ── Billing Cycle ── */}
                     <View style={styles.field}>
                         <Text style={styles.fieldLabel}>Billing Cycle</Text>
                         <View style={styles.cycleRow}>
@@ -161,9 +174,12 @@ export function SubscriptionConfirmModal({
                         </View>
                     </View>
 
-                    {/* Actions */}
+                    {/* ── Actions ── */}
                     <View style={styles.actions}>
-                        <Pressable style={styles.cancelButton} onPress={onDismiss}>
+                        <Pressable
+                            style={({ pressed }) => [styles.cancelButton, pressed && { opacity: 0.75 }]}
+                            onPress={onDismiss}
+                        >
                             <Text style={styles.cancelText}>Not Now</Text>
                         </Pressable>
                         <Pressable
@@ -181,7 +197,7 @@ export function SubscriptionConfirmModal({
                 </View>
             </Pressable>
 
-            {/* Day Picker Modal */}
+            {/* ── Day Picker Modal ── */}
             <Modal
                 visible={showDayPicker}
                 transparent
@@ -199,17 +215,24 @@ export function SubscriptionConfirmModal({
                             keyExtractor={(item) => String(item)}
                             renderItem={({ item }) => (
                                 <Pressable
-                                    style={styles.dayOption}
+                                    style={({ pressed }) => [
+                                        styles.dayOption,
+                                        billingDay === item && styles.dayOptionActive,
+                                        pressed && { opacity: 0.7 },
+                                    ]}
                                     onPress={() => {
                                         setBillingDay(item);
                                         setShowDayPicker(false);
                                     }}
                                 >
-                                    <Text style={styles.dayOptionText}>
+                                    <Text style={[
+                                        styles.dayOptionText,
+                                        billingDay === item && styles.dayOptionTextActive,
+                                    ]}>
                                         {getOrdinal(item)}
                                     </Text>
                                     {billingDay === item && (
-                                        <Check size={18} color="#10B981" />
+                                        <Check size={16} color="#10B981" />
                                     )}
                                 </Pressable>
                             )}
@@ -226,85 +249,153 @@ const styles = StyleSheet.create({
         flex: 1,
         justifyContent: 'center',
         alignItems: 'center',
-        backgroundColor: 'rgba(0, 0, 0, 0.8)',
+        backgroundColor: 'rgba(0, 0, 0, 0.75)',
     },
+
+    // ── Main Card ──
     card: {
         width: '88%',
-        backgroundColor: '#0A0A0A',
-        borderRadius: 20,
-        padding: 24,
+        backgroundColor: '#0E1520',
+        borderRadius: 22,
+        padding: 22,
         borderWidth: 1,
-        borderColor: '#1A1A1A',
+        borderColor: '#1E2D42',
     },
+
+    // ── Header ──
     header: {
         flexDirection: 'row',
         alignItems: 'center',
-        gap: 10,
+        gap: 12,
         marginBottom: 20,
     },
+    headerIconWrap: {
+        width: 38,
+        height: 38,
+        borderRadius: 11,
+        backgroundColor: 'rgba(16, 185, 129, 0.1)',
+        borderWidth: 1,
+        borderColor: 'rgba(16, 185, 129, 0.2)',
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    headerText: {
+        gap: 2,
+    },
+    headerEyebrow: {
+        fontSize: 11,
+        color: '#6B7280',
+        fontFamily: 'Inter_500Medium',
+        textTransform: 'uppercase',
+        letterSpacing: 0.5,
+    },
     headerTitle: {
-        fontSize: 18,
-        color: '#FFFFFF',
+        fontSize: 16,
+        color: '#F9FAFB',
         fontWeight: '700',
         fontFamily: 'Inter_700Bold',
     },
-    summaryRow: {
+
+    // ── Merchant Block ──
+    merchantBlock: {
         flexDirection: 'row',
         justifyContent: 'space-between',
-        alignItems: 'center',
-        marginBottom: 8,
+        alignItems: 'flex-start',
+        backgroundColor: '#131E2E',
+        borderRadius: 14,
+        padding: 16,
+        marginBottom: 12,
+        borderWidth: 1,
+        borderColor: '#1E2D42',
+    },
+    merchantLeft: {
+        flex: 1,
+        gap: 8,
     },
     merchantName: {
-        fontSize: 16,
-        color: '#FFFFFF',
-        fontWeight: '600',
+        fontSize: 18,
+        color: '#F9FAFB',
+        fontWeight: '700',
+        fontFamily: 'Inter_700Bold',
+    },
+    categoryPill: {
+        alignSelf: 'flex-start',
+        backgroundColor: 'rgba(16, 185, 129, 0.1)',
+        borderRadius: 6,
+        paddingHorizontal: 8,
+        paddingVertical: 3,
+        borderWidth: 1,
+        borderColor: 'rgba(16, 185, 129, 0.18)',
+    },
+    categoryPillText: {
+        fontSize: 11,
+        color: '#10B981',
         fontFamily: 'Inter_600SemiBold',
     },
-    merchantCategory: {
-        fontSize: 12,
-        color: '#666666',
-        fontFamily: 'Inter_400Regular',
-        marginTop: 2,
+    amountBlock: {
+        alignItems: 'flex-end',
     },
     amountText: {
         fontSize: 22,
         color: '#10B981',
         fontWeight: '700',
         fontFamily: 'Inter_700Bold',
+        letterSpacing: -0.5,
     },
-    detailRow: {
-        marginBottom: 16,
+    amountSub: {
+        fontSize: 11,
+        color: '#6B7280',
+        fontFamily: 'Inter_400Regular',
+        marginTop: 2,
     },
-    detailLabel: {
+
+    // ── Occurrences ──
+    occurrenceRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 7,
+        marginBottom: 18,
+        paddingHorizontal: 2,
+    },
+    occurrenceDot: {
+        width: 5,
+        height: 5,
+        borderRadius: 2.5,
+        backgroundColor: '#374151',
+    },
+    occurrenceText: {
         fontSize: 12,
-        color: '#555555',
+        color: '#6B7280',
         fontFamily: 'Inter_400Regular',
     },
+
     divider: {
         height: 1,
-        backgroundColor: '#1A1A1A',
-        marginBottom: 20,
-    },
-    field: {
+        backgroundColor: '#1E2D42',
         marginBottom: 18,
     },
+
+    // ── Fields ──
+    field: {
+        marginBottom: 16,
+    },
     fieldLabel: {
-        fontSize: 13,
-        color: '#888888',
+        fontSize: 11,
+        color: '#6B7280',
         fontFamily: 'Inter_600SemiBold',
         marginBottom: 8,
         textTransform: 'uppercase',
-        letterSpacing: 0.5,
+        letterSpacing: 0.6,
     },
     picker: {
         flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'space-between',
-        backgroundColor: '#111111',
+        backgroundColor: '#131E2E',
         borderRadius: 12,
-        padding: 14,
+        padding: 13,
         borderWidth: 1,
-        borderColor: '#222222',
+        borderColor: '#1E2D42',
     },
     pickerContent: {
         flexDirection: 'row',
@@ -313,21 +404,23 @@ const styles = StyleSheet.create({
     },
     pickerText: {
         fontSize: 14,
-        color: '#FFFFFF',
+        color: '#E5E7EB',
         fontFamily: 'Inter_400Regular',
     },
+
+    // ── Cycle Chips ──
     cycleRow: {
         flexDirection: 'row',
         gap: 8,
     },
     cycleChip: {
         flex: 1,
-        paddingVertical: 10,
+        paddingVertical: 11,
         borderRadius: 10,
         alignItems: 'center',
-        backgroundColor: '#111111',
+        backgroundColor: '#131E2E',
         borderWidth: 1,
-        borderColor: '#222222',
+        borderColor: '#1E2D42',
     },
     cycleChipActive: {
         backgroundColor: '#10B981',
@@ -335,41 +428,44 @@ const styles = StyleSheet.create({
     },
     cycleChipText: {
         fontSize: 13,
-        color: '#888888',
+        color: '#6B7280',
         fontFamily: 'Inter_600SemiBold',
     },
     cycleChipTextActive: {
         color: '#000000',
         fontWeight: '700',
+        fontFamily: 'Inter_700Bold',
     },
+
+    // ── Actions ──
     actions: {
         flexDirection: 'row',
-        gap: 12,
-        marginTop: 8,
+        gap: 10,
+        marginTop: 6,
     },
     cancelButton: {
         flex: 1,
         paddingVertical: 14,
         borderRadius: 12,
         alignItems: 'center',
-        backgroundColor: '#111111',
+        backgroundColor: '#131E2E',
         borderWidth: 1,
-        borderColor: '#222222',
+        borderColor: '#1E2D42',
     },
     cancelText: {
         fontSize: 14,
-        color: '#888888',
+        color: '#9CA3AF',
         fontFamily: 'Inter_600SemiBold',
     },
     confirmButton: {
-        flex: 1.5,
+        flex: 1.6,
         paddingVertical: 14,
         borderRadius: 12,
         alignItems: 'center',
         backgroundColor: '#10B981',
     },
     buttonDisabled: {
-        opacity: 0.7,
+        opacity: 0.6,
     },
     confirmText: {
         fontSize: 14,
@@ -377,21 +473,23 @@ const styles = StyleSheet.create({
         fontWeight: '700',
         fontFamily: 'Inter_700Bold',
     },
+
+    // ── Day Picker ──
     dayPickerCard: {
         width: '75%',
         maxHeight: '60%',
-        backgroundColor: '#0A0A0A',
-        borderRadius: 16,
+        backgroundColor: '#0E1520',
+        borderRadius: 18,
         padding: 20,
         borderWidth: 1,
-        borderColor: '#1A1A1A',
+        borderColor: '#1E2D42',
     },
     dayPickerTitle: {
-        fontSize: 16,
-        color: '#FFFFFF',
+        fontSize: 15,
+        color: '#F9FAFB',
         fontWeight: '700',
         fontFamily: 'Inter_700Bold',
-        marginBottom: 16,
+        marginBottom: 14,
         textAlign: 'center',
     },
     dayOption: {
@@ -399,13 +497,19 @@ const styles = StyleSheet.create({
         justifyContent: 'space-between',
         alignItems: 'center',
         paddingVertical: 12,
-        paddingHorizontal: 16,
-        borderBottomWidth: 1,
-        borderBottomColor: '#111111',
+        paddingHorizontal: 12,
+        borderRadius: 8,
+    },
+    dayOptionActive: {
+        backgroundColor: 'rgba(16, 185, 129, 0.08)',
     },
     dayOptionText: {
         fontSize: 15,
-        color: '#FFFFFF',
+        color: '#D1D5DB',
         fontFamily: 'Inter_400Regular',
+    },
+    dayOptionTextActive: {
+        color: '#10B981',
+        fontFamily: 'Inter_600SemiBold',
     },
 });

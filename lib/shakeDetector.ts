@@ -2,17 +2,27 @@ import { AppState, AppStateStatus } from 'react-native';
 import { Accelerometer } from 'expo-sensors';
 import * as Notifications from 'expo-notifications';
 
-// Acceleration magnitude threshold to classify as a shake (in G — 1G = 9.8 m/s²)
-const SHAKE_THRESHOLD = 1.8;
-// Minimum ms between consecutive shake triggers (debounce)
-const SHAKE_COOLDOWN_MS = 1200;
-// Longer cooldown for background notifications to avoid spam
-const BACKGROUND_COOLDOWN_MS = 5000;
+// Per-spike magnitude threshold (G — 1G = 9.8 m/s²). Retuned 2026-04-21: 3 spikes ≥ 1.7G within 700ms at 20 Hz sampling to reduce accidental triggers.
+const SHAKE_THRESHOLD = 1.7;
+// Number of qualifying spikes required within the window
+const REQUIRED_SPIKES = 3;
+// Time window in which REQUIRED_SPIKES must all occur (ms)
+const SHAKE_WINDOW_MS = 700;
+// Minimum gap between counted spikes — avoids counting multiple readings of the same peak
+const MIN_SPIKE_GAP_MS = 50;
+// Cooldown after a foreground trigger fires
+const SHAKE_COOLDOWN_MS = 2500;
+// Cooldown after a background notification fires
+const BACKGROUND_COOLDOWN_MS = 8000;
+// How long to ignore shakes after the app returns to foreground (phone-pickup guard)
+const RESUME_GUARD_MS = 800;
 
 type ShakeCallback = () => void;
 
 let lastShakeAt = 0;
 let lastBackgroundShakeAt = 0;
+let recentSpikeTimes: number[] = [];
+let resumeGuardUntil = 0;
 let subscription: ReturnType<typeof Accelerometer.addListener> | null = null;
 let appStateSubscription: ReturnType<typeof AppState.addEventListener> | null = null;
 let isAppActive = AppState.currentState === 'active';
@@ -41,18 +51,32 @@ async function sendQuickExpenseNotification() {
 }
 
 function handleAcceleration({ x, y, z }: { x: number; y: number; z: number }) {
-    // Subtract gravity (device at rest reads ~1G on one axis)
     const magnitude = Math.sqrt(x * x + y * y + z * z);
+    const now = Date.now();
+
+    // Skip during the post-resume guard window to prevent phone-pickup false triggers
+    if (now < resumeGuardUntil) return;
 
     if (magnitude > SHAKE_THRESHOLD) {
-        const now = Date.now();
-        if (now - lastShakeAt > SHAKE_COOLDOWN_MS) {
-            lastShakeAt = now;
+        // Prune spikes outside the detection window
+        recentSpikeTimes = recentSpikeTimes.filter(t => now - t < SHAKE_WINDOW_MS);
+
+        // Avoid double-counting the same peak (accelerometer fires at 10 Hz)
+        const lastSpike = recentSpikeTimes[recentSpikeTimes.length - 1];
+        if (!lastSpike || now - lastSpike >= MIN_SPIKE_GAP_MS) {
+            recentSpikeTimes.push(now);
+        }
+
+        if (recentSpikeTimes.length >= REQUIRED_SPIKES) {
+            recentSpikeTimes = []; // reset window after a qualifying gesture
+
             if (isAppActive) {
-                // App is in foreground — trigger the in-app modal
-                listeners.forEach((cb) => cb());
+                if (now - lastShakeAt > SHAKE_COOLDOWN_MS) {
+                    lastShakeAt = now;
+                    listeners.forEach((cb) => cb());
+                }
             } else {
-                // App is in background — send a notification
+                // Background — fire notification (best-effort; OS may suspend accelerometer)
                 sendQuickExpenseNotification();
             }
         }
@@ -60,7 +84,15 @@ function handleAcceleration({ x, y, z }: { x: number; y: number; z: number }) {
 }
 
 function handleAppStateChange(nextState: AppStateStatus) {
+    const wasActive = isAppActive;
     isAppActive = nextState === 'active';
+
+    if (!wasActive && isAppActive) {
+        // Returning to foreground — clear spike history and ignore motion briefly
+        // so picking up the phone doesn't count as a shake
+        resumeGuardUntil = Date.now() + RESUME_GUARD_MS;
+        recentSpikeTimes = [];
+    }
 }
 
 /**
@@ -68,7 +100,7 @@ function handleAppStateChange(nextState: AppStateStatus) {
  */
 export function startShakeDetector(): void {
     if (subscription) return; // already running
-    Accelerometer.setUpdateInterval(100); // 10 Hz — enough to catch a shake
+    Accelerometer.setUpdateInterval(50); // 20 Hz — faster sampling catches short shake bursts
     subscription = Accelerometer.addListener(handleAcceleration);
     appStateSubscription = AppState.addEventListener('change', handleAppStateChange);
     isAppActive = AppState.currentState === 'active';
@@ -83,6 +115,7 @@ export function stopShakeDetector(): void {
     appStateSubscription?.remove();
     appStateSubscription = null;
     listeners.clear();
+    recentSpikeTimes = [];
 }
 
 /**

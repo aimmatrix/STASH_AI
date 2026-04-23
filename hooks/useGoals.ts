@@ -47,6 +47,7 @@ export function useGoals() {
     const [refreshing, setRefreshing] = useState(false);
     const [currencySymbol, setCurrencySymbol] = useState(IS_DEMO ? '£' : '$');
     const [currencyCode, setCurrencyCode] = useState(IS_DEMO ? 'GBP' : 'USD');
+    const [viewerUserId, setViewerUserId] = useState<string | null>(null);
 
     const calculatePercentage = (current: number | null | undefined, target: number | null | undefined): number => {
         const t = Number(target) || 0;
@@ -70,11 +71,14 @@ export function useGoals() {
             const { data: { user } } = await supabase.auth.getUser();
 
             if (!user) {
+                setViewerUserId(null);
                 setGoals([]);
                 setLoading(false);
                 setRefreshing(false);
                 return;
             }
+
+            setViewerUserId(user.id);
 
             const [
                 { data: profile },
@@ -299,40 +303,60 @@ export function useGoals() {
 
     // Realtime backstop: refetch whenever owned goals or shared-goal memberships change.
     useEffect(() => {
-        if (IS_DEMO) return;
-        let isActive = true;
-        let goalsChannel: ReturnType<typeof supabase.channel> | null = null;
-        let membershipsChannel: ReturnType<typeof supabase.channel> | null = null;
+        if (IS_DEMO || !viewerUserId) return;
 
-        supabase.auth.getUser().then(({ data: { user } }) => {
-            if (!isActive || !user) return;
+        const goalsChannel = supabase
+            .channel(`goals-${viewerUserId}`)
+            .on(
+                'postgres_changes',
+                { event: '*', schema: 'public', table: 'goals', filter: `user_id=eq.${viewerUserId}` },
+                () => fetchGoals(true),
+            )
+            .subscribe();
 
-            goalsChannel = supabase
-                .channel(`goals-${user.id}`)
-                .on(
-                    'postgres_changes',
-                    { event: '*', schema: 'public', table: 'goals', filter: `user_id=eq.${user.id}` },
-                    () => fetchGoals(true),
-                )
-                .subscribe();
-
-            membershipsChannel = supabase
-                .channel(`goal-memberships-${user.id}`)
-                .on(
-                    'postgres_changes',
-                    { event: '*', schema: 'public', table: 'goal_contributors', filter: `user_id=eq.${user.id}` },
-                    () => fetchGoals(true),
-                )
-                .subscribe();
-        });
+        const membershipsChannel = supabase
+            .channel(`goal-memberships-${viewerUserId}`)
+            .on(
+                'postgres_changes',
+                { event: '*', schema: 'public', table: 'goal_contributors', filter: `user_id=eq.${viewerUserId}` },
+                () => fetchGoals(true),
+            )
+            .subscribe();
 
         return () => {
-            isActive = false;
-
-            if (goalsChannel) supabase.removeChannel(goalsChannel);
-            if (membershipsChannel) supabase.removeChannel(membershipsChannel);
+            supabase.removeChannel(goalsChannel);
+            supabase.removeChannel(membershipsChannel);
         };
-    }, [fetchGoals]);
+    }, [fetchGoals, viewerUserId]);
+
+    // For shared goals you joined but do not own, other members update the
+    // creator's goal row, so listen to per-goal contribution activity as well.
+    useEffect(() => {
+        if (IS_DEMO || !viewerUserId) return;
+
+        const joinedSharedGoalIds = goals
+            .filter((goal) => goal.is_shared && goal.user_id !== viewerUserId)
+            .map((goal) => goal.id);
+
+        if (joinedSharedGoalIds.length === 0) return;
+
+        const contributionChannels = joinedSharedGoalIds.map((goalId) => (
+            supabase
+                .channel(`goal-contributions-${viewerUserId}-${goalId}`)
+                .on(
+                    'postgres_changes',
+                    { event: '*', schema: 'public', table: 'goal_contributions', filter: `goal_id=eq.${goalId}` },
+                    () => fetchGoals(true),
+                )
+                .subscribe()
+        ));
+
+        return () => {
+            contributionChannels.forEach((channel) => {
+                supabase.removeChannel(channel);
+            });
+        };
+    }, [fetchGoals, goals, viewerUserId]);
 
     const refetch = useCallback(() => fetchGoals(true), [fetchGoals]);
 

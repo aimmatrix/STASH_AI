@@ -1,7 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Haptics from 'expo-haptics';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
     ActivityIndicator,
     Pressable,
@@ -11,6 +11,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useAuth } from '../../context/AuthContext';
+import { useBiometricUnlock } from '../../context/BiometricUnlockContext';
 import { emitGoalsChanged } from '../../lib/goals';
 import { supabase } from '../../lib/supabase';
 
@@ -30,11 +31,29 @@ export default function JoinGoalScreen() {
     const { code } = useLocalSearchParams<{ code: string }>();
     const { user } = useAuth();
     const router = useRouter();
+    const { subscribe } = useBiometricUnlock();
 
     const [state, setState] = useState<JoinState>('loading');
     const [goalName, setGoalName] = useState('');
     const [goalEmoji, setGoalEmoji] = useState('🎯');
     const [goalId, setGoalId] = useState('');
+
+    // FIX 1: track whether haptics/animation has fired yet; defer until vault unlocks
+    const pendingHapticsRef = useRef(false);
+    const vaultUnlockedRef = useRef(false);
+
+    useEffect(() => {
+        // Subscribe to biometric unlock events. When the vault unlocks:
+        // if we already have a pending success, fire the haptics then.
+        const unsub = subscribe(() => {
+            vaultUnlockedRef.current = true;
+            if (pendingHapticsRef.current) {
+                pendingHapticsRef.current = false;
+                Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+            }
+        });
+        return unsub;
+    }, [subscribe]);
 
     useEffect(() => {
         if (!code) {
@@ -93,12 +112,19 @@ export default function JoinGoalScreen() {
 
                     default:
                         if (data?.success) {
-                            await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+                            // FIX 1: only fire haptics immediately if vault is already unlocked;
+                            // otherwise defer until the onUnlock event fires.
                             emitGoalsChanged({ reason: 'joined', goalId: data.goal_id });
                             setGoalEmoji(data.goal_emoji || '🎯');
                             setGoalName(data.goal_name || '');
                             setGoalId(data.goal_id || '');
                             setState('success');
+
+                            if (vaultUnlockedRef.current) {
+                                Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+                            } else {
+                                pendingHapticsRef.current = true;
+                            }
                         } else {
                             setState('error');
                         }
@@ -115,11 +141,12 @@ export default function JoinGoalScreen() {
 
     const goToGoals = () => router.replace('/(tabs)/goals');
 
+    // FIX 2: navigate directly to the goal detail page without an intermediate
+    // redirect to the goals index. We use replace so the join-goal screen is
+    // removed from the stack — the user cannot go "back" to the join screen.
     const goToGoalDetail = () => {
         if (goalId) {
-            // Navigate to goals tab first, then push detail
-            router.replace('/(tabs)/goals');
-            setTimeout(() => router.push({ pathname: '/(tabs)/goals/[id]', params: { id: goalId } }), 100);
+            router.replace({ pathname: '/(tabs)/goals/[id]', params: { id: goalId } });
         } else {
             goToGoals();
         }

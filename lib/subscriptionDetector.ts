@@ -9,7 +9,7 @@ export interface DetectedSubscription {
     averageAmount: number;
     lastSeen: string;
     estimatedBillingDay: number;
-    suggestedCycle: 'weekly' | 'biweekly' | 'monthly';
+    suggestedCycle: 'weekly' | 'biweekly' | 'monthly' | 'yearly';
 }
 
 export interface Subscription {
@@ -19,7 +19,7 @@ export interface Subscription {
     amount: number;
     category: string;
     billing_day: number;
-    cycle: 'weekly' | 'biweekly' | 'monthly';
+    cycle: 'weekly' | 'biweekly' | 'monthly' | 'yearly';
     next_billing_date: string;
     is_active: boolean;
     created_at: string;
@@ -111,7 +111,7 @@ export async function detectRecurringPayments(): Promise<DetectedSubscription[]>
         const billingDay = lastDate.getDate();
 
         // Estimate cycle based on average gap
-        let suggestedCycle: 'weekly' | 'biweekly' | 'monthly' = 'monthly';
+        let suggestedCycle: 'weekly' | 'biweekly' | 'monthly' | 'yearly' = 'monthly';
         if (group.dates.length >= 2) {
             const gaps: number[] = [];
             for (let i = 1; i < group.dates.length; i++) {
@@ -151,7 +151,7 @@ export async function confirmSubscription(
     amount: number,
     category: string,
     billingDay: number,
-    cycle: 'weekly' | 'biweekly' | 'monthly',
+    cycle: 'weekly' | 'biweekly' | 'monthly' | 'yearly',
     nextBillingDateOverride?: Date
 ): Promise<boolean> {
     const { data: { user } } = await supabase.auth.getUser();
@@ -230,7 +230,7 @@ export async function getUpcomingSubscriptionTotal(withinDays: number = 7): Prom
     return upcoming.reduce((sum, sub) => sum + Number(sub.amount), 0);
 }
 
-function getNextBillingDate(billingDay: number, cycle: 'weekly' | 'biweekly' | 'monthly'): Date {
+function getNextBillingDate(billingDay: number, cycle: 'weekly' | 'biweekly' | 'monthly' | 'yearly'): Date {
     const now = new Date();
 
     if (cycle === 'weekly') {
@@ -243,6 +243,19 @@ function getNextBillingDate(billingDay: number, cycle: 'weekly' | 'biweekly' | '
     if (cycle === 'biweekly') {
         const target = new Date(now);
         target.setDate(target.getDate() + 14);
+        return target;
+    }
+
+    if (cycle === 'yearly') {
+        // Same day + month, next year (or this year if not yet passed)
+        const currentMonth = now.getMonth();
+        const currentYear = now.getFullYear();
+        const lastDay = new Date(currentYear, currentMonth + 1, 0).getDate();
+        const clampedDay = Math.min(billingDay, lastDay);
+        let target = new Date(currentYear, currentMonth, clampedDay);
+        if (target <= now) {
+            target = new Date(currentYear + 1, currentMonth, clampedDay);
+        }
         return target;
     }
 

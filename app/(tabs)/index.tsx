@@ -56,7 +56,6 @@ export default function DashboardScreen() {
   const bottomSheetRef = useRef<BottomSheet>(null);
   const aiWhisperRef = useRef<AIWhisperRef>(null);
   const [isPro, setIsPro] = useState(false);
-  const [logNudgeVisible, setLogNudgeVisible] = useState(false);
   const [shakePromptVisible, setShakePromptVisible] = useState(false);
   const [weeklyRecapVisible, setWeeklyRecapVisible] = useState(false);
   const [notifPromptVisible, setNotifPromptVisible] = useState(false);
@@ -105,7 +104,7 @@ export default function DashboardScreen() {
         if (cancelled) return;
         if (v === '1') {
           AsyncStorage.removeItem('pending_weekly_recap_open').catch(() => {});
-          setWeeklyRecapVisible(true);
+          openWeeklyRecap();
         }
       });
       return () => {
@@ -169,7 +168,7 @@ export default function DashboardScreen() {
 
         await AsyncStorage.setItem('weekly_recap_shown_week', weekKey);
         if (!cancelled) {
-          setTimeout(() => setWeeklyRecapVisible(true), 1200);
+          setTimeout(() => openWeeklyRecap(), 1200);
         }
       } catch {
         // ignore
@@ -344,20 +343,6 @@ export default function DashboardScreen() {
   );
 
   const handleOpenBottomSheet = async () => {
-    if (!isPro) {
-      // Show nudge at most once every 3 days
-      const PRO_NUDGE_KEY = 'pro_nudge_last_shown';
-      const last = await AsyncStorage.getItem(PRO_NUDGE_KEY);
-      const daysSinceLast = last
-        ? (Date.now() - new Date(last).getTime()) / (1000 * 60 * 60 * 24)
-        : Infinity;
-
-      if (daysSinceLast >= 3) {
-        await AsyncStorage.setItem(PRO_NUDGE_KEY, new Date().toISOString());
-        setLogNudgeVisible(true);
-        return;
-      }
-    }
     bottomSheetRef.current?.expand();
 
     // Show one-time shake-gesture prompt (~30% chance per log) if the user
@@ -374,6 +359,57 @@ export default function DashboardScreen() {
     } catch {
       // ignore
     }
+  };
+
+  const openWeeklyRecap = async () => {
+    // FIX B — BUG-1b: do not rely solely on RevenueCat, which has a 5s timeout
+    // and returns isPro:false on cold-start / slow network. We fall back to
+    // (a) profiles.is_pro in Supabase and (b) an AsyncStorage last-known-good
+    // cache so a Pro user never sees the paywall due to transient RC failure.
+    const { isPro: pro } = await getSubscriptionStatus();
+    if (pro) {
+      // Cache optimistic Pro state for future cold starts
+      AsyncStorage.setItem('@stashai:last_known_pro', '1').catch(() => {});
+      setWeeklyRecapVisible(true);
+      return;
+    }
+
+    // RC says free — verify against DB + cache before blocking.
+    let dbIsPro = false;
+    try {
+      if (user?.id) {
+        const { data: profile } = await supabase
+          .from('profiles')
+          .select('is_pro')
+          .eq('id', user.id)
+          .maybeSingle();
+        dbIsPro = !!profile?.is_pro;
+      }
+    } catch (e) {
+      if (__DEV__) console.warn('[openWeeklyRecap] profiles.is_pro lookup failed:', e);
+    }
+
+    if (dbIsPro) {
+      AsyncStorage.setItem('@stashai:last_known_pro', '1').catch(() => {});
+      setWeeklyRecapVisible(true);
+      return;
+    }
+
+    // DB also says free — check the optimistic cache. If the user was Pro
+    // previously and RC/DB both momentarily disagree (e.g. webhook lag), prefer
+    // access. Log a warning so we can spot chronic drift.
+    try {
+      const lastKnown = await AsyncStorage.getItem('@stashai:last_known_pro');
+      if (lastKnown === '1') {
+        if (__DEV__) console.warn('[openWeeklyRecap] RC+DB returned free but last-known-pro cache is true; granting optimistic access');
+        setWeeklyRecapVisible(true);
+        return;
+      }
+    } catch {
+      // ignore — treat as never-seen-Pro
+    }
+
+    setPaywallVisible(true);
   };
 
   const handleOpenImportSheet = () => {
@@ -518,7 +554,7 @@ export default function DashboardScreen() {
               goals={goals}
               primaryIntent={data.primaryIntent}
               userId={user?.id}
-              onPress={() => setWeeklyRecapVisible(true)}
+              onPress={() => openWeeklyRecap()}
             />
 
             {/* Review Queue Trigger Button */}
@@ -808,38 +844,6 @@ export default function DashboardScreen() {
             }}
           />
 
-          {/* Pro upsell nudge when non-pro user taps Log Transaction */}
-          <Modal
-            visible={logNudgeVisible}
-            transparent
-            animationType="slide"
-            onRequestClose={() => setLogNudgeVisible(false)}
-          >
-            <Pressable
-              style={styles.nudgeBackdrop}
-              onPress={() => setLogNudgeVisible(false)}
-            />
-            <View style={styles.nudgeCard}>
-              <Text style={styles.nudgeEmoji}>⚡</Text>
-              <Text style={styles.nudgeTitle}>Tired of typing it all in?</Text>
-              <Text style={styles.nudgeBody}>
-                Subscribe to Stash Pro to automatically log all your transactions — no manual entry needed. Connect your bank and let Atlas handle the rest.
-              </Text>
-              <Pressable
-                style={styles.nudgeUpgradeBtn}
-                onPress={() => { setLogNudgeVisible(false); setTimeout(() => setPaywallVisible(true), 300); }}
-              >
-                <Text style={styles.nudgeUpgradeText}>Upgrade to Pro</Text>
-              </Pressable>
-              <Pressable
-                style={styles.nudgeManualBtn}
-                onPress={() => { setLogNudgeVisible(false); setTimeout(() => bottomSheetRef.current?.expand(), 300); }}
-              >
-                <Text style={styles.nudgeManualText}>Log Manually</Text>
-              </Pressable>
-            </View>
-          </Modal>
-
           {/* Shake-to-log promo nudge */}
           <Modal
             visible={shakePromptVisible}
@@ -855,7 +859,7 @@ export default function DashboardScreen() {
               <Text style={styles.nudgeEmoji}>📳</Text>
               <Text style={styles.nudgeTitle}>Enable shake to add?</Text>
               <Text style={styles.nudgeBody}>
-                Just shake your phone to instantly log an expense on the go — no need to open the app and tap around. You can turn this off anytime in your profile.
+                Shake your phone 3 times to instantly log an expense. Works whenever the app is open — and sends you a notification if you shake while it's in the background. Turn this off anytime in your profile.
               </Text>
               <Pressable
                 style={styles.nudgeUpgradeBtn}

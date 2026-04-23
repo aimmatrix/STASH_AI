@@ -1,4 +1,5 @@
 import { supabase } from './supabase';
+import { invokeAuthedFunction } from './functionAuth';
 
 export interface StashBudgetRequest {
     age: number;
@@ -44,13 +45,6 @@ export const buildFallbackBudget = (profile: StashBudgetRequest): StashBudgetRes
     // Living-situation-aware split for needs so the defaults look sensible
     // (a homeowner gets a mortgage line, a student gets rent, etc.).
     const ls = (profile.living_situation || '').toLowerCase();
-    const housingLabel = ls.includes('mortgage')
-        ? 'Mortgage'
-        : ls.includes('outright')
-            ? 'Home Upkeep'
-            : ls.includes('family')
-                ? 'Housing Contribution'
-                : 'Rent';
     const housingShare = ls.includes('outright')
         ? 0.15                   // no rent/mortgage — utilities/upkeep only
         : ls.includes('family')
@@ -59,33 +53,28 @@ export const buildFallbackBudget = (profile: StashBudgetRequest): StashBudgetRes
 
     const needsHousing = Math.round(needsTotal * housingShare);
     const needsUtilities = Math.round(needsTotal * 0.15);
-    const needsGroceries = Math.round(needsTotal * 0.15);
-    const needsTransport = needsTotal - needsHousing - needsUtilities - needsGroceries;
+    // Groceries + dining out both map to canonical 'Food' — sum them here
+    const needsFood = Math.round(needsTotal * 0.15);
+    const needsTransport = needsTotal - needsHousing - needsUtilities - needsFood;
 
-    // Goal-biased savings split — if the user picked debt/emergency fund, lead
-    // with that line so the first category matches their stated priority.
-    const goal = (profile.primary_goal || '').toLowerCase();
-    const savingsLead = goal.includes('debt')
-        ? 'Debt Payoff'
-        : goal.includes('emergency')
-            ? 'Emergency Fund'
-            : goal.includes('house')
-                ? 'House Deposit'
-                : goal.includes('travel')
-                    ? 'Travel Fund'
-                    : 'Savings';
-
-    const savingsPrimary = Math.round(savingsTotal * 0.70);
-    const savingsInvestments = savingsTotal - savingsPrimary;
+    // Wants: Dining Out and Hobbies both collapse into canonical names.
+    // Dining Out → Food, Hobbies → Entertainment. Sum with existing shares.
+    const wantsDiningOut = Math.round(wantsTotal * 0.35);      // → Food
+    const wantsEntertainment = Math.round(wantsTotal * 0.25);
+    const wantsShopping = Math.round(wantsTotal * 0.25);
+    const wantsHobbies = Math.max(0, wantsTotal - wantsDiningOut - wantsEntertainment - wantsShopping); // → Entertainment
+    // Consolidate: Food = diningOut, Entertainment = entertainment + hobbies
+    const wantsFoodTotal = wantsDiningOut;
+    const wantsEntertainmentTotal = wantsEntertainment + wantsHobbies;
 
     return {
         needs: {
             amount: needsTotal,
             percentage: 50,
             breakdown: [
-                { category: housingLabel, amount: needsHousing },
-                { category: 'Utilities & Bills', amount: needsUtilities },
-                { category: 'Groceries', amount: needsGroceries },
+                { category: 'Housing', amount: needsHousing },
+                { category: 'Bills', amount: needsUtilities },
+                { category: 'Food', amount: Math.max(0, needsFood) },
                 { category: 'Transport', amount: Math.max(0, needsTransport) },
             ],
         },
@@ -93,18 +82,16 @@ export const buildFallbackBudget = (profile: StashBudgetRequest): StashBudgetRes
             amount: wantsTotal,
             percentage: 30,
             breakdown: [
-                { category: 'Dining Out', amount: Math.round(wantsTotal * 0.35) },
-                { category: 'Entertainment', amount: Math.round(wantsTotal * 0.25) },
-                { category: 'Shopping', amount: Math.round(wantsTotal * 0.25) },
-                { category: 'Hobbies', amount: Math.max(0, wantsTotal - Math.round(wantsTotal * 0.35) - Math.round(wantsTotal * 0.25) - Math.round(wantsTotal * 0.25)) },
+                { category: 'Food', amount: wantsFoodTotal },
+                { category: 'Entertainment', amount: wantsEntertainmentTotal },
+                { category: 'Shopping', amount: wantsShopping },
             ],
         },
         savings: {
             amount: savingsTotal,
             percentage: 20,
             breakdown: [
-                { category: savingsLead, amount: Math.max(0, savingsPrimary) },
-                { category: 'Investments', amount: Math.max(0, savingsInvestments) },
+                { category: 'Savings', amount: Math.max(0, savingsTotal) },
             ],
         },
         advice: `Based on the 50/30/20 rule, here's a starting point for your ${profile.currency_symbol}${income.toLocaleString()}/month income. Tap any category to adjust — you can always refine this later.`,
@@ -115,7 +102,7 @@ export const generateStashBudget = async (profile: StashBudgetRequest): Promise<
     try {
         if (__DEV__) console.log('[AI Service] Generating budget...');
 
-        const { data, error } = await supabase.functions.invoke('gemini-proxy', {
+        const { data, error } = await invokeAuthedFunction('gemini-proxy', {
             body: { action: 'budget', payload: { profile } },
         });
 

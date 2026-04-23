@@ -28,6 +28,8 @@ export default function SignupScreen() {
     const [confirmPassword, setConfirmPassword] = useState('');
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState('');
+    const [hidePassword, setHidePassword] = useState(true);
+    const [hideConfirmPassword, setHideConfirmPassword] = useState(true);
     const [agreedToTerms, setAgreedToTerms] = useState(false);
     const { signUp } = useAuth();
     const router = useRouter();
@@ -126,36 +128,67 @@ export default function SignupScreen() {
                         accessible={true}
                         accessibilityLabel="Email address"
                     />
-                    <TextInput
-                        style={authStyles.input}
-                        placeholder="Password"
-                        placeholderTextColor="#666666"
-                        value={password}
-                        onChangeText={onPasswordChange}
-                        secureTextEntry
-                        autoCorrect={false}
-                        spellCheck={false}
-                        autoComplete="off"
-                        textContentType="oneTimeCode"
-                        inputAccessoryViewID={INPUT_ACCESSORY_ID}
-                        accessible={true}
-                        accessibilityLabel="Password"
-                    />
-                    <TextInput
-                        style={authStyles.input}
-                        placeholder="Confirm Password"
-                        placeholderTextColor="#666666"
-                        value={confirmPassword}
-                        onChangeText={onConfirmChange}
-                        secureTextEntry
-                        autoCorrect={false}
-                        spellCheck={false}
-                        autoComplete="off"
-                        textContentType="oneTimeCode"
-                        inputAccessoryViewID={INPUT_ACCESSORY_ID}
-                        accessible={true}
-                        accessibilityLabel="Confirm password"
-                    />
+                    <View style={authStyles.inputRow}>
+                        <TextInput
+                            style={authStyles.inputField}
+                            placeholder="Password"
+                            placeholderTextColor="#666666"
+                            value={password}
+                            onChangeText={onPasswordChange}
+                            secureTextEntry={hidePassword}
+                            autoCorrect={false}
+                            autoCapitalize="none"
+                            spellCheck={false}
+                            autoComplete="new-password"
+                            textContentType="newPassword"
+                            passwordRules="minlength: 8; required: lower; required: upper; required: digit; required: special;"
+                            keyboardType={hidePassword ? 'default' : 'visible-password'}
+                            inputAccessoryViewID={INPUT_ACCESSORY_ID}
+                            accessible={true}
+                            accessibilityLabel="Password"
+                        />
+                        <Pressable
+                            style={authStyles.inputToggle}
+                            onPress={() => setHidePassword((prev) => !prev)}
+                            accessible={true}
+                            accessibilityRole="button"
+                            accessibilityLabel={hidePassword ? 'Show password' : 'Hide password'}
+                        >
+                            <Text style={authStyles.inputToggleText}>
+                                {hidePassword ? 'Show' : 'Hide'}
+                            </Text>
+                        </Pressable>
+                    </View>
+                    <View style={authStyles.inputRow}>
+                        <TextInput
+                            style={authStyles.inputField}
+                            placeholder="Confirm Password"
+                            placeholderTextColor="#666666"
+                            value={confirmPassword}
+                            onChangeText={onConfirmChange}
+                            secureTextEntry={hideConfirmPassword}
+                            autoCorrect={false}
+                            autoCapitalize="none"
+                            spellCheck={false}
+                            autoComplete="new-password"
+                            textContentType="newPassword"
+                            keyboardType={hideConfirmPassword ? 'default' : 'visible-password'}
+                            inputAccessoryViewID={INPUT_ACCESSORY_ID}
+                            accessible={true}
+                            accessibilityLabel="Confirm password"
+                        />
+                        <Pressable
+                            style={authStyles.inputToggle}
+                            onPress={() => setHideConfirmPassword((prev) => !prev)}
+                            accessible={true}
+                            accessibilityRole="button"
+                            accessibilityLabel={hideConfirmPassword ? 'Show confirm password' : 'Hide confirm password'}
+                        >
+                            <Text style={authStyles.inputToggleText}>
+                                {hideConfirmPassword ? 'Show' : 'Hide'}
+                            </Text>
+                        </Pressable>
+                    </View>
 
                     {/* Terms & Privacy Consent */}
                     <Pressable

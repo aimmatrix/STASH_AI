@@ -2,6 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Notifications from 'expo-notifications';
 import { Platform } from 'react-native';
 import { supabase } from './supabase';
+import { getSubscriptionStatus } from './subscription';
 
 // Expo project ID (from app.json extra.eas.projectId)
 const EXPO_PROJECT_ID = '5c01fc7b-8dd4-4ca5-8a23-75d5762ec940';
@@ -354,6 +355,9 @@ const WEEKLY_SUMMARY_SCHEDULED_KEY = 'weekly_summary_scheduled_week';
  */
 export async function scheduleWeeklySummaryNotification(): Promise<void> {
     try {
+        const { isPro } = await getSubscriptionStatus();
+        if (!isPro) return;
+
         if (!(await hasPermission())) return;
 
         // Only schedule once per calendar week

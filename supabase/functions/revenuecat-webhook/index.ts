@@ -28,19 +28,19 @@ Deno.serve(async (req) => {
     'TRIAL_CONVERTED', 'UNCANCELLATION',
   ];
 
-  const inactiveEvents = [
-    'CANCELLATION', 'EXPIRATION', 'BILLING_ISSUE',
-    'SUBSCRIBER_ALIAS',
-  ];
-
   const expiresAt = event.event?.expiration_at_ms
     ? new Date(event.event.expiration_at_ms).toISOString()
     : null;
+  const accessStillActive = expiresAt
+    ? new Date(expiresAt).getTime() > Date.now()
+    : false;
 
   const productId: string = event.event?.product_id ?? '';
-  const isAnnual = productId.toLowerCase().includes('annual') ||
-    productId.toLowerCase().includes('yearly') ||
-    productId.toLowerCase().includes('year');
+  // FIX E — BUG-7: mirror the client-side explicit-pattern detection in
+  // lib/subscription.ts::detectCycle. Substring matching on "year" missed IDs
+  // like `pro_1y`. Keep this regex in sync with the client helper.
+  const YEARLY_PATTERNS = /(?:\b(?:yearly|annual)\b)|(?:[_.\-:](?:yearly|annual|y|1y|12m))(?:$|[_.\-:])|(?:[_.\-:]?12m(?:$|[_.\-:]))|(?:[_.\-]1?y$)/i;
+  const isAnnual = YEARLY_PATTERNS.test(productId);
   const frequency = isAnnual ? 'yearly' : 'monthly';
 
   if (activeEvents.includes(eventType)) {
@@ -69,23 +69,35 @@ Deno.serve(async (req) => {
       source: 'stash_pro',
     }, { onConflict: 'user_id,name', ignoreDuplicates: false });
 
-  } else if (inactiveEvents.includes(eventType)) {
-    const isPastDue = eventType === 'BILLING_ISSUE';
-
+  } else if (eventType === 'CANCELLATION') {
     await supabase.from('profiles').update({
-      is_pro: isPastDue,
-      subscription_status: isPastDue ? 'past_due' : 'inactive',
+      is_pro: accessStillActive,
+      subscription_status: accessStillActive ? 'active' : 'inactive',
       subscription_current_period_end: expiresAt,
     }).eq('id', userId);
 
-    if (!isPastDue) {
-      // Auto-remove Stash AI Pro from recurring_payments once access actually ends
-      await supabase.from('recurring_payments')
-        .delete()
-        .eq('user_id', userId)
-        .eq('name', 'Stash AI Pro')
-        .eq('source', 'stash_pro');
-    }
+  } else if (eventType === 'BILLING_ISSUE') {
+    await supabase.from('profiles').update({
+      is_pro: true,
+      subscription_status: 'past_due',
+      subscription_current_period_end: expiresAt,
+    }).eq('id', userId);
+
+  } else if (eventType === 'EXPIRATION') {
+    await supabase.from('profiles').update({
+      is_pro: false,
+      subscription_status: 'inactive',
+      subscription_current_period_end: expiresAt,
+    }).eq('id', userId);
+
+    await supabase.from('recurring_payments')
+      .delete()
+      .eq('user_id', userId)
+      .eq('name', 'Stash AI Pro')
+      .eq('source', 'stash_pro');
+
+  } else if (eventType === 'SUBSCRIBER_ALIAS') {
+    console.log('Ignoring SUBSCRIBER_ALIAS for entitlement state');
   }
 
   return new Response(JSON.stringify({ received: true }), {
