@@ -50,7 +50,12 @@ async function markFreeWhisperFetched(userId: string): Promise<void> {
 }
 
 export interface AIWhisperRef {
-    fetchAIWhisper: (forceRefetch?: boolean) => void;
+    /**
+     * Force-refresh the whisper. Pass `silent: true` for pull-to-refresh
+     * style triggers so free users don't see a paywall just for swiping
+     * down — the free-tier cap is handled quietly.
+     */
+    fetchAIWhisper: (forceRefetch?: boolean, options?: { silent?: boolean }) => void;
 }
 
 export const AIWhisper = forwardRef<AIWhisperRef, BudgetInsightCardProps>(({
@@ -101,11 +106,15 @@ export const AIWhisper = forwardRef<AIWhisperRef, BudgetInsightCardProps>(({
     );
 
     useImperativeHandle(ref, () => ({
-        fetchAIWhisper: async (forceRefetch = true) => {
+        fetchAIWhisper: async (forceRefetch = true, options?: { silent?: boolean }) => {
             if (forceRefetch) {
-                // Check subscription status before allowing a manual refresh
                 const { isPro } = await getSubscriptionStatus();
                 if (!isPro) {
+                    // FIX (BUG-26-4b): pull-to-refresh callers pass silent=true
+                    // so free users don't see an unexpected paywall when they
+                    // swipe to refresh the dashboard. The whisper will simply
+                    // keep serving today's cached insight.
+                    if (options?.silent) return;
                     setPaywallVisible(true);
                     return;
                 }

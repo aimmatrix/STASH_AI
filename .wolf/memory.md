@@ -418,3 +418,197 @@
 
 | Time | Action | File(s) | Outcome | ~Tokens |
 |------|--------|---------|---------|--------|
+
+## Session: 2026-04-23 01:55
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+
+## Session: 2026-04-23 11:18
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+
+## Session: 2026-04-23 13:22
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+| 13:27 | Edited TERMS_OF_SERVICE.md | inline fix | ~63 |
+| 13:27 | Edited PRIVACY_POLICY.md | inline fix | ~23 |
+| 13:27 | Edited PRIVACY_POLICY.md | inline fix | ~52 |
+| 13:28 | Edited ios/StashAI/PrivacyInfo.xcprivacy | expanded (+61 lines) | ~523 |
+| 13:28 | Edited PRIVACY_POLICY.md | inline fix | ~75 |
+| 13:28 | Edited PRIVACY_POLICY.md | inline fix | ~24 |
+| 13:28 | Edited PRIVACY_POLICY.md | 3→6 lines | ~158 |
+| 13:28 | Edited eas.json | 5→6 lines | ~59 |
+| 13:28 | Edited eas.json | 5→6 lines | ~60 |
+| 13:28 | Edited eas.json | 4→5 lines | ~57 |
+| 13:28 | Edited components/JoinGoalSheet.tsx | added 1 import(s) | ~166 |
+| 13:28 | Edited components/JoinGoalSheet.tsx | modified JoinGoalSheet() | ~84 |
+| 13:30 | Added EXPO_PUBLIC_SENTRY_DSN to all three build profiles in eas.json | eas.json | success | ~120 |
+| 13:28 | Edited components/JoinGoalSheet.tsx | modified if() | ~120 |
+| 13:28 | Edited components/BalanceHeader.tsx | 3→3 lines | ~12 |
+| 13:28 | Edited app/(tabs)/index.tsx | 6→6 lines | ~37 |
+| 13:28 | Edited jest.expo.setup.js | 2→2 lines | ~50 |
+
+## Session: 2026-04-23 (bug fixes)
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+| 14:00 | Fix 1: replaced hardcoded £ in formatAmount with currencySymbol from useCurrency() | components/JoinGoalSheet.tsx | Currency-aware formatting in goal preview | ~800 |
+| 14:00 | Fix 2: changed eyeBtn padding from 4 to 12 for 44pt touch target (hitSlop already present) | components/BalanceHeader.tsx | Apple HIG compliant touch target | ~200 |
+| 14:00 | Fix 3: changed quickTopUpBtn paddingVertical from 6 to 12 for 44pt touch target | app/(tabs)/index.tsx | Apple HIG compliant touch target | ~200 |
+| 14:00 | Fix 4: updated jest-expo module paths to moduleMocks/ subdirectory (jest-expo v54 move) | jest.expo.setup.js | Jest setup no longer throws MODULE_NOT_FOUND on expoModules/internalExpoModules | ~300 |
+| 13:30 | Edited jest.expo.setup.js | added 1 condition(s) | ~87 |
+
+| $(date +%H:%M) | App Store submission audit + automated fixes | Multiple | All code fixes applied, tests green | ~85k |
+| 13:31 | Session end: 17 writes across 8 files (TERMS_OF_SERVICE.md, PRIVACY_POLICY.md, PrivacyInfo.xcprivacy, eas.json, JoinGoalSheet.tsx) | 15 reads | ~67918 tok |
+| 13:50 | Session end: 17 writes across 8 files (TERMS_OF_SERVICE.md, PRIVACY_POLICY.md, PrivacyInfo.xcprivacy, eas.json, JoinGoalSheet.tsx) | 15 reads | ~67918 tok |
+| 13:53 | Edited eas.json | 4→4 lines | ~47 |
+| 13:53 | Edited eas.json | 5→5 lines | ~63 |
+| 13:53 | Edited eas.json | 4→4 lines | ~60 |
+| 13:53 | Session end: 20 writes across 8 files (TERMS_OF_SERVICE.md, PRIVACY_POLICY.md, PrivacyInfo.xcprivacy, eas.json, JoinGoalSheet.tsx) | 15 reads | ~68120 tok |
+
+## Session: 2026-04-23 13:57
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+
+## Session: 2026-04-23 14:32
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+
+## Session: 2026-04-23 14:32
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+
+## Session: 2026-04-23 14:32
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+
+## Session: 2026-04-23 14:33
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+| 14:33 | Edited app.json | — | ~0 |
+| 14:33 | Session end: 1 writes across 1 files (app.json) | 1 reads | ~799 tok |
+
+## Session: 2026-04-23 14:53
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+
+## Session: 2026-04-23 14:53
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+
+## Session: 2026-04-23 14:53
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+
+## Session: 2026-04-23 14:55
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+
+## Session: 2026-04-23 14:55
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+
+## Session: 2026-04-23 14:55
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+
+## Session: 2026-04-23 14:55
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+
+## Session: 2026-04-23 14:55
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+
+## Session: 2026-04-23 14:55
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+
+## Session: 2026-04-23 14:57
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+
+## Session: 2026-04-23 18:50
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+
+## Session: 2026-04-23 19:14
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+| 19:22 | Created .planning/BUILD-26-FIXES-PLAN.md | — | ~2608 |
+| 19:23 | Edited lib/subscription.ts | added 2 condition(s) | ~345 |
+| 19:23 | Created supabase/migrations/20260423000004_reset_expired_atlas_windows.sql | — | ~205 |
+| 19:23 | Created lib/biometricPrefs.ts | — | ~329 |
+| 19:23 | Edited supabase/functions/gemini-proxy/index.ts | modified RULE() | ~428 |
+| 19:23 | Edited components/BiometricVault.tsx | added 1 import(s) | ~170 |
+| 19:23 | Edited components/BiometricVault.tsx | modified BiometricVault() | ~161 |
+| 19:24 | Edited components/BiometricVault.tsx | added 4 condition(s) | ~515 |
+| 19:24 | Edited components/BiometricVault.tsx | CSS: flex | ~477 |
+| 19:24 | Edited app/(tabs)/profile.tsx | added 1 import(s) | ~62 |
+| 19:24 | Edited app/(tabs)/profile.tsx | modified FIX() | ~262 |
+| 19:24 | Edited app/(tabs)/profile.tsx | added error handling | ~1138 |
+| 19:25 | Edited app/(tabs)/profile.tsx | expanded (+29 lines) | ~236 |
+| 19:25 | Edited app/_layout.tsx | added error handling | ~352 |
+| 19:25 | Edited app/_layout.tsx | CSS: stashai | ~465 |
+| 19:26 | Edited app/join-goal/[code].tsx | added 4 condition(s) | ~1889 |
+| 19:26 | Edited app/join-goal/[code].tsx | added optional chaining | ~906 |
+| 19:26 | Edited app/join-goal/[code].tsx | expanded (+29 lines) | ~381 |
+| 19:26 | Edited app/(tabs)/index.tsx | modified FIX() | ~271 |
+| 19:27 | Edited app/(tabs)/audit.tsx | added error handling | ~514 |
+| 19:27 | Edited app/(tabs)/audit.tsx | added error handling | ~771 |
+| 19:27 | Edited components/AIWhisper.tsx | CSS: silent | ~96 |
+| 19:28 | Edited components/AIWhisper.tsx | added optional chaining | ~219 |
+| 19:28 | Edited app/(tabs)/index.tsx | added optional chaining | ~201 |
+| 19:28 | Edited components/TransactionBottomSheet.tsx | added error handling | ~832 |
+| 19:28 | Edited app/(tabs)/index.tsx | added 1 import(s) | ~102 |
+| 19:28 | Edited app/(tabs)/index.tsx | 2→3 lines | ~48 |
+| 19:29 | Edited app/(tabs)/index.tsx | added 4 condition(s) | ~1325 |
+| 19:29 | Edited app/(tabs)/goals/index.tsx | added optional chaining | ~989 |
+| 19:29 | Edited app/(tabs)/goals/index.tsx | expanded (+7 lines) | ~368 |
+| 19:29 | Edited app/(tabs)/goals/index.tsx | CSS: flexWrap, paddingVertical | ~53 |
+| 19:30 | Edited app/_layout.tsx | modified FIX() | ~136 |
+| 19:30 | Edited components/BiometricVault.tsx | modified addEventListener() | ~290 |
+
+## Session: 2026-04-23 BUILD-26 — Launch-blocker fixes (10 issues)
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+| 20:30 | BUILD-26-5 — canUseAtlas self-heals stale rows when window expired; non-blocking UPDATE to reset atlas_messages_this_month=0, atlas_messages_reset_at=NULL | lib/subscription.ts | Free users no longer hit "limit reached" on first send after 24h window elapses | ~1200 |
+| 20:31 | BUILD-26-5 — Added migration 20260423000004_reset_expired_atlas_windows.sql as one-shot cleanup | supabase/migrations/20260423000004_reset_expired_atlas_windows.sql | Existing stale rows in prod cleaned up on deploy | ~200 |
+| 20:33 | BUILD-26-8 — Created lib/biometricPrefs.ts mirroring shakePrefs pattern (default true) | lib/biometricPrefs.ts | Users can now toggle Face ID / Touch ID from Preferences | ~400 |
+| 20:35 | BUILD-26-7 — Added Rule 3b ABSOLUTE-COST OUTLIER to subscription_audit prompt | supabase/functions/gemini-proxy/index.ts | £500/mo outliers now default to CUT verdict with blunt reasoning | ~1500 |
+| 20:38 | BUILD-26-3b + BUILD-26-8 — BiometricVault split into hardware-check-on-mount (parallel with splash) + FaceID-on-splashFinished + lockPref subscription; renders children always with lock overlay | components/BiometricVault.tsx | Deep links survive FaceID unlock; pref toggle unlocks live; parallel detection cuts ~400ms from cold start | ~3500 |
+| 20:45 | BUILD-26-8 — Added biometric-lock toggle + Siri Shortcut helper card to Profile Preferences section | app/(tabs)/profile.tsx | Users can turn FaceID off and set up Siri Shortcut via iOS Shortcuts app | ~1800 |
+| 20:50 | BUILD-26-9 — Added stashai://quick-expense deep-link handler and pending_quick_expense_open flag pickup in RootLayoutNav | app/_layout.tsx | Siri Shortcut opens QuickExpenseModal from cold start, warm open, or background | ~1200 |
+| 20:52 | BUILD-26-1 — Removed font-load guard from splashVisible | app/_layout.tsx | System fonts briefly fill while Inter loads; saves 1.5-3s on first install | ~300 |
+| 20:55 | BUILD-26-3a — Rewrote join-goal/[code].tsx as preview-first flow using get_goal_preview_by_code RPC; added preview/joining/error states and progress bar | app/join-goal/[code].tsx | Users see goal preview + Join Goal button before auto-joining | ~5200 |
+| 21:02 | BUILD-26-6 — Made ProPaywallModal.onSubscribe await ensureStashProSync then bump subRefreshKey before refetch | app/(tabs)/index.tsx | Yearly Stash Pro row now visible in Subs tab immediately after purchase | ~800 |
+| 21:05 | BUILD-26-4a — Added resolveProStatus (RC→DB→AsyncStorage cache) + pre-action ensureStashProSync + 1500ms paywall-retry on audit screen | app/(tabs)/audit.tsx | Pro users no longer see "Subscribe to Stash Pro" during sync propagation | ~1800 |
+| 21:10 | BUILD-26-4b — Added options.silent to AIWhisperRef.fetchAIWhisper; RefreshControl onRefresh now also refreshes whisper silently | components/AIWhisper.tsx, app/(tabs)/index.tsx | Pull-to-refresh dashboard regenerates whisper for Pro; no paywall surprise for free | ~900 |
+| 21:14 | BUILD-26-2 — TransactionBottomSheet wraps online insert in try/catch and falls back to offline queue on network errors | components/TransactionBottomSheet.tsx | Offline save works within the 3.5s NetworkContext debounce window | ~1400 |
+| 21:17 | BUILD-26-2 — Added renderOfflineFallback branch to dashboard: renders minimal offline card + FAB + bottom sheet when no data AND !isOnline | app/(tabs)/index.tsx | Users can log transactions when completely offline; FAB never hidden | ~1600 |
+| 21:20 | BUILD-26-10 — Removed is_shared gate on quick-add; Custom button routes shared-goal users to detail screen; added flexWrap + adjustsFontSizeToFit | app/(tabs)/goals/index.tsx | Shared goals now show quick-add row; header no longer clips with long names | ~2000 |
+| 21:25 | Logged 12 bugs (129-140) to .wolf/buglog.json with full root_cause + fix detail | .wolf/buglog.json | Future sessions can reference these fixes by tag "build-26" | ~3500 |
+| 21:27 | Updated .wolf/cerebrum.md with 11 new Key Learnings + 6 new Do-Not-Repeat entries covering the patterns introduced | .wolf/cerebrum.md | Overlay pattern, offline fallback, preview-first flow, silent refresh captured | ~4000 |
+| 19:34 | Session end: 33 writes across 13 files (BUILD-26-FIXES-PLAN.md, subscription.ts, 20260423000004_reset_expired_atlas_windows.sql, biometricPrefs.ts, index.ts) | 24 reads | ~145146 tok |
+| 22:55 | Session end: 33 writes across 13 files (BUILD-26-FIXES-PLAN.md, subscription.ts, 20260423000004_reset_expired_atlas_windows.sql, biometricPrefs.ts, index.ts) | 24 reads | ~145146 tok |

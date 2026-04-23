@@ -1,7 +1,7 @@
 # anatomy.md
 
-> Auto-maintained by OpenWolf. Last scanned: 2026-04-23T00:29:32.113Z
-> Files: 547 tracked | Anatomy hits: 0 | Misses: 0
+> Auto-maintained by OpenWolf. Last scanned: 2026-04-23T18:30:27.192Z
+> Files: 551 tracked | Anatomy hits: 0 | Misses: 0
 
 ## ../../.claude/skills/impeccable/
 
@@ -14,17 +14,17 @@
 - `@astraiai__stash-ai.bak.jks` (~558 tok)
 - `APP_STORE_LISTING.md` — Stash AI — App Store & Google Play Listing Copy (~1529 tok)
 - `app.config.js` — app.config.js — extends app.json with runtime environment variable support. (~135 tok)
-- `app.json` (~799 tok)
+- `app.json` (~767 tok)
 - `babel.config.js` — Babel configuration (~50 tok)
 - `CLAUDE.md` — OpenWolf (~57 tok)
 - `CODE_REVIEW_REPORT.md` — Stash AI – Apple App Store Compliance Review (~4385 tok)
 - `DEPLOYMENT_ENV.md` — Deployment environment variables (~515 tok)
-- `eas.json` (~764 tok)
+- `eas.json` (~878 tok)
 - `eslint.config.js` — ESLint flat configuration (~147 tok)
 - `expo-env.d.ts` — / <reference types="expo/types" /> (~32 tok)
 - `global.css` — Styles: 3 rules (~17 tok)
 - `jest.config.js` — Jest test configuration (~130 tok)
-- `jest.expo.setup.js` — Local copy of the Expo Jest setup with a compatibility fix for newer (~1640 tok)
+- `jest.expo.setup.js` — Local copy of the Expo Jest setup with a compatibility fix for newer (~1710 tok)
 - `jest.preset.js` — Declares preset (~94 tok)
 - `jest.setup.js` — Define React Native globals for the test environment (~23 tok)
 - `LAUNCH_CHECKLIST.md` — Launch checklist (~834 tok)
@@ -36,11 +36,11 @@
 - `package-lock.json` — npm lock file (~187872 tok)
 - `package.json` — Node.js package manifest (~872 tok)
 - `posthog-setup-report.md` — PostHog post-wizard report (~1099 tok)
-- `PRIVACY_POLICY.md` — PRIVACY POLICY (~2246 tok)
+- `PRIVACY_POLICY.md` — PRIVACY POLICY (~2366 tok)
 - `ROADMAP_V2.md` — Stash AI — V2 Roadmap (~635 tok)
 - `stash-context.txt` (~118 tok)
 - `tailwind.config.js` — Tailwind CSS configuration (~92 tok)
-- `TERMS_OF_SERVICE.md` — TERMS OF SERVICE (~3091 tok)
+- `TERMS_OF_SERVICE.md` — TERMS OF SERVICE (~3109 tok)
 - `test-gemini.ts` — Manual .env parsing (~554 tok)
 - `tsconfig.json` — TypeScript configuration (~83 tok)
 
@@ -88,6 +88,7 @@
 ## .planning/
 
 - `BUILD-25-FIXES-PLAN.md` — Build #25 Fixes — Plan (~1934 tok)
+- `BUILD-26-FIXES-PLAN.md` — Build #26 Fixes — Plan (~2445 tok)
 - `INVESTIGATION-bank-import.md` — Bank Import Regression Investigation (~3476 tok)
 - `INVESTIGATION-subscription.md` — Subscription / Pro / Atlas Bug Investigation (~3229 tok)
 - `POST_LAUNCH_FIXES_PLAN.md` — Post-Launch Fixes — Plan (Build #23 → #24) (~3479 tok)
@@ -104,7 +105,7 @@
 
 ## app/
 
-- `_layout.tsx` — SENTRY_DSN (~3346 tok)
+- `_layout.tsx` — SENTRY_DSN (~3605 tok)
 - `+html.tsx` — This file is web-only and used to configure the root HTML for every (~397 tok)
 - `+not-found.tsx` — NotFoundScreen (~241 tok)
 - `customer-center.tsx` — CustomerCenterScreen — uses useRouter, useEffect (~268 tok)
@@ -124,13 +125,13 @@
 ## app/(tabs)/
 
 - `_layout.tsx` — TabLayout (~694 tok)
-- `audit.tsx` — AuditScreen — renders chart — uses useState, useRef, useEffect, useCallback (~3763 tok)
+- `audit.tsx` — FIX (BUG-26-4a): resolve Pro status from three sources so a Pro user (~4581 tok)
 - `billing.tsx` — BillingCalendar — uses useState, useMemo, useCallback (~7742 tok)
 - `calendar.tsx` — PaydayCalendar (~7453 tok)
 - `chat.tsx` — Check if a user message is a short confirmation (e.g. "yes", "sure", "do it") (~17457 tok)
 - `import.tsx` — ImportTab (~49 tok)
-- `index.tsx` — DashboardScreen (~13964 tok)
-- `profile.tsx` — PAY_FREQUENCIES (~17155 tok)
+- `index.tsx` — DashboardScreen (~15094 tok)
+- `profile.tsx` — PAY_FREQUENCIES (~17628 tok)
 - `simulator.tsx` — SimulatorTab (~50 tok)
 - `spending.tsx` — INPUT_ACCESSORY_ID — uses useState, useEffect (~8248 tok)
 - `two.tsx` — DEPRECATED: Atlas Planner functionality has been merged into chat.tsx (~2583 tok)
@@ -139,12 +140,12 @@
 
 - `_layout.tsx` — GoalsLayout (~150 tok)
 - `[id].tsx` — CONTRIBUTION_INPUT_ID (~10967 tok)
-- `index.tsx` — GoalsScreen (~6712 tok)
+- `index.tsx` — GoalsScreen (~6965 tok)
 - `new.tsx` — INPUT_ACCESSORY_ID — uses useRouter, useState (~7860 tok)
 
 ## app/join-goal/
 
-- `[code].tsx` — PENDING_INVITE_KEY (~3477 tok)
+- `[code].tsx` — PENDING_INVITE_KEY (~4848 tok)
 
 ## assets/animations/
 
@@ -159,13 +160,13 @@
 - `AddCashModal.tsx` — AddCashModal — renders modal — uses useState, useEffect (~4318 tok)
 - `AddSavingsBottomSheet.tsx` — SAVINGS_INPUT_ACCESSORY_ID — renders modal — uses useEffect, useState (~4566 tok)
 - `AIAuditCarousel.tsx` — CARD_WIDTH — uses useState, useRef (~1175 tok)
-- `AIWhisper.tsx` — INSIGHT_STORAGE_KEY (~5202 tok)
+- `AIWhisper.tsx` — Force-refresh the whisper. Pass `silent: true` for pull-to-refresh (~5358 tok)
 - `AnimatedSplashScreen.tsx` — AnimatedSplashScreen — uses useEffect (~1283 tok)
 - `AtlasIndicator.tsx` — AtlasIndicator — uses useEffect (~584 tok)
 - `AuthTimeoutBanner.tsx` — Shown when the initial session check hit its timeout. The app is still (~1129 tok)
-- `BalanceHeader.tsx` — BALANCE_HIDDEN_KEY — uses useState, useEffect (~1451 tok)
+- `BalanceHeader.tsx` — BALANCE_HIDDEN_KEY (~1451 tok)
 - `BankImportScreen.tsx` — BUCKET_COLORS (~14018 tok)
-- `BiometricVault.tsx` — Called once each time the vault transitions from locked → unlocked. (~2299 tok)
+- `BiometricVault.tsx` — Called once each time the vault transitions from locked → unlocked. (~2940 tok)
 - `BudgetWidget.tsx` — INPUT_ACCESSORY_ID — uses useState, useEffect (~2258 tok)
 - `CategoryBudgetProgress.tsx` — CategoryBudgetProgress (~1571 tok)
 - `ComingSoonCarousel.tsx` — WAITLIST_STORAGE_KEY — uses useEffect (~3230 tok)
@@ -186,7 +187,7 @@
 - `GoalBottomSheet.tsx` — GOAL_INPUT_ACCESSORY_ID — renders chart — uses useState, useEffect (~6512 tok)
 - `GoalCard.tsx` — GoalCard (~1762 tok)
 - `GoalProgressCard.tsx` — GoalProgressCard (~1220 tok)
-- `JoinGoalSheet.tsx` — Pass a pre-filled code (e.g. from a deep link) to skip manual entry. (~6519 tok)
+- `JoinGoalSheet.tsx` — Pass a pre-filled code (e.g. from a deep link) to skip manual entry. (~6554 tok)
 - `KeyboardDoneBar.tsx` — The nativeID to link this accessory to TextInputs via inputAccessoryViewID (~504 tok)
 - `MonthlyReviewCardNew.tsx` — SLIDE_CONFIG (~5548 tok)
 - `NotificationPrePrompt.tsx` — Contextual pre-prompt shown BEFORE the OS notification permission dialog. (~1340 tok)
@@ -215,7 +216,7 @@
 - `SuccessAnimation.tsx` — MESSAGES — uses useState, useRef, useEffect (~1330 tok)
 - `SwipeQueue.tsx` — SWIPE_THRESHOLD — uses useState, useRef, useEffect, useCallback (~6464 tok)
 - `Themed.tsx` — Learn more about Light and Dark modes: (~380 tok)
-- `TransactionBottomSheet.tsx` — TXN_INPUT_ACCESSORY_ID — uses useState (~4794 tok)
+- `TransactionBottomSheet.tsx` — TXN_INPUT_ACCESSORY_ID (~5458 tok)
 - `TransactionList.tsx` — TXN_LIST_ACCESSORY_ID — uses useState (~3037 tok)
 - `useClientOnlyValue.ts` — This function is web-only as native doesn't currently support server (or build-time) rendering. (~55 tok)
 - `useClientOnlyValue.web.ts` — `useEffect` is not invoked during server rendering, meaning (~106 tok)
@@ -782,14 +783,19 @@
 - `ImageAsset.swift` — ImageAsset.swift (~1008 tok)
 - `PrecompAsset.swift` — PrecompAsset.swift (~271 tok)
 
+## ios/StashAI/
+
+- `PrivacyInfo.xcprivacy` (~852 tok)
+
 ## lib/
 
 - `aiService.ts` — Deterministic 50/30/20 budget from profile fields. Used as a fallback when (~1593 tok)
+- `biometricPrefs.ts` — User preference for Face ID / Touch ID vault lock. (~329 tok)
 - `functionAuth.ts` — Exports getFunctionAuthHeaders, invokeAuthedFunction (~493 tok)
 - `gemini_v2.ts` — Strip any JSON structure from a model reply so raw JSON never leaks to the UI. (~6878 tok)
 - `notificationService.ts` — Request notification permissions. Must only be called AFTER the user has (~5198 tok)
 - `shakeDetector.ts` — Send a local notification when the user shakes the phone outside the app (~1358 tok)
-- `subscription.ts` — Exports isExpoGo, detectCycle, initRevenueCat, logOutRevenueCat + 7 more (~6416 tok)
+- `subscription.ts` — Exports isExpoGo, detectCycle, initRevenueCat, logOutRevenueCat + 6 more (~6663 tok)
 - `subscriptionBilling.ts` — Calculates the next billing date after a given date. (~2177 tok)
 - `subscriptionDetector.ts` — Scans the last 60 days of transactions for recurring payments. (~2644 tok)
 
@@ -807,7 +813,7 @@
 
 ## supabase/functions/gemini-proxy/
 
-- `index.ts` — supabase/functions/gemini-proxy/index.ts (~8460 tok)
+- `index.ts` — supabase/functions/gemini-proxy/index.ts (~8755 tok)
 
 ## supabase/functions/revenuecat-webhook/
 
@@ -819,3 +825,4 @@
 - `20260423000001_goal_preview_by_code_rpc.sql` — ============================================================================ (~665 tok)
 - `20260423000002_reset_stale_atlas_windows.sql` — FIX D — BUG-4: Atlas "24h limit reached" shown on brand-new / untouched-free (~255 tok)
 - `20260423000003_normalize_subscription_cycle.sql` — FIX E — BUG-7: existing rows in the `subscriptions` table may store the (~247 tok)
+- `20260423000004_reset_expired_atlas_windows.sql` — BUG-26-5: reset any Atlas quota window whose reset_at is in the past. (~205 tok)

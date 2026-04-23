@@ -150,8 +150,19 @@ function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
         AsyncStorage.setItem('pending_weekly_recap_open', '1').catch(() => {});
       }
     });
+
+    // FIX (BUG-26-9): pick up Siri-Shortcut deep-link flag set by the
+    // stashai://quick-expense handler in the root deep-link effect. Works
+    // from both warm-open and cold-start paths.
+    AsyncStorage.getItem('pending_quick_expense_open').then((v) => {
+      if (v === '1') {
+        AsyncStorage.removeItem('pending_quick_expense_open').catch(() => {});
+        if (!quickExpenseVisibleRef.current) setQuickExpenseVisible(true);
+      }
+    }).catch(() => {});
+
     return () => sub.remove();
-  }, []);
+  }, [user]);
 
   if (isLoading) {
     return (
@@ -232,6 +243,15 @@ export default function RootLayout() {
         return;
       }
 
+      // FIX (BUG-26-9): stashai://quick-expense — Siri Shortcut entry point.
+      // When the user triggers this deep link (e.g. via a Siri Shortcut
+      // built on the iOS Shortcuts app), set a pending flag that the
+      // RootLayoutNav effect picks up on next mount/focus and opens the
+      // Quick Expense modal. Works even when the app is cold-started.
+      if (/^stashai:\/\/quick-expense(?:\/?$|\?)/i.test(url)) {
+        AsyncStorage.setItem('pending_quick_expense_open', '1').catch(() => {});
+        return;
+      }
     };
 
     const subscription = Linking.addEventListener('url', handleDeepLink);
@@ -269,14 +289,13 @@ export default function RootLayout() {
     setShowSplash(false);
   }, []);
 
-  // Don't block the provider tree on font loading. Rendering the splash on
-  // top of the app tree means fonts, auth, and data can warm up in parallel —
-  // the first paint of the real UI is already ready when the splash fades.
-  // (Previously we rendered the splash alone while fonts loaded, then created
-  // a second splash on top of the app after fonts finished. That second
-  // instance restarted the 1.1s animation and left the app "loading" behind
-  // a splash that had just finished animating, causing the slow cold start.)
-  const splashVisible = showSplash || !loaded;
+  // FIX (BUG-26-1): splash only waits for its own animation to finish — it
+  // no longer holds the UI back on font loading. The Inter fonts load in
+  // parallel and swap in once ready; the brief system-font flash is
+  // infinitely better than an extra 1.5–3s of splash on first install.
+  // Auth, dashboard fetch, and biometric hardware detection now warm up
+  // behind the splash, so the first paint is already usable when it fades.
+  const splashVisible = showSplash;
 
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>

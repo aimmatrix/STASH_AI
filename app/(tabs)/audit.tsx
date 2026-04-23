@@ -9,8 +9,45 @@ import { SubscriptionAuditCard } from '../../components/SubscriptionAuditCard';
 import { WealthGrowthChart } from '../../components/WealthGrowthChart';
 import { useCurrency } from '../../context/CurrencyContext';
 import { AIInsight, generateAIInsights } from '../../lib/gemini_v2';
-import { getSubscriptionStatus } from '../../lib/subscription';
+import { ensureStashProSync, getSubscriptionStatus } from '../../lib/subscription';
 import { supabase } from '../../lib/supabase';
+
+// FIX (BUG-26-4a): resolve Pro status from three sources so a Pro user
+// whose RevenueCat→Supabase sync is momentarily out of date doesn't hit
+// a "Subscribe to Pro" wall on the audit screen.
+//   1. RevenueCat (canonical but can 5s-timeout on slow networks)
+//   2. profiles.is_pro in Supabase (updated by syncToSupabase)
+//   3. @stashai:last_known_pro AsyncStorage cache (from any prior Pro check)
+async function resolveProStatus(userId: string | undefined): Promise<boolean> {
+    try {
+        const { isPro } = await getSubscriptionStatus();
+        if (isPro) {
+            AsyncStorage.setItem('@stashai:last_known_pro', '1').catch(() => {});
+            return true;
+        }
+    } catch { /* fall through */ }
+
+    if (userId) {
+        try {
+            const { data } = await supabase
+                .from('profiles')
+                .select('is_pro')
+                .eq('id', userId)
+                .maybeSingle();
+            if (data?.is_pro) {
+                AsyncStorage.setItem('@stashai:last_known_pro', '1').catch(() => {});
+                return true;
+            }
+        } catch { /* fall through */ }
+    }
+
+    try {
+        const cached = await AsyncStorage.getItem('@stashai:last_known_pro');
+        if (cached === '1') return true;
+    } catch { /* ignore */ }
+
+    return false;
+}
 
 
 
@@ -143,10 +180,10 @@ Animated.loop(
                     }
                 }
 
-                // For force-refresh or no cache: gate live AI call behind Pro
-                const { isPro } = await getSubscriptionStatus();
+                // FIX (BUG-26-4a): use the layered Pro fallback so that a
+                // Pro user whose sync is stale isn't shown the paywall copy.
+                const isPro = await resolveProStatus(user.id);
                 if (!isPro && forceRefresh) {
-                    // Free users can't force a new AI call — show upgrade prompt
                     setInsights([{
                         id: 'upgrade',
                         icon: '⭐',
@@ -157,13 +194,41 @@ Animated.loop(
                     return;
                 }
 
+                // FIX (BUG-26-4a): before hitting a PRO-gated Gemini action,
+                // force a RevenueCat→Supabase sync so the server-side
+                // requireProUser() check reads a fresh `profiles.is_pro`.
+                // This prevents the "server paywalled the Pro user" race
+                // that was still biting users in Build #25.
+                if (isPro) {
+                    try {
+                        await ensureStashProSync();
+                    } catch { /* non-fatal — server will still respect RC cache */ }
+                }
+
                 // If no cache, generate for everyone (first load)
                 const generatedInsights = await generateAIInsights(recentTransactions, balance);
 
-                setInsights(generatedInsights);
+                // Detect the "still paywalled even though RC says Pro" edge
+                // case: the API returned the PRO_REQUIRED marker string. Retry
+                // once after a short delay — the sync we just awaited may
+                // still be propagating through Supabase's write-replicas.
+                const isPaywalledSingle = generatedInsights
+                    && generatedInsights.length === 1
+                    && typeof generatedInsights[0]?.summary === 'string'
+                    && generatedInsights[0].summary.toLowerCase().includes('pro');
+                let finalInsights = generatedInsights;
+                if (isPro && isPaywalledSingle) {
+                    await new Promise(r => setTimeout(r, 1500));
+                    try {
+                        await ensureStashProSync();
+                    } catch { /* ignore */ }
+                    finalInsights = await generateAIInsights(recentTransactions, balance);
+                }
+
+                setInsights(finalInsights);
                 // Cache successful insights if they don't have the error ID
-                if (generatedInsights && generatedInsights.length > 0 && generatedInsights[0].id !== 'error') {
-                    await AsyncStorage.setItem(cacheKey, JSON.stringify(generatedInsights));
+                if (finalInsights && finalInsights.length > 0 && finalInsights[0].id !== 'error') {
+                    await AsyncStorage.setItem(cacheKey, JSON.stringify(finalInsights));
                 }
             } else {
                 setInsights([]);

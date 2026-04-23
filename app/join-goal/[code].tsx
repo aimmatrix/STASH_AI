@@ -1,7 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Haptics from 'expo-haptics';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
     ActivityIndicator,
     Pressable,
@@ -19,13 +19,24 @@ import { supabase } from '../../lib/supabase';
 export const PENDING_INVITE_KEY = 'pending_invite_code';
 
 type JoinState =
-    | 'loading'
+    | 'loading'        // fetching the preview
+    | 'preview'        // preview loaded; waiting for user to tap "Join Goal"
+    | 'joining'        // user tapped Join — RPC in flight
     | 'success'
     | 'already_member'
     | 'invalid_code'
     | 'own_goal'
     | 'free_tier'
     | 'error';
+
+interface GoalPreview {
+    goal_id: string;
+    name: string;
+    emoji: string;
+    target_amount: number;
+    current_amount: number;
+    percent_complete: number;
+}
 
 export default function JoinGoalScreen() {
     const { code } = useLocalSearchParams<{ code: string }>();
@@ -37,14 +48,13 @@ export default function JoinGoalScreen() {
     const [goalName, setGoalName] = useState('');
     const [goalEmoji, setGoalEmoji] = useState('🎯');
     const [goalId, setGoalId] = useState('');
+    const [preview, setPreview] = useState<GoalPreview | null>(null);
+    const [joinError, setJoinError] = useState<string | null>(null);
 
-    // FIX 1: track whether haptics/animation has fired yet; defer until vault unlocks
     const pendingHapticsRef = useRef(false);
     const vaultUnlockedRef = useRef(false);
 
     useEffect(() => {
-        // Subscribe to biometric unlock events. When the vault unlocks:
-        // if we already have a pending success, fire the haptics then.
         const unsub = subscribe(() => {
             vaultUnlockedRef.current = true;
             if (pendingHapticsRef.current) {
@@ -55,6 +65,10 @@ export default function JoinGoalScreen() {
         return unsub;
     }, [subscribe]);
 
+    // FIX (BUG-26-3a): fetch the goal PREVIEW first. Do NOT auto-join. The
+    // user confirms by tapping the "Join Goal" button below — this matches
+    // the behaviour of every other share-invite surface (Notion, Figma,
+    // Google Docs, etc.) and prevents accidental joins from misclicks.
     useEffect(() => {
         if (!code) {
             setState('invalid_code');
@@ -63,79 +77,101 @@ export default function JoinGoalScreen() {
 
         const upperCode = code.toUpperCase();
 
-        // Always persist the code so that if the user is sent to login first,
-        // the goals screen can pick it up after authentication completes.
-        AsyncStorage.setItem(PENDING_INVITE_KEY, upperCode);
+        // Persist so the goals tab can still pick it up if auth redirects.
+        AsyncStorage.setItem(PENDING_INVITE_KEY, upperCode).catch(() => {});
 
-        // If the user isn't logged in, useProtectedRoute (in AuthContext) will
-        // redirect to login. We've already saved the code above — nothing else to do.
-        if (!user) return;
+        if (!user) return; // redirect to login; preview loads after auth
 
-        // ── Authenticated: try to join immediately ──────────────────────────
-        const doJoin = async () => {
+        const loadPreview = async () => {
             try {
-                const { data, error } = await supabase.rpc('join_shared_goal', {
+                const { data } = await supabase.rpc('get_goal_preview_by_code', {
                     p_invite_code: upperCode,
                 });
-
-                // Code is being handled — remove from pending storage
-                await AsyncStorage.removeItem(PENDING_INVITE_KEY);
-
-                if (error) {
+                if (!data || data.error === 'invalid_code') {
+                    setState('invalid_code');
+                    return;
+                }
+                if (data.error) {
                     setState('error');
                     return;
                 }
-
-                switch (data?.error) {
-                    case 'invalid_code':
-                        setState('invalid_code');
-                        break;
-
-                    case 'own_goal':
-                        // Still useful to navigate to the goal they own
-                        emitGoalsChanged({ reason: 'created', goalId: data.goal_id });
-                        setGoalId(data.goal_id || '');
-                        setState('own_goal');
-                        break;
-
-                    case 'already_member':
-                        emitGoalsChanged({ reason: 'joined', goalId: data.goal_id });
-                        setGoalEmoji(data.goal_emoji || '🎯');
-                        setGoalName(data.goal_name || '');
-                        setGoalId(data.goal_id || '');
-                        setState('already_member');
-                        break;
-
-                    case 'free_tier_limit':
-                        setState('free_tier');
-                        break;
-
-                    default:
-                        if (data?.success) {
-                            // FIX 1: only fire haptics immediately if vault is already unlocked;
-                            // otherwise defer until the onUnlock event fires.
-                            emitGoalsChanged({ reason: 'joined', goalId: data.goal_id });
-                            setGoalEmoji(data.goal_emoji || '🎯');
-                            setGoalName(data.goal_name || '');
-                            setGoalId(data.goal_id || '');
-                            setState('success');
-
-                            if (vaultUnlockedRef.current) {
-                                Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
-                            } else {
-                                pendingHapticsRef.current = true;
-                            }
-                        } else {
-                            setState('error');
-                        }
-                }
+                setPreview(data as GoalPreview);
+                setGoalEmoji(data.emoji || '🎯');
+                setGoalName(data.name || '');
+                setGoalId(data.goal_id || '');
+                setState('preview');
             } catch {
                 setState('error');
             }
         };
 
-        doJoin();
+        loadPreview();
     }, [user, code]);
+
+    // Invoked when the user taps "Join Goal" on the preview screen.
+    const handleJoin = useCallback(async () => {
+        if (!code) return;
+        setJoinError(null);
+        setState('joining');
+        try {
+            const { data, error } = await supabase.rpc('join_shared_goal', {
+                p_invite_code: code.toUpperCase(),
+            });
+            await AsyncStorage.removeItem(PENDING_INVITE_KEY).catch(() => {});
+
+            if (error) {
+                setJoinError('Something went wrong. Please try again.');
+                setState('preview');
+                return;
+            }
+
+            switch (data?.error) {
+                case 'invalid_code':
+                    setState('invalid_code');
+                    break;
+                case 'own_goal':
+                    emitGoalsChanged({ reason: 'created', goalId: data.goal_id });
+                    setGoalId(data.goal_id || '');
+                    setState('own_goal');
+                    break;
+                case 'already_member':
+                    emitGoalsChanged({ reason: 'joined', goalId: data.goal_id });
+                    setGoalEmoji(data.goal_emoji || '🎯');
+                    setGoalName(data.goal_name || '');
+                    setGoalId(data.goal_id || '');
+                    setState('already_member');
+                    break;
+                case 'free_tier_limit':
+                    setState('free_tier');
+                    break;
+                default:
+                    if (data?.success) {
+                        emitGoalsChanged({ reason: 'joined', goalId: data.goal_id });
+                        setGoalEmoji(data.goal_emoji || '🎯');
+                        setGoalName(data.goal_name || '');
+                        setGoalId(data.goal_id || '');
+                        setState('success');
+                        if (vaultUnlockedRef.current) {
+                            Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+                        } else {
+                            pendingHapticsRef.current = true;
+                        }
+                    } else {
+                        setJoinError('Something went wrong. Please try again.');
+                        setState('preview');
+                    }
+            }
+        } catch {
+            setJoinError('Something went wrong. Please try again.');
+            setState('preview');
+        }
+    }, [code]);
+
+    // Format currency-agnostic amounts from the RPC (which returns numeric values).
+    const formatAmount = (amount: number): string => {
+        if (amount >= 1000) return `${(amount / 1000).toFixed(1).replace(/\.0$/, '')}k`;
+        return amount.toLocaleString('en-GB', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+    };
 
     // ── Navigation helpers ─────────────────────────────────────────────────
 
@@ -152,13 +188,74 @@ export default function JoinGoalScreen() {
         }
     };
 
-    // ── Loading ─────────────────────────────────────────────────────────────
+    // ── Loading (fetching preview) ──────────────────────────────────────────
 
     if (state === 'loading') {
         return (
             <SafeAreaView style={styles.container}>
                 <ActivityIndicator size="large" color="#10B981" />
                 <Text style={styles.loadingText}>Opening invite…</Text>
+            </SafeAreaView>
+        );
+    }
+
+    // ── Preview (NOT joined yet — user must tap the button) ─────────────────
+
+    if (state === 'preview' || state === 'joining') {
+        return (
+            <SafeAreaView style={styles.container}>
+                <Text style={styles.bigEmoji}>{preview?.emoji || '🎯'}</Text>
+                <Text style={styles.title}>{preview?.name || 'Shared Goal'}</Text>
+                {preview && (
+                    <>
+                        <Text style={styles.subtitle}>
+                            {preview.percent_complete}% of {formatAmount(preview.target_amount)} saved
+                        </Text>
+                        <View style={styles.progressBarTrack}>
+                            <View
+                                style={[
+                                    styles.progressBarFill,
+                                    { width: `${Math.min(preview.percent_complete, 100)}%` as any },
+                                ]}
+                            />
+                        </View>
+                        <Text style={styles.progressCaption}>
+                            {formatAmount(preview.current_amount)} of {formatAmount(preview.target_amount)} so far
+                        </Text>
+                    </>
+                )}
+                <View style={styles.trackingNotice}>
+                    <Text style={styles.trackingNoticeText}>
+                        📊 Tracking only — no real money moves yet. Virtual wallet coming soon.
+                    </Text>
+                </View>
+                {joinError && (
+                    <Text style={styles.errorText}>{joinError}</Text>
+                )}
+                <Pressable
+                    style={[styles.primaryBtn, state === 'joining' && styles.primaryBtnLoading]}
+                    onPress={handleJoin}
+                    disabled={state === 'joining'}
+                    accessible
+                    accessibilityRole="button"
+                    accessibilityLabel={`Join the shared goal ${preview?.name ?? ''}`}
+                >
+                    {state === 'joining' ? (
+                        <ActivityIndicator color="#000000" />
+                    ) : (
+                        <Text style={styles.primaryBtnText}>Join Goal</Text>
+                    )}
+                </Pressable>
+                <Pressable
+                    style={styles.secondaryBtn}
+                    onPress={() => router.replace('/(tabs)/goals')}
+                    disabled={state === 'joining'}
+                    accessible
+                    accessibilityRole="button"
+                    accessibilityLabel="Cancel and go to my goals"
+                >
+                    <Text style={styles.secondaryBtnText}>Not now</Text>
+                </Pressable>
             </SafeAreaView>
         );
     }
@@ -317,6 +414,9 @@ const styles = StyleSheet.create({
         alignItems: 'center',
         marginTop: 8,
     },
+    primaryBtnLoading: {
+        opacity: 0.7,
+    },
     primaryBtnText: {
         fontSize: 16,
         fontFamily: 'Inter_700Bold',
@@ -335,5 +435,31 @@ const styles = StyleSheet.create({
         fontSize: 15,
         fontFamily: 'Inter_400Regular',
         color: '#9CA3AF',
+    },
+    // Progress preview
+    progressBarTrack: {
+        width: '100%',
+        height: 8,
+        backgroundColor: '#374151',
+        borderRadius: 4,
+        overflow: 'hidden',
+        marginTop: 8,
+    },
+    progressBarFill: {
+        height: 8,
+        backgroundColor: '#10B981',
+        borderRadius: 4,
+    },
+    progressCaption: {
+        fontSize: 13,
+        color: '#9CA3AF',
+        fontFamily: 'Inter_400Regular',
+        marginTop: 4,
+    },
+    errorText: {
+        fontSize: 13,
+        color: '#EF4444',
+        fontFamily: 'Inter_400Regular',
+        textAlign: 'center',
     },
 });

@@ -198,7 +198,14 @@ export default function GoalsScreen() {
                         {/* Header */}
                         <View style={styles.header}>
                             <View style={styles.headerTop}>
-                                <Text style={styles.title}>{firstName ? `${firstName}'s Goals` : 'Your Goals'}</Text>
+                                <Text
+                                    style={styles.title}
+                                    numberOfLines={1}
+                                    adjustsFontSizeToFit
+                                    minimumFontScale={0.75}
+                                >
+                                    {firstName ? `${firstName}'s Goals` : 'Your Goals'}
+                                </Text>
                                 <Pressable
                                     onPress={() => joinGoalSheetRef.current?.open()}
                                     style={styles.joinLink}
@@ -247,42 +254,49 @@ export default function GoalsScreen() {
                                             accessibilityLabel={`${goal.name}. ${goal.is_shared ? 'Tap to view group' : 'Tap to add a custom amount'}`}
                                         />
 
-                                        {/* Quick Add Row — hidden for shared goals (use detail screen) */}
-                                        {!goal.is_shared && (
-                                            <View style={styles.quickAddRow}>
-                                                <Zap color="#10B981" size={14} />
-                                                <Text style={styles.quickAddLabel}>Quick Add:</Text>
-                                                {[10, 25, 50].map((amount) => {
-                                                    const key = `${goal.id}-${amount}`;
-                                                    return (
-                                                        <Pressable
-                                                            key={amount}
-                                                            style={[styles.quickAddBtn, quickAddLoading === key && styles.quickAddBtnLoading]}
-                                                            onPress={() => handleQuickAdd(goal, amount)}
-                                                            disabled={quickAddLoading !== null}
-                                                            accessible={true}
-                                                            accessibilityRole="button"
-                                                            accessibilityLabel={`Quick add ${currencySymbol}${amount} to ${goal.name}`}
-                                                        >
-                                                            {quickAddLoading === key ? (
-                                                                <ActivityIndicator size="small" color="#000" />
-                                                            ) : (
-                                                                <Text style={styles.quickAddBtnText}>+{currencySymbol}{amount}</Text>
-                                                            )}
-                                                        </Pressable>
-                                                    );
-                                                })}
-                                                <Pressable
-                                                    style={styles.customAddBtn}
-                                                    onPress={() => handleGoalPress(goal)}
-                                                    accessible={true}
-                                                    accessibilityRole="button"
-                                                    accessibilityLabel={`Add custom amount to ${goal.name}`}
-                                                >
-                                                    <Text style={styles.customAddBtnText}>Custom</Text>
-                                                </Pressable>
-                                            </View>
-                                        )}
+                                        {/* FIX (BUG-26-10): Quick Add row is shown for BOTH shared and
+                                            personal goals. addSavings resolves to the correct RPC under
+                                            the hood. The "Custom" button routes shared-goal users to the
+                                            detail screen where they can leave a note alongside the amount. */}
+                                        <View style={styles.quickAddRow}>
+                                            <Zap color="#10B981" size={14} />
+                                            <Text style={styles.quickAddLabel}>Quick Add:</Text>
+                                            {[10, 25, 50].map((amount) => {
+                                                const key = `${goal.id}-${amount}`;
+                                                return (
+                                                    <Pressable
+                                                        key={amount}
+                                                        style={[styles.quickAddBtn, quickAddLoading === key && styles.quickAddBtnLoading]}
+                                                        onPress={() => handleQuickAdd(goal, amount)}
+                                                        disabled={quickAddLoading !== null}
+                                                        accessible={true}
+                                                        accessibilityRole="button"
+                                                        accessibilityLabel={`Quick add ${currencySymbol}${amount} to ${goal.name}`}
+                                                    >
+                                                        {quickAddLoading === key ? (
+                                                            <ActivityIndicator size="small" color="#000" />
+                                                        ) : (
+                                                            <Text style={styles.quickAddBtnText}>+{currencySymbol}{amount}</Text>
+                                                        )}
+                                                    </Pressable>
+                                                );
+                                            })}
+                                            <Pressable
+                                                style={styles.customAddBtn}
+                                                onPress={() => {
+                                                    if (goal.is_shared) {
+                                                        router.push({ pathname: '/(tabs)/goals/[id]', params: { id: goal.id } });
+                                                    } else {
+                                                        addSavingsRef.current?.open(goal);
+                                                    }
+                                                }}
+                                                accessible={true}
+                                                accessibilityRole="button"
+                                                accessibilityLabel={`Add custom amount to ${goal.name}`}
+                                            >
+                                                <Text style={styles.customAddBtnText}>Custom</Text>
+                                            </Pressable>
+                                        </View>
 
                                         {/* Goal actions — only for goal owner */}
                                         {goal.user_id === user?.id && <View style={styles.goalActions}>
@@ -474,8 +488,10 @@ const styles = StyleSheet.create({
     quickAddRow: {
         flexDirection: 'row',
         alignItems: 'center',
+        flexWrap: 'wrap',
         gap: 6,
         paddingHorizontal: 4,
+        paddingVertical: 4,
     },
     quickAddLabel: {
         fontSize: 12,

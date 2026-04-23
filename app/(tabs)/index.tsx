@@ -45,6 +45,7 @@ import {
 import { scheduleAllSubscriptionReminders } from '../../lib/subscriptionNotifications';
 import { getSubscriptionStatus, ensureStashProSync } from '../../lib/subscription';
 import { getShakeEnabled, setShakeEnabled, hasShownShakePrompt, markShakePromptShown } from '../../lib/shakePrefs';
+import { useNetwork } from '../../context/NetworkContext';
 import { supabase } from '../../lib/supabase';
 import { Analytics } from '../../lib/analytics';
 
@@ -53,6 +54,7 @@ export default function DashboardScreen() {
   const { goals, refetch: refetchGoals, addSavings } = useGoals();
   const { activities, categorySpending, loading: feedLoading, refetch: refetchFeed } = useActivityFeed();
   const { currencyCode, currencySymbol, conversionVersion } = useCurrency();
+  const { isOnline } = useNetwork();
   const bottomSheetRef = useRef<BottomSheet>(null);
   const aiWhisperRef = useRef<AIWhisperRef>(null);
   const [isPro, setIsPro] = useState(false);
@@ -429,7 +431,62 @@ export default function DashboardScreen() {
     refetch(); // Re-fetch to update Safe-to-Spend
   }, [refetch]);
 
+  // FIX (BUG-26-2): when the dashboard can't load data AND the device is
+  // offline, still render the FAB so the user can queue a transaction.
+  // Previously all three no-data branches rendered a full-screen spinner /
+  // error that hid the FAB entirely, so offline users had no way to log.
+  const renderOfflineFallback = (message: string) => (
+    <GestureHandlerRootView style={{ flex: 1 }}>
+      <BottomSheetModalProvider>
+        <View style={styles.container}>
+          <ScrollView
+            style={styles.scrollView}
+            contentContainerStyle={styles.content}
+            refreshControl={
+              <RefreshControl refreshing={refreshing} onRefresh={refetch} tintColor="#10B981" colors={['#10B981']} />
+            }
+          >
+            <View style={{ paddingVertical: 80, alignItems: 'center', gap: 12 }}>
+              <Text style={{ fontSize: 48 }}>📡</Text>
+              <Text style={{ color: '#FFFFFF', fontSize: 18, fontWeight: '700', textAlign: 'center' }}>
+                You're offline
+              </Text>
+              <Text style={{ color: '#9CA3AF', fontSize: 14, textAlign: 'center', paddingHorizontal: 32, lineHeight: 20 }}>
+                {message} Tap the + button to log an expense — it'll sync the moment you reconnect.
+              </Text>
+              <Pressable
+                style={{ backgroundColor: '#10B981', paddingVertical: 12, paddingHorizontal: 28, borderRadius: 10, marginTop: 12 }}
+                onPress={() => refetch()}
+                accessible
+                accessibilityRole="button"
+                accessibilityLabel="Retry loading dashboard"
+              >
+                <Text style={{ color: '#000000', fontSize: 14, fontWeight: '700' }}>Retry</Text>
+              </Pressable>
+            </View>
+          </ScrollView>
+          <Pressable
+            style={styles.fab}
+            onPress={() => {
+              Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+              handleOpenBottomSheet();
+            }}
+            accessible
+            accessibilityRole="button"
+            accessibilityLabel="Log a transaction"
+          >
+            <Plus color="#000000" size={28} strokeWidth={2.5} />
+          </Pressable>
+          <TransactionBottomSheet ref={bottomSheetRef} onTransactionAdded={handleTransactionAdded} currencySymbol={currencySymbol} />
+        </View>
+      </BottomSheetModalProvider>
+    </GestureHandlerRootView>
+  );
+
   if (loading && !data) {
+    if (!isOnline) {
+      return renderOfflineFallback('Your dashboard will refresh when you\'re back online.');
+    }
     return (
       <View style={styles.loadingContainer}>
         <ActivityIndicator size="large" color="#10B981" />
@@ -438,6 +495,9 @@ export default function DashboardScreen() {
   }
 
   if (!loading && !data && !dashboardError) {
+    if (!isOnline) {
+      return renderOfflineFallback('We couldn\'t reach our servers.');
+    }
     return (
       <View style={styles.loadingContainer}>
         <Text style={{ color: '#EF4444', fontSize: 16, textAlign: 'center', marginBottom: 16, paddingHorizontal: 32 }}>
@@ -457,6 +517,9 @@ export default function DashboardScreen() {
   }
 
   if (dashboardError && !data) {
+    if (!isOnline) {
+      return renderOfflineFallback('We couldn\'t reach our servers.');
+    }
     return (
       <View style={styles.loadingContainer}>
         <Text style={{ color: '#EF4444', fontSize: 16, textAlign: 'center', marginBottom: 16, paddingHorizontal: 32 }}>
@@ -476,6 +539,9 @@ export default function DashboardScreen() {
   }
 
   if (!data) {
+    if (!isOnline) {
+      return renderOfflineFallback('Your dashboard will refresh when you\'re back online.');
+    }
     return (
       <View style={styles.loadingContainer}>
         <ActivityIndicator size="large" color="#10B981" />
@@ -493,7 +559,13 @@ export default function DashboardScreen() {
             refreshControl={
               <RefreshControl
                 refreshing={refreshing}
-                onRefresh={refetch}
+                onRefresh={() => {
+                  refetch();
+                  // FIX (BUG-26-4b): pull-to-refresh also regenerates the AI
+                  // Whisper for Pro users. silent:true prevents the paywall
+                  // from popping on swipe for free users.
+                  aiWhisperRef.current?.fetchAIWhisper(true, { silent: true });
+                }}
                 tintColor="#10B981"
                 colors={['#10B981']}
               />
@@ -898,9 +970,20 @@ export default function DashboardScreen() {
           <ProPaywallModal
             visible={paywallVisible}
             onClose={() => setPaywallVisible(false)}
-            onSubscribe={() => {
+            onSubscribe={async () => {
+              // FIX (BUG-26-6): await the RC→Supabase sync BEFORE re-reading
+              // state. Previously this was fire-and-forget, so the carousel
+              // refetched before the new 'Stash AI Pro' row existed and the
+              // yearly subscription never showed up in the tracked-subs list.
               setIsPro(true);
-              ensureStashProSync().catch(() => {});
+              try {
+                await ensureStashProSync();
+              } catch {
+                // swallowed — carousel still refreshes, row may appear on next focus
+              }
+              // Bump the carousel's remount key so the freshly-written
+              // subscriptions row is reflected immediately.
+              setSubRefreshKey(k => k + 1);
               refetch();
             }}
           />
@@ -1210,7 +1293,7 @@ const styles = StyleSheet.create({
   quickTopUpBtn: {
     backgroundColor: '#10B981',
     borderRadius: 8,
-    paddingVertical: 6,
+    paddingVertical: 12,
     paddingHorizontal: 14,
   },
   quickTopUpBtnLoading: {

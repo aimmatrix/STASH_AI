@@ -42,6 +42,7 @@ import {
 import { getSubscriptionStatus, resetProSyncState } from '../../lib/subscription';
 import { schedulePaydayMidnightNotification } from '../../lib/notificationService';
 import { getShakeEnabled, setShakeEnabled } from '../../lib/shakePrefs';
+import { getBiometricLockEnabled, setBiometricLockEnabled } from '../../lib/biometricPrefs';
 import { LEGAL_URLS } from '../../constants/Legal';
 
 import { CURRENCY_LIST, REGIONS, formatMoney, type CurrencyCode } from '../../constants/Currencies';
@@ -81,14 +82,25 @@ export default function Profile() {
     const [waitlistFeature, setWaitlistFeature] = useState<ProFeature | null>(null);
     const [proPaywallVisible, setProPaywallVisible] = useState(false);
     const [shakeToLogEnabled, setShakeToLogEnabled] = useState(false);
+    const [biometricLockEnabled, setBiometricLockEnabledState] = useState(true);
 
     useEffect(() => {
         getShakeEnabled().then(setShakeToLogEnabled);
+        getBiometricLockEnabled().then(setBiometricLockEnabledState);
     }, []);
 
     const handleToggleShake = async (value: boolean) => {
         setShakeToLogEnabled(value);
         await setShakeEnabled(value);
+        Haptics.selectionAsync().catch(() => {});
+    };
+
+    // FIX (BUG-26-8): Face ID / Touch ID preference. Disabling it here
+    // unlocks the vault immediately (BiometricVault subscribes to changes)
+    // so the user doesn't have to quit and relaunch.
+    const handleToggleBiometric = async (value: boolean) => {
+        setBiometricLockEnabledState(value);
+        await setBiometricLockEnabled(value);
         Haptics.selectionAsync().catch(() => {});
     };
 
@@ -817,6 +829,55 @@ export default function Profile() {
                             accessibilityLabel="Enable shake gesture to log expenses"
                         />
                     </View>
+
+                    <View style={styles.toggleRow}>
+                        <View style={{ flex: 1 }}>
+                            <Text style={styles.toggleLabel}>Biometric Lock (Face ID / Touch ID)</Text>
+                            <Text style={styles.toggleHint}>
+                                Require Face ID or Touch ID to open Stash AI. Turn off if you'd rather skip the prompt on launch.
+                            </Text>
+                        </View>
+                        <Switch
+                            value={biometricLockEnabled}
+                            onValueChange={handleToggleBiometric}
+                            trackColor={{ false: '#333333', true: '#10B981' }}
+                            thumbColor={biometricLockEnabled ? '#FFFFFF' : '#666666'}
+                            accessible={true}
+                            accessibilityRole="switch"
+                            accessibilityLabel="Enable biometric lock"
+                        />
+                    </View>
+
+                    <Pressable
+                        style={styles.siriShortcutCard}
+                        onPress={async () => {
+                            const url = 'stashai://quick-expense';
+                            try {
+                                const Clipboard = await import('expo-clipboard');
+                                await Clipboard.setStringAsync(url);
+                                Alert.alert(
+                                    'URL copied — add to Siri',
+                                    `Open the iOS Shortcuts app → New Shortcut → "Open URL" → paste ${url}. Name it "Quick Expense" and enable "Add to Siri".\n\nSay "Hey Siri, quick expense" to launch the expense form instantly — works even when Stash AI is closed.`,
+                                );
+                            } catch {
+                                Alert.alert(
+                                    'Siri Shortcut',
+                                    `Open iOS Shortcuts → New Shortcut → Open URL → paste: ${url}. Then "Add to Siri" and say "Hey Siri, quick expense".`,
+                                );
+                            }
+                        }}
+                        accessible={true}
+                        accessibilityRole="button"
+                        accessibilityLabel="Set up Siri Shortcut for Quick Expense"
+                    >
+                        <Text style={styles.siriShortcutEmoji}>🎙️</Text>
+                        <View style={{ flex: 1 }}>
+                            <Text style={styles.siriShortcutTitle}>Siri Shortcut: Quick Expense</Text>
+                            <Text style={styles.siriShortcutHint}>
+                                Tap to copy the URL, then add it to iOS Shortcuts. Works when the app is closed — just say "Hey Siri, quick expense".
+                            </Text>
+                        </View>
+                    </Pressable>
                 </View>
 
                 {/* Export Section */}
@@ -1458,5 +1519,34 @@ const styles = StyleSheet.create({
         fontWeight: '600',
         color: '#9CA3AF',
         fontFamily: 'Inter_600SemiBold',
+    },
+
+    // Siri Shortcut helper card
+    siriShortcutCard: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 14,
+        backgroundColor: '#111827',
+        borderRadius: 12,
+        padding: 16,
+        marginTop: 8,
+        borderWidth: 1,
+        borderColor: '#10B98133',
+    },
+    siriShortcutEmoji: {
+        fontSize: 32,
+    },
+    siriShortcutTitle: {
+        fontSize: 14,
+        color: '#10B981',
+        fontFamily: 'Inter_600SemiBold',
+        fontWeight: '600',
+        marginBottom: 2,
+    },
+    siriShortcutHint: {
+        fontSize: 11,
+        color: '#9CA3AF',
+        fontFamily: 'Inter_400Regular',
+        lineHeight: 15,
     },
 });

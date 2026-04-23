@@ -115,15 +115,57 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
                     return;
                 }
 
-                const { error } = await supabase.from('transactions').insert({
-                    user_id: user.id,
-                    amount: -amountValue, // Negative for spending
-                    merchant: merchant.trim(),
-                    category: selectedCategory,
-                    created_at: new Date().toISOString(),
-                });
+                let insertResult: { error: any } | null = null;
+                try {
+                    insertResult = await supabase.from('transactions').insert({
+                        user_id: user.id,
+                        amount: -amountValue, // Negative for spending
+                        merchant: merchant.trim(),
+                        category: selectedCategory,
+                        created_at: new Date().toISOString(),
+                    });
+                } catch (netErr: any) {
+                    // FIX (BUG-26-2): NetworkContext.isOnline is debounced 3.5s.
+                    // If the user hits "Add" within that window while actually
+                    // offline, the insert throws a network error here. Fall
+                    // back to the offline queue instead of showing "Something
+                    // went wrong" — the save is still valid, just deferred.
+                    console.warn('[TxnSheet] Online insert threw, falling back to offline queue:', netErr?.message ?? netErr);
+                    insertResult = { error: { code: 'NETWORK', message: netErr?.message ?? 'Network error' } };
+                }
 
-                if (error) {
+                const err = insertResult?.error;
+                if (err) {
+                    const isNetworkError =
+                        err.code === 'NETWORK' ||
+                        String(err.message ?? '').toLowerCase().includes('network') ||
+                        String(err.message ?? '').toLowerCase().includes('failed to fetch');
+
+                    if (isNetworkError) {
+                        // Offline save fallback
+                        const offlineTxn: OfflineTransaction = {
+                            localId: uuidv4(),
+                            user_id: user.id,
+                            amount: -amountValue,
+                            merchant: merchant.trim(),
+                            category: selectedCategory,
+                            created_at: new Date().toISOString(),
+                            queued_at: new Date().toISOString(),
+                        };
+                        await enqueue(offlineTxn);
+                        await refreshPendingCount();
+                        await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+                        setAmount('');
+                        setMerchant('');
+                        setSelectedCategory('Food');
+                        setLoading(false);
+                        onTransactionAdded();
+                        if (ref && typeof ref !== 'function' && ref.current) {
+                            ref.current.close();
+                        }
+                        return;
+                    }
+
                     Alert.alert('Something went wrong', 'We couldn\'t save this transaction. Please try again.');
                     setLoading(false);
                     return;

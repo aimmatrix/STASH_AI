@@ -279,7 +279,26 @@ export async function canUseAtlas(): Promise<{
   // No active window (first use or previous window expired) → full quota.
   // The window is actually *started* on the next incrementAtlasCount() call,
   // so the 24h counter begins at the first message, not at the check.
+  //
+  // FIX (BUG-26-5): when we detect an expired window with a non-zero count,
+  // proactively reset the DB row so stale state never survives past the
+  // window. This self-heals accounts whose DB row was written before the
+  // previous reset-migration landed, or any other stale state that
+  // migration `20260423000002_reset_stale_atlas_windows.sql` missed because
+  // it only touched rows with count = 0.
   if (!resetAt || now >= resetAt) {
+    if (used > 0 || resetAt !== null) {
+      // Non-blocking self-heal — don't let a DB update failure block the UI.
+      supabase
+        .from('profiles')
+        .update({ atlas_messages_this_month: 0, atlas_messages_reset_at: null })
+        .eq('id', user.id)
+        .then(({ error }) => {
+          if (error && __DEV__) {
+            console.warn('[canUseAtlas] stale-row self-heal failed:', error.message);
+          }
+        });
+    }
     return { allowed: true, used: 0, limit: FREE_ATLAS_LIMIT, resetAt: null };
   }
 

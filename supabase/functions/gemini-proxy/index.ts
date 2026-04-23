@@ -404,9 +404,16 @@ OUTPUT (always this exact shape):
            - UNKNOWN (no income): Use duplicate detection only; lean toward "keep" for the rest.
 
         3. VERDICTS — strict definitions:
-           - "cut": Duplicates another subscription in the list, OR unused/low-value luxury given the user's burden band.
-           - "renegotiate": Priced above typical market rate, OR monthly billing where annual saves 15%+, OR a tier the user likely doesn't need (e.g. Family plan for a solo user — only flag if evidence).
+           - "cut": Duplicates another subscription in the list, OR unused/low-value luxury given the user's burden band, OR a single-line-item OUTLIER (see rule 3b).
+           - "renegotiate": Priced above typical market rate, OR monthly billing where annual saves 15%+, OR a tier the user likely doesn't need (e.g. Family plan for a solo user — only flag if evidence). NEVER use "renegotiate" as a compromise when "cut" is more honest.
            - "keep": Reasonably priced, clear value, no overlap. DEFAULT when nothing is wrong.
+
+        3b. ABSOLUTE-COST OUTLIER RULE (mandatory):
+           Any single subscription that meets ANY of these conditions must be marked "cut" (NOT "renegotiate") UNLESS it is clearly a mortgage, rent, insurance, childcare, utility, or legally-required payment:
+           - Costs more than ${currencySymbol}200/month in absolute terms.
+           - Costs more than 15% of monthly_income (when income is provided and > 0).
+           - Is the single largest line item AND burden band is HIGH.
+           Reason text for outliers must be blunt and mathematical. Example: "${currencySymbol}500/mo on a single discretionary subscription is ${incomeRatio.toFixed(0)}% of your income. No software/service is worth that — cancel it and redirect that cash to your [goal name] goal to hit it N months sooner." NEVER soften an outlier to "renegotiate" or "consider a cheaper tier"; the correct advice is to stop paying for it.
 
         4. REASONS must be specific and useful. Bad: "Consider if you still need this." Good: "You also pay for ChatGPT Plus — both are general AI assistants. Keep ChatGPT (stronger for quick everyday tasks) and cut Claude to save ${currencySymbol}20/mo."
 

@@ -6,6 +6,7 @@ import { supabase } from '../lib/supabase';
 import { invokeAuthedFunction } from '../lib/functionAuth';
 import { checkAndProcessPayday, PaydayResult } from '../lib/paydayTrigger';
 import { PaydaySuccessModal } from './PaydaySuccessModal';
+import { getBiometricLockEnabled, onBiometricLockChange } from '../lib/biometricPrefs';
 
 interface BiometricVaultProps {
     children: React.ReactNode;
@@ -17,6 +18,9 @@ interface BiometricVaultProps {
 export function BiometricVault({ children, splashFinished, onUnlock }: BiometricVaultProps) {
     const [isLocked, setIsLocked] = useState(true);
     const [hasBiometrics, setHasBiometrics] = useState(false);
+    // FIX (BUG-26-8): user preference for biometric lock. When false, the
+    // vault never locks even if hardware + enrolment are available.
+    const [lockPrefEnabled, setLockPrefEnabled] = useState<boolean>(true);
     const appState = useRef(AppState.currentState);
     const wasBackgrounded = useRef(false);
     const paydayChecked = useRef(false);
@@ -71,22 +75,50 @@ export function BiometricVault({ children, splashFinished, onUnlock }: Biometric
         }
     }, [generateFreshStartWhisper]);
 
-    // Initial check for hardware support — wait until splash is fully gone
+    // Load the user's biometric-lock preference and subscribe to changes.
+    // When the user toggles it off from Preferences, the vault unlocks
+    // immediately so they don't have to quit/relaunch.
     useEffect(() => {
-        if (!splashFinished) return;
-        async function checkBiometrics() {
+        getBiometricLockEnabled().then(setLockPrefEnabled);
+        const unsub = onBiometricLockChange((enabled) => {
+            setLockPrefEnabled(enabled);
+            if (!enabled) setIsLocked(false);
+        });
+        return unsub;
+    }, []);
+
+    // FIX (BUG-26-1 / -3b): run hardware detection as soon as we mount —
+    // do NOT gate on `splashFinished`. Detection is cheap and parallelising
+    // it with the splash animation cuts perceived cold-start time by ~400ms.
+    // The FaceID prompt itself still waits for splashFinished so the OS
+    // modal doesn't collide with our animated splash.
+    useEffect(() => {
+        let cancelled = false;
+        (async () => {
             const hasHardware = await LocalAuthentication.hasHardwareAsync();
             const isEnrolled = await LocalAuthentication.isEnrolledAsync();
-
+            if (cancelled) return;
             if (hasHardware && isEnrolled) {
                 setHasBiometrics(true);
-                authenticate();
             } else {
                 setIsLocked(false);
             }
+        })();
+        return () => { cancelled = true; };
+    }, []);
+
+    // Trigger the FaceID prompt once the splash has finished AND biometric
+    // hardware is available AND the user preference is enabled.
+    useEffect(() => {
+        if (!splashFinished) return;
+        if (!hasBiometrics) return;
+        if (!lockPrefEnabled) {
+            setIsLocked(false);
+            return;
         }
-        checkBiometrics();
-    }, [splashFinished]);
+        authenticate();
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [splashFinished, hasBiometrics, lockPrefEnabled]);
 
     // Trigger payday check + onUnlock callback when vault unlocks
     useEffect(() => {
@@ -105,7 +137,10 @@ export function BiometricVault({ children, splashFinished, onUnlock }: Biometric
 
             if (nextAppState === 'active') {
                 if (wasBackgrounded.current) {
-                    if (hasBiometrics) {
+                    // FIX (BUG-26-8): respect the user's biometric preference on
+                    // resume. Without this the vault re-locks even if the user
+                    // turned the pref off during the previous session.
+                    if (hasBiometrics && lockPrefEnabled) {
                         setIsLocked(true);
                         authenticate();
                     }
@@ -119,7 +154,7 @@ export function BiometricVault({ children, splashFinished, onUnlock }: Biometric
         return () => {
             subscription.remove();
         };
-    }, [hasBiometrics]);
+    }, [hasBiometrics, lockPrefEnabled]);
 
     const authenticate = async () => {
         try {
@@ -140,39 +175,38 @@ export function BiometricVault({ children, splashFinished, onUnlock }: Biometric
         }
     };
 
-    if (!isLocked) {
-        return (
-            <>
-                {children}
-                <PaydaySuccessModal
-                    visible={paydayModalVisible}
-                    amount={paydayAmount}
-                    currencySymbol={paydayCurrency}
-                    aiMessage={aiWhisperMessage}
-                    onDismiss={() => setPaydayModalVisible(false)}
-                />
-            </>
-        );
-    }
-
-    // Lock Screen UI
+    // FIX (BUG-26-3b): render children UNCONDITIONALLY. When the vault is
+    // locked we draw the lock UI as an overlay on top, instead of swapping
+    // out the entire tree. This preserves expo-router's navigation state
+    // through lock/unlock cycles — critically, it means a cold-start deep
+    // link to /join-goal/XXX survives FaceID and lands the user on the
+    // right screen, not back on the dashboard.
     return (
-        <View style={styles.container}>
-            {/* Header */}
-            <View style={styles.header}>
-                <Text style={styles.headerTitle}>STASH AI</Text>
-            </View>
-
-            {/* Lock Content */}
-            <View style={styles.content}>
-                <Pressable onPress={authenticate} style={styles.iconContainer}>
-                    <Fingerprint size={120} color="#10B981" strokeWidth={1} />
-                </Pressable>
-                <Text style={styles.lockedText}>Vault Locked</Text>
-                <Pressable onPress={authenticate} style={styles.unlockButton}>
-                    <Text style={styles.unlockButtonText}>Tap to Unlock</Text>
-                </Pressable>
-            </View>
+        <View style={{ flex: 1 }}>
+            {children}
+            <PaydaySuccessModal
+                visible={paydayModalVisible}
+                amount={paydayAmount}
+                currencySymbol={paydayCurrency}
+                aiMessage={aiWhisperMessage}
+                onDismiss={() => setPaydayModalVisible(false)}
+            />
+            {isLocked && (
+                <View style={[styles.container, StyleSheet.absoluteFill]}>
+                    <View style={styles.header}>
+                        <Text style={styles.headerTitle}>STASH AI</Text>
+                    </View>
+                    <View style={styles.content}>
+                        <Pressable onPress={authenticate} style={styles.iconContainer}>
+                            <Fingerprint size={120} color="#10B981" strokeWidth={1} />
+                        </Pressable>
+                        <Text style={styles.lockedText}>Vault Locked</Text>
+                        <Pressable onPress={authenticate} style={styles.unlockButton}>
+                            <Text style={styles.unlockButtonText}>Tap to Unlock</Text>
+                        </Pressable>
+                    </View>
+                </View>
+            )}
         </View>
     );
 }
