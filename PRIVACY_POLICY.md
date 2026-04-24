@@ -15,13 +15,13 @@ This Privacy Notice for Stash AI ('we', 'us', or 'our') describes how and why we
 
 **What personal information do we process?** We collect your email address, name, and the financial data you manually enter into the app — such as transactions, budgets, savings pots, and goals.
 
-**Do we process sensitive personal information?** Yes — we process financial data that you voluntarily enter. We do not collect your bank account credentials or card numbers directly. All payment processing is handled securely by Stripe.
+**Do we process sensitive personal information?** Yes — we process financial data that you voluntarily enter. We do not collect your bank account credentials or card numbers directly. All payment processing is handled securely by RevenueCat and Apple In-App Purchases.
 
 **Do we collect information from third parties?** We do not purchase or obtain data from marketing partners or data brokers. We receive crash and performance data via Sentry to keep the app stable.
 
 **How do we process your information?** We use your data to provide the app's features, generate AI-powered insights, send notifications, and keep your account secure.
 
-**Who do we share your data with?** We share data only with the essential service providers that power the app: Supabase (database and authentication), Stripe (payments), Google Cloud AI / Gemini (AI insights), and Sentry (crash reporting).
+**Who do we share your data with?** We share data only with the essential service providers that power the app: Supabase (database and authentication), RevenueCat (subscription management), Apple (in-app purchases), Google Cloud AI / Gemini (AI insights), Sentry (crash reporting), and PostHog (analytics).
 
 **How do we keep your data safe?** We use bank-grade encryption, biometric authentication (Face ID / Touch ID), and secure cloud infrastructure via Supabase.
 
@@ -58,7 +58,7 @@ We collect personal information that you voluntarily provide when you register f
 - Payday and income details you configure
 
 **Payment Data:**
-If you subscribe to Stash AI Premium, payment is processed by Stripe. We do not store your card number or bank details. All payment data is handled by Stripe in accordance with their privacy policy: https://stripe.com/privacy.
+If you subscribe to Stash AI Premium, payment is processed through Apple In-App Purchases, managed by RevenueCat. We do not store your card number or bank details. All payment data is handled by Apple in accordance with their privacy policy: https://www.apple.com/legal/privacy/.
 
 **Device and App Permissions:**
 
@@ -79,7 +79,7 @@ We process your personal information for the following reasons:
 - **App functionality** — to power your dashboard, budgets, transactions, savings pots, goals, subscription tracker, and payday calendar
 - **AI insights** — to analyse your spending patterns and generate personalised financial insights via our AI assistant, Atlas
 - **Notifications** — to send you relevant alerts about your finances (budget alerts, payday reminders, upcoming bills)
-- **Payments** — to process your subscription via Stripe
+- **Payments** — to process your subscription via Apple In-App Purchases and RevenueCat
 - **Crash reporting** — to identify and fix bugs using anonymised diagnostic data via Sentry
 - **Legal compliance** — to meet our obligations under applicable law
 
@@ -103,9 +103,12 @@ We do not sell your personal data. We share data only with the following essenti
 | Provider | Purpose | Privacy Policy |
 |---|---|---|
 | Supabase | Database, authentication, and secure data storage | https://supabase.com/privacy |
-| Stripe | Payment processing for Stash AI Premium | https://stripe.com/privacy |
+| RevenueCat | Subscription management and entitlement verification | https://www.revenuecat.com/privacy |
+| Apple | In-app purchase payment processing | https://www.apple.com/legal/privacy/ |
 | Google Cloud AI (Gemini) | Powers the Atlas AI assistant and spending insights | https://policies.google.com/privacy |
 | Sentry | Anonymised crash reporting and error tracking | https://sentry.io/privacy/ |
+| Expo / EAS | Push notification delivery and OTA update infrastructure | https://expo.dev/privacy |
+| PostHog | Product analytics and feature usage tracking | https://posthog.com/privacy |
 
 We may also share your information if required by law or in connection with a business transfer (e.g. merger or acquisition), in which case we will notify you in advance where possible.
 
