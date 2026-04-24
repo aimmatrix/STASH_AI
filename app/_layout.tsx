@@ -47,7 +47,13 @@ if (SENTRY_DSN) {
 }
 
 // Prevent the splash screen from auto-hiding before asset loading is complete.
-SplashScreen.preventAutoHideAsync();
+// Wrapped: native bridge can throw during new-arch cold-start on iOS 26 before
+// the JS runtime is fully ready, which crashed build 1.0.0(1) on iPad.
+try {
+  SplashScreen.preventAutoHideAsync();
+} catch {
+  // no-op — splash will auto-hide; app still mounts.
+}
 
 // Check for missing env vars on boot. We previously re-threw here so the app
 // would "fail fast" — but that meant a misconfigured build crashed before any
@@ -128,40 +134,59 @@ function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
     };
   }, [user]);
 
-  // Handle "Quick Expense" notification tap — opens the quick expense modal
+  // Handle "Quick Expense" notification tap — opens the quick expense modal.
+  // All TurboModule and AsyncStorage calls here are wrapped: on iOS 26 + new
+  // architecture, these can throw ObjC exceptions from the native queue at
+  // cold start (see crash 72D1C937 on build 1.0.0(1)).
   useEffect(() => {
-    // Cold-start: app was killed when user tapped the notification
-    Notifications.getLastNotificationResponseAsync().then((response) => {
-      if (!response) return;
-      const ageMs = Date.now() - response.notification.date * 1000;
-      if (ageMs > 30000) return; // ignore stale responses older than 30 s
-      const data = response.notification.request.content.data;
-      if (data?.action === 'quick_expense' && !quickExpenseVisibleRef.current) {
-        setQuickExpenseVisible(true);
-      }
-    }).catch(() => {});
+    let sub: { remove: () => void } | null = null;
 
-    const sub = Notifications.addNotificationResponseReceivedListener((response) => {
-      const data = response.notification.request.content.data;
-      if (data?.action === 'quick_expense' && !quickExpenseVisibleRef.current) {
-        setQuickExpenseVisible(true);
-      } else if (data?.action === 'weekly_summary') {
-        // Signal the dashboard to open the weekly recap modal
-        AsyncStorage.setItem('pending_weekly_recap_open', '1').catch(() => {});
-      }
-    });
+    try {
+      // Cold-start: app was killed when user tapped the notification
+      Notifications.getLastNotificationResponseAsync().then((response) => {
+        if (!response) return;
+        const ageMs = Date.now() - response.notification.date * 1000;
+        if (ageMs > 30000) return; // ignore stale responses older than 30 s
+        const data = response.notification.request.content.data;
+        if (data?.action === 'quick_expense' && !quickExpenseVisibleRef.current) {
+          setQuickExpenseVisible(true);
+        }
+      }).catch(() => {});
+    } catch {
+      // TurboModule bridge not ready yet — ignore; warm-start listener covers this.
+    }
+
+    try {
+      sub = Notifications.addNotificationResponseReceivedListener((response) => {
+        const data = response.notification.request.content.data;
+        if (data?.action === 'quick_expense' && !quickExpenseVisibleRef.current) {
+          setQuickExpenseVisible(true);
+        } else if (data?.action === 'weekly_summary') {
+          // Signal the dashboard to open the weekly recap modal
+          AsyncStorage.setItem('pending_weekly_recap_open', '1').catch(() => {});
+        }
+      });
+    } catch {
+      // Listener registration failed — app continues without cold-start notification handling.
+    }
 
     // FIX (BUG-26-9): pick up Siri-Shortcut deep-link flag set by the
     // stashai://quick-expense handler in the root deep-link effect. Works
     // from both warm-open and cold-start paths.
-    AsyncStorage.getItem('pending_quick_expense_open').then((v) => {
-      if (v === '1') {
-        AsyncStorage.removeItem('pending_quick_expense_open').catch(() => {});
-        if (!quickExpenseVisibleRef.current) setQuickExpenseVisible(true);
-      }
-    }).catch(() => {});
+    try {
+      AsyncStorage.getItem('pending_quick_expense_open').then((v) => {
+        if (v === '1') {
+          AsyncStorage.removeItem('pending_quick_expense_open').catch(() => {});
+          if (!quickExpenseVisibleRef.current) setQuickExpenseVisible(true);
+        }
+      }).catch(() => {});
+    } catch {
+      // AsyncStorage not ready — flag will be picked up on next focus.
+    }
 
-    return () => sub.remove();
+    return () => {
+      try { sub?.remove(); } catch { /* noop */ }
+    };
   }, [user]);
 
   if (isLoading) {
@@ -220,10 +245,14 @@ export default function RootLayout() {
   // @see https://posthog.com/docs/libraries/react-native#screen-tracking
   useEffect(() => {
     if (previousPathname.current !== pathname) {
-      posthog.screen(pathname, {
-        previous_screen: previousPathname.current ?? null,
-        ...params,
-      });
+      try {
+        posthog.screen(pathname, {
+          previous_screen: previousPathname.current ?? null,
+          ...params,
+        });
+      } catch {
+        // Analytics must never crash the app.
+      }
       previousPathname.current = pathname;
     }
   }, [pathname, params]);
@@ -268,7 +297,9 @@ export default function RootLayout() {
   // the UI while fonts continue loading in the background. This removes the
   // font-load delay from the cold-start critical path.
   useEffect(() => {
-    SplashScreen.hideAsync().catch(() => {});
+    try {
+      SplashScreen.hideAsync().catch(() => {});
+    } catch { /* noop */ }
   }, []);
 
   useEffect(() => {
@@ -281,7 +312,9 @@ export default function RootLayout() {
       //
       // Scheduling the weekly summary is still safe to attempt — it no-ops
       // inside if permissions haven't been granted yet.
-      scheduleWeeklySummaryNotification().catch(() => {});
+      try {
+        scheduleWeeklySummaryNotification().catch(() => {});
+      } catch { /* noop */ }
     }
   }, [loaded]);
 
