@@ -17,6 +17,7 @@ import { PACKAGE_TYPE, PurchasesPackage } from 'react-native-purchases';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { getCurrentOffering, isExpoGo, purchasePackage, restorePurchases } from '../lib/subscription';
 import { Analytics } from '../lib/analytics';
+import { LEGAL_URLS } from '../constants/Legal';
 
 // ─── Pro features ────────────────────────────────────────────────────────────
 
@@ -295,6 +296,24 @@ export function ProPaywallModal({ visible, onClose, onSubscribe }: ProPaywallMod
                         <View style={styles.cancelRow}>
                             <Text style={styles.cancelText}>Cancel anytime · No commitment</Text>
                         </View>
+
+                        {/* ── Subscription disclosure (Apple 3.1.2) ──────── */}
+                        <View style={styles.disclosureBlock}>
+                            <Text style={styles.disclosureTitle}>
+                                {selectedPkg
+                                    ? `Stash Pro — ${isMonthly ? 'Monthly' : 'Annual'} Subscription`
+                                    : 'Stash Pro Subscription'}
+                            </Text>
+                            {selectedPkg ? (
+                                <Text style={styles.disclosurePrice}>
+                                    {`${selectedPkg.product.priceString} per ${isMonthly ? 'month' : 'year'}`}
+                                    {trialDays ? ` after ${trialDays}-day free trial` : ''}
+                                </Text>
+                            ) : null}
+                            <Text style={styles.disclosureBody}>
+                                Payment will be charged to your Apple ID account at confirmation of purchase. Subscription automatically renews unless auto-renew is turned off at least 24 hours before the end of the current period. Your account will be charged for renewal within 24 hours prior to the end of the current period. You can manage and cancel your subscription by going to your App Store account settings after purchase.
+                            </Text>
+                        </View>
                     </ScrollView>
 
                     {/* ── Floating CTA + Legal ──────────────────────── */}
@@ -326,11 +345,11 @@ export function ProPaywallModal({ visible, onClose, onSubscribe }: ProPaywallMod
                                 <Text style={styles.legalLink}>Restore Purchase</Text>
                             </Pressable>
                             <Text style={styles.legalDot}>·</Text>
-                            <Pressable onPress={() => Linking.openURL('https://diamond-canid-0ba.notion.site/Terms-of-Service-33dde97f67178083bb28cef2b2ae5446?pvs=73')}>
+                            <Pressable onPress={() => Linking.openURL(LEGAL_URLS.terms)}>
                                 <Text style={styles.legalLink}>Terms of Service</Text>
                             </Pressable>
                             <Text style={styles.legalDot}>·</Text>
-                            <Pressable onPress={() => Linking.openURL('https://diamond-canid-0ba.notion.site/Stash-AI-Privacy-Policy-31ede97f6717809591a6c8130deef04a?pvs=73')}>
+                            <Pressable onPress={() => Linking.openURL(LEGAL_URLS.privacy)}>
                                 <Text style={styles.legalLink}>Privacy Policy</Text>
                             </Pressable>
                         </View>
@@ -547,6 +566,36 @@ const styles = StyleSheet.create({
         color: '#4B5563',
         fontFamily: 'Inter_400Regular',
         textAlign: 'center',
+    },
+
+    // Required by Apple 3.1.2 — must be visible on the paywall before purchase.
+    disclosureBlock: {
+        alignSelf: 'stretch',
+        marginTop: 20,
+        paddingHorizontal: 4,
+    },
+    disclosureTitle: {
+        fontSize: 13,
+        fontWeight: '700',
+        color: '#E5E7EB',
+        fontFamily: 'Inter_700Bold',
+        textAlign: 'center',
+        marginBottom: 4,
+    },
+    disclosurePrice: {
+        fontSize: 12,
+        color: '#9CA3AF',
+        fontFamily: 'Inter_600SemiBold',
+        fontWeight: '600',
+        textAlign: 'center',
+        marginBottom: 8,
+    },
+    disclosureBody: {
+        fontSize: 11,
+        color: '#6B7280',
+        fontFamily: 'Inter_400Regular',
+        textAlign: 'center',
+        lineHeight: 16,
     },
 
     // Bottom CTA bar
