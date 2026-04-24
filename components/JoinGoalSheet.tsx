@@ -11,6 +11,7 @@ import {
     View,
 } from 'react-native';
 import { KeyboardDoneBar } from './KeyboardDoneBar';
+import { useCurrency } from '../context/CurrencyContext';
 import { emitGoalsChanged } from '../lib/goals';
 import { supabase } from '../lib/supabase';
 
@@ -39,6 +40,7 @@ interface GoalPreview {
 
 export const JoinGoalSheet = forwardRef<JoinGoalSheetRef, JoinGoalSheetProps>(
     function JoinGoalSheet({ onJoined, onUpgradeNeeded }, ref) {
+        const { currencySymbol } = useCurrency();
         const [code, setCode] = useState('');
         const [loading, setLoading] = useState(false);
         const [error, setError] = useState<string | null>(null);
@@ -181,12 +183,12 @@ export const JoinGoalSheet = forwardRef<JoinGoalSheetRef, JoinGoalSheetProps>(
             }
         };
 
-        // FIX 3: format a currency amount compactly (no currency symbol — sheet is currency-agnostic)
+        // FIX 3: format a currency amount compactly using the app's currency symbol
         const formatAmount = (amount: number) => {
             if (amount >= 1000) {
-                return `£${(amount / 1000).toFixed(1).replace(/\.0$/, '')}k`;
+                return `${currencySymbol}${(amount / 1000).toFixed(1).replace(/\.0$/, '')}k`;
             }
-            return `£${amount.toLocaleString('en-GB', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}`;
+            return `${currencySymbol}${amount.toLocaleString('en-GB', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}`;
         };
 
         return (

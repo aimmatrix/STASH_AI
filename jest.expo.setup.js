@@ -7,8 +7,8 @@
 const nativeModulesImport = require('react-native/Libraries/BatchedBridge/NativeModules');
 const mockNativeModules = nativeModulesImport.default ?? nativeModulesImport;
 
-const publicExpoModules = require('jest-expo/src/preset/expoModules');
-const internalExpoModules = require('jest-expo/src/preset/internalExpoModules');
+const publicExpoModules = require('jest-expo/src/preset/moduleMocks/expoModules');
+const internalExpoModules = require('jest-expo/src/preset/moduleMocks/internalExpoModules');
 
 if (!mockNativeModules.UIManager || typeof mockNativeModules.UIManager !== 'object') {
   mockNativeModules.UIManager = {};
@@ -110,6 +110,11 @@ for (const moduleName of Object.keys(expoModules)) {
     enumerable: true,
     get: () => mockedProperties,
   });
+}
+
+// jest-expo v54 NativeUnimoduleProxy mock no longer includes viewManagersMetadata
+if (!mockNativeModules.NativeUnimoduleProxy.viewManagersMetadata) {
+  mockNativeModules.NativeUnimoduleProxy.viewManagersMetadata = {};
 }
 
 Object.keys(mockNativeModules.NativeUnimoduleProxy.viewManagersMetadata).forEach(

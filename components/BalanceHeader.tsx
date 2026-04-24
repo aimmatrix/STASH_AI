@@ -132,7 +132,7 @@ const styles = StyleSheet.create({
         borderRadius: 12,
     },
     eyeBtn: {
-        padding: 4,
+        padding: 12,
     },
     safeToSpendAmount: {
         fontSize: 64,

@@ -612,3 +612,30 @@
 | 21:27 | Updated .wolf/cerebrum.md with 11 new Key Learnings + 6 new Do-Not-Repeat entries covering the patterns introduced | .wolf/cerebrum.md | Overlay pattern, offline fallback, preview-first flow, silent refresh captured | ~4000 |
 | 19:34 | Session end: 33 writes across 13 files (BUILD-26-FIXES-PLAN.md, subscription.ts, 20260423000004_reset_expired_atlas_windows.sql, biometricPrefs.ts, index.ts) | 24 reads | ~145146 tok |
 | 22:55 | Session end: 33 writes across 13 files (BUILD-26-FIXES-PLAN.md, subscription.ts, 20260423000004_reset_expired_atlas_windows.sql, biometricPrefs.ts, index.ts) | 24 reads | ~145146 tok |
+| 22:57 | Session end: 33 writes across 13 files (BUILD-26-FIXES-PLAN.md, subscription.ts, 20260423000004_reset_expired_atlas_windows.sql, biometricPrefs.ts, index.ts) | 24 reads | ~145146 tok |
+| 23:05 | Session end: 33 writes across 13 files (BUILD-26-FIXES-PLAN.md, subscription.ts, 20260423000004_reset_expired_atlas_windows.sql, biometricPrefs.ts, index.ts) | 24 reads | ~145146 tok |
+| 23:42 | Session end: 33 writes across 13 files (BUILD-26-FIXES-PLAN.md, subscription.ts, 20260423000004_reset_expired_atlas_windows.sql, biometricPrefs.ts, index.ts) | 24 reads | ~145146 tok |
+| 23:42 | Session end: 33 writes across 13 files (BUILD-26-FIXES-PLAN.md, subscription.ts, 20260423000004_reset_expired_atlas_windows.sql, biometricPrefs.ts, index.ts) | 24 reads | ~145146 tok |
+| 23:51 | Session end: 33 writes across 13 files (BUILD-26-FIXES-PLAN.md, subscription.ts, 20260423000004_reset_expired_atlas_windows.sql, biometricPrefs.ts, index.ts) | 24 reads | ~145146 tok |
+
+## Session: 2026-04-23 00:28
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+
+## Session: 2026-04-24 14:30
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+| 15:10 | Edited lib/posthog.ts | added error handling | ~522 |
+| 15:10 | Edited app/_layout.tsx | CSS: Wrapped | ~295 |
+| 15:11 | Edited app/_layout.tsx | added error handling | ~136 |
+| 15:11 | Edited app/_layout.tsx | CSS: wrapped, sub, remove | ~664 |
+| 15:11 | Edited app/_layout.tsx | modified if() | ~286 |
+| 15:11 | Edited app.json | 11→10 lines | ~123 |
+| 15:12 | Edited components/ProPaywallModal.tsx | expanded (+18 lines) | ~468 |
+| 15:12 | Edited components/ProPaywallModal.tsx | added 1 import(s) | ~57 |
+| 15:12 | Edited components/ProPaywallModal.tsx | 7→7 lines | ~144 |
+| 15:12 | Edited components/ProPaywallModal.tsx | expanded (+30 lines) | ~278 |
+| 15:13 | Created APP_REVIEW_RESPONSE.md | — | ~2136 |
+| 15:20 | Session: Fix Apple 1.0.0(1) rejection — 2.1.0 crashes, 3.1.2 paywall, 5.1.2 privacy | lib/posthog.ts, app/_layout.tsx, app.json, components/ProPaywallModal.tsx, APP_REVIEW_RESPONSE.md, .wolf/buglog.json | 5 files hardened, buildNumber 1→2, resubmission ready | ~4500 |

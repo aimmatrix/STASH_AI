@@ -67,6 +67,14 @@
 
 - **Cold launch parallelisation (2026-04-23 BUILD-26)** — BiometricVault runs `LocalAuthentication.hasHardwareAsync/isEnrolledAsync` on mount (not gated on splash). FaceID prompt still waits for `splashFinished` so the native modal doesn't collide with the splash. `splashVisible` in `app/_layout.tsx` no longer waits on font load — system fonts briefly fill in while Inter fonts stream behind the scenes. Cuts ~1.5–3s from first-install cold launch.
 
+- **Apple 1.0.0(1) rejection root cause (2026-04-24)** — All four crash logs (110EDFF5, E80FC5DF, 72D1C937, 58A01E2B) show <400ms cold-launch crashes on iOS 26 + new React Native architecture. Three were Hermes SIGSEGV in `arrayPrototypeMap`/`defineOwnComputedPrimitive` (PAC fault on iPad Air M2 arm64e); one was SIGABRT from `com.meta.react.turbomodulemanager.queue`. Trigger was `new PostHog(...)` at module-load with `captureAppLifecycleEvents:true` + `preloadFeatureFlags:true`. Fix: remove those options, wrap constructor in try/catch with no-op fallback, and wrap every cold-start side effect (SplashScreen, Notifications.*, AsyncStorage, posthog.screen, scheduleWeeklySummaryNotification) in try/catch. A single module throw must never take the app down.
+
+- **Apple 3.1.2 paywall disclosure block (2026-04-24)** — `components/ProPaywallModal.tsx` renders a `disclosureBlock` above the CTA with: title ("Stash Pro — Monthly/Annual Subscription"), price string per period, free-trial note if applicable, and the full auto-renewal/manage-in-App-Store copy. Terms + Privacy links moved to `LEGAL_URLS` constants (single source of truth). Any new paywall entry point MUST render this disclosure before any purchase action.
+
+- **`NSUserNotificationsUsageDescription` is NOT a real iOS key (2026-04-24)** — `UNUserNotificationCenter.requestAuthorization` does not require a plist purpose string. The key was an old mistake; its presence can fail plist validation and flag as a privacy-manifest mismatch. Do NOT re-add it.
+
+- **`newArchEnabled: true` requires defensive module-load code (2026-04-24)** — Any third-party SDK that constructs a client at module-load time (PostHog, Sentry, RevenueCat) must be wrapped in try/catch with a safe fallback. Under the new architecture + iOS 26 + Hermes, a single throw at module load crashes the app before React mounts. This is non-negotiable.
+
 ## Do-Not-Repeat
 
 <!-- Mistakes made and corrected. Each entry prevents the same mistake recurring. -->
