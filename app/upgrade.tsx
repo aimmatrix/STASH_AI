@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { View, Text, TouchableOpacity, StyleSheet, ActivityIndicator, Alert } from 'react-native';
 import RevenueCatUI, { PAYWALL_RESULT } from 'react-native-purchases-ui';
 import { useRouter } from 'expo-router';
-import { restorePurchases } from '@/lib/subscription';
+import { ensureStashProSync, restorePurchases } from '@/lib/subscription';
 
 export default function UpgradeScreen() {
   const router = useRouter();
@@ -19,10 +19,12 @@ export default function UpgradeScreen() {
       switch (result) {
         case PAYWALL_RESULT.PURCHASED:
         case PAYWALL_RESULT.RESTORED:
+          await ensureStashProSync();
           router.replace('/(tabs)');
           break;
         case PAYWALL_RESULT.NOT_PRESENTED:
           // User already has Pro — go back
+          await ensureStashProSync();
           router.replace('/(tabs)');
           break;
         case PAYWALL_RESULT.ERROR:
@@ -44,6 +46,7 @@ export default function UpgradeScreen() {
     setRestoring(false);
 
     if (success && isPro) {
+      await ensureStashProSync();
       Alert.alert('Restored!', 'Your Pro subscription has been restored.', [
         { text: 'Continue', onPress: () => router.replace('/(tabs)') },
       ]);

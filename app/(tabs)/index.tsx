@@ -57,7 +57,6 @@ export default function DashboardScreen() {
   const { isOnline } = useNetwork();
   const bottomSheetRef = useRef<BottomSheet>(null);
   const aiWhisperRef = useRef<AIWhisperRef>(null);
-  const [isPro, setIsPro] = useState(false);
   const [shakePromptVisible, setShakePromptVisible] = useState(false);
   const [weeklyRecapVisible, setWeeklyRecapVisible] = useState(false);
   const [notifPromptVisible, setNotifPromptVisible] = useState(false);
@@ -231,7 +230,7 @@ export default function DashboardScreen() {
         AsyncStorage.setItem(key, '1');
         Alert.alert(
           "Overspend Warning",
-          "You've gone a bit over your daily limit. Your allowance for the rest of the month has been adjusted to keep you on track."
+          "You've gone a bit over your daily limit. Your allowance for the rest of your pay cycle has been adjusted to keep you on track."
         );
       });
     }
@@ -338,9 +337,7 @@ export default function DashboardScreen() {
   useFocusEffect(
     useCallback(() => {
       if (!user?.id) return;
-      getSubscriptionStatus().then(({ isPro: pro }) => setIsPro(pro));
-      // Sync Stash Pro subscription entry in recurring_payments
-      ensureStashProSync().catch(() => {});
+      getSubscriptionStatus({ forceSync: true }).catch(() => {});
     }, [user?.id])
   );
 
@@ -364,51 +361,10 @@ export default function DashboardScreen() {
   };
 
   const openWeeklyRecap = async () => {
-    // FIX B — BUG-1b: do not rely solely on RevenueCat, which has a 5s timeout
-    // and returns isPro:false on cold-start / slow network. We fall back to
-    // (a) profiles.is_pro in Supabase and (b) an AsyncStorage last-known-good
-    // cache so a Pro user never sees the paywall due to transient RC failure.
-    const { isPro: pro } = await getSubscriptionStatus();
+    const { isPro: pro } = await getSubscriptionStatus({ forceSync: true });
     if (pro) {
-      // Cache optimistic Pro state for future cold starts
-      AsyncStorage.setItem('@stashai:last_known_pro', '1').catch(() => {});
       setWeeklyRecapVisible(true);
       return;
-    }
-
-    // RC says free — verify against DB + cache before blocking.
-    let dbIsPro = false;
-    try {
-      if (user?.id) {
-        const { data: profile } = await supabase
-          .from('profiles')
-          .select('is_pro')
-          .eq('id', user.id)
-          .maybeSingle();
-        dbIsPro = !!profile?.is_pro;
-      }
-    } catch (e) {
-      if (__DEV__) console.warn('[openWeeklyRecap] profiles.is_pro lookup failed:', e);
-    }
-
-    if (dbIsPro) {
-      AsyncStorage.setItem('@stashai:last_known_pro', '1').catch(() => {});
-      setWeeklyRecapVisible(true);
-      return;
-    }
-
-    // DB also says free — check the optimistic cache. If the user was Pro
-    // previously and RC/DB both momentarily disagree (e.g. webhook lag), prefer
-    // access. Log a warning so we can spot chronic drift.
-    try {
-      const lastKnown = await AsyncStorage.getItem('@stashai:last_known_pro');
-      if (lastKnown === '1') {
-        if (__DEV__) console.warn('[openWeeklyRecap] RC+DB returned free but last-known-pro cache is true; granting optimistic access');
-        setWeeklyRecapVisible(true);
-        return;
-      }
-    } catch {
-      // ignore — treat as never-seen-Pro
     }
 
     setPaywallVisible(true);
@@ -549,6 +505,9 @@ export default function DashboardScreen() {
     );
   }
 
+  const fallbackMonthDays = new Date(new Date().getFullYear(), new Date().getMonth() + 1, 0).getDate();
+  const dailyBudget = data.monthlyBudget / Math.max(1, data.payCycleDaysRemaining ?? fallbackMonthDays);
+
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
       <BottomSheetModalProvider>
@@ -601,7 +560,7 @@ export default function DashboardScreen() {
                 </Text>
               ) : (
                 <Text style={styles.heroSubtext}>
-                  Daily budget: {formatMoney(data.monthlyBudget / new Date(new Date().getFullYear(), new Date().getMonth() + 1, 0).getDate(), currencyCode)}/day
+                  Daily budget: {formatMoney(dailyBudget, currencyCode)}/day
                 </Text>
               )}
               {refreshing && (
@@ -975,7 +934,6 @@ export default function DashboardScreen() {
               // state. Previously this was fire-and-forget, so the carousel
               // refetched before the new 'Stash AI Pro' row existed and the
               // yearly subscription never showed up in the tracked-subs list.
-              setIsPro(true);
               try {
                 await ensureStashProSync();
               } catch {

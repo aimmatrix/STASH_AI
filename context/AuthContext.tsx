@@ -2,11 +2,9 @@ import * as AppleAuthentication from 'expo-apple-authentication';
 import * as AuthSession from 'expo-auth-session';
 import * as Notifications from 'expo-notifications';
 import * as WebBrowser from 'expo-web-browser';
-import NetInfo from '@react-native-community/netinfo';
 import { Session, User } from '@supabase/supabase-js';
 import { useRootNavigationState, useRouter, useSegments } from 'expo-router';
-import React, { createContext, useContext, useEffect, useState } from 'react';
-import { Alert } from 'react-native';
+import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { supabase } from '../lib/supabase';
 import { initRevenueCat, logOutRevenueCat, resetProSyncState } from '../lib/subscription';
 import { registerPushToken } from '../lib/notificationService';
@@ -19,7 +17,7 @@ type AuthContextType = {
     session: Session | null;
     isLoading: boolean;
     /**
-     * True if the initial session check hit the 4s timeout before Supabase
+     * True if the initial session check hit both bootstrap timeouts before Supabase
      * responded. The app is still usable in its signed-out state, but
      * something about the network/server is off — we surface a banner with
      * a retry so the user can recover without a full app restart.
@@ -36,6 +34,39 @@ type AuthContextType = {
 };
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
+
+const AUTH_BOOTSTRAP_TIMEOUT = Symbol('AUTH_BOOTSTRAP_TIMEOUT');
+const INITIAL_SESSION_TIMEOUT_MS = 8000;
+const SESSION_RETRY_TIMEOUT_MS = 6000;
+const PROFILE_STATUS_TIMEOUT_MS = 6000;
+
+type TimeoutSentinel = typeof AUTH_BOOTSTRAP_TIMEOUT;
+
+function withTimeout<T>(promise: PromiseLike<T>, timeoutMs: number): Promise<T | TimeoutSentinel> {
+    return new Promise<T | TimeoutSentinel>((resolve, reject) => {
+        let settled = false;
+        const timeoutId = setTimeout(() => {
+            if (settled) return;
+            settled = true;
+            resolve(AUTH_BOOTSTRAP_TIMEOUT);
+        }, timeoutMs);
+
+        Promise.resolve(promise).then(
+            (value) => {
+                if (settled) return;
+                settled = true;
+                clearTimeout(timeoutId);
+                resolve(value);
+            },
+            (error) => {
+                if (settled) return;
+                settled = true;
+                clearTimeout(timeoutId);
+                reject(error);
+            }
+        );
+    });
+}
 
 // Hook to protect routes
 function useProtectedRoute(user: User | null, isLoading: boolean, hasCompletedOnboarding: boolean | null) {
@@ -68,7 +99,7 @@ function useProtectedRoute(user: User | null, isLoading: boolean, hasCompletedOn
                 }
             }
         }
-    }, [user, segments, isLoading, hasCompletedOnboarding, navigationState?.key]);
+    }, [user, segments, isLoading, hasCompletedOnboarding, navigationState?.key, router]);
 }
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
@@ -85,123 +116,155 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setRetryTick((n) => n + 1);
     };
 
-    const fetchProfileStatus = async (userId: string) => {
+    const fetchProfileStatus = useCallback(async (userId: string): Promise<boolean> => {
         try {
-            const { data } = await supabase.from('profiles').select('has_completed_onboarding').eq('id', userId).single();
-            setHasCompletedOnboarding(!!data?.has_completed_onboarding);
+            const result = await withTimeout(
+                supabase.from('profiles').select('has_completed_onboarding').eq('id', userId).single(),
+                PROFILE_STATUS_TIMEOUT_MS
+            );
+
+            if (result === AUTH_BOOTSTRAP_TIMEOUT) {
+                console.warn(`[Auth] Profile status check timed out (${PROFILE_STATUS_TIMEOUT_MS} ms). Defaulting to onboarding incomplete.`);
+                return false;
+            }
+
+            if (result.error) {
+                console.warn('[Auth] Profile status check failed:', result.error.message);
+                return false;
+            }
+
+            return !!result.data?.has_completed_onboarding;
         } catch (err) {
-            setHasCompletedOnboarding(false);
+            console.warn('[Auth] Profile status check threw:', err);
+            return false;
         }
-    };
+    }, []);
 
     useEffect(() => {
+        let active = true;
+        let authApplyVersion = 0;
+        let authEventSeen = false;
+
         // Check current session — with a timeout guard so the spinner never
         // hangs indefinitely if Supabase is slow to respond. On cold start,
         // SecureStore-backed session restore can take several seconds, so we
         // give it 8 s before declaring a timeout, then retry once with 6 s.
-        // Only after both attempts fail AND NetInfo reports offline do we
-        // surface the AuthTimeoutBanner.
+        // If both attempts fail, startup continues in a retryable signed-out
+        // state instead of waiting forever for an auth event that may not fire.
+        const attemptGetSession = async (timeoutMs: number): Promise<Session | null | TimeoutSentinel> => {
+            try {
+                const result = await withTimeout(supabase.auth.getSession(), timeoutMs);
+                if (result === AUTH_BOOTSTRAP_TIMEOUT) return AUTH_BOOTSTRAP_TIMEOUT;
+                return result.data.session ?? null;
+            } catch (err) {
+                console.warn('[Auth] Initial session check failed:', err);
+                return null;
+            }
+        };
 
-        // Wraps supabase.auth.getSession() with a hard timeout.
-        // Resolves with the Session, null (no session), or the sentinel
-        // string 'TIMEOUT' if the call doesn't complete within timeoutMs.
-        const attemptGetSession = (timeoutMs: number): Promise<Session | null | 'TIMEOUT'> =>
-            new Promise<Session | null | 'TIMEOUT'>((resolve) => {
-                let done = false;
-                const to = setTimeout(() => {
-                    if (!done) { done = true; resolve('TIMEOUT'); }
-                }, timeoutMs);
-                supabase.auth.getSession()
-                    .then(({ data }) => {
-                        if (!done) { done = true; clearTimeout(to); resolve(data.session ?? null); }
-                    })
-                    .catch(() => {
-                        if (!done) { done = true; clearTimeout(to); resolve(null); }
-                    });
-            });
+        const warmAuthenticatedServices = (authUser: User) => {
+            try {
+                posthog.identify(authUser.id, {
+                    $set: { email: authUser.email ?? '' },
+                    $set_once: { first_seen_at: authUser.created_at },
+                });
+            } catch {
+                // Analytics must not block startup.
+            }
+
+            initRevenueCat(authUser.id).catch(() => {});
+            registerPushToken(authUser.id).catch(() => {});
+        };
+
+        const applySession = async (
+            nextSession: Session | null,
+            options: { timedOut?: boolean; waitForProfile?: boolean } = {}
+        ) => {
+            const version = ++authApplyVersion;
+            if (!active) return;
+
+            const nextUser = nextSession?.user ?? null;
+            setSession(nextSession);
+            setUser(nextUser);
+            setSessionCheckTimedOut(!!options.timedOut);
+
+            if (!nextUser) {
+                setHasCompletedOnboarding(null);
+                setIsLoading(false);
+                return;
+            }
+
+            setHasCompletedOnboarding(null);
+            warmAuthenticatedServices(nextUser);
+
+            if (!options.waitForProfile) {
+                setIsLoading(false);
+            }
+
+            const completed = await fetchProfileStatus(nextUser.id);
+            if (!active || version !== authApplyVersion) return;
+
+            setHasCompletedOnboarding(completed);
+            if (options.waitForProfile) {
+                setIsLoading(false);
+            }
+        };
 
         const checkSession = async () => {
             // ── First attempt: 8 000 ms ─────────────────────────────────────
-            let result: Session | null | 'TIMEOUT' = await attemptGetSession(8000);
+            let result = await attemptGetSession(INITIAL_SESSION_TIMEOUT_MS);
 
-            if (result === 'TIMEOUT') {
-                console.warn('[Auth] Initial session check timed out (8 s). Retrying with 6 s window…');
+            if (result === AUTH_BOOTSTRAP_TIMEOUT) {
+                console.warn(`[Auth] Initial session check timed out (${INITIAL_SESSION_TIMEOUT_MS} ms). Retrying with ${SESSION_RETRY_TIMEOUT_MS} ms window...`);
                 // ── Retry attempt: 6 000 ms ──────────────────────────────────
-                result = await attemptGetSession(6000);
+                result = await attemptGetSession(SESSION_RETRY_TIMEOUT_MS);
             }
 
-            if (result === 'TIMEOUT') {
-                // Both attempts timed out — gate banner on connectivity
-                const netState = await NetInfo.fetch();
-                if (netState.isConnected === false) {
-                    // Confirmed offline: surface the banner
-                    setSessionCheckTimedOut(true);
-                    setIsLoading(false);
-                } else {
-                    // Online but slow — keep spinner; onAuthStateChange will resolve later
-                    console.warn('[Auth] Both session checks timed out but device appears online. Keeping loader; waiting for onAuthStateChange.');
-                    // isLoading stays true intentionally — onAuthStateChange will call setIsLoading(false)
-                }
+            if (authEventSeen) return;
+
+            if (result === AUTH_BOOTSTRAP_TIMEOUT) {
+                console.warn('[Auth] Session restore timed out twice. Continuing startup with retry banner instead of blocking the app.');
+                await applySession(null, { timedOut: true });
                 return;
             }
 
             // Session resolved successfully
-            const resolvedSession = result as Session | null;
-            setSession(resolvedSession);
-            setUser(resolvedSession?.user ?? null);
-            setSessionCheckTimedOut(false);
-
-            if (resolvedSession?.user) {
-                try {
-                    await fetchProfileStatus(resolvedSession.user.id);
-                } catch { /* non-fatal */ }
-                posthog.identify(resolvedSession.user.id, {
-                    $set: { email: resolvedSession.user.email ?? '' },
-                    $set_once: { first_seen_at: resolvedSession.user.created_at },
-                });
-                initRevenueCat(resolvedSession.user.id).catch(() => {});
-                registerPushToken(resolvedSession.user.id).catch(() => {});
-            }
-
-            setIsLoading(false);
+            await applySession(result, { waitForProfile: true });
         };
 
-        checkSession();
-
-        // Listen for auth changes.
-        // Also serves as the fallback resolver for the "online but slow" path
-        // where both getSession() timeouts expired — when this fires we clear
-        // sessionCheckTimedOut and finish loading so navigation can proceed.
-        const { data: { subscription } } = supabase.auth.onAuthStateChange(async (_event, session) => {
-            setSession(session);
-            setUser(session?.user ?? null);
-            // Clear any timeout banner that may have been set, and ensure
-            // isLoading is false so the UI can proceed.
-            setSessionCheckTimedOut(false);
-            setIsLoading(false);
-
-            if (session?.user) {
-                await fetchProfileStatus(session.user.id);
-                posthog.identify(session.user.id, {
-                    $set: { email: session.user.email ?? '' },
-                    $set_once: { first_seen_at: session.user.created_at },
-                });
-                // Initialise RevenueCat non-blocking — don't delay navigation on slow init
-                initRevenueCat(session.user.id).catch(() => {});
-                registerPushToken(session.user.id).catch(() => {});
-            }
-
-            if (_event === 'SIGNED_OUT') {
-                posthog.reset();
-                resetProSyncState();
-                setSession(null);
-                setUser(null);
-                setHasCompletedOnboarding(null);
-            }
+        checkSession().catch((err) => {
+            if (authEventSeen) return;
+            console.warn('[Auth] Session bootstrap failed:', err);
+            applySession(null, { timedOut: true }).catch(() => {});
         });
 
-        return () => subscription.unsubscribe();
-    }, [retryTick]);
+        // Listen for auth changes.
+        const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+            authEventSeen = true;
+
+            if (_event === 'SIGNED_OUT') {
+                try {
+                    posthog.reset();
+                } catch {
+                    // Analytics must not block auth state cleanup.
+                }
+                try {
+                    resetProSyncState();
+                } catch {
+                    // Non-critical local cache cleanup.
+                }
+            }
+
+            applySession(session).catch((err) => {
+                console.warn('[Auth] Failed to apply auth state change:', err);
+            });
+        });
+
+        return () => {
+            active = false;
+            subscription.unsubscribe();
+        };
+    }, [fetchProfileStatus, retryTick]);
 
     useProtectedRoute(user, isLoading, hasCompletedOnboarding);
 

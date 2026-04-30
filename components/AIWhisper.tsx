@@ -14,7 +14,7 @@ import { CategoryBudgetStatus } from '../hooks/useDashboardData';
 import { Goal } from '../hooks/useGoals';
 import { DEMO_AI_INSIGHT, USE_DEMO_DATA } from '../lib/demoData';
 import { getFinancialAdvice } from '../lib/gemini_v2';
-import { getSubscriptionStatus } from '../lib/subscription';
+import { ensureStashProSync, getSubscriptionStatus } from '../lib/subscription';
 import { ProPaywallModal } from './ProPaywallModal';
 
 interface BudgetInsightCardProps {
@@ -99,7 +99,6 @@ export const AIWhisper = forwardRef<AIWhisperRef, BudgetInsightCardProps>(({
 
     useFocusEffect(
         useCallback(() => {
-            console.log("AIWhisper loaded"); // Verify new code running
             fetchInsight(false);
             // eslint-disable-next-line react-hooks/exhaustive-deps
         }, [monthlyBudget, weeklySpending, recentTransactions, currencySymbol, startPulse, categoryBudgets, goals, primaryIntent])
@@ -108,7 +107,7 @@ export const AIWhisper = forwardRef<AIWhisperRef, BudgetInsightCardProps>(({
     useImperativeHandle(ref, () => ({
         fetchAIWhisper: async (forceRefetch = true, options?: { silent?: boolean }) => {
             if (forceRefetch) {
-                const { isPro } = await getSubscriptionStatus();
+                const { isPro } = await getSubscriptionStatus({ forceSync: true });
                 if (!isPro) {
                     // FIX (BUG-26-4b): pull-to-refresh callers pass silent=true
                     // so free users don't see an unexpected paywall when they
@@ -133,7 +132,7 @@ export const AIWhisper = forwardRef<AIWhisperRef, BudgetInsightCardProps>(({
 
         try {
             // Check subscription status — free users get 1 whisper per day
-            const { isPro } = await getSubscriptionStatus();
+            const { isPro } = await getSubscriptionStatus({ forceSync: forceRefetch });
 
             // Determine time of day (used only for prompt context; no longer
             // drives the Pro cache key so refresh always generates fresh content)
@@ -381,7 +380,11 @@ export const AIWhisper = forwardRef<AIWhisperRef, BudgetInsightCardProps>(({
             <ProPaywallModal
                 visible={paywallVisible}
                 onClose={() => setPaywallVisible(false)}
-                onSubscribe={() => setPaywallVisible(false)}
+                onSubscribe={async () => {
+                    await ensureStashProSync();
+                    setPaywallVisible(false);
+                    fetchInsight(true);
+                }}
             />
         </View>
     );

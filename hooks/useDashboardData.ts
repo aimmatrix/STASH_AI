@@ -6,6 +6,7 @@ import { cacheDashboardData, getCachedDashboardData, getQueue } from '../lib/off
 import { getUpcomingSubscriptionTotal } from '../lib/subscriptionDetector';
 import { supabase } from '../lib/supabase';
 import { getManualWalletBalance } from '../lib/wallet';
+import { calculateDailySafeToSpend, daysUntilPayday, getPayCycle } from '../utils/payCycle';
 
 export interface DashboardData {
     monthlyIncome: number;
@@ -30,6 +31,7 @@ export interface DashboardData {
     upcomingSubsTotal: number;
     primaryIntent: string;
     yesterdaySafeToSpend: number | undefined;
+    payCycleDaysRemaining?: number;
 }
 
 export interface CategoryBudgetStatus {
@@ -103,7 +105,7 @@ export function useDashboardData() {
             }
 
             // 1. Fetch Profile (Income & Budget)
-            let profile = null;
+            let profile: any = null;
             let currencySymbol = '$';
             let monthlyIncome = 0;
             let monthlyBudget = 0;
@@ -114,7 +116,7 @@ export function useDashboardData() {
                 // Try full fetch first
                 const { data, error } = await supabase
                     .from('profiles')
-                    .select('monthly_income, currency_symbol, currency_code, monthly_budget, next_payday, last_income_processed_at, primary_intent, manual_wallet_balance, wallet_balance')
+                    .select('monthly_income, currency_symbol, currency_code, monthly_budget, next_payday, last_income_processed_at, pay_day, working_days_only, primary_intent, manual_wallet_balance, wallet_balance')
                     .eq('id', user.id)
                     .single();
 
@@ -180,7 +182,11 @@ export function useDashboardData() {
 
             // 1b–4. Parallelize all independent fetches after profile
             const now = new Date();
-            const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1).toISOString();
+            const payCycle = getPayCycle(profile, now);
+            const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
+            const transactionStart = new Date(
+                Math.min(startOfMonth.getTime(), payCycle.cycleStart.getTime())
+            ).toISOString();
 
             const [
                 { data: categoryBudgetsData },
@@ -196,7 +202,7 @@ export function useDashboardData() {
                     .from('transactions')
                     .select('*, is_one_off')
                     .eq('user_id', user.id)
-                    .gte('created_at', startOfMonth)
+                    .gte('created_at', transactionStart)
                     .order('created_at', { ascending: false }),
                 getUpcomingSubscriptionTotal(7).catch((err: unknown) => {
                     if (__DEV__) console.log('[Dashboard] Subscription fetch skipped:', err);
@@ -218,10 +224,16 @@ export function useDashboardData() {
             const totalGoalContributions = goalsData?.reduce((sum, goal) => sum + Number(goal.current_amount || 0), 0) || 0;
 
             const allTransactions = transactions || [];
+            const cycleTransactions = allTransactions.filter(t => new Date(t.created_at) >= payCycle.cycleStart);
+            const monthTransactions = allTransactions.filter(t => new Date(t.created_at) >= startOfMonth);
 
             // Calculate Total Spent This Month (sum of negative amounts)
             // Note: Transactions are stored as negative for spending (e.g. -12.50)
-            const totalSpentThisMonth = allTransactions
+            const totalSpentThisMonth = monthTransactions
+                .filter(t => Number(t.amount) < 0)
+                .reduce((sum, t) => sum + Math.abs(Number(t.amount)), 0);
+
+            const totalSpentThisPayCycle = cycleTransactions
                 .filter(t => Number(t.amount) < 0)
                 .reduce((sum, t) => sum + Math.abs(Number(t.amount)), 0);
 
@@ -255,19 +267,12 @@ export function useDashboardData() {
                 .reduce((sum, t) => sum + Number(t.amount), 0);
 
             // 5. Daily Safe to Spend
-            // Formula: dailyAllowance - todaySpending
-            //   dailyAllowance = (monthlyBudget - spentBeforeToday) / daysRemaining
-            //   spentBeforeToday = totalSpentThisMonth - todaySpending
-            // This way, spending £10 today reduces the displayed value by exactly £10,
-            // and tomorrow the allowance re-adapts based on what's left in the budget.
-            const lastDayOfMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
-            const daysRemaining = Math.max(1, (lastDayOfMonth - now.getDate()) + 1);
-            if (__DEV__) console.log("Budget:", monthlyBudget, "Spent:", totalSpentThisMonth, "Today:", todaySpending);
-            const spentBeforeToday = totalSpentThisMonth - todaySpending;
-            const dailyAllowance = monthlyBudget - spentBeforeToday <= 0
-                ? 0
-                : (monthlyBudget - spentBeforeToday) / daysRemaining;
-            const safeToSpend = Math.max(0, dailyAllowance - todaySpending);
+            // Spread the remaining budget across the user's pay cycle, not the
+            // calendar month. The next payday is the exclusive boundary because
+            // that is when a new income cycle starts.
+            const daysRemaining = payCycle.daysRemaining;
+            if (__DEV__) console.log("Budget:", monthlyBudget, "Pay cycle spent:", totalSpentThisPayCycle, "Today:", todaySpending, "Days to payday:", daysRemaining);
+            const safeToSpend = calculateDailySafeToSpend(monthlyBudget, totalSpentThisPayCycle, todaySpending, daysRemaining);
 
             // Yesterday's Safe to Spend — used to show a trend arrow on the dashboard
             const yesterday = new Date(today);
@@ -278,13 +283,11 @@ export function useDashboardData() {
                     return d >= yesterday && d < today && Number(t.amount) < 0;
                 })
                 .reduce((sum, t) => sum + Math.abs(Number(t.amount)), 0);
-            const spentBeforeYesterday = totalSpentThisMonth - todaySpending - yesterdaySpending;
-            const daysRemainingYesterday = Math.max(1, (lastDayOfMonth - (now.getDate() - 1)) + 1);
-            const dailyAllowanceYesterday = monthlyBudget - spentBeforeYesterday <= 0
-                ? 0
-                : (monthlyBudget - spentBeforeYesterday) / daysRemainingYesterday;
-            const yesterdaySafeToSpend: number | undefined = yesterday.getMonth() === now.getMonth()
-                ? Math.max(0, dailyAllowanceYesterday - yesterdaySpending)
+            const isYesterdayInPayCycle = yesterday >= payCycle.cycleStart;
+            const spentBeforeYesterday = totalSpentThisPayCycle - todaySpending - yesterdaySpending;
+            const daysRemainingYesterday = daysUntilPayday(yesterday, payCycle.nextPayday);
+            const yesterdaySafeToSpend: number | undefined = isYesterdayInPayCycle
+                ? calculateDailySafeToSpend(monthlyBudget, spentBeforeYesterday + yesterdaySpending, yesterdaySpending, daysRemainingYesterday)
                 : undefined;
 
             // totalBalance = wallet + pots (total wealth), walletBalance = spendable cash only
@@ -295,7 +298,7 @@ export function useDashboardData() {
 
             // Monthly Review: Category Spending Aggregation
             const categorySpending: Record<string, number> = {};
-            allTransactions
+            monthTransactions
                 .filter(t => Number(t.amount) < 0)
                 .forEach(t => {
                     const category = t.category || 'Other';
@@ -365,6 +368,7 @@ export function useDashboardData() {
                 upcomingSubsTotal,
                 primaryIntent,
                 yesterdaySafeToSpend,
+                payCycleDaysRemaining: daysRemaining,
             };
 
             setData(dashboardPayload);

@@ -16,7 +16,7 @@ export function useSubscription(): SubscriptionState {
 
   const refresh = useCallback(async () => {
     try {
-      const status = await getSubscriptionStatus();
+      const status = await getSubscriptionStatus({ forceSync: true });
       setIsPro(status.isPro);
       setExpiresAt(status.expiresAt);
     } catch {

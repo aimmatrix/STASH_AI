@@ -4,6 +4,7 @@ import Purchases, {
   PurchasesPackage,
   LOG_LEVEL,
 } from 'react-native-purchases';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Platform } from 'react-native';
 import Constants from 'expo-constants';
 import { supabase } from './supabase';
@@ -16,10 +17,29 @@ export const isExpoGo =
   (Constants.executionEnvironment as string) === 'storeClient';
 
 const ENTITLEMENT_ID = 'stash_ai_pro';
+const LAST_KNOWN_PRO_KEY_PREFIX = '@stashai:last_known_pro';
+const LEGACY_LAST_KNOWN_PRO_KEY = '@stashai:last_known_pro';
+
 type ProSyncState = {
   userId: string;
   isPro: boolean;
   cycle: 'monthly' | 'yearly';
+};
+
+type SubscriptionStatusSource = 'revenuecat' | 'profile' | 'cache' | 'unavailable';
+
+type SubscriptionStatusOptions = {
+  /** Forces a Supabase profile + billing-row sync from the live RevenueCat state. */
+  forceSync?: boolean;
+  /** Allows profile/cache fallback when RevenueCat is unavailable. Defaults to true. */
+  allowFallback?: boolean;
+};
+
+type SubscriptionStatus = {
+  isPro: boolean;
+  expiresAt: Date | null;
+  customerInfo: CustomerInfo | null;
+  source: SubscriptionStatusSource;
 };
 
 // FIX E — BUG-7: robust billing-cycle detection that doesn't rely on
@@ -103,52 +123,130 @@ export async function logOutRevenueCat(): Promise<void> {
 
 const SUBSCRIPTION_STATUS_TIMEOUT_MS = 5000;
 
-export async function getSubscriptionStatus(): Promise<{
-  isPro: boolean;
-  expiresAt: Date | null;
-  customerInfo: CustomerInfo | null;
-}> {
-  if (isExpoGo) return { isPro: false, expiresAt: null, customerInfo: null };
+function withTimeout<T>(promise: PromiseLike<T>, timeoutMs: number, label: string): Promise<T> {
+  return Promise.race([
+    Promise.resolve(promise),
+    new Promise<never>((_, reject) => {
+      setTimeout(() => reject(new Error(`${label} timeout`)), timeoutMs);
+    }),
+  ]);
+}
+
+function getUserProCacheKey(userId: string): string {
+  return `${LAST_KNOWN_PRO_KEY_PREFIX}:${userId}`;
+}
+
+async function getCurrentUserId(): Promise<string | null> {
+  const { data: { user } } = await supabase.auth.getUser();
+  return user?.id ?? null;
+}
+
+async function setCachedProStatus(userId: string, isPro: boolean): Promise<void> {
+  const userKey = getUserProCacheKey(userId);
+  if (isPro) {
+    await AsyncStorage.setItem(userKey, '1');
+    return;
+  }
+
+  await AsyncStorage.removeItem(userKey);
+  // Remove the old global cache so one Pro account cannot unlock another
+  // account on the same device after sign-out/sign-in.
+  await AsyncStorage.removeItem(LEGACY_LAST_KNOWN_PRO_KEY);
+}
+
+async function readFallbackSubscriptionStatus(): Promise<SubscriptionStatus> {
+  const userId = await getCurrentUserId();
+
+  if (userId) {
+    try {
+      const { data } = await supabase
+        .from('profiles')
+        .select('is_pro, subscription_current_period_end')
+        .eq('id', userId)
+        .maybeSingle();
+
+      if (data) {
+        const isPro = !!data.is_pro;
+        await setCachedProStatus(userId, isPro).catch(() => {});
+        return {
+          isPro,
+          expiresAt: data.subscription_current_period_end
+            ? new Date(data.subscription_current_period_end)
+            : null,
+          customerInfo: null,
+          source: 'profile',
+        };
+      }
+    } catch (e) {
+      if (__DEV__) console.warn('[RevenueCat] profile fallback failed:', e);
+    }
+
+    try {
+      const cached = await AsyncStorage.getItem(getUserProCacheKey(userId));
+      if (cached === '1') {
+        return { isPro: true, expiresAt: null, customerInfo: null, source: 'cache' };
+      }
+    } catch {
+      // ignore cache failures
+    }
+  }
+
+  return { isPro: false, expiresAt: null, customerInfo: null, source: 'unavailable' };
+}
+
+export async function getSubscriptionStatus(options: SubscriptionStatusOptions = {}): Promise<SubscriptionStatus> {
+  const allowFallback = options.allowFallback !== false;
+  if (isExpoGo) {
+    return allowFallback
+      ? readFallbackSubscriptionStatus()
+      : { isPro: false, expiresAt: null, customerInfo: null, source: 'unavailable' };
+  }
+
   try {
-    const timeout = new Promise<never>((_, reject) =>
-      setTimeout(() => reject(new Error('RevenueCat timeout')), SUBSCRIPTION_STATUS_TIMEOUT_MS)
+    const customerInfo = await withTimeout(
+      Purchases.getCustomerInfo(),
+      SUBSCRIPTION_STATUS_TIMEOUT_MS,
+      'RevenueCat'
     );
-    const customerInfo = await Promise.race([Purchases.getCustomerInfo(), timeout]);
     const entitlement = customerInfo.entitlements.active[ENTITLEMENT_ID];
     const isPro = !!entitlement;
+    const expiresAt = entitlement?.expirationDate
+      ? new Date(entitlement.expirationDate)
+      : null;
 
-    // FIX C — BUG-2: if RC says Pro but the server-side profile row may be
-    // stale (profile.is_pro=false → server paywalls gemini-proxy Pro actions),
-    // fire a sync in the background. Guard with _lastSyncedProState so we
-    // don't hammer the DB on every call.
-    // FIX E — BUG-7: also re-sync if the detected cycle has changed (e.g.
-    // monthly → yearly upgrade) so the subscriptions row is refreshed.
-    if (isPro) {
+    const userId = await getCurrentUserId();
+    if (userId) {
+      await setCachedProStatus(userId, isPro).catch(() => {});
+
+      // Keep profiles.is_pro and the tracked Stash Pro subscription in lockstep
+      // with the live RevenueCat result. This handles both upgrades and expiry.
       const productId = (entitlement as any)?.productIdentifier ?? '';
-      const currentCycle = detectCycle(productId);
-      const cached = _lastSyncedProState;
+      const currentCycle = isPro ? detectCycle(productId) : 'monthly';
       const needsSync =
-        !cached ||
-        cached.isPro !== true ||
-        cached.cycle !== currentCycle;
+        options.forceSync ||
+        _lastProfileSyncState?.userId !== userId ||
+        _lastProfileSyncState?.isPro !== isPro ||
+        _lastProfileSyncState?.cycle !== currentCycle ||
+        _lastSyncedProState?.userId !== userId ||
+        _lastSyncedProState?.isPro !== isPro ||
+        _lastSyncedProState?.cycle !== currentCycle;
+
       if (needsSync) {
-        // Fire-and-forget — must not block the caller.
-        syncToSupabase(customerInfo).catch((e) =>
-          console.error('[subscription-sync-failed] background sync from getSubscriptionStatus:', e)
-        );
+        await syncToSupabase(customerInfo);
       }
     }
 
     return {
       isPro,
-      expiresAt: entitlement?.expirationDate
-        ? new Date(entitlement.expirationDate)
-        : null,
+      expiresAt,
       customerInfo,
+      source: 'revenuecat',
     };
   } catch (e) {
     if (__DEV__) console.error('[RevenueCat] getSubscriptionStatus error:', e);
-    return { isPro: false, expiresAt: null, customerInfo: null };
+    return allowFallback
+      ? readFallbackSubscriptionStatus()
+      : { isPro: false, expiresAt: null, customerInfo: null, source: 'unavailable' };
   }
 }
 
@@ -394,6 +492,9 @@ async function syncToSupabase(customerInfo: CustomerInfo): Promise<boolean> {
     const entitlement = customerInfo.entitlements.active[ENTITLEMENT_ID];
     const isPro = !!entitlement;
     const expiresAt = entitlement?.expirationDate ?? null;
+    const cycle = isPro
+      ? detectCycle((entitlement as any)?.productIdentifier ?? '')
+      : 'monthly';
 
     const runProfileUpdate = async () =>
       await supabase
@@ -424,8 +525,11 @@ async function syncToSupabase(customerInfo: CustomerInfo): Promise<boolean> {
       }
     }
 
+    _lastProfileSyncState = { userId: user.id, isPro, cycle };
+
     // 2. Auto-manage "Stash AI Pro" in recurring_payments
     await syncStashProSubscription(user.id, isPro, customerInfo);
+    await setCachedProStatus(user.id, isPro).catch(() => {});
     return true;
   } catch (e) {
     console.error('[subscription-sync-failed] syncToSupabase threw:', (e as Error)?.message ?? e);
@@ -437,6 +541,7 @@ async function syncToSupabase(customerInfo: CustomerInfo): Promise<boolean> {
 // Module-level guard: track last synced Pro state so we don't hammer the DB
 // on every app focus. Reset to null on module load (app restart) or sign-out.
 let _lastSyncedProState: ProSyncState | null = null;
+let _lastProfileSyncState: ProSyncState | null = null;
 
 // Per-user mutex: prevents concurrent callers (addCustomerInfoUpdateListener +
 // ensureStashProSync racing on subscribe) from both running DELETE+INSERT at
@@ -446,6 +551,7 @@ const _stashProSyncInProgress = new Map<string, Promise<void>>();
 /** Call on sign-out / account deletion so the next user syncs from scratch. */
 export function resetProSyncState(): void {
   _lastSyncedProState = null;
+  _lastProfileSyncState = null;
 }
 
 export async function syncStashProSubscription(
@@ -562,18 +668,8 @@ export async function syncStashProSubscription(
 
 // ─── Ensure Stash Pro sync on demand (call on app focus) ────────────────────
 
-export async function ensureStashProSync(): Promise<void> {
-  if (isExpoGo) return;
-  try {
-    const customerInfo = await Purchases.getCustomerInfo();
-    const entitlement = customerInfo.entitlements.active[ENTITLEMENT_ID];
-    const isPro = !!entitlement;
-    const { data: { user } } = await supabase.auth.getUser();
-    if (!user) return;
-    await syncStashProSubscription(user.id, isPro, customerInfo);
-  } catch (e) {
-    if (__DEV__) console.warn('[RevenueCat] ensureStashProSync error:', e);
-  }
+export async function ensureStashProSync(): Promise<SubscriptionStatus> {
+  return getSubscriptionStatus({ forceSync: true });
 }
 
 // ─── Free tier limits ────────────────────────────────────────────────────────

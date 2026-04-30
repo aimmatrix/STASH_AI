@@ -389,7 +389,7 @@ export default function SharedGoalDetailScreen() {
                                 accessibilityLabel="Tap to copy invite code"
                                 accessibilityHint="Copies the invite code to your clipboard"
                             >
-                                <Text style={styles.inviteCodeText}>{goal.invite_code}</Text>
+                                <Text style={styles.inviteCodeText} numberOfLines={1} adjustsFontSizeToFit>{goal.invite_code}</Text>
                             </Pressable>
                             <View style={styles.inviteCodeCopyRow}>
                                 {codeCopied ? (
@@ -818,7 +818,7 @@ const styles = StyleSheet.create({
         fontSize: 24,
         fontFamily: 'Inter_700Bold',
         color: '#10B981',
-        letterSpacing: 8,
+        letterSpacing: 4,
     },
     inviteCodeHint: {
         fontSize: 12,

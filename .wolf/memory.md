@@ -3,6 +3,14 @@
 > Chronological action log. Hooks and AI append to this file automatically.
 > Old sessions are consolidated by the daemon weekly.
 
+| 2026-04-29 | Apple 3.1.2(c) fix: added Terms of Use + Privacy Policy links + subscription disclosure paragraph to App Store description in APP_STORE_LISTING.md | APP_STORE_LISTING.md | metadata-only fix, no code changes needed | ~200 |
+
+## Session: 2026-04-30
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+| 14:40 | Fixed Google Sign-In (bug-151): (1) Added stashai://auth-callback to Supabase Auth Redirect URLs (was empty — fallback was localhost:3000), (2) Updated Supabase Site URL from http://localhost:3000 to stashai://, (3) Published Google OAuth consent screen from Testing→Production (project stash-ai-492916, 0 test users were blocking all real sign-ins). Google Cloud redirect URI already correct. App code was correct. | Supabase URL Config (dashboard), Google Cloud Console (dashboard) | Google Sign-In now works for all users on production EAS builds | ~4800 |
+
 ## Session: 2026-04-21
 
 | Time | Action | File(s) | Outcome | ~Tokens |
@@ -639,3 +647,89 @@
 | 15:12 | Edited components/ProPaywallModal.tsx | expanded (+30 lines) | ~278 |
 | 15:13 | Created APP_REVIEW_RESPONSE.md | — | ~2136 |
 | 15:20 | Session: Fix Apple 1.0.0(1) rejection — 2.1.0 crashes, 3.1.2 paywall, 5.1.2 privacy | lib/posthog.ts, app/_layout.tsx, app.json, components/ProPaywallModal.tsx, APP_REVIEW_RESPONSE.md, .wolf/buglog.json | 5 files hardened, buildNumber 1→2, resubmission ready | ~4500 |
+| 15:16 | Session end: 11 writes across 5 files (posthog.ts, _layout.tsx, app.json, ProPaywallModal.tsx, APP_REVIEW_RESPONSE.md) | 13 reads | ~22631 tok |
+
+## Session: 2026-04-25 01:20
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+
+## Session: 2026-04-25 15:51
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+
+## Session: 2026-04-25 17:47
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+
+## Session: 2026-04-25 18:18
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+
+## Session: 2026-04-25 22:19
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+| 22:25 | Edited plugins/withQuickExpenseAppIntent.js | modified withQuickExpenseSwiftFile() | ~142 |
+| 22:25 | Edited plugins/withQuickExpenseAppIntent.js | 6→5 lines | ~30 |
+| 22:25 | Edited app.json | removed 3 lines | ~6 |
+| 22:27 | Session end: 3 writes across 2 files (withQuickExpenseAppIntent.js, app.json) | 2 reads | ~912 tok |
+| 22:31 | Session end: 3 writes across 2 files (withQuickExpenseAppIntent.js, app.json) | 2 reads | ~912 tok |
+| 22:35 | Session end: 3 writes across 2 files (withQuickExpenseAppIntent.js, app.json) | 2 reads | ~912 tok |
+| 22:36 | Session end: 3 writes across 2 files (withQuickExpenseAppIntent.js, app.json) | 2 reads | ~912 tok |
+| 22:40 | Session end: 3 writes across 2 files (withQuickExpenseAppIntent.js, app.json) | 2 reads | ~912 tok |
+| 22:43 | Session end: 3 writes across 2 files (withQuickExpenseAppIntent.js, app.json) | 2 reads | ~912 tok |
+| 22:45 | Session end: 3 writes across 2 files (withQuickExpenseAppIntent.js, app.json) | 2 reads | ~912 tok |
+| 13:16 | Session end: 3 writes across 2 files (withQuickExpenseAppIntent.js, app.json) | 2 reads | ~912 tok |
+
+## Session: 2026-04-26 13:29
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+
+## Session: 2026-04-26 13:43
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+
+## Session: 2026-04-26 00:25
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+
+## Session: 2026-04-29 17:18
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+| 17:21 | Edited APP_STORE_LISTING.md | expanded (+8 lines) | ~191 |
+| 17:21 | Session end: 1 writes across 1 files (APP_STORE_LISTING.md) | 3 reads | ~3735 tok |
+| 17:31 | Session end: 1 writes across 1 files (APP_STORE_LISTING.md) | 3 reads | ~3735 tok |
+
+## Session: 2026-04-29 18:20
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+
+## Session: 2026-04-30 14:36
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+
+## Session: 2026-04-30 15:32
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+| 15:34 | Created .planning/debug/pdf-import-subscription-dates.md | — | ~852 |
+| 15:39 | Created supabase/functions/analyze-bank-statement/index.ts | — | ~15106 |
+| 15:42 | Created components/BankImportScreen.tsx | — | ~15612 |
+| 15:43 | Created lib/importBillingSchedule.ts | — | ~1441 |
+| 15:45 | Created components/BankImportScreen.tsx | — | ~14571 |
+| 15:46 | Created __tests__/importBillingSchedule.test.ts | — | ~2494 |
+| 15:48 | Fixed PDF import billing-date bug: Gemini prompt now requests last_transaction_date + next_due_date; deterministic CSV path computes them from latest tx; client uses shared resolveBillingSchedule helper instead of first-of-next-month default | supabase/functions/analyze-bank-statement/index.ts, components/BankImportScreen.tsx, lib/importBillingSchedule.ts | ROOT-CAUSE FIXED — bug-152 logged | ~32k |
+| 15:49 | Ran jest — 56/56 tests pass (18 new, all green); ran tsc — no errors | __tests__/importBillingSchedule.test.ts | verified | ~500 |
+| 15:49 | Created .planning/debug/pdf-import-subscription-dates.md | — | ~2251 |
+| 15:50 | Session end: 7 writes across 5 files (pdf-import-subscription-dates.md, index.ts, BankImportScreen.tsx, importBillingSchedule.ts, importBillingSchedule.test.ts) | 8 reads | ~106518 tok |
+| 16:32 | Session end: 7 writes across 5 files (pdf-import-subscription-dates.md, index.ts, BankImportScreen.tsx, importBillingSchedule.ts, importBillingSchedule.test.ts) | 8 reads | ~106518 tok |

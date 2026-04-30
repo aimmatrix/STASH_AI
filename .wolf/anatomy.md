@@ -1,7 +1,7 @@
 # anatomy.md
 
-> Auto-maintained by OpenWolf. Last scanned: 2026-04-23T18:30:27.192Z
-> Files: 551 tracked | Anatomy hits: 0 | Misses: 0
+> Auto-maintained by OpenWolf. Last scanned: 2026-04-30T14:49:04.818Z
+> Files: 557 tracked | Anatomy hits: 0 | Misses: 0
 
 ## ../../.claude/skills/impeccable/
 
@@ -12,9 +12,10 @@
 - `.DS_Store` (~1640 tok)
 - `.gitignore` — Git ignore rules (~142 tok)
 - `@astraiai__stash-ai.bak.jks` (~558 tok)
-- `APP_STORE_LISTING.md` — Stash AI — App Store & Google Play Listing Copy (~1529 tok)
+- `APP_REVIEW_RESPONSE.md` — App Review Response — Stash AI: Finance Tracker (~2002 tok)
+- `APP_STORE_LISTING.md` — Stash AI — App Store & Google Play Listing Copy (~1689 tok)
 - `app.config.js` — app.config.js — extends app.json with runtime environment variable support. (~135 tok)
-- `app.json` (~767 tok)
+- `app.json` (~665 tok)
 - `babel.config.js` — Babel configuration (~50 tok)
 - `CLAUDE.md` — OpenWolf (~57 tok)
 - `CODE_REVIEW_REPORT.md` — Stash AI – Apple App Store Compliance Review (~4385 tok)
@@ -93,19 +94,24 @@
 - `INVESTIGATION-subscription.md` — Subscription / Pro / Atlas Bug Investigation (~3229 tok)
 - `POST_LAUNCH_FIXES_PLAN.md` — Post-Launch Fixes — Plan (Build #23 → #24) (~3479 tok)
 
+## .planning/debug/
+
+- `pdf-import-subscription-dates.md` — Debug Session: pdf-import-subscription-dates (~2110 tok)
+
 ## .planning/phases/01-shake-improvements/
 
 - `01-CONTEXT.md` — Phase 01: Shake Improvements — Context (~1174 tok)
 
 ## __tests__/
 
+- `importBillingSchedule.test.ts` — __tests__/importBillingSchedule.test.ts (~2494 tok)
 - `paydayTrigger.test.ts` — __tests__/paydayTrigger.test.ts (~2829 tok)
 - `subscriptionDetector.test.ts` — __tests__/subscriptionDetector.test.ts (~2388 tok)
 - `wallet.test.ts` — __tests__/wallet.test.ts (~2232 tok)
 
 ## app/
 
-- `_layout.tsx` — SENTRY_DSN (~3605 tok)
+- `_layout.tsx` — SENTRY_DSN (~3917 tok)
 - `+html.tsx` — This file is web-only and used to configure the root HTML for every (~397 tok)
 - `+not-found.tsx` — NotFoundScreen (~241 tok)
 - `customer-center.tsx` — CustomerCenterScreen — uses useRouter, useEffect (~268 tok)
@@ -165,7 +171,7 @@
 - `AtlasIndicator.tsx` — AtlasIndicator — uses useEffect (~584 tok)
 - `AuthTimeoutBanner.tsx` — Shown when the initial session check hit its timeout. The app is still (~1129 tok)
 - `BalanceHeader.tsx` — BALANCE_HIDDEN_KEY (~1451 tok)
-- `BankImportScreen.tsx` — BUCKET_COLORS (~14018 tok)
+- `BankImportScreen.tsx` — YYYY-MM-DD of the most recent observed statement entry. (~14571 tok)
 - `BiometricVault.tsx` — Called once each time the vault transitions from locked → unlocked. (~2940 tok)
 - `BudgetWidget.tsx` — INPUT_ACCESSORY_ID — uses useState, useEffect (~2258 tok)
 - `CategoryBudgetProgress.tsx` — CategoryBudgetProgress (~1571 tok)
@@ -195,7 +201,7 @@
 - `PaydaySuccessModal.tsx` — PaydaySuccessModal — renders modal — uses useRef, useState, useEffect (~1910 tok)
 - `PotBottomSheet.tsx` — POT_INPUT_ACCESSORY_ID — uses useState, useEffect (~2979 tok)
 - `ProGate.tsx` — ProGate — uses useRouter (~404 tok)
-- `ProPaywallModal.tsx` — PRO_FEATURES — renders modal (~6204 tok)
+- `ProPaywallModal.tsx` — PRO_FEATURES — renders modal (~6794 tok)
 - `ProWaitlistModal.tsx` — FEATURE_META — renders modal — uses useRef, useEffect (~3867 tok)
 - `QuickExpenseModal.tsx` — INPUT_ACCESSORY_ID — renders modal — uses useState, useEffect (~3890 tok)
 - `ReviewQueue.tsx` — REVIEW_INPUT_ACCESSORY_ID — uses useState, useEffect (~6876 tok)
@@ -793,7 +799,9 @@
 - `biometricPrefs.ts` — User preference for Face ID / Touch ID vault lock. (~329 tok)
 - `functionAuth.ts` — Exports getFunctionAuthHeaders, invokeAuthedFunction (~493 tok)
 - `gemini_v2.ts` — Strip any JSON structure from a model reply so raw JSON never leaks to the UI. (~6878 tok)
+- `importBillingSchedule.ts` — lib/importBillingSchedule.ts (~1441 tok)
 - `notificationService.ts` — Request notification permissions. Must only be called AFTER the user has (~5198 tok)
+- `posthog.ts` — Exports posthog, isPostHogEnabled (~523 tok)
 - `shakeDetector.ts` — Send a local notification when the user shakes the phone outside the app (~1358 tok)
 - `subscription.ts` — Exports isExpoGo, detectCycle, initRevenueCat, logOutRevenueCat + 6 more (~6663 tok)
 - `subscriptionBilling.ts` — Calculates the next billing date after a given date. (~2177 tok)
@@ -803,9 +811,13 @@
 
 - `geminiWrapper.ts` — Scrub any JSON envelope from a reply so the UI never shows raw structure. (~980 tok)
 
+## plugins/
+
+- `withQuickExpenseAppIntent.js` — fs: withQuickExpenseSwiftFile, withQuickExpenseAppDelegate, withQuickExpenseXcodeProject, withQuickE (~1115 tok)
+
 ## supabase/functions/analyze-bank-statement/
 
-- `index.ts` — Maximum allowed size per file (10 MB) (~7446 tok)
+- `index.ts` — Maximum allowed size per file (10 MB) (~15106 tok)
 
 ## supabase/functions/delete-user/
 

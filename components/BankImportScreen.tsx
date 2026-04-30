@@ -21,13 +21,19 @@ import { useAuth } from '../context/AuthContext';
 import { useCurrency } from '../context/CurrencyContext';
 import { parseFunctionInvokeError } from '../lib/functionErrors';
 import { getCurrentOffering, getSubscriptionStatus, purchasePackage } from '../lib/subscription';
+import { notifySubscriptionsChanged } from '../lib/subscriptionEvents';
 import { supabase } from '../lib/supabase';
 import { invokeAuthedFunction } from '../lib/functionAuth';
+import { resolveBillingSchedule } from '../lib/importBillingSchedule';
 
 interface SubscriptionMatch {
     name: string;
     amount: number;
     frequency: string;
+    /** YYYY-MM-DD of the most recent observed statement entry. */
+    last_transaction_date?: string | null;
+    /** YYYY-MM-DD of the projected next charge (rolled forward by one cycle). */
+    next_due_date?: string | null;
     keep: boolean;
 }
 
@@ -63,7 +69,7 @@ const ANALYSIS_ERROR_MESSAGES = {
     402: 'Bank statement analysis requires a Pro subscription.',
     429: 'Bank statement analysis is busy right now. Please try again in a minute.',
     500: 'The AI service is not configured on the server. Please contact support.',
-    502: 'Atlas couldn\'t read this statement. It may be too long or in an unusual format — try a shorter date range or a CSV export.',
+    502: 'Atlas couldn\'t read this statement cleanly. CSV exports work best; for PDFs, use an unlocked statement with selectable text.',
 };
 
 export function BankImportScreen() {
@@ -100,11 +106,20 @@ export function BankImportScreen() {
         if (!user) return;
         let mounted = true;
         async function checkProStatus() {
-            setLoadingPro(true);
-            const { isPro: proStatus } = await getSubscriptionStatus();
-            if (mounted) {
-                setIsPro(proStatus);
-                setLoadingPro(false);
+            try {
+                setLoadingPro(true);
+                const { isPro: proStatus } = await getSubscriptionStatus({ forceSync: true });
+                if (mounted) {
+                    setIsPro(proStatus);
+                }
+            } catch {
+                if (mounted) {
+                    setIsPro(false);
+                }
+            } finally {
+                if (mounted) {
+                    setLoadingPro(false);
+                }
             }
         }
         checkProStatus();
@@ -160,14 +175,14 @@ export function BankImportScreen() {
 
     const handleAnalyse = async () => {
         // Live Pro check — don't rely on stale state
-        const { isPro: liveIsPro } = await getSubscriptionStatus();
+        const { isPro: liveIsPro } = await getSubscriptionStatus({ forceSync: true });
         setIsPro(liveIsPro);
         if (!liveIsPro) {
             Alert.alert('Upgrade Required', 'Please upgrade to Stash Pro to use Bank Statement Analysis.');
             return;
         }
         if (uploadedFiles.length === 0) {
-            Alert.alert('No files', 'Please add at least one bank statement (CSV or TXT).');
+            Alert.alert('No files', 'Please add at least one bank statement (CSV or PDF).');
             return;
         }
 
@@ -244,9 +259,9 @@ export function BankImportScreen() {
                 if (parsedError.code === 'INVALID_PROVIDER_RESPONSE') {
                     Alert.alert(
                         'Analysis Failed',
-                        'Atlas couldn\'t read this statement. It may be too long or in an unusual format. Try uploading fewer months or export your statement as CSV instead.',
+                        'Atlas couldn\'t read this statement cleanly. CSV exports work best; for PDFs, use an unlocked statement with selectable text.',
                         [
-                            { text: 'Use a Smaller Statement', style: 'cancel' },
+                            { text: 'OK', style: 'cancel' },
                             { text: 'Try Again', onPress: () => { void handleAnalyse(); } },
                         ],
                     );
@@ -258,8 +273,12 @@ export function BankImportScreen() {
 
             if (data?.analysis) {
                 const subs = (data.analysis.subscriptions || []).map((s: any) => ({
-                    ...s,
-                    keep: true
+                    name: s.name,
+                    amount: s.amount,
+                    frequency: s.frequency,
+                    last_transaction_date: s.last_transaction_date ?? null,
+                    next_due_date: s.next_due_date ?? null,
+                    keep: true,
                 }));
                 setSubscriptions(subs);
 
@@ -333,9 +352,9 @@ export function BankImportScreen() {
             if (parsedError.code === 'INVALID_PROVIDER_RESPONSE') {
                 Alert.alert(
                     'Analysis Failed',
-                    'Atlas couldn\'t read this statement. It may be too long or in an unusual format. Try uploading fewer months or export your statement as CSV instead.',
+                    'Atlas couldn\'t read this statement cleanly. CSV exports work best; for PDFs, use an unlocked statement with selectable text.',
                     [
-                        { text: 'Use a Smaller Statement', style: 'cancel' },
+                        { text: 'OK', style: 'cancel' },
                         { text: 'Try Again', onPress: () => { void handleAnalyse(); } },
                     ],
                 );
@@ -389,20 +408,21 @@ export function BankImportScreen() {
             // Keep only selected
             const selectedSubs = subscriptions.filter(s => s.keep);
 
-            // 1. Upsert recurring payments
+            // 1. Upsert recurring payments — preserve each subscription's
+            //    actual billing day, do NOT collapse every row onto the 1st
+            //    of next month.
             if (selectedSubs.length > 0) {
-                const nextMonthFirst = new Date();
-                nextMonthFirst.setMonth(nextMonthFirst.getMonth() + 1, 1);
-                const nextDueDate = nextMonthFirst.toISOString().split('T')[0];
-
-                const paymentRows = selectedSubs.map(sub => ({
-                    user_id: user.id,
-                    name: sub.name,
-                    amount: sub.amount,
-                    frequency: sub.frequency || 'monthly',
-                    next_due_date: nextDueDate,
-                    source: 'ai_detected',
-                }));
+                const paymentRows = selectedSubs.map(sub => {
+                    const { nextBillingDate } = resolveBillingSchedule(sub);
+                    return {
+                        user_id: user.id,
+                        name: sub.name,
+                        amount: sub.amount,
+                        frequency: sub.frequency || 'monthly',
+                        next_due_date: nextBillingDate,
+                        source: 'ai_detected',
+                    };
+                });
 
                 const { error: insertError } = await supabase
                     .from('recurring_payments')
@@ -413,21 +433,28 @@ export function BankImportScreen() {
                     throw insertError;
                 }
 
-                // Also add to subscriptions table so they appear in the Subscriptions/Billing tabs
-                const today = new Date();
-                const subscriptionRows = selectedSubs.map(sub => ({
-                    user_id: user.id,
-                    name: sub.name,
-                    merchant: sub.name,
-                    amount: sub.amount,
-                    cycle: (sub.frequency === 'yearly' || sub.frequency === 'annual') ? 'yearly' : 'monthly',
-                    category: 'Subscriptions',
-                    billing_day: today.getDate(),
-                    next_billing_date: nextDueDate,
-                    is_active: true,
-                }));
+                // Also add to subscriptions table so they appear in the
+                // Subscriptions/Billing tabs. billing_day must reflect the
+                // ACTUAL day of the month the user is charged, not "today" —
+                // the carousel and billing-cycle worker rely on it to roll
+                // forward future cycles correctly.
+                const subscriptionRows = selectedSubs.map(sub => {
+                    const { nextBillingDate, billingDay } = resolveBillingSchedule(sub);
+                    return {
+                        user_id: user.id,
+                        name: sub.name,
+                        merchant: sub.name,
+                        amount: sub.amount,
+                        cycle: (sub.frequency === 'yearly' || sub.frequency === 'annual') ? 'yearly' : 'monthly',
+                        category: 'Subscriptions',
+                        billing_day: billingDay,
+                        next_billing_date: nextBillingDate,
+                        is_active: true,
+                    };
+                });
 
-                // Insert only subscriptions that don't already exist (by name)
+                // Insert new subscriptions and reactivate/update existing rows
+                // so the Subscriptions tab reflects an import immediately.
                 for (const row of subscriptionRows) {
                     const { data: existing } = await supabase
                         .from('subscriptions')
@@ -435,10 +462,20 @@ export function BankImportScreen() {
                         .eq('user_id', user.id)
                         .eq('merchant', row.merchant)
                         .limit(1);
-                    if (!existing || existing.length === 0) {
-                        await supabase.from('subscriptions').insert(row);
+                    const existingId = existing?.[0]?.id;
+                    if (existingId) {
+                        const { error: updateSubError } = await supabase
+                            .from('subscriptions')
+                            .update(row)
+                            .eq('id', existingId);
+                        if (updateSubError) throw updateSubError;
+                    } else {
+                        const { error: addSubError } = await supabase.from('subscriptions').insert(row);
+                        if (addSubError) throw addSubError;
                     }
                 }
+
+                notifySubscriptionsChanged();
             }
 
             // 2. Update AI-suggested 50/30/20 budget
@@ -626,7 +663,7 @@ export function BankImportScreen() {
                                         uploadedFiles.length >= MAX_FILES && styles.addFileBtnTextDisabled
                                     ]}>
                                         {uploadedFiles.length === 0
-                                            ? 'Add Bank Statement (CSV or TXT)'
+                                            ? 'Add Bank Statement (CSV or PDF)'
                                             : uploadedFiles.length >= MAX_FILES
                                                 ? 'Maximum 3 statements reached'
                                                 : `Add Another Statement (${uploadedFiles.length}/${MAX_FILES})`}
@@ -634,7 +671,7 @@ export function BankImportScreen() {
                                 </Pressable>
 
                                 <Text style={styles.uploadHint}>
-                                    Upload up to 3 bank statements. CSV and TXT files work best — PDF is also supported. Atlas will detect subscriptions and build your budget.{'\n'}
+                                    Upload up to 3 bank statements. CSV files work best. PDF is also supported when the statement has selectable text.{'\n'}
                                     <Text style={{ color: '#10B981' }}>💡 Tip: Scroll down to see results after analysis.</Text>
                                 </Text>
 
@@ -660,7 +697,7 @@ export function BankImportScreen() {
                             <View style={styles.uploadArea}>
                                 <UploadCloud color="#333333" size={48} strokeWidth={1.5} />
                                 <Text style={styles.uploadTextLocked}>Upload Bank Statement</Text>
-                                <Text style={styles.uploadSubtext}>CSV supported · up to 3 files</Text>
+                                <Text style={styles.uploadSubtext}>CSV/PDF supported · up to 3 files</Text>
                             </View>
                             <View style={StyleSheet.absoluteFill} pointerEvents="none">
                                 <BlurView intensity={80} tint="dark" style={styles.blurOverlay} />
@@ -694,7 +731,8 @@ export function BankImportScreen() {
                                     const result = await purchasePackage(pkg);
                                     if (result.userCancelled) return;
                                     if (result.success && result.isPro) {
-                                        setIsPro(true);
+                                        const { isPro: refreshedIsPro } = await getSubscriptionStatus({ forceSync: true });
+                                        setIsPro(refreshedIsPro);
                                         Alert.alert('Welcome to Stash Pro! 🎉', 'Your premium features are now unlocked.');
                                     } else if (result.error) {
                                         Alert.alert('Purchase failed', result.error);

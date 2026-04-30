@@ -187,34 +187,541 @@ async function callGemini(prompt: string, pdfBase64List: string[] = []): Promise
 }
 
 // ── CSV Parser ─────────────────────────────────────────────────────────────
-function parseCSV(text: string): string[][] {
-    return text.trim().split(/\r?\n/).map(line => {
-        const row: string[] = [];
-        let current = '';
-        let inQuotes = false;
-        for (const char of line) {
-            if (char === '"') {
-                inQuotes = !inQuotes;
-            } else if (char === ',' && !inQuotes) {
-                row.push(current.trim());
-                current = '';
+function countDelimiterOutsideQuotes(line: string, delimiter: string): number {
+    let count = 0;
+    let inQuotes = false;
+    for (let i = 0; i < line.length; i++) {
+        const char = line[i];
+        if (char === '"') {
+            if (inQuotes && line[i + 1] === '"') {
+                i++;
             } else {
-                current += char;
+                inQuotes = !inQuotes;
             }
+        } else if (char === delimiter && !inQuotes) {
+            count++;
         }
-        row.push(current.trim());
-        return row;
-    });
+    }
+    return count;
+}
+
+function detectDelimiter(text: string): string {
+    const sampleLines = text
+        .replace(/^﻿/, '')
+        .split(/\r?\n/)
+        .filter((line) => line.trim().length > 0)
+        .slice(0, 20);
+
+    const candidates = [',', ';', '\t', '|'];
+    let best = ',';
+    let bestScore = -1;
+    for (const delimiter of candidates) {
+        const counts = sampleLines.map((line) => countDelimiterOutsideQuotes(line, delimiter));
+        const populated = counts.filter((count) => count > 0);
+        const score = populated.reduce((sum, count) => sum + count, 0) + populated.length * 2;
+        if (score > bestScore) {
+            best = delimiter;
+            bestScore = score;
+        }
+    }
+    return best;
+}
+
+function parseCSV(text: string): string[][] {
+    const delimiter = detectDelimiter(text);
+    const rows: string[][] = [];
+    let row: string[] = [];
+    let current = '';
+    let inQuotes = false;
+    const input = text.replace(/^﻿/, '');
+
+    for (let i = 0; i < input.length; i++) {
+        const char = input[i];
+        if (char === '"') {
+            if (inQuotes && input[i + 1] === '"') {
+                current += '"';
+                i++;
+            } else {
+                inQuotes = !inQuotes;
+            }
+        } else if (char === delimiter && !inQuotes) {
+            row.push(current.trim());
+            current = '';
+        } else if ((char === '\n' || char === '\r') && !inQuotes) {
+            row.push(current.trim());
+            current = '';
+            if (row.some((cell) => cell.trim().length > 0)) {
+                rows.push(row);
+            }
+            row = [];
+            if (char === '\r' && input[i + 1] === '\n') {
+                i++;
+            }
+        } else {
+            current += char;
+        }
+    }
+
+    row.push(current.trim());
+    if (row.some((cell) => cell.trim().length > 0)) {
+        rows.push(row);
+    }
+    return rows;
+}
+
+function scoreHeaderRow(row: string[]): number {
+    const normalized = row.map(normalizeHeader);
+    const hasDate = normalized.some((header) => /\bdate\b/.test(header));
+    const hasDescription = normalized.some((header) =>
+        /\b(description|merchant|payee|counter party|counterparty|name|details|narrative|memo|reference|particulars)\b/.test(header),
+    );
+    const hasAmount = normalized.some((header) =>
+        /\b(amount|debit|credit|withdrawal|deposit|money out|money in|paid out|paid in|value)\b/.test(header) &&
+        !/\bbalance\b/.test(header),
+    );
+    const hasBalance = normalized.some((header) => /\bbalance\b/.test(header));
+    return (hasDate ? 3 : 0) + (hasDescription ? 3 : 0) + (hasAmount ? 4 : 0) + (hasBalance ? 1 : 0) + Math.min(row.length, 8) * 0.1;
+}
+
+function getCsvTable(csvRows: string[][]): { headers: string[]; rows: string[][]; headerIndex: number } {
+    if (csvRows.length === 0) return { headers: [], rows: [], headerIndex: -1 };
+
+    let headerIndex = 0;
+    let bestScore = -1;
+    for (let i = 0; i < Math.min(csvRows.length, 30); i++) {
+        const score = scoreHeaderRow(csvRows[i]);
+        if (score > bestScore) {
+            bestScore = score;
+            headerIndex = i;
+        }
+    }
+
+    return {
+        headers: csvRows[headerIndex],
+        rows: csvRows.slice(headerIndex + 1),
+        headerIndex,
+    };
 }
 
 function csvToReadableText(csvRows: string[][]): string {
-    if (csvRows.length === 0) return 'No data.';
-    const headers = csvRows[0];
-    // Cap at 200 data rows to stay within Gemini context limits
-    return csvRows
-        .slice(1, 201)
-        .map(row => headers.map((h, i) => `${h}: ${row[i] ?? ''}`).join(', '))
+    const table = getCsvTable(csvRows);
+    if (table.headers.length === 0) return 'No data.';
+    // Cap at 200 data rows to stay within Gemini context limits.
+    return table.rows
+        .slice(0, 200)
+        .map(row => table.headers.map((h, i) => `${h}: ${row[i] ?? ''}`).join(', '))
         .join('\n');
+}
+
+interface ParsedTransaction {
+    date: Date | null;
+    merchant: string;
+    amount: number;
+    category: string;
+}
+
+function normalizeHeader(value: string): string {
+    return value.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+}
+
+function findColumn(headers: string[], patterns: RegExp[], exclusions: RegExp[] = []): number {
+    return headers.findIndex((header) =>
+        !exclusions.some((pattern) => pattern.test(header)) &&
+        patterns.some((pattern) => pattern.test(header)),
+    );
+}
+
+function parseTransactionDate(value: unknown): Date | null {
+    const raw = String(value ?? '').trim();
+    if (!raw) return null;
+
+    const isoPrefix = raw.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+    if (isoPrefix) {
+        const [, year, month, day] = isoPrefix;
+        const date = new Date(Number(year), Number(month) - 1, Number(day));
+        if (!Number.isNaN(date.getTime())) return date;
+    }
+
+    const ukMatch = raw.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{2,4})(?:\s|$)/);
+    if (ukMatch) {
+        const [, day, month, year] = ukMatch;
+        const fullYear = year.length === 2 ? `20${year}` : year;
+        const dayNumber = Number(day);
+        const monthNumber = Number(month);
+        const yearNumber = Number(fullYear);
+        const date = new Date(yearNumber, monthNumber - 1, dayNumber);
+        if (
+            Number.isNaN(date.getTime()) ||
+            date.getFullYear() !== yearNumber ||
+            date.getMonth() !== monthNumber - 1 ||
+            date.getDate() !== dayNumber
+        ) {
+            return null;
+        }
+        return date;
+    }
+
+    const monthNameMatch = raw.match(/^(\d{1,2})\s+([a-z]{3,9})\s+(\d{2,4})/i);
+    if (monthNameMatch) {
+        const [, day, monthName, year] = monthNameMatch;
+        const monthLookup: Record<string, number> = {
+            jan: 0,
+            feb: 1,
+            mar: 2,
+            apr: 3,
+            may: 4,
+            jun: 5,
+            jul: 6,
+            aug: 7,
+            sep: 8,
+            sept: 8,
+            oct: 9,
+            nov: 10,
+            dec: 11,
+        };
+        const monthNumber = monthLookup[monthName.toLowerCase().slice(0, 4)] ?? monthLookup[monthName.toLowerCase().slice(0, 3)];
+        const fullYear = year.length === 2 ? `20${year}` : year;
+        if (monthNumber !== undefined) {
+            const date = new Date(Number(fullYear), monthNumber, Number(day));
+            if (!Number.isNaN(date.getTime())) return date;
+        }
+    }
+
+    const isoParsed = Date.parse(raw);
+    if (!Number.isNaN(isoParsed)) return new Date(isoParsed);
+
+    return null;
+}
+
+function parseMoney(value: unknown): number {
+    if (value === null || value === undefined) return 0;
+    const raw = String(value).trim();
+    if (!raw) return 0;
+
+    const hasParentheses = /^\(.*\)$/.test(raw);
+    const hasTrailingMinus = /-\s*$/.test(raw);
+    const isDebit = /\b(?:dr|debit|withdrawal|money out|paid out)\b/i.test(raw);
+    const isCredit = /\b(?:cr|credit|deposit|money in|paid in)\b/i.test(raw);
+    let cleaned = raw
+        .replace(/[£$€\s]/g, '')
+        .replace(/[()]/g, '')
+        .replace(/[^\d.,-]/g, '');
+    if (cleaned.includes(',') && !cleaned.includes('.')) {
+        const parts = cleaned.split(',');
+        cleaned = parts.length === 2 && parts[1].length <= 2
+            ? `${parts[0]}.${parts[1]}`
+            : parts.join('');
+    } else {
+        cleaned = cleaned.replace(/,/g, '');
+    }
+    cleaned = cleaned.replace(/(?!^)-/g, '');
+    const parsed = Number.parseFloat(cleaned);
+    if (!Number.isFinite(parsed)) return 0;
+    if (hasParentheses || hasTrailingMinus || (isDebit && !isCredit)) return -Math.abs(parsed);
+    return parsed;
+}
+
+function cleanMerchant(value: string): string {
+    return value
+        .replace(/\s+/g, ' ')
+        .replace(/\b(?:card|payment|purchase|direct debit|dd|pos|visa|debit|standing order|faster payment|online)\b/gi, '')
+        .replace(/\b\d{2,}\b/g, '')
+        .trim()
+        .slice(0, 60) || 'Unknown merchant';
+}
+
+function categorizeMerchant(merchant: string, amount: number): string {
+    const m = merchant.toLowerCase();
+    if (amount > 0 && /\b(salary|payroll|wage|wages|income|pay|hmrc|benefit|universal credit|pension)\b/.test(m)) return 'Income';
+    if (/\b(rent|mortgage|letting|landlord|estate agent)\b/.test(m)) return 'Housing';
+    if (/\b(electric|electricity|gas|water|utility|utilities|council tax|broadband|internet|phone|mobile|o2|vodafone|ee|three|insurance|tv licence)\b/.test(m)) return 'Bills';
+    if (/\b(tesco|sainsbury|sainsburys|asda|aldi|lidl|morrisons|waitrose|coop|co-op|grocery|groceries|restaurant|cafe|coffee|starbucks|costa|pret|mcdonald|kfc|burger king|deliveroo|uber eats|just eat)\b/.test(m)) return 'Food';
+    if (/\b(train|rail|tube|tfl|uber|bolt|bus|fuel|petrol|shell|bp|esso|parking|transport)\b/.test(m)) return 'Transport';
+    if (/\b(boots|pharmacy|doctor|dentist|hospital|health|medical|optical|gym)\b/.test(m)) return 'Health';
+    if (/\b(netflix|spotify|disney|prime video|amazon prime|apple\.com\/bill|icloud|youtube|now tv|sky|adobe|canva|microsoft|google storage|patreon|subscription)\b/.test(m)) return 'Subscriptions';
+    if (/\b(amazon|ebay|etsy|argos|primark|zara|hm|h&m|asos|next|shop|shopping|store)\b/.test(m)) return 'Shopping';
+    if (/\b(cinema|theatre|ticket|game|gaming|steam|playstation|xbox|entertainment|bar|pub|club)\b/.test(m)) return 'Entertainment';
+    if (/\b(savings|isa|vanguard|trading|investment|invest|pension contribution)\b/.test(m)) return 'Savings';
+    return 'Other';
+}
+
+function parseTransactionsFromCsv(csvRows: string[][]): ParsedTransaction[] {
+    if (csvRows.length < 2) return [];
+
+    const table = getCsvTable(csvRows);
+    const headers = table.headers.map(normalizeHeader);
+    const dateIdx = findColumn(headers, [/^date$/, /\bdate\b/, /transaction date/, /posted date/, /booking date/, /completed date/, /started date/]);
+    const descriptionIdx = findColumn(headers, [
+        /description/,
+        /merchant/,
+        /payee/,
+        /counter party/,
+        /counterparty/,
+        /^name$/,
+        /details/,
+        /narrative/,
+        /memo/,
+        /reference/,
+        /particulars/,
+    ]);
+    const amountIdx = findColumn(
+        headers,
+        [/^amount$/, /^amount [a-z]{3}$/, /transaction amount/, /^value$/, /^local amount$/, /^paid amount$/, /foreign currency amount/],
+        [/balance/, /^fee$/, /charge/],
+    );
+    const debitIdx = findColumn(headers, [/debit/, /withdrawal/, /money out/, /paid out/, /^out$/, /spent/], [/balance/]);
+    const creditIdx = findColumn(headers, [/credit/, /deposit/, /money in/, /paid in/, /^in$/, /received/], [/balance/]);
+    const typeIdx = findColumn(headers, [/type/, /direction/]);
+    const balanceIdx = findColumn(headers, [/balance/]);
+
+    const excludedDescriptionIndices = new Set(
+        [dateIdx, amountIdx, debitIdx, creditIdx, typeIdx, balanceIdx].filter((idx) => idx >= 0),
+    );
+
+    const transactions: ParsedTransaction[] = [];
+    for (const row of table.rows) {
+        const fallbackDescription = row.find((cell, index) =>
+            !excludedDescriptionIndices.has(index) &&
+            /[a-z]/i.test(String(cell)) &&
+            !/^\d{1,2}[/-]\d{1,2}[/-]\d{2,4}$/.test(String(cell).trim()),
+        );
+        const description = cleanMerchant(
+            String(
+                (descriptionIdx >= 0 ? row[descriptionIdx] : undefined) ??
+                fallbackDescription ??
+                'Unknown merchant',
+            ),
+        );
+
+        let amount = 0;
+        const debit = debitIdx >= 0 ? Math.abs(parseMoney(row[debitIdx])) : 0;
+        const credit = creditIdx >= 0 ? Math.abs(parseMoney(row[creditIdx])) : 0;
+        if (credit > 0 || debit > 0) {
+            amount = credit > 0 ? credit : -debit;
+        } else if (amountIdx >= 0) {
+            amount = parseMoney(row[amountIdx]);
+            const type = typeIdx >= 0 ? String(row[typeIdx]).toLowerCase() : '';
+            if (amount > 0 && /\b(debit|withdrawal|out|expense|payment)\b/.test(type)) {
+                amount = -amount;
+            }
+        }
+
+        if (!amount || !Number.isFinite(amount)) continue;
+
+        const parsedDate = dateIdx >= 0 ? parseTransactionDate(row[dateIdx]) : null;
+        transactions.push({
+            date: parsedDate,
+            merchant: description,
+            amount,
+            category: categorizeMerchant(description, amount),
+        });
+    }
+
+    return transactions;
+}
+
+function monthCountFor(transactions: ParsedTransaction[]): number {
+    const months = new Set(
+        transactions
+            .map((tx) => tx.date ? `${tx.date.getFullYear()}-${tx.date.getMonth()}` : null)
+            .filter(Boolean) as string[],
+    );
+    return Math.max(1, months.size);
+}
+
+function detectFrequency(dates: Date[]): 'weekly' | 'biweekly' | 'monthly' | 'yearly' {
+    const sorted = dates.map((d) => d.getTime()).sort((a, b) => a - b);
+    if (sorted.length < 2) return 'monthly';
+    const gaps = sorted.slice(1).map((time, i) => Math.round((time - sorted[i]) / 86_400_000));
+    const median = gaps.sort((a, b) => a - b)[Math.floor(gaps.length / 2)];
+    if (median >= 5 && median <= 9) return 'weekly';
+    if (median >= 12 && median <= 18) return 'biweekly';
+    if (median >= 25 && median <= 40) return 'monthly';
+    if (median >= 330) return 'yearly';
+    return 'monthly';
+}
+
+function hasRegularCadence(dates: Date[]): boolean {
+    const sorted = dates.map((d) => d.getTime()).sort((a, b) => a - b);
+    if (sorted.length < 2) return false;
+    const gaps = sorted.slice(1).map((time, i) => Math.round((time - sorted[i]) / 86_400_000));
+    return gaps.some((gap) => (gap >= 5 && gap <= 40) || gap >= 330);
+}
+
+// Format a Date as YYYY-MM-DD using LOCAL components (not UTC). Bank
+// statements are anchored in the user's locale, and using toISOString().split
+// can shift a billing day across a date-line boundary.
+function formatLocalDate(date: Date): string {
+    const y = date.getFullYear();
+    const m = String(date.getMonth() + 1).padStart(2, '0');
+    const d = String(date.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+}
+
+// Compute the next occurrence of a recurring payment given the LAST observed
+// transaction date and the cycle. Preserves the day of the month for monthly,
+// the day-of-month for yearly, the weekday for weekly/biweekly. This is the
+// helper that fixes the "every subscription bills on the 1st" bug — we roll
+// the most recent observed date forward by exactly one cycle.
+//
+// Clamps to the last day of the month for short-month edge cases (Jan 31 →
+// monthly → Feb 28 / 29).
+function computeNextDueDate(lastDate: Date, cycle: 'weekly' | 'biweekly' | 'monthly' | 'yearly'): Date {
+    const next = new Date(lastDate);
+    if (cycle === 'weekly') {
+        next.setDate(next.getDate() + 7);
+        return next;
+    }
+    if (cycle === 'biweekly') {
+        next.setDate(next.getDate() + 14);
+        return next;
+    }
+    if (cycle === 'yearly') {
+        const desiredDay = lastDate.getDate();
+        const targetMonth = lastDate.getMonth();
+        const targetYear = lastDate.getFullYear() + 1;
+        const lastDayOfTargetMonth = new Date(targetYear, targetMonth + 1, 0).getDate();
+        next.setFullYear(targetYear, targetMonth, Math.min(desiredDay, lastDayOfTargetMonth));
+        return next;
+    }
+    // Monthly — same day next month, clamped to month length
+    const desiredDay = lastDate.getDate();
+    const lastMonth = lastDate.getMonth();
+    const lastYear = lastDate.getFullYear();
+    const targetMonth = (lastMonth + 1) % 12;
+    const targetYear = lastMonth === 11 ? lastYear + 1 : lastYear;
+    const lastDayOfTargetMonth = new Date(targetYear, targetMonth + 1, 0).getDate();
+    next.setFullYear(targetYear, targetMonth, Math.min(desiredDay, lastDayOfTargetMonth));
+    return next;
+}
+
+function buildDeterministicAnalysis(transactions: ParsedTransaction[], currencySymbol: string) {
+    const monthCount = monthCountFor(transactions);
+    const expenses = transactions.filter((tx) => tx.amount < 0);
+    const income = transactions
+        .filter((tx) => tx.amount > 0 && tx.category === 'Income')
+        .reduce((sum, tx) => sum + tx.amount, 0) / monthCount;
+
+    const categoryTotals: Record<string, number> = {};
+    for (const tx of expenses) {
+        categoryTotals[tx.category] = (categoryTotals[tx.category] ?? 0) + Math.abs(tx.amount) / monthCount;
+    }
+
+    const groups = new Map<string, ParsedTransaction[]>();
+    for (const tx of expenses) {
+        const key = cleanMerchant(tx.merchant).toLowerCase();
+        const list = groups.get(key) ?? [];
+        list.push(tx);
+        groups.set(key, list);
+    }
+
+    const subscriptionKeywords = /\b(netflix|spotify|disney|prime|icloud|apple|youtube|now tv|sky|adobe|canva|microsoft|google storage|patreon|gym|o2|vodafone|ee|three|insurance|broadband|subscription)\b/i;
+    const subscriptions = Array.from(groups.entries())
+        .map(([name, rows]) => {
+            const dates = rows.map((tx) => tx.date).filter(Boolean) as Date[];
+            const avg = rows.reduce((sum, tx) => sum + Math.abs(tx.amount), 0) / rows.length;
+            const amounts = rows.map((tx) => Math.abs(tx.amount));
+            const amountSpread = Math.max(...amounts) - Math.min(...amounts);
+            const stableAmount = amountSpread <= Math.max(2, avg * 0.2);
+            const repeated = rows.length >= 2 && stableAmount && (dates.length === 0 || hasRegularCadence(dates));
+            const likely = repeated || subscriptionKeywords.test(name);
+            if (!likely) return null;
+            const frequency = detectFrequency(dates);
+            // Compute the next due date by rolling the LATEST observed
+            // statement date forward by one cycle. This preserves the actual
+            // billing day-of-month rather than defaulting to the 1st.
+            let nextDueDate: string | null = null;
+            let lastTxDate: string | null = null;
+            if (dates.length > 0) {
+                const sorted = [...dates].sort((a, b) => a.getTime() - b.getTime());
+                const last = sorted[sorted.length - 1];
+                nextDueDate = formatLocalDate(computeNextDueDate(last, frequency));
+                lastTxDate = formatLocalDate(last);
+            }
+            return {
+                name: cleanMerchant(name).replace(/\b\w/g, (c) => c.toUpperCase()),
+                amount: Math.round(avg * 100) / 100,
+                frequency,
+                next_due_date: nextDueDate,
+                // last_transaction_date is consumed by the client to derive
+                // billing_day; included even when next_due_date is set so the
+                // client doesn't have to reverse-engineer it from the date.
+                last_transaction_date: lastTxDate,
+            };
+        })
+        .filter((subscription): subscription is {
+            name: string;
+            amount: number;
+            frequency: 'weekly' | 'biweekly' | 'monthly' | 'yearly';
+            next_due_date: string | null;
+            last_transaction_date: string | null;
+        } => Boolean(subscription))
+        .slice(0, 12);
+
+    const bucketForCategory: Record<string, 'needs' | 'wants' | 'savings'> = {
+        Housing: 'needs',
+        Bills: 'needs',
+        Transport: 'needs',
+        Health: 'needs',
+        Food: 'needs',
+        Shopping: 'wants',
+        Entertainment: 'wants',
+        Subscriptions: 'wants',
+        Other: 'wants',
+        Savings: 'savings',
+    };
+    const suggestedBudget: Record<'needs' | 'wants' | 'savings', { total: number; categories: Record<string, number> }> = {
+        needs: { total: 0, categories: {} },
+        wants: { total: 0, categories: {} },
+        savings: { total: 0, categories: {} },
+    };
+
+    for (const [category, total] of Object.entries(categoryTotals)) {
+        const bucket = bucketForCategory[category] ?? 'wants';
+        const rounded = Math.round(total);
+        suggestedBudget[bucket].total += rounded;
+        suggestedBudget[bucket].categories[category] = rounded;
+    }
+
+    if (income > 0) {
+        const totalBudget = suggestedBudget.needs.total + suggestedBudget.wants.total + suggestedBudget.savings.total;
+        if (totalBudget > income) {
+            const scale = income / totalBudget;
+            for (const bucket of ['needs', 'wants', 'savings'] as const) {
+                suggestedBudget[bucket].total = Math.round(suggestedBudget[bucket].total * scale);
+                for (const category of Object.keys(suggestedBudget[bucket].categories)) {
+                    suggestedBudget[bucket].categories[category] = Math.round(suggestedBudget[bucket].categories[category] * scale);
+                }
+            }
+        }
+    }
+
+    const topCategories = Object.entries(categoryTotals)
+        .sort(([, a], [, b]) => b - a)
+        .slice(0, 3);
+    const monthlySpend = expenses.reduce((sum, tx) => sum + Math.abs(tx.amount), 0) / monthCount;
+    const insights = topCategories.length > 0
+        ? topCategories.map(([category, amount]) => `Your ${category.toLowerCase()} spending is about ${currencySymbol}${Math.round(amount).toLocaleString()} per month.`).slice(0, 3)
+        : ['No clear spending pattern was detected yet.'];
+    while (insights.length < 3) {
+        insights.push(`Your estimated monthly spend is ${currencySymbol}${Math.round(monthlySpend).toLocaleString()}.`);
+    }
+
+    const warnings = topCategories.slice(0, 2).map(([category, amount]) =>
+        `${category} is one of your highest spend areas at around ${currencySymbol}${Math.round(amount).toLocaleString()} per month.`,
+    );
+    while (warnings.length < 2) {
+        warnings.push('Review uncategorised transactions so Stash AI can make sharper recommendations.');
+    }
+
+    return {
+        subscriptions,
+        suggested_budget: suggestedBudget,
+        monthly_income_estimate: Math.round(income),
+        monthly_spend_estimate: Math.round(monthlySpend),
+        insights,
+        warnings,
+    };
 }
 
 // Check if content looks like binary (PDF, image, etc.) rather than text
@@ -222,7 +729,7 @@ function isBinaryContent(text: string): boolean {
     // PDF always starts with %PDF
     if (text.startsWith('%PDF')) return true;
     // Strip UTF-8 BOM if present so it doesn't count as non-printable
-    const stripped = text.replace(/^\uFEFF/, '');
+    const stripped = text.replace(/^﻿/, '');
     // Check for very high ratio of non-printable characters in first 500 chars.
     // Real TXT/CSV files from banks occasionally contain control chars (form
     // feeds, non-breaking spaces) so allow up to 30% before flagging as binary.
@@ -413,10 +920,12 @@ Deno.serve(async (req: Request) => {
 
         // ── 5. PARSE CSV / PLAIN TEXT (combine all text files) ──────────────
         const allReadableTexts: string[] = [];
+        const parsedTransactions: ParsedTransaction[] = [];
         for (let i = 0; i < fileTexts.length; i++) {
             const text = fileTexts[i];
             const csvRows = parseCSV(text);
             if (csvRows.length >= 2) {
+                parsedTransactions.push(...parseTransactionsFromCsv(csvRows));
                 allReadableTexts.push(`--- Statement ${i + 1} ---\n${csvToReadableText(csvRows)}`);
             } else {
                 if (text.trim().length > 50) {
@@ -438,12 +947,33 @@ Deno.serve(async (req: Request) => {
         }
         const readableText = allReadableTexts.length > 0 ? allReadableTexts.join('\n\n') : '';
 
+        // CSV exports should not depend on an AI provider response at all. If
+        // we can parse transaction rows locally, return a deterministic
+        // analysis immediately and reserve Gemini for PDFs / unreadable text.
+        if (filePdfs.length === 0 && parsedTransactions.length > 0) {
+            console.log('[analyze-bank-statement] using deterministic CSV analysis', {
+                fileCount: fileTexts.length,
+                transactionCount: parsedTransactions.length,
+            });
+            return jsonResponse({
+                success: true,
+                analysis: buildDeterministicAnalysis(parsedTransactions, currencySymbol),
+                message: `Parsed ${parsedTransactions.length} transaction(s) from CSV.`,
+                deterministic: true,
+            }, 200, req);
+        }
+
         // ── 6. GEMINI AI ANALYSIS ────────────────────────────────────────────
         const fileCount = fileTexts.length + filePdfs.length;
         const prompt = `You are an expert financial analyst. Analyze ${fileCount > 1 ? `these ${fileCount} bank statements` : 'this bank statement'} and provide a deeply personalised financial analysis.
 
 TASKS:
-1. **Recurring Subscriptions**: Find ALL regular payments (Netflix, Spotify, gym, insurance, SaaS tools, phone bills, etc.). For each: name, amount (monthly equivalent), frequency (monthly/yearly/weekly).
+1. **Recurring Subscriptions**: Find ALL regular payments (Netflix, Spotify, gym, insurance, SaaS tools, phone bills, etc.). For each, return:
+   - name (string)
+   - amount (number, monthly equivalent)
+   - frequency ("monthly" | "yearly" | "weekly")
+   - last_transaction_date: the EXACT calendar date (YYYY-MM-DD) of the most recent occurrence in the statement(s). Read it from the actual transaction row — DO NOT guess, DO NOT default to the 1st of the month.
+   - next_due_date: the projected NEXT charge date (YYYY-MM-DD), computed by rolling last_transaction_date forward by one cycle (monthly = same day next month, yearly = same day next year, weekly = +7 days). PRESERVE the original day-of-month — if the user is billed on the 15th, the next_due_date must also fall on the 15th.
 
 2. **Spending Breakdown** using 50/30/20:
    - Needs (50%): Housing, Bills, Food (groceries), Transport, Health
@@ -459,6 +989,8 @@ IMPORTANT BUDGET RULE: The total suggested_budget (needs + wants + savings) must
 - If actual spending exceeds income, scale down each bucket proportionally so the total equals the income.
 - Apply the 50/30/20 rule relative to the estimated monthly income, not relative to actual spending.
 
+CRITICAL DATE RULE: For every subscription you MUST set last_transaction_date and next_due_date based on the REAL transaction dates you read in the statement. Never set them all to the same value. Never default to the 1st of the month. If a subscription's most recent transaction is dated 2026-03-15, its next_due_date for a monthly cycle is 2026-04-15 — not 2026-04-01.
+
 Use ${currencySymbol} as the currency symbol. Average figures across all statements if multiple provided.
 ${filePdfs.length > 0 ? `\nThe bank statement PDF(s) are attached as inline data — read the transaction rows directly from them.` : ''}
 ${readableText ? `\nTRANSACTION DATA (text/CSV):\n${readableText}` : ''}
@@ -468,7 +1000,7 @@ Use ONLY these category names: Food, Transport, Housing, Bills, Shopping, Entert
 RESPOND IN VALID JSON ONLY. No markdown, no code fences, no explanatory text. Keep the response compact. Exact structure:
 {
   "subscriptions": [
-    { "name": "Netflix", "amount": 15.99, "frequency": "monthly", "next_due_date": null }
+    { "name": "Netflix", "amount": 15.99, "frequency": "monthly", "last_transaction_date": "2026-03-15", "next_due_date": "2026-04-15" }
   ],
   "suggested_budget": {
     "needs":   { "total": 0, "categories": { "Housing": 0, "Bills": 0, "Food": 0, "Transport": 0 } },
@@ -493,7 +1025,21 @@ RESPOND IN VALID JSON ONLY. No markdown, no code fences, no explanatory text. Ke
             pdfCount: filePdfs.length,
             pdfByteCount: filePdfs.reduce((a, b) => a + Math.floor(b.length * 0.75), 0),
         });
-        const rawResponse = await callGemini(prompt, filePdfs);
+        let rawResponse: string;
+        try {
+            rawResponse = await callGemini(prompt, filePdfs);
+        } catch (providerErr) {
+            if (parsedTransactions.length > 0 && !(providerErr instanceof FunctionHttpError && providerErr.code === 'RATE_LIMIT')) {
+                console.warn('[analyze-bank-statement] Gemini failed; using deterministic CSV fallback:', providerErr instanceof Error ? providerErr.message : String(providerErr));
+                return jsonResponse({
+                    success: true,
+                    analysis: buildDeterministicAnalysis(parsedTransactions, currencySymbol),
+                    message: 'Analysed statement using deterministic parser.',
+                    fallback: true,
+                }, 200, req);
+            }
+            throw providerErr;
+        }
 
         // Strip code fences and find JSON boundaries (robust extraction)
         let jsonStr = rawResponse.replace(/```json?\s*/g, '').replace(/```/g, '').trim();
@@ -506,7 +1052,7 @@ RESPOND IN VALID JSON ONLY. No markdown, no code fences, no explanatory text. Ke
         let analysis: any;
         try {
             analysis = JSON.parse(jsonStr);
-        } catch (firstErr) {
+        } catch {
             // Attempt recovery — the thinking model sometimes truncates JSON
             // mid-object when it exhausts its output budget.
             try {
@@ -522,7 +1068,7 @@ RESPOND IN VALID JSON ONLY. No markdown, no code fences, no explanatory text. Ke
 
 Analyze ${fileCount > 1 ? `these ${fileCount} bank statements` : 'this bank statement'} and return:
 {
-  "subscriptions": [{ "name": "", "amount": 0, "frequency": "monthly", "next_due_date": null }],
+  "subscriptions": [{ "name": "", "amount": 0, "frequency": "monthly", "last_transaction_date": null, "next_due_date": null }],
   "suggested_budget": {
     "needs":   { "total": 0, "categories": { "Housing": 0, "Bills": 0, "Food": 0, "Transport": 0 } },
     "wants":   { "total": 0, "categories": { "Food": 0, "Entertainment": 0, "Shopping": 0 } },
@@ -533,6 +1079,8 @@ Analyze ${fileCount > 1 ? `these ${fileCount} bank statements` : 'this bank stat
   "insights": [],
   "warnings": []
 }
+
+For each subscription, last_transaction_date is the YYYY-MM-DD of its most recent statement entry, and next_due_date rolls that forward by one cycle (monthly = same day next month). PRESERVE the actual billing day-of-month — never default to the 1st.
 
 Use ONLY these category names: Food, Transport, Housing, Bills, Shopping, Entertainment, Health, Subscriptions, Savings, Other.
 Use ${currencySymbol} as currency.
@@ -553,14 +1101,19 @@ ${readableText ? `\nTRANSACTION DATA:\n${readableText.slice(0, 4000)}` : ''}`;
                     }
                 } catch (retryErr) {
                     console.error('Retry also failed:', retryErr instanceof Error ? retryErr.message : String(retryErr));
-                    return errorResponse(
-                        req,
-                        new FunctionHttpError(
-                            502,
-                            'AI analysis returned an invalid format. Please try again with a smaller or clearer statement.',
-                            'INVALID_PROVIDER_RESPONSE',
-                        ),
-                    );
+                    if (parsedTransactions.length > 0) {
+                        analysis = buildDeterministicAnalysis(parsedTransactions, currencySymbol);
+                        console.warn('Recovered via deterministic CSV fallback');
+                    } else {
+                        return errorResponse(
+                            req,
+                            new FunctionHttpError(
+                                502,
+                                'AI analysis returned an invalid format. Please try again with a CSV export or an unlocked PDF statement.',
+                                'INVALID_PROVIDER_RESPONSE',
+                            ),
+                        );
+                    }
                 }
             }
         }
@@ -575,6 +1128,45 @@ ${readableText ? `\nTRANSACTION DATA:\n${readableText.slice(0, 4000)}` : ''}`;
         analysis.warnings = Array.isArray(analysis.warnings) ? analysis.warnings : [];
         analysis.monthly_income_estimate = Number(analysis.monthly_income_estimate ?? 0);
         analysis.monthly_spend_estimate = Number(analysis.monthly_spend_estimate ?? 0);
+
+        // ── 6b. Server-side date sanitiser ───────────────────────────────────
+        // Defence in depth: Gemini sometimes ignores the prompt and returns
+        // null / first-of-month dates anyway. If we have parsed CSV
+        // transactions, use them to fill missing last_transaction_date /
+        // next_due_date so the client never sees the bug-mode payload.
+        if (parsedTransactions.length > 0 && analysis.subscriptions.length > 0) {
+            const txByMerchant = new Map<string, ParsedTransaction[]>();
+            for (const tx of parsedTransactions) {
+                if (!tx.date || tx.amount >= 0) continue;
+                const key = cleanMerchant(tx.merchant).toLowerCase();
+                const list = txByMerchant.get(key) ?? [];
+                list.push(tx);
+                txByMerchant.set(key, list);
+            }
+            for (const sub of analysis.subscriptions) {
+                const cycle = (sub.frequency === 'yearly' || sub.frequency === 'weekly' || sub.frequency === 'biweekly')
+                    ? sub.frequency
+                    : 'monthly';
+                const matches = txByMerchant.get(String(sub.name || '').toLowerCase()) ??
+                    txByMerchant.get(cleanMerchant(String(sub.name || '')).toLowerCase()) ??
+                    null;
+                let lastTx: Date | null = null;
+                if (matches && matches.length > 0) {
+                    const dates = matches.map((tx) => tx.date).filter(Boolean) as Date[];
+                    if (dates.length > 0) {
+                        const sorted = [...dates].sort((a, b) => a.getTime() - b.getTime());
+                        lastTx = sorted[sorted.length - 1];
+                    }
+                }
+                if (lastTx) {
+                    sub.last_transaction_date = formatLocalDate(lastTx);
+                    // Always overwrite next_due_date when we have a real
+                    // statement match — Gemini's value is at best redundant
+                    // and at worst the bug we're fixing.
+                    sub.next_due_date = formatLocalDate(computeNextDueDate(lastTx, cycle));
+                }
+            }
+        }
 
         // ── 7. RETURN ANALYSIS TO FRONTEND ───────────────────────────────────
         return jsonResponse({

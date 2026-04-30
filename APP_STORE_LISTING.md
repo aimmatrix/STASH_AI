@@ -66,6 +66,14 @@ WHAT PEOPLE USE STASH AI FOR
 • Anyone who wants AI to do the heavy lifting on their finances
 
 Download Stash AI today and take the first step toward financial clarity.
+
+─────────────────────────────
+SUBSCRIPTION INFORMATION
+─────────────────────────────
+Stash Pro is available as a monthly or annual auto-renewing subscription. Payment is charged to your Apple ID account at confirmation of purchase. Subscription automatically renews unless cancelled at least 24 hours before the end of the current period. Manage or cancel your subscription in your App Store account settings at any time.
+
+Terms of Use: https://diamond-canid-0ba.notion.site/Terms-of-Service-33dde97f67178083bb28cef2b2ae5446
+Privacy Policy: https://diamond-canid-0ba.notion.site/Stash-AI-Privacy-Policy-31ede97f6717809591a6c8130deef04a
 ```
 
 ---

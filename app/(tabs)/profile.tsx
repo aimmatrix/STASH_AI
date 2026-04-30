@@ -850,21 +850,11 @@ export default function Profile() {
 
                     <Pressable
                         style={styles.siriShortcutCard}
-                        onPress={async () => {
-                            const url = 'stashai://quick-expense';
-                            try {
-                                const Clipboard = await import('expo-clipboard');
-                                await Clipboard.setStringAsync(url);
-                                Alert.alert(
-                                    'URL copied — add to Siri',
-                                    `Open the iOS Shortcuts app → New Shortcut → "Open URL" → paste ${url}. Name it "Quick Expense" and enable "Add to Siri".\n\nSay "Hey Siri, quick expense" to launch the expense form instantly — works even when Stash AI is closed.`,
-                                );
-                            } catch {
-                                Alert.alert(
-                                    'Siri Shortcut',
-                                    `Open iOS Shortcuts → New Shortcut → Open URL → paste: ${url}. Then "Add to Siri" and say "Hey Siri, quick expense".`,
-                                );
-                            }
+                        onPress={() => {
+                            Alert.alert(
+                                'Set up Quick Expense',
+                                'Open the iPhone Shortcuts app, create a new shortcut, search for Stash AI, tap Quick Expense, then name it whatever you want, like Log Expense.',
+                            );
                         }}
                         accessible={true}
                         accessibilityRole="button"
@@ -874,7 +864,7 @@ export default function Profile() {
                         <View style={{ flex: 1 }}>
                             <Text style={styles.siriShortcutTitle}>Siri Shortcut: Quick Expense</Text>
                             <Text style={styles.siriShortcutHint}>
-                                Tap to copy the URL, then add it to iOS Shortcuts. Works when the app is closed — just say "Hey Siri, quick expense".
+                                Open Shortcuts on your iPhone, create a new shortcut, search Stash AI, choose Quick Expense, and name it something like Log Expense.
                             </Text>
                         </View>
                     </Pressable>

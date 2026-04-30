@@ -14,6 +14,11 @@ import 'react-native-reanimated';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { PostHogProvider } from 'posthog-react-native';
 import { posthog } from '../lib/posthog';
+import {
+  clearQuickExpenseOpenRequest,
+  requestQuickExpenseOpen,
+  subscribeToQuickExpenseRequests,
+} from '../lib/quickExpenseEvents';
 
 import { NewBadgeModal } from '../components/achievements/NewBadgeModal';
 import { AnimatedSplashScreen } from '../components/AnimatedSplashScreen';
@@ -34,6 +39,8 @@ import { startAutoSync } from '../lib/offlineQueue';
 import { supabase } from '../lib/supabase';
 import { getSubscriptionStatus } from '../lib/subscription';
 import "../global.css";
+
+const SPLASH_FALLBACK_MS = 2500;
 
 // Initialize Sentry for crash reporting (no-op if DSN is empty)
 const SENTRY_DSN = process.env.EXPO_PUBLIC_SENTRY_DSN ?? '';
@@ -67,7 +74,6 @@ try {
   if (!__DEV__ && SENTRY_DSN) {
     Sentry.captureException(err);
   }
-  // eslint-disable-next-line no-console
   console.error('[envCheck] Missing required env vars — app may not function correctly:', err);
 }
 
@@ -81,6 +87,18 @@ function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
   useEffect(() => {
     quickExpenseVisibleRef.current = quickExpenseVisible;
   }, [quickExpenseVisible]);
+
+  const openQuickExpense = useCallback(() => {
+    clearQuickExpenseOpenRequest();
+    AsyncStorage.removeItem('pending_quick_expense_open').catch(() => {});
+    if (!quickExpenseVisibleRef.current) {
+      setQuickExpenseVisible(true);
+    }
+  }, []);
+
+  useEffect(() => {
+    return subscribeToQuickExpenseRequests(openQuickExpense);
+  }, [openQuickExpense]);
 
   // Start auto-sync of offline queue when user is authenticated
   useEffect(() => {
@@ -149,7 +167,7 @@ function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
         if (ageMs > 30000) return; // ignore stale responses older than 30 s
         const data = response.notification.request.content.data;
         if (data?.action === 'quick_expense' && !quickExpenseVisibleRef.current) {
-          setQuickExpenseVisible(true);
+          openQuickExpense();
         }
       }).catch(() => {});
     } catch {
@@ -160,7 +178,7 @@ function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
       sub = Notifications.addNotificationResponseReceivedListener((response) => {
         const data = response.notification.request.content.data;
         if (data?.action === 'quick_expense' && !quickExpenseVisibleRef.current) {
-          setQuickExpenseVisible(true);
+          openQuickExpense();
         } else if (data?.action === 'weekly_summary') {
           // Signal the dashboard to open the weekly recap modal
           AsyncStorage.setItem('pending_weekly_recap_open', '1').catch(() => {});
@@ -176,8 +194,7 @@ function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
     try {
       AsyncStorage.getItem('pending_quick_expense_open').then((v) => {
         if (v === '1') {
-          AsyncStorage.removeItem('pending_quick_expense_open').catch(() => {});
-          if (!quickExpenseVisibleRef.current) setQuickExpenseVisible(true);
+          openQuickExpense();
         }
       }).catch(() => {});
     } catch {
@@ -187,7 +204,7 @@ function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
     return () => {
       try { sub?.remove(); } catch { /* noop */ }
     };
-  }, [user]);
+  }, [openQuickExpense, user]);
 
   if (isLoading) {
     return (
@@ -202,6 +219,7 @@ function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
       <Stack.Screen name="(tabs)" />
       <Stack.Screen name="(auth)" />
       <Stack.Screen name="join-goal/[code]" />
+      <Stack.Screen name="quick-expense" />
       <Stack.Screen name="+not-found" />
     </Stack>
   );
@@ -279,6 +297,7 @@ export default function RootLayout() {
       // Quick Expense modal. Works even when the app is cold-started.
       if (/^stashai:\/\/quick-expense(?:\/?$|\?)/i.test(url)) {
         AsyncStorage.setItem('pending_quick_expense_open', '1').catch(() => {});
+        requestQuickExpenseOpen();
         return;
       }
     };
@@ -321,6 +340,18 @@ export default function RootLayout() {
   const handleSplashFinish = useCallback(() => {
     setShowSplash(false);
   }, []);
+
+  useEffect(() => {
+    if (!showSplash) return;
+
+    // Reanimated should call onFinish after ~1.1s, but native cold starts can
+    // occasionally miss that callback. Never let the splash overlay trap the UI.
+    const fallbackId = setTimeout(() => {
+      setShowSplash(false);
+    }, SPLASH_FALLBACK_MS);
+
+    return () => clearTimeout(fallbackId);
+  }, [showSplash]);
 
   // FIX (BUG-26-1): splash only waits for its own animation to finish — it
   // no longer holds the UI back on font loading. The Inter fonts load in

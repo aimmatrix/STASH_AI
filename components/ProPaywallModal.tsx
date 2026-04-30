@@ -35,7 +35,7 @@ const PRO_FEATURES = [
 interface ProPaywallModalProps {
     visible: boolean;
     onClose: () => void;
-    onSubscribe?: () => void;
+    onSubscribe?: () => void | Promise<void>;
 }
 
 export function ProPaywallModal({ visible, onClose, onSubscribe }: ProPaywallModalProps) {
@@ -138,7 +138,7 @@ export function ProPaywallModal({ visible, onClose, onSubscribe }: ProPaywallMod
                     price: activePkg.product.price,
                 });
                 Alert.alert('Welcome to Stash Pro! 🎉', 'Your premium features are now unlocked. Enjoy your free trial!');
-                onSubscribe?.();
+                await onSubscribe?.();
                 onClose();
             } else if (result.error) {
                 Alert.alert('Purchase failed', result.error);
@@ -156,6 +156,7 @@ export function ProPaywallModal({ visible, onClose, onSubscribe }: ProPaywallMod
             const result = await restorePurchases();
             if (result.isPro) {
                 Alert.alert('Restored!', 'Your Pro subscription has been restored.');
+                await onSubscribe?.();
                 onClose();
             } else {
                 Alert.alert('No subscription found', 'No active subscription was found for this account.');

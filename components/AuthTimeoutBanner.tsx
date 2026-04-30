@@ -1,4 +1,3 @@
-import NetInfo from '@react-native-community/netinfo';
 import { AlertTriangle } from 'lucide-react-native';
 import { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
@@ -12,13 +11,8 @@ import { useAuth } from '../context/AuthContext';
  * is better than silently dropping them into the login screen when they
  * actually have a valid session.
  *
- * Two guards prevent false-positive flashes:
- *  1. A 1 500 ms delay before rendering — normal session restore completes
- *     well within that window on a healthy connection, so the banner never
- *     appears for well-behaved cold starts.
- *  2. A NetInfo check — if the device is confirmed online we log instead of
- *     showing the banner (the timeout was a server blip, not a connectivity
- *     issue the user can act on).
+ * A 1 500 ms delay before rendering prevents false-positive flashes during
+ * normal session restores that resolve just after the timeout fires.
  */
 export function AuthTimeoutBanner() {
     const { sessionCheckTimedOut, retrySessionCheck, isLoading } = useAuth();
@@ -34,25 +28,7 @@ export function AuthTimeoutBanner() {
         // Wait 1 500 ms before committing to show the banner. This prevents
         // a flash during normal session restore that resolves just after the
         // timeout fires.
-        const delayId = setTimeout(async () => {
-            try {
-                const netState = await NetInfo.fetch();
-                const isOnline =
-                    netState.isConnected !== false && netState.isInternetReachable !== false;
-
-                if (isOnline) {
-                    // Device is online — timeout was a server blip. Log it but
-                    // don't surface noise to the user.
-                    console.warn('[AuthTimeoutBanner] Session check timed out but device appears online. Suppressing banner.');
-                    setShouldShow(false);
-                } else {
-                    setShouldShow(true);
-                }
-            } catch {
-                // NetInfo threw — fall back to showing the banner.
-                setShouldShow(true);
-            }
-        }, 1500);
+        const delayId = setTimeout(() => setShouldShow(true), 1500);
 
         return () => clearTimeout(delayId);
     }, [sessionCheckTimedOut, isLoading]);
@@ -64,7 +40,7 @@ export function AuthTimeoutBanner() {
             <View style={styles.banner}>
                 <AlertTriangle size={16} color="#FBBF24" />
                 <Text style={styles.text} numberOfLines={2}>
-                    Couldn't reach the server. You may be in a signed-out state.
+                    Sign-in restore is taking too long. Retry or sign in again.
                 </Text>
                 <Pressable onPress={retrySessionCheck} style={styles.retryBtn} hitSlop={8}>
                     <Text style={styles.retryText}>Retry</Text>

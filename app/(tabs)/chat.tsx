@@ -19,7 +19,6 @@ import {
     TouchableOpacity,
     View,
 } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import ConversationDrawer, { Conversation } from '../../components/ConversationDrawer';
 import { KeyboardDoneBar } from '../../components/KeyboardDoneBar';
 import { GoalBottomSheet } from '../../components/GoalBottomSheet';
@@ -187,7 +186,6 @@ interface FinancialContext {
 
 export default function Chat() {
     const { user } = useAuth();
-    const insets = useSafeAreaInsets();
     const [messages, setMessages] = useState<Message[]>([]);
     const [inputText, setInputText] = useState('');
     const [loading, setLoading] = useState(true);
@@ -352,7 +350,7 @@ export default function Chat() {
 
                 // Refresh Pro status and Atlas limit every time screen is focused
                 try {
-                    const { isPro: proStatus } = await getSubscriptionStatus();
+                    const { isPro: proStatus } = await getSubscriptionStatus({ forceSync: true });
                     setIsPro(proStatus);
                     const atlasStatus = await canUseAtlas();
                     setAtlasResetAt(atlasStatus.resetAt);
@@ -369,8 +367,6 @@ export default function Chat() {
                             setAtlasIntroVisible(true);
                         }
                     }
-                    // Sync Stash Pro subscription entry in recurring_payments
-                    ensureStashProSync().catch(() => {});
                 } catch { /* non-fatal */ }
     }, [user]);
 
@@ -513,7 +509,7 @@ export default function Chat() {
     // Start a new chat
     const startNewChat = useCallback(async () => {
         // Live Pro check before creating a new chat
-        const { isPro: liveIsPro } = await getSubscriptionStatus();
+        const { isPro: liveIsPro } = await getSubscriptionStatus({ forceSync: true });
         setIsPro(liveIsPro);
 
         const atlasCheck = await canUseAtlas();
@@ -737,7 +733,7 @@ export default function Chat() {
         const userMessage = inputText.trim();
 
         // Live Pro check — always re-check RevenueCat on every send
-        const { isPro: liveIsPro } = await getSubscriptionStatus();
+        const { isPro: liveIsPro } = await getSubscriptionStatus({ forceSync: true });
         setIsPro(liveIsPro);
 
         // Check Atlas message limit for free users
@@ -1007,7 +1003,7 @@ export default function Chat() {
                     accessibilityLabel="Type a message to Atlas"
                     onFocus={async () => {
                         // Live Pro check on input focus
-                        const { isPro: liveIsPro } = await getSubscriptionStatus();
+                        const { isPro: liveIsPro } = await getSubscriptionStatus({ forceSync: true });
                         setIsPro(liveIsPro);
                         if (!liveIsPro) {
                             const check = await canUseAtlas();
@@ -1070,13 +1066,13 @@ export default function Chat() {
             <ProPaywallModal
                 visible={paywallVisible}
                 onClose={() => setPaywallVisible(false)}
-                onSubscribe={() => {
+                onSubscribe={async () => {
                     // User just subscribed — immediately unlock Atlas
+                    await ensureStashProSync();
                     setIsPro(true);
                     setAtlasRemaining(Infinity);
                     setAtlasUsageWarning(null);
-                    // Sync Stash Pro to recurring_payments
-                    ensureStashProSync().catch(() => {});
+                    fetchContext();
                 }}
             />
 

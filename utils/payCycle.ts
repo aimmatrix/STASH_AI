@@ -1,0 +1,120 @@
+const MS_PER_DAY = 24 * 60 * 60 * 1000;
+
+export interface PaydayProfile {
+    next_payday?: string | Date | null;
+    pay_day?: number | string | null;
+    working_days_only?: boolean | null;
+}
+
+export interface PayCycle {
+    cycleStart: Date;
+    nextPayday: Date;
+    daysRemaining: number;
+}
+
+function startOfLocalDay(value: Date): Date {
+    return new Date(value.getFullYear(), value.getMonth(), value.getDate());
+}
+
+function parseDateOnly(value: string | Date | null | undefined): Date | null {
+    if (!value) return null;
+    if (value instanceof Date) return startOfLocalDay(value);
+
+    const dateOnly = value.match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (dateOnly) {
+        const [, year, month, day] = dateOnly;
+        return new Date(Number(year), Number(month) - 1, Number(day));
+    }
+
+    const parsed = new Date(value);
+    return Number.isNaN(parsed.getTime()) ? null : startOfLocalDay(parsed);
+}
+
+function normalizePayDay(value: PaydayProfile['pay_day']): number | null {
+    const day = Number(value);
+    if (!Number.isFinite(day)) return null;
+    return Math.min(31, Math.max(1, Math.floor(day)));
+}
+
+function lastDayOfMonth(year: number, month: number): number {
+    return new Date(year, month + 1, 0).getDate();
+}
+
+function moveToNextWorkingDay(date: Date): Date {
+    const result = new Date(date);
+    while (result.getDay() === 0 || result.getDay() === 6) {
+        result.setDate(result.getDate() + 1);
+    }
+    return result;
+}
+
+function paydayForMonth(year: number, month: number, payDay: number, workingDaysOnly: boolean): Date {
+    const intended = new Date(year, month, Math.min(payDay, lastDayOfMonth(year, month)));
+    return workingDaysOnly ? moveToNextWorkingDay(intended) : intended;
+}
+
+function addMonths(year: number, month: number, offset: number): { year: number; month: number } {
+    const date = new Date(year, month + offset, 1);
+    return { year: date.getFullYear(), month: date.getMonth() };
+}
+
+export function daysUntilPayday(fromDate: Date, nextPayday: Date): number {
+    const from = startOfLocalDay(fromDate);
+    const payday = startOfLocalDay(nextPayday);
+    return Math.max(1, Math.ceil((payday.getTime() - from.getTime()) / MS_PER_DAY));
+}
+
+export function getPayCycle(profile: PaydayProfile | null | undefined, now = new Date()): PayCycle {
+    const today = startOfLocalDay(now);
+    const configuredNextPayday = parseDateOnly(profile?.next_payday);
+    const configuredPayDay = normalizePayDay(profile?.pay_day);
+    const workingDaysOnly = profile?.working_days_only === true;
+
+    if (!configuredNextPayday && !configuredPayDay) {
+        return {
+            cycleStart: new Date(today.getFullYear(), today.getMonth(), 1),
+            nextPayday: new Date(today.getFullYear(), today.getMonth() + 1, 1),
+            daysRemaining: daysUntilPayday(today, new Date(today.getFullYear(), today.getMonth() + 1, 1)),
+        };
+    }
+
+    const payDay = configuredPayDay ?? configuredNextPayday?.getDate() ?? today.getDate();
+    let nextPayday = configuredNextPayday;
+
+    if (!nextPayday || nextPayday < today) {
+        nextPayday = paydayForMonth(today.getFullYear(), today.getMonth(), payDay, workingDaysOnly);
+        while (nextPayday < today) {
+            const next = addMonths(nextPayday.getFullYear(), nextPayday.getMonth(), 1);
+            nextPayday = paydayForMonth(next.year, next.month, payDay, workingDaysOnly);
+        }
+    }
+
+    const previous = addMonths(nextPayday.getFullYear(), nextPayday.getMonth(), -1);
+    let cycleStart = paydayForMonth(previous.year, previous.month, payDay, workingDaysOnly);
+
+    if (cycleStart >= nextPayday) {
+        const fallback = addMonths(previous.year, previous.month, -1);
+        cycleStart = paydayForMonth(fallback.year, fallback.month, payDay, workingDaysOnly);
+    }
+
+    return {
+        cycleStart,
+        nextPayday,
+        daysRemaining: daysUntilPayday(today, nextPayday),
+    };
+}
+
+export function calculateDailySafeToSpend(
+    monthlyBudget: number,
+    totalSpentInCycle: number,
+    todaySpending: number,
+    daysRemaining: number,
+): number {
+    const spentBeforeToday = Math.max(0, totalSpentInCycle - todaySpending);
+    const remainingBeforeToday = monthlyBudget - spentBeforeToday;
+
+    if (remainingBeforeToday <= 0) return 0;
+
+    const dailyAllowance = remainingBeforeToday / Math.max(1, daysRemaining);
+    return Math.max(0, dailyAllowance - todaySpending);
+}

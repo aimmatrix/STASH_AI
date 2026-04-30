@@ -1,12 +1,13 @@
 import { useFocusEffect } from '@react-navigation/native';
 import { CalendarDays, CreditCard, Sparkles, TrendingDown, Wallet } from 'lucide-react-native';
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Calendar } from 'react-native-calendars';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { formatMoney, type CurrencyCode } from '../../constants/Currencies';
 import { useCurrency } from '../../context/CurrencyContext';
 import { Subscription } from '../../lib/subscriptionDetector';
+import { subscribeToSubscriptionChanges } from '../../lib/subscriptionEvents';
 import { supabase } from '../../lib/supabase';
 import {
     getActualPaydayForMonth,
@@ -99,6 +100,12 @@ export default function BillingCalendar() {
             loadData();
         }, [loadData])
     );
+
+    useEffect(() => {
+        return subscribeToSubscriptionChanges(() => {
+            loadData();
+        });
+    }, [loadData]);
 
     // Build subscription dates for current and next 2 months
     const subscriptionDates = useMemo(() => {

@@ -3,7 +3,7 @@ import DateTimePicker from '@react-native-community/datetimepicker';
 import * as DocumentPicker from 'expo-document-picker';
 import * as FileSystem from 'expo-file-system/legacy';
 import { LinearGradient } from 'expo-linear-gradient';
-import { Check, ChevronDown, ChevronLeft, ChevronRight, FileText, Pencil, Sparkles, Trash2 } from 'lucide-react-native';
+import { AlertTriangle, Check, ChevronDown, ChevronLeft, ChevronRight, FileText, Lightbulb, Pencil, Sparkles, Trash2 } from 'lucide-react-native';
 import React, { useEffect, useRef, useState } from 'react';
 import {
     ActivityIndicator,
@@ -15,6 +15,7 @@ import {
     Pressable,
     ScrollView,
     StyleSheet,
+    Switch,
     Text,
     TextInput,
     UIManager,
@@ -127,12 +128,22 @@ interface SmartImportStepProps {
     proRefreshKey?: number;
 }
 
+interface ImportedSubscription {
+    name: string;
+    amount: number;
+    frequency?: string;
+    next_due_date?: string | null;
+    keep: boolean;
+}
+
 function SmartImportStep({ files, analyzing, maxFiles, onAddFile, onRemoveFile, onAnalyse, onSkip, onShowPaywall, proRefreshKey }: SmartImportStepProps) {
     const [isPro, setIsPro] = React.useState<boolean | null>(null);
 
     React.useEffect(() => {
         setIsPro(null); // show spinner while re-checking
-        getSubscriptionStatus().then(({ isPro: pro }) => setIsPro(pro));
+        getSubscriptionStatus({ forceSync: true })
+            .then(({ isPro: pro }) => setIsPro(pro))
+            .catch(() => setIsPro(false));
     }, [proRefreshKey]);
 
     if (isPro === null) return <ActivityIndicator color="#10B981" style={{ marginTop: 40 }} />;
@@ -275,7 +286,7 @@ const ANALYSIS_ERROR_MESSAGES = {
     402: 'Bank statement analysis requires a Pro subscription.',
     429: 'Bank statement analysis is busy right now. Please try again in a minute.',
     500: 'The AI service is not configured on the server. Please contact support.',
-    502: 'The AI provider rejected the analysis request. Please try again later.',
+    502: 'Atlas couldn\'t read this statement cleanly. CSV exports work best; for PDFs, use an unlocked statement with selectable text.',
 };
 
 export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps) {
@@ -345,7 +356,9 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
     // Smart import state
     const [smartImportFiles, setSmartImportFiles] = useState<{ name: string; uri: string }[]>([]);
     const [smartImportAnalyzing, setSmartImportAnalyzing] = useState(false);
-    const [importedSubscriptions, setImportedSubscriptions] = useState<any[]>([]);
+    const [importedSubscriptions, setImportedSubscriptions] = useState<ImportedSubscription[]>([]);
+    const [importInsights, setImportInsights] = useState<string[]>([]);
+    const [importWarnings, setImportWarnings] = useState<string[]>([]);
     const [smartImportProRefreshKey, setSmartImportProRefreshKey] = useState(0);
     const SMART_IMPORT_MAX_FILES = 3;
     const [isNavigating, setIsNavigating] = useState(false);
@@ -400,6 +413,12 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
         setExpandedCard(prev => prev === card ? null : card);
     };
 
+    const toggleImportedSubscription = (index: number) => {
+        setImportedSubscriptions(prev => prev.map((sub, idx) => (
+            idx === index ? { ...sub, keep: !(sub.keep ?? true) } : sub
+        )));
+    };
+
     const handleSmartImportAddFile = async () => {
         if (smartImportFiles.length >= SMART_IMPORT_MAX_FILES) return;
         try {
@@ -425,6 +444,18 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
         setSmartImportAnalyzing(true);
 
         try {
+            const { isPro: liveIsPro } = await getSubscriptionStatus({ forceSync: true });
+            if (!liveIsPro) {
+                setShowPaywall(true);
+                return;
+            }
+
+            setImportedSubscriptions([]);
+            setImportInsights([]);
+            setImportWarnings([]);
+            setEditedBudget(null);
+            setExpandedCard(null);
+
             // Separate text files and PDFs
             const fileTexts: string[] = [];
             const filePdfs: string[] = []; // base64 encoded
@@ -437,19 +468,29 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                         const base64 = await FileSystem.readAsStringAsync(file.uri, {
                             encoding: FileSystem.EncodingType.Base64,
                         });
+                        if (!base64 || base64.length < 100) throw new Error('Empty base64');
                         filePdfs.push(base64);
-                    } catch (pdfErr) {
-                        console.error(`Failed to read PDF ${file.name}:`, pdfErr);
-                        Alert.alert('PDF Error', `Could not read "${file.name}". Please export it as CSV or TXT and try again.`);
-                        setSmartImportAnalyzing(false);
-                        return;
+                    } catch {
+                        try {
+                            const response = await fetch(file.uri);
+                            const buffer = await response.arrayBuffer();
+                            const bytes = new Uint8Array(buffer);
+                            let binary = '';
+                            for (let i = 0; i < bytes.byteLength; i++) {
+                                binary += String.fromCharCode(bytes[i]);
+                            }
+                            filePdfs.push(btoa(binary));
+                        } catch (pdfErr) {
+                            console.error(`Failed to read PDF ${file.name}:`, pdfErr);
+                            Alert.alert('PDF Error', `Could not read "${file.name}". Please export it as CSV and try again.`);
+                            return;
+                        }
                     }
                 } else {
                     const response = await fetch(file.uri);
                     const text = await response.text();
                     if (!text || text.trim().length < 20) {
                         Alert.alert('Empty File', `"${file.name}" appears to be empty or unreadable.`);
-                        setSmartImportAnalyzing(false);
                         return;
                     }
                     fileTexts.push(text);
@@ -472,88 +513,99 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                     },
                 );
                 Alert.alert('Analysis Failed', parsedError.message);
-                handleNext();
                 return;
             }
 
             const analysis = data.analysis;
 
             // Store subscriptions to insert on final save
-            if (analysis.subscriptions?.length) {
-                setImportedSubscriptions(analysis.subscriptions);
-            }
+            const detectedSubscriptions = Array.isArray(analysis.subscriptions)
+                ? analysis.subscriptions.map((sub: any) => ({
+                    name: String(sub.name || 'Unknown subscription'),
+                    amount: Number(sub.amount) || 0,
+                    frequency: sub.frequency || 'monthly',
+                    next_due_date: sub.next_due_date || null,
+                    keep: true,
+                }))
+                : [];
+            setImportedSubscriptions(detectedSubscriptions);
+            setImportInsights(Array.isArray(analysis.insights) ? analysis.insights : []);
+            setImportWarnings(Array.isArray(analysis.warnings) ? analysis.warnings : []);
 
             // Convert suggested_budget → StashBudgetResponse format
             const sb = analysis.suggested_budget;
-            if (sb) {
-                const toBreakdown = (cats: Record<string, number>) =>
-                    Object.entries(cats).map(([category, amount]) => ({ category, amount: Number(amount) }));
+            if (!sb) {
+                Alert.alert('Analysis Failed', 'Atlas could not build a spending breakdown from this statement.');
+                return;
+            }
 
-                // Use the user's set income first, fall back to AI estimate
-                const userIncome = parseFloat(formData.monthly_income) || 0;
-                const aiIncome = analysis.monthly_income_estimate || 0;
-                const income = userIncome > 0 ? userIncome : (aiIncome || 1);
+            const toBreakdown = (cats: Record<string, number>) =>
+                Object.entries(cats).map(([category, amount]) => ({ category, amount: Number(amount) }));
 
-                let needsAmt = sb.needs?.total || 0;
-                let wantsAmt = sb.wants?.total || 0;
-                let savingsAmt = sb.savings?.total || 0;
+            // Use the user's set income first, fall back to AI estimate
+            const userIncome = parseFloat(formData.monthly_income) || 0;
+            const aiIncome = analysis.monthly_income_estimate || 0;
+            const income = userIncome > 0 ? userIncome : (aiIncome || 1);
 
-                // Cap the budget to not exceed monthly income
-                const budgetTotal = needsAmt + wantsAmt + savingsAmt;
-                if (income > 0 && budgetTotal > income) {
-                    const scale = income / budgetTotal;
-                    needsAmt = Math.round(needsAmt * scale);
-                    wantsAmt = Math.round(wantsAmt * scale);
-                    savingsAmt = Math.round(savingsAmt * scale);
+            let needsAmt = sb.needs?.total || 0;
+            let wantsAmt = sb.wants?.total || 0;
+            let savingsAmt = sb.savings?.total || 0;
 
-                    // Also scale down categories
-                    if (sb.needs?.categories) {
-                        for (const key of Object.keys(sb.needs.categories)) {
-                            sb.needs.categories[key] = Math.round(sb.needs.categories[key] * scale);
-                        }
-                    }
-                    if (sb.wants?.categories) {
-                        for (const key of Object.keys(sb.wants.categories)) {
-                            sb.wants.categories[key] = Math.round(sb.wants.categories[key] * scale);
-                        }
-                    }
-                    if (sb.savings?.categories) {
-                        for (const key of Object.keys(sb.savings.categories)) {
-                            sb.savings.categories[key] = Math.round(sb.savings.categories[key] * scale);
-                        }
+            // Cap the budget to not exceed monthly income
+            const budgetTotal = needsAmt + wantsAmt + savingsAmt;
+            if (income > 0 && budgetTotal > income) {
+                const scale = income / budgetTotal;
+                needsAmt = Math.round(needsAmt * scale);
+                wantsAmt = Math.round(wantsAmt * scale);
+                savingsAmt = Math.round(savingsAmt * scale);
+
+                // Also scale down categories
+                if (sb.needs?.categories) {
+                    for (const key of Object.keys(sb.needs.categories)) {
+                        sb.needs.categories[key] = Math.round(sb.needs.categories[key] * scale);
                     }
                 }
-
-                const budget: StashBudgetResponse = {
-                    needs: {
-                        amount: needsAmt,
-                        percentage: Math.round((needsAmt / income) * 100),
-                        breakdown: toBreakdown(sb.needs?.categories || {}),
-                    },
-                    wants: {
-                        amount: wantsAmt,
-                        percentage: Math.round((wantsAmt / income) * 100),
-                        breakdown: toBreakdown(sb.wants?.categories || {}),
-                    },
-                    savings: {
-                        amount: savingsAmt,
-                        percentage: Math.round((savingsAmt / income) * 100),
-                        breakdown: toBreakdown(sb.savings?.categories || {}),
-                    },
-                    advice: analysis.insights?.[0] || 'Budget generated from your bank statements.',
-                };
-                setAiBudget(budget);
+                if (sb.wants?.categories) {
+                    for (const key of Object.keys(sb.wants.categories)) {
+                        sb.wants.categories[key] = Math.round(sb.wants.categories[key] * scale);
+                    }
+                }
+                if (sb.savings?.categories) {
+                    for (const key of Object.keys(sb.savings.categories)) {
+                        sb.savings.categories[key] = Math.round(sb.savings.categories[key] * scale);
+                    }
+                }
             }
+
+            const budget: StashBudgetResponse = {
+                needs: {
+                    amount: needsAmt,
+                    percentage: Math.round((needsAmt / income) * 100),
+                    breakdown: toBreakdown(sb.needs?.categories || {}),
+                },
+                wants: {
+                    amount: wantsAmt,
+                    percentage: Math.round((wantsAmt / income) * 100),
+                    breakdown: toBreakdown(sb.wants?.categories || {}),
+                },
+                savings: {
+                    amount: savingsAmt,
+                    percentage: Math.round((savingsAmt / income) * 100),
+                    breakdown: toBreakdown(sb.savings?.categories || {}),
+                },
+                advice: analysis.insights?.[0] || 'Budget generated from your bank statements.',
+            };
+            setEditedBudget(null);
+            setAiBudget(budget);
 
             // Jump straight to the budget review plan view
             setStep('plan');
         } catch (e: any) {
             const parsedError = await parseFunctionInvokeError(e, {
-                defaultMessage: 'Something went wrong. Continuing with manual setup.',
+                defaultMessage: 'Something went wrong while analysing your statements.',
                 statusMessages: ANALYSIS_ERROR_MESSAGES,
             });
             Alert.alert('Analysis Failed', parsedError.message);
-            handleNext();
         } finally {
             setSmartImportAnalyzing(false);
         }
@@ -787,12 +839,13 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
             }
 
             // ── Step 4: Save AI-detected subscriptions from smart import ────────
-            if (importedSubscriptions.length > 0) {
+            const selectedImportedSubscriptions = importedSubscriptions.filter(sub => sub.keep !== false);
+            if (selectedImportedSubscriptions.length > 0) {
                 const nextMonthFirst = new Date();
                 nextMonthFirst.setMonth(nextMonthFirst.getMonth() + 1, 1);
                 const fallbackDueDate = nextMonthFirst.toISOString().split('T')[0];
 
-                const subRows = importedSubscriptions.map((sub: any) => ({
+                const subRows = selectedImportedSubscriptions.map((sub) => ({
                     user_id: activeUser!.id,
                     name: sub.name,
                     amount: sub.amount,
@@ -807,7 +860,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
 
                 // Also add to subscriptions table so they appear in billing/audit tabs
                 const today = new Date();
-                for (const sub of importedSubscriptions) {
+                for (const sub of selectedImportedSubscriptions) {
                     const { data: existing } = await supabase
                         .from('subscriptions')
                         .select('id')
@@ -837,7 +890,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
             await refreshCurrency().catch(() => {});
 
             // Show end-of-onboarding paywall only if not already Pro
-            const { isPro: alreadyPro } = await getSubscriptionStatus();
+            const { isPro: alreadyPro } = await getSubscriptionStatus({ forceSync: true });
             Analytics.onboardingCompleted({
                 living_situation: formData.living_situation,
                 primary_goal: formData.primary_goal,
@@ -857,6 +910,20 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
 
     const updateField = (field: string, value: any) => {
         setFormData((prev: any) => ({ ...prev, [field]: value }));
+    };
+
+    const dismissKeyboard = () => Keyboard.dismiss();
+
+    const cleanIntegerInput = (text: string, maxLength?: number) => {
+        const cleaned = text.replace(/[^0-9]/g, '');
+        return typeof maxLength === 'number' ? cleaned.slice(0, maxLength) : cleaned;
+    };
+
+    const cleanDecimalInput = (text: string) => {
+        const normalized = text.replace(/,/g, '.').replace(/[^0-9.]/g, '');
+        const [whole, ...decimalParts] = normalized.split('.');
+        if (decimalParts.length === 0) return whole;
+        return `${whole}.${decimalParts.join('').slice(0, 2)}`;
     };
 
     // Format a raw numeric string with thousands-separators for display
@@ -943,6 +1010,10 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                                     value={formData[`other_${currentStep.id}`]}
                                     onChangeText={(text) => updateField(`other_${currentStep.id}`, text)}
                                     autoFocus
+                                    returnKeyType="done"
+                                    inputAccessoryViewID="onboardingInput"
+                                    blurOnSubmit
+                                    onSubmitEditing={dismissKeyboard}
                                     onFocus={() => setTimeout(() => scrollViewRef.current?.scrollToEnd({ animated: true }), 300)}
                                 />
                             </Animated.View>
@@ -984,6 +1055,10 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                                     value={formData[`other_${currentStep.id}`]}
                                     onChangeText={(text) => updateField(`other_${currentStep.id}`, text)}
                                     autoFocus
+                                    returnKeyType="done"
+                                    inputAccessoryViewID="onboardingInput"
+                                    blurOnSubmit
+                                    onSubmitEditing={dismissKeyboard}
                                     onFocus={() => setTimeout(() => scrollViewRef.current?.scrollToEnd({ animated: true }), 300)}
                                 />
                             </Animated.View>
@@ -998,15 +1073,18 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                             style={styles.largeInput}
                             value={formData.age}
                             onChangeText={(text) => {
-                                const cleaned = text.replace(/[^0-9]/g, '').slice(0, 3);
+                                const cleaned = cleanIntegerInput(text, 3);
                                 updateField('age', cleaned);
                             }}
                             placeholder="e.g. 25"
                             placeholderTextColor="#666"
+                            inputMode="numeric"
                             keyboardType="number-pad"
                             autoFocus
                             returnKeyType="done"
                             inputAccessoryViewID="onboardingInput"
+                            blurOnSubmit
+                            onSubmitEditing={dismissKeyboard}
                         />
                     </View>
                 );
@@ -1018,13 +1096,16 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                         <TextInput
                             style={styles.largeInput}
                             value={val}
-                            onChangeText={(text) => updateField(currentStep.id, text)}
+                            onChangeText={(text) => updateField(currentStep.id, cleanDecimalInput(text))}
                             placeholder="0.00"
                             placeholderTextColor="#666"
+                            inputMode="decimal"
                             keyboardType="decimal-pad"
                             autoFocus
                             returnKeyType="done"
                             inputAccessoryViewID="onboardingInput"
+                            blurOnSubmit
+                            onSubmitEditing={dismissKeyboard}
                         />
                     </View>
                 );
@@ -1075,12 +1156,15 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                                     value={focusedIncomeField === 'monthly_income'
                                         ? formData.monthly_income
                                         : (formData.monthly_income ? formatWithCommas(formData.monthly_income) : '')}
-                                    onChangeText={(text) => updateField('monthly_income', text.replace(/,/g, ''))}
+                                    onChangeText={(text) => updateField('monthly_income', cleanDecimalInput(text))}
                                     placeholder="0"
                                     placeholderTextColor="#666"
+                                    inputMode="decimal"
                                     keyboardType="decimal-pad"
                                     returnKeyType="done"
                                     inputAccessoryViewID="onboardingInput"
+                                    blurOnSubmit
+                                    onSubmitEditing={dismissKeyboard}
                                     onFocus={() => {
                                         setFocusedIncomeField('monthly_income');
                                         scrollViewRef.current?.scrollTo({ y: 120, animated: true });
@@ -1100,12 +1184,15 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                                     value={focusedIncomeField === 'current_balance'
                                         ? formData.current_balance
                                         : (formData.current_balance ? formatWithCommas(formData.current_balance) : '')}
-                                    onChangeText={(text) => updateField('current_balance', text.replace(/,/g, ''))}
+                                    onChangeText={(text) => updateField('current_balance', cleanDecimalInput(text))}
                                     placeholder="0"
                                     placeholderTextColor="#666"
+                                    inputMode="decimal"
                                     keyboardType="decimal-pad"
                                     returnKeyType="done"
                                     inputAccessoryViewID="onboardingInput"
+                                    blurOnSubmit
+                                    onSubmitEditing={dismissKeyboard}
                                     onFocus={() => {
                                         setFocusedIncomeField('current_balance');
                                         scrollViewRef.current?.scrollToEnd({ animated: true });
@@ -1198,13 +1285,17 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                     <TextInput
                         style={styles.largeInput}
                         value={val}
-                        onChangeText={(text) => updateField(currentStep.id, text.replace(/[^0-9]/g, ''))}
+                        onChangeText={(text) => updateField(currentStep.id, cleanIntegerInput(text, 3))}
                         placeholder={currentStep.placeholder}
                         placeholderTextColor="#333"
+                        inputMode="numeric"
                         keyboardType="number-pad"
                         autoFocus
+                        returnKeyType="done"
                         maxLength={3}
                         inputAccessoryViewID="onboardingInput"
+                        blurOnSubmit
+                        onSubmitEditing={dismissKeyboard}
                     />
                 );
 
@@ -1217,7 +1308,10 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                         placeholder={currentStep.placeholder}
                         placeholderTextColor="#666"
                         autoFocus
+                        returnKeyType="done"
                         inputAccessoryViewID="onboardingInput"
+                        blurOnSubmit
+                        onSubmitEditing={dismissKeyboard}
                         onFocus={() => setTimeout(() => scrollViewRef.current?.scrollTo({ y: 0, animated: true }), 200)}
                     />
                 );
@@ -1278,11 +1372,15 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                                     <Text style={styles.breakdownCurrency}>{currencySymbol}</Text>
                                     <TextInput
                                         style={styles.breakdownInput}
-                                        keyboardType="numeric"
+                                        inputMode="decimal"
+                                        keyboardType="decimal-pad"
                                         value={item.amount.toString()}
-                                        onChangeText={(text) => updateCategoryAmount(bucket, idx, text)}
+                                        onChangeText={(text) => updateCategoryAmount(bucket, idx, cleanDecimalInput(text))}
                                         selectTextOnFocus
+                                        returnKeyType="done"
                                         inputAccessoryViewID="onboardingInput"
+                                        blurOnSubmit
+                                        onSubmitEditing={dismissKeyboard}
                                     />
                                 </View>
                             </View>
@@ -1321,16 +1419,88 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
             );
         }
 
+        const hasSmartImportAnalysis = importedSubscriptions.length > 0 || importInsights.length > 0 || importWarnings.length > 0;
+        const selectedSubscriptionCount = importedSubscriptions.filter(sub => sub.keep !== false).length;
+
         return (
             <Animated.View entering={FadeIn} style={{ flex: 1 }}>
-                <Text style={styles.planTitle}>Your Custom Stash Plan</Text>
+                <Text style={styles.planTitle}>
+                    {hasSmartImportAnalysis ? 'Review Your Import' : 'Your Custom Stash Plan'}
+                </Text>
                 <Text style={styles.planSubtitle}>{aiBudget.advice}</Text>
 
-                <View style={styles.planGrid}>
-                    {renderBudgetCard('needs', 'Needs', '#10B981')}
-                    {renderBudgetCard('wants', 'Wants', '#F59E0B')}
-                    {renderBudgetCard('savings', 'Savings', '#3B82F6')}
+                {hasSmartImportAnalysis && (
+                    <View style={styles.importSection}>
+                        <Text style={styles.importSectionTitle}>Found {importedSubscriptions.length} Subscriptions</Text>
+                        <Text style={styles.importSectionSubtitle}>
+                            {selectedSubscriptionCount} selected to add to your tracked recurring payments
+                        </Text>
+                        {importedSubscriptions.length === 0 ? (
+                            <Text style={styles.importEmptyText}>No recurring subscriptions were found in this statement.</Text>
+                        ) : (
+                            <View style={styles.importSubsList}>
+                                {importedSubscriptions.map((sub, idx) => (
+                                    <View key={`${sub.name}-${idx}`} style={styles.importSubItem}>
+                                        <View style={styles.importSubInfo}>
+                                            <Text style={styles.importSubName} numberOfLines={1}>{sub.name}</Text>
+                                            <Text style={styles.importSubAmount}>
+                                                {currencySymbol}{Number(sub.amount || 0).toFixed(2)} / {sub.frequency || 'monthly'}
+                                            </Text>
+                                        </View>
+                                        <Switch
+                                            value={sub.keep !== false}
+                                            onValueChange={() => toggleImportedSubscription(idx)}
+                                            trackColor={{ false: '#333333', true: '#10B981' }}
+                                            thumbColor={sub.keep !== false ? '#FFFFFF' : '#666666'}
+                                        />
+                                    </View>
+                                ))}
+                            </View>
+                        )}
+                    </View>
+                )}
+
+                <View style={styles.importSection}>
+                    <Text style={styles.importSectionTitle}>Spending Breakdown</Text>
+                    <Text style={styles.importSectionSubtitle}>
+                        Budget categories generated from the statement scan
+                    </Text>
+                    <View style={styles.planGrid}>
+                        {renderBudgetCard('needs', 'Needs', '#10B981')}
+                        {renderBudgetCard('wants', 'Wants', '#F59E0B')}
+                        {renderBudgetCard('savings', 'Savings', '#3B82F6')}
+                    </View>
                 </View>
+
+                {importInsights.length > 0 && (
+                    <View style={styles.importSection}>
+                        <Text style={styles.importSectionTitle}>Personalised Insights</Text>
+                        <Text style={styles.importSectionSubtitle}>Based on your actual spending patterns</Text>
+                        <View style={styles.importInsightsList}>
+                            {importInsights.map((insight, idx) => (
+                                <View key={idx} style={styles.importInsightItem}>
+                                    <Lightbulb color="#10B981" size={16} style={{ marginTop: 2 }} />
+                                    <Text style={styles.importInsightText}>{insight}</Text>
+                                </View>
+                            ))}
+                        </View>
+                    </View>
+                )}
+
+                {importWarnings.length > 0 && (
+                    <View style={styles.importSection}>
+                        <Text style={styles.importSectionTitle}>Spending Warnings</Text>
+                        <Text style={styles.importSectionSubtitle}>Areas where you could cut back</Text>
+                        <View style={styles.importInsightsList}>
+                            {importWarnings.map((warning, idx) => (
+                                <View key={idx} style={[styles.importInsightItem, styles.importWarningItem]}>
+                                    <AlertTriangle color="#FBBF24" size={16} style={{ marginTop: 2 }} />
+                                    <Text style={styles.importWarningText}>{warning}</Text>
+                                </View>
+                            ))}
+                        </View>
+                    </View>
+                )}
 
                 <View style={styles.aiBadge}>
                     <Sparkles size={16} color="#000" />
@@ -1447,7 +1617,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                     )}
                 </View>
 
-                {step === 'form' && <KeyboardDoneBar nativeID='onboardingInput' />}
+                <KeyboardDoneBar nativeID="onboardingInput" />
 
                 {/* End-of-onboarding Pro paywall — dismissing proceeds to app */}
                 <ProPaywallModal
@@ -1720,6 +1890,89 @@ const styles = StyleSheet.create({
     },
     planGrid: {
         gap: 16,
+    },
+    importSection: {
+        marginBottom: 28,
+    },
+    importSectionTitle: {
+        color: '#FFFFFF',
+        fontSize: 18,
+        fontWeight: '700',
+        fontFamily: 'Inter_700Bold',
+        marginBottom: 4,
+    },
+    importSectionSubtitle: {
+        color: '#888888',
+        fontSize: 14,
+        fontFamily: 'Inter_400Regular',
+        lineHeight: 20,
+        marginBottom: 14,
+    },
+    importEmptyText: {
+        color: '#888888',
+        fontSize: 14,
+        fontFamily: 'Inter_400Regular',
+        lineHeight: 20,
+    },
+    importSubsList: {
+        gap: 10,
+    },
+    importSubItem: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        backgroundColor: '#111111',
+        borderRadius: 12,
+        borderWidth: 1,
+        borderColor: '#222222',
+        padding: 14,
+        gap: 12,
+    },
+    importSubInfo: {
+        flex: 1,
+    },
+    importSubName: {
+        color: '#FFFFFF',
+        fontSize: 15,
+        fontWeight: '600',
+        fontFamily: 'Inter_600SemiBold',
+        marginBottom: 4,
+    },
+    importSubAmount: {
+        color: '#10B981',
+        fontSize: 13,
+        fontFamily: 'Inter_400Regular',
+    },
+    importInsightsList: {
+        gap: 10,
+    },
+    importInsightItem: {
+        flexDirection: 'row',
+        alignItems: 'flex-start',
+        backgroundColor: 'rgba(16, 185, 129, 0.08)',
+        borderRadius: 10,
+        borderWidth: 1,
+        borderColor: 'rgba(16, 185, 129, 0.2)',
+        padding: 12,
+        gap: 10,
+    },
+    importInsightText: {
+        flex: 1,
+        color: '#CCCCCC',
+        fontSize: 14,
+        fontFamily: 'Inter_400Regular',
+        lineHeight: 20,
+    },
+    importWarningItem: {
+        backgroundColor: 'rgba(251, 191, 36, 0.08)',
+        borderColor: 'rgba(251, 191, 36, 0.2)',
+    },
+    importWarningText: {
+        flex: 1,
+        color: '#CCCCCC',
+        fontSize: 14,
+        fontFamily: 'Inter_400Regular',
+        lineHeight: 20,
     },
     planCard: {
         backgroundColor: '#111',

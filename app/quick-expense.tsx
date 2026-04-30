@@ -1,0 +1,21 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { useRouter } from 'expo-router';
+import { useEffect } from 'react';
+import { ActivityIndicator, View } from 'react-native';
+import { requestQuickExpenseOpen } from '../lib/quickExpenseEvents';
+
+export default function QuickExpenseShortcutRoute() {
+    const router = useRouter();
+
+    useEffect(() => {
+        AsyncStorage.setItem('pending_quick_expense_open', '1').catch(() => {});
+        requestQuickExpenseOpen();
+        router.replace('/(tabs)');
+    }, [router]);
+
+    return (
+        <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: '#111827' }}>
+            <ActivityIndicator color="#10B981" />
+        </View>
+    );
+}

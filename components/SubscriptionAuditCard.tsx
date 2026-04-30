@@ -9,6 +9,7 @@ import {
     SubscriptionAuditItem,
     SubscriptionAuditResult,
 } from '../lib/gemini_v2';
+import { getSubscriptionStatus } from '../lib/subscription';
 import { supabase } from '../lib/supabase';
 
 const AUDIT_CACHE_KEY = 'sub_audit_cache_v2';
@@ -72,6 +73,7 @@ export function SubscriptionAuditCard({ currencySymbol, currencyCode, refreshKey
             if (!subs || subs.length === 0) {
                 setSubscriptions([]);
                 setSubIdMap({});
+                setAuditResult(null);
                 setLoading(false);
                 return;
             }
@@ -81,6 +83,19 @@ export function SubscriptionAuditCard({ currencySymbol, currencyCode, refreshKey
             const idMap: Record<string, string> = {};
             subs.forEach(s => { if (s.id && s.merchant) idMap[s.merchant] = s.id; });
             setSubIdMap(idMap);
+
+            const totalMonthlyCost = subs.reduce((sum, s) => sum + Number(s.amount || 0), 0);
+            const { isPro } = await getSubscriptionStatus({ forceSync: true });
+            if (!isPro) {
+                setAuditResult({
+                    items: [],
+                    goalAccelerator: 'Subscription audit requires a Pro subscription.',
+                    totalMonthlyCost,
+                    potentialSavings: 0,
+                });
+                setLoading(false);
+                return;
+            }
 
             // Check cache — key includes income so changes invalidate stale audit
             const cacheKey = `${AUDIT_CACHE_KEY}_${new Date().toDateString()}_${subs.length}_${Math.round(monthlyIncome)}`;

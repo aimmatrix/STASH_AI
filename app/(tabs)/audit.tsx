@@ -12,45 +12,6 @@ import { AIInsight, generateAIInsights } from '../../lib/gemini_v2';
 import { ensureStashProSync, getSubscriptionStatus } from '../../lib/subscription';
 import { supabase } from '../../lib/supabase';
 
-// FIX (BUG-26-4a): resolve Pro status from three sources so a Pro user
-// whose RevenueCat→Supabase sync is momentarily out of date doesn't hit
-// a "Subscribe to Pro" wall on the audit screen.
-//   1. RevenueCat (canonical but can 5s-timeout on slow networks)
-//   2. profiles.is_pro in Supabase (updated by syncToSupabase)
-//   3. @stashai:last_known_pro AsyncStorage cache (from any prior Pro check)
-async function resolveProStatus(userId: string | undefined): Promise<boolean> {
-    try {
-        const { isPro } = await getSubscriptionStatus();
-        if (isPro) {
-            AsyncStorage.setItem('@stashai:last_known_pro', '1').catch(() => {});
-            return true;
-        }
-    } catch { /* fall through */ }
-
-    if (userId) {
-        try {
-            const { data } = await supabase
-                .from('profiles')
-                .select('is_pro')
-                .eq('id', userId)
-                .maybeSingle();
-            if (data?.is_pro) {
-                AsyncStorage.setItem('@stashai:last_known_pro', '1').catch(() => {});
-                return true;
-            }
-        } catch { /* fall through */ }
-    }
-
-    try {
-        const cached = await AsyncStorage.getItem('@stashai:last_known_pro');
-        if (cached === '1') return true;
-    } catch { /* ignore */ }
-
-    return false;
-}
-
-
-
 interface PaydayBannerState {
     isPayday: boolean;
     incomeAmount: number;
@@ -180,9 +141,9 @@ Animated.loop(
                     }
                 }
 
-                // FIX (BUG-26-4a): use the layered Pro fallback so that a
-                // Pro user whose sync is stale isn't shown the paywall copy.
-                const isPro = await resolveProStatus(user.id);
+                // Live entitlement check with a forced Supabase sync so the
+                // server-side AI gate sees the upgraded profile immediately.
+                const { isPro } = await getSubscriptionStatus({ forceSync: true });
                 if (!isPro && forceRefresh) {
                     setInsights([{
                         id: 'upgrade',
@@ -192,17 +153,6 @@ Animated.loop(
                     }]);
                     setLoading(false);
                     return;
-                }
-
-                // FIX (BUG-26-4a): before hitting a PRO-gated Gemini action,
-                // force a RevenueCat→Supabase sync so the server-side
-                // requireProUser() check reads a fresh `profiles.is_pro`.
-                // This prevents the "server paywalled the Pro user" race
-                // that was still biting users in Build #25.
-                if (isPro) {
-                    try {
-                        await ensureStashProSync();
-                    } catch { /* non-fatal — server will still respect RC cache */ }
                 }
 
                 // If no cache, generate for everyone (first load)

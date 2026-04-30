@@ -343,6 +343,9 @@ export default function SwipeQueue({ onClose, onAddTransaction, currencySymbol =
         <SafeAreaView style={styles.safeArea}>
             <View style={styles.container}>
                 {renderHeader(true)}
+                <Text style={styles.swipeHelp}>
+                    Swipe right to approve. Swipe left to edit.
+                </Text>
 
                 <View style={styles.cardWrapper}>
                     {/* Background card (next card preview) */}
@@ -427,6 +430,15 @@ const styles = StyleSheet.create({
         color: '#71717A',
         fontFamily: 'Inter_400Regular',
         marginTop: 4,
+    },
+    swipeHelp: {
+        color: '#9CA3AF',
+        fontSize: 14,
+        lineHeight: 20,
+        fontFamily: 'Inter_500Medium',
+        textAlign: 'center',
+        marginTop: -10,
+        marginBottom: 18,
     },
     closeButton: {
         backgroundColor: '#1A1A1A',

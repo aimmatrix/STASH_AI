@@ -31,6 +31,7 @@ import { CATEGORY_NAMES } from '../constants/Categories';
 import { formatMoney, type CurrencyCode } from '../constants/Currencies';
 import { DEMO_SUBSCRIPTIONS, USE_DEMO_DATA } from '../lib/demoData';
 import { confirmSubscription, Subscription } from '../lib/subscriptionDetector';
+import { notifySubscriptionsChanged, subscribeToSubscriptionChanges } from '../lib/subscriptionEvents';
 import {
     cancelSubscriptionReminder,
     scheduleSubscriptionReminder,
@@ -128,6 +129,12 @@ export function SubscriptionCarousel({ currencySymbol, currencyCode, onUpdate, c
         fetchSubscriptions();
     }, [fetchSubscriptions]);
 
+    useEffect(() => {
+        return subscribeToSubscriptionChanges(() => {
+            fetchSubscriptions();
+        });
+    }, [fetchSubscriptions]);
+
     const handleRemove = (sub: Subscription) => {
         Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
         Alert.alert(
@@ -147,6 +154,7 @@ export function SubscriptionCarousel({ currencySymbol, currencyCode, onUpdate, c
                         if (!error) {
                             await cancelSubscriptionReminder(sub.id);
                             setSubscriptions(prev => prev.filter(s => s.id !== sub.id));
+                            notifySubscriptionsChanged();
                             onUpdate?.();
                         }
                     },
@@ -215,6 +223,7 @@ export function SubscriptionCarousel({ currencySymbol, currencyCode, onUpdate, c
                 currencySymbol
             );
             await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+            notifySubscriptionsChanged();
             onUpdate?.();
         }
         setSaving(false);
@@ -250,6 +259,7 @@ export function SubscriptionCarousel({ currencySymbol, currencyCode, onUpdate, c
         if (success) {
             await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
             await fetchSubscriptions();
+            notifySubscriptionsChanged();
             onUpdate?.();
         } else {
             Alert.alert('Error', 'Failed to add subscription. Please try again.');
@@ -287,13 +297,11 @@ export function SubscriptionCarousel({ currencySymbol, currencyCode, onUpdate, c
                 >
                     {/* Top row: icon label + chevron */}
                     <View style={styles.summaryHeader}>
-                        <View style={styles.summaryIconWrap}>
-                            <CreditCard size={13} color="#10B981" strokeWidth={2.2} />
-                        </View>
+                        <CreditCard color="#10B981" size={24} strokeWidth={1.5} />
                         <Text style={styles.summaryTitle} numberOfLines={1} ellipsizeMode="tail">
                             Subscriptions
                         </Text>
-                        <ChevronRight size={13} color="#374151" />
+                        <ChevronRight size={12} color="#4B5563" style={{ marginLeft: 'auto' }} />
                     </View>
 
                     {/* Hero amount */}
@@ -304,7 +312,7 @@ export function SubscriptionCarousel({ currencySymbol, currencyCode, onUpdate, c
                     {/* Sub label */}
                     <Text style={styles.summarySub} numberOfLines={1} ellipsizeMode="tail" adjustsFontSizeToFit minimumFontScale={0.8}>
                         {subscriptions.length > 0
-                            ? `${subscriptions.length} active · est. monthly`
+                            ? `${subscriptions.length} active • est. monthly`
                             : 'None tracked'}
                     </Text>
                 </Pressable>
@@ -736,15 +744,11 @@ const styles = StyleSheet.create({
     summaryCard: {
         flex: 1,
         flexDirection: 'column',
-        backgroundColor: '#111827',
-        padding: 18,
+        backgroundColor: 'transparent',
+        padding: 20,
         height: '100%',
         justifyContent: 'flex-start',
-        overflow: 'hidden',
-        borderRadius: 16,
-        borderWidth: 1,
-        borderColor: '#1F2937',
-        maxWidth: '100%',
+        width: '100%',
     },
     summaryCardPressed: {
         opacity: 0.78,
@@ -752,37 +756,26 @@ const styles = StyleSheet.create({
     summaryHeader: {
         flexDirection: 'row',
         alignItems: 'center',
-        gap: 7,
-        marginBottom: 14,
-    },
-    summaryIconWrap: {
-        width: 26,
-        height: 26,
-        borderRadius: 8,
-        backgroundColor: 'rgba(16, 185, 129, 0.13)',
-        alignItems: 'center',
-        justifyContent: 'center',
+        gap: 8,
+        marginBottom: 16,
     },
     summaryTitle: {
-        fontSize: 15,
-        color: '#9CA3AF',
+        fontSize: 14,
+        color: '#FFFFFF',
         fontWeight: '600',
         fontFamily: 'Inter_600SemiBold',
-        flex: 1,
     },
     summaryAmount: {
-        fontSize: 20,
+        fontSize: 28,
         fontWeight: '700',
         color: '#FFFFFF',
+        marginBottom: 4,
         fontFamily: 'Inter_700Bold',
-        marginBottom: 5,
-        letterSpacing: -0.5,
     },
     summarySub: {
         fontSize: 12,
-        color: '#6B7280',
+        color: '#666666',
         fontFamily: 'Inter_400Regular',
-        fontWeight: '400',
     },
 
     // ── Sheet Modal ──

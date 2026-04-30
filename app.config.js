@@ -6,6 +6,10 @@ const appJson = require('./app.json');
 
 module.exports = {
   ...appJson.expo,
+  plugins: [
+    ...(appJson.expo.plugins ?? []),
+    './plugins/withQuickExpenseAppIntent',
+  ],
   extra: {
     ...appJson.expo.extra,
     posthogProjectToken: process.env.POSTHOG_PROJECT_TOKEN,
