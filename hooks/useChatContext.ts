@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { supabase } from '../lib/supabase';
+import { getPayCycle } from '../utils/payCycle';
 
 interface Pot {
     id: string;
@@ -47,10 +48,12 @@ export function useChatContext(): ChatContext {
             }
 
             try {
-                // Fetch profile
+                // Fetch profile (includes pay cycle fields so safe-to-spend
+                // spreads across the user's actual payday, not the calendar
+                // month — see __tests__/payCycle.test.ts).
                 const { data: profile } = await supabase
                     .from('profiles')
-                    .select('monthly_income, region, currency_code, currency_symbol')
+                    .select('monthly_income, region, currency_code, currency_symbol, pay_day, next_payday, working_days_only')
                     .eq('id', user.id)
                     .single();
 
@@ -81,27 +84,43 @@ export function useChatContext(): ChatContext {
                     setGoals(goalsData);
                 }
 
-                // Fetch this month's spending
+                // Fetch spending. We need both calendar-month (for AI context
+                // like "you've spent X this month") AND pay-cycle (for the
+                // safe-to-spend math, which must spread the remaining budget
+                // across days-until-the-user's-next-payday).
                 const now = new Date();
                 const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
+                const payCycle = getPayCycle(profile, now);
+                const fetchFrom = new Date(
+                    Math.min(startOfMonth.getTime(), payCycle.cycleStart.getTime())
+                );
 
                 const { data: transactions } = await supabase
                     .from('transactions')
-                    .select('amount')
+                    .select('amount, created_at')
                     .eq('user_id', user.id)
-                    .gte('created_at', startOfMonth.toISOString())
+                    .gte('created_at', fetchFrom.toISOString())
                     .lt('amount', 0); // Only spending (negative amounts)
 
-                const spent = transactions?.reduce((sum, t) => sum + Math.abs(t.amount), 0) || 0;
-                setTotalSpentThisMonth(spent);
+                const monthSpent = (transactions || [])
+                    .filter(t => new Date(t.created_at) >= startOfMonth)
+                    .reduce((sum, t) => sum + Math.abs(t.amount), 0);
+                const cycleSpent = (transactions || [])
+                    .filter(t => new Date(t.created_at) >= payCycle.cycleStart)
+                    .reduce((sum, t) => sum + Math.abs(t.amount), 0);
+                setTotalSpentThisMonth(monthSpent);
 
-                // Calculate safe to spend
+                // Safe-to-spend uses pay-cycle days, not calendar-month days.
+                // Bug-fix: previously divided by `lastDayOfMonth - today + 1`
+                // which collapsed to /1 on the last day of the month.
                 const totalLocked = potsData?.reduce((sum, p) => sum + p.amount_locked, 0) || 0;
                 const goalContributions = goalsData?.reduce((sum, g) => sum + g.current_amount, 0) || 0;
-                const daysRemaining = Math.max(1, new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate() - now.getDate() + 1);
 
                 const income = profile?.monthly_income || 0;
-                const safe = Math.max(0, (income - totalLocked - goalContributions - spent) / daysRemaining);
+                const safe = Math.max(
+                    0,
+                    (income - totalLocked - goalContributions - cycleSpent) / Math.max(1, payCycle.daysRemaining),
+                );
                 setSafeToSpend(safe);
 
             } catch (error) {

@@ -1,4 +1,7 @@
-import { scheduleSubscriptionReminder } from './subscriptionNotifications';
+import {
+    scheduleFreeTrialEndingReminder,
+    scheduleSubscriptionReminder,
+} from './subscriptionNotifications';
 import { supabase } from './supabase';
 
 export interface DetectedSubscription {
@@ -23,6 +26,13 @@ export interface Subscription {
     next_billing_date: string;
     is_active: boolean;
     created_at: string;
+    is_free_trial?: boolean;
+    trial_end_date?: string | null;
+}
+
+export interface ConfirmSubscriptionTrial {
+    isFreeTrial: boolean;
+    trialEndDate: Date | null;
 }
 
 /**
@@ -145,6 +155,12 @@ export async function detectRecurringPayments(): Promise<DetectedSubscription[]>
 
 /**
  * Adds a confirmed subscription to the subscriptions table.
+ *
+ * When `trial.isFreeTrial` is true and `trial.trialEndDate` is set, the
+ * subscription is stored with `is_free_trial = true` and a 3d + 1d
+ * "trial ending soon" reminder pair is scheduled. The trial end date also
+ * becomes the next billing date so the regular billing reminders fire on the
+ * conversion day.
  */
 export async function confirmSubscription(
     merchant: string,
@@ -152,13 +168,20 @@ export async function confirmSubscription(
     category: string,
     billingDay: number,
     cycle: 'weekly' | 'biweekly' | 'monthly' | 'yearly',
-    nextBillingDateOverride?: Date
+    nextBillingDateOverride?: Date,
+    trial?: ConfirmSubscriptionTrial
 ): Promise<boolean> {
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return false;
 
-    // Use the caller-provided date or calculate from billing day
-    const nextBillingDate = nextBillingDateOverride || getNextBillingDate(billingDay, cycle);
+    const trialActive = !!(trial?.isFreeTrial && trial.trialEndDate);
+
+    // When the user marked this as a free trial, the trial-end date IS the
+    // first paid charge date — anchor next_billing_date there so the regular
+    // 48h/24h billing reminders coincide with the conversion event.
+    const nextBillingDate = trialActive
+        ? trial!.trialEndDate!
+        : (nextBillingDateOverride || getNextBillingDate(billingDay, cycle));
 
     const { data: insertedData, error } = await supabase
         .from('subscriptions')
@@ -172,6 +195,8 @@ export async function confirmSubscription(
             cycle,
             next_billing_date: nextBillingDate.toISOString(),
             is_active: true,
+            is_free_trial: trialActive,
+            trial_end_date: trialActive ? trial!.trialEndDate!.toISOString() : null,
         })
         .select('id')
         .single();
@@ -181,7 +206,7 @@ export async function confirmSubscription(
         return false;
     }
 
-    if (__DEV__) console.log(`[SubDetector] ✅ Subscription confirmed: ${merchant}`);
+    if (__DEV__) console.log(`[SubDetector] ✅ Subscription confirmed: ${merchant}${trialActive ? ' (free trial)' : ''}`);
 
     // Schedule notification 48h before billing
     if (insertedData?.id) {
@@ -191,6 +216,15 @@ export async function confirmSubscription(
             amount,
             nextBillingDate.toISOString()
         );
+
+        if (trialActive) {
+            await scheduleFreeTrialEndingReminder(
+                insertedData.id,
+                merchant,
+                amount,
+                trial!.trialEndDate!.toISOString()
+            );
+        }
     }
 
     return true;

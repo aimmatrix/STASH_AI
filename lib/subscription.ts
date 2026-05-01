@@ -8,6 +8,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Platform } from 'react-native';
 import Constants from 'expo-constants';
 import { supabase } from './supabase';
+import { notifySubscriptionsChanged } from './subscriptionEvents';
 
 // RevenueCat requires a real native build — skip in Expo Go
 // appOwnership === 'expo'  → older Expo SDK
@@ -588,6 +589,13 @@ export async function syncStashProSubscription(
         return;
       }
 
+      // Track whether every write succeeded. If ANY write fails we keep the
+      // cache un-poisoned so the next call retries — the previous version set
+      // `_lastSyncedProState` unconditionally, so a single transient/RLS
+      // failure permanently hid the row from the SubscriptionCarousel
+      // (bug-160).
+      let allWritesOk = true;
+
       if (isPro) {
         const isAnnual = cycle === 'yearly';
         const frequency = cycle;   // 'monthly' | 'yearly' — no 'annual' remap.
@@ -605,7 +613,7 @@ export async function syncStashProSubscription(
           })();
 
         // Write to recurring_payments (billing tracker)
-        await supabase
+        const recurringRes = await supabase
           .from('recurring_payments')
           .upsert({
             user_id: userId,
@@ -615,6 +623,10 @@ export async function syncStashProSubscription(
             next_due_date: nextDueDate,
             source: 'stash_pro',
           }, { onConflict: 'user_id,name', ignoreDuplicates: false });
+        if (recurringRes.error) {
+          allWritesOk = false;
+          console.error('[subscription-sync-failed] recurring_payments upsert:', recurringRes.error.message);
+        }
 
         // Write to subscriptions table using upsert to prevent duplicate rows.
         // The unique index on (user_id, merchant) — added in migration
@@ -624,7 +636,7 @@ export async function syncStashProSubscription(
         // `'yearly'`. Standardise on `'yearly'`. Migration
         // 20260423000003_normalize_subscription_cycle.sql rewrites existing
         // rows so carousel totals + yearly-plan detection finally agree.
-        await supabase
+        const subRes = await supabase
           .from('subscriptions')
           .upsert({
             user_id: userId,
@@ -632,33 +644,55 @@ export async function syncStashProSubscription(
             merchant: STASH_PRO_NAME,
             amount,
             cycle,
-            category: 'Software',
+            category: 'Subscriptions',
             billing_day: new Date().getDate(),
             next_billing_date: nextDueDate,
             is_active: true,
           }, { onConflict: 'user_id,merchant' });
+        if (subRes.error) {
+          allWritesOk = false;
+          console.error('[subscription-sync-failed] subscriptions upsert:', subRes.error.message);
+        }
 
       } else {
         // Remove Stash Pro from recurring payments on unsubscribe
-        await supabase
+        const delRes = await supabase
           .from('recurring_payments')
           .delete()
           .eq('user_id', userId)
           .eq('name', STASH_PRO_NAME)
           .eq('source', 'stash_pro');
+        if (delRes.error) {
+          allWritesOk = false;
+          console.error('[subscription-sync-failed] recurring_payments delete:', delRes.error.message);
+        }
 
         // Deactivate in subscriptions table
-        await supabase
+        const updRes = await supabase
           .from('subscriptions')
           .update({ is_active: false })
           .eq('user_id', userId)
           .eq('merchant', STASH_PRO_NAME);
+        if (updRes.error) {
+          allWritesOk = false;
+          console.error('[subscription-sync-failed] subscriptions deactivate:', updRes.error.message);
+        }
       }
 
-      // Mark this state as synced so we skip redundant writes next time
-      _lastSyncedProState = { userId, isPro, cycle };
+      // Only cache "synced" when every write actually landed. Otherwise the
+      // next call retries (which is the only way to recover from a transient
+      // failure without an app restart).
+      if (allWritesOk) {
+        _lastSyncedProState = { userId, isPro, cycle };
+        // Broadcast so the SubscriptionCarousel (and any other listener)
+        // refetches and shows / hides Stash AI Pro immediately. Without this
+        // event, the carousel only ever picks up the new row when its parent
+        // remounts — which only happens via the dashboard paywall's
+        // subRefreshKey hack, leaving every other paywall entry point stale.
+        notifySubscriptionsChanged();
+      }
     } catch (e) {
-      if (__DEV__) console.warn('[RevenueCat] syncStashProSubscription error:', e);
+      console.error('[subscription-sync-failed] syncStashProSubscription threw:', (e as Error)?.message ?? e);
     }
   })();
 

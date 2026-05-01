@@ -1,9 +1,11 @@
 import DateTimePicker from '@react-native-community/datetimepicker';
+import { useFocusEffect } from '@react-navigation/native';
 import * as Haptics from 'expo-haptics';
 import {
     Calendar,
     CreditCard,
     Film,
+    Gift,
     Globe,
     Heart,
     Lightbulb,
@@ -23,6 +25,7 @@ import {
     Pressable,
     ScrollView,
     StyleSheet,
+    Switch,
     Text,
     TextInput,
     View
@@ -33,7 +36,9 @@ import { DEMO_SUBSCRIPTIONS, USE_DEMO_DATA } from '../lib/demoData';
 import { confirmSubscription, Subscription } from '../lib/subscriptionDetector';
 import { notifySubscriptionsChanged, subscribeToSubscriptionChanges } from '../lib/subscriptionEvents';
 import {
+    cancelFreeTrialEndingReminder,
     cancelSubscriptionReminder,
+    scheduleFreeTrialEndingReminder,
     scheduleSubscriptionReminder,
 } from '../lib/subscriptionNotifications';
 import { supabase } from '../lib/supabase';
@@ -87,6 +92,9 @@ export function SubscriptionCarousel({ currencySymbol, currencyCode, onUpdate, c
     const [editNextDate, setEditNextDate] = useState(new Date());
     const [showEditDatePicker, setShowEditDatePicker] = useState(false);
     const [editCycle, setEditCycle] = useState<'weekly' | 'biweekly' | 'monthly' | 'yearly'>('monthly');
+    const [editIsFreeTrial, setEditIsFreeTrial] = useState(false);
+    const [editTrialEndDate, setEditTrialEndDate] = useState<Date>(new Date());
+    const [showEditTrialDatePicker, setShowEditTrialDatePicker] = useState(false);
     const [saving, setSaving] = useState(false);
 
     const [addMerchant, setAddMerchant] = useState('');
@@ -95,6 +103,13 @@ export function SubscriptionCarousel({ currencySymbol, currencyCode, onUpdate, c
     const [addNextDate, setAddNextDate] = useState(new Date());
     const [showAddDatePicker, setShowAddDatePicker] = useState(false);
     const [addCycle, setAddCycle] = useState<'weekly' | 'biweekly' | 'monthly' | 'yearly'>('monthly');
+    const [addIsFreeTrial, setAddIsFreeTrial] = useState(false);
+    const [addTrialEndDate, setAddTrialEndDate] = useState<Date>(() => {
+        const d = new Date();
+        d.setDate(d.getDate() + 7);
+        return d;
+    });
+    const [showAddTrialDatePicker, setShowAddTrialDatePicker] = useState(false);
     const [addSaving, setAddSaving] = useState(false);
 
     const fetchSubscriptions = useCallback(async () => {
@@ -135,6 +150,17 @@ export function SubscriptionCarousel({ currencySymbol, currencyCode, onUpdate, c
         });
     }, [fetchSubscriptions]);
 
+    // Defensive: refetch on focus. Covers the case where the user subscribed
+    // to Stash Pro from a paywall, ensureStashProSync wrote the row to
+    // Supabase, but the notify event fired before this carousel had mounted
+    // (e.g. the dashboard wasn't on screen). On returning to the dashboard,
+    // we re-pull the latest subscriptions list. (bug-160)
+    useFocusEffect(
+        useCallback(() => {
+            fetchSubscriptions();
+        }, [fetchSubscriptions]),
+    );
+
     const handleRemove = (sub: Subscription) => {
         Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
         Alert.alert(
@@ -153,6 +179,7 @@ export function SubscriptionCarousel({ currencySymbol, currencyCode, onUpdate, c
 
                         if (!error) {
                             await cancelSubscriptionReminder(sub.id);
+                            await cancelFreeTrialEndingReminder(sub.id);
                             setSubscriptions(prev => prev.filter(s => s.id !== sub.id));
                             notifySubscriptionsChanged();
                             onUpdate?.();
@@ -171,6 +198,17 @@ export function SubscriptionCarousel({ currencySymbol, currencyCode, onUpdate, c
         setEditNextDate(sub.next_billing_date ? new Date(sub.next_billing_date) : new Date());
         setShowEditDatePicker(false);
         setEditCycle((sub.cycle as 'weekly' | 'biweekly' | 'monthly' | 'yearly') || 'monthly');
+        setEditIsFreeTrial(!!sub.is_free_trial);
+        setEditTrialEndDate(
+            sub.trial_end_date
+                ? new Date(sub.trial_end_date)
+                : (() => {
+                    const d = new Date();
+                    d.setDate(d.getDate() + 7);
+                    return d;
+                })()
+        );
+        setShowEditTrialDatePicker(false);
         setModalMode('edit');
     };
 
@@ -188,8 +226,13 @@ export function SubscriptionCarousel({ currencySymbol, currencyCode, onUpdate, c
             Alert.alert('Error', 'Please enter a valid amount');
             return;
         }
+        if (editIsFreeTrial && editTrialEndDate.getTime() <= Date.now()) {
+            Alert.alert('Error', 'The free-trial end date must be in the future');
+            return;
+        }
 
         setSaving(true);
+        const trialEndIso = editIsFreeTrial ? editTrialEndDate.toISOString() : null;
         const { error } = await supabase
             .from('subscriptions')
             .update({
@@ -200,6 +243,8 @@ export function SubscriptionCarousel({ currencySymbol, currencyCode, onUpdate, c
                 billing_day: billingDay,
                 cycle: editCycle,
                 next_billing_date: editNextDate.toISOString(),
+                is_free_trial: editIsFreeTrial,
+                trial_end_date: trialEndIso,
             })
             .eq('id', selectedSub.id);
 
@@ -213,6 +258,8 @@ export function SubscriptionCarousel({ currencySymbol, currencyCode, onUpdate, c
                     billing_day: billingDay,
                     cycle: editCycle,
                     next_billing_date: editNextDate.toISOString(),
+                    is_free_trial: editIsFreeTrial,
+                    trial_end_date: trialEndIso,
                 } : s)
             );
             await scheduleSubscriptionReminder(
@@ -222,6 +269,17 @@ export function SubscriptionCarousel({ currencySymbol, currencyCode, onUpdate, c
                 editNextDate.toISOString(),
                 currencySymbol
             );
+            if (editIsFreeTrial) {
+                await scheduleFreeTrialEndingReminder(
+                    selectedSub.id,
+                    merchant,
+                    newAmount,
+                    editTrialEndDate.toISOString(),
+                    currencySymbol
+                );
+            } else {
+                await cancelFreeTrialEndingReminder(selectedSub.id);
+            }
             await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
             notifySubscriptionsChanged();
             onUpdate?.();
@@ -237,13 +295,19 @@ export function SubscriptionCarousel({ currencySymbol, currencyCode, onUpdate, c
         setAddNextDate(new Date());
         setShowAddDatePicker(false);
         setAddCycle('monthly');
+        setAddIsFreeTrial(false);
+        const fresh = new Date();
+        fresh.setDate(fresh.getDate() + 7);
+        setAddTrialEndDate(fresh);
+        setShowAddTrialDatePicker(false);
         setModalMode('add');
     };
 
     const handleAddSubscription = async () => {
         const merchant = addMerchant.trim();
         const amount = parseFloat(addAmount);
-        const billingDay = addNextDate.getDate();
+        const trialAnchor = addIsFreeTrial ? addTrialEndDate : addNextDate;
+        const billingDay = trialAnchor.getDate();
 
         if (!merchant) {
             Alert.alert('Error', 'Please enter a merchant name');
@@ -253,9 +317,23 @@ export function SubscriptionCarousel({ currencySymbol, currencyCode, onUpdate, c
             Alert.alert('Error', 'Please enter a valid amount');
             return;
         }
+        if (addIsFreeTrial && addTrialEndDate.getTime() <= Date.now()) {
+            Alert.alert('Error', 'The free-trial end date must be in the future');
+            return;
+        }
 
         setAddSaving(true);
-        const success = await confirmSubscription(merchant, amount, addCategory, billingDay, addCycle, addNextDate);
+        const success = await confirmSubscription(
+            merchant,
+            amount,
+            addCategory,
+            billingDay,
+            addCycle,
+            addIsFreeTrial ? addTrialEndDate : addNextDate,
+            addIsFreeTrial
+                ? { isFreeTrial: true, trialEndDate: addTrialEndDate }
+                : { isFreeTrial: false, trialEndDate: null }
+        );
         if (success) {
             await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
             await fetchSubscriptions();
@@ -557,6 +635,56 @@ export function SubscriptionCarousel({ currencySymbol, currencyCode, onUpdate, c
                                     ))}
                                 </View>
 
+                                <View style={styles.trialCard}>
+                                    <View style={styles.trialHeaderRow}>
+                                        <View style={styles.trialHeaderLeft}>
+                                            <Gift size={15} color="#10B981" />
+                                            <View style={{ flex: 1 }}>
+                                                <Text style={styles.trialTitle}>Free trial</Text>
+                                                <Text style={styles.trialHint}>Reminders 3 days and 1 day before it ends.</Text>
+                                            </View>
+                                        </View>
+                                        <Switch
+                                            value={editIsFreeTrial}
+                                            onValueChange={setEditIsFreeTrial}
+                                            trackColor={{ false: '#1F2937', true: '#10B981' }}
+                                            thumbColor={Platform.OS === 'android' ? (editIsFreeTrial ? '#FFFFFF' : '#9CA3AF') : undefined}
+                                        />
+                                    </View>
+                                    {editIsFreeTrial && (
+                                        <>
+                                            <Pressable
+                                                style={styles.trialDateBtn}
+                                                onPress={() => setShowEditTrialDatePicker(v => !v)}
+                                            >
+                                                <Calendar size={14} color="#10B981" />
+                                                <Text style={styles.trialDateText}>
+                                                    Trial ends {editTrialEndDate.toLocaleDateString('en-GB', {
+                                                        day: 'numeric',
+                                                        month: 'short',
+                                                        year: 'numeric',
+                                                    })}
+                                                </Text>
+                                            </Pressable>
+                                            {showEditTrialDatePicker && (
+                                                <View style={styles.trialDatePickerContainer}>
+                                                    <DateTimePicker
+                                                        value={editTrialEndDate}
+                                                        mode="date"
+                                                        display={Platform.OS === 'ios' ? 'spinner' : 'default'}
+                                                        onChange={(_event: any, date?: Date) => {
+                                                            if (Platform.OS === 'android') setShowEditTrialDatePicker(false);
+                                                            if (date) setEditTrialEndDate(date);
+                                                        }}
+                                                        minimumDate={new Date()}
+                                                        themeVariant="dark"
+                                                    />
+                                                </View>
+                                            )}
+                                        </>
+                                    )}
+                                </View>
+
                                 <View style={[styles.editActions, { marginTop: 20 }]}>
                                     <Pressable
                                         style={styles.editCancel}
@@ -689,6 +817,56 @@ export function SubscriptionCarousel({ currencySymbol, currencyCode, onUpdate, c
                                             </Text>
                                         </Pressable>
                                     ))}
+                                </View>
+
+                                <View style={styles.trialCard}>
+                                    <View style={styles.trialHeaderRow}>
+                                        <View style={styles.trialHeaderLeft}>
+                                            <Gift size={15} color="#10B981" />
+                                            <View style={{ flex: 1 }}>
+                                                <Text style={styles.trialTitle}>Free trial</Text>
+                                                <Text style={styles.trialHint}>Reminders 3 days and 1 day before it ends.</Text>
+                                            </View>
+                                        </View>
+                                        <Switch
+                                            value={addIsFreeTrial}
+                                            onValueChange={setAddIsFreeTrial}
+                                            trackColor={{ false: '#1F2937', true: '#10B981' }}
+                                            thumbColor={Platform.OS === 'android' ? (addIsFreeTrial ? '#FFFFFF' : '#9CA3AF') : undefined}
+                                        />
+                                    </View>
+                                    {addIsFreeTrial && (
+                                        <>
+                                            <Pressable
+                                                style={styles.trialDateBtn}
+                                                onPress={() => setShowAddTrialDatePicker(v => !v)}
+                                            >
+                                                <Calendar size={14} color="#10B981" />
+                                                <Text style={styles.trialDateText}>
+                                                    Trial ends {addTrialEndDate.toLocaleDateString('en-GB', {
+                                                        day: 'numeric',
+                                                        month: 'short',
+                                                        year: 'numeric',
+                                                    })}
+                                                </Text>
+                                            </Pressable>
+                                            {showAddTrialDatePicker && (
+                                                <View style={styles.trialDatePickerContainer}>
+                                                    <DateTimePicker
+                                                        value={addTrialEndDate}
+                                                        mode="date"
+                                                        display={Platform.OS === 'ios' ? 'spinner' : 'default'}
+                                                        onChange={(_event: any, date?: Date) => {
+                                                            if (Platform.OS === 'android') setShowAddTrialDatePicker(false);
+                                                            if (date) setAddTrialEndDate(date);
+                                                        }}
+                                                        minimumDate={new Date()}
+                                                        themeVariant="dark"
+                                                    />
+                                                </View>
+                                            )}
+                                        </>
+                                    )}
                                 </View>
 
                                 <View style={[styles.editActions, { marginTop: 20 }]}>
@@ -1187,5 +1365,60 @@ const styles = StyleSheet.create({
         color: '#10B981',
         fontWeight: '600',
         fontFamily: 'Inter_600SemiBold',
+    },
+
+    // ── Free Trial card ──
+    trialCard: {
+        backgroundColor: '#1A2332',
+        borderRadius: 12,
+        borderWidth: 1,
+        borderColor: '#243044',
+        padding: 12,
+        gap: 10,
+        marginBottom: 8,
+    },
+    trialHeaderRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 12,
+    },
+    trialHeaderLeft: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 10,
+        flex: 1,
+    },
+    trialTitle: {
+        fontSize: 14,
+        color: '#F3F4F6',
+        fontFamily: 'Inter_600SemiBold',
+        fontWeight: '600',
+    },
+    trialHint: {
+        fontSize: 11,
+        color: '#6B7280',
+        fontFamily: 'Inter_400Regular',
+        marginTop: 2,
+    },
+    trialDateBtn: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 8,
+        backgroundColor: '#0F1724',
+        borderRadius: 10,
+        borderWidth: 1,
+        borderColor: '#243044',
+        paddingVertical: 11,
+        paddingHorizontal: 12,
+    },
+    trialDateText: {
+        fontSize: 13,
+        color: '#E5E7EB',
+        fontFamily: 'Inter_400Regular',
+    },
+    trialDatePickerContainer: {
+        backgroundColor: '#0F1724',
+        borderRadius: 10,
+        overflow: 'hidden',
     },
 });

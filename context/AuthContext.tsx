@@ -303,12 +303,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
             const result = await WebBrowser.openAuthSessionAsync(data.url, redirectUrl);
             if (result.type === 'success') {
-                const url = new URL(result.url);
-                const code = url.searchParams.get('code');
-                if (code) {
-                    const { error: sessionError } = await supabase.auth.exchangeCodeForSession(code);
-                    if (sessionError) return { error: sessionError as Error };
+                // Pass the full callback URL — Supabase extracts the code and handles
+                // PKCE verification internally. Extracting only ?code= silently breaks
+                // when Supabase encodes the token in the hash or adds extra params.
+                const { error: sessionError } = await supabase.auth.exchangeCodeForSession(result.url);
+                if (sessionError) {
+                    console.error('[Auth] Google exchangeCodeForSession failed:', sessionError.message);
+                    return { error: sessionError as Error };
                 }
+            } else if (result.type !== 'cancel' && result.type !== 'dismiss') {
+                console.error('[Auth] Google auth session unexpected type:', result.type);
             }
             return { error: null };
         } catch (err) {

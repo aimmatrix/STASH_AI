@@ -1,7 +1,7 @@
 # anatomy.md
 
-> Auto-maintained by OpenWolf. Last scanned: 2026-04-30T14:49:04.818Z
-> Files: 557 tracked | Anatomy hits: 0 | Misses: 0
+> Auto-maintained by OpenWolf. Last scanned: 2026-05-01T02:57:18.159Z
+> Files: 565 tracked | Anatomy hits: 0 | Misses: 0
 
 ## ../../.claude/skills/impeccable/
 
@@ -105,13 +105,14 @@
 ## __tests__/
 
 - `importBillingSchedule.test.ts` — __tests__/importBillingSchedule.test.ts (~2494 tok)
+- `payCycle.test.ts` — Declares cycle (~921 tok)
 - `paydayTrigger.test.ts` — __tests__/paydayTrigger.test.ts (~2829 tok)
 - `subscriptionDetector.test.ts` — __tests__/subscriptionDetector.test.ts (~2388 tok)
 - `wallet.test.ts` — __tests__/wallet.test.ts (~2232 tok)
 
 ## app/
 
-- `_layout.tsx` — SENTRY_DSN (~3917 tok)
+- `_layout.tsx` — SPLASH_FALLBACK_MS (~4685 tok)
 - `+html.tsx` — This file is web-only and used to configure the root HTML for every (~397 tok)
 - `+not-found.tsx` — NotFoundScreen (~241 tok)
 - `customer-center.tsx` — CustomerCenterScreen — uses useRouter, useEffect (~268 tok)
@@ -134,7 +135,7 @@
 - `audit.tsx` — FIX (BUG-26-4a): resolve Pro status from three sources so a Pro user (~4581 tok)
 - `billing.tsx` — BillingCalendar — uses useState, useMemo, useCallback (~7742 tok)
 - `calendar.tsx` — PaydayCalendar (~7453 tok)
-- `chat.tsx` — Check if a user message is a short confirmation (e.g. "yes", "sure", "do it") (~17457 tok)
+- `chat.tsx` — Check if a user message is a short confirmation (e.g. "yes", "sure", "do it") (~17720 tok)
 - `import.tsx` — ImportTab (~49 tok)
 - `index.tsx` — DashboardScreen (~15094 tok)
 - `profile.tsx` — PAY_FREQUENCIES (~17628 tok)
@@ -204,6 +205,7 @@
 - `ProPaywallModal.tsx` — PRO_FEATURES — renders modal (~6794 tok)
 - `ProWaitlistModal.tsx` — FEATURE_META — renders modal — uses useRef, useEffect (~3867 tok)
 - `QuickExpenseModal.tsx` — INPUT_ACCESSORY_ID — renders modal — uses useState, useEffect (~3890 tok)
+- `QuickSubscriptionModal.tsx` — Quick Subscription bottom-sheet (Name/Amount/Cycle/Category + Free Trial toggle with end-date picker). Triggered by Siri Shortcut `stashai://quick-subscription`. Calls `confirmSubscription()` with `ConfirmSubscriptionTrial` to schedule trial-end reminders. Renders modal (~5283 tok)
 - `ReviewQueue.tsx` — REVIEW_INPUT_ACCESSORY_ID — uses useState, useEffect (~6876 tok)
 - `ReviewTransactionsBtn.tsx` — ReviewTransactionsBtn — uses useRef (~808 tok)
 - `RoadmapScreen.tsx` — ROADMAP_ACCESSORY_ID — renders chart, modal — uses useState, useEffect (~4480 tok)
@@ -216,8 +218,8 @@
 - `StyledText.tsx` — MonoText (~50 tok)
 - `SubscriptionAuditCard.tsx` — AUDIT_CACHE_KEY — uses useState, useRef, useEffect, useCallback (~5511 tok)
 - `SubscriptionBilledModal.tsx` — SubscriptionBilledModal — renders modal — uses useRef, useEffect (~2595 tok)
-- `SubscriptionCarousel.tsx` — INPUT_ACCESSORY_ID — renders modal (~13546 tok)
-- `SubscriptionConfirmModal.tsx` — CYCLE_OPTIONS — renders modal (~4637 tok)
+- `SubscriptionCarousel.tsx` — INPUT_ACCESSORY_ID (~16849 tok)
+- `SubscriptionConfirmModal.tsx` — CYCLE_OPTIONS — renders modal (~6155 tok)
 - `SubscriptionToast.tsx` — SubscriptionToast — uses useRef, useEffect (~1232 tok)
 - `SuccessAnimation.tsx` — MESSAGES — uses useState, useRef, useEffect (~1330 tok)
 - `SwipeQueue.tsx` — SWIPE_THRESHOLD — uses useState, useRef, useEffect, useCallback (~6464 tok)
@@ -242,7 +244,7 @@
 
 ## components/onboarding/
 
-- `OnboardingFlow.tsx` — STEPS (~22773 tok)
+- `OnboardingFlow.tsx` — YYYY-MM-DD of the most recent observed statement entry. (~26089 tok)
 
 ## components/ui/
 
@@ -258,7 +260,7 @@
 
 ## context/
 
-- `AuthContext.tsx` — True if the initial session check hit the 4s timeout before Supabase (~3813 tok)
+- `AuthContext.tsx` — True if the initial session check hit both bootstrap timeouts before Supabase (~4286 tok)
 - `BiometricUnlockContext.tsx` — Lightweight pub/sub for BiometricVault locked→unlocked events. Exports BiometricUnlockProvider + useBiometricUnlock (subscribe/notifyUnlock). (~519 tok)
 - `CurrencyContext.tsx` — Increments each time a balance conversion occurs — use to trigger dashboard refresh (~4309 tok)
 - `NetworkContext.tsx` — NetworkContext — provides app-wide connectivity state & offline queue status. (~1659 tok)
@@ -272,7 +274,7 @@
 
 - `useAchievements.ts` — Evaluate which achievements should be unlocked based on real user data. (~2109 tok)
 - `useActivityFeed.ts` — Exports ActivityItem, CategorySpending, useActivityFeed (~1830 tok)
-- `useChatContext.ts` — Exports useChatContext, buildSystemPrompt (~1572 tok)
+- `useChatContext.ts` — Exports useChatContext, buildSystemPrompt (~1911 tok)
 - `useDashboardData.ts` — Exports DashboardData, CategoryBudgetStatus, Transaction, useDashboardData (~5767 tok)
 - `useGoals.ts` — Exports Goal, useGoals (~3683 tok)
 - `useSubscription.ts` — Exports useSubscription (~321 tok)
@@ -802,10 +804,12 @@
 - `importBillingSchedule.ts` — lib/importBillingSchedule.ts (~1441 tok)
 - `notificationService.ts` — Request notification permissions. Must only be called AFTER the user has (~5198 tok)
 - `posthog.ts` — Exports posthog, isPostHogEnabled (~523 tok)
+- `quickSubscriptionEvents.ts` — Exports requestQuickSubscriptionOpen, clearQuickSubscriptionOpenRequest, subscribeToQuickSubscriptio (~176 tok)
 - `shakeDetector.ts` — Send a local notification when the user shakes the phone outside the app (~1358 tok)
-- `subscription.ts` — Exports isExpoGo, detectCycle, initRevenueCat, logOutRevenueCat + 6 more (~6663 tok)
+- `subscription.ts` — Forces a Supabase profile + billing-row sync from the live RevenueCat state. (~7984 tok)
 - `subscriptionBilling.ts` — Calculates the next billing date after a given date. (~2177 tok)
-- `subscriptionDetector.ts` — Scans the last 60 days of transactions for recurring payments. (~2644 tok)
+- `subscriptionDetector.ts` — Scans the last 60 days of transactions for recurring payments. (~3001 tok)
+- `subscriptionNotifications.ts` — Request notification permissions. (~3146 tok)
 
 ## lib/api/
 
@@ -813,7 +817,7 @@
 
 ## plugins/
 
-- `withQuickExpenseAppIntent.js` — fs: withQuickExpenseSwiftFile, withQuickExpenseAppDelegate, withQuickExpenseXcodeProject, withQuickE (~1115 tok)
+- `withQuickExpenseAppIntent.js` — fs: withQuickExpenseSwiftFile, withQuickExpenseAppDelegate, withQuickExpenseXcodeProject, withQuickE (~1399 tok)
 
 ## supabase/functions/analyze-bank-statement/
 
@@ -838,3 +842,10 @@
 - `20260423000002_reset_stale_atlas_windows.sql` — FIX D — BUG-4: Atlas "24h limit reached" shown on brand-new / untouched-free (~255 tok)
 - `20260423000003_normalize_subscription_cycle.sql` — FIX E — BUG-7: existing rows in the `subscriptions` table may store the (~247 tok)
 - `20260423000004_reset_expired_atlas_windows.sql` — BUG-26-5: reset any Atlas quota window whose reset_at is in the past. (~205 tok)
+- `20260501000000_subscriptions_free_trial.sql` — Add free-trial tracking to user-managed subscriptions. (~183 tok)
+- `20260501000000_subscriptions_user_writes_rls.sql` — bug-160: subscriptions table needs user-scoped INSERT/UPDATE/DELETE policies. (~773 tok)
+
+## utils/
+
+- `payCycle.ts` — Exports PaydayProfile, PayCycle, daysUntilPayday, getPayCycle, calculateDailySafeToSpend. Falls back to DEFAULT_MONTHLY_PAY_DAY=25 when no payday configured (was 1st-of-next-month — bug-155). Used by useDashboardData, useChatContext, app/(tabs)/chat.tsx. (~1277 tok)
+- `paydayLogic.ts` — Pay-frequency normalization (`toAppPayFrequency`, `toDbPayFrequency`), normalized-monthly conversion (`getNormalizedMonthly`), `expo-calendar` holiday detection, weekend/holiday checks, `calculateNextPayday` and date-format helpers. Used by profile.tsx, OnboardingFlow.tsx and OS-level payday notification scheduling. (~1400 tok)

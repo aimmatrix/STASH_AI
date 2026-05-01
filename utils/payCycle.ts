@@ -64,21 +64,20 @@ export function daysUntilPayday(fromDate: Date, nextPayday: Date): number {
     return Math.max(1, Math.ceil((payday.getTime() - from.getTime()) / MS_PER_DAY));
 }
 
+// Default monthly payday assumed when the user has not configured one.
+// Matches the default in app/(tabs)/profile.tsx (25) and is the most common
+// UK monthly payday. The previous fallback (1st-of-next-month) caused
+// safe-to-spend to collapse to `monthlyBudget / 1` on the last day of every
+// month — see the regression tests in __tests__/payCycle.test.ts.
+const DEFAULT_MONTHLY_PAY_DAY = 25;
+
 export function getPayCycle(profile: PaydayProfile | null | undefined, now = new Date()): PayCycle {
     const today = startOfLocalDay(now);
     const configuredNextPayday = parseDateOnly(profile?.next_payday);
     const configuredPayDay = normalizePayDay(profile?.pay_day);
     const workingDaysOnly = profile?.working_days_only === true;
 
-    if (!configuredNextPayday && !configuredPayDay) {
-        return {
-            cycleStart: new Date(today.getFullYear(), today.getMonth(), 1),
-            nextPayday: new Date(today.getFullYear(), today.getMonth() + 1, 1),
-            daysRemaining: daysUntilPayday(today, new Date(today.getFullYear(), today.getMonth() + 1, 1)),
-        };
-    }
-
-    const payDay = configuredPayDay ?? configuredNextPayday?.getDate() ?? today.getDate();
+    const payDay = configuredPayDay ?? configuredNextPayday?.getDate() ?? DEFAULT_MONTHLY_PAY_DAY;
     let nextPayday = configuredNextPayday;
 
     if (!nextPayday || nextPayday < today) {

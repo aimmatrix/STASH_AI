@@ -1,0 +1,536 @@
+import DateTimePicker from '@react-native-community/datetimepicker';
+import * as Haptics from 'expo-haptics';
+import { Calendar, CreditCard, Gift, X } from 'lucide-react-native';
+import { useEffect, useRef, useState } from 'react';
+import {
+    ActivityIndicator,
+    Alert,
+    InputAccessoryView,
+    Keyboard,
+    KeyboardAvoidingView,
+    Modal,
+    Platform,
+    Pressable,
+    ScrollView,
+    StyleSheet,
+    Switch,
+    Text,
+    TextInput,
+    View,
+} from 'react-native';
+import { CATEGORY_NAMES } from '../constants/Categories';
+import { useAuth } from '../context/AuthContext';
+import { useCurrency } from '../context/CurrencyContext';
+import { confirmSubscription } from '../lib/subscriptionDetector';
+import { notifySubscriptionsChanged } from '../lib/subscriptionEvents';
+
+const INPUT_ACCESSORY_ID = 'quickSubscriptionInputs';
+
+const CYCLE_OPTIONS: { label: string; value: 'weekly' | 'biweekly' | 'monthly' | 'yearly' }[] = [
+    { label: 'Weekly', value: 'weekly' },
+    { label: 'Bi-weekly', value: 'biweekly' },
+    { label: 'Monthly', value: 'monthly' },
+    { label: 'Yearly', value: 'yearly' },
+];
+
+interface QuickSubscriptionModalProps {
+    visible: boolean;
+    onClose: () => void;
+}
+
+export function QuickSubscriptionModal({ visible, onClose }: QuickSubscriptionModalProps) {
+    const { user } = useAuth();
+    const { currencySymbol } = useCurrency();
+
+    const [merchant, setMerchant] = useState('');
+    const [amount, setAmount] = useState('');
+    const [category, setCategory] = useState('Subscriptions');
+    const [cycle, setCycle] = useState<'weekly' | 'biweekly' | 'monthly' | 'yearly'>('monthly');
+    const [isFreeTrial, setIsFreeTrial] = useState(false);
+    const [trialEndDate, setTrialEndDate] = useState<Date>(() => {
+        // Default trial end: 7 days from now (most common free-trial length).
+        const d = new Date();
+        d.setDate(d.getDate() + 7);
+        return d;
+    });
+    const [showDatePicker, setShowDatePicker] = useState(false);
+    const [loading, setLoading] = useState(false);
+
+    const merchantRef = useRef<TextInput>(null);
+
+    useEffect(() => {
+        if (visible) {
+            setMerchant('');
+            setAmount('');
+            setCategory('Subscriptions');
+            setCycle('monthly');
+            setIsFreeTrial(false);
+            setShowDatePicker(false);
+            const fresh = new Date();
+            fresh.setDate(fresh.getDate() + 7);
+            setTrialEndDate(fresh);
+            setLoading(false);
+            setTimeout(() => merchantRef.current?.focus(), 350);
+        }
+    }, [visible]);
+
+    const handleClose = () => {
+        Keyboard.dismiss();
+        onClose();
+    };
+
+    const handleSave = async () => {
+        const amountValue = parseFloat(amount);
+        if (!merchant.trim()) {
+            Alert.alert('Missing Name', 'Please enter the subscription name.');
+            return;
+        }
+        if (isNaN(amountValue) || amountValue <= 0) {
+            Alert.alert('Invalid Amount', 'Please enter an amount greater than zero.');
+            return;
+        }
+        if (isFreeTrial && trialEndDate.getTime() <= Date.now()) {
+            Alert.alert('Invalid Trial Date', 'The free-trial end date must be in the future.');
+            return;
+        }
+        if (!user) return;
+
+        Keyboard.dismiss();
+        setLoading(true);
+
+        try {
+            // Billing day is always derived from the chosen date — for trials
+            // that's the conversion day, otherwise today (the regular flow
+            // calculates next_billing_date from billingDay + cycle).
+            const anchorDate = isFreeTrial ? trialEndDate : new Date();
+            const billingDay = anchorDate.getDate();
+
+            const ok = await confirmSubscription(
+                merchant.trim(),
+                amountValue,
+                category,
+                billingDay,
+                cycle,
+                isFreeTrial ? trialEndDate : undefined,
+                isFreeTrial
+                    ? { isFreeTrial: true, trialEndDate }
+                    : { isFreeTrial: false, trialEndDate: null }
+            );
+
+            if (!ok) {
+                Alert.alert('Error', 'Could not save subscription. Please try again.');
+                return;
+            }
+
+            await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+            notifySubscriptionsChanged();
+            handleClose();
+        } catch {
+            Alert.alert('Error', 'Something went wrong. Please try again.');
+        } finally {
+            setLoading(false);
+        }
+    };
+
+    const doneBar = Platform.OS === 'ios' ? (
+        <InputAccessoryView nativeID={INPUT_ACCESSORY_ID}>
+            <View style={styles.doneBar}>
+                <Pressable onPress={() => Keyboard.dismiss()} style={styles.doneBarBtn}>
+                    <Text style={styles.doneBarText}>Done</Text>
+                </Pressable>
+            </View>
+        </InputAccessoryView>
+    ) : null;
+
+    return (
+        <Modal
+            visible={visible}
+            animationType="slide"
+            transparent
+            statusBarTranslucent
+            onRequestClose={handleClose}
+        >
+            <Pressable style={styles.backdrop} onPress={handleClose} />
+
+            <KeyboardAvoidingView
+                behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+                style={styles.sheet}
+            >
+                <View style={styles.handle} />
+
+                <ScrollView
+                    contentContainerStyle={styles.content}
+                    keyboardShouldPersistTaps="handled"
+                    showsVerticalScrollIndicator={false}
+                >
+                    <View style={styles.header}>
+                        <View style={styles.headerLeft}>
+                            <CreditCard color="#10B981" size={18} />
+                            <Text style={styles.title}>Quick Subscription</Text>
+                        </View>
+                        <Pressable onPress={handleClose} style={styles.closeBtn} hitSlop={8}>
+                            <X color="#9CA3AF" size={20} />
+                        </Pressable>
+                    </View>
+
+                    <View style={styles.inputGroup}>
+                        <Text style={styles.label}>Name</Text>
+                        <TextInput
+                            ref={merchantRef}
+                            style={styles.input}
+                            placeholder="e.g. Netflix, Spotify, Gym…"
+                            placeholderTextColor="#555555"
+                            value={merchant}
+                            onChangeText={setMerchant}
+                            returnKeyType="next"
+                            inputAccessoryViewID={INPUT_ACCESSORY_ID}
+                            maxLength={60}
+                        />
+                    </View>
+
+                    <View style={styles.inputGroup}>
+                        <Text style={styles.label}>Amount</Text>
+                        <View style={styles.amountRow}>
+                            <Text style={styles.currencyPrefix}>{currencySymbol}</Text>
+                            <TextInput
+                                style={[styles.input, styles.amountInput]}
+                                placeholder="0.00"
+                                placeholderTextColor="#555555"
+                                value={amount}
+                                onChangeText={setAmount}
+                                keyboardType="decimal-pad"
+                                returnKeyType="done"
+                                inputAccessoryViewID={INPUT_ACCESSORY_ID}
+                            />
+                        </View>
+                    </View>
+
+                    <View style={styles.inputGroup}>
+                        <Text style={styles.label}>Billing cycle</Text>
+                        <View style={styles.cycleRow}>
+                            {CYCLE_OPTIONS.map(opt => (
+                                <Pressable
+                                    key={opt.value}
+                                    style={[styles.cycleChip, cycle === opt.value && styles.cycleChipActive]}
+                                    onPress={() => setCycle(opt.value)}
+                                >
+                                    <Text style={[styles.cycleChipText, cycle === opt.value && styles.cycleChipTextActive]}>
+                                        {opt.label}
+                                    </Text>
+                                </Pressable>
+                            ))}
+                        </View>
+                    </View>
+
+                    <View style={styles.inputGroup}>
+                        <Text style={styles.label}>Category</Text>
+                        <View style={styles.chipsWrap}>
+                            {CATEGORY_NAMES.map(cat => {
+                                const active = category === cat;
+                                return (
+                                    <Pressable
+                                        key={cat}
+                                        style={[styles.chip, active && styles.chipActive]}
+                                        onPress={() => setCategory(cat)}
+                                    >
+                                        <Text style={[styles.chipText, active && styles.chipTextActive]}>{cat}</Text>
+                                    </Pressable>
+                                );
+                            })}
+                        </View>
+                    </View>
+
+                    <View style={styles.trialCard}>
+                        <View style={styles.trialHeader}>
+                            <View style={styles.trialHeaderLeft}>
+                                <Gift color="#10B981" size={18} />
+                                <View style={{ flex: 1 }}>
+                                    <Text style={styles.trialTitle}>Free trial</Text>
+                                    <Text style={styles.trialHint}>
+                                        We'll remind you 3 days and 1 day before it ends.
+                                    </Text>
+                                </View>
+                            </View>
+                            <Switch
+                                value={isFreeTrial}
+                                onValueChange={setIsFreeTrial}
+                                trackColor={{ false: '#374151', true: '#10B981' }}
+                                thumbColor={Platform.OS === 'android' ? (isFreeTrial ? '#FFFFFF' : '#9CA3AF') : undefined}
+                            />
+                        </View>
+
+                        {isFreeTrial && (
+                            <>
+                                <Pressable
+                                    style={styles.datePickerBtn}
+                                    onPress={() => setShowDatePicker(v => !v)}
+                                >
+                                    <Calendar size={16} color="#10B981" />
+                                    <Text style={styles.datePickerBtnText}>
+                                        Trial ends {trialEndDate.toLocaleDateString('en-GB', {
+                                            day: 'numeric',
+                                            month: 'short',
+                                            year: 'numeric',
+                                        })}
+                                    </Text>
+                                </Pressable>
+                                {showDatePicker && (
+                                    <View style={styles.datePickerContainer}>
+                                        <DateTimePicker
+                                            value={trialEndDate}
+                                            mode="date"
+                                            display={Platform.OS === 'ios' ? 'spinner' : 'default'}
+                                            onChange={(_event, date) => {
+                                                if (Platform.OS === 'android') setShowDatePicker(false);
+                                                if (date) setTrialEndDate(date);
+                                            }}
+                                            minimumDate={new Date()}
+                                            themeVariant="dark"
+                                        />
+                                    </View>
+                                )}
+                            </>
+                        )}
+                    </View>
+
+                    <Pressable
+                        style={[styles.saveBtn, loading && styles.saveBtnDisabled]}
+                        onPress={handleSave}
+                        disabled={loading}
+                    >
+                        {loading ? (
+                            <ActivityIndicator color="#000000" />
+                        ) : (
+                            <Text style={styles.saveBtnText}>
+                                {isFreeTrial ? 'Track Free Trial' : 'Add Subscription'}
+                            </Text>
+                        )}
+                    </Pressable>
+                </ScrollView>
+            </KeyboardAvoidingView>
+
+            {doneBar}
+        </Modal>
+    );
+}
+
+const styles = StyleSheet.create({
+    backdrop: {
+        flex: 1,
+        backgroundColor: 'rgba(0,0,0,0.6)',
+    },
+    sheet: {
+        backgroundColor: '#1F2937',
+        borderTopLeftRadius: 20,
+        borderTopRightRadius: 20,
+        paddingBottom: Platform.OS === 'ios' ? 34 : 20,
+        maxHeight: '90%',
+    },
+    handle: {
+        width: 40,
+        height: 4,
+        borderRadius: 2,
+        backgroundColor: '#666666',
+        alignSelf: 'center',
+        marginTop: 10,
+        marginBottom: 4,
+    },
+    content: {
+        padding: 24,
+        gap: 20,
+    },
+    header: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+    },
+    headerLeft: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 8,
+    },
+    title: {
+        fontSize: 20,
+        fontWeight: '700',
+        color: '#FFFFFF',
+        fontFamily: 'Inter_700Bold',
+    },
+    closeBtn: { padding: 4 },
+    inputGroup: { gap: 8 },
+    label: {
+        fontSize: 14,
+        color: '#FFFFFF',
+        fontFamily: 'Inter_600SemiBold',
+        fontWeight: '600',
+        marginLeft: 4,
+    },
+    input: {
+        backgroundColor: '#111827',
+        borderRadius: 12,
+        paddingHorizontal: 16,
+        paddingVertical: 14,
+        fontSize: 16,
+        color: '#FFFFFF',
+        borderWidth: 1,
+        borderColor: '#222222',
+    },
+    amountRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        backgroundColor: '#111827',
+        borderRadius: 12,
+        borderWidth: 1,
+        borderColor: '#222222',
+    },
+    currencyPrefix: {
+        fontSize: 16,
+        color: '#10B981',
+        fontFamily: 'Inter_600SemiBold',
+        fontWeight: '600',
+        paddingLeft: 16,
+    },
+    amountInput: {
+        flex: 1,
+        borderWidth: 0,
+        backgroundColor: 'transparent',
+    },
+    cycleRow: {
+        flexDirection: 'row',
+        gap: 8,
+    },
+    cycleChip: {
+        flex: 1,
+        paddingVertical: 11,
+        borderRadius: 10,
+        alignItems: 'center',
+        backgroundColor: '#111827',
+        borderWidth: 1,
+        borderColor: '#222222',
+    },
+    cycleChipActive: {
+        backgroundColor: '#10B981',
+        borderColor: '#10B981',
+    },
+    cycleChipText: {
+        fontSize: 13,
+        color: '#9CA3AF',
+        fontFamily: 'Inter_600SemiBold',
+    },
+    cycleChipTextActive: {
+        color: '#000000',
+        fontWeight: '700',
+        fontFamily: 'Inter_700Bold',
+    },
+    chipsWrap: {
+        flexDirection: 'row',
+        flexWrap: 'wrap',
+        gap: 8,
+    },
+    chip: {
+        paddingVertical: 7,
+        paddingHorizontal: 12,
+        borderRadius: 20,
+        borderWidth: 1,
+        borderColor: '#374151',
+        backgroundColor: 'transparent',
+    },
+    chipActive: {
+        backgroundColor: 'rgba(16, 185, 129, 0.14)',
+        borderColor: '#10B981',
+    },
+    chipText: {
+        fontSize: 13,
+        color: '#9CA3AF',
+        fontFamily: 'Inter_500Medium',
+        fontWeight: '500',
+    },
+    chipTextActive: {
+        color: '#10B981',
+        fontFamily: 'Inter_600SemiBold',
+        fontWeight: '600',
+    },
+    trialCard: {
+        backgroundColor: '#111827',
+        borderRadius: 14,
+        padding: 14,
+        borderWidth: 1,
+        borderColor: '#1F2937',
+        gap: 12,
+    },
+    trialHeader: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 12,
+    },
+    trialHeaderLeft: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 12,
+        flex: 1,
+    },
+    trialTitle: {
+        fontSize: 15,
+        color: '#F3F4F6',
+        fontWeight: '600',
+        fontFamily: 'Inter_600SemiBold',
+    },
+    trialHint: {
+        fontSize: 12,
+        color: '#6B7280',
+        fontFamily: 'Inter_400Regular',
+        marginTop: 2,
+    },
+    datePickerBtn: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 10,
+        backgroundColor: '#1A2332',
+        borderRadius: 10,
+        borderWidth: 1,
+        borderColor: '#2D3748',
+        paddingVertical: 12,
+        paddingHorizontal: 12,
+    },
+    datePickerBtnText: {
+        fontSize: 14,
+        color: '#F9FAFB',
+        fontFamily: 'Inter_400Regular',
+    },
+    datePickerContainer: {
+        backgroundColor: '#1A2332',
+        borderRadius: 12,
+        overflow: 'hidden',
+    },
+    saveBtn: {
+        backgroundColor: '#10B981',
+        borderRadius: 12,
+        paddingVertical: 16,
+        alignItems: 'center',
+        marginTop: 4,
+    },
+    saveBtnDisabled: { opacity: 0.5 },
+    saveBtnText: {
+        fontSize: 16,
+        fontWeight: '700',
+        color: '#000000',
+        fontFamily: 'Inter_700Bold',
+    },
+    doneBar: {
+        backgroundColor: '#1C1C1E',
+        borderTopWidth: 1,
+        borderTopColor: '#333333',
+        paddingHorizontal: 16,
+        paddingVertical: 8,
+        alignItems: 'flex-end',
+    },
+    doneBarBtn: {
+        paddingHorizontal: 8,
+        paddingVertical: 4,
+    },
+    doneBarText: {
+        fontSize: 16,
+        color: '#10B981',
+        fontFamily: 'Inter_600SemiBold',
+        fontWeight: '600',
+    },
+});

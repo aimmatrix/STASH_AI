@@ -36,12 +36,14 @@ import { useCurrency } from '../../context/CurrencyContext';
 import { generateStashBudget, StashBudgetResponse } from '../../lib/aiService';
 import { CURRENCY_LIST } from '../../constants/Currencies';
 import { detectDefaultCurrency } from '../../lib/regionDetector';
+import { resolveBillingSchedule } from '../../lib/importBillingSchedule';
 import { getSubscriptionStatus } from '../../lib/subscription';
 import { schedulePaydayMidnightNotification } from '../../lib/notificationService';
 import { Analytics } from '../../lib/analytics';
 import { parseFunctionInvokeError } from '../../lib/functionErrors';
 import { supabase } from '../../lib/supabase';
 import { invokeAuthedFunction } from '../../lib/functionAuth';
+import { toDbPayFrequency } from '../../utils/paydayLogic';
 import { ProPaywallModal } from '../ProPaywallModal';
 
 
@@ -132,6 +134,9 @@ interface ImportedSubscription {
     name: string;
     amount: number;
     frequency?: string;
+    /** YYYY-MM-DD of the most recent observed statement entry. */
+    last_transaction_date?: string | null;
+    /** YYYY-MM-DD of the projected next charge (rolled forward by one cycle). */
     next_due_date?: string | null;
     keep: boolean;
 }
@@ -524,6 +529,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                     name: String(sub.name || 'Unknown subscription'),
                     amount: Number(sub.amount) || 0,
                     frequency: sub.frequency || 'monthly',
+                    last_transaction_date: sub.last_transaction_date || null,
                     next_due_date: sub.next_due_date || null,
                     keep: true,
                 }))
@@ -726,11 +732,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                 ? (formData.other_primary_goal || 'Other')
                 : formData.primary_goal;
 
-            // Normalise pay_frequency to match DB CHECK constraint
-            // e.g. 'Bi-Weekly' → 'bi_weekly', 'Monthly' → 'monthly'
-            const pay_frequency = (formData.pay_frequency || 'monthly')
-                .toLowerCase()
-                .replace(/[\s-]+/g, '_');
+            const pay_frequency = toDbPayFrequency(formData.pay_frequency);
 
             // Format next_payday Date → 'YYYY-MM-DD' for Postgres DATE column
             const next_payday = formData.next_payday instanceof Date
@@ -841,16 +843,21 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
             // ── Step 4: Save AI-detected subscriptions from smart import ────────
             const selectedImportedSubscriptions = importedSubscriptions.filter(sub => sub.keep !== false);
             if (selectedImportedSubscriptions.length > 0) {
-                const nextMonthFirst = new Date();
-                nextMonthFirst.setMonth(nextMonthFirst.getMonth() + 1, 1);
-                const fallbackDueDate = nextMonthFirst.toISOString().split('T')[0];
+                // Resolve each subscription's real billing schedule from
+                // last_transaction_date / next_due_date returned by the
+                // analyze-bank-statement edge function. Never fall back to
+                // first-of-next-month or today.getDate() — see bug-152.
+                const resolvedSubs = selectedImportedSubscriptions.map(sub => ({
+                    sub,
+                    schedule: resolveBillingSchedule(sub),
+                }));
 
-                const subRows = selectedImportedSubscriptions.map((sub) => ({
+                const subRows = resolvedSubs.map(({ sub, schedule }) => ({
                     user_id: activeUser!.id,
                     name: sub.name,
                     amount: sub.amount,
                     frequency: sub.frequency || 'monthly',
-                    next_due_date: sub.next_due_date || fallbackDueDate,
+                    next_due_date: schedule.nextBillingDate,
                     source: 'ai_detected',
                 }));
 
@@ -858,9 +865,10 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                     .from('recurring_payments')
                     .upsert(subRows, { onConflict: 'user_id,name', ignoreDuplicates: true });
 
-                // Also add to subscriptions table so they appear in billing/audit tabs
-                const today = new Date();
-                for (const sub of selectedImportedSubscriptions) {
+                // Also add to subscriptions table so they appear in billing/audit tabs.
+                // billing_day is the resolved day-of-month, NOT today.getDate(),
+                // so the carousel/billing worker rolls future cycles correctly.
+                for (const { sub, schedule } of resolvedSubs) {
                     const { data: existing } = await supabase
                         .from('subscriptions')
                         .select('id')
@@ -875,8 +883,8 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                             amount: sub.amount,
                             cycle: (sub.frequency === 'yearly' || sub.frequency === 'annual') ? 'yearly' : 'monthly',
                             category: 'Subscriptions',
-                            billing_day: today.getDate(),
-                            next_billing_date: sub.next_due_date || subRows[0]?.next_due_date,
+                            billing_day: schedule.billingDay,
+                            next_billing_date: schedule.nextBillingDate,
                             is_active: true,
                         });
                     }
@@ -902,7 +910,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
             }
         } catch (err: any) {
             console.error('Onboarding save error:', err);
-            Alert.alert('Save Failed', `Could not save your profile: ${err.message || 'Unknown error'}`);
+            Alert.alert('Save Failed', 'Could not save your profile. Please try again.');
         } finally {
             setLoading(false);
         }

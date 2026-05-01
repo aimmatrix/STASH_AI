@@ -10,6 +10,14 @@
 | Time | Action | File(s) | Outcome | ~Tokens |
 |------|--------|---------|---------|--------|
 | 14:40 | Fixed Google Sign-In (bug-151): (1) Added stashai://auth-callback to Supabase Auth Redirect URLs (was empty — fallback was localhost:3000), (2) Updated Supabase Site URL from http://localhost:3000 to stashai://, (3) Published Google OAuth consent screen from Testing→Production (project stash-ai-492916, 0 test users were blocking all real sign-ins). Google Cloud redirect URI already correct. App code was correct. | Supabase URL Config (dashboard), Google Cloud Console (dashboard) | Google Sign-In now works for all users on production EAS builds | ~4800 |
+| 16:00 | Fixed Google Sign-In callback silent failure (bug-154): account picker showed but sign-in never completed. Root cause: manually extracting ?code= from the callback URL and passing only the code string to exchangeCodeForSession — if code was null (hash fragment or URL edge case), returned {error:null} with no session. Fix: pass result.url (full callback URL) directly to exchangeCodeForSession so Supabase JS handles parsing internally. | context/AuthContext.tsx | Google OAuth PKCE callback now correctly establishes session | ~1800 |
+
+## Session: 2026-05-01
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+| 12:00 | Fixed daily safe-to-spend collapsing to monthlyBudget/1 on the last day of the month (bug-155). Three sites all divided remaining budget by `lastDayOfMonth - today + 1` (or fell back to 1st-of-next-month) instead of the user's actual pay cycle. (1) utils/payCycle.ts no-config fallback: changed from 1st-of-next-month → DEFAULT_MONTHLY_PAY_DAY=25 (matches profile.tsx default). (2) hooks/useChatContext.ts: now selects pay_day/next_payday/working_days_only and uses getPayCycle(); also separates calendar-month spend (for AI context) from cycle spend (for safe-to-spend math). (3) app/(tabs)/chat.tsx fetchContext: same fix. Added 3 regression tests to __tests__/payCycle.test.ts. All 61 tests pass, tsc clean. | utils/payCycle.ts, hooks/useChatContext.ts, app/(tabs)/chat.tsx, __tests__/payCycle.test.ts | Safe-to-spend now spreads across the user's actual payday for both dashboard and chat contexts | ~6500 |
+| 13:00 | Fixed Stash Pro not appearing in SubscriptionCarousel after subscribing (bug-164). Three causes: (a) syncStashProSubscription called supabase upsert/update/delete WITHOUT checking { error } and unconditionally set _lastSyncedProState='synced', so any RLS or transient failure permanently hid Stash Pro until reinstall. (b) syncStashProSubscription never broadcast notifySubscriptionsChanged, so the carousel only saw the new row when the dashboard's subRefreshKey hack remounted it. (c) Original RLS migration 20260414000100 created ONLY a SELECT policy on subscriptions, blocking client-side writers. Fix: error-checking + notify event in syncStashProSubscription, useFocusEffect refetch in carousel, new migration 20260501000000 adding INSERT/UPDATE/DELETE RLS policies. Also normalized category 'Software' → 'Subscriptions'. 61 tests pass, tsc clean. | lib/subscription.ts, components/SubscriptionCarousel.tsx, supabase/migrations/20260501000000_subscriptions_user_writes_rls.sql | Stash Pro now appears immediately after subscribing from any paywall entry point | ~7800 |
 
 ## Session: 2026-04-21
 
@@ -733,3 +741,105 @@
 | 15:49 | Created .planning/debug/pdf-import-subscription-dates.md | — | ~2251 |
 | 15:50 | Session end: 7 writes across 5 files (pdf-import-subscription-dates.md, index.ts, BankImportScreen.tsx, importBillingSchedule.ts, importBillingSchedule.test.ts) | 8 reads | ~106518 tok |
 | 16:32 | Session end: 7 writes across 5 files (pdf-import-subscription-dates.md, index.ts, BankImportScreen.tsx, importBillingSchedule.ts, importBillingSchedule.test.ts) | 8 reads | ~106518 tok |
+| 16:36 | Session end: 7 writes across 5 files (pdf-import-subscription-dates.md, index.ts, BankImportScreen.tsx, importBillingSchedule.ts, importBillingSchedule.test.ts) | 8 reads | ~106518 tok |
+
+## Session: 2026-04-30 16:40
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+| 16:44 | Edited context/AuthContext.tsx | CSS: failed, type | ~455 |
+| 16:46 | Session end: 1 writes across 1 files (AuthContext.tsx) | 2 reads | ~4268 tok |
+
+## Session: 2026-04-30 19:14
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+
+## Session: 2026-04-30 19:50
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+
+## Session: 2026-04-30 19:50
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+
+## Session: 2026-04-30 21:38
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+
+## Session: 2026-05-01 03:12
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+
+## Session: 2026-05-01 03:12
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+
+## Session: 2026-05-01 03:30
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+| 03:37 | Edited __tests__/payCycle.test.ts | expanded (+27 lines) | ~537 |
+| 03:37 | Edited utils/payCycle.ts | modified getPayCycle() | ~240 |
+| 03:38 | Edited hooks/useChatContext.ts | added 1 import(s) | ~54 |
+| 03:38 | Edited hooks/useChatContext.ts | 6→8 lines | ~145 |
+| 03:38 | Edited hooks/useChatContext.ts | expanded (+16 lines) | ~614 |
+| 03:38 | Edited app/(tabs)/chat.tsx | added 1 import(s) | ~48 |
+| 03:38 | Edited app/(tabs)/chat.tsx | 5→5 lines | ~100 |
+| 03:39 | Edited app/(tabs)/chat.tsx | CSS: Bug-fix | ~730 |
+| 03:43 | Session end: 8 writes across 4 files (payCycle.test.ts, payCycle.ts, useChatContext.ts, chat.tsx) | 7 reads | ~29143 tok |
+
+## Session: 2026-05-01 03:43
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+| 03:44 | Edited components/onboarding/OnboardingFlow.tsx | added 1 import(s) | ~98 |
+| 03:45 | Edited components/onboarding/OnboardingFlow.tsx | 7→10 lines | ~98 |
+| 03:45 | Edited components/onboarding/OnboardingFlow.tsx | CSS: last_transaction_date | ~154 |
+| 03:45 | Edited components/onboarding/OnboardingFlow.tsx | CSS: schedule | ~734 |
+| 03:46 | bug-160 fix: imported subscriptions in onboarding now use resolveBillingSchedule instead of first-of-next-month fallback. Replaced nextMonthFirst+fallbackDueDate block with resolvedSubs map; billing_day=schedule.billingDay (was today.getDate); next_billing_date=schedule.nextBillingDate (was sub.next_due_date || subRows[0]?.next_due_date). Added last_transaction_date to ImportedSubscription type + analyzer mapper so the resolver has a date to roll forward. | components/onboarding/OnboardingFlow.tsx | 18/18 importBillingSchedule tests pass; tsc clean | ~3500 |
+
+## Session: 2026-05-01 03:46
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+| 03:49 | Created supabase/migrations/20260501000000_subscriptions_free_trial.sql | — | ~183 |
+| 03:50 | Edited lib/subscription.ts | added 1 import(s) | ~109 |
+| 03:50 | Edited plugins/withQuickExpenseAppIntent.js | modified perform() | ~593 |
+| 03:50 | Created lib/quickSubscriptionEvents.ts | — | ~176 |
+| 03:50 | Edited lib/subscriptionNotifications.ts | modified get24hNotificationId() | ~102 |
+| 03:50 | Edited lib/subscription.ts | added nullish coalescing | ~1302 |
+| 03:50 | Edited components/SubscriptionCarousel.tsx | added 1 import(s) | ~48 |
+| 03:51 | Edited components/SubscriptionCarousel.tsx | CSS: Defensive | ~183 |
+| 03:51 | Edited lib/subscriptionNotifications.ts | added 11 condition(s) | ~1448 |
+| 03:51 | Edited lib/subscriptionDetector.ts | expanded (+10 lines) | ~258 |
+| 03:51 | Created supabase/migrations/20260501000000_subscriptions_user_writes_rls.sql | — | ~773 |
+| 03:51 | Edited lib/subscriptionDetector.ts | added 1 condition(s) | ~719 |
+| 03:52 | Created components/QuickSubscriptionModal.tsx | — | ~5283 |
+| 03:52 | Edited components/SubscriptionConfirmModal.tsx | 13→16 lines | ~116 |
+| 03:53 | Edited components/SubscriptionConfirmModal.tsx | modified if() | ~298 |
+| 03:53 | Edited components/SubscriptionConfirmModal.tsx | added 1 condition(s) | ~279 |
+| 03:53 | Edited components/SubscriptionConfirmModal.tsx | added 2 condition(s) | ~996 |
+| 03:53 | Edited components/SubscriptionConfirmModal.tsx | expanded (+55 lines) | ~393 |
+| 03:54 | Edited components/SubscriptionCarousel.tsx | 38→42 lines | ~322 |
+| 03:54 | Edited components/SubscriptionCarousel.tsx | expanded (+10 lines) | ~443 |
+| 03:54 | Edited components/SubscriptionCarousel.tsx | modified if() | ~572 |
+| 03:55 | Edited components/SubscriptionCarousel.tsx | added 2 condition(s) | ~771 |
+| 03:55 | Edited components/SubscriptionCarousel.tsx | added 1 condition(s) | ~568 |
+| 03:55 | Edited components/SubscriptionCarousel.tsx | added 2 condition(s) | ~1770 |
+| 03:56 | Edited components/SubscriptionCarousel.tsx | added 2 condition(s) | ~1622 |
+| 03:56 | Edited components/SubscriptionCarousel.tsx | expanded (+55 lines) | ~398 |
+| 03:56 | Session end: 26 writes across 10 files (20260501000000_subscriptions_free_trial.sql, subscription.ts, withQuickExpenseAppIntent.js, quickSubscriptionEvents.ts, subscriptionNotifications.ts) | 13 reads | ~62341 tok |
+| 03:56 | Edited app/_layout.tsx | expanded (+6 lines) | ~188 |
+| 03:56 | Edited app/_layout.tsx | added 1 condition(s) | ~382 |
+| 03:57 | Edited app/_layout.tsx | added 1 condition(s) | ~265 |
+| 03:57 | Edited app/_layout.tsx | expanded (+6 lines) | ~87 |
+| 03:57 | Edited app/_layout.tsx | added 1 condition(s) | ~292 |
+| 04:00 | Session end: 31 writes across 11 files (20260501000000_subscriptions_free_trial.sql, subscription.ts, withQuickExpenseAppIntent.js, quickSubscriptionEvents.ts, subscriptionNotifications.ts) | 13 reads | ~63555 tok |
+| 04:04 | Session end: 31 writes across 11 files (20260501000000_subscriptions_free_trial.sql, subscription.ts, withQuickExpenseAppIntent.js, quickSubscriptionEvents.ts, subscriptionNotifications.ts) | 20 reads | ~65082 tok |
+| 04:06 | Session end: 31 writes across 11 files (20260501000000_subscriptions_free_trial.sql, subscription.ts, withQuickExpenseAppIntent.js, quickSubscriptionEvents.ts, subscriptionNotifications.ts) | 20 reads | ~65082 tok |

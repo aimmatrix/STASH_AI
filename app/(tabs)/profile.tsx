@@ -37,6 +37,8 @@ import {
     getHolidayDates,
     getNormalizedMonthly,
     getOrdinalSuffix,
+    toAppPayFrequency,
+    toDbPayFrequency,
     type PayFrequency,
 } from '../../utils/paydayLogic';
 import { getSubscriptionStatus, resetProSyncState } from '../../lib/subscription';
@@ -121,7 +123,7 @@ export default function Profile() {
                 setCurrencyCode(data.currency_code || '');
                 setCurrencySymbol(data.currency_symbol || '$');
                 if (data.income_amount) setIncomeAmount(String(data.income_amount));
-                if (data.pay_frequency) setPayFrequency(data.pay_frequency as PayFrequency);
+                if (data.pay_frequency) setPayFrequency(toAppPayFrequency(data.pay_frequency));
                 if (data.pay_day) setPayDay(data.pay_day);
                 if (data.working_days_only !== null) setWorkingDaysOnly(data.working_days_only);
             }
@@ -166,7 +168,7 @@ export default function Profile() {
                 .upsert({
                     id: user.id,
                     income_amount: rawAmount,
-                    pay_frequency: payFrequency,
+                    pay_frequency: toDbPayFrequency(payFrequency),
                     monthly_income: normalizedValue,
                     pay_day: payDay,
                     working_days_only: workingDaysOnly,

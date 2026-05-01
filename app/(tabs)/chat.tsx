@@ -30,6 +30,7 @@ import { canCreateGoal, canCreatePot, canUseAtlas, incrementAtlasCount, getSubsc
 import { Analytics } from '../../lib/analytics';
 import { PotBottomSheet } from '../../components/PotBottomSheet';
 import { supabase } from '../../lib/supabase';
+import { getPayCycle } from '../../utils/payCycle';
 import { ProPaywallModal } from '../../components/ProPaywallModal';
 
 const INPUT_ACCESSORY_ID = 'chatInput';
@@ -245,7 +246,7 @@ export default function Chat() {
                     const [profileRes, potsRes, goalsRes, obligationsRes, subsRes] = await Promise.all([
                         supabase
                             .from('profiles')
-                            .select('monthly_income, manual_wallet_balance, wallet_balance, currency_symbol, currency_code, region, full_name')
+                            .select('monthly_income, manual_wallet_balance, wallet_balance, currency_symbol, currency_code, region, full_name, pay_day, next_payday, working_days_only')
                             .eq('id', user.id)
                             .single(),
                         supabase
@@ -275,18 +276,30 @@ export default function Chat() {
                     const obligations = obligationsRes.data;
                     const subscriptions = subsRes.data ?? [];
 
-                    // Fetch this month's spending
+                    // Fetch spending. We need calendar-month spend for AI
+                    // context ("you've spent X this month") AND pay-cycle
+                    // spend for safe-to-spend math (which must spread the
+                    // remaining budget across days-until-the-user's-next-payday).
                     const now = new Date();
                     const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
+                    const payCycle = getPayCycle(profile, now);
+                    const fetchFrom = new Date(
+                        Math.min(startOfMonth.getTime(), payCycle.cycleStart.getTime())
+                    );
 
                     const { data: transactions } = await supabase
                         .from('transactions')
-                        .select('amount')
+                        .select('amount, created_at')
                         .eq('user_id', user.id)
-                        .gte('created_at', startOfMonth.toISOString())
+                        .gte('created_at', fetchFrom.toISOString())
                         .lt('amount', 0);
 
-                    const spent = transactions?.reduce((sum, t) => sum + Math.abs(t.amount), 0) ?? 0;
+                    const spent = (transactions ?? [])
+                        .filter(t => new Date(t.created_at) >= startOfMonth)
+                        .reduce((sum, t) => sum + Math.abs(t.amount), 0);
+                    const cycleSpent = (transactions ?? [])
+                        .filter(t => new Date(t.created_at) >= payCycle.cycleStart)
+                        .reduce((sum, t) => sum + Math.abs(t.amount), 0);
                     const totalLocked = pots?.reduce((sum, p) => sum + p.amount_locked, 0) ?? 0;
                     const goalContributions = goals?.reduce((sum, g) => sum + g.current_amount, 0) ?? 0;
 
@@ -296,10 +309,15 @@ export default function Chat() {
                         ? rawManual
                         : (Number(profile?.wallet_balance) ?? 0);
 
-                    // Income-based daily safe-to-spend
+                    // Income-based daily safe-to-spend, spread across the
+                    // user's actual pay cycle (not the calendar month).
+                    // Bug-fix: previously divided by `lastDayOfMonth - today + 1`
+                    // which collapsed to /1 on the last day of every month.
                     const income = profile?.monthly_income ?? 0;
-                    const daysRemaining = Math.max(1, new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate() - now.getDate() + 1);
-                    const safeToSpend = Math.max(0, (income - totalLocked - goalContributions - spent) / daysRemaining);
+                    const safeToSpend = Math.max(
+                        0,
+                        (income - totalLocked - goalContributions - cycleSpent) / Math.max(1, payCycle.daysRemaining),
+                    );
 
                     // Upcoming obligations (due within 30 days)
                     const todayMidnight = new Date(); todayMidnight.setHours(0, 0, 0, 0);

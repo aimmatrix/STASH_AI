@@ -1,6 +1,48 @@
 import * as Calendar from 'expo-calendar';
 
 export type PayFrequency = 'weekly' | 'biweekly' | 'monthly' | 'ondemand';
+export type DbPayFrequency = 'weekly' | 'bi_weekly' | 'monthly' | 'irregular' | 'other';
+
+export function toAppPayFrequency(value: string | null | undefined): PayFrequency {
+    const normalized = (value || 'monthly').toLowerCase().replace(/[\s-]+/g, '_');
+
+    switch (normalized) {
+        case 'weekly':
+            return 'weekly';
+        case 'biweekly':
+        case 'bi_weekly':
+            return 'biweekly';
+        case 'ondemand':
+        case 'on_demand':
+        case 'irregular':
+        case 'other':
+            return 'ondemand';
+        case 'monthly':
+        default:
+            return 'monthly';
+    }
+}
+
+export function toDbPayFrequency(value: string | null | undefined): DbPayFrequency {
+    const normalized = (value || 'monthly').toLowerCase().replace(/[\s-]+/g, '_');
+
+    switch (normalized) {
+        case 'weekly':
+            return 'weekly';
+        case 'biweekly':
+        case 'bi_weekly':
+            return 'bi_weekly';
+        case 'ondemand':
+        case 'on_demand':
+        case 'irregular':
+            return 'irregular';
+        case 'other':
+            return 'other';
+        case 'monthly':
+        default:
+            return 'monthly';
+    }
+}
 
 export function getNormalizedMonthly(amount: number, frequency: PayFrequency): number {
     switch (frequency) {
