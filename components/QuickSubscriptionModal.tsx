@@ -21,8 +21,12 @@ import {
 import { CATEGORY_NAMES } from '../constants/Categories';
 import { useAuth } from '../context/AuthContext';
 import { useCurrency } from '../context/CurrencyContext';
+import { useFeatureNudge } from '../hooks/useFeatureNudge';
+import { NUDGE_KEYS } from '../lib/featureNudges';
 import { confirmSubscription } from '../lib/subscriptionDetector';
 import { notifySubscriptionsChanged } from '../lib/subscriptionEvents';
+import { FeatureNudgeCard } from './FeatureNudgeCard';
+import { SiriShortcutSetupSheet } from './SiriShortcutSetupSheet';
 
 const INPUT_ACCESSORY_ID = 'quickSubscriptionInputs';
 
@@ -41,6 +45,13 @@ interface QuickSubscriptionModalProps {
 export function QuickSubscriptionModal({ visible, onClose }: QuickSubscriptionModalProps) {
     const { user } = useAuth();
     const { currencySymbol } = useCurrency();
+    const [siriSheetOpen, setSiriSheetOpen] = useState(false);
+    // Shares the same key as the TransactionBottomSheet tip — once a user
+    // learns the Siri setup it's not shown on either modal again.
+    const siriNudge = useFeatureNudge(NUDGE_KEYS.siriQuickExpense, {
+        enabled: Platform.OS === 'ios',
+        surface: 'quick_subscription_modal',
+    });
 
     const [merchant, setMerchant] = useState('');
     const [amount, setAmount] = useState('');
@@ -172,6 +183,23 @@ export function QuickSubscriptionModal({ visible, onClose }: QuickSubscriptionMo
                             <X color="#9CA3AF" size={20} />
                         </Pressable>
                     </View>
+
+                    {/* Siri Shortcut tip — iOS only, dismissible, shared key with
+                        the TransactionBottomSheet so once you learn it once you
+                        don't see it on either modal. */}
+                    {siriNudge.visible && (
+                        <FeatureNudgeCard
+                            emoji="💡"
+                            body="Say 'Hey Siri, add subscription' from anywhere — set it up in 30 seconds"
+                            ctaLabel="Set up Siri Shortcut"
+                            onPressCta={() => {
+                                siriNudge.markActed();
+                                setSiriSheetOpen(true);
+                            }}
+                            onDismiss={siriNudge.dismiss}
+                            variant="inline-strip"
+                        />
+                    )}
 
                     <View style={styles.inputGroup}>
                         <Text style={styles.label}>Name</Text>
@@ -310,6 +338,11 @@ export function QuickSubscriptionModal({ visible, onClose }: QuickSubscriptionMo
             </KeyboardAvoidingView>
 
             {doneBar}
+            <SiriShortcutSetupSheet
+                visible={siriSheetOpen}
+                onClose={() => setSiriSheetOpen(false)}
+                initialShortcut="subscription"
+            />
         </Modal>
     );
 }

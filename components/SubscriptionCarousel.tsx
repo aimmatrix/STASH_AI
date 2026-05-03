@@ -32,7 +32,9 @@ import {
 } from 'react-native';
 import { CATEGORY_NAMES } from '../constants/Categories';
 import { formatMoney, type CurrencyCode } from '../constants/Currencies';
+import { requestImportHistoryOpen } from '../lib/dashboardEvents';
 import { DEMO_SUBSCRIPTIONS, USE_DEMO_DATA } from '../lib/demoData';
+import { NUDGE_KEYS } from '../lib/featureNudges';
 import { confirmSubscription, Subscription } from '../lib/subscriptionDetector';
 import { notifySubscriptionsChanged, subscribeToSubscriptionChanges } from '../lib/subscriptionEvents';
 import {
@@ -42,6 +44,8 @@ import {
     scheduleSubscriptionReminder,
 } from '../lib/subscriptionNotifications';
 import { supabase } from '../lib/supabase';
+import { useFeatureNudge } from '../hooks/useFeatureNudge';
+import { FeatureNudgeCard } from './FeatureNudgeCard';
 import { KeyboardDoneBar } from './KeyboardDoneBar';
 
 const INPUT_ACCESSORY_ID = 'subCarouselInputs';
@@ -84,6 +88,11 @@ export function SubscriptionCarousel({ currencySymbol, currencyCode, onUpdate, c
     const [loading, setLoading] = useState(true);
     const [modalVisible, setModalVisible] = useState(false);
     const [modalMode, setModalMode] = useState<'list' | 'edit' | 'add'>('list');
+
+    const importNudge = useFeatureNudge(NUDGE_KEYS.importSubsToFindThem, {
+        enabled: !loading && subscriptions.length === 0,
+        surface: 'subscriptions_empty',
+    });
 
     const [selectedSub, setSelectedSub] = useState<Subscription | null>(null);
     const [editMerchant, setEditMerchant] = useState('');
@@ -449,22 +458,39 @@ export function SubscriptionCarousel({ currencySymbol, currencyCode, onUpdate, c
                                 showsVerticalScrollIndicator={false}
                             >
                                 {subscriptions.length === 0 ? (
-                                    <View style={styles.emptyState}>
-                                        <View style={styles.emptyIconCircle}>
-                                            <CreditCard size={26} color="#10B981" />
+                                    <View>
+                                        {importNudge.visible && (
+                                            <FeatureNudgeCard
+                                                emoji="🔍"
+                                                title="Find your subscriptions automatically"
+                                                body="Don't add them one by one — upload a recent bank statement and we'll detect every subscription you have."
+                                                ctaLabel="Import a statement"
+                                                onPressCta={() => {
+                                                    importNudge.markActed();
+                                                    setModalVisible(false);
+                                                    requestImportHistoryOpen();
+                                                }}
+                                                onDismiss={importNudge.dismiss}
+                                                variant="card"
+                                            />
+                                        )}
+                                        <View style={styles.emptyState}>
+                                            <View style={styles.emptyIconCircle}>
+                                                <CreditCard size={26} color="#10B981" />
+                                            </View>
+                                            <Text style={styles.emptyTitle}>No subscriptions yet</Text>
+                                            <Text style={styles.emptySub}>Track recurring charges in one place</Text>
+                                            <Pressable
+                                                style={({ pressed }) => [
+                                                    styles.emptyAddBtn,
+                                                    pressed && { opacity: 0.85 },
+                                                ]}
+                                                onPress={handleOpenAddModal}
+                                            >
+                                                <Plus size={16} color="#000000" />
+                                                <Text style={styles.emptyAddBtnText}>Add Subscription</Text>
+                                            </Pressable>
                                         </View>
-                                        <Text style={styles.emptyTitle}>No subscriptions yet</Text>
-                                        <Text style={styles.emptySub}>Track recurring charges in one place</Text>
-                                        <Pressable
-                                            style={({ pressed }) => [
-                                                styles.emptyAddBtn,
-                                                pressed && { opacity: 0.85 },
-                                            ]}
-                                            onPress={handleOpenAddModal}
-                                        >
-                                            <Plus size={16} color="#000000" />
-                                            <Text style={styles.emptyAddBtnText}>Add Subscription</Text>
-                                        </Pressable>
                                     </View>
                                 ) : (
                                     <View style={styles.sheetList}>

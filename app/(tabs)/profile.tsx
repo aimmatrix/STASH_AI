@@ -26,6 +26,8 @@ import { ExportModal } from '../../components/ExportModal';
 import { KeyboardDoneBar } from '../../components/KeyboardDoneBar';
 import { ProPaywallModal } from '../../components/ProPaywallModal';
 import { ProWaitlistModal, type ProFeature } from '../../components/ProWaitlistModal';
+import { SiriShortcutSetupSheet } from '../../components/SiriShortcutSetupSheet';
+import { resetAllNudges } from '../../lib/featureNudges';
 import { useAuth } from '../../context/AuthContext';
 import { useCurrency } from '../../context/CurrencyContext';
 import { useAchievements } from '../../hooks/useAchievements';
@@ -85,6 +87,7 @@ export default function Profile() {
     const [proPaywallVisible, setProPaywallVisible] = useState(false);
     const [shakeToLogEnabled, setShakeToLogEnabled] = useState(false);
     const [biometricLockEnabled, setBiometricLockEnabledState] = useState(true);
+    const [siriSheetOpen, setSiriSheetOpen] = useState(false);
 
     useEffect(() => {
         getShakeEnabled().then(setShakeToLogEnabled);
@@ -852,21 +855,39 @@ export default function Profile() {
 
                     <Pressable
                         style={styles.siriShortcutCard}
-                        onPress={() => {
+                        onPress={() => setSiriSheetOpen(true)}
+                        accessible={true}
+                        accessibilityRole="button"
+                        accessibilityLabel="Set up Siri Shortcut for Quick Expense or Quick Subscription"
+                    >
+                        <Text style={styles.siriShortcutEmoji}>🎙️</Text>
+                        <View style={{ flex: 1 }}>
+                            <Text style={styles.siriShortcutTitle}>Siri Shortcuts</Text>
+                            <Text style={styles.siriShortcutHint}>
+                                Set up "Hey Siri, log expense" or "Hey Siri, add subscription" — works even when the app is closed.
+                            </Text>
+                        </View>
+                    </Pressable>
+
+                    <Pressable
+                        style={styles.siriShortcutCard}
+                        onPress={async () => {
+                            if (!user?.id) return;
+                            await resetAllNudges(user.id);
                             Alert.alert(
-                                'Set up Quick Expense',
-                                'Open the iPhone Shortcuts app, create a new shortcut, search for Stash AI, tap Quick Expense, then name it whatever you want, like Log Expense.',
+                                'Tips reset',
+                                'All in-app feature tips will show again the next time you visit those screens.',
                             );
                         }}
                         accessible={true}
                         accessibilityRole="button"
-                        accessibilityLabel="Set up Siri Shortcut for Quick Expense"
+                        accessibilityLabel="Reset feature tips"
                     >
-                        <Text style={styles.siriShortcutEmoji}>🎙️</Text>
+                        <Text style={styles.siriShortcutEmoji}>💡</Text>
                         <View style={{ flex: 1 }}>
-                            <Text style={styles.siriShortcutTitle}>Siri Shortcut: Quick Expense</Text>
+                            <Text style={styles.siriShortcutTitle}>Reset feature tips</Text>
                             <Text style={styles.siriShortcutHint}>
-                                Open Shortcuts on your iPhone, create a new shortcut, search Stash AI, choose Quick Expense, and name it something like Log Expense.
+                                Show the dismissed in-app tips again — useful if you want to rediscover hidden features.
                             </Text>
                         </View>
                     </Pressable>
@@ -906,6 +927,11 @@ export default function Profile() {
                     visible={exportModalVisible}
                     onClose={() => setExportModalVisible(false)}
                     currencySymbol={currencySymbol}
+                />
+
+                <SiriShortcutSetupSheet
+                    visible={siriSheetOpen}
+                    onClose={() => setSiriSheetOpen(false)}
                 />
 
                 {/* Got Feedback? Card */}

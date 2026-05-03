@@ -42,6 +42,7 @@ import { NetworkProvider } from '../context/NetworkContext';
 import { startShakeDetector, stopShakeDetector, onShake } from '../lib/shakeDetector';
 import { getShakeEnabled, onShakeEnabledChange } from '../lib/shakePrefs';
 import { startAutoSync } from '../lib/offlineQueue';
+import { maybeRequestReview } from '../lib/reviewPrompt';
 import { supabase } from '../lib/supabase';
 import { getSubscriptionStatus } from '../lib/subscription';
 import "../global.css";
@@ -131,6 +132,34 @@ function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
       if (__DEV__) console.log(`[OfflineSync] Synced ${synced} offline transaction(s)`);
     });
     return () => stopSync();
+  }, [user]);
+
+  // streak_7d App Store review trigger — fires once per launch IF the user
+  // has been on the app ≥ 7 days AND has logged ≥ 5 transactions. The
+  // maybeRequestReview helper gates internally for the 90-day cap and the
+  // "skip if any positive-moment trigger already used" rule.
+  const streakCheckedRef = useRef(false);
+  useEffect(() => {
+    if (!user || streakCheckedRef.current) return;
+    streakCheckedRef.current = true;
+
+    const installedAt = user.created_at ? new Date(user.created_at).getTime() : 0;
+    const ageDays = installedAt ? (Date.now() - installedAt) / (24 * 60 * 60 * 1000) : 0;
+    if (ageDays < 7) return;
+
+    (async () => {
+      try {
+        const { count } = await supabase
+          .from('transactions')
+          .select('id', { count: 'exact', head: true })
+          .eq('user_id', user.id);
+        if ((count ?? 0) >= 5) {
+          maybeRequestReview('streak_7d').catch(() => {});
+        }
+      } catch {
+        // best effort — never crash the launch path
+      }
+    })();
   }, [user]);
 
   // Start shake detector once user is authenticated AND has opted-in; tear

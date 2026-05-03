@@ -9,6 +9,7 @@ import {
     Text,
     View,
 } from 'react-native';
+import { maybeRequestReview } from '../lib/reviewPrompt';
 
 const { width } = Dimensions.get('window');
 
@@ -31,6 +32,16 @@ export function PaydaySuccessModal({
     const slideAnim = useRef(new Animated.Value(50)).current;
     const lottieRef = useRef<LottieView>(null);
     const [, setShowContent] = useState(false);
+
+    // Wrap onDismiss so we can ask for an App Store review on the way out.
+    // maybeRequestReview gates internally (first_payday only fires once,
+    // 90-day cooldown, no recent error, etc.) — safe to call every time.
+    const handleDismiss = () => {
+        onDismiss();
+        setTimeout(() => {
+            maybeRequestReview('first_payday').catch(() => {});
+        }, 600);
+    };
 
     useEffect(() => {
         if (visible) {
@@ -73,10 +84,10 @@ export function PaydaySuccessModal({
             visible={visible}
             transparent
             animationType="none"
-            onRequestClose={onDismiss}
+            onRequestClose={handleDismiss}
         >
             <Animated.View style={[styles.overlay, { opacity: fadeAnim }]}>
-                <Pressable style={styles.backdrop} onPress={onDismiss} />
+                <Pressable style={styles.backdrop} onPress={handleDismiss} />
                 <Animated.View
                     style={[
                         styles.card,
@@ -122,7 +133,7 @@ export function PaydaySuccessModal({
                     )}
 
                     {/* Dismiss Button */}
-                    <Pressable style={styles.dismissButton} onPress={onDismiss}>
+                    <Pressable style={styles.dismissButton} onPress={handleDismiss}>
                         <Text style={styles.dismissText}>Let&apos;s Go</Text>
                     </Pressable>
                 </Animated.View>

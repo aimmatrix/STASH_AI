@@ -48,6 +48,7 @@ import { getShakeEnabled, setShakeEnabled, hasShownShakePrompt, markShakePromptS
 import { useNetwork } from '../../context/NetworkContext';
 import { supabase } from '../../lib/supabase';
 import { Analytics } from '../../lib/analytics';
+import { clearImportHistoryOpenRequest, subscribeToImportHistoryRequests } from '../../lib/dashboardEvents';
 
 export default function DashboardScreen() {
   const { data, loading, refreshing, error: dashboardError, refetch, updateBudget } = useDashboardData();
@@ -373,6 +374,16 @@ export default function DashboardScreen() {
   const handleOpenImportSheet = () => {
     setImportModalVisible(true);
   };
+
+  // Listen for cross-component requests to open the Import History modal
+  // (e.g. from the empty-state nudge in SubscriptionCarousel).
+  useEffect(() => {
+    const unsub = subscribeToImportHistoryRequests(() => {
+      setImportModalVisible(true);
+      clearImportHistoryOpenRequest();
+    });
+    return unsub;
+  }, []);
 
   const handleTransactionAdded = () => {
     refetch();
