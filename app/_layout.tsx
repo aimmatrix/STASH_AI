@@ -19,11 +19,17 @@ import {
   requestQuickExpenseOpen,
   subscribeToQuickExpenseRequests,
 } from '../lib/quickExpenseEvents';
+import {
+  clearQuickSubscriptionOpenRequest,
+  requestQuickSubscriptionOpen,
+  subscribeToQuickSubscriptionRequests,
+} from '../lib/quickSubscriptionEvents';
 
 import { NewBadgeModal } from '../components/achievements/NewBadgeModal';
 import { AnimatedSplashScreen } from '../components/AnimatedSplashScreen';
 import { BiometricVault } from '../components/BiometricVault';
 import { QuickExpenseModal } from '../components/QuickExpenseModal';
+import { QuickSubscriptionModal } from '../components/QuickSubscriptionModal';
 import { scheduleWeeklySummaryNotification } from '../lib/notificationService';
 import { runEnvCheck } from '../lib/envCheck';
 import { ErrorBoundary } from '../components/ErrorBoundary';
@@ -36,6 +42,7 @@ import { NetworkProvider } from '../context/NetworkContext';
 import { startShakeDetector, stopShakeDetector, onShake } from '../lib/shakeDetector';
 import { getShakeEnabled, onShakeEnabledChange } from '../lib/shakePrefs';
 import { startAutoSync } from '../lib/offlineQueue';
+import { maybeRequestReview } from '../lib/reviewPrompt';
 import { supabase } from '../lib/supabase';
 import { getSubscriptionStatus } from '../lib/subscription';
 import "../global.css";
@@ -82,11 +89,17 @@ function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
   const { notifyUnlock } = useBiometricUnlock();
   const [quickExpenseVisible, setQuickExpenseVisible] = useState(false);
   const quickExpenseVisibleRef = useRef(false);
+  const [quickSubscriptionVisible, setQuickSubscriptionVisible] = useState(false);
+  const quickSubscriptionVisibleRef = useRef(false);
 
   // Keep a ref in sync so the shake callback (closure) always sees current value
   useEffect(() => {
     quickExpenseVisibleRef.current = quickExpenseVisible;
   }, [quickExpenseVisible]);
+
+  useEffect(() => {
+    quickSubscriptionVisibleRef.current = quickSubscriptionVisible;
+  }, [quickSubscriptionVisible]);
 
   const openQuickExpense = useCallback(() => {
     clearQuickExpenseOpenRequest();
@@ -96,9 +109,21 @@ function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
     }
   }, []);
 
+  const openQuickSubscription = useCallback(() => {
+    clearQuickSubscriptionOpenRequest();
+    AsyncStorage.removeItem('pending_quick_subscription_open').catch(() => {});
+    if (!quickSubscriptionVisibleRef.current) {
+      setQuickSubscriptionVisible(true);
+    }
+  }, []);
+
   useEffect(() => {
     return subscribeToQuickExpenseRequests(openQuickExpense);
   }, [openQuickExpense]);
+
+  useEffect(() => {
+    return subscribeToQuickSubscriptionRequests(openQuickSubscription);
+  }, [openQuickSubscription]);
 
   // Start auto-sync of offline queue when user is authenticated
   useEffect(() => {
@@ -107,6 +132,34 @@ function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
       if (__DEV__) console.log(`[OfflineSync] Synced ${synced} offline transaction(s)`);
     });
     return () => stopSync();
+  }, [user]);
+
+  // streak_7d App Store review trigger — fires once per launch IF the user
+  // has been on the app ≥ 7 days AND has logged ≥ 5 transactions. The
+  // maybeRequestReview helper gates internally for the 90-day cap and the
+  // "skip if any positive-moment trigger already used" rule.
+  const streakCheckedRef = useRef(false);
+  useEffect(() => {
+    if (!user || streakCheckedRef.current) return;
+    streakCheckedRef.current = true;
+
+    const installedAt = user.created_at ? new Date(user.created_at).getTime() : 0;
+    const ageDays = installedAt ? (Date.now() - installedAt) / (24 * 60 * 60 * 1000) : 0;
+    if (ageDays < 7) return;
+
+    (async () => {
+      try {
+        const { count } = await supabase
+          .from('transactions')
+          .select('id', { count: 'exact', head: true })
+          .eq('user_id', user.id);
+        if ((count ?? 0) >= 5) {
+          maybeRequestReview('streak_7d').catch(() => {});
+        }
+      } catch {
+        // best effort — never crash the launch path
+      }
+    })();
   }, [user]);
 
   // Start shake detector once user is authenticated AND has opted-in; tear
@@ -201,10 +254,21 @@ function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
       // AsyncStorage not ready — flag will be picked up on next focus.
     }
 
+    // Same pattern for the Quick Subscription Siri Shortcut.
+    try {
+      AsyncStorage.getItem('pending_quick_subscription_open').then((v) => {
+        if (v === '1') {
+          openQuickSubscription();
+        }
+      }).catch(() => {});
+    } catch {
+      // AsyncStorage not ready — flag will be picked up on next focus.
+    }
+
     return () => {
       try { sub?.remove(); } catch { /* noop */ }
     };
-  }, [openQuickExpense, user]);
+  }, [openQuickExpense, openQuickSubscription, user]);
 
   if (isLoading) {
     return (
@@ -220,15 +284,22 @@ function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
       <Stack.Screen name="(auth)" />
       <Stack.Screen name="join-goal/[code]" />
       <Stack.Screen name="quick-expense" />
+      <Stack.Screen name="quick-subscription" />
       <Stack.Screen name="+not-found" />
     </Stack>
   );
 
   const modal = (
-    <QuickExpenseModal
-      visible={quickExpenseVisible}
-      onClose={() => setQuickExpenseVisible(false)}
-    />
+    <>
+      <QuickExpenseModal
+        visible={quickExpenseVisible}
+        onClose={() => setQuickExpenseVisible(false)}
+      />
+      <QuickSubscriptionModal
+        visible={quickSubscriptionVisible}
+        onClose={() => setQuickSubscriptionVisible(false)}
+      />
+    </>
   );
 
   if (user) {
@@ -298,6 +369,15 @@ export default function RootLayout() {
       if (/^stashai:\/\/quick-expense(?:\/?$|\?)/i.test(url)) {
         AsyncStorage.setItem('pending_quick_expense_open', '1').catch(() => {});
         requestQuickExpenseOpen();
+        return;
+      }
+
+      // stashai://quick-subscription — sibling Siri Shortcut for tracking a new
+      // subscription / free trial. Same flag-then-pickup pattern as Quick
+      // Expense so cold-start, warm-open, and focus paths all work.
+      if (/^stashai:\/\/quick-subscription(?:\/?$|\?)/i.test(url)) {
+        AsyncStorage.setItem('pending_quick_subscription_open', '1').catch(() => {});
+        requestQuickSubscriptionOpen();
         return;
       }
     };

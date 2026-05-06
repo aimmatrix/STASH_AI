@@ -48,6 +48,7 @@ import { getShakeEnabled, setShakeEnabled, hasShownShakePrompt, markShakePromptS
 import { useNetwork } from '../../context/NetworkContext';
 import { supabase } from '../../lib/supabase';
 import { Analytics } from '../../lib/analytics';
+import { clearImportHistoryOpenRequest, subscribeToImportHistoryRequests } from '../../lib/dashboardEvents';
 
 export default function DashboardScreen() {
   const { data, loading, refreshing, error: dashboardError, refetch, updateBudget } = useDashboardData();
@@ -374,6 +375,16 @@ export default function DashboardScreen() {
     setImportModalVisible(true);
   };
 
+  // Listen for cross-component requests to open the Import History modal
+  // (e.g. from the empty-state nudge in SubscriptionCarousel).
+  useEffect(() => {
+    const unsub = subscribeToImportHistoryRequests(() => {
+      setImportModalVisible(true);
+      clearImportHistoryOpenRequest();
+    });
+    return unsub;
+  }, []);
+
   const handleTransactionAdded = () => {
     refetch();
     refetchFeed(); // Refresh activity feed after transaction added
@@ -545,6 +556,8 @@ export default function DashboardScreen() {
                 pulseAnim={pulseAnim}
                 onEditWallet={() => setWalletModalVisible(true)}
                 yesterdaySafeToSpend={data.yesterdaySafeToSpend}
+                isStretchMode={data.isStretchMode}
+                stretchHorizonDays={data.stretchHorizonDays}
               />
 
               {/* Pots sub-metric */}
@@ -557,6 +570,10 @@ export default function DashboardScreen() {
               {data.todayWindfall > 0 ? (
                 <Text style={styles.heroSubtext}>
                   Includes <Text style={{ color: '#FBBF24', fontWeight: '700' }}>{formatMoney(data.todayWindfall, currencyCode)}</Text> windfall
+                </Text>
+              ) : data.isStretchMode ? (
+                <Text style={styles.heroSubtext}>
+                  Log income via Add Cash when received
                 </Text>
               ) : (
                 <Text style={styles.heroSubtext}>

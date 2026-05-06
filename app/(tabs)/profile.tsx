@@ -26,6 +26,8 @@ import { ExportModal } from '../../components/ExportModal';
 import { KeyboardDoneBar } from '../../components/KeyboardDoneBar';
 import { ProPaywallModal } from '../../components/ProPaywallModal';
 import { ProWaitlistModal, type ProFeature } from '../../components/ProWaitlistModal';
+import { SiriShortcutSetupSheet } from '../../components/SiriShortcutSetupSheet';
+import { resetAllNudges } from '../../lib/featureNudges';
 import { useAuth } from '../../context/AuthContext';
 import { useCurrency } from '../../context/CurrencyContext';
 import { useAchievements } from '../../hooks/useAchievements';
@@ -37,10 +39,13 @@ import {
     getHolidayDates,
     getNormalizedMonthly,
     getOrdinalSuffix,
+    isIrregularFrequency,
+    toAppPayFrequency,
+    toDbPayFrequency,
     type PayFrequency,
 } from '../../utils/paydayLogic';
 import { getSubscriptionStatus, resetProSyncState } from '../../lib/subscription';
-import { schedulePaydayMidnightNotification } from '../../lib/notificationService';
+import { cancelPaydayMidnightNotification, schedulePaydayMidnightNotification } from '../../lib/notificationService';
 import { getShakeEnabled, setShakeEnabled } from '../../lib/shakePrefs';
 import { getBiometricLockEnabled, setBiometricLockEnabled } from '../../lib/biometricPrefs';
 import { LEGAL_URLS } from '../../constants/Legal';
@@ -52,7 +57,7 @@ const PAY_FREQUENCIES = [
     { label: 'Weekly', value: 'weekly' },
     { label: 'Bi-weekly', value: 'biweekly' },
     { label: 'Monthly', value: 'monthly' },
-    { label: 'On-demand', value: 'ondemand' },
+    { label: 'Irregular', value: 'ondemand' },
 ] as const;
 
 export default function Profile() {
@@ -63,6 +68,7 @@ export default function Profile() {
     const [payFrequency, setPayFrequency] = useState<PayFrequency>('monthly');
     const [payDay, setPayDay] = useState(25); // Default: 25th
     const [workingDaysOnly, setWorkingDaysOnly] = useState(false);
+    const [stretchHorizonDays, setStretchHorizonDays] = useState(30);
     const [holidays, setHolidays] = useState<Date[]>([]);
     const [payDayModalVisible, setPayDayModalVisible] = useState(false);
     const [loading, setLoading] = useState(false);
@@ -83,6 +89,7 @@ export default function Profile() {
     const [proPaywallVisible, setProPaywallVisible] = useState(false);
     const [shakeToLogEnabled, setShakeToLogEnabled] = useState(false);
     const [biometricLockEnabled, setBiometricLockEnabledState] = useState(true);
+    const [siriSheetOpen, setSiriSheetOpen] = useState(false);
 
     useEffect(() => {
         getShakeEnabled().then(setShakeToLogEnabled);
@@ -112,7 +119,7 @@ export default function Profile() {
             if (!user) return;
             const { data } = await supabase
                 .from('profiles')
-                .select('region, currency_code, currency_symbol, income_amount, pay_frequency, pay_day, working_days_only')
+                .select('region, currency_code, currency_symbol, income_amount, pay_frequency, pay_day, working_days_only, stretch_horizon_days')
                 .eq('id', user.id)
                 .single();
 
@@ -121,9 +128,12 @@ export default function Profile() {
                 setCurrencyCode(data.currency_code || '');
                 setCurrencySymbol(data.currency_symbol || '$');
                 if (data.income_amount) setIncomeAmount(String(data.income_amount));
-                if (data.pay_frequency) setPayFrequency(data.pay_frequency as PayFrequency);
+                if (data.pay_frequency) setPayFrequency(toAppPayFrequency(data.pay_frequency));
                 if (data.pay_day) setPayDay(data.pay_day);
                 if (data.working_days_only !== null) setWorkingDaysOnly(data.working_days_only);
+                if (typeof (data as any).stretch_horizon_days === 'number') {
+                    setStretchHorizonDays((data as any).stretch_horizon_days);
+                }
             }
 
             // Fetch holidays from calendar
@@ -144,9 +154,13 @@ export default function Profile() {
         : 0;
 
     const handleUpdateIncome = async () => {
-        const rawAmount = parseFloat(incomeAmount);
+        const isIrregular = isIrregularFrequency(payFrequency);
+        const rawAmount = parseFloat(incomeAmount) || 0;
 
-        if (isNaN(rawAmount) || rawAmount <= 0) {
+        // Irregular users may leave the amount blank (it becomes a rough estimate
+        // when entered, or activates stretch mode when blank). Regular users
+        // still need a positive amount.
+        if (!isIrregular && rawAmount <= 0) {
             Alert.alert('Error', 'Please enter a valid income amount');
             return;
         }
@@ -159,21 +173,29 @@ export default function Profile() {
         setLoading(true);
 
         try {
-            const normalizedValue = getNormalizedMonthly(rawAmount, payFrequency);
+            const normalizedValue = isIrregular ? rawAmount : getNormalizedMonthly(rawAmount, payFrequency);
+
+            const upsertPayload: Record<string, unknown> = {
+                id: user.id,
+                income_amount: rawAmount,
+                pay_frequency: toDbPayFrequency(payFrequency),
+                monthly_income: normalizedValue,
+                stretch_horizon_days: stretchHorizonDays,
+            };
+
+            if (isIrregular) {
+                upsertPayload.pay_day = null;
+                upsertPayload.next_payday = null;
+                upsertPayload.working_days_only = false;
+            } else {
+                upsertPayload.pay_day = payDay;
+                upsertPayload.next_payday = nextPayday.toISOString();
+                upsertPayload.working_days_only = workingDaysOnly;
+            }
 
             const { error } = await supabase
                 .from('profiles')
-                .upsert({
-                    id: user.id,
-                    income_amount: rawAmount,
-                    pay_frequency: payFrequency,
-                    monthly_income: normalizedValue,
-                    pay_day: payDay,
-                    working_days_only: workingDaysOnly,
-                    next_payday: nextPayday.toISOString(),
-                }, {
-                    onConflict: 'id'
-                });
+                .upsert(upsertPayload, { onConflict: 'id' });
 
             if (error) {
                 Alert.alert('Something went wrong', 'We couldn\'t save your income. Please try again.');
@@ -183,15 +205,28 @@ export default function Profile() {
 
             await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
 
-            // Schedule an OS-level midnight notification for the next payday so
-            // the user is alerted at 00:00 even if the app is closed.
-            schedulePaydayMidnightNotification(
-                nextPayday,
-                normalizedValue,
-                currencySymbol,
-            ).catch(() => {});
+            if (isIrregular) {
+                // Cancel any previously-scheduled payday push — there's no payday now.
+                cancelPaydayMidnightNotification().catch(() => {});
+                Alert.alert(
+                    'Income Updated',
+                    rawAmount > 0
+                        ? `Saved as ${formatMoney(rawAmount, currencyCode as CurrencyCode)}/month estimate\nLog actual income via Add Cash`
+                        : `Saved — wallet stretches across ${stretchHorizonDays} days\nLog income via Add Cash when received`,
+                );
+            } else {
+                // Schedule the OS-level midnight notification for the next payday.
+                schedulePaydayMidnightNotification(
+                    nextPayday,
+                    normalizedValue,
+                    currencySymbol,
+                ).catch(() => {});
+                Alert.alert(
+                    'Income Updated',
+                    `Saved as ${formatMoney(normalizedValue, currencyCode as CurrencyCode)}/month\nNext Payday: ${nextPayday.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })}`,
+                );
+            }
 
-            Alert.alert('Income Updated', `Saved as ${formatMoney(normalizedValue, currencyCode as CurrencyCode)}/month\nNext Payday: ${nextPayday.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })}`);
             setLoading(false);
         } catch (err) {
             console.error('Save income error:', err);
@@ -701,16 +736,18 @@ export default function Profile() {
                         </View>
                     </View>
 
-                    {/* Amount Input */}
+                    {/* Amount Input — label + placeholder change for irregular users */}
                     <View style={styles.inputGroup}>
                         <Text style={styles.label}>
-                            {payFrequency === 'ondemand' ? 'Expected Monthly Amount' : `Amount per ${payFrequency === 'biweekly' ? 'Pay Period' : payFrequency === 'weekly' ? 'Week' : 'Month'}`}
+                            {isIrregularFrequency(payFrequency)
+                                ? 'Rough monthly estimate (optional)'
+                                : `Amount per ${payFrequency === 'biweekly' ? 'Pay Period' : payFrequency === 'weekly' ? 'Week' : 'Month'}`}
                         </Text>
                         <View style={styles.inputWithPrefix}>
                             <Text style={styles.prefix}>{currencySymbol}</Text>
                             <TextInput
                                 style={[styles.input, styles.inputWithPrefixField]}
-                                placeholder="0.00"
+                                placeholder={isIrregularFrequency(payFrequency) ? 'e.g. 1200 (or leave blank)' : '0.00'}
                                 placeholderTextColor="#666666"
                                 value={incomeAmount}
                                 onChangeText={setIncomeAmount}
@@ -724,8 +761,38 @@ export default function Profile() {
                         </View>
                     </View>
 
-                    {/* Normalized Preview */}
-                    {normalizedMonthly > 0 && payFrequency !== 'monthly' && (
+                    {/* Stretch Horizon — only when irregular AND amount blank/zero */}
+                    {isIrregularFrequency(payFrequency) && (parseFloat(incomeAmount) || 0) <= 0 && (
+                        <View style={styles.inputGroup}>
+                            <Text style={styles.label}>Stretch this for</Text>
+                            <View style={styles.inputWithPrefix}>
+                                <TextInput
+                                    style={[styles.input, styles.inputWithPrefixField]}
+                                    placeholder="30"
+                                    placeholderTextColor="#666666"
+                                    value={String(stretchHorizonDays)}
+                                    onChangeText={(t) => {
+                                        const cleaned = t.replace(/[^0-9]/g, '');
+                                        const n = parseInt(cleaned, 10);
+                                        if (cleaned === '') {
+                                            setStretchHorizonDays(0);
+                                        } else if (Number.isFinite(n) && n >= 1 && n <= 365) {
+                                            setStretchHorizonDays(n);
+                                        }
+                                    }}
+                                    keyboardType="number-pad"
+                                    returnKeyType="done"
+                                    inputAccessoryViewID={Platform.OS === 'ios' ? inputAccessoryViewID : undefined}
+                                    accessible={true}
+                                    accessibilityLabel="Stretch horizon in days"
+                                />
+                                <Text style={styles.prefix}>days</Text>
+                            </View>
+                        </View>
+                    )}
+
+                    {/* Normalized Preview — hidden for irregular */}
+                    {!isIrregularFrequency(payFrequency) && normalizedMonthly > 0 && payFrequency !== 'monthly' && (
                         <View style={styles.normalizedPreview}>
                             <Text style={styles.normalizedLabel}>Monthly equivalent</Text>
                             <Text style={styles.normalizedValue}>
@@ -734,58 +801,64 @@ export default function Profile() {
                         </View>
                     )}
 
-                    {/* Pay Day Selector */}
-                    <View style={styles.inputGroup}>
-                        <Text style={styles.label}>Pay Day</Text>
-                        <Pressable
-                            style={styles.dropdown}
-                            onPress={() => setPayDayModalVisible(true)}
-                            accessible={true}
-                            accessibilityRole="button"
-                            accessibilityLabel="Select pay day"
-                        >
-                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                                <CalendarIcon size={18} color="#10B981" />
-                                <Text style={styles.dropdownText}>
-                                    {getOrdinalSuffix(payDay)} of each month
+                    {/* Pay Day Selector — hidden for irregular */}
+                    {!isIrregularFrequency(payFrequency) && (
+                        <View style={styles.inputGroup}>
+                            <Text style={styles.label}>Pay Day</Text>
+                            <Pressable
+                                style={styles.dropdown}
+                                onPress={() => setPayDayModalVisible(true)}
+                                accessible={true}
+                                accessibilityRole="button"
+                                accessibilityLabel="Select pay day"
+                            >
+                                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                                    <CalendarIcon size={18} color="#10B981" />
+                                    <Text style={styles.dropdownText}>
+                                        {getOrdinalSuffix(payDay)} of each month
+                                    </Text>
+                                </View>
+                                <ChevronDown size={20} color="#888888" />
+                            </Pressable>
+                        </View>
+                    )}
+
+                    {/* Working Days Toggle — hidden for irregular */}
+                    {!isIrregularFrequency(payFrequency) && (
+                        <View style={styles.toggleRow}>
+                            <View style={{ flex: 1 }}>
+                                <Text style={styles.toggleLabel}>Only on Working Days</Text>
+                                <Text style={styles.toggleHint}>Shifts payday if it falls on a weekend or holiday</Text>
+                            </View>
+                            <Switch
+                                value={workingDaysOnly}
+                                onValueChange={setWorkingDaysOnly}
+                                trackColor={{ false: '#333333', true: '#10B981' }}
+                                thumbColor={workingDaysOnly ? '#FFFFFF' : '#666666'}
+                                accessible={true}
+                                accessibilityRole="switch"
+                                accessibilityLabel="Only pay on working days"
+                            />
+                        </View>
+                    )}
+
+                    {/* Next Payday Display — hidden for irregular */}
+                    {!isIrregularFrequency(payFrequency) && (
+                        <View style={styles.nextPaydayCard}>
+                            <CalendarIcon size={16} color="#10B981" />
+                            <View style={{ flex: 1 }}>
+                                <Text style={styles.nextPaydayLabel}>Next Payday</Text>
+                                <Text style={styles.nextPaydayDate}>
+                                    {nextPayday.toLocaleDateString('en-GB', {
+                                        weekday: 'long',
+                                        day: 'numeric',
+                                        month: 'long',
+                                        year: 'numeric',
+                                    })}
                                 </Text>
                             </View>
-                            <ChevronDown size={20} color="#888888" />
-                        </Pressable>
-                    </View>
-
-                    {/* Working Days Toggle */}
-                    <View style={styles.toggleRow}>
-                        <View style={{ flex: 1 }}>
-                            <Text style={styles.toggleLabel}>Only on Working Days</Text>
-                            <Text style={styles.toggleHint}>Shifts payday if it falls on a weekend or holiday</Text>
                         </View>
-                        <Switch
-                            value={workingDaysOnly}
-                            onValueChange={setWorkingDaysOnly}
-                            trackColor={{ false: '#333333', true: '#10B981' }}
-                            thumbColor={workingDaysOnly ? '#FFFFFF' : '#666666'}
-                            accessible={true}
-                            accessibilityRole="switch"
-                            accessibilityLabel="Only pay on working days"
-                        />
-                    </View>
-
-                    {/* Next Payday Display */}
-                    <View style={styles.nextPaydayCard}>
-                        <CalendarIcon size={16} color="#10B981" />
-                        <View style={{ flex: 1 }}>
-                            <Text style={styles.nextPaydayLabel}>Next Payday</Text>
-                            <Text style={styles.nextPaydayDate}>
-                                {nextPayday.toLocaleDateString('en-GB', {
-                                    weekday: 'long',
-                                    day: 'numeric',
-                                    month: 'long',
-                                    year: 'numeric',
-                                })}
-                            </Text>
-                        </View>
-                    </View>
+                    )}
 
                     <Pressable
                         style={[styles.saveButton, loading && styles.buttonDisabled]}
@@ -850,21 +923,39 @@ export default function Profile() {
 
                     <Pressable
                         style={styles.siriShortcutCard}
-                        onPress={() => {
+                        onPress={() => setSiriSheetOpen(true)}
+                        accessible={true}
+                        accessibilityRole="button"
+                        accessibilityLabel="Set up Siri Shortcut for Quick Expense or Quick Subscription"
+                    >
+                        <Text style={styles.siriShortcutEmoji}>🎙️</Text>
+                        <View style={{ flex: 1 }}>
+                            <Text style={styles.siriShortcutTitle}>Siri Shortcuts</Text>
+                            <Text style={styles.siriShortcutHint}>
+                                Set up "Hey Siri, log expense" or "Hey Siri, add subscription" — works even when the app is closed.
+                            </Text>
+                        </View>
+                    </Pressable>
+
+                    <Pressable
+                        style={styles.siriShortcutCard}
+                        onPress={async () => {
+                            if (!user?.id) return;
+                            await resetAllNudges(user.id);
                             Alert.alert(
-                                'Set up Quick Expense',
-                                'Open the iPhone Shortcuts app, create a new shortcut, search for Stash AI, tap Quick Expense, then name it whatever you want, like Log Expense.',
+                                'Tips reset',
+                                'All in-app feature tips will show again the next time you visit those screens.',
                             );
                         }}
                         accessible={true}
                         accessibilityRole="button"
-                        accessibilityLabel="Set up Siri Shortcut for Quick Expense"
+                        accessibilityLabel="Reset feature tips"
                     >
-                        <Text style={styles.siriShortcutEmoji}>🎙️</Text>
+                        <Text style={styles.siriShortcutEmoji}>💡</Text>
                         <View style={{ flex: 1 }}>
-                            <Text style={styles.siriShortcutTitle}>Siri Shortcut: Quick Expense</Text>
+                            <Text style={styles.siriShortcutTitle}>Reset feature tips</Text>
                             <Text style={styles.siriShortcutHint}>
-                                Open Shortcuts on your iPhone, create a new shortcut, search Stash AI, choose Quick Expense, and name it something like Log Expense.
+                                Show the dismissed in-app tips again — useful if you want to rediscover hidden features.
                             </Text>
                         </View>
                     </Pressable>
@@ -904,6 +995,11 @@ export default function Profile() {
                     visible={exportModalVisible}
                     onClose={() => setExportModalVisible(false)}
                     currencySymbol={currencySymbol}
+                />
+
+                <SiriShortcutSetupSheet
+                    visible={siriSheetOpen}
+                    onClose={() => setSiriSheetOpen(false)}
                 />
 
                 {/* Got Feedback? Card */}

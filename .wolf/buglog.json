@@ -2604,6 +2604,693 @@
       "related_bugs": [],
       "occurrences": 1,
       "last_seen": "2026-04-30T15:00:00.000Z"
+    },
+    {
+      "id": "bug-153",
+      "timestamp": "2026-04-30T15:44:29.308Z",
+      "error_message": "Significant refactor of ",
+      "file": "context/AuthContext.tsx",
+      "root_cause": "5 lines replaced/restructured",
+      "fix": "Rewrote 25\u219229 lines (5 removed)",
+      "tags": [
+        "auto-detected",
+        "refactor",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-04-30T15:44:29.308Z"
+    },
+    {
+      "id": "bug-154",
+      "timestamp": "2026-04-30T16:00:00.000Z",
+      "error_message": "Google Sign-In: account picker shows, user selects account, but returns to sign-in page with no session established",
+      "file": "context/AuthContext.tsx",
+      "root_cause": "signInWithGoogle manually extracted ?code= from the callback URL and passed only the code string to exchangeCodeForSession. If Supabase encodes the token differently (hash fragment, extra params, or URL-encoded edge cases), url.searchParams.get('code') returns null and the function silently returns { error: null } with no session established. The onAuthStateChange never fires so user stays on login screen.",
+      "fix": "Pass result.url (the full callback URL) directly to exchangeCodeForSession instead of extracting ?code= manually. The Supabase JS client parses the full URL internally, handles both PKCE query params and implicit hash fragments, and correctly verifies the PKCE code verifier. Added console.error logging for exchangeCodeForSession failures so silent failures are now visible.",
+      "tags": [
+        "google-oauth",
+        "pkce",
+        "auth",
+        "supabase",
+        "silent-failure",
+        "expo-web-browser"
+      ],
+      "related_bugs": [
+        "bug-151"
+      ],
+      "occurrences": 1,
+      "last_seen": "2026-04-30T16:00:00.000Z"
+    },
+    {
+      "id": "bug-155",
+      "timestamp": "2026-05-01T02:37:09.159Z",
+      "error_message": "Type error",
+      "file": "__tests__/payCycle.test.ts",
+      "root_cause": "Missing or incorrect type annotation",
+      "fix": "Added type assertion/annotation",
+      "tags": [
+        "auto-detected",
+        "type-fix",
+        "ts"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-05-01T02:37:09.159Z"
+    },
+    {
+      "id": "bug-156",
+      "timestamp": "2026-05-01T02:38:15.043Z",
+      "error_message": "Significant refactor of ",
+      "file": "hooks/useChatContext.ts",
+      "root_cause": "2 lines replaced/restructured",
+      "fix": "Rewrote 6\u21928 lines (2 removed) | Also: // Fetch this month's spending; .select('amount')",
+      "tags": [
+        "auto-detected",
+        "refactor",
+        "ts"
+      ],
+      "related_bugs": [],
+      "occurrences": 2,
+      "last_seen": "2026-05-01T02:38:29.590Z"
+    },
+    {
+      "id": "bug-157",
+      "timestamp": "2026-05-01T02:38:43.813Z",
+      "error_message": "Incorrect value in code",
+      "file": "app/(tabs)/chat.tsx",
+      "root_cause": "Had '../../components/ProPaywallModal'",
+      "fix": "Changed to '../../utils/payCycle'",
+      "tags": [
+        "auto-detected",
+        "wrong-value",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-05-01T02:38:43.813Z"
+    },
+    {
+      "id": "bug-158",
+      "timestamp": "2026-05-01T02:39:15.410Z",
+      "error_message": "Significant refactor of ",
+      "file": "app/(tabs)/chat.tsx",
+      "root_cause": "7 lines replaced/restructured",
+      "fix": "Rewrote 25\u219242 lines (7 removed)",
+      "tags": [
+        "auto-detected",
+        "refactor",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-05-01T02:39:15.410Z"
+    },
+    {
+      "id": "bug-159",
+      "timestamp": "2026-05-01T12:00:00.000Z",
+      "error_message": "Daily Safe to Spend showed \u00a3600 (= monthly budget) when wallet had \u00a3800, on the last day of the month. User: 'showing my safe to spend was 600 when I had 800 because the next day was a new month and my budget was 600'.",
+      "file": "utils/payCycle.ts, hooks/useChatContext.ts, app/(tabs)/chat.tsx",
+      "root_cause": "Three sites computed safe-to-spend by dividing the remaining budget by daysRemaining, where daysRemaining was anchored to the calendar month rather than the user's actual pay cycle. (1) utils/payCycle.ts had a no-config fallback to first-of-next-month, so on April 30 daysRemaining=1 and \u00a3600/1=\u00a3600. (2) hooks/useChatContext.ts and (3) app/(tabs)/chat.tsx fetchContext both did inline `Math.max(1, lastDayOfMonth - today + 1)` and never even SELECTED pay_day/next_payday/working_days_only from the profile, so even fully-configured users hit the bug in chat contexts.",
+      "fix": "(1) Changed payCycle.ts fallback from 1st-of-next-month -> DEFAULT_MONTHLY_PAY_DAY=25 (matches profile.tsx default and most common UK monthly payday). (2) useChatContext.ts now selects pay_day, next_payday, working_days_only and uses getPayCycle(profile, now); also splits monthSpent (for AI context) from cycleSpent (for safe-to-spend math). (3) chat.tsx fetchContext applies the same fix. (4) Added regression tests to __tests__/payCycle.test.ts including the user's exact scenario. Verified: 61 jest tests pass, tsc --noEmit clean.",
+      "tags": [
+        "safe-to-spend",
+        "payday",
+        "pay-cycle",
+        "calendar-month",
+        "user-reported",
+        "chat",
+        "dashboard"
+      ],
+      "related_bugs": [
+        "bug-152",
+        "bug-156",
+        "bug-157",
+        "bug-158"
+      ],
+      "occurrences": 1,
+      "last_seen": "2026-05-01T12:00:00.000Z"
+    },
+    {
+      "id": "bug-160",
+      "timestamp": "2026-05-01T02:45:26.280Z",
+      "error_message": "When a user uploads their bank statement during onboarding, every detected subscription is forced to the 1st of next month instead of its actual billing date.",
+      "file": "components/onboarding/OnboardingFlow.tsx",
+      "root_cause": "bug-152 was only fixed in BankImportScreen.handleApplyToProfile. The parallel onboarding path in OnboardingFlow.tsx still computed `nextMonthFirst.setMonth(month+1, 1)` as a fallback and applied that single value to every detected subscription via `next_due_date: sub.next_due_date || fallbackDueDate`. It also stored `billing_day: today.getDate()` (the import day) and `next_billing_date: sub.next_due_date || subRows[0]?.next_due_date` (the first row's date as a fallback for ALL rows). The analyzer mapper in `handleAnalyseStatements` also dropped `last_transaction_date` so even when Gemini did return it, the resolver had nothing to roll forward from.",
+      "fix": "1) Imported `resolveBillingSchedule` from lib/importBillingSchedule. 2) Added `last_transaction_date?: string | null` to `ImportedSubscription` and preserved it in the `analysis.subscriptions.map(...)` transformer. 3) Replaced the `nextMonthFirst`/`fallbackDueDate` block with `resolvedSubs = selectedImportedSubscriptions.map(sub => ({ sub, schedule: resolveBillingSchedule(sub) }))`. 4) Both the recurring_payments upsert and the subscriptions insert now consume `schedule.nextBillingDate` and `schedule.billingDay`. The fallback path inside resolveBillingSchedule rolls from `now` by ONE CYCLE preserving day-of-month, never to first-of-next-month.",
+      "tags": [
+        "subscriptions",
+        "bank-import",
+        "onboarding",
+        "billing-date",
+        "regression"
+      ],
+      "related_bugs": [
+        "bug-152"
+      ],
+      "occurrences": 1,
+      "last_seen": "2026-05-01T02:45:26.280Z"
+    },
+    {
+      "id": "bug-161",
+      "timestamp": "2026-05-01T02:50:48.737Z",
+      "error_message": "Null/undefined access in ",
+      "file": "lib/subscription.ts",
+      "root_cause": "Property access on potentially null/undefined value",
+      "fix": "Added null safety (optional chaining or null check)",
+      "tags": [
+        "auto-detected",
+        "null-safety",
+        "ts"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-05-01T02:50:48.737Z"
+    },
+    {
+      "id": "bug-162",
+      "timestamp": "2026-05-01T02:50:54.136Z",
+      "error_message": "Incorrect value in code",
+      "file": "components/SubscriptionCarousel.tsx",
+      "root_cause": "Had 'expo-haptics'",
+      "fix": "Changed to '@react-navigation/native'",
+      "tags": [
+        "auto-detected",
+        "wrong-value",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-05-01T02:50:54.136Z"
+    },
+    {
+      "id": "bug-163",
+      "timestamp": "2026-05-01T02:51:33.723Z",
+      "error_message": "Type error",
+      "file": "lib/subscriptionDetector.ts",
+      "root_cause": "Missing or incorrect type annotation",
+      "fix": "Added type assertion/annotation",
+      "tags": [
+        "auto-detected",
+        "type-fix",
+        "ts"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-05-01T02:51:33.723Z"
+    },
+    {
+      "id": "bug-164",
+      "timestamp": "2026-05-01T13:00:00.000Z",
+      "error_message": "Stash Pro subscription does not appear in the SubscriptionCarousel after subscribing. User: 'I'm subscribed to stash pro and for some reason it didn't add it to my subscription list'.",
+      "file": "lib/subscription.ts, components/SubscriptionCarousel.tsx, supabase/migrations/20260501000000_subscriptions_user_writes_rls.sql",
+      "root_cause": "Three compounding bugs. (1) lib/subscription.ts::syncStashProSubscription called supabase upsert/update/delete WITHOUT checking the returned { error } object. If a write failed (RLS denial, transient network, constraint), the failure was silently swallowed AND the in-memory _lastSyncedProState cache was set to 'synced' (line 659), so every future call short-circuited and the row was never retried until app reinstall. (2) syncStashProSubscription never broadcast notifySubscriptionsChanged(), so the SubscriptionCarousel only learned about the new row on remount. The dashboard paywall path bumps a subRefreshKey to force a remount, but every other paywall entry point (chat, audit, AIWhisper, upgrade screen) leaves the carousel stale forever. (3) supabase/migrations/20260414000100_subscriptions_rls.sql created ONLY a SELECT policy on the subscriptions table, on the assumption all writes would go through service-role webhooks. In reality the codebase has many client-side writers (syncStashProSubscription, BankImportScreen.handleApplyToProfile, SubscriptionCarousel add/edit/delete, confirmSubscription) \u2014 if RLS was applied to the live table, every one of those silently failed. Also, syncStashProSubscription was writing category: 'Software' which is outside the canonical 10-category list defined in constants/Categories.ts.",
+      "fix": "(1) syncStashProSubscription now captures { error } from each upsert/update/delete; on any error it logs with [subscription-sync-failed] tag, sets allWritesOk=false, and skips the _lastSyncedProState cache update so the next call retries. On success it calls notifySubscriptionsChanged() so all SubscriptionCarousel listeners refetch immediately \u2014 covering every paywall entry point uniformly, not just the dashboard's key-bump hack. Also changed category from 'Software' to 'Subscriptions' (canonical). (2) Added useFocusEffect to SubscriptionCarousel as a defensive net so navigating to the dashboard always re-pulls the latest list, covering races where the notify event fired before the carousel had mounted. (3) New migration 20260501000000_subscriptions_user_writes_rls.sql adds idempotent INSERT/UPDATE/DELETE RLS policies scoped to auth.uid() = user_id, mirroring the goals/pots/transactions pattern. Service-role webhooks still bypass RLS unchanged. Verified: tsc clean, 61 jest tests pass.",
+      "tags": [
+        "stash-pro",
+        "subscriptions",
+        "carousel",
+        "rls",
+        "silent-error",
+        "user-reported",
+        "revenuecat"
+      ],
+      "related_bugs": [
+        "bug-2",
+        "bug-7",
+        "bug-160"
+      ],
+      "occurrences": 1,
+      "last_seen": "2026-05-01T13:00:00.000Z"
+    },
+    {
+      "id": "bug-165",
+      "timestamp": "2026-05-01T02:55:25.111Z",
+      "error_message": "Significant refactor of ",
+      "file": "components/SubscriptionCarousel.tsx",
+      "root_cause": "2 lines replaced/restructured",
+      "fix": "Rewrote 37\u219257 lines (2 removed)",
+      "tags": [
+        "auto-detected",
+        "refactor",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-05-01T02:55:25.111Z"
+    },
+    {
+      "id": "bug-166",
+      "timestamp": "2026-05-01T02:56:13.560Z",
+      "error_message": "CSS fix: color, fontFamily",
+      "file": "components/SubscriptionCarousel.tsx",
+      "root_cause": "color: '#10B981', \u2192 '#E5E7EB',; fontFamily: 'Inter_600SemiBold', \u2192 'Inter_400Regular',",
+      "fix": "Changed color: '#10B981', \u2192 '#E5E7EB',; fontFamily: 'Inter_600SemiBold', \u2192 'Inter_400Regular',",
+      "tags": [
+        "auto-detected",
+        "style-fix",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-05-01T02:56:13.560Z"
+    },
+    {
+      "id": "bug-167",
+      "timestamp": "2026-05-01T02:57:18.172Z",
+      "error_message": "Type error",
+      "file": "app/_layout.tsx",
+      "root_cause": "Missing or incorrect type annotation",
+      "fix": "Added type assertion/annotation",
+      "tags": [
+        "auto-detected",
+        "type-fix",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-05-01T02:57:18.172Z"
+    },
+    {
+      "id": "bug-168",
+      "timestamp": "2026-05-06T12:37:20.070Z",
+      "error_message": "Null/undefined access in ",
+      "file": "utils/paydayLogic.ts",
+      "root_cause": "Property access on potentially null/undefined value",
+      "fix": "Added null safety (optional chaining or null check)",
+      "tags": [
+        "auto-detected",
+        "null-safety",
+        "ts"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-05-06T12:37:20.070Z"
+    },
+    {
+      "id": "bug-169",
+      "timestamp": "2026-05-06T12:38:27.368Z",
+      "error_message": "Type error",
+      "file": "__tests__/payCycle.test.ts",
+      "root_cause": "Missing or incorrect type annotation",
+      "fix": "Added type assertion/annotation",
+      "tags": [
+        "auto-detected",
+        "type-fix",
+        "ts"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-05-06T12:38:27.368Z"
+    },
+    {
+      "id": "bug-170",
+      "timestamp": "2026-05-06T12:39:33.544Z",
+      "error_message": "Null/undefined access in ",
+      "file": "hooks/useDashboardData.ts",
+      "root_cause": "Property access on potentially null/undefined value",
+      "fix": "Added null safety (optional chaining or null check)",
+      "tags": [
+        "auto-detected",
+        "null-safety",
+        "ts"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-05-06T12:39:33.544Z"
+    },
+    {
+      "id": "bug-171",
+      "timestamp": "2026-05-06T12:40:47.036Z",
+      "error_message": "Type error",
+      "file": "hooks/useChatContext.ts",
+      "root_cause": "Missing or incorrect type annotation",
+      "fix": "Added type assertion/annotation | Also: const { safeToSpend, pots, goals, region, currencySymbol, mo; const incomeFraming = isIrregularIncome",
+      "tags": [
+        "auto-detected",
+        "type-fix",
+        "ts"
+      ],
+      "related_bugs": [],
+      "occurrences": 2,
+      "last_seen": "2026-05-06T12:41:27.478Z"
+    },
+    {
+      "id": "bug-172",
+      "timestamp": "2026-05-06T12:41:00.601Z",
+      "error_message": "Null/undefined access in ",
+      "file": "hooks/useChatContext.ts",
+      "root_cause": "Property access on potentially null/undefined value",
+      "fix": "Added null safety (optional chaining or null check)",
+      "tags": [
+        "auto-detected",
+        "null-safety",
+        "ts"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-05-06T12:41:00.601Z"
+    },
+    {
+      "id": "bug-173",
+      "timestamp": "2026-05-06T12:42:16.169Z",
+      "error_message": "Type error",
+      "file": "app/(tabs)/chat.tsx",
+      "root_cause": "Missing or incorrect type annotation",
+      "fix": "Added type assertion/annotation",
+      "tags": [
+        "auto-detected",
+        "type-fix",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-05-06T12:42:16.169Z"
+    },
+    {
+      "id": "bug-174",
+      "timestamp": "2026-05-06T12:44:06.743Z",
+      "error_message": "Missing await",
+      "file": "__tests__/paydayTrigger.test.ts",
+      "root_cause": "Async call without await \u2014 returned Promise instead of value",
+      "fix": "Added await to async call",
+      "tags": [
+        "auto-detected",
+        "async-fix",
+        "ts"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-05-06T12:44:06.743Z"
+    },
+    {
+      "id": "bug-175",
+      "timestamp": "2026-05-06T12:44:17.720Z",
+      "error_message": "Incorrect value in code",
+      "file": "lib/paydayTrigger.ts",
+      "root_cause": "Had './notificationService'",
+      "fix": "Changed to '../utils/paydayLogic'",
+      "tags": [
+        "auto-detected",
+        "wrong-value",
+        "ts"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-05-06T12:44:17.720Z"
+    },
+    {
+      "id": "bug-176",
+      "timestamp": "2026-05-06T12:44:25.854Z",
+      "error_message": "Type error",
+      "file": "lib/paydayTrigger.ts",
+      "root_cause": "Missing or incorrect type annotation",
+      "fix": "Added type assertion/annotation",
+      "tags": [
+        "auto-detected",
+        "type-fix",
+        "ts"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-05-06T12:44:25.854Z"
+    },
+    {
+      "id": "bug-177",
+      "timestamp": "2026-05-06T12:45:11.745Z",
+      "error_message": "Type error",
+      "file": "__tests__/paydayTrigger.test.ts",
+      "root_cause": "Missing or incorrect type annotation",
+      "fix": "Added type assertion/annotation",
+      "tags": [
+        "auto-detected",
+        "type-fix",
+        "ts"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-05-06T12:45:11.745Z"
+    },
+    {
+      "id": "bug-178",
+      "timestamp": "2026-05-06T12:46:04.249Z",
+      "error_message": "CSS fix: label",
+      "file": "app/(tabs)/profile.tsx",
+      "root_cause": "label: 'On-demand', value: 'ondemand' \u2192 'Irregular', value: 'ondemand'",
+      "fix": "Changed label: 'On-demand', value: 'ondemand' \u2192 'Irregular', value: 'ondemand'",
+      "tags": [
+        "auto-detected",
+        "style-fix",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-05-06T12:46:04.249Z"
+    },
+    {
+      "id": "bug-179",
+      "timestamp": "2026-05-06T12:46:21.107Z",
+      "error_message": "Type error",
+      "file": "app/(tabs)/profile.tsx",
+      "root_cause": "Missing or incorrect type annotation",
+      "fix": "Added type assertion/annotation",
+      "tags": [
+        "auto-detected",
+        "type-fix",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-05-06T12:46:21.107Z"
+    },
+    {
+      "id": "bug-180",
+      "timestamp": "2026-05-06T12:46:41.373Z",
+      "error_message": "Significant refactor of ",
+      "file": "app/(tabs)/profile.tsx",
+      "root_cause": "13 lines replaced/restructured",
+      "fix": "Rewrote 56\u219281 lines (13 removed)",
+      "tags": [
+        "auto-detected",
+        "refactor",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-05-06T12:46:41.373Z"
+    },
+    {
+      "id": "bug-181",
+      "timestamp": "2026-05-06T15:28:39.051Z",
+      "error_message": "Significant refactor of ",
+      "file": "app/(tabs)/profile.tsx",
+      "root_cause": "8 lines replaced/restructured",
+      "fix": "Rewrote 85\u2192123 lines (8 removed)",
+      "tags": [
+        "auto-detected",
+        "refactor",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-05-06T15:28:39.051Z"
+    },
+    {
+      "id": "bug-182",
+      "timestamp": "2026-05-06T15:32:19.469Z",
+      "error_message": "Wrong return value",
+      "file": "components/onboarding/OnboardingFlow.tsx",
+      "root_cause": "Was returning: parseFloat(formData.monthly_income) > 0 &&",
+      "fix": "Now returns: incomeOK && parseFloat(formData.current_balance) >",
+      "tags": [
+        "auto-detected",
+        "return-value",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-05-06T15:32:19.469Z"
+    },
+    {
+      "id": "bug-183",
+      "timestamp": "2026-05-06T15:32:40.721Z",
+      "error_message": "Null/undefined access in ",
+      "file": "components/onboarding/OnboardingFlow.tsx",
+      "root_cause": "Property access on potentially null/undefined value",
+      "fix": "Added null safety (optional chaining or null check) | Also: pay_day: isIrregular; ? null",
+      "tags": [
+        "auto-detected",
+        "null-safety",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 2,
+      "last_seen": "2026-05-06T15:33:33.153Z"
+    },
+    {
+      "id": "bug-184",
+      "timestamp": "2026-05-06T15:33:17.428Z",
+      "error_message": "Significant refactor of ",
+      "file": "components/onboarding/OnboardingFlow.tsx",
+      "root_cause": "3 lines replaced/restructured",
+      "fix": "Rewrote 6\u219210 lines (3 removed)",
+      "tags": [
+        "auto-detected",
+        "refactor",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-05-06T15:33:17.428Z"
+    },
+    {
+      "id": "bug-185",
+      "timestamp": "2026-05-06T15:34:54.282Z",
+      "error_message": "Significant refactor of ",
+      "file": "components/BalanceHeader.tsx",
+      "root_cause": "3 lines replaced/restructured",
+      "fix": "Rewrote 34\u219244 lines (3 removed)",
+      "tags": [
+        "auto-detected",
+        "refactor",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-05-06T15:34:54.282Z"
+    },
+    {
+      "id": "bug-186",
+      "timestamp": "2026-05-06T15:35:01.486Z",
+      "error_message": "CSS fix: fontSize, fontFamily",
+      "file": "components/BalanceHeader.tsx",
+      "root_cause": "fontSize: 64, \u2192 12,; fontFamily: 'Inter_700Bold', \u2192 'Inter_400Regular',",
+      "fix": "Changed fontSize: 64, \u2192 12,; fontFamily: 'Inter_700Bold', \u2192 'Inter_400Regular',",
+      "tags": [
+        "auto-detected",
+        "style-fix",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-05-06T15:35:01.486Z"
+    },
+    {
+      "id": "bug-187",
+      "timestamp": "2026-05-06T15:36:24.341Z",
+      "error_message": "Type error",
+      "file": "app/(tabs)/calendar.tsx",
+      "root_cause": "Missing or incorrect type annotation",
+      "fix": "Added type assertion/annotation",
+      "tags": [
+        "auto-detected",
+        "type-fix",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-05-06T15:36:24.341Z"
+    },
+    {
+      "id": "bug-188",
+      "timestamp": "2026-05-06T15:37:14.981Z",
+      "error_message": "Significant refactor of ",
+      "file": "app/(tabs)/calendar.tsx",
+      "root_cause": "2 lines replaced/restructured",
+      "fix": "Rewrote 48\u219271 lines (2 removed)",
+      "tags": [
+        "auto-detected",
+        "refactor",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-05-06T15:37:14.981Z"
+    },
+    {
+      "id": "bug-189",
+      "timestamp": "2026-05-06T15:38:21.809Z",
+      "error_message": "Type error",
+      "file": "supabase/functions/gemini-proxy/index.ts",
+      "root_cause": "Missing or incorrect type annotation",
+      "fix": "Added type assertion/annotation",
+      "tags": [
+        "auto-detected",
+        "type-fix",
+        "ts"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-05-06T15:38:21.809Z"
+    },
+    {
+      "id": "bug-190",
+      "timestamp": "2026-05-06T16:00:00.000Z",
+      "error_message": "Quick Subscription Siri Shortcut: 'This screen doesn't exist' shown after closing the modal",
+      "file": "app/quick-subscription.tsx (NEW), app/_layout.tsx",
+      "root_cause": "Deep link stashai://quick-subscription routed expo-router to a non-existent screen, falling back to +not-found. The QuickSubscriptionModal opened on top via the AsyncStorage flag pattern, hiding the not-found view. When the user dismissed the modal, the underlying not-found screen became visible. Quick-expense did not have this problem because it had both an app/quick-expense.tsx route file AND a Stack.Screen registration; quick-subscription had neither.",
+      "fix": "Created app/quick-subscription.tsx mirroring app/quick-expense.tsx \u2014 fires requestQuickSubscriptionOpen() and router.replace('/(tabs)') in a useEffect so the underlying screen is the dashboard. Added <Stack.Screen name=\"quick-subscription\" /> to the Stack in app/_layout.tsx alongside the existing quick-expense entry.",
+      "tags": [
+        "siri-shortcut",
+        "deep-link",
+        "expo-router",
+        "not-found",
+        "subscriptions"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-05-06T16:00:00.000Z"
+    },
+    {
+      "id": "bug-191",
+      "timestamp": "2026-05-06T22:27:33.563Z",
+      "error_message": "Significant refactor of ",
+      "file": "lib/api/geminiWrapper.ts",
+      "root_cause": "2 lines replaced/restructured",
+      "fix": "Rewrote 36\u219270 lines (2 removed) | Also: // If it's not JSON-shaped at all, return as plain; text_reply: rawResponse,",
+      "tags": [
+        "auto-detected",
+        "refactor",
+        "ts"
+      ],
+      "related_bugs": [],
+      "occurrences": 2,
+      "last_seen": "2026-05-06T22:27:54.896Z"
+    },
+    {
+      "id": "bug-192",
+      "timestamp": "2026-05-06T22:28:23.841Z",
+      "error_message": "Significant refactor of ",
+      "file": "lib/gemini_v2.ts",
+      "root_cause": "5 lines replaced/restructured",
+      "fix": "Rewrote 43\u219266 lines (5 removed)",
+      "tags": [
+        "auto-detected",
+        "refactor",
+        "ts"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-05-06T22:28:23.841Z"
+    },
+    {
+      "id": "bug-193",
+      "timestamp": "2026-05-06T22:30:00.000Z",
+      "error_message": "Atlas chat bubble rendered raw envelope text: type: chat, text_reply: Honestly, buying a \u00a312,500 Rolex by",
+      "file": "lib/api/geminiWrapper.ts, lib/gemini_v2.ts, app/(tabs)/chat.tsx",
+      "root_cause": "Gemini occasionally emits its envelope shape unquoted (YAML-ish) \u2014 e.g. \"type: chat, text_reply: Hello\". The existing stripJsonEnvelope only triggered on properly-quoted JSON or content surrounded by braces. Worse, safeParseGeminiResponse returned rawResponse unmodified when input did not start with {, short-circuiting the sanitizer entirely.",
+      "fix": "Three defensive layers: (1) Extended stripJsonEnvelope in lib/api/geminiWrapper.ts AND sanitizeReplyText in lib/gemini_v2.ts to detect unquoted and quoted-but-unbraced envelopes, greedy-match to end-of-string so commas in the reply do not truncate it, then post-strip simulation_data block and surrounding quotes/braces. (2) Made safeParseGeminiResponse always run stripJsonEnvelope on the result, even for non-{ input. (3) Exported scrubAtlasReply and wrapped the chat bubble Text children with it as a final line of defense. Nine regression tests in __tests__/atlasReplySanitizer.test.ts lock in the contract.",
+      "tags": [
+        "atlas",
+        "gemini",
+        "json-leak",
+        "envelope-stripping",
+        "chat-render",
+        "user-reported"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-05-06T22:30:00.000Z"
     }
   ]
 }

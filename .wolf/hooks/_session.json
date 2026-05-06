@@ -1,102 +1,12 @@
 {
-  "session_id": "session-2026-04-30-1532",
-  "started": "2026-04-30T14:32:57.475Z",
-  "files_read": {
-    "/Users/ammad/Downloads/STASH_AI-main/.planning/debug/pdf-import-subscription-dates.md": {
-      "count": 1,
-      "tokens": 799,
-      "first_read": "2026-04-30T14:35:04.701Z"
-    },
-    "/Users/ammad/Downloads/STASH_AI-main/supabase/functions/analyze-bank-statement/index.ts": {
-      "count": 2,
-      "tokens": 7446,
-      "first_read": "2026-04-30T14:35:24.675Z"
-    },
-    "/Users/ammad/Downloads/STASH_AI-main/components/BankImportScreen.tsx": {
-      "count": 2,
-      "tokens": 15612,
-      "first_read": "2026-04-30T14:35:29.389Z"
-    },
-    "/Users/ammad/Downloads/STASH_AI-main/lib/subscriptionBilling.ts": {
-      "count": 1,
-      "tokens": 2177,
-      "first_read": "2026-04-30T14:35:33.337Z"
-    },
-    "/Users/ammad/Downloads/STASH_AI-main/components/onboarding/OnboardingFlow.tsx": {
-      "count": 2,
-      "tokens": 22773,
-      "first_read": "2026-04-30T14:35:42.355Z"
-    },
-    "/Users/ammad/Downloads/STASH_AI-main/__tests__/subscriptionDetector.test.ts": {
-      "count": 1,
-      "tokens": 2388,
-      "first_read": "2026-04-30T14:35:43.530Z"
-    },
-    "/Users/ammad/Downloads/STASH_AI-main/lib/subscriptionDetector.ts": {
-      "count": 1,
-      "tokens": 2644,
-      "first_read": "2026-04-30T14:35:47.525Z"
-    },
-    "/Users/ammad/Downloads/STASH_AI-main/jest.config.js": {
-      "count": 1,
-      "tokens": 130,
-      "first_read": "2026-04-30T14:42:46.930Z"
-    }
-  },
-  "files_written": [
-    {
-      "file": "/Users/ammad/Downloads/STASH_AI-main/.planning/debug/pdf-import-subscription-dates.md",
-      "action": "create",
-      "tokens": 913,
-      "at": "2026-04-30T14:34:27.568Z"
-    },
-    {
-      "file": "/Users/ammad/Downloads/STASH_AI-main/supabase/functions/analyze-bank-statement/index.ts",
-      "action": "create",
-      "tokens": 15106,
-      "at": "2026-04-30T14:39:48.008Z"
-    },
-    {
-      "file": "/Users/ammad/Downloads/STASH_AI-main/components/BankImportScreen.tsx",
-      "action": "create",
-      "tokens": 15612,
-      "at": "2026-04-30T14:42:42.457Z"
-    },
-    {
-      "file": "/Users/ammad/Downloads/STASH_AI-main/lib/importBillingSchedule.ts",
-      "action": "create",
-      "tokens": 1441,
-      "at": "2026-04-30T14:43:15.308Z"
-    },
-    {
-      "file": "/Users/ammad/Downloads/STASH_AI-main/components/BankImportScreen.tsx",
-      "action": "create",
-      "tokens": 14571,
-      "at": "2026-04-30T14:45:52.295Z"
-    },
-    {
-      "file": "/Users/ammad/Downloads/STASH_AI-main/__tests__/importBillingSchedule.test.ts",
-      "action": "create",
-      "tokens": 2494,
-      "at": "2026-04-30T14:46:31.321Z"
-    },
-    {
-      "file": "/Users/ammad/Downloads/STASH_AI-main/.planning/debug/pdf-import-subscription-dates.md",
-      "action": "create",
-      "tokens": 2412,
-      "at": "2026-04-30T14:49:04.825Z"
-    }
-  ],
-  "edit_counts": {
-    ".planning/debug/pdf-import-subscription-dates.md": 2,
-    "supabase/functions/analyze-bank-statement/index.ts": 1,
-    "components/BankImportScreen.tsx": 2,
-    "lib/importBillingSchedule.ts": 1,
-    "__tests__/importBillingSchedule.test.ts": 1
-  },
-  "anatomy_hits": 8,
+  "session_id": "session-2026-05-06-2310",
+  "started": "2026-05-06T22:10:24.095Z",
+  "files_read": {},
+  "files_written": [],
+  "edit_counts": {},
+  "anatomy_hits": 0,
   "anatomy_misses": 0,
-  "repeated_reads_warned": 3,
+  "repeated_reads_warned": 0,
   "cerebrum_warnings": 0,
-  "stop_count": 2
+  "stop_count": 1
 }

@@ -3,7 +3,7 @@ import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Check, ChevronLeft, Copy, Crown, Share2, UserMinus, Users } from 'lucide-react-native';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
     ActivityIndicator,
     Alert,
@@ -21,8 +21,11 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useAuth } from '../../../context/AuthContext';
 import { useCurrency } from '../../../context/CurrencyContext';
+import { CurrencyCode, SUPPORTED_CURRENCIES, formatMoney } from '../../../constants/Currencies';
 import { emitGoalsChanged } from '../../../lib/goals';
+import { convertAmount, getExchangeRate } from '../../../lib/exchangeRates';
 import { invokeAuthedFunction } from '../../../lib/functionAuth';
+import { maybeRequestReview } from '../../../lib/reviewPrompt';
 import { supabase } from '../../../lib/supabase';
 import { KeyboardDoneBar } from '../../../components/KeyboardDoneBar';
 
@@ -37,6 +40,8 @@ interface GoalDetail {
     emoji: string;
     target_amount: number;
     current_amount: number;
+    /** ISO 4217 code the goal is denominated in. All target/current amounts are in this. */
+    currency_code: CurrencyCode;
     invite_code: string;
     target_date: string | null;
     created_at: string;
@@ -55,7 +60,12 @@ interface Contribution {
     contributor_id: string;
     display_name: string;
     is_creator: boolean;
+    /** Amount applied to the goal total, in the goal's currency. */
     amount: number;
+    /** What the contributor actually typed, in their own currency at submit time. */
+    source_amount: number;
+    source_currency: CurrencyCode;
+    exchange_rate: number;
     note: string | null;
     created_at: string;
 }
@@ -100,7 +110,7 @@ export default function SharedGoalDetailScreen() {
     const { id } = useLocalSearchParams<{ id: string }>();
     const router = useRouter();
     const { user } = useAuth();
-    const { currencySymbol } = useCurrency();
+    const { currencyCode: viewerCurrency } = useCurrency();
 
     const [goal, setGoal] = useState<GoalDetail | null>(null);
     const [contributors, setContributors] = useState<Contributor[]>([]);
@@ -115,6 +125,56 @@ export default function SharedGoalDetailScreen() {
     const [note, setNote] = useState('');
     const [submitting, setSubmitting] = useState(false);
     const [codeCopied, setCodeCopied] = useState(false);
+
+    // Currency-aware contribution state.
+    // `entryCurrency` is what the contributor is TYPING in. Default to their
+    // own profile currency so cross-region contributions feel natural.
+    // The toggle below the amount input lets them flip to the goal's currency
+    // if they want to type the exact number that lands on the goal.
+    const [entryCurrency, setEntryCurrency] = useState<CurrencyCode>(viewerCurrency);
+    const [liveRate, setLiveRate] = useState<number | null>(null);
+    const [rateLoading, setRateLoading] = useState(false);
+    const [rateError, setRateError] = useState(false);
+
+    // Goal's denominated currency, with a safe fallback for stale rows.
+    const goalCurrency: CurrencyCode = (goal?.currency_code as CurrencyCode) || viewerCurrency;
+    const isCrossCurrency = entryCurrency !== goalCurrency;
+    const viewerVsGoalDiffers = viewerCurrency !== goalCurrency;
+
+    // Pull a fresh rate whenever the entry/goal currency pair changes.
+    // Cached in lib/exchangeRates so a fast toggle doesn't hit the network.
+    useEffect(() => {
+        let cancelled = false;
+        if (!isCrossCurrency) {
+            setLiveRate(1);
+            setRateError(false);
+            setRateLoading(false);
+            return;
+        }
+        setRateLoading(true);
+        setRateError(false);
+        getExchangeRate(entryCurrency, goalCurrency)
+            .then((rate) => {
+                if (cancelled) return;
+                if (rate === null) {
+                    setLiveRate(null);
+                    setRateError(true);
+                } else {
+                    setLiveRate(rate);
+                    setRateError(false);
+                }
+            })
+            .finally(() => {
+                if (!cancelled) setRateLoading(false);
+            });
+        return () => { cancelled = true; };
+    }, [entryCurrency, goalCurrency, isCrossCurrency]);
+
+    // Reset entry currency to the viewer's preference whenever the sheet
+    // opens for a new goal, so the default stays predictable.
+    useEffect(() => {
+        setEntryCurrency(viewerCurrency);
+    }, [viewerCurrency, goal?.id]);
 
     // ── Data fetching ──────────────────────────────────────────────────────
 
@@ -208,24 +268,60 @@ export default function SharedGoalDetailScreen() {
     };
 
     const handleAddContribution = async () => {
-        const amt = parseFloat(amount);
-        if (isNaN(amt) || amt <= 0) {
+        const sourceAmt = parseFloat(amount);
+        if (isNaN(sourceAmt) || sourceAmt <= 0) {
             Alert.alert('Invalid Amount', 'Please enter an amount greater than zero.');
             return;
         }
         if (!goal || !user) return;
 
+        // Resolve the conversion rate one more time at submit time. We've been
+        // displaying a live preview but the user might have toggled and we
+        // want the rate that actually matches what we charge.
+        let rateAtSubmit: number;
+        let goalAmt: number;
+        if (entryCurrency === goalCurrency) {
+            rateAtSubmit = 1;
+            goalAmt = Math.round(sourceAmt * 100) / 100;
+        } else {
+            const conv = await convertAmount(sourceAmt, entryCurrency, goalCurrency);
+            if (!conv) {
+                Alert.alert(
+                    'Conversion unavailable',
+                    `We couldn't fetch the ${entryCurrency} → ${goalCurrency} exchange rate. Check your connection or switch the input to ${goalCurrency}.`,
+                );
+                return;
+            }
+            rateAtSubmit = conv.rate;
+            goalAmt = conv.converted;
+        }
+
+        if (goalAmt <= 0) {
+            Alert.alert('Invalid Amount', 'After conversion the contribution rounded to zero. Try a larger amount.');
+            return;
+        }
+
+        // The wallet debit on the contributor's profile is in THEIR currency
+        // (what they actually parted with). Goal-currency math stays separate.
+        const walletDebitAmount = entryCurrency === viewerCurrency
+            ? sourceAmt
+            : (await convertAmount(sourceAmt, entryCurrency, viewerCurrency))?.converted ?? sourceAmt;
+
         Keyboard.dismiss();
         setSubmitting(true);
 
         try {
-            // 1. Update goal total + log group contribution via RPC
+            // 1. Update goal total + log group contribution via RPC, with
+            //    full currency provenance so the history can show who put in what.
             const { data, error: rpcError } = await supabase.rpc(
                 'add_shared_goal_contribution',
                 {
                     p_goal_id: goal.id,
-                    p_amount: amt,
+                    p_amount: goalAmt,
                     p_note: note.trim() || null,
+                    p_source_amount: sourceAmt,
+                    p_source_currency: entryCurrency,
+                    p_exchange_rate: rateAtSubmit,
                 }
             );
 
@@ -234,10 +330,11 @@ export default function SharedGoalDetailScreen() {
                 return;
             }
 
-            // 2. Insert personal transaction so it flows through the balance trigger
+            // 2. Insert personal transaction in the contributor's WALLET currency
+            //    so the balance trigger debits the right amount on their profile.
             await supabase.from('transactions').insert({
                 user_id: user.id,
-                amount: -Math.abs(amt),
+                amount: -Math.abs(walletDebitAmount),
                 merchant: `Contributed to ${goal.name}`,
                 category: 'Goal',
                 created_at: new Date().toISOString(),
@@ -257,8 +354,8 @@ export default function SharedGoalDetailScreen() {
                 }).catch(() => {}); // non-blocking — notification failure shouldn't block UX
             }
 
-            // Check if goal is now reached
-            const newTotal = (goal.current_amount ?? 0) + amt;
+            // Check if goal is now reached (using the goal-currency amount)
+            const newTotal = (goal.current_amount ?? 0) + goalAmt;
             const goalJustReached = newTotal >= goal.target_amount && goal.current_amount < goal.target_amount;
 
             setAmount('');
@@ -268,6 +365,11 @@ export default function SharedGoalDetailScreen() {
             if (goalJustReached) {
                 await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
                 Alert.alert('🎉 Goal Reached!', `"${goal.name}" has hit its target! Amazing work team.`);
+                // Wait for the celebration alert to settle before asking for a
+                // review — gated internally to first-completion + 90-day cap.
+                setTimeout(() => {
+                    maybeRequestReview('goal_completed').catch(() => {});
+                }, 2000);
             }
 
             emitGoalsChanged({ reason: 'updated', goalId: goal.id });
@@ -285,8 +387,56 @@ export default function SharedGoalDetailScreen() {
         ? Math.min(100, Math.round((goal.current_amount / goal.target_amount) * 100))
         : 0;
 
-    const fmt = (n: number) =>
-        `${currencySymbol}${n.toLocaleString('en-GB', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}`;
+    // Goal-currency formatter — used everywhere in the goal detail UI.
+    // Falls back to the viewer's currency for legacy goals without a code.
+    const fmtGoal = useCallback(
+        (n: number) => formatMoney(n, goalCurrency),
+        [goalCurrency],
+    );
+
+    // Viewer-currency formatter — used for the "≈ in your currency" hint.
+    const fmtViewer = useCallback(
+        (n: number) => formatMoney(n, viewerCurrency),
+        [viewerCurrency],
+    );
+
+    // "≈ €1,180 in your currency" hint shown under the goal progress when the
+    // viewer's profile currency differs from the goal's. Recomputes when
+    // current_amount or target_amount changes (or rate cache refreshes).
+    const [viewerHint, setViewerHint] = useState<string | null>(null);
+    useEffect(() => {
+        let cancelled = false;
+        if (!goal || !viewerVsGoalDiffers) {
+            setViewerHint(null);
+            return;
+        }
+        Promise.all([
+            convertAmount(goal.current_amount, goalCurrency, viewerCurrency),
+            convertAmount(goal.target_amount, goalCurrency, viewerCurrency),
+        ]).then(([curr, tgt]) => {
+            if (cancelled) return;
+            if (!curr || !tgt) {
+                setViewerHint(null);
+                return;
+            }
+            setViewerHint(
+                `≈ ${fmtViewer(curr.converted)} of ${fmtViewer(tgt.converted)} in your currency`,
+            );
+        });
+        return () => { cancelled = true; };
+    }, [goal, goalCurrency, viewerCurrency, viewerVsGoalDiffers, fmtViewer]);
+
+    // Live converted-preview line shown beneath the amount input in the sheet.
+    // E.g. typing "100" with USD entry on a GBP goal shows "≈ £73.20 added to goal".
+    const sourceAmtNumeric = parseFloat(amount);
+    const previewGoalAmount = useMemo(() => {
+        if (!isCrossCurrency || liveRate === null) return null;
+        if (isNaN(sourceAmtNumeric) || sourceAmtNumeric <= 0) return null;
+        return Math.round(sourceAmtNumeric * liveRate * 100) / 100;
+    }, [isCrossCurrency, liveRate, sourceAmtNumeric]);
+
+    const entryCurrencyMeta = SUPPORTED_CURRENCIES[entryCurrency];
+    const goalCurrencyMeta = SUPPORTED_CURRENCIES[goalCurrency];
 
     // ── Loading state ──────────────────────────────────────────────────────
 
@@ -336,9 +486,17 @@ export default function SharedGoalDetailScreen() {
                     {/* Progress card */}
                     <View style={styles.progressCard}>
                         <View style={styles.amountRow}>
-                            <Text style={styles.currentAmount}>{fmt(goal.current_amount)}</Text>
-                            <Text style={styles.targetAmount}>of {fmt(goal.target_amount)}</Text>
+                            <Text style={styles.currentAmount}>{fmtGoal(goal.current_amount)}</Text>
+                            <Text style={styles.targetAmount}>of {fmtGoal(goal.target_amount)}</Text>
                         </View>
+
+                        {/* Viewer-currency hint — only shown when the viewer's
+                            profile currency differs from the goal's. Eliminates
+                            the silent "I think this is in $ but it's actually £"
+                            surprise that triggered the multi-currency rebuild. */}
+                        {viewerVsGoalDiffers && viewerHint && (
+                            <Text style={styles.viewerCurrencyHint}>{viewerHint}</Text>
+                        )}
 
                         <View style={styles.progressBarBg}>
                             <View style={[styles.progressBarFill, { width: `${percentage}%` as any }]} />
@@ -346,13 +504,18 @@ export default function SharedGoalDetailScreen() {
 
                         <View style={styles.progressMeta}>
                             <Text style={styles.percentageText}>{percentage}% complete</Text>
-                            {goal.target_date && (
-                                <Text style={styles.targetDateText}>
-                                    🗓 {new Date(goal.target_date).toLocaleDateString('en-GB', {
-                                        day: 'numeric', month: 'short', year: 'numeric'
-                                    })}
-                                </Text>
-                            )}
+                            <View style={styles.progressMetaRight}>
+                                <View style={styles.goalCurrencyBadge}>
+                                    <Text style={styles.goalCurrencyBadgeText}>{goalCurrency}</Text>
+                                </View>
+                                {goal.target_date && (
+                                    <Text style={styles.targetDateText}>
+                                        🗓 {new Date(goal.target_date).toLocaleDateString('en-GB', {
+                                            day: 'numeric', month: 'short', year: 'numeric'
+                                        })}
+                                    </Text>
+                                )}
+                            </View>
                         </View>
 
                         {percentage >= 100 && (
@@ -473,28 +636,40 @@ export default function SharedGoalDetailScreen() {
                             </View>
                         ) : (
                             <View style={styles.historyList}>
-                                {contributions.map((c) => (
-                                    <View key={c.id} style={styles.historyRow}>
-                                        <View style={[styles.historyAvatar, { backgroundColor: avatarColor(c.contributor_id) }]}>
-                                            <Text style={styles.historyAvatarInitials}>{initials(c.display_name)}</Text>
-                                        </View>
-                                        <View style={styles.historyDetails}>
-                                            <View style={styles.historyTopRow}>
-                                                <Text style={styles.historyName}>
-                                                    {c.contributor_id === user?.id ? 'You' : c.display_name.split(' ')[0]}
-                                                    {c.is_creator ? ' 👑' : ''}
-                                                </Text>
-                                                <Text style={styles.historyAmount}>
-                                                    +{fmt(c.amount)}
-                                                </Text>
+                                {contributions.map((c) => {
+                                    // Show "(typed $100)" sub-line whenever the contributor
+                                    // entered the value in a different currency than the goal.
+                                    const showSource = c.source_currency
+                                        && c.source_currency !== goalCurrency
+                                        && c.source_amount > 0;
+                                    return (
+                                        <View key={c.id} style={styles.historyRow}>
+                                            <View style={[styles.historyAvatar, { backgroundColor: avatarColor(c.contributor_id) }]}>
+                                                <Text style={styles.historyAvatarInitials}>{initials(c.display_name)}</Text>
                                             </View>
-                                            {c.note && (
-                                                <Text style={styles.historyNote}>{c.note}</Text>
-                                            )}
-                                            <Text style={styles.historyTime}>{timeAgo(c.created_at)}</Text>
+                                            <View style={styles.historyDetails}>
+                                                <View style={styles.historyTopRow}>
+                                                    <Text style={styles.historyName}>
+                                                        {c.contributor_id === user?.id ? 'You' : c.display_name.split(' ')[0]}
+                                                        {c.is_creator ? ' 👑' : ''}
+                                                    </Text>
+                                                    <Text style={styles.historyAmount}>
+                                                        +{fmtGoal(c.amount)}
+                                                    </Text>
+                                                </View>
+                                                {showSource && (
+                                                    <Text style={styles.historySource}>
+                                                        Typed {formatMoney(c.source_amount, c.source_currency)}
+                                                    </Text>
+                                                )}
+                                                {c.note && (
+                                                    <Text style={styles.historyNote}>{c.note}</Text>
+                                                )}
+                                                <Text style={styles.historyTime}>{timeAgo(c.created_at)}</Text>
+                                            </View>
                                         </View>
-                                    </View>
-                                ))}
+                                    );
+                                })}
                             </View>
                         )}
                     </View>
@@ -549,7 +724,7 @@ export default function SharedGoalDetailScreen() {
                         <View style={styles.inputGroup}>
                             <Text style={styles.inputLabel}>Amount</Text>
                             <View style={styles.inputWithPrefix}>
-                                <Text style={styles.inputPrefix}>{currencySymbol}</Text>
+                                <Text style={styles.inputPrefix}>{entryCurrencyMeta?.symbol ?? entryCurrency}</Text>
                                 <BottomSheetTextInput
                                     style={[styles.input, styles.inputPrefixed]}
                                     placeholder="0.00"
@@ -561,6 +736,79 @@ export default function SharedGoalDetailScreen() {
                                     inputAccessoryViewID={CONTRIBUTION_INPUT_ID}
                                 />
                             </View>
+
+                            {/* Currency toggle — only shown when the viewer's
+                                profile currency differs from the goal's, so
+                                same-region users don't see needless UI. */}
+                            {viewerVsGoalDiffers && (
+                                <View style={styles.currencyToggleRow}>
+                                    <Pressable
+                                        style={[
+                                            styles.currencyToggleBtn,
+                                            entryCurrency === viewerCurrency && styles.currencyToggleBtnActive,
+                                        ]}
+                                        onPress={() => setEntryCurrency(viewerCurrency)}
+                                        accessibilityRole="button"
+                                        accessibilityLabel={`Enter amount in your currency, ${viewerCurrency}`}
+                                    >
+                                        <Text
+                                            style={[
+                                                styles.currencyToggleText,
+                                                entryCurrency === viewerCurrency && styles.currencyToggleTextActive,
+                                            ]}
+                                        >
+                                            In {viewerCurrency} (yours)
+                                        </Text>
+                                    </Pressable>
+                                    <Pressable
+                                        style={[
+                                            styles.currencyToggleBtn,
+                                            entryCurrency === goalCurrency && styles.currencyToggleBtnActive,
+                                        ]}
+                                        onPress={() => setEntryCurrency(goalCurrency)}
+                                        accessibilityRole="button"
+                                        accessibilityLabel={`Enter amount in goal currency, ${goalCurrency}`}
+                                    >
+                                        <Text
+                                            style={[
+                                                styles.currencyToggleText,
+                                                entryCurrency === goalCurrency && styles.currencyToggleTextActive,
+                                            ]}
+                                        >
+                                            In {goalCurrency} (goal)
+                                        </Text>
+                                    </Pressable>
+                                </View>
+                            )}
+
+                            {/* Live converted preview — runs when the entered
+                                currency != goal currency, so the contributor
+                                always knows what their typed amount becomes
+                                on the goal total before they confirm. */}
+                            {isCrossCurrency && (
+                                <View style={styles.conversionPreview}>
+                                    {rateLoading ? (
+                                        <Text style={styles.conversionPreviewText}>
+                                            Looking up {entryCurrency} → {goalCurrency} rate…
+                                        </Text>
+                                    ) : rateError ? (
+                                        <Text style={[styles.conversionPreviewText, styles.conversionPreviewError]}>
+                                            ⚠️ Couldn't fetch the {entryCurrency} → {goalCurrency} rate. Check your connection or switch the input above to {goalCurrency}.
+                                        </Text>
+                                    ) : previewGoalAmount !== null && liveRate !== null ? (
+                                        <Text style={styles.conversionPreviewText}>
+                                            ≈ {fmtGoal(previewGoalAmount)} added to goal{'\n'}
+                                            <Text style={styles.conversionRateText}>
+                                                Rate: 1 {entryCurrency} = {liveRate.toFixed(4)} {goalCurrency}
+                                            </Text>
+                                        </Text>
+                                    ) : (
+                                        <Text style={styles.conversionPreviewText}>
+                                            Enter an amount to see the {goalCurrency} equivalent.
+                                        </Text>
+                                    )}
+                                </View>
+                            )}
                         </View>
 
                         {/* Note (optional) */}
@@ -582,14 +830,16 @@ export default function SharedGoalDetailScreen() {
                         {/* Tracking notice */}
                         <View style={styles.sheetTrackingNotice}>
                             <Text style={styles.sheetTrackingText}>
-                                📊 This records a contribution for tracking. It will also log as an expense in your own transactions.
+                                {isCrossCurrency
+                                    ? `📊 We'll convert ${entryCurrencyMeta?.code ?? entryCurrency} → ${goalCurrencyMeta?.code ?? goalCurrency} at today's rate, log the contribution against the goal, and record the spend in your wallet.`
+                                    : '📊 This records a contribution for tracking. It will also log as an expense in your own transactions.'}
                             </Text>
                         </View>
 
                         <Pressable
-                            style={[styles.submitBtn, submitting && styles.submitBtnDisabled]}
+                            style={[styles.submitBtn, (submitting || (isCrossCurrency && rateError)) && styles.submitBtnDisabled]}
                             onPress={handleAddContribution}
-                            disabled={submitting}
+                            disabled={submitting || (isCrossCurrency && rateError)}
                         >
                             {submitting ? (
                                 <ActivityIndicator color="#000000" />
@@ -598,8 +848,11 @@ export default function SharedGoalDetailScreen() {
                             )}
                         </Pressable>
                     </BottomSheetScrollView>
-                    <KeyboardDoneBar nativeID={CONTRIBUTION_INPUT_ID} />
                 </BottomSheet>
+
+                {/* Done bar lives outside <BottomSheet> so its absolute */}
+                {/* positioning pins to the screen root, not the sheet portal. */}
+                <KeyboardDoneBar nativeID={CONTRIBUTION_INPUT_ID} />
             </SafeAreaView>
         </GestureHandlerRootView>
     );
@@ -1080,5 +1333,88 @@ const styles = StyleSheet.create({
         fontSize: 16,
         fontFamily: 'Inter_700Bold',
         color: '#000000',
+    },
+    // ── Multi-currency additions ─────────────────────────────────────────────
+    viewerCurrencyHint: {
+        fontSize: 13,
+        color: '#9CA3AF',
+        fontFamily: 'Inter_400Regular',
+        marginTop: -4,
+    },
+    progressMetaRight: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 8,
+    },
+    goalCurrencyBadge: {
+        paddingHorizontal: 8,
+        paddingVertical: 2,
+        borderRadius: 6,
+        backgroundColor: '#10B98120',
+        borderWidth: 1,
+        borderColor: '#10B98140',
+    },
+    goalCurrencyBadgeText: {
+        fontSize: 11,
+        color: '#10B981',
+        fontFamily: 'Inter_600SemiBold',
+        letterSpacing: 0.5,
+    },
+    historySource: {
+        fontSize: 12,
+        color: '#9CA3AF',
+        fontFamily: 'Inter_400Regular',
+        marginTop: 2,
+    },
+    currencyToggleRow: {
+        flexDirection: 'row',
+        gap: 8,
+        marginTop: 4,
+    },
+    currencyToggleBtn: {
+        flex: 1,
+        paddingVertical: 8,
+        paddingHorizontal: 10,
+        borderRadius: 8,
+        borderWidth: 1,
+        borderColor: '#374151',
+        backgroundColor: 'transparent',
+        alignItems: 'center',
+    },
+    currencyToggleBtnActive: {
+        borderColor: '#10B981',
+        backgroundColor: '#10B98120',
+    },
+    currencyToggleText: {
+        fontSize: 12,
+        color: '#9CA3AF',
+        fontFamily: 'Inter_500Medium',
+    },
+    currencyToggleTextActive: {
+        color: '#10B981',
+        fontFamily: 'Inter_600SemiBold',
+    },
+    conversionPreview: {
+        marginTop: 8,
+        paddingHorizontal: 14,
+        paddingVertical: 10,
+        backgroundColor: '#0B1220',
+        borderRadius: 10,
+        borderWidth: 1,
+        borderColor: '#1F2937',
+    },
+    conversionPreviewText: {
+        fontSize: 13,
+        color: '#E5E7EB',
+        fontFamily: 'Inter_500Medium',
+        lineHeight: 18,
+    },
+    conversionPreviewError: {
+        color: '#FCA5A5',
+    },
+    conversionRateText: {
+        fontSize: 11,
+        color: '#6B7280',
+        fontFamily: 'Inter_400Regular',
     },
 });

@@ -6,6 +6,7 @@ import * as Haptics from 'expo-haptics';
 import { useRouter } from 'expo-router';
 import { Plus, Share2, Star, Trash2, Zap } from 'lucide-react-native';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { SUPPORTED_CURRENCIES, type CurrencyCode } from '../../../constants/Currencies';
 import { supabase } from '../../../lib/supabase';
 import {
     ActivityIndicator,
@@ -26,6 +27,9 @@ import { Goal, useGoals } from '../../../hooks/useGoals';
 import { getManualWalletBalance } from '../../../lib/wallet';
 import { canCreateGoal, FREE_LIMITS, getSubscriptionStatus } from '../../../lib/subscription';
 import { useAuth } from '../../../context/AuthContext';
+import { FeatureNudgeCard } from '../../../components/FeatureNudgeCard';
+import { useFeatureNudge } from '../../../hooks/useFeatureNudge';
+import { NUDGE_KEYS } from '../../../lib/featureNudges';
 
 export default function GoalsScreen() {
     const { goals, loading, refreshing, currencySymbol, currencyCode, refetch, addSavings, deleteGoal, setTopGoal } = useGoals();
@@ -159,6 +163,13 @@ export default function GoalsScreen() {
         );
     };
 
+    const soloGoals = goals.filter((g) => !g.is_shared);
+    const sharedGoals = goals.filter((g) => g.is_shared);
+    const shareNudge = useFeatureNudge(NUDGE_KEYS.shareGoalsWithFriends, {
+        enabled: !loading && soloGoals.length > 0 && sharedGoals.length === 0,
+        surface: 'goals_tab',
+    });
+
     const [quickAddLoading, setQuickAddLoading] = useState<string | null>(null); // `${goalId}-${amount}`
 
     const handleQuickAdd = async (goal: Goal, amount: number) => {
@@ -219,6 +230,24 @@ export default function GoalsScreen() {
                             <Text style={styles.subtitle}>Tap a goal to add savings</Text>
                         </View>
 
+                        {/* Save-with-friends nudge — shown once per user when they have a
+                            solo goal but no shared goals yet. */}
+                        {shareNudge.visible && (
+                            <FeatureNudgeCard
+                                emoji="👯"
+                                title="Saving with friends?"
+                                body="Turn any goal into a shared goal — they get an invite code and can chip in too."
+                                ctaLabel="Try it"
+                                onPressCta={() => {
+                                    shareNudge.markActed();
+                                    const target = soloGoals.find((g) => g.is_top_goal) ?? soloGoals[0];
+                                    if (target) handleConvertToShared(target);
+                                }}
+                                onDismiss={shareNudge.dismiss}
+                                variant="card"
+                            />
+                        )}
+
                         {/* Goals List */}
                         {goals.length === 0 ? (
                             <View style={styles.emptyState}>
@@ -263,6 +292,10 @@ export default function GoalsScreen() {
                                             <Text style={styles.quickAddLabel}>Quick Add:</Text>
                                             {[10, 25, 50].map((amount) => {
                                                 const key = `${goal.id}-${amount}`;
+                                                // Display the GOAL's currency symbol — for owned goals this is the user's
+                                                // currency, for shared goals others created it may differ. The amount is
+                                                // applied as-is to the goal total (in goal currency).
+                                                const goalSymbol = SUPPORTED_CURRENCIES[(goal.currency_code as CurrencyCode)]?.symbol ?? currencySymbol;
                                                 return (
                                                     <Pressable
                                                         key={amount}
@@ -271,12 +304,12 @@ export default function GoalsScreen() {
                                                         disabled={quickAddLoading !== null}
                                                         accessible={true}
                                                         accessibilityRole="button"
-                                                        accessibilityLabel={`Quick add ${currencySymbol}${amount} to ${goal.name}`}
+                                                        accessibilityLabel={`Quick add ${goalSymbol}${amount} to ${goal.name}`}
                                                     >
                                                         {quickAddLoading === key ? (
                                                             <ActivityIndicator size="small" color="#000" />
                                                         ) : (
-                                                            <Text style={styles.quickAddBtnText}>+{currencySymbol}{amount}</Text>
+                                                            <Text style={styles.quickAddBtnText}>+{goalSymbol}{amount}</Text>
                                                         )}
                                                     </Pressable>
                                                 );

@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { supabase } from '../lib/supabase';
+import { getPayCycle } from '../utils/payCycle';
+import { hasIncomeEstimate, isIrregularFrequency, useStretchMode } from '../utils/paydayLogic';
 
 interface Pot {
     id: string;
@@ -25,6 +27,10 @@ interface ChatContext {
     monthlyIncome: number;
     totalSpentThisMonth: number;
     loading: boolean;
+    // Irregular-income flags surfaced to Atlas so it adjusts framing
+    isIrregularIncome: boolean;
+    hasIncomeEstimate: boolean;
+    stretchHorizonDays: number;
 }
 
 export function useChatContext(): ChatContext {
@@ -38,6 +44,9 @@ export function useChatContext(): ChatContext {
     const [currencyCode, setCurrencyCode] = useState('USD');
     const [monthlyIncome, setMonthlyIncome] = useState(0);
     const [totalSpentThisMonth, setTotalSpentThisMonth] = useState(0);
+    const [isIrregularIncome, setIsIrregularIncome] = useState(false);
+    const [hasEstimate, setHasEstimate] = useState(false);
+    const [stretchHorizonDays, setStretchHorizonDays] = useState(30);
 
     useEffect(() => {
         async function fetchContext() {
@@ -47,10 +56,12 @@ export function useChatContext(): ChatContext {
             }
 
             try {
-                // Fetch profile
+                // Fetch profile (includes pay cycle fields so safe-to-spend
+                // spreads across the user's actual payday, not the calendar
+                // month — see __tests__/payCycle.test.ts).
                 const { data: profile } = await supabase
                     .from('profiles')
-                    .select('monthly_income, region, currency_code, currency_symbol')
+                    .select('monthly_income, region, currency_code, currency_symbol, pay_day, next_payday, working_days_only, pay_frequency, stretch_horizon_days')
                     .eq('id', user.id)
                     .single();
 
@@ -59,6 +70,9 @@ export function useChatContext(): ChatContext {
                     setRegion(profile.region || '');
                     setCurrencyCode(profile.currency_code || 'USD');
                     setCurrencySymbol(profile.currency_symbol || '$');
+                    setIsIrregularIncome(isIrregularFrequency((profile as any).pay_frequency));
+                    setHasEstimate(hasIncomeEstimate(profile));
+                    setStretchHorizonDays(Number((profile as any).stretch_horizon_days) || 30);
                 }
 
                 // Fetch pots
@@ -81,27 +95,62 @@ export function useChatContext(): ChatContext {
                     setGoals(goalsData);
                 }
 
-                // Fetch this month's spending
+                // Fetch spending. We need both calendar-month (for AI context
+                // like "you've spent X this month") AND pay-cycle (for the
+                // safe-to-spend math, which must spread the remaining budget
+                // across days-until-the-user's-next-payday).
                 const now = new Date();
                 const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
+                const payCycle = getPayCycle(profile, now);
+                const fetchFrom = new Date(
+                    Math.min(startOfMonth.getTime(), payCycle.cycleStart.getTime())
+                );
 
                 const { data: transactions } = await supabase
                     .from('transactions')
-                    .select('amount')
+                    .select('amount, created_at')
                     .eq('user_id', user.id)
-                    .gte('created_at', startOfMonth.toISOString())
+                    .gte('created_at', fetchFrom.toISOString())
                     .lt('amount', 0); // Only spending (negative amounts)
 
-                const spent = transactions?.reduce((sum, t) => sum + Math.abs(t.amount), 0) || 0;
-                setTotalSpentThisMonth(spent);
+                const monthSpent = (transactions || [])
+                    .filter(t => new Date(t.created_at) >= startOfMonth)
+                    .reduce((sum, t) => sum + Math.abs(t.amount), 0);
+                const cycleSpent = (transactions || [])
+                    .filter(t => new Date(t.created_at) >= payCycle.cycleStart)
+                    .reduce((sum, t) => sum + Math.abs(t.amount), 0);
+                setTotalSpentThisMonth(monthSpent);
 
-                // Calculate safe to spend
+                // Safe-to-spend uses pay-cycle days, not calendar-month days.
+                // Bug-fix: previously divided by `lastDayOfMonth - today + 1`
+                // which collapsed to /1 on the last day of the month.
+                //
+                // Stretch mode (irregular-income users WITHOUT a monthly estimate)
+                // bypasses cycle math: daily figure = (wallet - locked) ÷ stretch_horizon_days.
+                // Wallet balance is fetched separately for stretch mode since this
+                // hook does not normally read it.
                 const totalLocked = potsData?.reduce((sum, p) => sum + p.amount_locked, 0) || 0;
                 const goalContributions = goalsData?.reduce((sum, g) => sum + g.current_amount, 0) || 0;
-                const daysRemaining = Math.max(1, new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate() - now.getDate() + 1);
 
-                const income = profile?.monthly_income || 0;
-                const safe = Math.max(0, (income - totalLocked - goalContributions - spent) / daysRemaining);
+                const stretch = useStretchMode(profile);
+                const horizon = Number((profile as any)?.stretch_horizon_days) || 30;
+
+                let safe: number;
+                if (stretch) {
+                    const { data: walletProfile } = await supabase
+                        .from('profiles')
+                        .select('manual_wallet_balance, wallet_balance')
+                        .eq('id', user.id)
+                        .single();
+                    const wallet = Number(walletProfile?.manual_wallet_balance ?? walletProfile?.wallet_balance ?? 0);
+                    safe = Math.max(0, (wallet - totalLocked) / Math.max(1, horizon));
+                } else {
+                    const income = profile?.monthly_income || 0;
+                    safe = Math.max(
+                        0,
+                        (income - totalLocked - goalContributions - cycleSpent) / Math.max(1, payCycle.daysRemaining),
+                    );
+                }
                 setSafeToSpend(safe);
 
             } catch (error) {
@@ -124,11 +173,14 @@ export function useChatContext(): ChatContext {
         monthlyIncome,
         totalSpentThisMonth,
         loading,
+        isIrregularIncome,
+        hasIncomeEstimate: hasEstimate,
+        stretchHorizonDays,
     };
 }
 
 export function buildSystemPrompt(context: ChatContext): string {
-    const { safeToSpend, pots, goals, region, currencySymbol, monthlyIncome, totalSpentThisMonth } = context;
+    const { safeToSpend, pots, goals, region, currencySymbol, monthlyIncome, totalSpentThisMonth, isIrregularIncome, hasIncomeEstimate, stretchHorizonDays } = context;
 
     const potsString = pots.length > 0
         ? pots.map(p => `${p.name} (${currencySymbol}${p.amount_locked.toFixed(2)})`).join(', ')
@@ -141,13 +193,25 @@ export function buildSystemPrompt(context: ChatContext): string {
         }).join(', ')
         : 'None';
 
+    const incomeFraming = isIrregularIncome
+        ? hasIncomeEstimate
+            ? `Monthly Income (estimate, actual varies): ${currencySymbol}${monthlyIncome.toFixed(2)}`
+            : `Monthly Income: irregular — no estimate set. Stretch horizon: ${stretchHorizonDays} days.`
+        : `Monthly Income: ${currencySymbol}${monthlyIncome.toFixed(2)}`;
+
+    const irregularGuidance = isIrregularIncome && !hasIncomeEstimate
+        ? '\nUser has irregular income with no estimate. Do NOT reference "until next payday" or "this month\'s salary". Frame all advice in terms of current wallet balance and the stretch window.'
+        : isIrregularIncome
+            ? '\nUser has irregular income — treat the estimate as a soft target, actual income will vary.'
+            : '';
+
     return `[SYSTEM CONTEXT - DO NOT REFERENCE DIRECTLY]
 Safe-to-Spend Today: ${currencySymbol}${safeToSpend.toFixed(2)}
-Monthly Income: ${currencySymbol}${monthlyIncome.toFixed(2)}
+${incomeFraming}
 Spent This Month: ${currencySymbol}${totalSpentThisMonth.toFixed(2)}
 Pots: ${potsString}
 Goals: ${goalsString}
-Region: ${region || 'Not set'} | Currency: ${currencySymbol}
+Region: ${region || 'Not set'} | Currency: ${currencySymbol}${irregularGuidance}
 
 You are a Minimalist Financial Strategist called "Stash AI". Be direct, witty, and never use more words than necessary. Help the user manage their money wisely. Keep responses concise - aim for 2-3 sentences max unless they ask for detail.
 [END CONTEXT]

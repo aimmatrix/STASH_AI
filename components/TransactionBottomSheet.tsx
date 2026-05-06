@@ -6,15 +6,20 @@ import {
     ActivityIndicator,
     Alert,
     Keyboard,
+    Platform,
     Pressable,
     StyleSheet,
     Text,
     View
 } from 'react-native';
+import { FeatureNudgeCard } from './FeatureNudgeCard';
 import { KeyboardDoneBar } from './KeyboardDoneBar';
+import { SiriShortcutSetupSheet } from './SiriShortcutSetupSheet';
 import { CATEGORIES } from '../constants/Categories';
 import { useAuth } from '../context/AuthContext';
 import { useNetwork } from '../context/NetworkContext';
+import { useFeatureNudge } from '../hooks/useFeatureNudge';
+import { NUDGE_KEYS } from '../lib/featureNudges';
 import { confirmSubscription } from '../lib/subscriptionDetector';
 import { advanceSubscriptionIfMatch } from '../lib/subscriptionBilling';
 import { supabase } from '../lib/supabase';
@@ -36,7 +41,12 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
         const [merchant, setMerchant] = useState('');
         const [selectedCategory, setSelectedCategory] = useState('Food');
         const [loading, setLoading] = useState(false);
+        const [siriSheetOpen, setSiriSheetOpen] = useState(false);
         const { user } = useAuth();
+        const siriNudge = useFeatureNudge(NUDGE_KEYS.siriQuickExpense, {
+            enabled: Platform.OS === 'ios',
+            surface: 'transaction_sheet',
+        });
         const { isOnline, refreshPendingCount } = useNetwork();
 
         const handleSubmit = async () => {
@@ -229,6 +239,7 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
         };
 
         return (
+            <>
             <BottomSheet
                 ref={ref}
                 index={-1}
@@ -241,6 +252,20 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
                 android_keyboardInputMode="adjustResize"
             >
                 <BottomSheetScrollView style={styles.scrollContent} contentContainerStyle={styles.content}>
+                    {/* Siri Shortcut tip — iOS only, dismissible, shows once */}
+                    {siriNudge.visible && (
+                        <FeatureNudgeCard
+                            emoji="💡"
+                            body="Say 'Hey Siri, log expense' from anywhere — set it up in 30 seconds"
+                            ctaLabel="Set up Siri Shortcut"
+                            onPressCta={() => {
+                                siriNudge.markActed();
+                                setSiriSheetOpen(true);
+                            }}
+                            onDismiss={siriNudge.dismiss}
+                            variant="inline-strip"
+                        />
+                    )}
                     {/* Header with Done button */}
                     <View style={styles.header}>
                         <Text style={styles.title}>Add Transaction</Text>
@@ -337,6 +362,12 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
                 </BottomSheetScrollView>
                 <KeyboardDoneBar nativeID={TXN_INPUT_ACCESSORY_ID} />
             </BottomSheet>
+            <SiriShortcutSetupSheet
+                visible={siriSheetOpen}
+                onClose={() => setSiriSheetOpen(false)}
+                initialShortcut="expense"
+            />
+            </>
         );
     }
 );

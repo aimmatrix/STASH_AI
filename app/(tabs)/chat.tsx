@@ -24,12 +24,14 @@ import { KeyboardDoneBar } from '../../components/KeyboardDoneBar';
 import { GoalBottomSheet } from '../../components/GoalBottomSheet';
 import { SimulationCard } from '../../components/SimulationCard';
 import { useAuth } from '../../context/AuthContext';
-import { safeParseGeminiResponse } from '../../lib/api/geminiWrapper';
+import { safeParseGeminiResponse, scrubAtlasReply } from '../../lib/api/geminiWrapper';
 import { AtlasResponse, getAtlasResponse } from '../../lib/gemini_v2';
 import { canCreateGoal, canCreatePot, canUseAtlas, incrementAtlasCount, getSubscriptionStatus, ensureStashProSync, canCreateNewConversation, formatTimeUntilReset } from '../../lib/subscription';
 import { Analytics } from '../../lib/analytics';
 import { PotBottomSheet } from '../../components/PotBottomSheet';
 import { supabase } from '../../lib/supabase';
+import { getPayCycle } from '../../utils/payCycle';
+import { hasIncomeEstimate, isIrregularFrequency, useStretchMode } from '../../utils/paydayLogic';
 import { ProPaywallModal } from '../../components/ProPaywallModal';
 
 const INPUT_ACCESSORY_ID = 'chatInput';
@@ -182,6 +184,10 @@ interface FinancialContext {
     currencyCode: string;
     region: string;
     firstName: string;
+    // Irregular-income flags surfaced to Atlas so it adjusts framing
+    isIrregularIncome: boolean;
+    hasIncomeEstimate: boolean;
+    stretchHorizonDays: number;
 }
 
 export default function Chat() {
@@ -245,7 +251,7 @@ export default function Chat() {
                     const [profileRes, potsRes, goalsRes, obligationsRes, subsRes] = await Promise.all([
                         supabase
                             .from('profiles')
-                            .select('monthly_income, manual_wallet_balance, wallet_balance, currency_symbol, currency_code, region, full_name')
+                            .select('monthly_income, manual_wallet_balance, wallet_balance, currency_symbol, currency_code, region, full_name, pay_day, next_payday, working_days_only, pay_frequency, stretch_horizon_days')
                             .eq('id', user.id)
                             .single(),
                         supabase
@@ -275,18 +281,30 @@ export default function Chat() {
                     const obligations = obligationsRes.data;
                     const subscriptions = subsRes.data ?? [];
 
-                    // Fetch this month's spending
+                    // Fetch spending. We need calendar-month spend for AI
+                    // context ("you've spent X this month") AND pay-cycle
+                    // spend for safe-to-spend math (which must spread the
+                    // remaining budget across days-until-the-user's-next-payday).
                     const now = new Date();
                     const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
+                    const payCycle = getPayCycle(profile, now);
+                    const fetchFrom = new Date(
+                        Math.min(startOfMonth.getTime(), payCycle.cycleStart.getTime())
+                    );
 
                     const { data: transactions } = await supabase
                         .from('transactions')
-                        .select('amount')
+                        .select('amount, created_at')
                         .eq('user_id', user.id)
-                        .gte('created_at', startOfMonth.toISOString())
+                        .gte('created_at', fetchFrom.toISOString())
                         .lt('amount', 0);
 
-                    const spent = transactions?.reduce((sum, t) => sum + Math.abs(t.amount), 0) ?? 0;
+                    const spent = (transactions ?? [])
+                        .filter(t => new Date(t.created_at) >= startOfMonth)
+                        .reduce((sum, t) => sum + Math.abs(t.amount), 0);
+                    const cycleSpent = (transactions ?? [])
+                        .filter(t => new Date(t.created_at) >= payCycle.cycleStart)
+                        .reduce((sum, t) => sum + Math.abs(t.amount), 0);
                     const totalLocked = pots?.reduce((sum, p) => sum + p.amount_locked, 0) ?? 0;
                     const goalContributions = goals?.reduce((sum, g) => sum + g.current_amount, 0) ?? 0;
 
@@ -296,10 +314,25 @@ export default function Chat() {
                         ? rawManual
                         : (Number(profile?.wallet_balance) ?? 0);
 
-                    // Income-based daily safe-to-spend
+                    // Income-based daily safe-to-spend, spread across the
+                    // user's actual pay cycle (not the calendar month).
+                    // Bug-fix: previously divided by `lastDayOfMonth - today + 1`
+                    // which collapsed to /1 on the last day of every month.
+                    //
+                    // Stretch mode (irregular-income users WITHOUT a monthly estimate)
+                    // bypasses cycle math: daily figure = (wallet - locked) ÷ stretch_horizon_days.
                     const income = profile?.monthly_income ?? 0;
-                    const daysRemaining = Math.max(1, new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate() - now.getDate() + 1);
-                    const safeToSpend = Math.max(0, (income - totalLocked - goalContributions - spent) / daysRemaining);
+                    const isIrregularIncome = isIrregularFrequency((profile as any)?.pay_frequency);
+                    const hasEstimate = hasIncomeEstimate(profile);
+                    const stretchHorizonDays = Number((profile as any)?.stretch_horizon_days) || 30;
+                    const stretch = useStretchMode(profile);
+
+                    const safeToSpend = stretch
+                        ? Math.max(0, (walletBalance - totalLocked) / Math.max(1, stretchHorizonDays))
+                        : Math.max(
+                            0,
+                            (income - totalLocked - goalContributions - cycleSpent) / Math.max(1, payCycle.daysRemaining),
+                        );
 
                     // Upcoming obligations (due within 30 days)
                     const todayMidnight = new Date(); todayMidnight.setHours(0, 0, 0, 0);
@@ -343,6 +376,9 @@ export default function Chat() {
                         currencyCode: profile?.currency_code ?? 'USD',
                         region: profile?.region ?? 'Unknown',
                         firstName: ((profile?.full_name ?? '') as string).trim().split(/\s+/)[0] ?? '',
+                        isIrregularIncome,
+                        hasIncomeEstimate: hasEstimate,
+                        stretchHorizonDays,
                     });
                 } catch (error) {
                     if (__DEV__) console.error('Error fetching context:', error);
@@ -642,6 +678,9 @@ export default function Chat() {
                         all_obligations: context!.obligations,
                         subscriptions: context!.subscriptions,
                         user_name: context!.firstName,
+                        is_irregular_income: context!.isIrregularIncome,
+                        has_income_estimate: context!.hasIncomeEstimate,
+                        stretch_horizon_days: context!.stretchHorizonDays,
                     },
                     userMessage,
                 ),
@@ -811,7 +850,7 @@ export default function Chat() {
                 ) : (
                     <View style={[styles.bubble, styles.atlasBubble]}>
                         <Text style={styles.atlasText}>
-                            {parsed?.text_reply || item.content}
+                            {scrubAtlasReply(parsed?.text_reply || item.content)}
                         </Text>
                     </View>
                 )}

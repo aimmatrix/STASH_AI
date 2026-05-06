@@ -45,6 +45,14 @@ function get24hNotificationId(subscriptionId: string): string {
     return `sub_reminder_24h_${subscriptionId}`;
 }
 
+function getTrial3dNotificationId(subscriptionId: string): string {
+    return `sub_trial_end_3d_${subscriptionId}`;
+}
+
+function getTrial1dNotificationId(subscriptionId: string): string {
+    return `sub_trial_end_1d_${subscriptionId}`;
+}
+
 /**
  * Schedule a notification 48 hours before the next_billing_date.
  * If the trigger date is in the past, skip scheduling.
@@ -130,6 +138,101 @@ export async function cancelSubscriptionReminder(subscriptionId: string): Promis
     } catch (error) {
         // Silently ignore if notification doesn't exist
         if (__DEV__) console.log('[SubNotify] Cancel skipped (may not exist):', error);
+    }
+}
+
+/**
+ * Schedule two reminders for a subscription that's currently in a free trial:
+ * one 3 days before the trial ends, and a final reminder 24h before. Lets the
+ * user cancel before the first paid charge instead of being silently rolled
+ * into a paid plan.
+ *
+ * Mirrors the billing-reminder pattern (3d + 1d here vs. 48h + 24h there) so
+ * both flows feel consistent. Idempotent — cancels any existing trial
+ * reminders before rescheduling.
+ *
+ * Skipped only on user-tracked subscription rows; the Stash AI Pro row is
+ * managed by RevenueCat / Apple, which already notifies the user about its
+ * own trial.
+ */
+export async function scheduleFreeTrialEndingReminder(
+    subscriptionId: string,
+    merchant: string,
+    amount: number,
+    trialEndDate: string,
+    currencySymbol: string = '$'
+): Promise<void> {
+    try {
+        const hasPermission = await areNotificationsEnabled();
+        if (!hasPermission) {
+            if (__DEV__) console.log('[SubNotify] Notifications not permitted, skipping trial reminder.');
+            return;
+        }
+
+        // Always cancel existing trial reminders before scheduling fresh ones.
+        await cancelFreeTrialEndingReminder(subscriptionId);
+
+        const endDate = new Date(trialEndDate);
+        const now = new Date();
+        const trigger3d = new Date(endDate.getTime() - (3 * 24 * 60 * 60 * 1000));
+        const trigger1d = new Date(endDate.getTime() - (24 * 60 * 60 * 1000));
+
+        if (trigger3d > now) {
+            await Notifications.scheduleNotificationAsync({
+                identifier: getTrial3dNotificationId(subscriptionId),
+                content: {
+                    title: 'Stash AI',
+                    body: `🆓 Heads up: your ${merchant} free trial ends in 3 days. After that, you'll be charged ${currencySymbol}${amount.toFixed(2)}. Cancel now if you don't want to continue.`,
+                    ...(Platform.OS === 'android' ? { color: '#10B981' } : {}),
+                    sound: 'default',
+                    data: { subscriptionId, merchant, amount, kind: 'trial_end_3d' },
+                },
+                trigger: {
+                    type: Notifications.SchedulableTriggerInputTypes.DATE,
+                    date: trigger3d,
+                },
+            });
+            if (__DEV__) console.log(`[SubNotify] ✅ Scheduled 3d trial-end reminder for ${merchant} at ${trigger3d.toLocaleString()}`);
+        }
+
+        if (trigger1d > now) {
+            await Notifications.scheduleNotificationAsync({
+                identifier: getTrial1dNotificationId(subscriptionId),
+                content: {
+                    title: 'Stash AI',
+                    body: `⏰ Last chance: ${merchant} converts from free trial to ${currencySymbol}${amount.toFixed(2)} tomorrow. Cancel today if you're not keeping it.`,
+                    ...(Platform.OS === 'android' ? { color: '#F59E0B' } : {}),
+                    sound: 'default',
+                    data: { subscriptionId, merchant, amount, kind: 'trial_end_1d' },
+                },
+                trigger: {
+                    type: Notifications.SchedulableTriggerInputTypes.DATE,
+                    date: trigger1d,
+                },
+            });
+            if (__DEV__) console.log(`[SubNotify] ✅ Scheduled 1d trial-end reminder for ${merchant} at ${trigger1d.toLocaleString()}`);
+        }
+
+        if (trigger3d <= now && trigger1d <= now) {
+            if (__DEV__) console.log(`[SubNotify] Trial-end triggers for ${merchant} are in the past, skipping.`);
+        }
+    } catch (error) {
+        if (__DEV__) console.log('[SubNotify] Trial reminder schedule error:', error);
+    }
+}
+
+/**
+ * Cancel both trial-ending reminders (3d + 1d) for a subscription.
+ * Call when the user toggles trial off, edits the trial date, or removes the
+ * subscription entirely.
+ */
+export async function cancelFreeTrialEndingReminder(subscriptionId: string): Promise<void> {
+    try {
+        await Notifications.cancelScheduledNotificationAsync(getTrial3dNotificationId(subscriptionId));
+        await Notifications.cancelScheduledNotificationAsync(getTrial1dNotificationId(subscriptionId));
+        if (__DEV__) console.log(`[SubNotify] Cancelled 3d + 1d trial-end reminders for subscription ${subscriptionId}`);
+    } catch (error) {
+        if (__DEV__) console.log('[SubNotify] Trial cancel skipped (may not exist):', error);
     }
 }
 

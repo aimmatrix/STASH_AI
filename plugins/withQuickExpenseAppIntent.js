@@ -31,6 +31,22 @@ struct QuickExpenseAppIntent: AppIntent {
 }
 
 @available(iOS 16.0, *)
+struct QuickSubscriptionAppIntent: AppIntent {
+  static var title: LocalizedStringResource = "Quick Subscription"
+  static var description = IntentDescription("Open Stash AI's quick subscription form to track a new recurring charge or free trial.")
+  static var openAppWhenRun: Bool = true
+
+  @MainActor
+  func perform() async throws -> some IntentResult {
+    if let url = URL(string: "stashai://quick-subscription") {
+      await UIApplication.shared.open(url)
+    }
+
+    return .result(dialog: "Opening Quick Subscription")
+  }
+}
+
+@available(iOS 16.0, *)
 struct StashAIAppShortcuts: AppShortcutsProvider {
   static var shortcutTileColor: ShortcutTileColor = .teal
 
@@ -45,6 +61,18 @@ struct StashAIAppShortcuts: AppShortcutsProvider {
       ],
       shortTitle: "Quick Expense",
       systemImageName: "bolt.fill"
+    )
+    AppShortcut(
+      intent: QuickSubscriptionAppIntent(),
+      phrases: [
+        "Quick subscription in \\(.applicationName)",
+        "Track subscription in \\(.applicationName)",
+        "Add subscription in \\(.applicationName)",
+        "New free trial in \\(.applicationName)",
+        "Track free trial in \\(.applicationName)",
+      ],
+      shortTitle: "Quick Subscription",
+      systemImageName: "creditcard.fill"
     )
   }
 }

@@ -1,9 +1,12 @@
+import { isIrregularFrequency } from './paydayLogic';
+
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
 
 export interface PaydayProfile {
     next_payday?: string | Date | null;
     pay_day?: number | string | null;
     working_days_only?: boolean | null;
+    pay_frequency?: string | null;
 }
 
 export interface PayCycle {
@@ -64,21 +67,35 @@ export function daysUntilPayday(fromDate: Date, nextPayday: Date): number {
     return Math.max(1, Math.ceil((payday.getTime() - from.getTime()) / MS_PER_DAY));
 }
 
+// Default monthly payday assumed when the user has not configured one.
+// Matches the default in app/(tabs)/profile.tsx (25) and is the most common
+// UK monthly payday. The previous fallback (1st-of-next-month) caused
+// safe-to-spend to collapse to `monthlyBudget / 1` on the last day of every
+// month — see the regression tests in __tests__/payCycle.test.ts.
+const DEFAULT_MONTHLY_PAY_DAY = 25;
+
 export function getPayCycle(profile: PaydayProfile | null | undefined, now = new Date()): PayCycle {
     const today = startOfLocalDay(now);
+
+    // Irregular users have no scheduled payday. Use a synthetic calendar-month
+    // cycle (1st → 1st of next month) so daily safe-to-spend math still works
+    // for those who provide a monthly estimate. Stretch-mode users (no estimate)
+    // bypass cycle math entirely at the call site.
+    if (isIrregularFrequency(profile?.pay_frequency)) {
+        const cycleStart = new Date(today.getFullYear(), today.getMonth(), 1);
+        const nextPayday = new Date(today.getFullYear(), today.getMonth() + 1, 1);
+        return {
+            cycleStart,
+            nextPayday,
+            daysRemaining: daysUntilPayday(today, nextPayday),
+        };
+    }
+
     const configuredNextPayday = parseDateOnly(profile?.next_payday);
     const configuredPayDay = normalizePayDay(profile?.pay_day);
     const workingDaysOnly = profile?.working_days_only === true;
 
-    if (!configuredNextPayday && !configuredPayDay) {
-        return {
-            cycleStart: new Date(today.getFullYear(), today.getMonth(), 1),
-            nextPayday: new Date(today.getFullYear(), today.getMonth() + 1, 1),
-            daysRemaining: daysUntilPayday(today, new Date(today.getFullYear(), today.getMonth() + 1, 1)),
-        };
-    }
-
-    const payDay = configuredPayDay ?? configuredNextPayday?.getDate() ?? today.getDate();
+    const payDay = configuredPayDay ?? configuredNextPayday?.getDate() ?? DEFAULT_MONTHLY_PAY_DAY;
     let nextPayday = configuredNextPayday;
 
     if (!nextPayday || nextPayday < today) {

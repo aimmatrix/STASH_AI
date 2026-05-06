@@ -20,11 +20,13 @@ import { formatMoney } from '../constants/Currencies';
 import { useAuth } from '../context/AuthContext';
 import { useCurrency } from '../context/CurrencyContext';
 import { parseFunctionInvokeError } from '../lib/functionErrors';
+import { maybeRequestReview } from '../lib/reviewPrompt';
 import { getCurrentOffering, getSubscriptionStatus, purchasePackage } from '../lib/subscription';
 import { notifySubscriptionsChanged } from '../lib/subscriptionEvents';
 import { supabase } from '../lib/supabase';
 import { invokeAuthedFunction } from '../lib/functionAuth';
 import { resolveBillingSchedule } from '../lib/importBillingSchedule';
+import { BackfillTransactionsCard } from './BackfillTransactionsCard';
 
 interface SubscriptionMatch {
     name: string;
@@ -500,6 +502,15 @@ export function BankImportScreen() {
             Alert.alert('Success', 'Profile updated with your imported data!');
             reviewSheetRef.current?.close();
 
+            // Importing a statement that found ≥3 subscriptions is a strong
+            // "this app is useful" moment — ask for an App Store review.
+            // maybeRequestReview gates internally (90-day cap, no recent error).
+            if (subscriptions.length >= 3) {
+                setTimeout(() => {
+                    maybeRequestReview('first_bank_import').catch(() => {});
+                }, 1500);
+            }
+
         } catch (err: any) {
             Alert.alert('Error Saving', err.message || 'Could not save your preferences.');
         }
@@ -605,6 +616,10 @@ export function BankImportScreen() {
                     <Text style={styles.title}>Data Import</Text>
                     <Text style={styles.subtitle}>Upload CSV or PDF statements for AI categorization</Text>
                 </View>
+
+                {/* Quick backfill — manual entry of last 30 days. Available to */}
+                {/* both free and Pro users; complements the Pro-gated AI upload. */}
+                <BackfillTransactionsCard currencySymbol={currencySymbol} />
 
                 {isPro ? (
                     /* ── Pro User: Multi-file upload UI ── */

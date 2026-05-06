@@ -9,16 +9,23 @@ import { invokeAuthedFunction } from './functionAuth';
 
 /**
  * Strip any JSON structure from a model reply so raw JSON never leaks to the UI.
- * Handles: {"type":"chat","text_reply":"..."}, code fences, stray braces/quotes,
- * and cases where the AI nests a JSON envelope inside a text_reply field.
+ *
+ * Handles three envelope shapes the model produces:
+ *   1. Proper JSON:        `{"type":"chat","text_reply":"..."}`
+ *   2. Quoted-keys, no braces: `"type":"chat","text_reply":"..."`
+ *   3. Unquoted (YAML-ish):    `type: chat, text_reply: ...`           ← prod leak (bug-191)
+ *
+ * Plus nested JSON (up to 2 levels) and code fences.
+ *
+ * Kept in sync with lib/api/geminiWrapper.ts::stripJsonEnvelope — both implementations
+ * exist because they are reached from different call paths. Update both together.
  */
 function sanitizeReplyText(raw: string): string {
     if (!raw) return "I hit a snag — try that again?";
     let s = raw.replace(/```json?\s*/gi, '').replace(/```/g, '').trim();
 
-    // If it looks like a JSON object, try to extract the text_reply field directly.
+    // Path 1: proper JSON envelope.
     if (s.includes('"text_reply"') || (s.startsWith('{') && s.endsWith('}'))) {
-        // Try up to 2 levels of nesting
         for (let i = 0; i < 2; i++) {
             try {
                 const firstBrace = s.indexOf('{');
@@ -32,7 +39,6 @@ function sanitizeReplyText(raw: string): string {
                     break;
                 }
             } catch {
-                // Fall through to regex extraction
                 const match = s.match(/"text_reply"\s*:\s*"((?:[^"\\]|\\.)*)"/);
                 if (match) {
                     s = match[1].replace(/\\"/g, '"').replace(/\\n/g, '\n').trim();
@@ -41,6 +47,23 @@ function sanitizeReplyText(raw: string): string {
             }
         }
     }
+
+    // Path 2/3: malformed envelopes the JSON parser missed.
+    const fullEnvelope = s.match(
+        /^\s*['"]?type['"]?\s*:\s*['"]?(?:chat|simulation)['"]?\s*[,;]\s*['"]?text_reply['"]?\s*:\s*(.*)$/is,
+    );
+    if (fullEnvelope) {
+        s = fullEnvelope[1].trim();
+    } else {
+        const bareReply = s.match(/^\s*['"]?text_reply['"]?\s*:\s*(.*)$/is);
+        if (bareReply) s = bareReply[1].trim();
+    }
+
+    // Strip trailing `, simulation_data: ...` if it leaked in.
+    s = s.replace(/[,;]\s*['"]?simulation_data['"]?\s*:.*$/is, '').trim();
+
+    // Strip surrounding quotes/braces left behind.
+    s = s.replace(/^['"\{]+|['"\}]+$/g, '').trim();
 
     // Final scrub — if structural remnants remain, strip braces/brackets/quotes.
     if (/[{}\[\]]/.test(s) && /"(type|text_reply|simulation_data)"/.test(s)) {
@@ -303,6 +326,10 @@ export interface AtlasFinancialContext {
     all_obligations: { name: string; total_amount: number; next_due_date: string; frequency: string }[];
     subscriptions?: { merchant: string; amount: number; cycle: string }[];
     user_name?: string;
+    // Irregular-income flags so Atlas adjusts framing
+    is_irregular_income?: boolean;
+    has_income_estimate?: boolean;
+    stretch_horizon_days?: number;
 }
 
 /**

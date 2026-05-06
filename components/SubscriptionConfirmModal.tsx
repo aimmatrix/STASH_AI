@@ -1,13 +1,16 @@
+import DateTimePicker from '@react-native-community/datetimepicker';
 import * as Haptics from 'expo-haptics';
-import { Calendar, Check, ChevronDown, CreditCard } from 'lucide-react-native';
+import { Calendar, Check, ChevronDown, CreditCard, Gift } from 'lucide-react-native';
 import React, { useState } from 'react';
 import {
     ActivityIndicator,
     Alert,
     FlatList,
     Modal,
+    Platform,
     Pressable,
     StyleSheet,
+    Switch,
     Text,
     View,
 } from 'react-native';
@@ -47,11 +50,23 @@ export function SubscriptionConfirmModal({
     );
     const [saving, setSaving] = useState(false);
     const [showDayPicker, setShowDayPicker] = useState(false);
+    const [isFreeTrial, setIsFreeTrial] = useState(false);
+    const [trialEndDate, setTrialEndDate] = useState<Date>(() => {
+        const d = new Date();
+        d.setDate(d.getDate() + 7);
+        return d;
+    });
+    const [showTrialDatePicker, setShowTrialDatePicker] = useState(false);
 
     React.useEffect(() => {
         if (subscription) {
             setBillingDay(subscription.estimatedBillingDay);
             setCycle(subscription.suggestedCycle);
+            setIsFreeTrial(false);
+            const fresh = new Date();
+            fresh.setDate(fresh.getDate() + 7);
+            setTrialEndDate(fresh);
+            setShowTrialDatePicker(false);
         }
     }, [subscription]);
 
@@ -64,13 +79,22 @@ export function SubscriptionConfirmModal({
     const handleConfirm = async () => {
         if (!subscription) return;
 
+        if (isFreeTrial && trialEndDate.getTime() <= Date.now()) {
+            Alert.alert('Invalid Trial Date', 'The free-trial end date must be in the future.');
+            return;
+        }
+
         setSaving(true);
         const success = await confirmSubscription(
             subscription.merchant,
             subscription.amount,
             subscription.category,
             billingDay,
-            cycle
+            cycle,
+            isFreeTrial ? trialEndDate : undefined,
+            isFreeTrial
+                ? { isFreeTrial: true, trialEndDate }
+                : { isFreeTrial: false, trialEndDate: null }
         );
 
         if (success) {
@@ -172,6 +196,60 @@ export function SubscriptionConfirmModal({
                                 </Pressable>
                             ))}
                         </View>
+                    </View>
+
+                    {/* ── Free Trial ── */}
+                    <View style={styles.trialCard}>
+                        <View style={styles.trialHeaderRow}>
+                            <View style={styles.trialHeaderLeft}>
+                                <Gift size={15} color="#10B981" />
+                                <View style={{ flex: 1 }}>
+                                    <Text style={styles.trialTitle}>Currently a free trial</Text>
+                                    <Text style={styles.trialHint}>
+                                        We'll remind you 3 days and 1 day before it ends.
+                                    </Text>
+                                </View>
+                            </View>
+                            <Switch
+                                value={isFreeTrial}
+                                onValueChange={setIsFreeTrial}
+                                trackColor={{ false: '#1E2D42', true: '#10B981' }}
+                                thumbColor={Platform.OS === 'android' ? (isFreeTrial ? '#FFFFFF' : '#9CA3AF') : undefined}
+                            />
+                        </View>
+
+                        {isFreeTrial && (
+                            <>
+                                <Pressable
+                                    style={styles.trialDateBtn}
+                                    onPress={() => setShowTrialDatePicker(v => !v)}
+                                >
+                                    <Calendar size={14} color="#10B981" />
+                                    <Text style={styles.trialDateText}>
+                                        Ends {trialEndDate.toLocaleDateString('en-GB', {
+                                            day: 'numeric',
+                                            month: 'short',
+                                            year: 'numeric',
+                                        })}
+                                    </Text>
+                                </Pressable>
+                                {showTrialDatePicker && (
+                                    <View style={styles.trialDatePickerContainer}>
+                                        <DateTimePicker
+                                            value={trialEndDate}
+                                            mode="date"
+                                            display={Platform.OS === 'ios' ? 'spinner' : 'default'}
+                                            onChange={(_event, date) => {
+                                                if (Platform.OS === 'android') setShowTrialDatePicker(false);
+                                                if (date) setTrialEndDate(date);
+                                            }}
+                                            minimumDate={new Date()}
+                                            themeVariant="dark"
+                                        />
+                                    </View>
+                                )}
+                            </>
+                        )}
                     </View>
 
                     {/* ── Actions ── */}
@@ -435,6 +513,61 @@ const styles = StyleSheet.create({
         color: '#000000',
         fontWeight: '700',
         fontFamily: 'Inter_700Bold',
+    },
+
+    // ── Free Trial ──
+    trialCard: {
+        backgroundColor: '#131E2E',
+        borderRadius: 12,
+        borderWidth: 1,
+        borderColor: '#1E2D42',
+        padding: 12,
+        gap: 10,
+        marginBottom: 14,
+    },
+    trialHeaderRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 12,
+    },
+    trialHeaderLeft: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 10,
+        flex: 1,
+    },
+    trialTitle: {
+        fontSize: 13,
+        color: '#F3F4F6',
+        fontFamily: 'Inter_600SemiBold',
+        fontWeight: '600',
+    },
+    trialHint: {
+        fontSize: 11,
+        color: '#6B7280',
+        fontFamily: 'Inter_400Regular',
+        marginTop: 2,
+    },
+    trialDateBtn: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 8,
+        backgroundColor: '#0E1520',
+        borderRadius: 10,
+        borderWidth: 1,
+        borderColor: '#1E2D42',
+        paddingVertical: 10,
+        paddingHorizontal: 12,
+    },
+    trialDateText: {
+        fontSize: 13,
+        color: '#E5E7EB',
+        fontFamily: 'Inter_400Regular',
+    },
+    trialDatePickerContainer: {
+        backgroundColor: '#0E1520',
+        borderRadius: 10,
+        overflow: 'hidden',
     },
 
     // ── Actions ──
