@@ -13,6 +13,9 @@ interface BalanceHeaderProps {
     pulseAnim: Animated.Value;
     onEditWallet: () => void;
     yesterdaySafeToSpend?: number; // Used to calculate the trend
+    // Irregular-income stretch mode (no monthly estimate)
+    isStretchMode?: boolean;
+    stretchHorizonDays?: number;
 }
 
 export const BalanceHeader = ({
@@ -21,7 +24,9 @@ export const BalanceHeader = ({
     currencyCode,
     pulseAnim,
     onEditWallet,
-    yesterdaySafeToSpend
+    yesterdaySafeToSpend,
+    isStretchMode,
+    stretchHorizonDays = 30,
 }: BalanceHeaderProps) => {
     const [isBalanceHidden, setIsBalanceHidden] = useState(false);
 
@@ -56,10 +61,14 @@ export const BalanceHeader = ({
 
     return (
         <View style={styles.container}>
-            {/* Daily Safe to Spend - Prominent */}
+            {/* Daily Safe to Spend - Prominent. In stretch mode (irregular
+                income, no estimate) the label flips to "Stretch / day" so the
+                user understands the figure is wallet-driven, not budget-driven. */}
             <View style={styles.safeToSpendRow}>
-                <Text style={styles.safeToSpendLabel}>Daily Safe to Spend</Text>
-                {yesterdaySafeToSpend !== undefined && (
+                <Text style={styles.safeToSpendLabel}>
+                    {isStretchMode ? 'Stretch / day' : 'Daily Safe to Spend'}
+                </Text>
+                {!isStretchMode && yesterdaySafeToSpend !== undefined && (
                     <View style={[styles.trendBadge, { backgroundColor: trendColor + '20' }]}>
                         <TrendIcon size={14} color={trendColor} strokeWidth={3} />
                     </View>
@@ -90,6 +99,12 @@ export const BalanceHeader = ({
             >
                 {isBalanceHidden ? '••••••' : formatMoney(safeToSpend, currencyCode as CurrencyCode)}
             </Animated.Text>
+
+            {isStretchMode && (
+                <Text style={styles.stretchSubtitle}>
+                    Available ÷ {stretchHorizonDays} days
+                </Text>
+            )}
 
             {/* Raw Account Balance - Muted */}
             <View style={styles.rawBalanceRow}>
@@ -138,6 +153,13 @@ const styles = StyleSheet.create({
         fontSize: 64,
         fontWeight: '800',
         fontFamily: 'Inter_700Bold',
+        marginBottom: 12,
+    },
+    stretchSubtitle: {
+        color: '#888888',
+        fontSize: 12,
+        fontFamily: 'Inter_400Regular',
+        marginTop: -8,
         marginBottom: 12,
     },
     rawBalanceRow: {

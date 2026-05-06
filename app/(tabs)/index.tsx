@@ -556,6 +556,8 @@ export default function DashboardScreen() {
                 pulseAnim={pulseAnim}
                 onEditWallet={() => setWalletModalVisible(true)}
                 yesterdaySafeToSpend={data.yesterdaySafeToSpend}
+                isStretchMode={data.isStretchMode}
+                stretchHorizonDays={data.stretchHorizonDays}
               />
 
               {/* Pots sub-metric */}
@@ -568,6 +570,10 @@ export default function DashboardScreen() {
               {data.todayWindfall > 0 ? (
                 <Text style={styles.heroSubtext}>
                   Includes <Text style={{ color: '#FBBF24', fontWeight: '700' }}>{formatMoney(data.todayWindfall, currencyCode)}</Text> windfall
+                </Text>
+              ) : data.isStretchMode ? (
+                <Text style={styles.heroSubtext}>
+                  Log income via Add Cash when received
                 </Text>
               ) : (
                 <Text style={styles.heroSubtext}>
