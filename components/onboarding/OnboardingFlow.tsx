@@ -38,12 +38,12 @@ import { CURRENCY_LIST } from '../../constants/Currencies';
 import { detectDefaultCurrency } from '../../lib/regionDetector';
 import { resolveBillingSchedule } from '../../lib/importBillingSchedule';
 import { getSubscriptionStatus } from '../../lib/subscription';
-import { schedulePaydayMidnightNotification } from '../../lib/notificationService';
+import { cancelPaydayMidnightNotification, schedulePaydayMidnightNotification } from '../../lib/notificationService';
 import { Analytics } from '../../lib/analytics';
 import { parseFunctionInvokeError } from '../../lib/functionErrors';
 import { supabase } from '../../lib/supabase';
 import { invokeAuthedFunction } from '../../lib/functionAuth';
-import { toDbPayFrequency } from '../../utils/paydayLogic';
+import { isIrregularFrequency, toDbPayFrequency } from '../../utils/paydayLogic';
 import { ProPaywallModal } from '../ProPaywallModal';
 
 
@@ -320,6 +320,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
         other_primary_goal: '',
         currency_code: defaultCurrency.code,
         currency_symbol: defaultCurrency.symbol,
+        stretch_horizon_days: 30,
         ...initialData,
     });
 
@@ -733,11 +734,15 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                 : formData.primary_goal;
 
             const pay_frequency = toDbPayFrequency(formData.pay_frequency);
+            const isIrregular = isIrregularFrequency(formData.pay_frequency);
 
-            // Format next_payday Date → 'YYYY-MM-DD' for Postgres DATE column
-            const next_payday = formData.next_payday instanceof Date
-                ? formData.next_payday.toISOString().split('T')[0]
-                : formData.next_payday;
+            // Format next_payday Date → 'YYYY-MM-DD' for Postgres DATE column.
+            // For irregular users, next_payday is null (no scheduled payday).
+            const next_payday = isIrregular
+                ? null
+                : (formData.next_payday instanceof Date
+                    ? formData.next_payday.toISOString().split('T')[0]
+                    : formData.next_payday);
 
             // ── Step 0: Ensure profile row exists ────────────────────────────
             // transactions.user_id references profiles(id) ON DELETE CASCADE.
@@ -791,9 +796,12 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                     monthly_income: parseFloat(formData.monthly_income) || 0,
                     pay_frequency,
                     next_payday,
-                    pay_day: formData.next_payday instanceof Date
-                        ? formData.next_payday.getDate()
-                        : new Date(formData.next_payday).getDate(),
+                    pay_day: isIrregular
+                        ? null
+                        : (formData.next_payday instanceof Date
+                            ? formData.next_payday.getDate()
+                            : new Date(formData.next_payday).getDate()),
+                    stretch_horizon_days: formData.stretch_horizon_days ?? 30,
                     manual_wallet_balance: currentBalance,
                     primary_goal,
                     currency_code: formData.currency_code,
@@ -806,10 +814,13 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
 
             if (profileError) throw profileError;
 
-            // ── Schedule OS-level midnight payday notification ────────────────
-            // This is the one that fires at 00:00 even if the app is closed.
-            // Uses the fixed PAYDAY identifier so it replaces any existing one.
-            if (formData.next_payday instanceof Date && income > 0) {
+            // ── Payday notification ───────────────────────────────────────────
+            // Only schedule for users with a real payday. Irregular users get
+            // any previously-scheduled push cancelled (defensive — covers users
+            // re-doing onboarding after switching to irregular).
+            if (isIrregular) {
+                cancelPaydayMidnightNotification().catch(() => {});
+            } else if (formData.next_payday instanceof Date && income > 0) {
                 schedulePaydayMidnightNotification(
                     formData.next_payday,
                     income,
@@ -959,9 +970,10 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
         }
 
         if (currentStep.type === 'custom_income') {
-            return parseFloat(formData.monthly_income) > 0 &&
-                parseFloat(formData.current_balance) >= 0 &&
-                formData.next_payday instanceof Date;
+            const isIrregular = isIrregularFrequency(formData.pay_frequency);
+            const incomeOK = isIrregular || parseFloat(formData.monthly_income) > 0;
+            const paydayOK = isIrregular || formData.next_payday instanceof Date;
+            return incomeOK && parseFloat(formData.current_balance) >= 0 && paydayOK;
         }
 
         if (currentStep.type === 'card_selection' || currentStep.type === 'list_selection') {
@@ -1156,7 +1168,11 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                         </View>
 
                         <View>
-                            <Text style={styles.fieldLabel}>Monthly Income</Text>
+                            <Text style={styles.fieldLabel}>
+                                {isIrregularFrequency(formData.pay_frequency)
+                                    ? 'Rough monthly estimate (optional)'
+                                    : 'Monthly Income'}
+                            </Text>
                             <View style={styles.inputWrapper}>
                                 <Text style={styles.currencyPrefix}>{currencySymbol}</Text>
                                 <TextInput
@@ -1165,7 +1181,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                                         ? formData.monthly_income
                                         : (formData.monthly_income ? formatWithCommas(formData.monthly_income) : '')}
                                     onChangeText={(text) => updateField('monthly_income', cleanDecimalInput(text))}
-                                    placeholder="0"
+                                    placeholder={isIrregularFrequency(formData.pay_frequency) ? 'e.g. 1200 (or leave blank)' : '0'}
                                     placeholderTextColor="#666"
                                     inputMode="decimal"
                                     keyboardType="decimal-pad"
@@ -1181,6 +1197,36 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                                 />
                             </View>
                         </View>
+
+                        {/* Stretch Horizon — only when irregular AND no estimate */}
+                        {isIrregularFrequency(formData.pay_frequency) && (parseFloat(formData.monthly_income) || 0) <= 0 && (
+                            <View>
+                                <Text style={styles.fieldLabel}>Stretch this for</Text>
+                                <View style={styles.inputWrapper}>
+                                    <TextInput
+                                        style={styles.largeInput}
+                                        value={String(formData.stretch_horizon_days ?? 30)}
+                                        onChangeText={(t) => {
+                                            const cleaned = t.replace(/[^0-9]/g, '');
+                                            const n = parseInt(cleaned, 10);
+                                            if (cleaned === '') {
+                                                updateField('stretch_horizon_days', 0);
+                                            } else if (Number.isFinite(n) && n >= 1 && n <= 365) {
+                                                updateField('stretch_horizon_days', n);
+                                            }
+                                        }}
+                                        placeholder="30"
+                                        placeholderTextColor="#666"
+                                        keyboardType="number-pad"
+                                        returnKeyType="done"
+                                        inputAccessoryViewID="onboardingInput"
+                                        blurOnSubmit
+                                        onSubmitEditing={dismissKeyboard}
+                                    />
+                                    <Text style={styles.currencyPrefix}>days</Text>
+                                </View>
+                            </View>
+                        )}
 
                         <View>
                             <Text style={styles.fieldLabel}>Current Balance</Text>
@@ -1231,45 +1277,47 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                             </View>
                         </View>
 
-                        <View>
-                            <Text style={styles.fieldLabel}>Next Payday</Text>
-                            <View style={styles.datePickerWrapper}>
-                                <Pressable
-                                    style={styles.datePickerButton}
-                                    onPress={() => {
-                                        Keyboard.dismiss();
-                                        setShowDatePicker(true);
-                                        // Scroll down enough to show the date picker without overshooting
-                                        setTimeout(() => {
-                                            scrollViewRef.current?.scrollTo({ y: 420, animated: true });
-                                        }, 300);
-                                    }}
-                                >
-                                    <Text style={styles.datePickerButtonText}>
-                                        {formData.next_payday.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}
-                                    </Text>
-                                </Pressable>
-                                {showDatePicker && (
-                                    <View style={styles.datePickerContainer}>
-                                        <DateTimePicker
-                                            value={formData.next_payday}
-                                            mode="date"
-                                            display={Platform.OS === 'ios' ? 'spinner' : 'default'}
-                                            onChange={(event: any, date?: Date) => {
-                                                if (Platform.OS === 'android') setShowDatePicker(false);
-                                                if (date) updateField('next_payday', date);
-                                            }}
-                                            themeVariant="dark"
-                                        />
-                                        {Platform.OS === 'ios' && (
-                                            <Pressable style={styles.datePickerDone} onPress={() => setShowDatePicker(false)}>
-                                                <Text style={styles.datePickerDoneText}>Confirm Date</Text>
-                                            </Pressable>
-                                        )}
-                                    </View>
-                                )}
+                        {!isIrregularFrequency(formData.pay_frequency) && (
+                            <View>
+                                <Text style={styles.fieldLabel}>Next Payday</Text>
+                                <View style={styles.datePickerWrapper}>
+                                    <Pressable
+                                        style={styles.datePickerButton}
+                                        onPress={() => {
+                                            Keyboard.dismiss();
+                                            setShowDatePicker(true);
+                                            // Scroll down enough to show the date picker without overshooting
+                                            setTimeout(() => {
+                                                scrollViewRef.current?.scrollTo({ y: 420, animated: true });
+                                            }, 300);
+                                        }}
+                                    >
+                                        <Text style={styles.datePickerButtonText}>
+                                            {formData.next_payday.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}
+                                        </Text>
+                                    </Pressable>
+                                    {showDatePicker && (
+                                        <View style={styles.datePickerContainer}>
+                                            <DateTimePicker
+                                                value={formData.next_payday}
+                                                mode="date"
+                                                display={Platform.OS === 'ios' ? 'spinner' : 'default'}
+                                                onChange={(event: any, date?: Date) => {
+                                                    if (Platform.OS === 'android') setShowDatePicker(false);
+                                                    if (date) updateField('next_payday', date);
+                                                }}
+                                                themeVariant="dark"
+                                            />
+                                            {Platform.OS === 'ios' && (
+                                                <Pressable style={styles.datePickerDone} onPress={() => setShowDatePicker(false)}>
+                                                    <Text style={styles.datePickerDoneText}>Confirm Date</Text>
+                                                </Pressable>
+                                            )}
+                                        </View>
+                                    )}
+                                </View>
                             </View>
-                        </View>
+                        )}
                     </View>
                 );
 
