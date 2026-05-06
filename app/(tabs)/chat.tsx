@@ -31,6 +31,7 @@ import { Analytics } from '../../lib/analytics';
 import { PotBottomSheet } from '../../components/PotBottomSheet';
 import { supabase } from '../../lib/supabase';
 import { getPayCycle } from '../../utils/payCycle';
+import { hasIncomeEstimate, isIrregularFrequency, useStretchMode } from '../../utils/paydayLogic';
 import { ProPaywallModal } from '../../components/ProPaywallModal';
 
 const INPUT_ACCESSORY_ID = 'chatInput';
@@ -183,6 +184,10 @@ interface FinancialContext {
     currencyCode: string;
     region: string;
     firstName: string;
+    // Irregular-income flags surfaced to Atlas so it adjusts framing
+    isIrregularIncome: boolean;
+    hasIncomeEstimate: boolean;
+    stretchHorizonDays: number;
 }
 
 export default function Chat() {
@@ -246,7 +251,7 @@ export default function Chat() {
                     const [profileRes, potsRes, goalsRes, obligationsRes, subsRes] = await Promise.all([
                         supabase
                             .from('profiles')
-                            .select('monthly_income, manual_wallet_balance, wallet_balance, currency_symbol, currency_code, region, full_name, pay_day, next_payday, working_days_only')
+                            .select('monthly_income, manual_wallet_balance, wallet_balance, currency_symbol, currency_code, region, full_name, pay_day, next_payday, working_days_only, pay_frequency, stretch_horizon_days')
                             .eq('id', user.id)
                             .single(),
                         supabase
@@ -313,11 +318,21 @@ export default function Chat() {
                     // user's actual pay cycle (not the calendar month).
                     // Bug-fix: previously divided by `lastDayOfMonth - today + 1`
                     // which collapsed to /1 on the last day of every month.
+                    //
+                    // Stretch mode (irregular-income users WITHOUT a monthly estimate)
+                    // bypasses cycle math: daily figure = (wallet - locked) ÷ stretch_horizon_days.
                     const income = profile?.monthly_income ?? 0;
-                    const safeToSpend = Math.max(
-                        0,
-                        (income - totalLocked - goalContributions - cycleSpent) / Math.max(1, payCycle.daysRemaining),
-                    );
+                    const isIrregularIncome = isIrregularFrequency((profile as any)?.pay_frequency);
+                    const hasEstimate = hasIncomeEstimate(profile);
+                    const stretchHorizonDays = Number((profile as any)?.stretch_horizon_days) || 30;
+                    const stretch = useStretchMode(profile);
+
+                    const safeToSpend = stretch
+                        ? Math.max(0, (walletBalance - totalLocked) / Math.max(1, stretchHorizonDays))
+                        : Math.max(
+                            0,
+                            (income - totalLocked - goalContributions - cycleSpent) / Math.max(1, payCycle.daysRemaining),
+                        );
 
                     // Upcoming obligations (due within 30 days)
                     const todayMidnight = new Date(); todayMidnight.setHours(0, 0, 0, 0);
@@ -361,6 +376,9 @@ export default function Chat() {
                         currencyCode: profile?.currency_code ?? 'USD',
                         region: profile?.region ?? 'Unknown',
                         firstName: ((profile?.full_name ?? '') as string).trim().split(/\s+/)[0] ?? '',
+                        isIrregularIncome,
+                        hasIncomeEstimate: hasEstimate,
+                        stretchHorizonDays,
                     });
                 } catch (error) {
                     if (__DEV__) console.error('Error fetching context:', error);
@@ -660,6 +678,9 @@ export default function Chat() {
                         all_obligations: context!.obligations,
                         subscriptions: context!.subscriptions,
                         user_name: context!.firstName,
+                        is_irregular_income: context!.isIrregularIncome,
+                        has_income_estimate: context!.hasIncomeEstimate,
+                        stretch_horizon_days: context!.stretchHorizonDays,
                     },
                     userMessage,
                 ),

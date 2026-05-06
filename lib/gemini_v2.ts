@@ -303,6 +303,10 @@ export interface AtlasFinancialContext {
     all_obligations: { name: string; total_amount: number; next_due_date: string; frequency: string }[];
     subscriptions?: { merchant: string; amount: number; cycle: string }[];
     user_name?: string;
+    // Irregular-income flags so Atlas adjusts framing
+    is_irregular_income?: boolean;
+    has_income_estimate?: boolean;
+    stretch_horizon_days?: number;
 }
 
 /**

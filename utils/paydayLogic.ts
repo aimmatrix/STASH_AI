@@ -63,7 +63,7 @@ export function isIrregularFrequency(freq: string | null | undefined): boolean {
 }
 
 /** True only when the user has provided a positive monthly_income estimate. */
-export function hasIncomeEstimate(profile: { monthly_income?: number | null }): boolean {
+export function hasIncomeEstimate(profile: { monthly_income?: number | null } | null | undefined): boolean {
     return (profile?.monthly_income ?? 0) > 0;
 }
 
@@ -71,7 +71,7 @@ export function hasIncomeEstimate(profile: { monthly_income?: number | null }): 
 export function useStretchMode(profile: {
     pay_frequency?: string | null;
     monthly_income?: number | null;
-}): boolean {
+} | null | undefined): boolean {
     return isIrregularFrequency(profile?.pay_frequency) && !hasIncomeEstimate(profile);
 }
 
