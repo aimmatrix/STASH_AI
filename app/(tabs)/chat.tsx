@@ -24,7 +24,7 @@ import { KeyboardDoneBar } from '../../components/KeyboardDoneBar';
 import { GoalBottomSheet } from '../../components/GoalBottomSheet';
 import { SimulationCard } from '../../components/SimulationCard';
 import { useAuth } from '../../context/AuthContext';
-import { safeParseGeminiResponse } from '../../lib/api/geminiWrapper';
+import { safeParseGeminiResponse, scrubAtlasReply } from '../../lib/api/geminiWrapper';
 import { AtlasResponse, getAtlasResponse } from '../../lib/gemini_v2';
 import { canCreateGoal, canCreatePot, canUseAtlas, incrementAtlasCount, getSubscriptionStatus, ensureStashProSync, canCreateNewConversation, formatTimeUntilReset } from '../../lib/subscription';
 import { Analytics } from '../../lib/analytics';
@@ -850,7 +850,7 @@ export default function Chat() {
                 ) : (
                     <View style={[styles.bubble, styles.atlasBubble]}>
                         <Text style={styles.atlasText}>
-                            {parsed?.text_reply || item.content}
+                            {scrubAtlasReply(parsed?.text_reply || item.content)}
                         </Text>
                     </View>
                 )}
