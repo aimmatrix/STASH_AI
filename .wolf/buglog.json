@@ -2870,6 +2870,376 @@
       "related_bugs": [],
       "occurrences": 1,
       "last_seen": "2026-05-01T02:57:18.172Z"
+    },
+    {
+      "id": "bug-168",
+      "timestamp": "2026-05-06T12:37:20.070Z",
+      "error_message": "Null/undefined access in ",
+      "file": "utils/paydayLogic.ts",
+      "root_cause": "Property access on potentially null/undefined value",
+      "fix": "Added null safety (optional chaining or null check)",
+      "tags": [
+        "auto-detected",
+        "null-safety",
+        "ts"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-05-06T12:37:20.070Z"
+    },
+    {
+      "id": "bug-169",
+      "timestamp": "2026-05-06T12:38:27.368Z",
+      "error_message": "Type error",
+      "file": "__tests__/payCycle.test.ts",
+      "root_cause": "Missing or incorrect type annotation",
+      "fix": "Added type assertion/annotation",
+      "tags": [
+        "auto-detected",
+        "type-fix",
+        "ts"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-05-06T12:38:27.368Z"
+    },
+    {
+      "id": "bug-170",
+      "timestamp": "2026-05-06T12:39:33.544Z",
+      "error_message": "Null/undefined access in ",
+      "file": "hooks/useDashboardData.ts",
+      "root_cause": "Property access on potentially null/undefined value",
+      "fix": "Added null safety (optional chaining or null check)",
+      "tags": [
+        "auto-detected",
+        "null-safety",
+        "ts"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-05-06T12:39:33.544Z"
+    },
+    {
+      "id": "bug-171",
+      "timestamp": "2026-05-06T12:40:47.036Z",
+      "error_message": "Type error",
+      "file": "hooks/useChatContext.ts",
+      "root_cause": "Missing or incorrect type annotation",
+      "fix": "Added type assertion/annotation | Also: const { safeToSpend, pots, goals, region, currencySymbol, mo; const incomeFraming = isIrregularIncome",
+      "tags": [
+        "auto-detected",
+        "type-fix",
+        "ts"
+      ],
+      "related_bugs": [],
+      "occurrences": 2,
+      "last_seen": "2026-05-06T12:41:27.478Z"
+    },
+    {
+      "id": "bug-172",
+      "timestamp": "2026-05-06T12:41:00.601Z",
+      "error_message": "Null/undefined access in ",
+      "file": "hooks/useChatContext.ts",
+      "root_cause": "Property access on potentially null/undefined value",
+      "fix": "Added null safety (optional chaining or null check)",
+      "tags": [
+        "auto-detected",
+        "null-safety",
+        "ts"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-05-06T12:41:00.601Z"
+    },
+    {
+      "id": "bug-173",
+      "timestamp": "2026-05-06T12:42:16.169Z",
+      "error_message": "Type error",
+      "file": "app/(tabs)/chat.tsx",
+      "root_cause": "Missing or incorrect type annotation",
+      "fix": "Added type assertion/annotation",
+      "tags": [
+        "auto-detected",
+        "type-fix",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-05-06T12:42:16.169Z"
+    },
+    {
+      "id": "bug-174",
+      "timestamp": "2026-05-06T12:44:06.743Z",
+      "error_message": "Missing await",
+      "file": "__tests__/paydayTrigger.test.ts",
+      "root_cause": "Async call without await — returned Promise instead of value",
+      "fix": "Added await to async call",
+      "tags": [
+        "auto-detected",
+        "async-fix",
+        "ts"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-05-06T12:44:06.743Z"
+    },
+    {
+      "id": "bug-175",
+      "timestamp": "2026-05-06T12:44:17.720Z",
+      "error_message": "Incorrect value in code",
+      "file": "lib/paydayTrigger.ts",
+      "root_cause": "Had './notificationService'",
+      "fix": "Changed to '../utils/paydayLogic'",
+      "tags": [
+        "auto-detected",
+        "wrong-value",
+        "ts"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-05-06T12:44:17.720Z"
+    },
+    {
+      "id": "bug-176",
+      "timestamp": "2026-05-06T12:44:25.854Z",
+      "error_message": "Type error",
+      "file": "lib/paydayTrigger.ts",
+      "root_cause": "Missing or incorrect type annotation",
+      "fix": "Added type assertion/annotation",
+      "tags": [
+        "auto-detected",
+        "type-fix",
+        "ts"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-05-06T12:44:25.854Z"
+    },
+    {
+      "id": "bug-177",
+      "timestamp": "2026-05-06T12:45:11.745Z",
+      "error_message": "Type error",
+      "file": "__tests__/paydayTrigger.test.ts",
+      "root_cause": "Missing or incorrect type annotation",
+      "fix": "Added type assertion/annotation",
+      "tags": [
+        "auto-detected",
+        "type-fix",
+        "ts"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-05-06T12:45:11.745Z"
+    },
+    {
+      "id": "bug-178",
+      "timestamp": "2026-05-06T12:46:04.249Z",
+      "error_message": "CSS fix: label",
+      "file": "app/(tabs)/profile.tsx",
+      "root_cause": "label: 'On-demand', value: 'ondemand' → 'Irregular', value: 'ondemand'",
+      "fix": "Changed label: 'On-demand', value: 'ondemand' → 'Irregular', value: 'ondemand'",
+      "tags": [
+        "auto-detected",
+        "style-fix",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-05-06T12:46:04.249Z"
+    },
+    {
+      "id": "bug-179",
+      "timestamp": "2026-05-06T12:46:21.107Z",
+      "error_message": "Type error",
+      "file": "app/(tabs)/profile.tsx",
+      "root_cause": "Missing or incorrect type annotation",
+      "fix": "Added type assertion/annotation",
+      "tags": [
+        "auto-detected",
+        "type-fix",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-05-06T12:46:21.107Z"
+    },
+    {
+      "id": "bug-180",
+      "timestamp": "2026-05-06T12:46:41.373Z",
+      "error_message": "Significant refactor of ",
+      "file": "app/(tabs)/profile.tsx",
+      "root_cause": "13 lines replaced/restructured",
+      "fix": "Rewrote 56→81 lines (13 removed)",
+      "tags": [
+        "auto-detected",
+        "refactor",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-05-06T12:46:41.373Z"
+    },
+    {
+      "id": "bug-181",
+      "timestamp": "2026-05-06T15:28:39.051Z",
+      "error_message": "Significant refactor of ",
+      "file": "app/(tabs)/profile.tsx",
+      "root_cause": "8 lines replaced/restructured",
+      "fix": "Rewrote 85→123 lines (8 removed)",
+      "tags": [
+        "auto-detected",
+        "refactor",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-05-06T15:28:39.051Z"
+    },
+    {
+      "id": "bug-182",
+      "timestamp": "2026-05-06T15:32:19.469Z",
+      "error_message": "Wrong return value",
+      "file": "components/onboarding/OnboardingFlow.tsx",
+      "root_cause": "Was returning: parseFloat(formData.monthly_income) > 0 &&",
+      "fix": "Now returns: incomeOK && parseFloat(formData.current_balance) >",
+      "tags": [
+        "auto-detected",
+        "return-value",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-05-06T15:32:19.469Z"
+    },
+    {
+      "id": "bug-183",
+      "timestamp": "2026-05-06T15:32:40.721Z",
+      "error_message": "Null/undefined access in ",
+      "file": "components/onboarding/OnboardingFlow.tsx",
+      "root_cause": "Property access on potentially null/undefined value",
+      "fix": "Added null safety (optional chaining or null check) | Also: pay_day: isIrregular; ? null",
+      "tags": [
+        "auto-detected",
+        "null-safety",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 2,
+      "last_seen": "2026-05-06T15:33:33.153Z"
+    },
+    {
+      "id": "bug-184",
+      "timestamp": "2026-05-06T15:33:17.428Z",
+      "error_message": "Significant refactor of ",
+      "file": "components/onboarding/OnboardingFlow.tsx",
+      "root_cause": "3 lines replaced/restructured",
+      "fix": "Rewrote 6→10 lines (3 removed)",
+      "tags": [
+        "auto-detected",
+        "refactor",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-05-06T15:33:17.428Z"
+    },
+    {
+      "id": "bug-185",
+      "timestamp": "2026-05-06T15:34:54.282Z",
+      "error_message": "Significant refactor of ",
+      "file": "components/BalanceHeader.tsx",
+      "root_cause": "3 lines replaced/restructured",
+      "fix": "Rewrote 34→44 lines (3 removed)",
+      "tags": [
+        "auto-detected",
+        "refactor",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-05-06T15:34:54.282Z"
+    },
+    {
+      "id": "bug-186",
+      "timestamp": "2026-05-06T15:35:01.486Z",
+      "error_message": "CSS fix: fontSize, fontFamily",
+      "file": "components/BalanceHeader.tsx",
+      "root_cause": "fontSize: 64, → 12,; fontFamily: 'Inter_700Bold', → 'Inter_400Regular',",
+      "fix": "Changed fontSize: 64, → 12,; fontFamily: 'Inter_700Bold', → 'Inter_400Regular',",
+      "tags": [
+        "auto-detected",
+        "style-fix",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-05-06T15:35:01.486Z"
+    },
+    {
+      "id": "bug-187",
+      "timestamp": "2026-05-06T15:36:24.341Z",
+      "error_message": "Type error",
+      "file": "app/(tabs)/calendar.tsx",
+      "root_cause": "Missing or incorrect type annotation",
+      "fix": "Added type assertion/annotation",
+      "tags": [
+        "auto-detected",
+        "type-fix",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-05-06T15:36:24.341Z"
+    },
+    {
+      "id": "bug-188",
+      "timestamp": "2026-05-06T15:37:14.981Z",
+      "error_message": "Significant refactor of ",
+      "file": "app/(tabs)/calendar.tsx",
+      "root_cause": "2 lines replaced/restructured",
+      "fix": "Rewrote 48→71 lines (2 removed)",
+      "tags": [
+        "auto-detected",
+        "refactor",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-05-06T15:37:14.981Z"
+    },
+    {
+      "id": "bug-189",
+      "timestamp": "2026-05-06T15:38:21.809Z",
+      "error_message": "Type error",
+      "file": "supabase/functions/gemini-proxy/index.ts",
+      "root_cause": "Missing or incorrect type annotation",
+      "fix": "Added type assertion/annotation",
+      "tags": [
+        "auto-detected",
+        "type-fix",
+        "ts"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-05-06T15:38:21.809Z"
+    },
+    {
+      "id": "bug-190",
+      "timestamp": "2026-05-06T16:00:00.000Z",
+      "error_message": "Quick Subscription Siri Shortcut: 'This screen doesn't exist' shown after closing the modal",
+      "file": "app/quick-subscription.tsx (NEW), app/_layout.tsx",
+      "root_cause": "Deep link stashai://quick-subscription routed expo-router to a non-existent screen, falling back to +not-found. The QuickSubscriptionModal opened on top via the AsyncStorage flag pattern, hiding the not-found view. When the user dismissed the modal, the underlying not-found screen became visible. Quick-expense did not have this problem because it had both an app/quick-expense.tsx route file AND a Stack.Screen registration; quick-subscription had neither.",
+      "fix": "Created app/quick-subscription.tsx mirroring app/quick-expense.tsx — fires requestQuickSubscriptionOpen() and router.replace('/(tabs)') in a useEffect so the underlying screen is the dashboard. Added <Stack.Screen name=\"quick-subscription\" /> to the Stack in app/_layout.tsx alongside the existing quick-expense entry.",
+      "tags": [
+        "siri-shortcut",
+        "deep-link",
+        "expo-router",
+        "not-found",
+        "subscriptions"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-05-06T16:00:00.000Z"
     }
   ]
 }

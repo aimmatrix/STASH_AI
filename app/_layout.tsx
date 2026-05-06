@@ -284,6 +284,7 @@ function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
       <Stack.Screen name="(auth)" />
       <Stack.Screen name="join-goal/[code]" />
       <Stack.Screen name="quick-expense" />
+      <Stack.Screen name="quick-subscription" />
       <Stack.Screen name="+not-found" />
     </Stack>
   );
