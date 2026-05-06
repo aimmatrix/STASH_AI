@@ -209,6 +209,13 @@ export async function cancelPaydayNotification(): Promise<void> {
     }
 }
 
+/**
+ * Alias for cancelPaydayNotification, semantically named for the
+ * irregular-income flow: when a user switches to irregular pay frequency,
+ * any previously-scheduled midnight payday push must be cleared.
+ */
+export const cancelPaydayMidnightNotification = cancelPaydayNotification;
+
 // ─── Goal Reached ────────────────────────────────────────────────────────────
 
 /**

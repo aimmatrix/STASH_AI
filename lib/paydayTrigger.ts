@@ -1,3 +1,4 @@
+import { isIrregularFrequency } from '../utils/paydayLogic';
 import { schedulePaydayMidnightNotification, schedulePaydayNotification } from './notificationService';
 import { supabase } from './supabase';
 
@@ -20,12 +21,18 @@ export async function checkAndProcessPayday(): Promise<PaydayResult> {
         // Fetch profile with payday settings
         const { data: profile, error: profileError } = await supabase
             .from('profiles')
-            .select('next_payday, monthly_income, currency_symbol, last_income_processed_at, pay_day, working_days_only')
+            .select('next_payday, monthly_income, currency_symbol, last_income_processed_at, pay_day, working_days_only, pay_frequency')
             .eq('id', user.id)
             .single();
 
         if (profileError || !profile) {
             return { status: 'error', message: profileError?.message || 'Profile not found' };
+        }
+
+        // Irregular-income users (freelancers, students) never receive auto
+        // payday top-ups — their income arrives ad-hoc via the Add Cash flow.
+        if (isIrregularFrequency((profile as any).pay_frequency)) {
+            return { status: 'not_payday' };
         }
 
         // No payday configured

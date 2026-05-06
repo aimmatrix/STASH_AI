@@ -11,6 +11,13 @@
  *  4. from('transactions').insert(…)               → income transaction audit record
  */
 
+jest.mock('expo-calendar', () => ({
+  requestCalendarPermissionsAsync: jest.fn(),
+  getCalendarsAsync: jest.fn(),
+  getEventsAsync: jest.fn(),
+  EntityTypes: { EVENT: 'event' },
+}));
+
 import { checkAndProcessPayday } from '../lib/paydayTrigger';
 
 jest.mock('../lib/supabase', () => ({
@@ -298,5 +305,49 @@ describe('checkAndProcessPayday', () => {
     expect(nextPayday.getFullYear()).toBe(2025);
     expect(nextPayday.getMonth()).toBe(1);  // February (0-indexed)
     expect(nextPayday.getDate()).toBe(28);  // clamped to Feb 28
+  });
+
+  // ── Irregular pay frequency guard ───────────────────────────────────────
+
+  it("returns 'not_payday' when pay_frequency is irregular (DB value)", async () => {
+    jest.useFakeTimers();
+    jest.setSystemTime(new Date(2026, 4, 15));
+
+    supabase.auth.getUser.mockResolvedValue({ data: { user: { id: 'user-1' } } });
+    supabase.from.mockImplementationOnce(() =>
+      makeProfileSelectChain({
+        next_payday: null,
+        monthly_income: 1200, // even with an estimate, irregular returns not_payday
+        currency_symbol: '£',
+        last_income_processed_at: null,
+        pay_day: null,
+        working_days_only: false,
+        pay_frequency: 'irregular',
+      }),
+    );
+
+    const result = await checkAndProcessPayday();
+    expect(result.status).toBe('not_payday');
+  });
+
+  it("returns 'not_payday' when pay_frequency is ondemand (app value)", async () => {
+    jest.useFakeTimers();
+    jest.setSystemTime(new Date(2026, 4, 15));
+
+    supabase.auth.getUser.mockResolvedValue({ data: { user: { id: 'user-1' } } });
+    supabase.from.mockImplementationOnce(() =>
+      makeProfileSelectChain({
+        next_payday: null,
+        monthly_income: 0,
+        currency_symbol: '£',
+        last_income_processed_at: null,
+        pay_day: null,
+        working_days_only: false,
+        pay_frequency: 'ondemand',
+      }),
+    );
+
+    const result = await checkAndProcessPayday();
+    expect(result.status).toBe('not_payday');
   });
 });
