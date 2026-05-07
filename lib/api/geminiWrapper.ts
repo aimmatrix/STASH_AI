@@ -13,12 +13,19 @@ interface AtlasResponse {
 
 /**
  * Scrub any JSON envelope from a reply so the UI never shows raw structure.
- * Unwraps nested JSON (up to 2 levels), strips code fences, and removes
- * residual structural characters if extraction fails.
+ *
+ * Handles three envelope shapes the model produces:
+ *   1. Proper JSON:        `{"type":"chat","text_reply":"..."}`
+ *   2. Quoted-keys, no braces: `"type":"chat","text_reply":"..."`
+ *   3. Unquoted (YAML-ish):    `type: chat, text_reply: ...`           ← prod leak (bug-191)
+ *
+ * Plus nested JSON (model put another envelope inside text_reply, up to 2 levels)
+ * and code fences.
  */
 const stripJsonEnvelope = (raw: string): string => {
     let s = raw.replace(/```json?\s*/gi, '').replace(/```/g, '').trim();
 
+    // ── Path 1: proper JSON envelope (existing behaviour) ─────────────
     if (s.includes('"text_reply"') || (s.startsWith('{') && s.endsWith('}'))) {
         for (let i = 0; i < 2; i++) {
             try {
@@ -42,19 +49,50 @@ const stripJsonEnvelope = (raw: string): string => {
         }
     }
 
+    // ── Path 2/3: malformed envelopes the JSON parser missed ──────────
+    // Greedy-match to end-of-string so commas inside the reply don't truncate it,
+    // then strip a trailing simulation_data block if present.
+    const fullEnvelope = s.match(
+        /^\s*['"]?type['"]?\s*:\s*['"]?(?:chat|simulation)['"]?\s*[,;]\s*['"]?text_reply['"]?\s*:\s*(.*)$/is,
+    );
+    if (fullEnvelope) {
+        s = fullEnvelope[1].trim();
+    } else {
+        const bareReply = s.match(/^\s*['"]?text_reply['"]?\s*:\s*(.*)$/is);
+        if (bareReply) s = bareReply[1].trim();
+    }
+
+    // Strip trailing `, simulation_data: ...` block if it leaked in.
+    s = s.replace(/[,;]\s*['"]?simulation_data['"]?\s*:.*$/is, '').trim();
+
+    // Strip surrounding quotes/braces left behind by the unwrap.
+    s = s.replace(/^['"\{]+|['"\}]+$/g, '').trim();
+
+    // ── Final scrub: residual structural keys still visible ──────────
     if (/[{}\[\]]/.test(s) && /"(type|text_reply|simulation_data)"/.test(s)) {
         s = s.replace(/[{}\[\]"]/g, '').replace(/\s+/g, ' ').trim();
     }
     return s;
 };
 
+/**
+ * Defence-in-depth wrapper used at the chat-render site. If anything
+ * still looks like an envelope after upstream sanitisation, strip it
+ * one more time. Exported so the chat UI can hard-clamp every bubble.
+ */
+export const scrubAtlasReply = (text: string): string => stripJsonEnvelope(text);
+
 export const safeParseGeminiResponse = (rawResponse: string): AtlasResponse => {
-    // If it's not JSON-shaped at all, return as plain chat text
+    // If it's not JSON-shaped at all, still scrub it — the model sometimes
+    // emits an unquoted/YAML-like envelope (`type: chat, text_reply: ...`)
+    // which is NOT valid JSON but still leaks the envelope keys to the UI.
+    // bug-191: Atlas returned "type: chat, text_reply: Honestly, buying a £12,500 Rolex by"
+    // straight to the chat bubble because this branch returned rawResponse unmodified.
     const trimmed = rawResponse.trim();
     if (!trimmed.startsWith('{')) {
         return {
             type: 'chat',
-            text_reply: rawResponse,
+            text_reply: stripJsonEnvelope(rawResponse),
             simulation_data: null,
         };
     }

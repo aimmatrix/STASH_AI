@@ -1,7 +1,7 @@
 # anatomy.md
 
-> Auto-maintained by OpenWolf. Last scanned: 2026-05-03T02:21:58.023Z
-> Files: 588 tracked | Anatomy hits: 0 | Misses: 0
+> Auto-maintained by OpenWolf. Last scanned: 2026-05-06T15:57:41.681Z
+> Files: 594 tracked | Anatomy hits: 0 | Misses: 0
 
 ## ../../.claude/skills/impeccable/
 
@@ -110,19 +110,21 @@
 
 - `featureNudges.test.ts` — featureNudges round-trip tests. (~931 tok)
 - `importBillingSchedule.test.ts` — __tests__/importBillingSchedule.test.ts (~2494 tok)
-- `payCycle.test.ts` — Declares cycle (~921 tok)
-- `paydayTrigger.test.ts` — __tests__/paydayTrigger.test.ts (~2829 tok)
+- `irregularIncome.test.ts` (~723 tok)
+- `payCycle.test.ts` — Declares cycle (~1697 tok)
+- `paydayTrigger.test.ts` — __tests__/paydayTrigger.test.ts (~3297 tok)
 - `reviewPrompt.test.ts` — reviewPrompt gating tests. (~1582 tok)
 - `subscriptionDetector.test.ts` — __tests__/subscriptionDetector.test.ts (~2388 tok)
 - `wallet.test.ts` — __tests__/wallet.test.ts (~2232 tok)
 
 ## app/
 
-- `_layout.tsx` — SPLASH_FALLBACK_MS (~4998 tok)
+- `_layout.tsx` — SPLASH_FALLBACK_MS (~5012 tok)
 - `+html.tsx` — This file is web-only and used to configure the root HTML for every (~397 tok)
 - `+not-found.tsx` — NotFoundScreen (~241 tok)
 - `customer-center.tsx` — CustomerCenterScreen — uses useRouter, useEffect (~268 tok)
 - `modal.tsx` — ModalScreen (~264 tok)
+- `quick-subscription.tsx` — Mirrors app/quick-expense.tsx — Siri Shortcut deep-link landing route. (~334 tok)
 - `roadmap.tsx` — RoadmapPage (~95 tok)
 - `upgrade.tsx` — UpgradeScreen — uses useRouter, useState, useEffect (~774 tok)
 
@@ -140,11 +142,11 @@
 - `_layout.tsx` — TabLayout (~694 tok)
 - `audit.tsx` — FIX (BUG-26-4a): resolve Pro status from three sources so a Pro user (~4581 tok)
 - `billing.tsx` — BillingCalendar — uses useState, useMemo, useCallback (~7742 tok)
-- `calendar.tsx` — PaydayCalendar (~7453 tok)
-- `chat.tsx` — Check if a user message is a short confirmation (e.g. "yes", "sure", "do it") (~18122 tok)
+- `calendar.tsx` — PaydayCalendar (~7998 tok)
+- `chat.tsx` — Check if a user message is a short confirmation (e.g. "yes", "sure", "do it") (~18108 tok)
 - `import.tsx` — ImportTab (~49 tok)
-- `index.tsx` — DashboardScreen (~14740 tok)
-- `profile.tsx` — PAY_FREQUENCIES (~17794 tok)
+- `index.tsx` — DashboardScreen (~14821 tok)
+- `profile.tsx` — PAY_FREQUENCIES (~19000 tok)
 - `simulator.tsx` — SimulatorTab (~50 tok)
 - `spending.tsx` — INPUT_ACCESSORY_ID — uses useState, useEffect (~8248 tok)
 - `two.tsx` — DEPRECATED: Atlas Planner functionality has been merged into chat.tsx (~2583 tok)
@@ -178,7 +180,7 @@
 - `AtlasIndicator.tsx` — AtlasIndicator — uses useEffect (~584 tok)
 - `AuthTimeoutBanner.tsx` — Shown when the initial session check hit its timeout. The app is still (~1129 tok)
 - `BackfillTransactionsCard.tsx` — Manual last-30-days transaction backfill UI mounted in the dashboard's Import History modal. Inserts into `transactions` with a backdated `created_at` (midday anchored). Does NOT touch `manual_wallet_balance`. DateTimePicker constrained to today-30..today. Available to free + Pro. (~6346 tok)
-- `BalanceHeader.tsx` — BALANCE_HIDDEN_KEY (~1451 tok)
+- `BalanceHeader.tsx` — BALANCE_HIDDEN_KEY (~1681 tok)
 - `BankImportScreen.tsx` — YYYY-MM-DD of the most recent observed statement entry. (~14802 tok)
 - `BiometricVault.tsx` — Called once each time the vault transitions from locked → unlocked. (~2940 tok)
 - `BudgetWidget.tsx` — INPUT_ACCESSORY_ID — uses useState, useEffect (~2258 tok)
@@ -253,7 +255,7 @@
 
 ## components/onboarding/
 
-- `OnboardingFlow.tsx` — YYYY-MM-DD of the most recent observed statement entry. (~26465 tok)
+- `OnboardingFlow.tsx` — YYYY-MM-DD of the most recent observed statement entry. (~27034 tok)
 
 ## components/ui/
 
@@ -279,10 +281,15 @@
 - `STRIPE_GO_LIVE_CHECKLIST.md` — Stripe Go-Live Checklist (~1350 tok)
 - `terms-of-service.md` — TERMS OF SERVICE (~3285 tok)
 
+## docs/superpowers/plans/
+
+- `2026-05-06-irregular-income.md` — Irregular Income — Implementation Plan (~11054 tok)
+
 ## docs/superpowers/specs/
 
 - `2026-05-03-feature-discovery-design.md` — Feature Discovery & Review-Prompt System — Design (~3707 tok)
 - `2026-05-03-goal-withdrawals-design.md` — Goal Withdrawals & Shared-Goal Payout Consent — Design (~7283 tok)
+- `2026-05-06-irregular-income-design.md` — Irregular Income (Freelancers + Students) — Design (~5860 tok)
 
 ## graphify-out/
 
@@ -294,8 +301,8 @@
 
 - `useAchievements.ts` — Evaluate which achievements should be unlocked based on real user data. (~2109 tok)
 - `useActivityFeed.ts` — Exports ActivityItem, CategorySpending, useActivityFeed (~1830 tok)
-- `useChatContext.ts` — Exports useChatContext, buildSystemPrompt (~1911 tok)
-- `useDashboardData.ts` — Exports DashboardData, CategoryBudgetStatus, Transaction, useDashboardData (~5767 tok)
+- `useChatContext.ts` — Exports useChatContext, buildSystemPrompt (~2691 tok)
+- `useDashboardData.ts` — Exports DashboardData, CategoryBudgetStatus, Transaction, useDashboardData (~6153 tok)
 - `useFeatureNudge.ts` — Exports useFeatureNudge (~506 tok)
 - `useGoals.ts` — ISO 4217 code the goal is denominated in. Set from creator's profile at create time. (~3980 tok)
 - `useSubscription.ts` — Exports useSubscription (~321 tok)
@@ -826,9 +833,10 @@
 - `exchangeRates.ts` — Single source for fiat exchange-rate fetching/conversion. Wraps open.er-api.com with 12h AsyncStorage cache + in-memory mirror + in-flight dedupe. Exports `getExchangeRate(from, to)` and `convertAmount(amount, from, to)`. Used by `context/CurrencyContext` (wallet conversion on currency switch) and `app/(tabs)/goals/[id].tsx` (cross-region shared-goal contributions). Returns null on total failure — callers must treat as "no rate available" not "rate=1". (~1500 tok)
 - `featureNudges.ts` — Exports NUDGE_KEYS, NudgeKey, hasSeenNudge, markNudgeSeen + 2 more (~493 tok)
 - `functionAuth.ts` — Exports getFunctionAuthHeaders, invokeAuthedFunction (~493 tok)
-- `gemini_v2.ts` — Strip any JSON structure from a model reply so raw JSON never leaks to the UI. (~6878 tok)
+- `gemini_v2.ts` — Strip any JSON structure from a model reply so raw JSON never leaks to the UI. (~6923 tok)
 - `importBillingSchedule.ts` — lib/importBillingSchedule.ts (~1441 tok)
-- `notificationService.ts` — Request notification permissions. Must only be called AFTER the user has (~5198 tok)
+- `notificationService.ts` — Request notification permissions. Must only be called AFTER the user has (~5281 tok)
+- `paydayTrigger.ts` — Checks if today is the user's payday and processes income if so. (~2008 tok)
 - `posthog.ts` — Exports posthog, isPostHogEnabled (~523 tok)
 - `quickSubscriptionEvents.ts` — Exports requestQuickSubscriptionOpen, clearQuickSubscriptionOpenRequest, subscribeToQuickSubscriptio (~176 tok)
 - `reviewPrompt.ts` — Note this externally if a Sentry/Crashlytics error fires; reviewPrompt (~1295 tok)
@@ -856,7 +864,7 @@
 
 ## supabase/functions/gemini-proxy/
 
-- `index.ts` — supabase/functions/gemini-proxy/index.ts (~11313 tok)
+- `index.ts` — supabase/functions/gemini-proxy/index.ts (~11608 tok)
 
 ## supabase/functions/revenuecat-webhook/
 
@@ -873,8 +881,9 @@
 - `20260501000000_subscriptions_user_writes_rls.sql` — bug-160: subscriptions table needs user-scoped INSERT/UPDATE/DELETE policies. (~773 tok)
 - `20260503000000_goal_multi_currency.sql` — Adds `goals.currency_code` (denomination, set from creator's profile, backfilled to creator's currency) + `goal_contributions.{source_amount,source_currency,exchange_rate}` (per-contribution provenance for cross-region groups). Updates `add_shared_goal_contribution` (back-compat new optional source params), `get_shared_goal_detail`, `get_goal_preview_by_code`, `join_shared_goal` to surface goal currency. (~2700 tok)
 - `20260503000000_goal_multi_currency.sql` — ============================================================================ (~4561 tok)
+- `20260506000000_profiles_stretch_horizon.sql` — Adds the stretch_horizon_days column used by irregular-income users (~223 tok)
 
 ## utils/
 
-- `payCycle.ts` — Exports PaydayProfile, PayCycle, daysUntilPayday, getPayCycle, calculateDailySafeToSpend. Falls back to DEFAULT_MONTHLY_PAY_DAY=25 when no payday configured (was 1st-of-next-month — bug-155). Used by useDashboardData, useChatContext, app/(tabs)/chat.tsx. (~1277 tok)
-- `paydayLogic.ts` — Pay-frequency normalization (`toAppPayFrequency`, `toDbPayFrequency`), normalized-monthly conversion (`getNormalizedMonthly`), `expo-calendar` holiday detection, weekend/holiday checks, `calculateNextPayday` and date-format helpers. Used by profile.tsx, OnboardingFlow.tsx and OS-level payday notification scheduling. (~1400 tok)
+- `payCycle.ts` — Exports PaydayProfile, PayCycle, daysUntilPayday, getPayCycle, calculateDailySafeToSpend (~1491 tok)
+- `paydayLogic.ts` — Matches both the app value 'ondemand' and the DB value 'irregular' (case-insensitive). (~1919 tok)

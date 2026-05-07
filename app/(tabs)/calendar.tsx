@@ -15,6 +15,7 @@ import {
     getHolidayDates,
     getIntendedPaydayForMonth,
     getOrdinalSuffix,
+    isIrregularFrequency,
     toDateString,
 } from '../../utils/paydayLogic';
 
@@ -26,6 +27,7 @@ export default function PaydayCalendar() {
     const [workingDaysOnly, setWorkingDaysOnly] = useState(false);
     const [holidays, setHolidays] = useState<Date[]>([]);
     const [monthlyIncome, setMonthlyIncome] = useState(0);
+    const [isIrregular, setIsIrregular] = useState(false);
     const [goals, setGoals] = useState<{ name: string; emoji: string; target_date: string; percentage: number; target_amount: number; current_amount: number }[]>([]);
     const [subscriptions, setSubscriptions] = useState<Subscription[]>([]);
     const pulseAnim = useRef(new Animated.Value(1)).current;
@@ -37,15 +39,15 @@ export default function PaydayCalendar() {
 
         const { data: profile } = await supabase
             .from('profiles')
-            .select('pay_day, working_days_only, monthly_income, region')
+            .select('pay_day, working_days_only, monthly_income, region, pay_frequency')
             .eq('id', user.id)
             .single();
 
         if (profile) {
             if (profile.pay_day) setPayDay(profile.pay_day);
             if (profile.working_days_only !== null) setWorkingDaysOnly(profile.working_days_only);
-            if (profile.working_days_only !== null) setWorkingDaysOnly(profile.working_days_only);
             setMonthlyIncome(Number(profile.monthly_income) || 0);
+            setIsIrregular(isIrregularFrequency((profile as any).pay_frequency));
 
             const h = await getHolidayDates(profile.region || '');
             setHolidays(h);
@@ -115,49 +117,53 @@ export default function PaydayCalendar() {
         const now = new Date();
         const marks: Record<string, any> = {};
 
-        // Mark paydays for current month and next 2 months
-        for (let offset = 0; offset < 3; offset++) {
-            const m = now.getMonth() + offset;
-            const y = now.getFullYear() + Math.floor(m / 12);
-            const month = m % 12;
+        // Irregular users have no scheduled paydays — skip the payday markers
+        // entirely. Goal deadlines and subscription billings still appear.
+        if (!isIrregular) {
+            // Mark paydays for current month and next 2 months
+            for (let offset = 0; offset < 3; offset++) {
+                const m = now.getMonth() + offset;
+                const y = now.getFullYear() + Math.floor(m / 12);
+                const month = m % 12;
 
-            const intended = getIntendedPaydayForMonth(payDay, y, month);
-            const actual = getActualPaydayForMonth(payDay, y, month, workingDaysOnly, holidays);
+                const intended = getIntendedPaydayForMonth(payDay, y, month);
+                const actual = getActualPaydayForMonth(payDay, y, month, workingDaysOnly, holidays);
 
-            const intendedStr = toDateString(intended);
-            const actualStr = toDateString(actual);
+                const intendedStr = toDateString(intended);
+                const actualStr = toDateString(actual);
 
-            // Intended payday (gray ring)
-            if (intendedStr !== actualStr) {
-                marks[intendedStr] = {
+                // Intended payday (gray ring)
+                if (intendedStr !== actualStr) {
+                    marks[intendedStr] = {
+                        customStyles: {
+                            container: {
+                                borderWidth: 2,
+                                borderColor: '#444444',
+                                borderRadius: 20,
+                                backgroundColor: 'transparent',
+                            },
+                            text: {
+                                color: '#888888',
+                            },
+                        },
+                    };
+                }
+
+                // Actual payday (solid emerald)
+                marks[actualStr] = {
                     customStyles: {
                         container: {
-                            borderWidth: 2,
-                            borderColor: '#444444',
+                            backgroundColor: '#10B981',
                             borderRadius: 20,
-                            backgroundColor: 'transparent',
+                            elevation: 4,
                         },
                         text: {
-                            color: '#888888',
+                            color: '#000000',
+                            fontWeight: '800',
                         },
                     },
                 };
             }
-
-            // Actual payday (solid emerald)
-            marks[actualStr] = {
-                customStyles: {
-                    container: {
-                        backgroundColor: '#10B981',
-                        borderRadius: 20,
-                        elevation: 4,
-                    },
-                    text: {
-                        color: '#000000',
-                        fontWeight: '800',
-                    },
-                },
-            };
         }
 
         // Mark today
@@ -287,7 +293,7 @@ export default function PaydayCalendar() {
         }
 
         return { nextPayday: next, remaining: rem, markedDates: marks };
-    }, [payDay, workingDaysOnly, holidays, goals, subscriptions]);
+    }, [payDay, workingDaysOnly, holidays, goals, subscriptions, isIrregular]);
 
     const paydayFormatted = nextPayday.toLocaleDateString('en-GB', {
         weekday: 'long',
@@ -342,54 +348,77 @@ export default function PaydayCalendar() {
                         </View>
                     </View>
 
-                    {/* Countdown Card */}
-                    <Animated.View style={[styles.countdownCard, { transform: [{ scale: pulseAnim }] }]}>
-                        <View style={styles.countdownHeader}>
-                            <CalendarIcon size={20} color="#10B981" />
-                            <Text style={styles.countdownTitle}>Next Payday</Text>
-                        </View>
-
-                        <Text style={styles.countdownDate}>{paydayFormatted}</Text>
-
-                        <View style={styles.countdownDivider} />
-
-                        <View style={styles.countdownFooter}>
-                            <View style={styles.countdownStat}>
-                                <Clock size={16} color="#10B981" />
-                                <Text style={styles.countdownRemaining}>
-                                    {remaining === 0 ? '🎉 Today!' : `${remaining} day${remaining !== 1 ? 's' : ''} remaining`}
-                                </Text>
+                    {/* Countdown Card — hidden for irregular users */}
+                    {!isIrregular && (
+                        <Animated.View style={[styles.countdownCard, { transform: [{ scale: pulseAnim }] }]}>
+                            <View style={styles.countdownHeader}>
+                                <CalendarIcon size={20} color="#10B981" />
+                                <Text style={styles.countdownTitle}>Next Payday</Text>
                             </View>
 
-                            {monthlyIncome > 0 && (
-                                <Text style={styles.countdownIncome}>
-                                    {formatMoney(monthlyIncome, currencyCode as CurrencyCode)}
-                                </Text>
+                            <Text style={styles.countdownDate}>{paydayFormatted}</Text>
+
+                            <View style={styles.countdownDivider} />
+
+                            <View style={styles.countdownFooter}>
+                                <View style={styles.countdownStat}>
+                                    <Clock size={16} color="#10B981" />
+                                    <Text style={styles.countdownRemaining}>
+                                        {remaining === 0 ? '🎉 Today!' : `${remaining} day${remaining !== 1 ? 's' : ''} remaining`}
+                                    </Text>
+                                </View>
+
+                                {monthlyIncome > 0 && (
+                                    <Text style={styles.countdownIncome}>
+                                        {formatMoney(monthlyIncome, currencyCode as CurrencyCode)}
+                                    </Text>
+                                )}
+                            </View>
+
+                            {remaining > 0 && (
+                                <View style={styles.progressBarWrapper}>
+                                    <View
+                                        style={[
+                                            styles.progressBarFill,
+                                            {
+                                                width: `${Math.max(5, Math.min(95, ((30 - remaining) / 30) * 100))}%`,
+                                            },
+                                        ]}
+                                    />
+                                </View>
                             )}
-                        </View>
+                        </Animated.View>
+                    )}
 
-                        {remaining > 0 && (
-                            <View style={styles.progressBarWrapper}>
-                                <View
-                                    style={[
-                                        styles.progressBarFill,
-                                        {
-                                            width: `${Math.max(5, Math.min(95, ((30 - remaining) / 30) * 100))}%`,
-                                        },
-                                    ]}
-                                />
+                    {/* Empty-state card for irregular users — replaces Countdown + Info */}
+                    {isIrregular && (
+                        <View style={styles.countdownCard}>
+                            <View style={styles.countdownHeader}>
+                                <CalendarIcon size={20} color="#10B981" />
+                                <Text style={styles.countdownTitle}>No scheduled payday</Text>
                             </View>
-                        )}
-                    </Animated.View>
+                            <Text style={[styles.countdownDate, { fontSize: 16, marginTop: 8 }]}>
+                                Your income is irregular.
+                            </Text>
+                            <View style={styles.countdownDivider} />
+                            <Text style={styles.infoText}>
+                                Log money via{' '}
+                                <Text style={{ color: '#10B981', fontWeight: '700' }}>Add Cash</Text>
+                                {' '}whenever it arrives.
+                            </Text>
+                        </View>
+                    )}
 
-                    {/* Info card */}
-                    <View style={styles.infoCard}>
-                        <Text style={styles.infoText}>
-                            Your pay day is set to the{' '}
-                            <Text style={{ color: '#10B981', fontWeight: '700' }}>{getOrdinalSuffix(payDay)}</Text>
-                            {workingDaysOnly ? '. Adjusted for weekends & holidays.' : '.'}
-                        </Text>
-                    </View>
+                    {/* Info card — hidden for irregular users (replaced by empty-state above) */}
+                    {!isIrregular && (
+                        <View style={styles.infoCard}>
+                            <Text style={styles.infoText}>
+                                Your pay day is set to the{' '}
+                                <Text style={{ color: '#10B981', fontWeight: '700' }}>{getOrdinalSuffix(payDay)}</Text>
+                                {workingDaysOnly ? '. Adjusted for weekends & holidays.' : '.'}
+                            </Text>
+                        </View>
+                    )}
 
                     {/* Goal Deadlines Section */}
                     {goals.length > 0 && (

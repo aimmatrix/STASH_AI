@@ -1,9 +1,12 @@
+import { isIrregularFrequency } from './paydayLogic';
+
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
 
 export interface PaydayProfile {
     next_payday?: string | Date | null;
     pay_day?: number | string | null;
     working_days_only?: boolean | null;
+    pay_frequency?: string | null;
 }
 
 export interface PayCycle {
@@ -73,6 +76,21 @@ const DEFAULT_MONTHLY_PAY_DAY = 25;
 
 export function getPayCycle(profile: PaydayProfile | null | undefined, now = new Date()): PayCycle {
     const today = startOfLocalDay(now);
+
+    // Irregular users have no scheduled payday. Use a synthetic calendar-month
+    // cycle (1st → 1st of next month) so daily safe-to-spend math still works
+    // for those who provide a monthly estimate. Stretch-mode users (no estimate)
+    // bypass cycle math entirely at the call site.
+    if (isIrregularFrequency(profile?.pay_frequency)) {
+        const cycleStart = new Date(today.getFullYear(), today.getMonth(), 1);
+        const nextPayday = new Date(today.getFullYear(), today.getMonth() + 1, 1);
+        return {
+            cycleStart,
+            nextPayday,
+            daysRemaining: daysUntilPayday(today, nextPayday),
+        };
+    }
+
     const configuredNextPayday = parseDateOnly(profile?.next_payday);
     const configuredPayDay = normalizePayDay(profile?.pay_day);
     const workingDaysOnly = profile?.working_days_only === true;

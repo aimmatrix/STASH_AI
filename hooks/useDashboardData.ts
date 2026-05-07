@@ -7,6 +7,7 @@ import { getUpcomingSubscriptionTotal } from '../lib/subscriptionDetector';
 import { supabase } from '../lib/supabase';
 import { getManualWalletBalance } from '../lib/wallet';
 import { calculateDailySafeToSpend, daysUntilPayday, getPayCycle } from '../utils/payCycle';
+import { useStretchMode } from '../utils/paydayLogic';
 
 export interface DashboardData {
     monthlyIncome: number;
@@ -32,6 +33,9 @@ export interface DashboardData {
     primaryIntent: string;
     yesterdaySafeToSpend: number | undefined;
     payCycleDaysRemaining?: number;
+    // Irregular-income mode (freelancers / students with no estimate)
+    isStretchMode?: boolean;
+    stretchHorizonDays?: number;
 }
 
 export interface CategoryBudgetStatus {
@@ -116,7 +120,7 @@ export function useDashboardData() {
                 // Try full fetch first
                 const { data, error } = await supabase
                     .from('profiles')
-                    .select('monthly_income, currency_symbol, currency_code, monthly_budget, next_payday, last_income_processed_at, pay_day, working_days_only, primary_intent, manual_wallet_balance, wallet_balance')
+                    .select('monthly_income, currency_symbol, currency_code, monthly_budget, next_payday, last_income_processed_at, pay_day, working_days_only, primary_intent, manual_wallet_balance, wallet_balance, pay_frequency, stretch_horizon_days')
                     .eq('id', user.id)
                     .single();
 
@@ -127,7 +131,7 @@ export function useDashboardData() {
                 // Fallback: Fetch only fundamental columns that likely exist
                 const { data: fallbackData } = await supabase
                     .from('profiles')
-                    .select('monthly_income, currency_symbol, currency_code, monthly_budget, manual_wallet_balance, wallet_balance')
+                    .select('monthly_income, currency_symbol, currency_code, monthly_budget, manual_wallet_balance, wallet_balance, pay_frequency')
                     .eq('id', user.id)
                     .single();
                 profile = fallbackData;
@@ -270,9 +274,17 @@ export function useDashboardData() {
             // Spread the remaining budget across the user's pay cycle, not the
             // calendar month. The next payday is the exclusive boundary because
             // that is when a new income cycle starts.
+            //
+            // Stretch mode (irregular-income users WITHOUT a monthly estimate)
+            // bypasses cycle math entirely: their daily figure is just
+            // (wallet - locked) divided by their chosen stretch_horizon_days.
             const daysRemaining = payCycle.daysRemaining;
-            if (__DEV__) console.log("Budget:", monthlyBudget, "Pay cycle spent:", totalSpentThisPayCycle, "Today:", todaySpending, "Days to payday:", daysRemaining);
-            const safeToSpend = calculateDailySafeToSpend(monthlyBudget, totalSpentThisPayCycle, todaySpending, daysRemaining);
+            const isStretchMode = useStretchMode(profile);
+            const stretchHorizonDays = Number((profile as any)?.stretch_horizon_days) || 30;
+            if (__DEV__) console.log("Budget:", monthlyBudget, "Pay cycle spent:", totalSpentThisPayCycle, "Today:", todaySpending, "Days to payday:", daysRemaining, "Stretch:", isStretchMode);
+            const safeToSpend = isStretchMode
+                ? Math.max(0, (walletBalance - totalLocked) / Math.max(1, stretchHorizonDays))
+                : calculateDailySafeToSpend(monthlyBudget, totalSpentThisPayCycle, todaySpending, daysRemaining);
 
             // Yesterday's Safe to Spend — used to show a trend arrow on the dashboard
             const yesterday = new Date(today);
@@ -286,9 +298,12 @@ export function useDashboardData() {
             const isYesterdayInPayCycle = yesterday >= payCycle.cycleStart;
             const spentBeforeYesterday = totalSpentThisPayCycle - todaySpending - yesterdaySpending;
             const daysRemainingYesterday = daysUntilPayday(yesterday, payCycle.nextPayday);
-            const yesterdaySafeToSpend: number | undefined = isYesterdayInPayCycle
-                ? calculateDailySafeToSpend(monthlyBudget, spentBeforeYesterday + yesterdaySpending, yesterdaySpending, daysRemainingYesterday)
-                : undefined;
+            // Yesterday safe-to-spend is undefined for stretch-mode users — there's no cycle.
+            const yesterdaySafeToSpend: number | undefined = isStretchMode
+                ? undefined
+                : isYesterdayInPayCycle
+                    ? calculateDailySafeToSpend(monthlyBudget, spentBeforeYesterday + yesterdaySpending, yesterdaySpending, daysRemainingYesterday)
+                    : undefined;
 
             // totalBalance = wallet + pots (total wealth), walletBalance = spendable cash only
             const totalBalance = walletBalance + totalLocked;
@@ -369,6 +384,8 @@ export function useDashboardData() {
                 primaryIntent,
                 yesterdaySafeToSpend,
                 payCycleDaysRemaining: daysRemaining,
+                isStretchMode,
+                stretchHorizonDays,
             };
 
             setData(dashboardPayload);

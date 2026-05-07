@@ -1,3 +1,10 @@
+jest.mock('expo-calendar', () => ({
+    requestCalendarPermissionsAsync: jest.fn(),
+    getCalendarsAsync: jest.fn(),
+    getEventsAsync: jest.fn(),
+    EntityTypes: { EVENT: 'event' },
+}));
+
 import { calculateDailySafeToSpend, daysUntilPayday, getPayCycle } from '../utils/payCycle';
 
 describe('pay cycle helpers', () => {
@@ -66,5 +73,59 @@ describe('pay cycle helpers', () => {
         const safe = calculateDailySafeToSpend(640, 18.44, 0, 25);
 
         expect(safe).toBeCloseTo(24.8624);
+    });
+
+    describe('irregular pay frequency', () => {
+        it('uses calendar-month cycle when pay_frequency is irregular', () => {
+            const cycle = getPayCycle(
+                { pay_frequency: 'irregular' },
+                new Date(2026, 4, 15), // May 15, 2026
+            );
+
+            expect(cycle.cycleStart).toEqual(new Date(2026, 4, 1));   // May 1
+            expect(cycle.nextPayday).toEqual(new Date(2026, 5, 1));   // June 1
+            expect(cycle.daysRemaining).toBe(17);                      // May 15 → June 1 (exclusive) = 17 days
+        });
+
+        it('uses calendar-month cycle when pay_frequency is ondemand (app value)', () => {
+            const cycle = getPayCycle(
+                { pay_frequency: 'ondemand' },
+                new Date(2026, 4, 15),
+            );
+
+            expect(cycle.cycleStart).toEqual(new Date(2026, 4, 1));
+            expect(cycle.nextPayday).toEqual(new Date(2026, 5, 1));
+        });
+
+        it('ignores stale pay_day / next_payday when irregular', () => {
+            // Even if the row has stale pay_day/next_payday from before the user
+            // switched to irregular, the irregular branch overrides them.
+            const cycle = getPayCycle(
+                {
+                    pay_frequency: 'irregular',
+                    pay_day: 25,
+                    next_payday: '2026-05-25',
+                    working_days_only: true,
+                },
+                new Date(2026, 4, 15),
+            );
+
+            expect(cycle.cycleStart).toEqual(new Date(2026, 4, 1));
+            expect(cycle.nextPayday).toEqual(new Date(2026, 5, 1));
+        });
+
+        it('regression: monthly users are unchanged across the pay-day boundary', () => {
+            const cases: Array<[Date, Date, Date]> = [
+                // [today, expected cycleStart, expected nextPayday]
+                [new Date(2026, 4, 1),  new Date(2026, 3, 25), new Date(2026, 4, 25)], // May 1 — pre pay-day
+                [new Date(2026, 4, 15), new Date(2026, 3, 25), new Date(2026, 4, 25)], // May 15 — mid-cycle
+                [new Date(2026, 4, 30), new Date(2026, 4, 25), new Date(2026, 5, 25)], // May 30 — post pay-day
+            ];
+            for (const [today, expectedStart, expectedNext] of cases) {
+                const cycle = getPayCycle({ pay_frequency: 'monthly', pay_day: 25 }, today);
+                expect(cycle.cycleStart).toEqual(expectedStart);
+                expect(cycle.nextPayday).toEqual(expectedNext);
+            }
+        });
     });
 });

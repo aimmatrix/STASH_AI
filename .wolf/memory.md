@@ -1085,3 +1085,89 @@
 | 03:22 | wrote launch assets | LAUNCH_ASSETS.md | Reddit posts + PH page + 5 newsletter pitches ready | ~3500 |
 | 03:30 | Brainstormed goal withdrawals + shared-goal payout consent feature. Locked 9 design decisions Q1-Q6. Wrote design spec covering data model (3 new tables + 1 ALTER), 6 new RPCs (add_personal_goal_savings, withdraw_personal_goal, withdraw_shared_contribution, initiate_goal_payout, respond_to_goal_payout, cancel_goal_payout, remove_goal_contributor), new notify-goal-payout edge function, 6 new React components, FIFO partial-withdraw with frozen-rate currency round-tripping. | docs/superpowers/specs/2026-05-03-goal-withdrawals-design.md | spec ready for writing-plans | ~9500 |
 | 03:22 | Session end: 29 writes across 11 files (PaydaySuccessModal.tsx, BankImportScreen.tsx, _layout.tsx, index.ts, MARKETING_PLAN.md) | 10 reads | ~92930 tok |
+
+## Session: 2026-05-06 11:55
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+| 13:22 | Created docs/superpowers/specs/2026-05-06-irregular-income-design.md | — | ~6077 |
+| 13:23 | Edited docs/superpowers/specs/2026-05-06-irregular-income-design.md | 13→13 lines | ~270 |
+| 13:24 | Edited docs/superpowers/specs/2026-05-06-irregular-income-design.md | 4→4 lines | ~137 |
+| 13:24 | Edited docs/superpowers/specs/2026-05-06-irregular-income-design.md | 1→5 lines | ~253 |
+| 13:24 | Session end: 4 writes across 1 files (2026-05-06-irregular-income-design.md) | 7 reads | ~41347 tok |
+| 13:33 | Created docs/superpowers/plans/2026-05-06-irregular-income.md | — | ~11791 |
+| 13:35 | Created supabase/migrations/20260506000000_profiles_stretch_horizon.sql | — | ~223 |
+| 13:36 | Created __tests__/irregularIncome.test.ts | — | ~668 |
+| 13:37 | Edited __tests__/irregularIncome.test.ts | expanded (+7 lines) | ~86 |
+| 13:37 | Edited utils/paydayLogic.ts | added optional chaining | ~361 |
+| 13:37 | Edited __tests__/payCycle.test.ts | modified for() | ~778 |
+| 13:38 | Edited utils/payCycle.ts | 7→10 lines | ~81 |
+| 13:38 | Edited utils/payCycle.ts | added 1 condition(s) | ~248 |
+| 13:38 | Edited __tests__/payCycle.test.ts | expanded (+7 lines) | ~82 |
+| 13:39 | Edited hooks/useDashboardData.ts | added 1 import(s) | ~42 |
+| 13:39 | Edited hooks/useDashboardData.ts | 6→9 lines | ~86 |
+| 13:39 | Edited hooks/useDashboardData.ts | modified catch() | ~309 |
+| 13:39 | Edited hooks/useDashboardData.ts | added optional chaining | ~331 |
+| 13:39 | Edited hooks/useDashboardData.ts | modified calculateDailySafeToSpend() | ~197 |
+| 13:39 | Edited hooks/useDashboardData.ts | 3→5 lines | ~50 |
+| 13:40 | Edited hooks/useChatContext.ts | added 1 import(s) | ~81 |
+| 13:40 | Edited hooks/useChatContext.ts | 11→15 lines | ~117 |
+| 13:40 | Edited hooks/useChatContext.ts | 2→5 lines | ~94 |
+| 13:40 | Edited hooks/useChatContext.ts | modified if() | ~256 |
+| 13:41 | Edited hooks/useChatContext.ts | added nullish coalescing | ~513 |
+| 13:41 | Edited hooks/useChatContext.ts | 12→15 lines | ~85 |
+| 13:41 | Edited hooks/useChatContext.ts | modified buildSystemPrompt() | ~590 |
+| 13:41 | Edited app/(tabs)/chat.tsx | added 1 import(s) | ~43 |
+| 13:41 | Edited app/(tabs)/chat.tsx | CSS: isIrregularIncome, hasIncomeEstimate, stretchHorizonDays | ~274 |
+| 13:41 | Edited app/(tabs)/chat.tsx | 5→5 lines | ~111 |
+| 13:42 | Edited app/(tabs)/chat.tsx | CSS: math | ~367 |
+| 13:42 | Edited app/(tabs)/chat.tsx | CSS: hasIncomeEstimate | ~136 |
+| 13:42 | Edited app/(tabs)/chat.tsx | CSS: is_irregular_income, has_income_estimate, stretch_horizon_days | ~367 |
+| 13:43 | Edited utils/paydayLogic.ts | modified hasIncomeEstimate() | ~162 |
+| 13:43 | Edited lib/gemini_v2.ts | 18→22 lines | ~274 |
+| 13:44 | Edited __tests__/paydayTrigger.test.ts | expanded (+44 lines) | ~489 |
+| 13:44 | Edited lib/paydayTrigger.ts | added 1 import(s) | ~58 |
+| 13:44 | Edited lib/paydayTrigger.ts | added 1 condition(s) | ~261 |
+| 13:44 | Edited lib/notificationService.ts | modified cancelPaydayNotification() | ~169 |
+| 13:45 | Edited __tests__/paydayTrigger.test.ts | expanded (+7 lines) | ~82 |
+| 13:45 | Edited app/(tabs)/profile.tsx | 11→12 lines | ~124 |
+| 13:46 | Edited app/(tabs)/profile.tsx | 6→6 lines | ~62 |
+| 13:46 | Edited app/(tabs)/profile.tsx | 5→6 lines | ~113 |
+| 13:46 | Edited app/(tabs)/profile.tsx | added 1 condition(s) | ~288 |
+| 13:46 | Edited app/(tabs)/profile.tsx | CSS: rawAmount, upsertPayload, stretch_horizon_days | ~955 |
+| 16:28 | Edited app/(tabs)/profile.tsx | added 2 condition(s) | ~2092 |
+| 16:30 | Edited components/onboarding/OnboardingFlow.tsx | inline fix | ~34 |
+| 16:31 | Edited components/onboarding/OnboardingFlow.tsx | inline fix | ~24 |
+| 16:32 | Edited components/onboarding/OnboardingFlow.tsx | CSS: stretch_horizon_days | ~135 |
+| 16:32 | Edited components/onboarding/OnboardingFlow.tsx | modified if() | ~112 |
+| 16:32 | Edited components/onboarding/OnboardingFlow.tsx | added nullish coalescing | ~1128 |
+| 16:33 | Edited components/onboarding/OnboardingFlow.tsx | 41→43 lines | ~818 |
+| 16:33 | Edited components/onboarding/OnboardingFlow.tsx | CSS: null | ~158 |
+| 16:33 | Edited components/onboarding/OnboardingFlow.tsx | added nullish coalescing | ~563 |
+| 16:34 | Edited components/BalanceHeader.tsx | 17→22 lines | ~166 |
+| 16:34 | Edited components/BalanceHeader.tsx | expanded (+10 lines) | ~556 |
+| 16:35 | Edited components/BalanceHeader.tsx | CSS: stretchSubtitle, color, marginTop | ~89 |
+| 16:35 | Edited app/(tabs)/index.tsx | 8→10 lines | ~134 |
+| 16:35 | Edited app/(tabs)/index.tsx | 9→13 lines | ~177 |
+| 16:36 | Edited app/(tabs)/calendar.tsx | 9→10 lines | ~66 |
+| 16:36 | Edited app/(tabs)/calendar.tsx | 4→5 lines | ~83 |
+| 16:36 | Edited app/(tabs)/calendar.tsx | modified if() | ~189 |
+| 16:36 | Edited app/(tabs)/calendar.tsx | added 1 condition(s) | ~647 |
+| 16:36 | Edited app/(tabs)/calendar.tsx | 2→2 lines | ~44 |
+| 16:37 | Edited app/(tabs)/calendar.tsx | CSS: fontSize, marginTop | ~1117 |
+| 16:38 | Edited supabase/functions/gemini-proxy/index.ts | modified RULES() | ~520 |
+| 16:40 | Session end: 65 writes across 20 files (2026-05-06-irregular-income-design.md, 2026-05-06-irregular-income.md, 20260506000000_profiles_stretch_horizon.sql, irregularIncome.test.ts, paydayLogic.ts) | 22 reads | ~175750 tok |
+| 16:55 | Session end: 65 writes across 20 files (2026-05-06-irregular-income-design.md, 2026-05-06-irregular-income.md, 20260506000000_profiles_stretch_horizon.sql, irregularIncome.test.ts, paydayLogic.ts) | 25 reads | ~175973 tok |
+| 16:57 | Created app/quick-subscription.tsx | — | ~334 |
+| 16:57 | Edited app/_layout.tsx | 3→4 lines | ~52 |
+| 16:59 | Session end: 67 writes across 22 files (2026-05-06-irregular-income-design.md, 2026-05-06-irregular-income.md, 20260506000000_profiles_stretch_horizon.sql, irregularIncome.test.ts, paydayLogic.ts) | 28 reads | ~181598 tok |
+| 17:00 | Session end: 67 writes across 22 files (2026-05-06-irregular-income-design.md, 2026-05-06-irregular-income.md, 20260506000000_profiles_stretch_horizon.sql, irregularIncome.test.ts, paydayLogic.ts) | 28 reads | ~181598 tok |
+| 17:01 | Session end: 67 writes across 22 files (2026-05-06-irregular-income-design.md, 2026-05-06-irregular-income.md, 20260506000000_profiles_stretch_horizon.sql, irregularIncome.test.ts, paydayLogic.ts) | 28 reads | ~181598 tok |
+| 17:12 | Session end: 67 writes across 22 files (2026-05-06-irregular-income-design.md, 2026-05-06-irregular-income.md, 20260506000000_profiles_stretch_horizon.sql, irregularIncome.test.ts, paydayLogic.ts) | 29 reads | ~183287 tok |
+| 17:37 | Session end: 67 writes across 22 files (2026-05-06-irregular-income-design.md, 2026-05-06-irregular-income.md, 20260506000000_profiles_stretch_horizon.sql, irregularIncome.test.ts, paydayLogic.ts) | 29 reads | ~183287 tok |
+| 17:44 | Session end: 67 writes across 22 files (2026-05-06-irregular-income-design.md, 2026-05-06-irregular-income.md, 20260506000000_profiles_stretch_horizon.sql, irregularIncome.test.ts, paydayLogic.ts) | 29 reads | ~183287 tok |
+
+## Session: 2026-05-06 23:10
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|

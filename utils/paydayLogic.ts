@@ -54,6 +54,27 @@ export function getNormalizedMonthly(amount: number, frequency: PayFrequency): n
     }
 }
 
+// ---- Irregular income detection -------------------------------------------
+
+/** Matches both the app value 'ondemand' and the DB value 'irregular' (case-insensitive). */
+export function isIrregularFrequency(freq: string | null | undefined): boolean {
+    const f = String(freq ?? '').toLowerCase().trim().replace(/[\s-]+/g, '_');
+    return f === 'ondemand' || f === 'on_demand' || f === 'irregular';
+}
+
+/** True only when the user has provided a positive monthly_income estimate. */
+export function hasIncomeEstimate(profile: { monthly_income?: number | null } | null | undefined): boolean {
+    return (profile?.monthly_income ?? 0) > 0;
+}
+
+/** True when the user is irregular AND has no estimate — drives stretch-mode UI/math. */
+export function useStretchMode(profile: {
+    pay_frequency?: string | null;
+    monthly_income?: number | null;
+} | null | undefined): boolean {
+    return isIrregularFrequency(profile?.pay_frequency) && !hasIncomeEstimate(profile);
+}
+
 // ---- Holiday Detection via Device Calendar ----
 
 export async function getHolidayDates(region: string): Promise<Date[]> {
