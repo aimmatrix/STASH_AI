@@ -5,6 +5,22 @@
 
 | 2026-04-29 | Apple 3.1.2(c) fix: added Terms of Use + Privacy Policy links + subscription disclosure paragraph to App Store description in APP_STORE_LISTING.md | APP_STORE_LISTING.md | metadata-only fix, no code changes needed | ~200 |
 
+## Session: 2026-05-07 — V2 milestone planning (gsd-new-milestone) + main→v2 merge
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+| — | Started gsd-new-milestone for V2. No prior .planning/PROJECT.md or MILESTONES.md — bootstrapped context from V1 codebase (Stash AI live on iOS, all features in cerebrum.md). | (none yet — files not bootstrapped, awaiting custody decision) | Discussion phase, no commits yet | ~25000 |
+| — | LOCKED v2 must-haves (4): (1) Multi-bank linking, UK-only, TrueLayer AIS, (2) Split Bill instant settlement via TrueLayer PIS + Faster Payments <10s, no Stash account needed for payer, (3) Solon impulse guard — stern-but-caring older sibling, both pre-purchase + reactive triggers, (4) Voice Atlas via OpenAI Whisper STT + TTS. | n/a (decisions, not files) | Locked — awaiting full requirements doc | — |
+| — | LOCKED stretch (2): (5) Cascade as Atlas feature (NOT separate agent) — Atlas trigger does snowball/avalanche on debts via existing DebtPlanner + calculate-debt-payoff edge fn, (6) UK Tax advisor AI persona. | n/a | Locked | — |
+| — | RESEARCHED bank rails — recommended TrueLayer (UK 98% bank coverage, FCA-authorised AISP+PISP, instant settlement via Faster Payments <10s, official Expo-compatible RN SDK, ~£0.05-0.30/txn vs 1.5-3.5% card). Powers Stripe's UK Pay-by-Bank. | n/a | Decision: TrueLayer for both AIS + PIS | — |
+| — | RESEARCHED money-in / custody options. Findings: Modulr has no FSCS + FCA imposed onboarding restrictions. Griffin = full UK bank licence (2024), FSCS-protected, GBP-only, 6-10wk realistic onboarding. ClearBank = multi-currency (GBP+EUR+lim USD), used by LemFi for 37k+ virtual accounts. Currencycloud (Visa) = 38+ currencies, no FSCS, closest match to LemFi's user-facing model. LemFi's actual stack = own EMI license (RightCard) + ClearBank UK + CFSB US + multiple local partners — full model is 2-3yr, £5-10M+ undertaking. | n/a | Three viable BaaS paths: Griffin (UK GBP only, FSCS), Currencycloud (multi-currency, no FSCS), Hybrid (Griffin+Currencycloud). | — |
+| — | User returned with Stripe Connect + Flutterwave hybrid plan from independent brainstorm. Pressure-tested — Stripe Connect/Treasury explicitly NOT for consumer custody per [Stripe docs](https://docs.stripe.com/treasury/requirements): "Stripe Financial Accounts for platforms are available only to platforms with B2B use cases. Stripe doesn't offer financial accounts to consumers." Stripe docs also: "escrow has a precise legal definition, and Stripe doesn't provide escrow services." Workaround pattern (mass-creating Connect "individual" accounts as savings wallets) is gray-area / TOS violation territory — risk of account termination + 90+ day fund freeze. | n/a | Stripe Connect ruled OUT for custody role. Flutterwave got Nigerian banking licence April 2026 — now valid for African custody. | ~7000 |
+| — | LOCKED custody-first ordering: User strategically prioritised money-in as Phase 2 (the hardest, highest-risk piece front-loaded). New phasing: M1 BaaS foundation → M2-3 money-in MVP → M3-4 Locked Pots + 5Q gauntlet → M4-5 multi-bank linking → M5-6 Solon + Voice → M6 Cascade-in-Atlas + UK Tax → M6-7 Split Bill + ship. Realistic v2 ship: 6-7 months. | n/a | Locked phasing structure (BaaS pick still parked). | — |
+| — | LOCKED deposit rails: Bank-to-bank only via TrueLayer PIS (no card deposits). Reasoning: ~£0.05-0.30/txn vs 2-3% card fees, instant Faster Payments, matches savings brand, avoids credit-card-debt-into-savings irony. TrueLayer PIS integration moves into Phase 2-3 (alongside money-in). Multi-bank AIS reading happens later in Phase 5. | n/a | Locked | — |
+| — | LOCKED Locked Pots as separate goal mode (not optional friction on regular goals). Distinct UI badge. Date-locked withdrawal blocking + 5Q escalating math/trivia gauntlet for early withdrawal override + Solon override conversation as final gate. | n/a | Locked | — |
+| — | PARKED BaaS provider pick — user doing own research. Top contenders: (1) Griffin UK-only GBP, FSCS-protected, ~6-10wk onboarding; (2) Currencycloud globally, 38+ currencies, no FSCS but Visa-backed safeguarding, LemFi-style multi-currency wallets; (3) Hybrid Griffin+Currencycloud, two integrations, ~9-12mo build. Recommendation: Griffin for v2.5 + Flutterwave (v2.6 Africa) + Currencycloud (v2.7 multi-currency). Bootstrap .planning/ files BLOCKED on this decision. | n/a | Awaiting user research outcome | — |
+| — | Merged origin/main → v2 (commit d3ce6f2). Brought in main's c47e092 (irregular income mode + Quick Subscription Siri fix + Atlas envelope leak fix). Code conflicts in chat.tsx, profile.tsx, OnboardingFlow.tsx, useChatContext.ts resolved by taking main's side (main adds new fields pay_frequency/stretch_horizon_days + isIrregularFrequency/useStretchMode helpers — strict superset of v2's pay-cycle math). Wolf bookkeeping conflicts reconciled to main. NOTE: pre-existing v2 TS errors remain in goals/[id].tsx (lib/exchangeRates.ts referenced but never committed) and BankImportScreen.tsx (BackfillTransactionsCard never committed) — unrelated to merge, to address separately. | .wolf/*, app/(tabs)/{chat,profile}.tsx, components/onboarding/OnboardingFlow.tsx, hooks/useChatContext.ts | v2 now has all main's bug fixes; ready to start v2 build | ~6000 |
+
 ## Session: 2026-04-30
 
 | Time | Action | File(s) | Outcome | ~Tokens |
@@ -1171,3 +1187,165 @@
 
 | Time | Action | File(s) | Outcome | ~Tokens |
 |------|--------|---------|---------|--------|
+| 13:32 | Created ../../../.claude/plans/tender-chasing-kite.md | — | ~2986 |
+| 13:32 | Created supabase/migrations/20260507000000_conversation_persona.sql | — | ~208 |
+| 13:33 | Edited lib/gemini_v2.ts | expanded (+32 lines) | ~386 |
+| 13:33 | Edited lib/gemini_v2.ts | expanded (+6 lines) | ~128 |
+| 13:33 | Edited lib/gemini_v2.ts | added error handling | ~1626 |
+| 13:34 | Edited supabase/functions/gemini-proxy/index.ts | 9→10 lines | ~77 |
+| 13:35 | Edited supabase/functions/gemini-proxy/index.ts | added error handling | ~2632 |
+| 13:36 | Created components/DebtPotBottomSheet.tsx | — | ~3542 |
+| 13:37 | Edited app/(tabs)/index.tsx | inline fix | ~39 |
+| 13:37 | Edited app/(tabs)/index.tsx | added 1 import(s) | ~45 |
+| 13:37 | Edited app/(tabs)/index.tsx | 2→3 lines | ~44 |
+| 13:37 | Edited app/(tabs)/index.tsx | added optional chaining | ~454 |
+| 13:38 | Edited app/(tabs)/index.tsx | 4→7 lines | ~115 |
+| 13:38 | Edited app/(tabs)/index.tsx | 3→4 lines | ~87 |
+| 13:38 | Created components/AeolusCard.tsx | — | ~2956 |
+| 13:39 | Created components/AeolusPersonaSwitcher.tsx | — | ~1290 |
+| 13:40 | Edited app/(tabs)/chat.tsx | added 3 import(s) | ~218 |
+| 13:41 | Edited app/(tabs)/chat.tsx | 23→26 lines | ~343 |
+| 13:41 | Edited app/(tabs)/chat.tsx | 4→4 lines | ~67 |
+| 13:41 | Edited app/(tabs)/chat.tsx | 2→7 lines | ~193 |
+| 13:41 | Edited app/(tabs)/chat.tsx | CSS: p, name, amount_locked | ~64 |
+| 13:42 | Edited app/(tabs)/chat.tsx | added nullish coalescing | ~204 |
+| 13:42 | Edited app/(tabs)/chat.tsx | 4→9 lines | ~127 |
+| 13:42 | Edited app/(tabs)/chat.tsx | added optional chaining | ~239 |
+| 13:42 | Edited app/(tabs)/chat.tsx | CSS: persona | ~251 |
+| 13:43 | Edited app/(tabs)/chat.tsx | CSS: persona | ~255 |
+| 13:43 | Edited app/(tabs)/chat.tsx | CSS: debts, atlasResponse, Aeolus | ~799 |
+| 13:43 | Edited app/(tabs)/chat.tsx | added 1 condition(s) | ~114 |
+| 13:43 | Edited app/(tabs)/chat.tsx | added 1 condition(s) | ~233 |
+| 13:44 | Edited app/(tabs)/chat.tsx | 3→3 lines | ~67 |
+| 13:44 | Edited app/(tabs)/chat.tsx | added error handling | ~844 |
+| 13:44 | Edited app/(tabs)/chat.tsx | added nullish coalescing | ~871 |
+| 13:44 | Edited app/(tabs)/chat.tsx | CSS: borderColor, color | ~138 |
+| 13:45 | Edited app/(tabs)/chat.tsx | CSS: trigger | ~266 |
+| 13:45 | Edited app/(tabs)/chat.tsx | CSS: color | ~476 |
+| 13:45 | Edited app/(tabs)/chat.tsx | expanded (+6 lines) | ~120 |
+| 13:45 | Edited app/(tabs)/chat.tsx | expanded (+14 lines) | ~134 |
+| 13:47 | Session end: 37 writes across 9 files (tender-chasing-kite.md, 20260507000000_conversation_persona.sql, gemini_v2.ts, index.ts, DebtPotBottomSheet.tsx) | 11 reads | ~130439 tok |
+| 14:01 | Session end: 37 writes across 9 files (tender-chasing-kite.md, 20260507000000_conversation_persona.sql, gemini_v2.ts, index.ts, DebtPotBottomSheet.tsx) | 11 reads | ~130439 tok |
+| 14:11 | Session end: 37 writes across 9 files (tender-chasing-kite.md, 20260507000000_conversation_persona.sql, gemini_v2.ts, index.ts, DebtPotBottomSheet.tsx) | 13 reads | ~132988 tok |
+| 14:28 | Session end: 37 writes across 9 files (tender-chasing-kite.md, 20260507000000_conversation_persona.sql, gemini_v2.ts, index.ts, DebtPotBottomSheet.tsx) | 14 reads | ~138853 tok |
+| 14:31 | Created supabase/migrations/20260507100000_solon_flags.sql | — | ~517 |
+| 14:32 | Created lib/solonTrigger.ts | — | ~3095 |
+| 14:32 | Edited supabase/functions/gemini-proxy/index.ts | 10→11 lines | ~97 |
+| 14:33 | Edited supabase/functions/gemini-proxy/index.ts | added nullish coalescing | ~1815 |
+| 14:33 | Edited lib/gemini_v2.ts | expanded (+32 lines) | ~256 |
+| 14:34 | Edited lib/gemini_v2.ts | added error handling | ~1457 |
+| 14:34 | Edited lib/notificationService.ts | 9→10 lines | ~116 |
+| 14:35 | Edited lib/notificationService.ts | added error handling | ~537 |
+| 14:35 | Edited app/_layout.tsx | added 1 condition(s) | ~309 |
+| 14:36 | Edited components/QuickExpenseModal.tsx | added 1 import(s) | ~38 |
+| 14:36 | Edited components/QuickExpenseModal.tsx | added optional chaining | ~311 |
+| 14:36 | Edited components/TransactionBottomSheet.tsx | added 1 import(s) | ~61 |
+| 14:36 | Edited components/TransactionBottomSheet.tsx | CSS: id | ~396 |
+| 14:37 | Edited components/TransactionBottomSheet.tsx | added optional chaining | ~298 |
+| 14:37 | Edited lib/offlineQueue.ts | added 1 import(s) | ~59 |
+| 14:37 | Edited lib/offlineQueue.ts | added optional chaining | ~361 |
+| 14:38 | Created components/SolonVerdictCard.tsx | — | ~2076 |
+| 14:38 | Edited components/TransactionBottomSheet.tsx | added 6 import(s) | ~252 |
+| 14:38 | Edited components/TransactionBottomSheet.tsx | 6→9 lines | ~162 |
+| 14:39 | Edited components/TransactionBottomSheet.tsx | added error handling | ~2286 |
+| 14:39 | Edited components/TransactionBottomSheet.tsx | added optional chaining | ~923 |
+| 14:40 | Edited components/TransactionBottomSheet.tsx | 9→13 lines | ~108 |
+| 14:40 | Edited components/TransactionBottomSheet.tsx | expanded (+31 lines) | ~282 |
+| 14:41 | Created components/SolonFlagsCard.tsx | — | ~1668 |
+| 14:41 | Created components/SolonFlagModal.tsx | — | ~2824 |
+| 14:42 | Edited app/(tabs)/index.tsx | added 2 import(s) | ~82 |
+| 14:42 | Edited app/(tabs)/index.tsx | expanded (+9 lines) | ~309 |
+| 14:43 | Edited app/(tabs)/index.tsx | expanded (+9 lines) | ~161 |
+| 14:46 | Edited components/AeolusPersonaSwitcher.tsx | 13→17 lines | ~198 |
+| 14:46 | Edited components/AeolusPersonaSwitcher.tsx | added 1 condition(s) | ~153 |
+| 14:46 | Edited components/AeolusPersonaSwitcher.tsx | CSS: selected, color, marginLeft | ~412 |
+| 14:46 | Edited components/AeolusPersonaSwitcher.tsx | expanded (+22 lines) | ~184 |
+| 14:46 | Edited app/(tabs)/chat.tsx | added 1 import(s) | ~169 |
+
+## Session: 2026-05-07 14:47
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+| 14:47 | Edited app/(tabs)/chat.tsx | added nullish coalescing | ~480 |
+| 14:47 | Edited app/(tabs)/chat.tsx | expanded (+8 lines) | ~213 |
+| 14:47 | Edited app/(tabs)/chat.tsx | added optional chaining | ~981 |
+| 14:48 | Edited app/(tabs)/chat.tsx | CSS: width, gap | ~415 |
+| 14:48 | Session end: 4 writes across 1 files (chat.tsx) | 1 reads | ~25026 tok |
+| 14:48 | Edited app/(tabs)/chat.tsx | expanded (+14 lines) | ~572 |
+| 14:48 | Edited app/(tabs)/chat.tsx | expanded (+12 lines) | ~707 |
+| 14:49 | Edited app/(tabs)/chat.tsx | modified if() | ~134 |
+| 14:49 | Edited app/(tabs)/chat.tsx | 12→13 lines | ~187 |
+| 14:49 | Edited app/(tabs)/index.tsx | inline fix | ~41 |
+| 14:49 | Edited app/(tabs)/index.tsx | expanded (+21 lines) | ~643 |
+| 14:50 | Edited app/(tabs)/chat.tsx | removed 58 lines | ~16 |
+| 14:50 | Edited app/(tabs)/chat.tsx | added optional chaining | ~838 |
+| 14:53 | Session end: 12 writes across 2 files (chat.tsx, index.tsx) | 2 reads | ~43335 tok |
+| 14:54 | Session end: 12 writes across 2 files (chat.tsx, index.tsx) | 2 reads | ~43335 tok |
+| 14:56 | Session end: 12 writes across 2 files (chat.tsx, index.tsx) | 2 reads | ~43335 tok |
+
+## Session: 2026-05-09 12:49
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+
+## Session: 2026-05-09 12:49
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+
+## Session: 2026-05-10 13:26
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+
+## Session: 2026-05-10 13:33
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+
+## Session: 2026-05-10 14:17
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+
+## Session: 2026-05-10 14:18
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+| 14:19 | Created supabase/migrations/20260507100000_solon_flags.sql | — | ~1525 |
+| 14:19 | Created lib/solon/impulseRules.ts | — | ~1877 |
+| 14:19 | Created lib/solon/verdictTypes.ts | — | ~84 |
+| 14:19 | Created lib/solon/loadSpendContext.ts | — | ~1072 |
+| 14:19 | Created lib/solon/reactiveScan.ts | — | ~2076 |
+| 14:19 | Created lib/solon/useSolonPreCheck.ts | — | ~490 |
+| 14:19 | Created lib/solon/index.ts | — | ~190 |
+| 14:19 | Created lib/solon/loadSpendContext.ts | — | ~1042 |
+| 14:19 | Created lib/solon/impulseRules.ts | — | ~1834 |
+| 14:19 | Created lib/solon/loadSpendContext.ts | — | ~1036 |
+| 14:19 | Created lib/solon/reactiveScan.ts | — | ~2105 |
+| 14:19 | Created lib/solon/reactiveScan.ts | — | ~2142 |
+| 14:19 | Created lib/solonTrigger.ts | — | ~3132 |
+| 14:19 | Created lib/solonTrigger.ts | — | ~3089 |
+| 14:19 | Created lib/solonTrigger.ts | — | ~3094 |
+| 14:19 | Created lib/solonTrigger.ts | — | ~3097 |
+| 14:19 | Created lib/solonTrigger.ts | — | ~2918 |
+| 14:19 | Created lib/solonTrigger.ts | — | ~2920 |
+| 14:19 | Created lib/solonTrigger.ts | — | ~2933 |
+| 14:20 | Created lib/solonTrigger.ts | — | ~2860 |
+| 14:20 | Created components/SolonFlagsCard.tsx | — | ~2662 |
+| 14:20 | Created components/SolonVerdictCard.tsx | — | ~2079 |
+| 14:20 | Created components/SolonFlagModal.tsx | — | ~4704 |
+| 14:20 | Created components/SolonVerdictCard.tsx | — | ~2111 |
+| 14:20 | Created components/SolonVerdictCard.tsx | — | ~2119 |
+| 14:20 | Created components/SolonVerdictCard.tsx | — | ~2131 |
+| 14:20 | Created components/SolonFlagsCard.tsx | — | ~3148 |
+| 14:20 | Created components/SolonFlagsCard.tsx | — | ~2920 |
+| 14:20 | Created __tests__/solonImpulseRules.test.ts | — | ~1052 |
+| 14:20 | Created lib/solon/reactiveScan.ts | — | ~2089 |
+| 14:21 | Created __tests__/solonImpulseRules.test.ts | — | ~1051 |
+| 14:21 | Created components/SolonFlagsCard.tsx | — | ~2995 |
+| 14:21 | Created components/SolonFlagsCard.tsx | — | ~2954 |
+| 14:21 | Created components/SolonFlagsCard.tsx | — | ~3082 |
+| 14:21 | Created components/SolonFlagModal.tsx | — | ~4704 |
+| 14:21 | Created components/SolonFlagModal.tsx | — | ~4713 |
+| — | Shipped Solon module: lib/solon (pre-check hook, reactiveScan, rules), solon_flags migration + SQL velocity scan, Solon* UI, tests | components, lib/solon, migration, __tests__ | branch v2-m2-solon | ~ |
