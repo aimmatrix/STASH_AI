@@ -19,15 +19,17 @@ import {
 } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { GoalWithdrawModal, type GoalWithdrawModalRef } from '../../../components/GoalWithdrawModal';
+import { KeyboardDoneBar } from '../../../components/KeyboardDoneBar';
+import { CurrencyCode, SUPPORTED_CURRENCIES, formatMoney } from '../../../constants/Currencies';
 import { useAuth } from '../../../context/AuthContext';
 import { useCurrency } from '../../../context/CurrencyContext';
-import { CurrencyCode, SUPPORTED_CURRENCIES, formatMoney } from '../../../constants/Currencies';
-import { emitGoalsChanged } from '../../../lib/goals';
+import { useGoalWithdrawals } from '../../../hooks/useGoalWithdrawals';
 import { convertAmount, getExchangeRate } from '../../../lib/exchangeRates';
 import { invokeAuthedFunction } from '../../../lib/functionAuth';
+import { emitGoalsChanged } from '../../../lib/goals';
 import { maybeRequestReview } from '../../../lib/reviewPrompt';
 import { supabase } from '../../../lib/supabase';
-import { KeyboardDoneBar } from '../../../components/KeyboardDoneBar';
 
 const CONTRIBUTION_INPUT_ID = 'contributionInput';
 
@@ -106,7 +108,67 @@ function timeAgo(dateStr: string): string {
 
 // ── Screen ───────────────────────────────────────────────────────────────────
 
-export default function SharedGoalDetailScreen() {
+/**
+ * Default export dispatcher. The detail screen has two shapes:
+ *   • Personal goals — owner + is_shared=false. Uses the new
+ *     `useGoalWithdrawals` hook for reversible saves + withdrawals.
+ *   • Shared goals — the original flow, backed by `get_shared_goal_detail`.
+ *
+ * We probe the `goals` row up front (cheap, RLS-gated SELECT) and pick the
+ * component. Falling back to the shared-goal flow is the safest default if
+ * the probe fails or the caller doesn't own the goal — RLS will keep them
+ * from seeing anything they shouldn't.
+ */
+export default function GoalDetailDispatcher() {
+    const { id } = useLocalSearchParams<{ id: string }>();
+    const router = useRouter();
+    const { user } = useAuth();
+    const [variant, setVariant] = useState<'loading' | 'personal' | 'shared'>('loading');
+
+    useEffect(() => {
+        let cancelled = false;
+        if (!id) return;
+
+        (async () => {
+            const { data, error } = await supabase
+                .from('goals')
+                .select('id, user_id, is_shared')
+                .eq('id', id)
+                .maybeSingle();
+
+            if (cancelled) return;
+
+            if (error || !data) {
+                // RLS may hide the row. Fall through to the shared flow,
+                // which has its own "not a member" alert + back-nav path.
+                setVariant('shared');
+                return;
+            }
+
+            const isPersonal = !data.is_shared && data.user_id === user?.id;
+            setVariant(isPersonal ? 'personal' : 'shared');
+        })();
+
+        return () => { cancelled = true; };
+    }, [id, user?.id]);
+
+    if (variant === 'loading') {
+        return (
+            <View style={styles.loadingContainer}>
+                <ActivityIndicator size="large" color="#10B981" />
+            </View>
+        );
+    }
+
+    if (variant === 'personal') {
+        return <PersonalGoalDetailScreen goalId={id!} onBack={() => router.back()} />;
+    }
+
+    return <SharedGoalDetailScreen />;
+}
+
+
+function SharedGoalDetailScreen() {
     const { id } = useLocalSearchParams<{ id: string }>();
     const router = useRouter();
     const { user } = useAuth();
@@ -857,6 +919,486 @@ export default function SharedGoalDetailScreen() {
         </GestureHandlerRootView>
     );
 }
+
+// ── Personal goal detail ─────────────────────────────────────────────────────
+
+/**
+ * Personal goal detail screen — owner-only, non-shared goals.
+ *
+ * Implements spec section 2.3: reuses the goal header/progress card, adds an
+ * "Add Savings" + "Withdraw" button row, and renders a "Saved entries" list
+ * beneath the progress card with per-row undo.
+ *
+ * Saves go through `add_personal_goal_savings` RPC (reversible). Withdrawals
+ * go through `withdraw_personal_goal` RPC with either free-amount or
+ * single-row mode.
+ */
+interface PersonalGoalRow {
+    id: string;
+    user_id: string;
+    name: string;
+    emoji: string;
+    target_amount: number;
+    current_amount: number;
+    target_date: string | null;
+    created_at: string;
+    is_top_goal: boolean;
+}
+
+function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: () => void }) {
+    const { user } = useAuth();
+    const { currencyCode: viewerCurrency } = useCurrency();
+    const viewerCurrencyMeta = SUPPORTED_CURRENCIES[viewerCurrency];
+
+    const [goalRow, setGoalRow] = useState<PersonalGoalRow | null>(null);
+    const [loading, setLoading] = useState(true);
+    const [refreshing, setRefreshing] = useState(false);
+
+    // Save sheet state
+    const addSheetRef = useRef<BottomSheet>(null);
+    const [saveAmount, setSaveAmount] = useState('');
+    const [submitting, setSubmitting] = useState(false);
+
+    // Withdraw modal
+    const withdrawModalRef = useRef<GoalWithdrawModalRef>(null);
+
+    const {
+        contributions,
+        refetch: refetchContributions,
+        saveToGoal,
+        withdrawFree,
+        undoContribution,
+    } = useGoalWithdrawals(goalId);
+
+    const loadGoal = useCallback(async (isRefreshing = false) => {
+        if (!goalId || !user?.id) return;
+        if (isRefreshing) setRefreshing(true);
+        else setLoading(true);
+
+        try {
+            const { data, error } = await supabase
+                .from('goals')
+                .select('id, user_id, name, emoji, target_amount, current_amount, target_date, created_at, is_top_goal')
+                .eq('id', goalId)
+                .eq('user_id', user.id)
+                .maybeSingle();
+
+            if (error || !data) {
+                console.error('[goal-withdraw-failed] load personal goal', error);
+                Alert.alert('Error', 'Could not load this goal.');
+                onBack();
+                return;
+            }
+
+            setGoalRow({
+                id: data.id,
+                user_id: data.user_id,
+                name: data.name || 'Untitled Goal',
+                emoji: data.emoji || '🎯',
+                target_amount: Number(data.target_amount) || 0,
+                current_amount: Number(data.current_amount) || 0,
+                target_date: data.target_date,
+                created_at: data.created_at,
+                is_top_goal: !!data.is_top_goal,
+            });
+        } finally {
+            setLoading(false);
+            setRefreshing(false);
+        }
+    }, [goalId, user?.id, onBack]);
+
+    useEffect(() => { loadGoal(); }, [loadGoal]);
+
+    const handleAddSavings = async () => {
+        if (!goalRow) return;
+        const value = parseFloat(saveAmount);
+        if (isNaN(value) || value <= 0) {
+            Alert.alert('Invalid Amount', 'Please enter an amount greater than zero.');
+            return;
+        }
+
+        Keyboard.dismiss();
+        setSubmitting(true);
+        try {
+            const res = await saveToGoal(goalRow.id, value, { name: goalRow.name, emoji: goalRow.emoji });
+            if (!res.success) {
+                Alert.alert('Could not save', res.message || 'Please try again.');
+                return;
+            }
+
+            await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+
+            const newTotal = res.new_total ?? goalRow.current_amount + value;
+            const justReached =
+                goalRow.target_amount > 0
+                && goalRow.current_amount < goalRow.target_amount
+                && newTotal >= goalRow.target_amount;
+
+            setSaveAmount('');
+            addSheetRef.current?.close();
+
+            if (justReached) {
+                await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
+                Alert.alert('🎉 Goal Reached!', `"${goalRow.name}" has hit its target! Amazing work.`);
+                setTimeout(() => { maybeRequestReview('goal_completed').catch(() => {}); }, 2000);
+            }
+
+            emitGoalsChanged({ reason: 'updated', goalId: goalRow.id });
+            await loadGoal(true);
+        } finally {
+            setSubmitting(false);
+        }
+    };
+
+    const handleWithdrawFree = async (amount: number): Promise<boolean> => {
+        if (!goalRow) return false;
+        const res = await withdrawFree(goalRow.id, amount, { name: goalRow.name });
+        if (!res.success) {
+            Alert.alert(
+                'Withdraw Failed',
+                res.message || (res.error === 'insufficient_available'
+                    ? 'Older saves from before this feature shipped cannot be undone.'
+                    : 'Please try again.'),
+            );
+            return false;
+        }
+        emitGoalsChanged({ reason: 'updated', goalId: goalRow.id });
+        await loadGoal(true);
+        return true;
+    };
+
+    const handleUndoRow = async (contributionId: string): Promise<boolean> => {
+        if (!goalRow) return false;
+        const res = await undoContribution(goalRow.id, contributionId, { name: goalRow.name });
+        if (!res.success) {
+            Alert.alert('Undo Failed', res.message || 'Please try again.');
+            return false;
+        }
+        emitGoalsChanged({ reason: 'updated', goalId: goalRow.id });
+        await loadGoal(true);
+        await refetchContributions();
+        return true;
+    };
+
+    const percentage = goalRow
+        ? Math.min(100, Math.round((goalRow.current_amount / Math.max(goalRow.target_amount, 1)) * 100))
+        : 0;
+
+    const fmt = useCallback(
+        (n: number) => formatMoney(n, viewerCurrency),
+        [viewerCurrency],
+    );
+
+    // Active (un-withdrawn) contributions shown inline in the saved-entries list.
+    const activeContributions = useMemo(
+        () => contributions.filter((c) => (c.amount || 0) - (c.withdrawn_amount || 0) > 0),
+        [contributions],
+    );
+
+    if (loading || !goalRow) {
+        return (
+            <View style={styles.loadingContainer}>
+                <ActivityIndicator size="large" color="#10B981" />
+            </View>
+        );
+    }
+
+    return (
+        <GestureHandlerRootView style={{ flex: 1 }}>
+            <SafeAreaView style={styles.container} edges={['top']}>
+                <View style={styles.header}>
+                    <Pressable style={styles.backBtn} onPress={onBack}>
+                        <ChevronLeft color="#FFFFFF" size={28} />
+                    </Pressable>
+                    <View style={styles.headerCenter}>
+                        <Text style={styles.headerEmoji}>{goalRow.emoji}</Text>
+                        <Text style={styles.headerTitle} numberOfLines={1}>{goalRow.name}</Text>
+                    </View>
+                    {/* Right-side placeholder to keep the title centred, mirrors the
+                        shared-goal share button footprint (44×44). */}
+                    <View style={styles.shareBtn} />
+                </View>
+
+                <ScrollView
+                    style={{ flex: 1 }}
+                    contentContainerStyle={styles.scrollContent}
+                    refreshControl={
+                        <RefreshControl
+                            refreshing={refreshing}
+                            onRefresh={() => loadGoal(true)}
+                            tintColor="#10B981"
+                            colors={['#10B981']}
+                        />
+                    }
+                >
+                    <View style={styles.progressCard}>
+                        <View style={styles.amountRow}>
+                            <Text style={styles.currentAmount}>{fmt(goalRow.current_amount)}</Text>
+                            <Text style={styles.targetAmount}>of {fmt(goalRow.target_amount)}</Text>
+                        </View>
+
+                        <View style={styles.progressBarBg}>
+                            <View style={[styles.progressBarFill, { width: `${percentage}%` as any }]} />
+                        </View>
+
+                        <View style={styles.progressMeta}>
+                            <Text style={styles.percentageText}>{percentage}% complete</Text>
+                            {goalRow.target_date && (
+                                <Text style={styles.targetDateText}>
+                                    🗓 {new Date(goalRow.target_date).toLocaleDateString('en-GB', {
+                                        day: 'numeric', month: 'short', year: 'numeric',
+                                    })}
+                                </Text>
+                            )}
+                        </View>
+
+                        {percentage >= 100 && (
+                            <View style={styles.completedBanner}>
+                                <Text style={styles.completedBannerText}>🎉 Goal Reached!</Text>
+                            </View>
+                        )}
+
+                        <View style={styles.trackingNotice}>
+                            <Text style={styles.trackingNoticeText}>
+                                📊 Tracking only — no real money moves
+                            </Text>
+                        </View>
+                    </View>
+
+                    {/* Add Savings + Withdraw button row (spec 2.3) */}
+                    <View style={personalStyles.actionRow}>
+                        <Pressable
+                            style={[personalStyles.primaryActionBtn, personalStyles.addBtn]}
+                            onPress={() => {
+                                setSaveAmount('');
+                                addSheetRef.current?.expand();
+                            }}
+                            accessibilityRole="button"
+                            accessibilityLabel="Add savings to this goal"
+                        >
+                            <Text style={personalStyles.primaryActionBtnText}>Add Savings</Text>
+                        </Pressable>
+                        <Pressable
+                            style={[
+                                personalStyles.primaryActionBtn,
+                                personalStyles.withdrawBtn,
+                                goalRow.current_amount <= 0 && personalStyles.actionBtnDisabled,
+                            ]}
+                            onPress={() => withdrawModalRef.current?.open()}
+                            disabled={goalRow.current_amount <= 0}
+                            accessibilityRole="button"
+                            accessibilityLabel="Withdraw from this goal"
+                        >
+                            <ArrowDownToLine color="#10B981" size={16} />
+                            <Text style={personalStyles.withdrawBtnText}>Withdraw</Text>
+                        </Pressable>
+                    </View>
+
+                    {/* Saved entries list (spec 2.3) */}
+                    <View style={styles.section}>
+                        <View style={styles.sectionHeader}>
+                            <Text style={styles.sectionTitle}>Saved entries</Text>
+                        </View>
+
+                        {activeContributions.length === 0 ? (
+                            <View style={styles.emptyHistory}>
+                                <Text style={styles.emptyHistoryText}>
+                                    No reversible saves yet.{'\n'}Tap "Add Savings" above to start.
+                                </Text>
+                            </View>
+                        ) : (
+                            <View style={styles.historyList}>
+                                {activeContributions.map((c) => {
+                                    const remaining = (c.amount || 0) - (c.withdrawn_amount || 0);
+                                    const isPartial = (c.withdrawn_amount || 0) > 0;
+                                    return (
+                                        <View key={c.id} style={styles.historyRow}>
+                                            <View style={styles.historyDetails}>
+                                                <View style={styles.historyTopRow}>
+                                                    <Text style={styles.historyName}>
+                                                        {isPartial ? `${fmt(remaining)} left` : fmt(c.amount)}
+                                                    </Text>
+                                                    <Pressable
+                                                        onPress={() => {
+                                                            Alert.alert(
+                                                                'Undo this save?',
+                                                                `Refund ${fmt(remaining)} to your spending balance?`,
+                                                                [
+                                                                    { text: 'Cancel', style: 'cancel' },
+                                                                    {
+                                                                        text: 'Undo',
+                                                                        style: 'destructive',
+                                                                        onPress: () => { void handleUndoRow(c.id); },
+                                                                    },
+                                                                ],
+                                                            );
+                                                        }}
+                                                        style={personalStyles.rowUndoBtn}
+                                                        hitSlop={8}
+                                                        accessibilityRole="button"
+                                                        accessibilityLabel={`Undo this save of ${fmt(c.amount)}`}
+                                                    >
+                                                        <Text style={personalStyles.rowUndoText}>Undo</Text>
+                                                    </Pressable>
+                                                </View>
+                                                {isPartial && (
+                                                    <Text style={personalStyles.partialBadge}>
+                                                        Partially refunded · originally {fmt(c.amount)}
+                                                    </Text>
+                                                )}
+                                                <Text style={styles.historyTime}>{timeAgo(c.created_at)}</Text>
+                                            </View>
+                                        </View>
+                                    );
+                                })}
+                            </View>
+                        )}
+                    </View>
+
+                    <View style={{ height: 40 }} />
+                </ScrollView>
+
+                {/* ── Add Savings sheet ── */}
+                <BottomSheet
+                    ref={addSheetRef}
+                    index={-1}
+                    snapPoints={['42%']}
+                    enablePanDownToClose
+                    backgroundStyle={styles.sheetBg}
+                    handleIndicatorStyle={styles.sheetHandle}
+                    keyboardBehavior="interactive"
+                    keyboardBlurBehavior="restore"
+                    android_keyboardInputMode="adjustResize"
+                >
+                    <BottomSheetScrollView
+                        contentContainerStyle={styles.sheetContent}
+                        keyboardShouldPersistTaps="handled"
+                    >
+                        <View style={styles.sheetHeader}>
+                            <Text style={styles.sheetTitle}>Add Savings</Text>
+                            <Pressable
+                                onPress={() => { Keyboard.dismiss(); addSheetRef.current?.close(); }}
+                                style={styles.sheetCancelBtn}
+                            >
+                                <Text style={styles.sheetCancelText}>Cancel</Text>
+                            </Pressable>
+                        </View>
+
+                        <Text style={styles.sheetGoalName}>{goalRow.emoji} {goalRow.name}</Text>
+
+                        <View style={styles.inputGroup}>
+                            <Text style={styles.inputLabel}>Amount</Text>
+                            <View style={styles.inputWithPrefix}>
+                                <Text style={styles.inputPrefix}>
+                                    {viewerCurrencyMeta?.symbol ?? viewerCurrency}
+                                </Text>
+                                <BottomSheetTextInput
+                                    style={[styles.input, styles.inputPrefixed]}
+                                    placeholder="0.00"
+                                    placeholderTextColor="#666666"
+                                    value={saveAmount}
+                                    onChangeText={setSaveAmount}
+                                    keyboardType="decimal-pad"
+                                    returnKeyType="done"
+                                    onSubmitEditing={() => Keyboard.dismiss()}
+                                    inputAccessoryViewID={CONTRIBUTION_INPUT_ID}
+                                />
+                            </View>
+                        </View>
+
+                        <View style={styles.sheetTrackingNotice}>
+                            <Text style={styles.sheetTrackingText}>
+                                📊 This records a save for tracking and shows in your spending activity. You can undo it later from the Withdraw screen.
+                            </Text>
+                        </View>
+
+                        <Pressable
+                            style={[styles.submitBtn, submitting && styles.submitBtnDisabled]}
+                            onPress={handleAddSavings}
+                            disabled={submitting}
+                        >
+                            {submitting ? (
+                                <ActivityIndicator color="#000000" />
+                            ) : (
+                                <Text style={styles.submitBtnText}>Add Savings</Text>
+                            )}
+                        </Pressable>
+                    </BottomSheetScrollView>
+                </BottomSheet>
+
+                <KeyboardDoneBar nativeID={CONTRIBUTION_INPUT_ID} />
+
+                {/* ── Withdraw modal (free-amount + per-row undo) ── */}
+                <GoalWithdrawModal
+                    ref={withdrawModalRef}
+                    goalName={goalRow.name}
+                    goalEmoji={goalRow.emoji}
+                    goalCurrentAmount={goalRow.current_amount}
+                    currencyCode={viewerCurrency}
+                    currencySymbol={viewerCurrencyMeta?.symbol ?? viewerCurrency}
+                    contributions={contributions}
+                    onWithdrawFree={handleWithdrawFree}
+                    onUndoContribution={handleUndoRow}
+                />
+            </SafeAreaView>
+        </GestureHandlerRootView>
+    );
+}
+
+const personalStyles = StyleSheet.create({
+    actionRow: {
+        flexDirection: 'row',
+        gap: 12,
+    },
+    primaryActionBtn: {
+        flex: 1,
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 8,
+        paddingVertical: 14,
+        borderRadius: 12,
+    },
+    addBtn: {
+        backgroundColor: '#10B981',
+    },
+    withdrawBtn: {
+        borderWidth: 1.5,
+        borderColor: '#10B981',
+        backgroundColor: 'transparent',
+    },
+    actionBtnDisabled: {
+        opacity: 0.45,
+    },
+    primaryActionBtnText: {
+        fontSize: 15,
+        color: '#000000',
+        fontFamily: 'Inter_700Bold',
+    },
+    withdrawBtnText: {
+        fontSize: 15,
+        color: '#10B981',
+        fontFamily: 'Inter_600SemiBold',
+    },
+    rowUndoBtn: {
+        paddingVertical: 4,
+        paddingHorizontal: 10,
+        borderRadius: 8,
+        borderWidth: 1,
+        borderColor: '#10B981',
+    },
+    rowUndoText: {
+        fontSize: 12,
+        color: '#10B981',
+        fontFamily: 'Inter_600SemiBold',
+    },
+    partialBadge: {
+        fontSize: 11,
+        color: '#F59E0B',
+        fontFamily: 'Inter_500Medium',
+        marginTop: 2,
+    },
+});
 
 // ── Styles ────────────────────────────────────────────────────────────────────
 
