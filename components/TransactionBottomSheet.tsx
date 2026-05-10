@@ -25,6 +25,7 @@ import { advanceSubscriptionIfMatch } from '../lib/subscriptionBilling';
 import { supabase } from '../lib/supabase';
 import { getManualWalletBalance } from '../lib/wallet';
 import { enqueue, OfflineTransaction } from '../lib/offlineQueue';
+import { evaluateTransactionForSolon } from '../lib/solonTrigger';
 import 'react-native-get-random-values';
 import { v4 as uuidv4 } from 'uuid';
 
@@ -125,7 +126,7 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
                     return;
                 }
 
-                let insertResult: { error: any } | null = null;
+                let insertResult: { data?: { id: string } | null; error: any } | null = null;
                 try {
                     insertResult = await supabase.from('transactions').insert({
                         user_id: user.id,
@@ -133,7 +134,7 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
                         merchant: merchant.trim(),
                         category: selectedCategory,
                         created_at: new Date().toISOString(),
-                    });
+                    }).select('id').single();
                 } catch (netErr: any) {
                     // FIX (BUG-26-2): NetworkContext.isOnline is debounced 3.5s.
                     // If the user hits "Add" within that window while actually
@@ -179,6 +180,15 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
                     Alert.alert('Something went wrong', 'We couldn\'t save this transaction. Please try again.');
                     setLoading(false);
                     return;
+                }
+
+                // Solon impulse-guard: evaluate the new transaction asynchronously.
+                // Any flag fires its own push notification + lands in
+                // solon_flags so the dashboard SolonFlagsCard surfaces it.
+                if (insertResult?.data?.id) {
+                    evaluateTransactionForSolon(insertResult.data.id).catch((e) => {
+                        if (__DEV__) console.warn('[solon] post-txn-sheet eval failed', e);
+                    });
                 }
 
                 // Auto-deduct from manual_wallet_balance (and legacy wallet_balance).

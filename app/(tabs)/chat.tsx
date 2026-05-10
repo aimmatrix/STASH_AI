@@ -19,10 +19,13 @@ import {
     TouchableOpacity,
     View,
 } from 'react-native';
+import { CascadeCard } from '../../components/CascadeCard';
 import ConversationDrawer, { Conversation } from '../../components/ConversationDrawer';
 import { KeyboardDoneBar } from '../../components/KeyboardDoneBar';
 import { GoalBottomSheet } from '../../components/GoalBottomSheet';
 import { SimulationCard } from '../../components/SimulationCard';
+import { VoiceInputButton } from '../../components/VoiceInputButton';
+import { VoicePlaybackButton } from '../../components/VoicePlaybackButton';
 import { useAuth } from '../../context/AuthContext';
 import { safeParseGeminiResponse, scrubAtlasReply } from '../../lib/api/geminiWrapper';
 import { AtlasResponse, getAtlasResponse } from '../../lib/gemini_v2';
@@ -834,7 +837,18 @@ export default function Chat() {
 
         return (
             <View style={[styles.bubbleWrapper, styles.atlasWrapper]}>
-                {parsed?.type === 'simulation' && parsed.simulation_data ? (
+                {parsed?.type === 'cascade' && parsed.cascade_data ? (
+                    <View style={{ width: '100%' }}>
+                        {parsed.text_reply ? (
+                            <View style={[styles.bubble, styles.atlasBubble, { marginBottom: 8 }]}>
+                                <Text style={styles.atlasText}>
+                                    {scrubAtlasReply(parsed.text_reply)}
+                                </Text>
+                            </View>
+                        ) : null}
+                        <CascadeCard data={parsed.cascade_data} currencySymbol={context?.currencySymbol} />
+                    </View>
+                ) : parsed?.type === 'simulation' && parsed.simulation_data ? (
                     <SimulationCard
                         is_affordable={parsed.simulation_data.is_affordable}
                         impact_summary={parsed.simulation_data.impact_summary}
@@ -852,6 +866,13 @@ export default function Chat() {
                         <Text style={styles.atlasText}>
                             {scrubAtlasReply(parsed?.text_reply || item.content)}
                         </Text>
+                        <View style={styles.atlasBubbleFooter}>
+                            <VoicePlaybackButton
+                                messageText={scrubAtlasReply(parsed?.text_reply || item.content)}
+                                onProRequired={() => setPaywallVisible(true)}
+                                onError={(msg) => Alert.alert('Voice Playback Failed', msg)}
+                            />
+                        </View>
                     </View>
                 )}
 
@@ -1055,20 +1076,29 @@ export default function Chat() {
                         }
                     }}
                 />
-                <Pressable
-                    style={[styles.sendButton, (!inputText.trim() || sending) && styles.sendButtonDisabled]}
-                    onPress={sendMessage}
-                    disabled={!inputText.trim() || sending}
-                    accessible={true}
-                    accessibilityRole="button"
-                    accessibilityLabel="Send message"
-                >
-                    {sending ? (
-                        <ActivityIndicator size="small" color="#000000" />
-                    ) : (
-                        <Send size={20} color="#000000" strokeWidth={2.5} />
-                    )}
-                </Pressable>
+                {!inputText.trim() && !sending ? (
+                    <VoiceInputButton
+                        onTranscriptReady={(text) => setInputText((prev) => prev ? `${prev} ${text}` : text)}
+                        onProRequired={() => setPaywallVisible(true)}
+                        onError={(msg) => Alert.alert('Voice Input Failed', msg)}
+                        disabled={isPro === false && atlasRemaining === 0}
+                    />
+                ) : (
+                    <Pressable
+                        style={[styles.sendButton, (!inputText.trim() || sending) && styles.sendButtonDisabled]}
+                        onPress={sendMessage}
+                        disabled={!inputText.trim() || sending}
+                        accessible={true}
+                        accessibilityRole="button"
+                        accessibilityLabel="Send message"
+                    >
+                        {sending ? (
+                            <ActivityIndicator size="small" color="#000000" />
+                        ) : (
+                            <Send size={20} color="#000000" strokeWidth={2.5} />
+                        )}
+                    </Pressable>
+                )}
             </View>
 
             <KeyboardDoneBar nativeID={INPUT_ACCESSORY_ID} />
@@ -1279,6 +1309,11 @@ const styles = StyleSheet.create({
         fontSize: 16,
         lineHeight: 24,
         fontFamily: 'Inter_400Regular',
+    },
+    atlasBubbleFooter: {
+        flexDirection: 'row',
+        justifyContent: 'flex-end',
+        marginTop: 6,
     },
     emptyState: {
         flex: 1,

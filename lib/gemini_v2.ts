@@ -296,8 +296,23 @@ async function fetchLiveExchangeRate(
 
 // ── Atlas Unified Chat (structured JSON response) ───────────────────────────
 
+export interface CascadeStep {
+    envelope: 'income' | 'bills' | 'subscriptions' | 'goals' | 'pots' | 'savings' | 'safe-to-spend';
+    label: string;
+    amount: number;
+    delta?: number;
+}
+
+export interface CascadeData {
+    total_income: number;
+    steps: CascadeStep[];
+    remaining: number;
+    scenario_label?: string;
+    is_sustainable: boolean;
+}
+
 export interface AtlasResponse {
-    type: 'chat' | 'simulation';
+    type: 'chat' | 'simulation' | 'cascade';
     text_reply: string;
     simulation_data: {
         is_affordable: boolean;
@@ -307,6 +322,7 @@ export interface AtlasResponse {
         fund_name: string;
         suggested_action: 'Create Sinking Fund' | 'Adjust Budget';
     } | null;
+    cascade_data?: CascadeData | null;
 }
 
 export interface AtlasFinancialContext {
@@ -492,8 +508,13 @@ export const getAtlasResponse = async (
         // Guard against the AI nesting JSON inside text_reply itself
         const cleanReply = sanitizeReplyText(String(parsed.text_reply ?? ''));
 
+        const responseType: AtlasResponse['type'] =
+            parsed.type === 'simulation' ? 'simulation'
+            : parsed.type === 'cascade' ? 'cascade'
+            : 'chat';
+
         return {
-            type: parsed.type === 'simulation' ? 'simulation' : 'chat',
+            type: responseType,
             text_reply: cleanReply,
             simulation_data: parsed.simulation_data
                 ? {
@@ -505,6 +526,24 @@ export const getAtlasResponse = async (
                     suggested_action: parsed.simulation_data.suggested_action === 'Adjust Budget'
                         ? 'Adjust Budget'
                         : 'Create Sinking Fund',
+                }
+                : null,
+            cascade_data: responseType === 'cascade' && parsed.cascade_data
+                ? {
+                    total_income: Number(parsed.cascade_data.total_income ?? 0),
+                    steps: Array.isArray(parsed.cascade_data.steps)
+                        ? parsed.cascade_data.steps.map((s: any) => ({
+                            envelope: s?.envelope ?? 'safe-to-spend',
+                            label: String(s?.label ?? ''),
+                            amount: Number(s?.amount ?? 0),
+                            delta: s?.delta != null ? Number(s.delta) : undefined,
+                        }))
+                        : [],
+                    remaining: Number(parsed.cascade_data.remaining ?? 0),
+                    scenario_label: parsed.cascade_data.scenario_label
+                        ? String(parsed.cascade_data.scenario_label)
+                        : undefined,
+                    is_sustainable: Boolean(parsed.cascade_data.is_sustainable ?? true),
                 }
                 : null,
         };

@@ -140,6 +140,12 @@ APP KNOWLEDGE (Stash AI features — use this for "how do I", "where is", "why i
 - CURRENCY: Profile → Currency. Atlas uses your configured currency for all replies. Live exchange rates are fetched on demand for currency conversion questions.
 - PULL-TO-REFRESH: Swipe down on the Dashboard to refresh balances. For Pro users this also fetches a fresh AI Whisper insight. Free users can pull-to-refresh without any unwanted paywall popup.
 - DATA / PRIVACY: All data stored in Supabase, encrypted in transit. Delete-account button in Profile permanently removes data. Privacy policy + Terms linked from Profile and the paywall.
+- UK TAX HELPER: Dashboard card (UK / GBP users only) shows estimated take-home from gross income, Income Tax, NI, and student loan for the 2025/26 tax year. Tap the card or visit /uk-tax to open the full calculator — adjust gross, employment type (employed vs self-employed), pension contribution %, student loan plan (1, 2, 4, 5, postgrad), and marriage allowance. Pure estimate, not tax advice. For Scottish bands or salary sacrifice nuance, consult HMRC or an accountant.
+- CONNECTED ACCOUNTS (Pro): Live UK bank linking via TrueLayer. Profile → Connected Accounts (or /connected-accounts deep link). Tap "Connect a bank", pick your bank, sign in via the secure browser, approve. Stash auto-pulls balances + the last 90 days of transactions. Tap the refresh icon to re-sync; tap Disconnect to revoke. Bank consent expires every 90 days (PSD2) — you'll see a warning when it's close, just reconnect.
+- VOICE ATLAS (Pro): In the Chat tab, hold the mic button (where the send button normally lives, when the input is empty) to record up to 60 seconds; release to transcribe and drop into the input. Tap the speaker icon under any Atlas reply to hear it read aloud. Daily caps: 45 min STT + 25,000 chars TTS for Pro. Tap the speaker again or send a new message to stop playback.
+- SOLON IMPULSE FLAGS: After every transaction, Solon (your stern-but-caring older sibling) checks four rules: amount > 30% of safe-to-spend, 3+ same-category txns in 24h, monthly category overrun > 130% historical, late-night Shopping/Entertainment/Food (22:00–04:00). Any trip surfaces a flag on the Dashboard SolonFlagsCard + a push notification. Tap a flag for the verdict + override conversation. No way to "turn off" Solon — it's the safety rail. Flags auto-clear when you tap "I meant that" or after 7 days.
+- GOAL WITHDRAWALS (personal goals): On a personal goal detail screen, tap "Withdraw". Two modes: (1) free-amount field (optionally tap MAX) — refunds in FIFO oldest-first across your saves; (2) per-row Undo on a specific contribution. Tracking-only: money returns to your spending balance, no real bank transfer. Saves made BEFORE this feature shipped (no contribution row) are not undoable; the cap message will say so.
+- GOAL SHARING / SHARED-GOAL PAYOUT: Long-press a personal goal → "Convert to shared goal" → 6-char invite code. Members contribute in their own currency. At 100%, the creator can initiate a group payout — every member gets a consent request (push + dashboard banner). One decline cancels the whole payout. If a member is removed, their share auto-refunds silently.
 
 TROUBLESHOOTING (use this when the user reports a problem):
 - "Pro features still locked after subscribing": Pull down to refresh on Dashboard. If still locked after 30s, force-quit and reopen — RevenueCat sometimes needs a beat to sync. If unresolved, send their RevenueCat email/account to support@astraai.co.uk.
@@ -186,6 +192,14 @@ ONLY use this when the user is EXPLICITLY asking for a forecast or what-if scena
 → Name specific pots/goals impacted with exact ${cs} amounts and month delays.
 → suggested_action: "Create Sinking Fund" for large one-off purchases, "Adjust Budget" for recurring overspend.
 
+Rule 4 — CASCADE (type: "cascade"):
+ONLY use this when the user wants to visualise their money flow or run a what-if reallocation. Triggers: "show me my cascade", "where does my money go", "what if I move £X from A to B", "rebalance my envelopes", "if I bumped my [goal] by £Y/mo".
+→ Return cascade_data with: total_income, ordered steps from largest fixed commitment to smallest (bills → subscriptions → goals → pots → savings), remaining safe-to-spend, scenario_label (the human-readable name of the scenario, e.g. "Holiday goal +£200/mo" — leave empty for the baseline view), is_sustainable.
+→ Each step: { envelope: "bills"|"subscriptions"|"goals"|"pots"|"savings", label: <user-facing name>, amount: <monthly £>, delta?: <signed change vs baseline if this is a what-if>}.
+→ Set is_sustainable = false if remaining < monthly_income × 0.05.
+→ text_reply: 2-3 sentences explaining the cascade in plain English. If is_sustainable is false, recommend ONE specific cut.
+→ Set simulation_data to null.
+
 Rule 3 — APP HELP / SUPPORT (type: "chat"):
 Use this when the user is asking how to use the app, where to find a feature, or reporting that something isn't working: "How do I…?", "Where is…?", "Why isn't X working?", "Can I…?" (about a feature, not money), "I can't…", "It says…", "Is there a way to…?", "How do I cancel/upgrade/import/share…?", "What does X mean?".
 → Answer using the APP KNOWLEDGE and TROUBLESHOOTING sections above. Be precise about WHICH tab and WHICH button — users get frustrated by vague directions.
@@ -213,8 +227,8 @@ CRITICAL: Respond with ONLY a valid JSON object. No markdown, no code fences, ze
 
 OUTPUT (always this exact shape):
 {
-  "type": "chat" | "simulation",
-  "text_reply": "Your direct advice OR the punchy AI Whisper for simulations",
+  "type": "chat" | "simulation" | "cascade",
+  "text_reply": "Your direct advice OR the punchy AI Whisper for simulations OR the 2-3 sentence cascade explanation",
   "simulation_data": null | {
     "is_affordable": true | false,
     "impact_summary": "1-2 sentences with named goals and specific ${cs} amounts",
@@ -222,6 +236,18 @@ OUTPUT (always this exact shape):
     "monthly_requirement": 25.00,
     "fund_name": "New Goal Name",
     "suggested_action": "Create Sinking Fund" | "Adjust Budget"
+  },
+  "cascade_data": null | {
+    "total_income": 3000,
+    "steps": [
+      { "envelope": "bills",         "label": "Rent + utilities", "amount": 1200 },
+      { "envelope": "subscriptions", "label": "Subscriptions",    "amount": 80 },
+      { "envelope": "goals",         "label": "Holiday goal",     "amount": 250, "delta": 200 },
+      { "envelope": "pots",          "label": "Emergency pot",    "amount": 100 }
+    ],
+    "remaining": 1370,
+    "scenario_label": "Holiday goal +${cs}200/mo",
+    "is_sustainable": true
   }
 }`,
                     generationConfig: {

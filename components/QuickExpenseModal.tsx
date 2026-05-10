@@ -23,6 +23,7 @@ import { useNetwork } from '../context/NetworkContext';
 import { supabase } from '../lib/supabase';
 import { cancelDailyCheckInReminder } from '../lib/notificationService';
 import { enqueue, OfflineTransaction } from '../lib/offlineQueue';
+import { evaluateTransactionForSolon } from '../lib/solonTrigger';
 import 'react-native-get-random-values';
 import { v4 as uuidv4 } from 'uuid';
 
@@ -97,18 +98,25 @@ export function QuickExpenseModal({ visible, onClose }: QuickExpenseModalProps) 
             }
 
             // ── Online path: insert directly ─────────────────────────────
-            const { error } = await supabase.from('transactions').insert({
+            const { data: inserted, error } = await supabase.from('transactions').insert({
                 user_id: user.id,
                 amount: -Math.abs(amountValue),
                 merchant: merchant.trim(),
                 category,
                 created_at: new Date().toISOString(),
-            });
+            }).select('id').single();
 
-            if (error) {
+            if (error || !inserted) {
                 Alert.alert('Error', 'Could not save expense. Please try again.');
                 return;
             }
+
+            // Solon impulse-guard: evaluate the new transaction asynchronously.
+            // Any flag fires its own push notification; UI surfaces flags via
+            // the dashboard SolonFlagsCard — no need to block save UX here.
+            evaluateTransactionForSolon(inserted.id).catch((e) => {
+                if (__DEV__) console.warn('[solon] post-quick-expense eval failed', e);
+            });
 
             await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
             cancelDailyCheckInReminder().catch(() => {});

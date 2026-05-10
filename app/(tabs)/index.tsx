@@ -16,7 +16,9 @@ import { EditBudgetModal } from '../../components/EditBudgetModal';
 import { EditWalletModal } from '../../components/EditWalletModal';
 import { MonthlyReviewCardNew } from '../../components/MonthlyReviewCardNew';
 import ReviewTransactionsBtn from '../../components/ReviewTransactionsBtn';
+import { SolonFlagsCard } from '../../components/SolonFlagsCard';
 import { SubscriptionCarousel } from '../../components/SubscriptionCarousel';
+import { UkTaxCard } from '../../components/UkTaxCard';
 import { SubscriptionConfirmModal } from '../../components/SubscriptionConfirmModal';
 import { ProPaywallModal } from '../../components/ProPaywallModal';
 import { SubscriptionBilledModal } from '../../components/SubscriptionBilledModal';
@@ -674,6 +676,17 @@ export default function DashboardScreen() {
               currencyCode={currencyCode}
               onEditPress={() => setBudgetModalVisible(true)}
             />
+
+            {/* Solon impulse-guard flags — only renders if user has active flags */}
+            <SolonFlagsCard currencySymbol={currencySymbol} />
+
+            {/* UK Tax estimate — UK-region only */}
+            {currencyCode === 'GBP' && data.monthlyIncome > 0 && (
+              <UkTaxCard
+                gross={data.monthlyIncome * 12}
+                employmentType="employed"
+              />
+            )}
 
             {/* Monthly Review Card - UPDATED TO NEW COMPONENT */}
             <MonthlyReviewCardNew
