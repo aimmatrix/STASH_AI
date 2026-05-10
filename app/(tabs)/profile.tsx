@@ -959,6 +959,54 @@ export default function Profile() {
                             </Text>
                         </View>
                     </Pressable>
+
+                    <Pressable
+                        style={styles.siriShortcutCard}
+                        onPress={() => router.push('/connected-accounts')}
+                        accessible={true}
+                        accessibilityRole="button"
+                        accessibilityLabel="Manage connected bank accounts"
+                    >
+                        <Text style={styles.siriShortcutEmoji}>🏦</Text>
+                        <View style={{ flex: 1 }}>
+                            <Text style={styles.siriShortcutTitle}>Connected Accounts</Text>
+                            <Text style={styles.siriShortcutHint}>
+                                Link your UK banks via TrueLayer to auto-sync balances and transactions. Pro only.
+                            </Text>
+                        </View>
+                    </Pressable>
+
+                    <Pressable
+                        style={styles.siriShortcutCard}
+                        onPress={() => router.push('/split-bill')}
+                        accessible={true}
+                        accessibilityRole="button"
+                        accessibilityLabel="Open split bills"
+                    >
+                        <Text style={styles.siriShortcutEmoji}>🧾</Text>
+                        <View style={{ flex: 1 }}>
+                            <Text style={styles.siriShortcutTitle}>Split Bills</Text>
+                            <Text style={styles.siriShortcutHint}>
+                                Split a dinner, rent, or trip across friends. Pay via bank transfer or mark cash.
+                            </Text>
+                        </View>
+                    </Pressable>
+
+                    <Pressable
+                        style={styles.siriShortcutCard}
+                        onPress={() => router.push('/uk-tax')}
+                        accessible={true}
+                        accessibilityRole="button"
+                        accessibilityLabel="Open UK tax calculator"
+                    >
+                        <Text style={styles.siriShortcutEmoji}>🇬🇧</Text>
+                        <View style={{ flex: 1 }}>
+                            <Text style={styles.siriShortcutTitle}>UK Tax Calculator</Text>
+                            <Text style={styles.siriShortcutHint}>
+                                Estimate your take-home from gross income — Income Tax, NI, student loan, 2025/26 bands.
+                            </Text>
+                        </View>
+                    </Pressable>
                 </View>
 
                 {/* Export Section */}
