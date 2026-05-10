@@ -1,0 +1,141 @@
+// lib/banking/trueLayer.ts
+//
+// Client-side wrapper around the truelayer-* Supabase Edge Functions and the
+// browser-based OAuth flow. The browser handoff uses expo-web-browser's
+// auth session helper, which closes the in-app browser as soon as the deep
+// link comes back.
+//
+// Flow:
+//   1. Client calls truelayer-auth-url   → returns { authUrl, state }
+//   2. Client opens authUrl in expo-web-browser auth session
+//   3. TrueLayer redirects to TRUELAYER_REDIRECT_URI (e.g. stashai://truelayer-callback?code=...&state=...)
+//   4. Client extracts code + state, calls truelayer-callback
+//   5. truelayer-callback persists encrypted tokens + initial sync of accounts
+//   6. Client calls truelayer-sync to pull balances + transactions
+
+import * as Linking from 'expo-linking';
+import * as WebBrowser from 'expo-web-browser';
+import { supabase } from '../supabase';
+
+export type BankConnectionStatus =
+    | 'pending' | 'active' | 'expired' | 'revoked' | 'error';
+
+export interface BankConnection {
+    id: string;
+    user_id: string;
+    provider: 'truelayer' | 'plaid' | 'stripe_fc' | 'mono' | 'flutterwave';
+    institution_id: string | null;
+    institution_name: string | null;
+    institution_logo_url: string | null;
+    status: BankConnectionStatus;
+    last_error: string | null;
+    last_error_at: string | null;
+    last_synced_at: string | null;
+    consent_expires_at: string | null;
+    sync_in_progress: boolean;
+    created_at: string;
+    updated_at: string;
+}
+
+export interface BankAccount {
+    id: string;
+    connection_id: string;
+    user_id: string;
+    external_account_id: string;
+    account_name: string | null;
+    account_type: string | null;
+    currency: string;
+    balance_minor: number | null;
+    available_balance_minor: number | null;
+    overdraft_minor: number | null;
+    account_number_last4: string | null;
+    sort_code_last2: string | null;
+    last_balance_at: string | null;
+    last_transaction_at: string | null;
+    is_hidden: boolean;
+}
+
+export interface SyncResult {
+    synced: number;
+    failed: number;
+    errors: Array<{ connectionId: string; message: string }>;
+    totals?: { accounts: number; transactions: number };
+}
+
+export class BankConnectError extends Error {
+    constructor(message: string, public code: 'cancelled' | 'invalid_callback' | 'auth' | 'pro_required' | 'unknown') {
+        super(message);
+        this.name = 'BankConnectError';
+    }
+}
+
+async function invoke<T>(fn: string, body?: unknown): Promise<T> {
+    const { data, error } = await supabase.functions.invoke<T>(fn, { body: body ?? {} });
+    if (error) {
+        if ((error as any).status === 402) throw new BankConnectError('Pro required', 'pro_required');
+        if ((error as any).status === 401) throw new BankConnectError('Auth failed', 'auth');
+        throw new BankConnectError(error.message || `Edge fn ${fn} failed`, 'unknown');
+    }
+    if (!data) throw new BankConnectError(`Edge fn ${fn} returned empty body`, 'unknown');
+    return data;
+}
+
+/**
+ * Kicks off the full TrueLayer connect flow and resolves with the new
+ * connection id when the callback function has persisted everything.
+ */
+export async function connectTrueLayer(opts?: {
+    providerFilter?: string;
+}): Promise<{ connectionId: string; institutionName: string; accountCount: number }> {
+    const { authUrl, state } = await invoke<{ authUrl: string; state: string }>(
+        'truelayer-auth-url',
+        opts?.providerFilter ? { providerFilter: opts.providerFilter } : {},
+    );
+
+    // Use the same scheme as TRUELAYER_REDIRECT_URI on the server.
+    // For Expo dev the scheme defaults to the value in app.json `scheme`.
+    const returnUrl = Linking.createURL('truelayer-callback');
+
+    const result = await WebBrowser.openAuthSessionAsync(authUrl, returnUrl);
+
+    if (result.type === 'cancel' || result.type === 'dismiss') {
+        throw new BankConnectError('User cancelled bank link', 'cancelled');
+    }
+    if (result.type !== 'success' || !result.url) {
+        throw new BankConnectError('Auth session ended without a callback URL', 'invalid_callback');
+    }
+
+    const parsed = Linking.parse(result.url);
+    const code = parsed.queryParams?.code;
+    const callbackState = parsed.queryParams?.state;
+    if (typeof code !== 'string' || typeof callbackState !== 'string') {
+        throw new BankConnectError('Callback missing code/state', 'invalid_callback');
+    }
+    if (callbackState !== state) {
+        throw new BankConnectError('Callback state mismatch', 'invalid_callback');
+    }
+
+    return invoke<{ connectionId: string; institutionName: string; accountCount: number }>(
+        'truelayer-callback',
+        { code, state: callbackState },
+    );
+}
+
+export async function syncBankConnections(connectionId?: string): Promise<SyncResult> {
+    return invoke<SyncResult>(
+        'truelayer-sync',
+        connectionId ? { connectionId } : {},
+    );
+}
+
+export async function disconnectBankConnection(connectionId: string): Promise<void> {
+    await invoke<{ ok: boolean }>('truelayer-disconnect', { connectionId });
+}
+
+export function formatBalance(minor: number | null, currency: string): string {
+    if (minor == null) return '—';
+    const major = minor / 100;
+    return new Intl.NumberFormat('en-GB', {
+        style: 'currency', currency: currency || 'GBP',
+    }).format(major);
+}

@@ -1,0 +1,291 @@
+// supabase/functions/truelayer-sync/index.ts
+//
+// Pulls fresh accounts + balances + transactions for one connection (or all
+// active connections owned by the caller). Refreshes the access token if
+// it's within 60 seconds of expiry.
+//
+// Body: { connectionId?: string }   // omit = sync all of caller's connections
+//
+// On per-connection failure, records last_error + last_error_at and continues
+// with the rest. Returns a summary { synced, failed, errors[] }.
+
+import {
+    listAccounts,
+    getAccountBalance,
+    listTransactions,
+    refreshAccessToken,
+} from '../_shared/trueLayerClient.ts';
+import { encryptToken, decryptToken } from '../_shared/cryptoTokens.ts';
+import {
+    AuthError,
+    authErrorResponse,
+    requireProUser,
+} from '../_shared/auth.ts';
+
+const ALLOWED_ORIGINS = [
+    'https://stashai.app',
+    'https://www.stashai.app',
+    'http://localhost:8081',
+    'http://localhost:19006',
+];
+
+function getCorsHeaders(req?: Request) {
+    const origin = req?.headers.get('Origin') ?? '';
+    const allowedOrigin = ALLOWED_ORIGINS.includes(origin) ? origin : ALLOWED_ORIGINS[0];
+    return {
+        'Access-Control-Allow-Origin': allowedOrigin,
+        'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+        'Access-Control-Allow-Methods': 'POST, OPTIONS',
+    };
+}
+
+interface ConnectionRow {
+    id: string;
+    user_id: string;
+    access_token_ciphertext: string;
+    refresh_token_ciphertext: string;
+    token_expires_at: string | null;
+    consent_expires_at: string | null;
+    status: string;
+}
+
+async function ensureFreshToken(
+    serviceClient: ReturnType<typeof import('https://esm.sh/@supabase/supabase-js@2').createClient>,
+    conn: ConnectionRow,
+): Promise<string> {
+    const expiresAt = conn.token_expires_at ? new Date(conn.token_expires_at) : null;
+    const within60s = !expiresAt || (expiresAt.getTime() - Date.now() < 60_000);
+
+    const accessToken = await decryptToken(conn.access_token_ciphertext);
+    if (!within60s) return accessToken;
+
+    const refreshToken = await decryptToken(conn.refresh_token_ciphertext);
+    const tokens = await refreshAccessToken(refreshToken);
+
+    const newAccessEnc = await encryptToken(tokens.access_token);
+    // TrueLayer rotates refresh tokens — always store the new one.
+    const newRefreshEnc = await encryptToken(tokens.refresh_token);
+    const newExpiresAt = new Date(Date.now() + tokens.expires_in * 1000).toISOString();
+
+    const { error: updateErr } = await serviceClient
+        .from('bank_connections')
+        .update({
+            access_token_ciphertext: newAccessEnc,
+            refresh_token_ciphertext: newRefreshEnc,
+            token_expires_at: newExpiresAt,
+        })
+        .eq('id', conn.id);
+
+    if (updateErr) {
+        console.error('[truelayer-sync] token update failed:', updateErr);
+        throw new Error(`Token persistence failed: ${updateErr.message}`);
+    }
+
+    return tokens.access_token;
+}
+
+async function syncOne(
+    serviceClient: ReturnType<typeof import('https://esm.sh/@supabase/supabase-js@2').createClient>,
+    conn: ConnectionRow,
+): Promise<{ accounts: number; transactions: number }> {
+    // 1. Mark in-progress
+    await serviceClient
+        .from('bank_connections')
+        .update({ sync_in_progress: true })
+        .eq('id', conn.id);
+
+    try {
+        const accessToken = await ensureFreshToken(serviceClient, conn);
+
+        // 2. Pull accounts
+        const accounts = await listAccounts(accessToken);
+
+        let txnTotal = 0;
+
+        for (const a of accounts) {
+            // Upsert account row + capture local id
+            const { data: accountRow, error: accErr } = await serviceClient
+                .from('bank_accounts')
+                .upsert({
+                    connection_id: conn.id,
+                    user_id: conn.user_id,
+                    external_account_id: a.account_id,
+                    account_name: a.display_name,
+                    account_type: a.account_type,
+                    currency: a.currency,
+                    account_number_last4: a.account_number?.number?.slice(-4) ?? null,
+                    sort_code_last2: a.account_number?.sort_code?.slice(-2) ?? null,
+                }, { onConflict: 'connection_id,external_account_id' })
+                .select('id')
+                .single();
+
+            if (accErr || !accountRow) {
+                console.error('[truelayer-sync] account upsert failed:', accErr);
+                continue;
+            }
+
+            // 3. Balance
+            try {
+                const bal = await getAccountBalance(accessToken, a.account_id);
+                if (bal) {
+                    await serviceClient
+                        .from('bank_accounts')
+                        .update({
+                            balance_minor: Math.round(bal.current * 100),
+                            available_balance_minor: Math.round(bal.available * 100),
+                            overdraft_minor: bal.overdraft != null ? Math.round(bal.overdraft * 100) : null,
+                            last_balance_at: bal.update_timestamp ?? new Date().toISOString(),
+                        })
+                        .eq('id', accountRow.id);
+                }
+            } catch (e) {
+                console.error('[truelayer-sync] balance failed for', a.account_id, e);
+            }
+
+            // 4. Transactions — last 90 days
+            try {
+                const fromIso = new Date(Date.now() - 90 * 86400 * 1000).toISOString().slice(0, 10);
+                const txns = await listTransactions(accessToken, a.account_id, fromIso);
+
+                if (txns.length > 0) {
+                    const formatted = txns.map(t => ({
+                        user_id: conn.user_id,
+                        bank_account_id: accountRow.id,
+                        external_id: `tl_${t.transaction_id}`,
+                        amount: t.transaction_type === 'DEBIT' ? -Math.abs(t.amount) : Math.abs(t.amount),
+                        currency: t.currency,
+                        description: t.description,
+                        merchant_name: t.merchant_name ?? null,
+                        category: t.transaction_classification?.[0] ?? t.transaction_category ?? null,
+                        transaction_date: t.timestamp,
+                        source: 'truelayer',
+                    }));
+
+                    const { error: upsertErr, count } = await serviceClient
+                        .from('transactions')
+                        .upsert(formatted, {
+                            onConflict: 'user_id,external_id',
+                            ignoreDuplicates: true,
+                            count: 'exact',
+                        });
+
+                    if (upsertErr) {
+                        console.error('[truelayer-sync] txn upsert failed:', upsertErr);
+                    } else {
+                        txnTotal += count ?? 0;
+                    }
+
+                    // Track newest transaction date for incremental future syncs
+                    const newest = txns.reduce((m, t) =>
+                        t.timestamp > m ? t.timestamp : m, '1970-01-01');
+                    await serviceClient
+                        .from('bank_accounts')
+                        .update({ last_transaction_at: newest })
+                        .eq('id', accountRow.id);
+                }
+            } catch (e) {
+                console.error('[truelayer-sync] txns failed for', a.account_id, e);
+            }
+        }
+
+        // 5. Mark success
+        await serviceClient
+            .from('bank_connections')
+            .update({
+                sync_in_progress: false,
+                last_synced_at: new Date().toISOString(),
+                last_error: null,
+                last_error_at: null,
+                status: 'active',
+            })
+            .eq('id', conn.id);
+
+        return { accounts: accounts.length, transactions: txnTotal };
+    } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        console.error('[truelayer-sync] sync failed for', conn.id, msg);
+
+        // Detect token / consent failures vs transient errors
+        const isAuthError = msg.includes('401') || msg.includes('refresh_token')
+            || msg.includes('invalid_grant');
+        const newStatus = isAuthError ? 'expired' : 'error';
+
+        await serviceClient
+            .from('bank_connections')
+            .update({
+                sync_in_progress: false,
+                last_error: msg.slice(0, 500),
+                last_error_at: new Date().toISOString(),
+                status: newStatus,
+            })
+            .eq('id', conn.id);
+
+        throw err;
+    }
+}
+
+Deno.serve(async (req: Request) => {
+    const cors = getCorsHeaders(req);
+    if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
+
+    try {
+        const ctx = await requireProUser(req);
+
+        let connectionId: string | null = null;
+        try {
+            const body = await req.json();
+            if (body && typeof body.connectionId === 'string') {
+                connectionId = body.connectionId;
+            }
+        } catch {
+            // body optional
+        }
+
+        let query = ctx.serviceClient
+            .from('bank_connections')
+            .select('id, user_id, access_token_ciphertext, refresh_token_ciphertext, token_expires_at, consent_expires_at, status')
+            .eq('user_id', ctx.user.id)
+            .in('status', ['active', 'error']);
+
+        if (connectionId) query = query.eq('id', connectionId);
+
+        const { data: conns, error: fetchErr } = await query;
+        if (fetchErr) throw new Error(`Failed to fetch connections: ${fetchErr.message}`);
+        if (!conns || conns.length === 0) {
+            return new Response(JSON.stringify({ synced: 0, failed: 0, errors: [] }), {
+                status: 200, headers: { ...cors, 'Content-Type': 'application/json' },
+            });
+        }
+
+        let synced = 0, failed = 0;
+        const errors: Array<{ connectionId: string; message: string }> = [];
+        let totalAccounts = 0, totalTransactions = 0;
+
+        for (const conn of conns as ConnectionRow[]) {
+            try {
+                const r = await syncOne(ctx.serviceClient, conn);
+                synced++;
+                totalAccounts += r.accounts;
+                totalTransactions += r.transactions;
+            } catch (e) {
+                failed++;
+                errors.push({
+                    connectionId: conn.id,
+                    message: e instanceof Error ? e.message : String(e),
+                });
+            }
+        }
+
+        return new Response(JSON.stringify({
+            synced, failed, errors,
+            totals: { accounts: totalAccounts, transactions: totalTransactions },
+        }), { status: 200, headers: { ...cors, 'Content-Type': 'application/json' } });
+    } catch (err) {
+        console.error('[truelayer-sync] error:', err instanceof Error ? err.message : err);
+        if (err instanceof AuthError) return authErrorResponse(err, cors);
+        return new Response(
+            JSON.stringify({ error: err instanceof Error ? err.message : 'Internal error' }),
+            { status: 500, headers: { ...cors, 'Content-Type': 'application/json' } },
+        );
+    }
+});
