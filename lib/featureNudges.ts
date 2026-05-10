@@ -1,5 +1,24 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
-import { track } from './analytics';
+/**
+ * Feature-nudge persistence API — DB-backed.
+ *
+ * Implements the infrastructure the spec defines in
+ * docs/superpowers/specs/2026-05-03-feature-discovery-design.md, promoted
+ * from AsyncStorage to a Supabase-backed `user_nudge_state` table so the
+ * "show once, never again" guarantee survives reinstalls and second
+ * devices. The table + RLS live in
+ * supabase/migrations/20260510000000_feature_nudges.sql.
+ *
+ * Fail-safe behaviour
+ *   Per the spec's "Rollout Safety" section, every read that errors
+ *   defaults to "don't show" (return `true` from `hasSeenNudge`). Better
+ *   to suppress a tip than to crash a host screen because Supabase was
+ *   briefly unreachable. Writes are best-effort: if the insert fails we
+ *   swallow and move on — the user has already seen-and-dismissed the
+ *   nudge in-memory via the hook, so at worst they'll see it once more
+ *   on the next cold launch.
+ */
+
+import { supabase } from './supabase';
 
 export const NUDGE_KEYS = {
     importSubsToFindThem: 'importSubsToFindThem',
@@ -9,55 +28,81 @@ export const NUDGE_KEYS = {
 
 export type NudgeKey = typeof NUDGE_KEYS[keyof typeof NUDGE_KEYS];
 
+export type NudgeReason = 'dismissed' | 'acted';
+
 const ALL_NUDGE_KEYS: NudgeKey[] = Object.values(NUDGE_KEYS);
 
-function storageKey(userId: string, key: NudgeKey): string {
-    return `@stashai:nudge_seen:${userId}:${key}`;
-}
+const TABLE = 'user_nudge_state';
 
+/**
+ * Has the given user already dismissed or acted on this nudge?
+ *
+ * Returns `true` (seen → don't show) on any error: missing userId, network
+ * failure, RLS rejection, etc. This mirrors the cerebrum bug-164 lesson
+ * about always inspecting `{ error }` from supabase — on error we fail
+ * closed so we don't show a tip we shouldn't.
+ */
 export async function hasSeenNudge(userId: string, key: NudgeKey): Promise<boolean> {
     if (!userId) return true;
     try {
-        const v = await AsyncStorage.getItem(storageKey(userId, key));
-        return v === '1';
+        const { data, error } = await supabase
+            .from(TABLE)
+            .select('user_id')
+            .eq('user_id', userId)
+            .eq('nudge_key', key)
+            .maybeSingle();
+        if (error) return true;
+        return data != null;
     } catch {
         return true;
     }
 }
 
+/**
+ * Record that the user has seen (dismissed or acted on) a nudge. Idempotent:
+ * safe to call repeatedly — the composite PK on (user_id, nudge_key) collapses
+ * duplicates via upsert. `reason` lets downstream queries distinguish
+ * intentional action from passive dismissal.
+ *
+ * Does NOT fire analytics — per the nudge-infrastructure task boundary,
+ * PostHog wiring is added by the main agent during integration.
+ */
 export async function markNudgeSeen(
     userId: string,
     key: NudgeKey,
-    reason: 'dismissed' | 'acted',
+    reason: NudgeReason,
 ): Promise<void> {
     if (!userId) return;
     try {
-        await AsyncStorage.setItem(storageKey(userId, key), '1');
+        await supabase
+            .from(TABLE)
+            .upsert(
+                {
+                    user_id: userId,
+                    nudge_key: key,
+                    reason,
+                    seen_at: new Date().toISOString(),
+                },
+                { onConflict: 'user_id,nudge_key' },
+            );
     } catch {
-        return;
-    }
-    try {
-        track(reason === 'acted' ? 'feature_nudge_acted' : 'feature_nudge_dismissed', { key });
-    } catch {
-        // analytics never crashes the app
-    }
-}
-
-export function trackNudgeShown(key: NudgeKey, surface: string): void {
-    try {
-        track('feature_nudge_shown', { key, surface });
-    } catch {
-        // analytics never crashes the app
+        // best-effort write; worst case the nudge appears once more.
     }
 }
 
+/**
+ * QA / "Reset feature tips" helper — removes every nudge row for a user so
+ * every tip is eligible to show again on the next mount.
+ */
 export async function resetAllNudges(userId: string): Promise<void> {
     if (!userId) return;
     try {
-        await Promise.all(
-            ALL_NUDGE_KEYS.map((k) => AsyncStorage.removeItem(storageKey(userId, k))),
-        );
+        await supabase
+            .from(TABLE)
+            .delete()
+            .eq('user_id', userId)
+            .in('nudge_key', ALL_NUDGE_KEYS);
     } catch {
-        // best effort
+        // best-effort
     }
 }
