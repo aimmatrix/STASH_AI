@@ -1,0 +1,161 @@
+// supabase/functions/truelayer-callback/index.ts
+//
+// OAuth callback handler. Receives `code` + `state` from the client (which
+// extracted them from the deep link), verifies the state HMAC, exchanges the
+// code for tokens, encrypts them, persists a bank_connections row, and kicks
+// off the initial sync.
+//
+// State verification prevents an attacker who intercepts the code from
+// associating it with their own user_id (the state was signed for the
+// original user only).
+
+import { exchangeAuthCode, listAccounts } from '../_shared/trueLayerClient.ts';
+import { encryptToken } from '../_shared/cryptoTokens.ts';
+import {
+    AuthError,
+    authErrorResponse,
+    requireProUser,
+} from '../_shared/auth.ts';
+
+const ALLOWED_ORIGINS = [
+    'https://stashai.app',
+    'https://www.stashai.app',
+    'http://localhost:8081',
+    'http://localhost:19006',
+];
+
+function getCorsHeaders(req?: Request) {
+    const origin = req?.headers.get('Origin') ?? '';
+    const allowedOrigin = ALLOWED_ORIGINS.includes(origin) ? origin : ALLOWED_ORIGINS[0];
+    return {
+        'Access-Control-Allow-Origin': allowedOrigin,
+        'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+        'Access-Control-Allow-Methods': 'POST, OPTIONS',
+    };
+}
+
+async function verifyState(state: string, userId: string): Promise<boolean> {
+    const parts = state.split('.');
+    if (parts.length !== 4) return false;
+    const [stateUserId, nonce, expStr, sigB64] = parts;
+    if (stateUserId !== userId) return false;
+
+    const exp = parseInt(expStr, 10);
+    if (!Number.isFinite(exp) || exp < Math.floor(Date.now() / 1000)) return false;
+
+    const keyB64 = Deno.env.get('TRUELAYER_STATE_SIGNING_KEY');
+    if (!keyB64) return false;
+
+    const keyBytes = Uint8Array.from(atob(keyB64), c => c.charCodeAt(0));
+    const cryptoKey = await crypto.subtle.importKey(
+        'raw', keyBytes, { name: 'HMAC', hash: 'SHA-256' }, false, ['verify'],
+    );
+    const sig = Uint8Array.from(
+        atob(sigB64.replace(/-/g, '+').replace(/_/g, '/').padEnd(Math.ceil(sigB64.length / 4) * 4, '=')),
+        c => c.charCodeAt(0),
+    );
+    return crypto.subtle.verify(
+        'HMAC',
+        cryptoKey,
+        sig,
+        new TextEncoder().encode(`${stateUserId}.${nonce}.${expStr}`),
+    );
+}
+
+Deno.serve(async (req: Request) => {
+    const cors = getCorsHeaders(req);
+    if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
+
+    try {
+        const ctx = await requireProUser(req);
+        const { code, state } = await req.json();
+
+        if (!code || typeof code !== 'string') {
+            throw new AuthError(400, 'Missing or invalid code');
+        }
+        if (!state || typeof state !== 'string') {
+            throw new AuthError(400, 'Missing or invalid state');
+        }
+
+        const stateOk = await verifyState(state, ctx.user.id);
+        if (!stateOk) throw new AuthError(401, 'State verification failed');
+
+        // Exchange code for tokens
+        const tokens = await exchangeAuthCode(code);
+
+        // Pull account list immediately so we can record institution metadata
+        // and report success with a quick summary.
+        let accounts;
+        try {
+            accounts = await listAccounts(tokens.access_token);
+        } catch (e) {
+            console.error('[truelayer-callback] account list failed:', e);
+            accounts = [];
+        }
+
+        const firstAccount = accounts[0];
+        const institutionId = firstAccount?.provider?.provider_id ?? null;
+        const institutionName = firstAccount?.provider?.display_name ?? 'Connected Bank';
+        const institutionLogo = firstAccount?.provider?.logo_uri ?? null;
+
+        const accessEnc = await encryptToken(tokens.access_token);
+        const refreshEnc = await encryptToken(tokens.refresh_token);
+
+        const tokenExpiresAt = new Date(Date.now() + tokens.expires_in * 1000).toISOString();
+        // PSD2: 90-day consent window from issuance
+        const consentExpiresAt = new Date(Date.now() + 90 * 24 * 60 * 60 * 1000).toISOString();
+
+        const { data: connection, error: insertErr } = await ctx.serviceClient
+            .from('bank_connections')
+            .insert({
+                user_id: ctx.user.id,
+                provider: 'truelayer',
+                provider_connection_id: null,
+                institution_id: institutionId,
+                institution_name: institutionName,
+                institution_logo_url: institutionLogo,
+                status: 'active',
+                access_token_ciphertext: accessEnc,
+                refresh_token_ciphertext: refreshEnc,
+                token_expires_at: tokenExpiresAt,
+                consent_expires_at: consentExpiresAt,
+            })
+            .select('id')
+            .single();
+
+        if (insertErr || !connection) {
+            console.error('[truelayer-callback] insert failed:', insertErr);
+            throw new AuthError(500, `Failed to persist connection: ${insertErr?.message}`);
+        }
+
+        // Upsert account rows
+        for (const a of accounts) {
+            await ctx.serviceClient.from('bank_accounts').upsert({
+                connection_id: connection.id,
+                user_id: ctx.user.id,
+                external_account_id: a.account_id,
+                account_name: a.display_name,
+                account_type: a.account_type,
+                currency: a.currency,
+                account_number_last4: a.account_number?.number?.slice(-4) ?? null,
+                sort_code_last2: a.account_number?.sort_code?.slice(-2) ?? null,
+            }, { onConflict: 'connection_id,external_account_id' });
+        }
+
+        return new Response(
+            JSON.stringify({
+                connectionId: connection.id,
+                institutionName,
+                accountCount: accounts.length,
+            }),
+            { status: 200, headers: { ...cors, 'Content-Type': 'application/json' } },
+        );
+    } catch (err) {
+        console.error('[truelayer-callback] error:', err instanceof Error ? err.message : err);
+        if (err instanceof AuthError) return authErrorResponse(err, cors);
+        return new Response(
+            JSON.stringify({ error: err instanceof Error ? err.message : 'Internal error' }),
+            { status: 500, headers: { ...cors, 'Content-Type': 'application/json' } },
+        );
+    }
+});
