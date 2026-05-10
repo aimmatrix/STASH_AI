@@ -1,0 +1,181 @@
+import React, { useCallback, useRef, useState } from 'react';
+import {
+  ActivityIndicator,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+  type GestureResponderEvent,
+} from 'react-native';
+import { Mic } from 'lucide-react-native';
+import * as Haptics from 'expo-haptics';
+
+import { VoiceWaveform } from '@/components/VoiceWaveform';
+import { isProUser } from '@/lib/subscription';
+import { supabase } from '@/lib/supabase';
+import {
+  cancelVoiceRecording,
+  startVoiceRecording,
+  stopVoiceRecording,
+  transcribeAudioWithWhisper,
+} from '@/lib/voice/whisper';
+import { checkVoiceSttBudget } from '@/lib/voice/types';
+
+export type VoiceInputButtonProps = {
+  onTranscriptReady: (text: string) => void;
+  /** Hard cap while finger is held (default 60s). Recording auto-stops at this boundary. */
+  maxDurationSec?: number;
+  onProRequired?: () => void;
+  onError?: (message: string) => void;
+  disabled?: boolean;
+};
+
+/**
+ * Push-to-talk — hold to record with expo-av, release to transcribe via whisper-stt.
+ * Pro-only: calls `onProRequired` when a free user attempts to record.
+ */
+export function VoiceInputButton({
+  onTranscriptReady,
+  maxDurationSec = 60,
+  onProRequired,
+  onError,
+  disabled,
+}: VoiceInputButtonProps) {
+  const [recording, setRecording] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const cappedRef = useRef(false);
+  const maxMs = Math.max(1, maxDurationSec) * 1000;
+
+  const handleMaxDuration = useCallback(async () => {
+    if (cappedRef.current) return;
+    cappedRef.current = true;
+    setRecording(false);
+    try {
+      await cancelVoiceRecording();
+    } catch {
+      /* ignore */
+    }
+    onError?.('Maximum recording length reached.');
+  }, [onError]);
+
+  const guardProAndBudget = useCallback(async (): Promise<boolean> => {
+    const okPro = await isProUser();
+    if (!okPro) {
+      onProRequired?.();
+      return false;
+    }
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user?.id) {
+      onError?.('Sign in to use voice.');
+      return false;
+    }
+    const budget = await checkVoiceSttBudget(user.id, maxMs);
+    if (!budget.allowed) {
+      onError?.(budget.reason);
+      return false;
+    }
+    return true;
+  }, [maxMs, onError, onProRequired]);
+
+  const onPressIn = async (_e: GestureResponderEvent) => {
+    if (disabled || busy) return;
+    cappedRef.current = false;
+    const gate = await guardProAndBudget();
+    if (!gate) return;
+
+    try {
+      setBusy(true);
+      await startVoiceRecording(maxMs, handleMaxDuration);
+      setRecording(true);
+      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+    } catch (err) {
+      onError?.((err as Error).message ?? 'Could not start recording');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const onPressOut = async (_e: GestureResponderEvent) => {
+    if (!recording) return;
+    setRecording(false);
+    setBusy(true);
+    try {
+      const { uri, durationMs } = await stopVoiceRecording();
+      if (durationMs < 400 || !uri) {
+        setBusy(false);
+        return;
+      }
+      const text = await transcribeAudioWithWhisper(uri, durationMs);
+      if (text.length > 0) {
+        onTranscriptReady(text);
+      }
+    } catch (err) {
+      onError?.((err as Error).message ?? 'Transcription failed');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const showBusy = busy && !recording;
+
+  return (
+    <View style={styles.wrap}>
+      {recording ? <VoiceWaveform active /> : <View style={styles.waveSpacer} />}
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Hold to speak to Atlas"
+        disabled={disabled}
+        onPressIn={onPressIn}
+        onPressOut={onPressOut}
+        style={({ pressed }) => [
+          styles.button,
+          pressed && styles.pressed,
+          (disabled || showBusy) && styles.disabled,
+          recording && styles.recordingGlow,
+        ]}
+      >
+        {showBusy ? (
+          <ActivityIndicator color="#10B981" />
+        ) : (
+          <Mic color={recording ? '#020617' : '#10B981'} size={24} strokeWidth={2} />
+        )}
+      </Pressable>
+      <Text style={styles.hint}>{recording ? 'Release to send' : 'Hold to talk'}</Text>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  wrap: {
+    alignItems: 'center',
+    gap: 6,
+  },
+  waveSpacer: {
+    height: 22,
+  },
+  button: {
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    backgroundColor: '#1E1E1E',
+    borderWidth: 1,
+    borderColor: '#374151',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  pressed: {
+    opacity: 0.9,
+    transform: [{ scale: 0.96 }],
+  },
+  disabled: {
+    opacity: 0.45,
+  },
+  recordingGlow: {
+    backgroundColor: '#10B981',
+    borderColor: '#059669',
+  },
+  hint: {
+    color: '#9CA3AF',
+    fontSize: 11,
+  },
+});
