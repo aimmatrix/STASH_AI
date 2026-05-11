@@ -1,7 +1,7 @@
 # anatomy.md
 
-> Auto-maintained by OpenWolf. Last scanned: 2026-05-11T12:37:18.003Z
-> Files: 630 tracked | Anatomy hits: 0 | Misses: 0
+> Auto-maintained by OpenWolf. Last scanned: 2026-05-11T13:07:37.879Z
+> Files: 634 tracked | Anatomy hits: 0 | Misses: 0
 
 ## ../../.claude/skills/impeccable/
 
@@ -164,6 +164,7 @@
 
 ## __tests__/
 
+- `cardAlerts.test.ts` — Pure unit tests for `notify-card-alerts` helpers: utilizationBucket (floor(ratio*10)), ISO year-week key (YYYY-WW Monday-anchored), sub-price-increase detection (≥3 prior occurrences + ≥thresholdPct), dedupe-key shapes for utilization/sub_price_increase/overdue_payment, and body composition for all three. Inline reference impls until Codex's PR lands (TODO(import)). (~4792 tok)
 - `creditCard.test.ts` — Tests for the credit-card helpers exported by `lib/banking/trueLayer.ts`. (~1040 tok)
 - `featureNudges.test.ts` — featureNudges round-trip tests. (~931 tok)
 - `importBillingSchedule.test.ts` — __tests__/importBillingSchedule.test.ts (~2494 tok)
@@ -178,7 +179,7 @@
 
 ## app/
 
-- `_layout.tsx` — Discriminated union of `data.type` payloads sent by our push notifications. (~5918 tok)
+- `_layout.tsx` — Discriminated union of `data.type` payloads sent by our push notifications. (~6320 tok)
 - `+html.tsx` — This file is web-only and used to configure the root HTML for every (~397 tok)
 - `+not-found.tsx` — NotFoundScreen (~241 tok)
 - `connected-accounts.tsx` — app/connected-accounts.tsx (~9412 tok)
@@ -203,10 +204,10 @@
 - `audit.tsx` — FIX (BUG-26-4a): resolve Pro status from three sources so a Pro user (~4581 tok)
 - `billing.tsx` — BillingCalendar — uses useState, useMemo, useCallback (~7742 tok)
 - `calendar.tsx` — PaydayCalendar (~7998 tok)
-- `chat.tsx` — Check if a user message is a short confirmation (e.g. "yes", "sure", "do it") (~20337 tok)
+- `chat.tsx` — Check if a user message is a short confirmation (e.g. "yes", "sure", "do it") (~21197 tok)
 - `import.tsx` — ImportTab (~49 tok)
-- `index.tsx` — DashboardScreen (~17228 tok)
-- `profile.tsx` — PAY_FREQUENCIES (~23087 tok)
+- `index.tsx` — DashboardScreen (~19148 tok)
+- `profile.tsx` — PAY_FREQUENCIES (~27017 tok)
 - `simulator.tsx` — SimulatorTab (~50 tok)
 - `spending.tsx` — INPUT_ACCESSORY_ID — uses useState, useEffect (~8248 tok)
 - `two.tsx` — DEPRECATED: Atlas Planner functionality has been merged into chat.tsx (~2583 tok)
@@ -368,7 +369,7 @@
 - `useActivityFeed.ts` — Exports ActivityItem, CategorySpending, useActivityFeed (~1830 tok)
 - `useBankConnections.ts` — Fetches/realtime-subscribes bank_connections + bank_accounts, including credit-card columns for connected accounts. (~1080 tok)
 - `useCardInsights.ts` — Shared hook for credit-card detail + cards-glance screens. Invokes `card-insights` edge function, caches by (bankAccountId, window) for 5 min, preserves last good data on error. Exports the canonical CardInsights type. (~1789 tok)
-- `useChatContext.ts` — Exports useChatContext (~5075 tok)
+- `useChatContext.ts` — Smart card alert (from the `card_alerts` table, populated by the (~6290 tok)
 - `useDashboardData.ts` — Exports DashboardData, CreditSummary, CategoryBudgetStatus, Transaction, useDashboardData (~7678 tok)
 - `useFeatureNudge.ts` — Exports useFeatureNudge (~506 tok)
 - `useGoals.ts` — ISO 4217 code the goal is denominated in. Set from creator's profile at create time. (~3980 tok)
@@ -900,7 +901,7 @@
 - `exchangeRates.ts` — Single source for fiat exchange-rate fetching/conversion. Wraps open.er-api.com with 12h AsyncStorage cache + in-memory mirror + in-flight dedupe. Exports `getExchangeRate(from, to)` and `convertAmount(amount, from, to)`. Used by `context/CurrencyContext` (wallet conversion on currency switch) and `app/(tabs)/goals/[id].tsx` (cross-region shared-goal contributions). Returns null on total failure — callers must treat as "no rate available" not "rate=1". (~1500 tok)
 - `featureNudges.ts` — Exports NUDGE_KEYS, NudgeKey, hasSeenNudge, markNudgeSeen + 2 more (~493 tok)
 - `functionAuth.ts` — Exports getFunctionAuthHeaders, invokeAuthedFunction (~493 tok)
-- `gemini_v2.ts` — Strip any JSON structure from a model reply so raw JSON never leaks to the UI. (~8566 tok)
+- `gemini_v2.ts` — Strip any JSON structure from a model reply so raw JSON never leaks to the UI. (~8889 tok)
 - `importBillingSchedule.ts` — lib/importBillingSchedule.ts (~1441 tok)
 - `notificationService.ts` — Request notification permissions. Must only be called AFTER the user has (~5281 tok)
 - `paydayTrigger.ts` — Checks if today is the user's payday and processes income if so. (~2008 tok)
@@ -949,6 +950,10 @@
 
 - `index.ts` — supabase/functions/gemini-proxy/index.ts (~12797 tok)
 
+## supabase/functions/notify-card-alerts/
+
+- `index.ts` — Cron-protected smart card alert worker: evaluates utilization threshold breaches (weekly bucket dedupe), detects subscription price increases per merchant/card, flags overdue minimum payments, writes `card_alerts` history, and fanouts Expo pushes. (~8200 tok)
+
 ## supabase/functions/notify-card-payments/
 
 - `index.ts` — Daily cron: fans out push notifications for credit-card payments coming due within any of the user's `card_due_lead_days`; batches Expo pushes, dedupes via `notified_card_payments`, and emits `{ type: 'card_due', accountId, leadDays }`. (~7350 tok)
@@ -981,6 +986,8 @@
 - `20260512000000_credit_card_due_prefs.sql` — Ensures the notification prefs table exists with owner RLS, adds card-due reminder settings, and creates the `notified_card_payments` dedupe table keyed by (bank_account_id, payment_due_date, lead_days). (~1260 tok)
 - `20260512000001_notify_card_payments_cron.sql` — Registers the daily 14:00 UTC pg_cron job that invokes `/notify-card-payments` with the shared cron bearer secret. (~344 tok)
 - `20260513000000_bank_account_balance_snapshots.sql` — Adds `bank_account_balance_snapshots` (daily account/card balances + credit limit), user/date index, and owner SELECT RLS. (~380 tok)
+- `20260514000000_smart_card_alerts.sql` — Extends `user_notification_prefs` with smart-card thresholds/toggles and creates `card_alerts` dedupe+history table (owner SELECT/UPDATE RLS, unique `(bank_account_id, alert_type, dedupe_key)`). (~760 tok)
+- `20260514000001_notify_card_alerts_cron.sql` — Registers a pg_cron `*/30 * * * *` job that POSTs `/notify-card-alerts` with the shared cron bearer secret via pg_net. (~370 tok)
 
 ## utils/
 
