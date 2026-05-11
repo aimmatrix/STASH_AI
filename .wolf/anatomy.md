@@ -942,6 +942,10 @@
 
 - `index.ts` — supabase/functions/gemini-proxy/index.ts (~12797 tok)
 
+## supabase/functions/notify-card-payments/
+
+- `index.ts` — Daily cron: fans out push notifications for credit-card payments coming due within any of the user's `card_due_lead_days`; batches Expo pushes, dedupes via `notified_card_payments`, and emits `{ type: 'card_due', accountId, leadDays }`. (~7350 tok)
+
 ## supabase/functions/revenuecat-webhook/
 
 - `index.ts` — API routes: GET (4 endpoints) (~1027 tok)
@@ -967,6 +971,8 @@
 - `20260503000000_goal_multi_currency.sql` — ============================================================================ (~4561 tok)
 - `20260506000000_profiles_stretch_horizon.sql` — Adds the stretch_horizon_days column used by irregular-income users (~223 tok)
 - `20260511000000_bank_accounts_credit_cards.sql` — Extends bank_accounts with nullable credit-card fields, due-date index, and credit-card currency check. (~360 tok)
+- `20260512000000_credit_card_due_prefs.sql` — Ensures the notification prefs table exists with owner RLS, adds card-due reminder settings, and creates the `notified_card_payments` dedupe table keyed by (bank_account_id, payment_due_date, lead_days). (~1260 tok)
+- `20260512000001_notify_card_payments_cron.sql` — Registers the daily 14:00 UTC pg_cron job that invokes `/notify-card-payments` with the shared cron bearer secret. (~344 tok)
 
 ## utils/
 
