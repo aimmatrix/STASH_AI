@@ -1646,3 +1646,51 @@
 | 14:30 | Smart Card Alerts client-side wiring: card_alert deep-link in app/_layout.tsx, active_card_alerts in useChatContext+gemini_v2+chat.tsx fetchContext+CARD ALERTS system-prompt section, new __tests__/cardAlerts.test.ts (30 tests pass), wolf cerebrum+anatomy updates | _layout.tsx, useChatContext.ts, gemini_v2.ts, chat.tsx, cardAlerts.test.ts, cerebrum.md, anatomy.md | ok | ~15k |
 | 14:07 | Created supabase/migrations/20260514000001_notify_card_alerts_cron.sql | — | ~354 |
 | 14:08 | Session end: 49 writes across 13 files (index.ts, 20260513000000_bank_account_balance_snapshots.sql, [id].tsx, connected-accounts.tsx, _layout.tsx) | 27 reads | ~597938 tok |
+| 14:09 | Session end: 49 writes across 13 files (index.ts, 20260513000000_bank_account_balance_snapshots.sql, [id].tsx, connected-accounts.tsx, _layout.tsx) | 27 reads | ~597938 tok |
+| 14:14 | Session end: 49 writes across 13 files (index.ts, 20260513000000_bank_account_balance_snapshots.sql, [id].tsx, connected-accounts.tsx, _layout.tsx) | 28 reads | ~600082 tok |
+| 14:15 | Created hooks/useCashflowSummary.ts | — | ~1963 |
+| 14:16 | Created __tests__/useCashflowSummary.test.ts | — | ~2448 |
+| 14:16 | Edited lib/gemini_v2.ts | modified and() | ~318 |
+| 14:16 | Edited lib/gemini_v2.ts | expanded (+16 lines) | ~442 |
+| 14:16 | Edited hooks/useChatContext.ts | added error handling | ~459 |
+| 14:16 | Edited hooks/useChatContext.ts | expanded (+9 lines) | ~138 |
+| 14:17 | Edited hooks/useChatContext.ts | 1→6 lines | ~137 |
+| 14:17 | Edited hooks/useChatContext.ts | added optional chaining | ~233 |
+| 14:17 | Edited hooks/useChatContext.ts | 4→9 lines | ~60 |
+| 14:17 | Edited hooks/useChatContext.ts | 4→9 lines | ~70 |
+| 14:17 | Edited hooks/useChatContext.ts | expanded (+18 lines) | ~623 |
+| 14:17 | Edited app/(tabs)/chat.tsx | expanded (+8 lines) | ~175 |
+| 14:17 | Edited app/(tabs)/chat.tsx | added error handling | ~399 |
+| 14:18 | Edited app/(tabs)/chat.tsx | expanded (+14 lines) | ~752 |
+| 14:18 | Edited app/(tabs)/chat.tsx | 4→9 lines | ~181 |
+| 14:18 | Edited app/(tabs)/calendar.tsx | added 1 import(s) | ~138 |
+| 14:18 | Edited app/(tabs)/calendar.tsx | modified PaydayCalendar() | ~34 |
+| 14:18 | Edited app/(tabs)/calendar.tsx | CSS: opacity | ~266 |
+| 14:18 | Edited app/(tabs)/calendar.tsx | expanded (+19 lines) | ~181 |
+| 14:19 | Edited __tests__/useCashflowSummary.test.ts | expanded (+9 lines) | ~258 |
+| 14:19 | Created app/(tabs)/index.tsx | — | ~19782 |
+| 14:20 | Created app/cashflow.tsx | — | ~7197 |
+| 14:20 | Created app/(tabs)/index.tsx | — | ~20568 |
+| 14:20 | Created app/cashflow.tsx | — | ~7179 |
+| 14:20 | Created app/cashflow.tsx | — | ~7222 |
+| 14:20 | Built Cashflow Hub shared hook + Atlas integration | hooks/useCashflowSummary.ts, __tests__/useCashflowSummary.test.ts, lib/gemini_v2.ts, hooks/useChatContext.ts, app/(tabs)/chat.tsx, app/(tabs)/calendar.tsx | 7/7 tests pass, tsc clean | ~3000 |
+| 14:20 | Created app/cashflow.tsx | — | ~7236 |
+| 14:20 | Created app/cashflow.tsx | — | ~7269 |
+| 14:20 | Created app/cashflow.tsx | — | ~7274 |
+| 14:20 | Created app/(tabs)/index.tsx | — | ~21020 |
+| 14:20 | Created app/_layout.tsx | — | ~6331 |
+| 14:20 | Created app/cashflow.tsx | — | ~7268 |
+| 14:20 | Created app/cashflow.tsx | — | ~7313 |
+| 14:20 | Created app/cashflow.tsx | — | ~7284 |
+| 14:20 | Created app/(tabs)/index.tsx | — | ~21015 |
+| 14:20 | Created app/cashflow.tsx | — | ~7278 |
+| 14:20 | Created app/cashflow.tsx | — | ~7284 |
+| 14:20 | Created supabase/functions/cashflow-summary/index.ts | — | ~6040 |
+| 14:20 | Session end: 86 writes across 17 files (index.ts, 20260513000000_bank_account_balance_snapshots.sql, [id].tsx, connected-accounts.tsx, _layout.tsx) | 39 reads | ~827456 tok |
+| 14:21 | Session end: 86 writes across 17 files (index.ts, 20260513000000_bank_account_balance_snapshots.sql, [id].tsx, connected-accounts.tsx, _layout.tsx) | 39 reads | ~827456 tok |
+| 14:21 | Session end: 86 writes across 17 files (index.ts, 20260513000000_bank_account_balance_snapshots.sql, [id].tsx, connected-accounts.tsx, _layout.tsx) | 39 reads | ~827456 tok |
+| 14:21 | Edited app/(tabs)/index.tsx | inline fix | ~15 |
+| 14:21 | Edited app/(tabs)/index.tsx | inline fix | ~16 |
+| 14:21 | Edited app/(tabs)/index.tsx | inline fix | ~29 |
+| 14:22 | Edited app/(tabs)/calendar.tsx | inline fix | ~15 |
+| 14:22 | Edited app/(tabs)/calendar.tsx | inline fix | ~14 |

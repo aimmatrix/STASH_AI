@@ -1,6 +1,6 @@
 # anatomy.md
 
-> Auto-maintained by OpenWolf. Last scanned: 2026-05-11T13:20:51.844Z
+> Auto-maintained by OpenWolf. Last scanned: 2026-05-11T13:22:06.945Z
 > Files: 638 tracked | Anatomy hits: 0 | Misses: 0
 
 ## ../../.claude/skills/impeccable/
@@ -205,10 +205,10 @@
 - `_layout.tsx` — TabLayout (~694 tok)
 - `audit.tsx` — FIX (BUG-26-4a): resolve Pro status from three sources so a Pro user (~4581 tok)
 - `billing.tsx` — BillingCalendar — uses useState, useMemo, useCallback (~7742 tok)
-- `calendar.tsx` — PaydayCalendar (~8359 tok)
+- `calendar.tsx` — PaydayCalendar (~8362 tok)
 - `chat.tsx` — 60-second cache for the `cashflow-summary` edge function so re-opening (~22031 tok)
 - `import.tsx` — ImportTab (~49 tok)
-- `index.tsx` — cashflowSummaryCache (~21015 tok)
+- `index.tsx` — cashflowSummaryCache (~21023 tok)
 - `profile.tsx` — PAY_FREQUENCIES (~27017 tok)
 - `simulator.tsx` — SimulatorTab (~50 tok)
 - `spending.tsx` — INPUT_ACCESSORY_ID — uses useState, useEffect (~8248 tok)
