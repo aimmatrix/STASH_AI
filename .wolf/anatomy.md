@@ -1,7 +1,7 @@
 # anatomy.md
 
-> Auto-maintained by OpenWolf. Last scanned: 2026-05-11T13:22:06.945Z
-> Files: 638 tracked | Anatomy hits: 0 | Misses: 0
+> Auto-maintained by OpenWolf. Last scanned: 2026-05-11T13:32:04.704Z
+> Files: 641 tracked | Anatomy hits: 0 | Misses: 0
 
 ## ../../.claude/skills/impeccable/
 
@@ -176,6 +176,7 @@
 - `subscriptionDetector.test.ts` — __tests__/subscriptionDetector.test.ts (~2388 tok)
 - `useCardInsights.test.ts` — Coverage for useCardInsights: cache hit, different bankAccountId, different window, 5-min cache expiry (fake timers), error preserves previous data. (~2144 tok)
 - `useCashflowSummary.test.ts` — Coverage for useCashflowSummary: idle when not logged in, cache hit, different cycle, different userId, 5-min cache expiry (fake timers), error preserves previous data, thrown exception preserves data. Mocks useAuth with a mutable holder. (~2557 tok)
+- `useNetWorth.test.ts` — __tests__/useNetWorth.test.ts (~2508 tok)
 - `wallet.test.ts` — __tests__/wallet.test.ts (~2232 tok)
 
 ## app/
@@ -208,7 +209,7 @@
 - `calendar.tsx` — PaydayCalendar (~8362 tok)
 - `chat.tsx` — 60-second cache for the `cashflow-summary` edge function so re-opening (~22031 tok)
 - `import.tsx` — ImportTab (~49 tok)
-- `index.tsx` — cashflowSummaryCache (~21023 tok)
+- `index.tsx` — NET_WORTH_CACHE_TTL_MS (~22207 tok)
 - `profile.tsx` — PAY_FREQUENCIES (~27017 tok)
 - `simulator.tsx` — SimulatorTab (~50 tok)
 - `spending.tsx` — INPUT_ACCESSORY_ID — uses useState, useEffect (~8248 tok)
@@ -372,10 +373,11 @@
 - `useBankConnections.ts` — Fetches/realtime-subscribes bank_connections + bank_accounts, including credit-card columns for connected accounts. (~1080 tok)
 - `useCardInsights.ts` — Shared hook for credit-card detail + cards-glance screens. Invokes `card-insights` edge function, caches by (bankAccountId, window) for 5 min, preserves last good data on error. Exports the canonical CardInsights type. (~1789 tok)
 - `useCashflowSummary.ts` — Shared hook for the Cashflow Hub screen (`app/cashflow.tsx`) + dashboard tile. Invokes `cashflow-summary` edge function, args `cycle: 'current' | 'previous'`, caches by (userId, cycle) for 5 min, preserves last good data on error. Exports the canonical CashflowSummary type. (~1963 tok)
-- `useChatContext.ts` — Module-level 60-second cache for the `cashflow-summary` edge function so (~7707 tok)
+- `useChatContext.ts` — Module-level 60-second cache for the `cashflow-summary` edge function so (~8358 tok)
 - `useDashboardData.ts` — Exports DashboardData, CreditSummary, CategoryBudgetStatus, Transaction, useDashboardData (~7678 tok)
 - `useFeatureNudge.ts` — Exports useFeatureNudge (~506 tok)
 - `useGoals.ts` — ISO 4217 code the goal is denominated in. Set from creator's profile at create time. (~3980 tok)
+- `useNetWorth.ts` — useNetWorth — shared hook backing the new "Net Worth Hub" screen (~2138 tok)
 - `useSubscription.ts` — Exports useSubscription (~321 tok)
 - `useWaitlist.ts` — Whether the current user is already on the waitlist for this feature (~1449 tok)
 
@@ -904,7 +906,7 @@
 - `exchangeRates.ts` — Single source for fiat exchange-rate fetching/conversion. Wraps open.er-api.com with 12h AsyncStorage cache + in-memory mirror + in-flight dedupe. Exports `getExchangeRate(from, to)` and `convertAmount(amount, from, to)`. Used by `context/CurrencyContext` (wallet conversion on currency switch) and `app/(tabs)/goals/[id].tsx` (cross-region shared-goal contributions). Returns null on total failure — callers must treat as "no rate available" not "rate=1". (~1500 tok)
 - `featureNudges.ts` — Exports NUDGE_KEYS, NudgeKey, hasSeenNudge, markNudgeSeen + 2 more (~493 tok)
 - `functionAuth.ts` — Exports getFunctionAuthHeaders, invokeAuthedFunction (~493 tok)
-- `gemini_v2.ts` — Strip any JSON structure from a model reply so raw JSON never leaks to the UI. (~9335 tok)
+- `gemini_v2.ts` — Strip any JSON structure from a model reply so raw JSON never leaks to the UI. (~10030 tok)
 - `importBillingSchedule.ts` — lib/importBillingSchedule.ts (~1441 tok)
 - `notificationService.ts` — Request notification permissions. Must only be called AFTER the user has (~5281 tok)
 - `paydayTrigger.ts` — Checks if today is the user's payday and processes income if so. (~2008 tok)
@@ -956,6 +958,10 @@
 ## supabase/functions/gemini-proxy/
 
 - `index.ts` — supabase/functions/gemini-proxy/index.ts (~12797 tok)
+
+## supabase/functions/net-worth/
+
+- `index.ts` — Pro-only net-worth API: computes current liquid/debt/net values from active non-hidden accounts, builds carry-forward historical net-worth series from balance snapshots, returns 7d/30d/90d change metrics, and includes institution/account liquid+debt breakdowns. (~7600 tok)
 
 ## supabase/functions/notify-card-alerts/
 
