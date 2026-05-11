@@ -3,9 +3,9 @@ import BottomSheet, { BottomSheetModalProvider } from '@gorhom/bottom-sheet';
 import { useFocusEffect } from '@react-navigation/native';
 import * as Haptics from 'expo-haptics';
 import { useRouter } from 'expo-router';
-import { AlertCircle, ChevronRight, Coins, CreditCard, FileText, Lock, Pencil, Plus, Target, TrendingUp, Upload, Wallet, Zap } from 'lucide-react-native';
+import { AlertCircle, AlertTriangle, ChevronRight, Coins, CreditCard, FileText, Info, Lock, Pencil, Plus, Target, TrendingUp, Upload, Wallet, X, Zap } from 'lucide-react-native';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, Animated, Modal, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Alert, Animated, Modal, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View, type GestureResponderEvent } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { ActivityModal } from '../../components/ActivityModal';
 import { AIWhisper, AIWhisperRef } from '../../components/AIWhisper';
@@ -54,6 +54,18 @@ import { Analytics } from '../../lib/analytics';
 import { formatBalance } from '../../lib/banking/trueLayer';
 import { clearImportHistoryOpenRequest, subscribeToImportHistoryRequests } from '../../lib/dashboardEvents';
 
+interface CardAlert {
+  id: string;
+  bank_account_id: string;
+  alert_type: 'utilization' | 'sub_price_increase' | 'overdue_payment';
+  severity: 'info' | 'warning' | 'critical';
+  title: string;
+  body: string;
+  payload: Record<string, unknown> | null;
+  dismissed_at: string | null;
+  created_at: string;
+}
+
 export default function DashboardScreen() {
   const { data, loading, refreshing, error: dashboardError, refetch, updateBudget } = useDashboardData();
   const { goals, refetch: refetchGoals, addSavings } = useGoals();
@@ -90,6 +102,7 @@ export default function DashboardScreen() {
   const [showSwipeQueue, setShowSwipeQueue] = useState(false);
   const [pendingReviewCount, setPendingReviewCount] = useState(0);
   const [importModalVisible, setImportModalVisible] = useState(false);
+  const [cardAlerts, setCardAlerts] = useState<CardAlert[]>([]);
 
   // Pulse animation for windfall
   const pulseAnim = useRef(new Animated.Value(1)).current;
@@ -216,6 +229,73 @@ export default function DashboardScreen() {
 
   useFocusEffect(useCallback(() => { fetchPendingReviewCount(); }, [fetchPendingReviewCount]));
   useFocusEffect(useCallback(() => { Analytics.dashboardViewed(); }, []));
+
+  const fetchCardAlerts = useCallback(async () => {
+    if (!user?.id) {
+      setCardAlerts([]);
+      return;
+    }
+
+    const from = new Date(Date.now() - 14 * 86400_000).toISOString();
+    const { data: alerts, error } = await supabase
+      .from('card_alerts')
+      .select('*')
+      .eq('user_id', user.id)
+      .is('dismissed_at', null)
+      .gte('created_at', from)
+      .order('created_at', { ascending: false })
+      .limit(5)
+      .returns<CardAlert[]>();
+
+    if (error) {
+      console.error('[dashboard] card_alerts fetch failed', error);
+      return;
+    }
+
+    setCardAlerts(alerts ?? []);
+  }, [user?.id]);
+
+  useFocusEffect(
+    useCallback(() => {
+      void fetchCardAlerts();
+    }, [fetchCardAlerts])
+  );
+
+  useEffect(() => {
+    if (!user?.id) return;
+
+    const channel = supabase
+      .channel(`card-alerts-${user.id}`)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'card_alerts', filter: `user_id=eq.${user.id}` },
+        () => {
+          void fetchCardAlerts();
+        }
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [fetchCardAlerts, user?.id]);
+
+  const dismissCardAlert = useCallback(async (alert: CardAlert) => {
+    if (!user?.id) return;
+
+    setCardAlerts(prev => prev.filter(item => item.id !== alert.id));
+
+    const { error } = await supabase
+      .from('card_alerts')
+      .update({ dismissed_at: new Date().toISOString() })
+      .eq('id', alert.id)
+      .eq('user_id', user.id);
+
+    if (error) {
+      console.error('[dashboard] card_alert dismiss failed', error);
+      await fetchCardAlerts();
+    }
+  }, [fetchCardAlerts, user?.id]);
 
   // Overspend Notification — at most once per calendar day
   const hasWarnedOverspend = useRef(false); // in-memory guard to prevent double-alert in one session
@@ -664,6 +744,14 @@ export default function DashboardScreen() {
               />
             }
           >
+            {cardAlerts.length > 0 ? (
+              <ActiveCardAlerts
+                alerts={cardAlerts}
+                onDismiss={dismissCardAlert}
+                onViewCard={(bankAccountId) => router.push(`/credit-card/${bankAccountId}`)}
+              />
+            ) : null}
+
             {/* Hero Section — Wallet Balance + Safe-to-Spend */}
             <View style={styles.hero}>
               {/* Reports Button - Top Right */}
@@ -1138,6 +1226,133 @@ export default function DashboardScreen() {
   );
 }
 
+function ActiveCardAlerts(props: {
+  alerts: CardAlert[];
+  onDismiss: (alert: CardAlert) => void;
+  onViewCard: (bankAccountId: string) => void;
+}) {
+  const { alerts, onDismiss, onViewCard } = props;
+
+  if (alerts.length === 1) {
+    const [alert] = alerts;
+    return (
+      <CardAlertBanner
+        alert={alert}
+        compact={false}
+        onDismiss={onDismiss}
+        onViewCard={onViewCard}
+      />
+    );
+  }
+
+  return (
+    <ScrollView
+      horizontal
+      showsHorizontalScrollIndicator={false}
+      style={styles.alertCarousel}
+      contentContainerStyle={styles.alertCarouselContent}
+    >
+      {alerts.map(alert => (
+        <CardAlertBanner
+          key={alert.id}
+          alert={alert}
+          compact
+          onDismiss={onDismiss}
+          onViewCard={onViewCard}
+        />
+      ))}
+    </ScrollView>
+  );
+}
+
+function CardAlertBanner(props: {
+  alert: CardAlert;
+  compact: boolean;
+  onDismiss: (alert: CardAlert) => void;
+  onViewCard: (bankAccountId: string) => void;
+}) {
+  const { alert, compact, onDismiss, onViewCard } = props;
+  const severity = cardAlertSeverity(alert.severity);
+
+  const handleDismiss = (event: GestureResponderEvent) => {
+    event.stopPropagation();
+    onDismiss(alert);
+  };
+
+  return (
+    <Pressable
+      onPress={() => onViewCard(alert.bank_account_id)}
+      style={[
+        styles.alertCard,
+        compact && styles.alertCardCompact,
+        { backgroundColor: severity.backgroundColor, borderColor: severity.borderColor },
+      ]}
+      accessible
+      accessibilityRole="button"
+      accessibilityLabel={`${alert.title}. ${alert.body}. View card.`}
+    >
+      <View style={styles.alertHeader}>
+        <View style={styles.alertTitleRow}>
+          {severity.icon}
+          <Text style={styles.alertTitle} numberOfLines={1}>
+            {alert.title}
+          </Text>
+        </View>
+        <Pressable
+          onPress={handleDismiss}
+          hitSlop={10}
+          style={styles.alertDismissBtn}
+          accessible
+          accessibilityRole="button"
+          accessibilityLabel={`Dismiss ${alert.title}`}
+        >
+          <X color="#9CA3AF" size={16} strokeWidth={2.4} />
+        </Pressable>
+      </View>
+
+      <Text style={styles.alertBody} numberOfLines={3}>
+        {alert.body}
+      </Text>
+
+      <Text style={[styles.alertCta, { color: severity.accentColor }]}>
+        View card →
+      </Text>
+    </Pressable>
+  );
+}
+
+function cardAlertSeverity(severity: CardAlert['severity']): {
+  accentColor: string;
+  backgroundColor: string;
+  borderColor: string;
+  icon: React.ReactElement;
+} {
+  if (severity === 'critical') {
+    return {
+      accentColor: '#EF4444',
+      backgroundColor: '#EF44441A',
+      borderColor: '#EF444455',
+      icon: <AlertCircle color="#EF4444" size={18} strokeWidth={2.4} />,
+    };
+  }
+
+  if (severity === 'warning') {
+    return {
+      accentColor: '#F59E0B',
+      backgroundColor: '#F59E0B1A',
+      borderColor: '#F59E0B55',
+      icon: <AlertTriangle color="#F59E0B" size={18} strokeWidth={2.4} />,
+    };
+  }
+
+  return {
+    accentColor: '#10B981',
+    backgroundColor: '#10B9811A',
+    borderColor: '#10B98155',
+    icon: <Info color="#10B981" size={18} strokeWidth={2.4} />,
+  };
+}
+
 const styles = StyleSheet.create({
   container: {
     flex: 1,
@@ -1155,6 +1370,64 @@ const styles = StyleSheet.create({
   content: {
     padding: 20,
     paddingBottom: 100, // Extra padding for FAB
+  },
+  alertCarousel: {
+    marginHorizontal: -20,
+    marginBottom: 18,
+  },
+  alertCarouselContent: {
+    paddingHorizontal: 20,
+    gap: 12,
+  },
+  alertCard: {
+    borderRadius: 16,
+    padding: 16,
+    marginBottom: 18,
+    borderWidth: 1,
+  },
+  alertCardCompact: {
+    width: 312,
+    marginBottom: 0,
+  },
+  alertHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+    marginBottom: 10,
+  },
+  alertTitleRow: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  alertTitle: {
+    flex: 1,
+    color: '#FFFFFF',
+    fontSize: 15,
+    fontWeight: '700',
+    fontFamily: 'Inter_700Bold',
+  },
+  alertDismissBtn: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#11182799',
+  },
+  alertBody: {
+    color: '#E5E7EB',
+    fontSize: 14,
+    lineHeight: 20,
+    fontFamily: 'Inter_400Regular',
+    marginBottom: 14,
+  },
+  alertCta: {
+    fontSize: 13,
+    fontWeight: '700',
+    fontFamily: 'Inter_700Bold',
   },
   hero: {
     alignItems: 'center',
