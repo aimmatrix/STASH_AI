@@ -346,6 +346,54 @@ export interface AtlasFinancialContext {
     is_irregular_income?: boolean;
     has_income_estimate?: boolean;
     stretch_horizon_days?: number;
+    // Credit-card summary (cards live in bank_accounts with account_type='CREDIT_CARD').
+    // balance_minor on a credit-card row is DEBT (positive = owed), NOT cash.
+    total_credit_limit_minor?: number;
+    total_credit_used_minor?: number;
+    cards_with_payment_due_soon?: number;
+    next_card_payment_date?: string | null;
+    next_card_payment_minor?: number | null;
+    // Per-card spending aggregates (last 30 days) so Atlas can ground answers
+    // about "where my money goes on the card" / "[card name] spending" in
+    // real numbers instead of guessing. Source: sum of abs(amount) of
+    // negative-amount transactions where bank_account_id belongs to a
+    // non-hidden CREDIT_CARD account. top_card_category_30d is the category
+    // with the highest such sum (canonical names from constants/Categories.ts).
+    card_spend_30d_minor?: number;
+    top_card_category_30d?: string | null;
+    // Smart card alerts (proactive) — populated from the `card_alerts` table
+    // by `useChatContext` / `chat.tsx::fetchContext`. Only undismissed rows
+    // from the last 14 days are forwarded. Atlas opens with the most-critical
+    // one when severity === 'critical'.
+    active_card_alerts?: Array<{
+        alert_type: 'utilization' | 'sub_price_increase' | 'overdue_payment';
+        severity: 'info' | 'warning' | 'critical';
+        title: string;
+        body: string;
+    }>;
+    // Pay-cycle Cashflow Hub rollup — sourced from the `cashflow-summary`
+    // edge function and cached for 60s in the chat-context build path so
+    // re-opening the chat doesn't hammer it. All amounts are minor units
+    // (pence/cents). These exist so Atlas grounds "where is my money going"
+    // and "how can I save more" answers in the user's actual pay cycle,
+    // never in calendar-month or guessed numbers.
+    cycle_expenses_minor?: number;
+    cycle_income_minor?: number;
+    cycle_days_remaining?: number;
+    top_growing_category?: string | null;
+    top_growing_category_delta_pct?: number | null;
+    // Net Worth Hub rollup — sourced from the `net-worth` edge function and
+    // cached for 60s in the chat-context build path. All amounts are minor
+    // units (pence/cents). Atlas uses these to ground "how am I doing
+    // financially" / "how rich am I" / "what's my net worth" answers in
+    // real numbers, and to react to direction-of-travel (positive change =
+    // reinforce, negative change = surface drivers from the credit-cards
+    // context).
+    net_worth_minor?: number;
+    net_worth_liquid_minor?: number;
+    net_worth_debt_minor?: number;
+    net_worth_change_30d_minor?: number | null;
+    net_worth_change_30d_pct?: number | null;
 }
 
 /**
@@ -466,6 +514,99 @@ export const getAtlasResponse = async (
             merchant: s.merchant,
             amount: `${cs}${s.amount.toFixed(2)}/${s.cycle}`,
         })),
+        // Credit cards (account_type='CREDIT_CARD' in bank_accounts).
+        // balance_minor for cards is DEBT, not cash. All *_minor values are minor units (pence).
+        // Rules Atlas should follow:
+        //   - Utilization above 30% should be flagged; above 70% is concerning.
+        //   - A card with payment_due_date within 7 days should be surfaced proactively.
+        //   - Never describe credit-card balance as "money you have" — it is money you owe.
+        credit_cards: {
+            total_credit_limit: context.total_credit_limit_minor != null
+                ? `${cs}${(context.total_credit_limit_minor / 100).toFixed(2)}`
+                : 'unknown',
+            total_credit_used: context.total_credit_used_minor != null
+                ? `${cs}${(context.total_credit_used_minor / 100).toFixed(2)}`
+                : 'unknown',
+            utilization_pct: (context.total_credit_limit_minor != null && context.total_credit_limit_minor > 0 && context.total_credit_used_minor != null)
+                ? Math.round((context.total_credit_used_minor / context.total_credit_limit_minor) * 100)
+                : null,
+            cards_with_payment_due_soon: context.cards_with_payment_due_soon ?? 0,
+            next_card_payment_date: context.next_card_payment_date ?? null,
+            next_card_payment_amount: context.next_card_payment_minor != null
+                ? `${cs}${(context.next_card_payment_minor / 100).toFixed(2)}`
+                : null,
+            // Last-30-day spend across all the user's credit cards. Atlas
+            // should ground "where does my card money go?" answers in these
+            // numbers rather than guessing. Server-side bucketing rolls
+            // unknowns into "Other".
+            card_spend_30d: context.card_spend_30d_minor != null
+                ? `${cs}${(context.card_spend_30d_minor / 100).toFixed(2)}`
+                : null,
+            top_card_category_30d: context.top_card_category_30d ?? null,
+        },
+        // Smart card alerts (proactive) — written by the `notify-card-alerts`
+        // edge function. Atlas must lead with the most-critical one and must
+        // NEVER invent an alert that is not present in this array.
+        active_card_alerts: (context.active_card_alerts ?? []).map(a => ({
+            alert_type: a.alert_type,
+            severity: a.severity,
+            title: a.title,
+            body: a.body,
+        })),
+        // Top-level flag so the prompt can detect "should I open with the card-due
+        // surfacing" without traversing the credit_cards sub-object. Mirrors how
+        // other discrete urgency signals are emitted (irregular-income flags etc.).
+        // Priority order (highest → lowest):
+        //   1. card_alert_critical    — any smart card alert with severity 'critical'
+        //   2. card_payment_due_soon  — any card with payment_due_date within 14d
+        //   3. net_worth_declining    — net_worth_change_30d_pct < -10 (dropped >10% in 30d)
+        // A critical smart-alert outranks an upcoming payment which outranks a
+        // declining net worth. Only one urgency surfaces per turn.
+        urgent_action_needed: (context.active_card_alerts ?? []).some(a => a.severity === 'critical')
+            ? 'card_alert_critical'
+            : (context.cards_with_payment_due_soon ?? 0) > 0
+                ? 'card_payment_due_soon'
+                : (context.net_worth_change_30d_pct != null && context.net_worth_change_30d_pct < -10)
+                    ? 'net_worth_declining'
+                    : null,
+        // Pay-cycle Cashflow Hub rollup. Sourced from the `cashflow-summary`
+        // edge function. Atlas should ALWAYS anchor "this month" to the
+        // user's actual pay cycle (cycle_days_remaining) — never the
+        // calendar month. top_growing_category is the category whose
+        // spend has grown the most vs the previous cycle.
+        cashflow: {
+            cycle_expenses: context.cycle_expenses_minor != null
+                ? `${cs}${(context.cycle_expenses_minor / 100).toFixed(2)}`
+                : null,
+            cycle_income: context.cycle_income_minor != null
+                ? `${cs}${(context.cycle_income_minor / 100).toFixed(2)}`
+                : null,
+            cycle_days_remaining: context.cycle_days_remaining ?? null,
+            top_growing_category: context.top_growing_category ?? null,
+            top_growing_category_delta_pct: context.top_growing_category_delta_pct ?? null,
+        },
+        // Net Worth Hub rollup. Sourced from the `net-worth` edge function.
+        // Atlas should ground "how am I doing financially" / "how rich am I"
+        // / "what's my net worth" answers in net_worth. When change_30d is
+        // positive, reinforce progress. When negative, surface drivers by
+        // pairing with the credit_cards block (e.g. card debt grew). If
+        // net_worth is null, the data is not yet available — say so honestly
+        // and never invent a number.
+        net_worth: {
+            net_worth: context.net_worth_minor != null
+                ? `${cs}${(context.net_worth_minor / 100).toFixed(2)}`
+                : null,
+            liquid: context.net_worth_liquid_minor != null
+                ? `${cs}${(context.net_worth_liquid_minor / 100).toFixed(2)}`
+                : null,
+            debt: context.net_worth_debt_minor != null
+                ? `${cs}${(context.net_worth_debt_minor / 100).toFixed(2)}`
+                : null,
+            change_30d: context.net_worth_change_30d_minor != null
+                ? `${cs}${(context.net_worth_change_30d_minor / 100).toFixed(2)}`
+                : null,
+            change_30d_pct: context.net_worth_change_30d_pct ?? null,
+        },
     }, null, 2);
 
     // If the user is asking about currency exchange, fetch a live rate and inject it.

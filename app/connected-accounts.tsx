@@ -4,17 +4,18 @@
 // provider) connections, lets users add a new bank, manually re-sync, or
 // disconnect.
 
-import { Stack, useRouter } from 'expo-router';
+import { Stack, useRouter, type Href } from 'expo-router';
 import {
     AlertCircle,
     ArrowLeft,
     Building2,
+    CreditCard,
     Link as LinkIcon,
     Loader,
     RefreshCw,
     Trash2,
 } from 'lucide-react-native';
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
     ActivityIndicator,
     Alert,
@@ -27,15 +28,138 @@ import {
     View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { CATEGORY_COLORS, CATEGORY_EMOJIS } from '../constants/Categories';
 import { useBankConnections } from '../hooks/useBankConnections';
 import {
+    BankAccount,
     BankConnection,
     BankConnectError,
     connectTrueLayer,
+    creditUtilization,
     disconnectBankConnection,
     formatBalance,
+    isCreditCard,
     syncBankConnections,
 } from '../lib/banking/trueLayer';
+import { supabase } from '../lib/supabase';
+
+const CARD_SURFACE = '#23303F';
+
+function utilBarColor(util: number): string {
+    if (util < 0.3) return '#10B981';
+    if (util < 0.7) return '#F59E0B';
+    if (util < 0.9) return '#F97316';
+    return '#EF4444';
+}
+
+function networkBadge(
+    network: string | null | undefined,
+): { label: string; color: string } | null {
+    const n = (network ?? '').toLowerCase();
+    if (n.includes('visa')) return { label: 'VISA', color: '#1A1F71' };
+    if (n.includes('master') || n === 'mc') return { label: 'MC', color: '#EB001B' };
+    if (n.includes('amex') || n.includes('american')) return { label: 'AMEX', color: '#2E77BC' };
+    return null;
+}
+
+function daysFromTodayMidnight(iso: string): number {
+    const due = new Date(iso);
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    due.setHours(0, 0, 0, 0);
+    return Math.round((due.getTime() - today.getTime()) / 86400000);
+}
+
+function dueTone(days: number): 'gray' | 'amber' | 'rose' {
+    if (days < 0 || days <= 3) return 'rose';
+    if (days <= 14) return 'amber';
+    return 'gray';
+}
+
+function formatDuePhrase(iso: string | null | undefined): { dateLabel: string; relative: string; tone: 'gray' | 'amber' | 'rose' } | null {
+    if (!iso) return null;
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return null;
+    const days = daysFromTodayMidnight(iso);
+    const dateLabel = d.toLocaleDateString('en-GB', { month: 'short', day: 'numeric' });
+    let relative: string;
+    if (days < 0) {
+        relative = `${Math.abs(days)}d overdue`;
+    } else if (days === 0) {
+        relative = 'today';
+    } else {
+        relative = `in ${days}d`;
+    }
+    return { dateLabel, relative, tone: dueTone(days) };
+}
+
+interface CardSpendRow {
+    amount: number | string | null;
+    merchant_name: string | null;
+    category: string | null;
+    bank_account_id: string;
+}
+
+interface SpendLeader {
+    name: string;
+    amountMinor: number;
+}
+
+interface CardsAtGlanceStats {
+    totalSpendMinor: number;
+    txCount: number;
+    topCategory: SpendLeader | null;
+    topMerchant: SpendLeader | null;
+}
+
+function amountToSpendMinor(amount: CardSpendRow['amount']): number {
+    const major = typeof amount === 'number' ? amount : Number(amount);
+    if (!Number.isFinite(major)) return 0;
+    return Math.round(Math.abs(major * 100));
+}
+
+function addSpend(bucket: Map<string, number>, key: string, amountMinor: number): void {
+    bucket.set(key, (bucket.get(key) ?? 0) + amountMinor);
+}
+
+function topSpend(bucket: Map<string, number>): SpendLeader | null {
+    let leader: SpendLeader | null = null;
+    bucket.forEach((amountMinor, name) => {
+        if (!leader || amountMinor > leader.amountMinor) {
+            leader = { name, amountMinor };
+        }
+    });
+    return leader;
+}
+
+function aggregateCardSpend(rows: CardSpendRow[]): CardsAtGlanceStats {
+    const byCategory = new Map<string, number>();
+    const byMerchant = new Map<string, number>();
+    let totalSpendMinor = 0;
+
+    rows.forEach(row => {
+        const spendMinor = amountToSpendMinor(row.amount);
+        totalSpendMinor += spendMinor;
+        addSpend(byCategory, row.category?.trim() || 'Other', spendMinor);
+        addSpend(byMerchant, row.merchant_name?.trim() || 'Unknown merchant', spendMinor);
+    });
+
+    return {
+        totalSpendMinor,
+        txCount: rows.length,
+        topCategory: topSpend(byCategory),
+        topMerchant: topSpend(byMerchant),
+    };
+}
+
+function formatWholeCurrency(minor: number, currency: string): string {
+    return new Intl.NumberFormat('en-GB', {
+        style: 'currency',
+        currency: currency || 'GBP',
+        maximumFractionDigits: 0,
+        minimumFractionDigits: 0,
+    }).format(minor / 100);
+}
 
 const COLORS = {
     bg: '#111827',
@@ -56,6 +180,48 @@ export default function ConnectedAccountsScreen() {
     const { connections, accounts, loading, refreshing, refresh } = useBankConnections();
     const [connecting, setConnecting] = useState(false);
     const [syncingId, setSyncingId] = useState<string | null>(null);
+    const [cardsAtGlance, setCardsAtGlance] = useState<CardsAtGlanceStats | null>(null);
+
+    const cardAccounts = useMemo(() => accounts.filter(isCreditCard), [accounts]);
+    const cardIdsKey = useMemo(() => cardAccounts.map(a => a.id).sort().join('|'), [cardAccounts]);
+    const cardCurrency = cardAccounts[0]?.currency ?? 'GBP';
+
+    useEffect(() => {
+        const cardIds = cardIdsKey ? cardIdsKey.split('|') : [];
+        if (cardIds.length === 0) {
+            setCardsAtGlance(null);
+            return;
+        }
+
+        let cancelled = false;
+        const from = new Date();
+        from.setDate(from.getDate() - 30);
+
+        async function loadCardsAtGlance() {
+            const { data, error } = await supabase
+                .from('transactions')
+                .select('amount, merchant_name, category, bank_account_id')
+                .in('bank_account_id', cardIds)
+                .lt('amount', 0)
+                .gte('transaction_date', from.toISOString().slice(0, 10))
+                .returns<CardSpendRow[]>();
+
+            if (cancelled) return;
+            if (error) {
+                console.error('[connected-accounts] cards at a glance failed', error);
+                setCardsAtGlance(null);
+                return;
+            }
+
+            setCardsAtGlance(aggregateCardSpend(data ?? []));
+        }
+
+        void loadCardsAtGlance();
+
+        return () => {
+            cancelled = true;
+        };
+    }, [cardIdsKey]);
 
     const handleConnect = async () => {
         if (connecting) return;
@@ -137,10 +303,13 @@ export default function ConnectedAccountsScreen() {
 
     const renderConnection = ({ item: conn }: { item: BankConnection }) => {
         const connAccounts = accounts.filter(a => a.connection_id === conn.id);
-        const totalBalanceMinor = connAccounts.reduce(
-            (sum, a) => sum + (a.balance_minor ?? 0), 0,
-        );
         const currency = connAccounts[0]?.currency ?? 'GBP';
+
+        const cashAccounts = connAccounts.filter(a => !isCreditCard(a));
+        const cardAccounts = connAccounts.filter(a => isCreditCard(a));
+        const cashSumMinor = cashAccounts.reduce((sum, a) => sum + (a.balance_minor ?? 0), 0);
+        const debtSumMinor = cardAccounts.reduce((sum, a) => sum + (a.balance_minor ?? 0), 0);
+
         const isSyncing = syncingId === conn.id || conn.sync_in_progress;
 
         const consentExpiry = conn.consent_expires_at ? new Date(conn.consent_expires_at) : null;
@@ -159,9 +328,40 @@ export default function ConnectedAccountsScreen() {
                     )}
                     <View style={{ flex: 1 }}>
                         <Text style={styles.bankName}>{conn.institution_name ?? 'Connected Bank'}</Text>
-                        <Text style={styles.bankSub}>
-                            {connAccounts.length} account{connAccounts.length === 1 ? '' : 's'} · {formatBalance(totalBalanceMinor, currency)}
-                        </Text>
+                        {cashAccounts.length > 0 && cardAccounts.length > 0 ? (
+                            <View style={styles.summaryChipRow}>
+                                <Text style={styles.cashChip}>
+                                    Cash {formatBalance(cashSumMinor, currency)}
+                                    {' · '}
+                                    {cashAccounts.length} account{cashAccounts.length === 1 ? '' : 's'}
+                                </Text>
+                                <Text style={styles.debtChip}>
+                                    Debt {formatBalance(debtSumMinor, currency)}
+                                    {' · '}
+                                    {cardAccounts.length} card{cardAccounts.length === 1 ? '' : 's'}
+                                </Text>
+                            </View>
+                        ) : cashAccounts.length > 0 ? (
+                            <View style={styles.summaryChipRow}>
+                                <Text style={styles.cashChip}>
+                                    Cash {formatBalance(cashSumMinor, currency)}
+                                    {' · '}
+                                    {cashAccounts.length} account{cashAccounts.length === 1 ? '' : 's'}
+                                </Text>
+                            </View>
+                        ) : cardAccounts.length > 0 ? (
+                            <View style={styles.summaryChipRow}>
+                                <Text style={styles.debtChip}>
+                                    Debt {formatBalance(debtSumMinor, currency)}
+                                    {' · '}
+                                    {cardAccounts.length} card{cardAccounts.length === 1 ? '' : 's'}
+                                </Text>
+                            </View>
+                        ) : (
+                            <Text style={styles.bankSub}>
+                                0 accounts
+                            </Text>
+                        )}
                     </View>
                     {isSyncing ? (
                         <ActivityIndicator color={COLORS.emerald} size="small" />
@@ -195,20 +395,28 @@ export default function ConnectedAccountsScreen() {
                     </View>
                 )}
 
-                {connAccounts.map(a => (
-                    <View key={a.id} style={styles.accountRow}>
-                        <View>
-                            <Text style={styles.accountName}>{a.account_name ?? 'Account'}</Text>
-                            <Text style={styles.accountSub}>
-                                {a.account_type ?? '—'}
-                                {a.account_number_last4 ? ` · ••${a.account_number_last4}` : ''}
+                {connAccounts.map(a =>
+                    isCreditCard(a) ? (
+                        <CreditCardRow
+                            key={a.id}
+                            account={a}
+                            onPress={() => router.push(`/credit-card/${a.id}` as Href)}
+                        />
+                    ) : (
+                        <View key={a.id} style={styles.accountRow}>
+                            <View>
+                                <Text style={styles.accountName}>{a.account_name ?? 'Account'}</Text>
+                                <Text style={styles.accountSub}>
+                                    {a.account_type ?? '—'}
+                                    {a.account_number_last4 ? ` · ••${a.account_number_last4}` : ''}
+                                </Text>
+                            </View>
+                            <Text style={styles.accountBalance}>
+                                {formatBalance(a.balance_minor, a.currency)}
                             </Text>
                         </View>
-                        <Text style={styles.accountBalance}>
-                            {formatBalance(a.balance_minor, a.currency)}
-                        </Text>
-                    </View>
-                ))}
+                    ),
+                )}
 
                 <Pressable onPress={() => handleDisconnect(conn)} style={styles.disconnectBtn} hitSlop={6}>
                     <Trash2 size={14} color={COLORS.rose} />
@@ -235,6 +443,14 @@ export default function ConnectedAccountsScreen() {
                 <View style={{ width: 24 }} />
             </View>
 
+            {cardAccounts.length > 0 && cardsAtGlance ? (
+                <CardsAtGlance
+                    cardCount={cardAccounts.length}
+                    currency={cardCurrency}
+                    stats={cardsAtGlance}
+                />
+            ) : null}
+
             {loading ? (
                 <View style={styles.center}>
                     <ActivityIndicator color={COLORS.emerald} size="large" />
@@ -244,7 +460,10 @@ export default function ConnectedAccountsScreen() {
                     data={connections}
                     keyExtractor={c => c.id}
                     renderItem={renderConnection}
-                    contentContainerStyle={styles.listContent}
+                    contentContainerStyle={[
+                        styles.listContent,
+                        cardAccounts.length > 0 && cardsAtGlance ? styles.listContentAfterGlance : null,
+                    ]}
                     refreshControl={
                         <RefreshControl
                             refreshing={refreshing}
@@ -283,6 +502,163 @@ export default function ConnectedAccountsScreen() {
     );
 }
 
+function CardsAtGlance(props: {
+    cardCount: number;
+    currency: string;
+    stats: CardsAtGlanceStats;
+}) {
+    const { cardCount, currency, stats } = props;
+    const topCategory = stats.topCategory;
+    const topMerchant = stats.topMerchant;
+    const categoryColor = topCategory ? CATEGORY_COLORS[topCategory.name] ?? COLORS.emerald : COLORS.emerald;
+    const categoryEmoji = topCategory ? CATEGORY_EMOJIS[topCategory.name] ?? CATEGORY_EMOJIS.Other : CATEGORY_EMOJIS.Other;
+
+    return (
+        <View style={styles.cardsGlance}>
+            <View style={styles.cardsGlanceHeader}>
+                <Text style={styles.cardsGlanceTitle}>CARDS AT A GLANCE</Text>
+                <Text style={styles.cardsGlancePill}>30 days</Text>
+            </View>
+
+            {stats.totalSpendMinor === 0 ? (
+                <Text style={styles.cardsGlanceEmpty}>No card spend yet in the last 30 days.</Text>
+            ) : (
+                <>
+                    <Text style={styles.cardsGlanceSpend}>
+                        {formatWholeCurrency(stats.totalSpendMinor, currency)} spent across {cardCount} card{cardCount === 1 ? '' : 's'}
+                    </Text>
+
+                    <View style={styles.cardsGlanceBreakdown}>
+                        {topCategory ? (
+                            <View style={styles.cardsGlanceRow}>
+                                <Text style={styles.cardsGlanceLabel}>Top category</Text>
+                                <Text style={[styles.cardsGlanceValue, { color: categoryColor }]}>
+                                    {categoryEmoji} {topCategory.name} {formatWholeCurrency(topCategory.amountMinor, currency)}
+                                </Text>
+                            </View>
+                        ) : null}
+                        {topMerchant ? (
+                            <View style={styles.cardsGlanceRow}>
+                                <Text style={styles.cardsGlanceLabel}>Top merchant</Text>
+                                <Text style={styles.cardsGlanceValue}>
+                                    {topMerchant.name} {formatWholeCurrency(topMerchant.amountMinor, currency)}
+                                </Text>
+                            </View>
+                        ) : null}
+                    </View>
+
+                    <Text style={styles.cardsGlanceHint}>
+                        Manage cards / scroll down
+                        {stats.txCount > 0 ? ` · ${stats.txCount} transaction${stats.txCount === 1 ? '' : 's'}` : ''}
+                    </Text>
+                </>
+            )}
+        </View>
+    );
+}
+
+function CreditCardRow(props: { account: BankAccount; onPress: () => void }) {
+    const { account: a, onPress } = props;
+    const util = creditUtilization(a);
+    const pct = util != null ? Math.round(util * 100) : null;
+    const brand = networkBadge(a.card_network);
+    const displayName = a.card_name
+        ? a.card_name.toUpperCase()
+        : (a.account_name ?? 'Credit card');
+
+    const dueInfo = formatDuePhrase(a.payment_due_date);
+    let pillTone: 'gray' | 'amber' | 'rose' = 'gray';
+    if (dueInfo) {
+        pillTone = dueInfo.tone;
+    }
+
+    const pillBg =
+        pillTone === 'rose' ? '#EF444433' : pillTone === 'amber' ? '#F59E0B33' : '#37415166';
+    const pillTextColor =
+        pillTone === 'rose' ? COLORS.rose : pillTone === 'amber' ? COLORS.amber : COLORS.textMuted;
+
+    const stmtParts: string[] = [];
+    stmtParts.push('Statement');
+    if (a.last_statement_balance_minor != null) {
+        stmtParts.push(formatBalance(a.last_statement_balance_minor, a.currency));
+    }
+    if (dueInfo) {
+        stmtParts.push(`due ${dueInfo.dateLabel} (${dueInfo.relative})`);
+    }
+    const statementLabel = stmtParts.length > 1 ? stmtParts.join(' · ') : '';
+
+    const showStatementPill = statementLabel !== '' || dueInfo != null;
+
+    return (
+        <Pressable onPress={onPress} style={styles.creditCardSurface}>
+            <View style={styles.cardBrandRow}>
+                {brand ? (
+                    <View style={[styles.cardBrand, { backgroundColor: `${brand.color}22` }]}>
+                        <Text style={[styles.cardBrandText, { color: brand.color }]}>{brand.label}</Text>
+                    </View>
+                ) : (
+                    <View style={[styles.cardBrand, { backgroundColor: COLORS.border }]}>
+                        <CreditCard size={16} color={COLORS.textMuted} />
+                    </View>
+                )}
+                <View style={{ flex: 1, marginLeft: 10 }}>
+                    <Text style={styles.cardTitle} numberOfLines={1}>
+                        {displayName}
+                    </Text>
+                    <Text style={styles.cardLast4}>
+                        {a.account_number_last4 ? `•••• ${a.account_number_last4}` : ''}
+                    </Text>
+                </View>
+            </View>
+
+            <View style={styles.cardKV}>
+                <Text style={styles.cardLabel}>Balance</Text>
+                <Text style={styles.cardValue}>{formatBalance(a.balance_minor, a.currency)}</Text>
+            </View>
+
+            <View style={styles.utilRow}>
+                <View style={styles.utilBarTrack}>
+                    <View
+                        style={[
+                            styles.utilBarFill,
+                            util != null
+                                ? {
+                                    width: `${Math.min(100, util * 100)}%`,
+                                    backgroundColor: utilBarColor(util),
+                                }
+                                : { width: 0 },
+                        ]}
+                    />
+                </View>
+                <Text style={styles.utilPctText}>{pct != null ? `${pct}%` : '—'}</Text>
+            </View>
+
+            <View style={styles.cardKV}>
+                <Text style={styles.cardLabel}>Available</Text>
+                <Text style={styles.cardValue}>
+                    {a.available_credit_minor != null && a.credit_limit_minor != null
+                        ? `${formatBalance(a.available_credit_minor, a.currency)} of ${formatBalance(
+                            a.credit_limit_minor,
+                            a.currency,
+                        )}`
+                        : a.credit_limit_minor != null
+                            ? formatBalance(a.credit_limit_minor, a.currency)
+                            : '—'}
+                </Text>
+            </View>
+
+            {showStatementPill ? (
+                <View style={[styles.statementPill, { backgroundColor: pillBg }]}>
+                    <Text style={[styles.statementPillText, { color: pillTextColor }]} numberOfLines={2}>
+                        {statementLabel ||
+                            (dueInfo ? `Due ${dueInfo.dateLabel} (${dueInfo.relative})` : '')}
+                    </Text>
+                </View>
+            ) : null}
+        </Pressable>
+    );
+}
+
 function timeAgo(d: Date): string {
     const diff = Date.now() - d.getTime();
     const m = Math.floor(diff / 60000);
@@ -303,6 +679,7 @@ const styles = StyleSheet.create({
     headerTitle: { color: COLORS.text, fontSize: 17, fontWeight: '600' },
     center: { flex: 1, alignItems: 'center', justifyContent: 'center' },
     listContent: { padding: 16, paddingBottom: 32 },
+    listContentAfterGlance: { paddingTop: 0 },
     emptyState: { alignItems: 'center', paddingVertical: 64, gap: 12 },
     emptyTitle: { color: COLORS.text, fontSize: 17, fontWeight: '600' },
     emptyBody: { color: COLORS.textMuted, fontSize: 14, textAlign: 'center', maxWidth: 280, lineHeight: 20 },
@@ -340,4 +717,118 @@ const styles = StyleSheet.create({
         backgroundColor: COLORS.emerald, padding: 16, borderRadius: 12, marginTop: 8,
     },
     connectBtnText: { color: COLORS.bg, fontSize: 15, fontWeight: '600' },
+
+    summaryChipRow: {
+        flexDirection: 'row',
+        flexWrap: 'wrap',
+        gap: 8,
+        marginTop: 2,
+        alignItems: 'center',
+    },
+    cashChip: { color: COLORS.textMuted, fontSize: 12 },
+    debtChip: { color: COLORS.rose, fontSize: 12 },
+
+    cardsGlance: {
+        backgroundColor: COLORS.surface,
+        borderRadius: 16,
+        padding: 16,
+        marginHorizontal: 16,
+        marginTop: 16,
+        marginBottom: 12,
+    },
+    cardsGlanceHeader: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        marginBottom: 16,
+    },
+    cardsGlanceTitle: {
+        color: COLORS.textMuted,
+        fontSize: 11,
+        fontWeight: '700',
+        letterSpacing: 0.8,
+    },
+    cardsGlancePill: {
+        color: COLORS.textMuted,
+        fontSize: 11,
+        paddingHorizontal: 8,
+        paddingVertical: 4,
+        borderRadius: 999,
+        backgroundColor: COLORS.border,
+        overflow: 'hidden',
+    },
+    cardsGlanceSpend: {
+        color: COLORS.text,
+        fontSize: 24,
+        fontWeight: '700',
+        marginBottom: 18,
+    },
+    cardsGlanceEmpty: {
+        color: COLORS.textMuted,
+        fontSize: 14,
+        lineHeight: 20,
+    },
+    cardsGlanceBreakdown: { gap: 8, marginBottom: 16 },
+    cardsGlanceRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        gap: 12,
+    },
+    cardsGlanceLabel: { color: COLORS.textMuted, fontSize: 13 },
+    cardsGlanceValue: {
+        color: COLORS.text,
+        fontSize: 13,
+        fontWeight: '600',
+        flexShrink: 1,
+        textAlign: 'right',
+    },
+    cardsGlanceHint: { color: COLORS.textMuted, fontSize: 12 },
+
+    creditCardSurface: {
+        backgroundColor: CARD_SURFACE,
+        borderRadius: 12,
+        padding: 12,
+        marginTop: 8,
+        borderTopWidth: StyleSheet.hairlineWidth,
+        borderTopColor: COLORS.border,
+    },
+    cardBrandRow: { flexDirection: 'row', alignItems: 'flex-start' },
+    cardBrand: {
+        minWidth: 44,
+        height: 28,
+        borderRadius: 6,
+        alignItems: 'center',
+        justifyContent: 'center',
+        paddingHorizontal: 8,
+    },
+    cardBrandText: { fontSize: 10, fontWeight: '800', letterSpacing: 0.5 },
+    cardTitle: { color: COLORS.text, fontSize: 13, fontWeight: '700', letterSpacing: 0.3 },
+    cardLast4: { color: COLORS.textMuted, fontSize: 12, marginTop: 2 },
+    cardKV: {
+        flexDirection: 'row',
+        justifyContent: 'space-between',
+        alignItems: 'center',
+        marginTop: 10,
+    },
+    cardLabel: { color: COLORS.textMuted, fontSize: 12 },
+    cardValue: { color: COLORS.text, fontSize: 13, fontWeight: '600' },
+    utilRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 8 },
+    utilBarTrack: {
+        flex: 1,
+        height: 6,
+        borderRadius: 3,
+        backgroundColor: COLORS.border,
+        overflow: 'hidden',
+    },
+    utilBarFill: { height: 6, borderRadius: 3 },
+    utilPctText: { color: COLORS.textMuted, fontSize: 12, minWidth: 36, textAlign: 'right' },
+    statementPill: {
+        alignSelf: 'flex-start',
+        marginTop: 12,
+        paddingHorizontal: 10,
+        paddingVertical: 6,
+        borderRadius: 8,
+    },
+    statementPillText: { fontSize: 11, lineHeight: 15 },
 });

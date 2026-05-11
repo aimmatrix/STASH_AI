@@ -104,7 +104,7 @@ export async function playVoiceTts(text: string, options: PlayVoiceTtsOptions = 
   await Audio.setAudioModeAsync({
     allowsRecordingIOS: false,
     playsInSilentModeIOS: true,
-    playsThroughEarpieceAndroid: false,
+    playThroughEarpieceAndroid: false,
     shouldDuckAndroid: true,
   });
 

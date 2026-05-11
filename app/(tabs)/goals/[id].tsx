@@ -2,7 +2,7 @@ import BottomSheet, { BottomSheetScrollView, BottomSheetTextInput } from '@gorho
 import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { Check, ChevronLeft, Copy, Crown, Share2, UserMinus, Users } from 'lucide-react-native';
+import { ArrowDownToLine, Check, ChevronLeft, Copy, Crown, Share2, UserMinus, Users } from 'lucide-react-native';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
     ActivityIndicator,
@@ -216,7 +216,7 @@ function SharedGoalDetailScreen() {
         setRateLoading(true);
         setRateError(false);
         getExchangeRate(entryCurrency, goalCurrency)
-            .then((rate) => {
+            .then((rate: number | null) => {
                 if (cancelled) return;
                 if (rate === null) {
                     setLiveRate(null);

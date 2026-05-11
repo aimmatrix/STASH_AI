@@ -1,0 +1,217 @@
+/**
+ * useNetWorth — shared hook backing the new "Net Worth Hub" screen
+ * (`app/net-worth.tsx`, owned by Cursor 1), the compact "Net Worth" tile
+ * at the TOP of the dashboard (`app/(tabs)/index.tsx`, owned by Cursor 2),
+ * and any future surface that needs the user's net-worth snapshot + history.
+ *
+ * Single source of truth for the NetWorthResponse shape — other agents may
+ * mirror a local copy for now, but this hook's exported type is canonical.
+ *
+ * Caching strategy: results keyed by (userId, window) are stashed in a
+ * module-level Map so re-entering a screen does NOT immediately re-fetch.
+ * Cache entries expire after CACHE_TTL_MS (5 minutes). Mirrors the
+ * `useCardInsights` / `useCashflowSummary` pattern verbatim.
+ *
+ * Errors do NOT clear the previously-successful data — the UI keeps showing
+ * the last good response while surfacing `error`. This matches user
+ * preference for resilient UI on flaky networks.
+ *
+ * NOTE on `historyAvailable`: snapshot-derived history only starts populating
+ * once `bank_account_balance_snapshots` records exist for the user. The daily
+ * snapshot job began writing rows when that feature shipped, so most users
+ * will see `historyAvailable: false` for ≥1 day after launch. The screen
+ * should fall back to a flat baseline in that case.
+ */
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { useAuth } from '../context/AuthContext';
+import { supabase } from '../lib/supabase';
+
+export type NetWorthWindow = '30d' | '90d' | '365d';
+
+/**
+ * Per-window change delta. `deltaPct` is null when `fromMinor` is zero (would
+ * otherwise be division-by-zero), so consumers must null-check before
+ * rendering a percentage.
+ */
+export interface NetWorthChangeEntry {
+    fromMinor: number;
+    toMinor: number;
+    deltaMinor: number;
+    deltaPct: number | null;
+}
+
+export interface NetWorthHistoryPoint {
+    date: string;
+    netWorthMinor: number;
+    liquidMinor: number;
+    debtMinor: number;
+}
+
+export interface NetWorthBreakdownLiquid {
+    institutionName: string;
+    accountName: string;
+    balanceMinor: number;
+    currency: string;
+}
+
+export interface NetWorthBreakdownDebt {
+    institutionName: string;
+    accountName: string;
+    balanceMinor: number;
+    currency: string;
+    limitMinor: number | null;
+    utilization: number | null;
+}
+
+/** Canonical response shape returned by the `net-worth` edge function. */
+export interface NetWorthResponse {
+    window: NetWorthWindow;
+    asOfDate: string;
+    netWorthMinor: number;
+    liquidMinor: number;
+    debtMinor: number;
+    currency: string;
+    history: NetWorthHistoryPoint[];
+    change: {
+        change7d: NetWorthChangeEntry | null;
+        change30d: NetWorthChangeEntry | null;
+        change90d: NetWorthChangeEntry | null;
+    };
+    breakdown: {
+        liquid: NetWorthBreakdownLiquid[];
+        debt: NetWorthBreakdownDebt[];
+    };
+    historyAvailable: boolean;
+}
+
+export interface UseNetWorthResult {
+    data: NetWorthResponse | null;
+    loading: boolean;
+    error: string | null;
+    refetch: () => Promise<void>;
+}
+
+/** 5-minute TTL on the in-memory cache. Mirrors useCardInsights / useCashflowSummary. */
+export const CACHE_TTL_MS = 5 * 60 * 1000;
+
+interface CacheEntry {
+    data: NetWorthResponse;
+    timestamp: number;
+}
+
+/** Module-level cache shared across all hook callers. */
+const cache: Map<string, CacheEntry> = new Map();
+
+function cacheKey(userId: string, window: NetWorthWindow): string {
+    return `${userId}::${window}`;
+}
+
+/**
+ * Exposed for tests so the cache can be wiped between cases.
+ * Not for app code — production callers should let TTL handle expiry.
+ */
+export function __resetNetWorthCacheForTests(): void {
+    cache.clear();
+}
+
+export function useNetWorth(window: NetWorthWindow = '30d'): UseNetWorthResult {
+    const { user } = useAuth();
+    const userId = user?.id ?? null;
+
+    const [data, setData] = useState<NetWorthResponse | null>(null);
+    const [loading, setLoading] = useState<boolean>(false);
+    const [error, setError] = useState<string | null>(null);
+
+    // Track the active (userId, window) so a stale in-flight fetch
+    // can't overwrite state after the caller swaps targets.
+    const activeKeyRef = useRef<string | null>(null);
+
+    const fetchNetWorth = useCallback(
+        async (force: boolean): Promise<void> => {
+            if (!userId) {
+                // Idle state — no fetch when the user is not logged in.
+                activeKeyRef.current = null;
+                setData(null);
+                setLoading(false);
+                setError(null);
+                return;
+            }
+
+            const key = cacheKey(userId, window);
+            activeKeyRef.current = key;
+
+            // Cache check (skipped on force=true so refetch() always hits the network).
+            if (!force) {
+                const cached = cache.get(key);
+                if (cached && Date.now() - cached.timestamp < CACHE_TTL_MS) {
+                    setData(cached.data);
+                    setLoading(false);
+                    setError(null);
+                    return;
+                }
+            }
+
+            setLoading(true);
+            setError(null);
+
+            try {
+                const { data: fnData, error: fnError } = await supabase.functions.invoke<NetWorthResponse>(
+                    'net-worth',
+                    { body: { window } },
+                );
+
+                // Bail if the caller has moved on to a different (userId, window).
+                if (activeKeyRef.current !== key) return;
+
+                if (fnError) {
+                    // Preserve previously-successful data on error.
+                    setError(fnError.message || 'Failed to load net worth');
+                    setLoading(false);
+                    return;
+                }
+
+                if (!fnData) {
+                    setError('Failed to load net worth');
+                    setLoading(false);
+                    return;
+                }
+
+                cache.set(key, { data: fnData, timestamp: Date.now() });
+                setData(fnData);
+                setLoading(false);
+            } catch (err) {
+                if (activeKeyRef.current !== key) return;
+                // Preserve `data` — do not clear on error.
+                setError(err instanceof Error ? err.message : 'Failed to load net worth');
+                setLoading(false);
+            }
+        },
+        [userId, window],
+    );
+
+    useEffect(() => {
+        // Reset error state on identifier change so stale errors do not bleed
+        // across users/windows. Data is intentionally preserved by fetchNetWorth
+        // when a cache hit lands; here we synchronously hydrate from cache (if
+        // present) so the consumer never sees an empty flash on a re-mount.
+        if (!userId) {
+            setData(null);
+            setLoading(false);
+            setError(null);
+            return;
+        }
+        const key = cacheKey(userId, window);
+        const cached = cache.get(key);
+        if (cached && Date.now() - cached.timestamp < CACHE_TTL_MS) {
+            setData(cached.data);
+        }
+        // Fire the fetch — fetchNetWorth itself short-circuits on a fresh cache hit.
+        void fetchNetWorth(false);
+    }, [userId, window, fetchNetWorth]);
+
+    const refetch = useCallback(async (): Promise<void> => {
+        await fetchNetWorth(true);
+    }, [fetchNetWorth]);
+
+    return { data, loading, error, refetch };
+}

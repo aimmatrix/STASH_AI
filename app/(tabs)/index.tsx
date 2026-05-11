@@ -2,10 +2,10 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import BottomSheet, { BottomSheetModalProvider } from '@gorhom/bottom-sheet';
 import { useFocusEffect } from '@react-navigation/native';
 import * as Haptics from 'expo-haptics';
-import { useRouter } from 'expo-router';
-import { ChevronRight, Coins, FileText, Lock, Pencil, Plus, Target, TrendingUp, Upload, Wallet, Zap } from 'lucide-react-native';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, Animated, Modal, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useRouter, type Href } from 'expo-router';
+import { AlertCircle, AlertTriangle, ChevronRight, Coins, CreditCard, FileText, Info, Lock, Pencil, Plus, Target, TrendingUp, Upload, Wallet, X, Zap } from 'lucide-react-native';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ActivityIndicator, Alert, Animated, Modal, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View, type GestureResponderEvent } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { ActivityModal } from '../../components/ActivityModal';
 import { AIWhisper, AIWhisperRef } from '../../components/AIWhisper';
@@ -28,6 +28,7 @@ import { DashboardTutorial } from '../../components/DashboardTutorial';
 import { TransactionBottomSheet } from '../../components/TransactionBottomSheet';
 import { WeeklyRecapModal } from '../../components/WeeklyRecapModal';
 import { NotificationPrePrompt } from '../../components/NotificationPrePrompt';
+import { CATEGORY_EMOJIS } from '../../constants/Categories';
 import { formatMoney } from '../../constants/Currencies';
 import { useAuth } from '../../context/AuthContext';
 import { useCurrency } from '../../context/CurrencyContext';
@@ -50,7 +51,116 @@ import { getShakeEnabled, setShakeEnabled, hasShownShakePrompt, markShakePromptS
 import { useNetwork } from '../../context/NetworkContext';
 import { supabase } from '../../lib/supabase';
 import { Analytics } from '../../lib/analytics';
+import { formatBalance } from '../../lib/banking/trueLayer';
 import { clearImportHistoryOpenRequest, subscribeToImportHistoryRequests } from '../../lib/dashboardEvents';
+
+interface CardAlert {
+  id: string;
+  bank_account_id: string;
+  alert_type: 'utilization' | 'sub_price_increase' | 'overdue_payment';
+  severity: 'info' | 'warning' | 'critical';
+  title: string;
+  body: string;
+  payload: Record<string, unknown> | null;
+  dismissed_at: string | null;
+  created_at: string;
+}
+
+interface CashflowSummary {
+  cycle: 'current' | 'previous';
+  cycleStart: string;
+  cycleEnd: string;
+  daysElapsed: number;
+  daysRemaining: number;
+  income: {
+    expectedMinor: number;
+    actualMinor: number;
+    deltaMinor: number;
+  };
+  expenses: {
+    totalMinor: number;
+    byCategory: { category: string; spendMinor: number; pct: number }[];
+    dailyAvgMinor: number;
+    largestMerchants: { name: string; spendMinor: number; count: number }[];
+  };
+  subscriptions: {
+    monthlyEstMinor: number;
+    dueThisCycle: {
+      id: string;
+      name: string;
+      amountMinor: number;
+      nextBillingDate: string;
+      billingDay: number | null;
+    }[];
+  };
+  comparison: {
+    previousIncomeMinor: number;
+    previousExpensesMinor: number;
+    expensesDeltaPct: number | null;
+    topGrowingCategory: { category: string; deltaPct: number } | null;
+  } | null;
+  safeToSpendPerDayMinor: number | null;
+}
+
+type NetWorthWindow = '30d' | '90d' | '365d';
+
+interface NetWorthChangeEntry {
+  fromMinor: number;
+  toMinor: number;
+  deltaMinor: number;
+  deltaPct: number | null;
+}
+
+interface NetWorthHistoryPoint {
+  date: string;
+  netWorthMinor: number;
+  liquidMinor: number;
+  debtMinor: number;
+}
+
+interface NetWorthBreakdownLiquid {
+  institutionName: string;
+  accountName: string;
+  balanceMinor: number;
+  currency: string;
+}
+
+interface NetWorthBreakdownDebt {
+  institutionName: string;
+  accountName: string;
+  balanceMinor: number;
+  creditLimitMinor: number | null;
+  utilization: number | null;
+}
+
+interface NetWorthResponse {
+  window: NetWorthWindow;
+  asOfDate: string;
+  netWorthMinor: number;
+  liquidMinor: number;
+  debtMinor: number;
+  currency: string;
+  history: NetWorthHistoryPoint[];
+  change: {
+    change7d: NetWorthChangeEntry | null;
+    change30d: NetWorthChangeEntry | null;
+    change90d: NetWorthChangeEntry | null;
+  };
+  breakdown: {
+    liquid: NetWorthBreakdownLiquid[];
+    debt: NetWorthBreakdownDebt[];
+  };
+  historyAvailable: boolean;
+}
+
+interface NetWorthCacheEntry {
+  data: NetWorthResponse;
+  timestamp: number;
+}
+
+const NET_WORTH_CACHE_TTL_MS = 5 * 60 * 1000;
+const netWorthCache = new Map<string, NetWorthCacheEntry>();
+const cashflowSummaryCache = new Map<string, CashflowSummary>();
 
 export default function DashboardScreen() {
   const { data, loading, refreshing, error: dashboardError, refetch, updateBudget } = useDashboardData();
@@ -88,6 +198,9 @@ export default function DashboardScreen() {
   const [showSwipeQueue, setShowSwipeQueue] = useState(false);
   const [pendingReviewCount, setPendingReviewCount] = useState(0);
   const [importModalVisible, setImportModalVisible] = useState(false);
+  const [cardAlerts, setCardAlerts] = useState<CardAlert[]>([]);
+  const [cashflowSummary, setCashflowSummary] = useState<CashflowSummary | null>(null);
+  const [netWorth, setNetWorth] = useState<NetWorthResponse | null>(null);
 
   // Pulse animation for windfall
   const pulseAnim = useRef(new Animated.Value(1)).current;
@@ -214,6 +327,137 @@ export default function DashboardScreen() {
 
   useFocusEffect(useCallback(() => { fetchPendingReviewCount(); }, [fetchPendingReviewCount]));
   useFocusEffect(useCallback(() => { Analytics.dashboardViewed(); }, []));
+
+  const fetchCardAlerts = useCallback(async () => {
+    if (!user?.id) {
+      setCardAlerts([]);
+      return;
+    }
+
+    const from = new Date(Date.now() - 14 * 86400_000).toISOString();
+    const { data: alerts, error } = await supabase
+      .from('card_alerts')
+      .select('*')
+      .eq('user_id', user.id)
+      .is('dismissed_at', null)
+      .gte('created_at', from)
+      .order('created_at', { ascending: false })
+      .limit(5)
+      .returns<CardAlert[]>();
+
+    if (error) {
+      console.error('[dashboard] card_alerts fetch failed', error);
+      return;
+    }
+
+    setCardAlerts(alerts ?? []);
+  }, [user?.id]);
+
+  useFocusEffect(
+    useCallback(() => {
+      void fetchCardAlerts();
+    }, [fetchCardAlerts])
+  );
+
+  useEffect(() => {
+    if (!user?.id) return;
+
+    const channel = supabase
+      .channel(`card-alerts-${user.id}`)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'card_alerts', filter: `user_id=eq.${user.id}` },
+        () => {
+          void fetchCardAlerts();
+        }
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [fetchCardAlerts, user?.id]);
+
+  const dismissCardAlert = useCallback(async (alert: CardAlert) => {
+    if (!user?.id) return;
+
+    setCardAlerts(prev => prev.filter(item => item.id !== alert.id));
+
+    const { error } = await supabase
+      .from('card_alerts')
+      .update({ dismissed_at: new Date().toISOString() })
+      .eq('id', alert.id)
+      .eq('user_id', user.id);
+
+    if (error) {
+      console.error('[dashboard] card_alert dismiss failed', error);
+      await fetchCardAlerts();
+    }
+  }, [fetchCardAlerts, user?.id]);
+
+  const fetchCashflowSummary = useCallback(async (force = false) => {
+    if (!user?.id) {
+      setCashflowSummary(null);
+      return;
+    }
+
+    const cached = cashflowSummaryCache.get(user.id);
+    if (!force && cached) {
+      setCashflowSummary(cached);
+      return;
+    }
+
+    const { data: summary, error } = await supabase.functions.invoke<CashflowSummary>(
+      'cashflow-summary',
+      { body: {} },
+    );
+
+    if (error) {
+      console.error('[dashboard] cashflow-summary failed', error);
+      return;
+    }
+
+    if (summary) {
+      cashflowSummaryCache.set(user.id, summary);
+      setCashflowSummary(summary);
+    }
+  }, [user?.id]);
+
+  useEffect(() => {
+    void fetchCashflowSummary(false);
+  }, [fetchCashflowSummary]);
+
+  const fetchNetWorth = useCallback(async (force = false) => {
+    if (!user?.id) {
+      setNetWorth(null);
+      return;
+    }
+
+    const cached = netWorthCache.get(user.id);
+    if (!force && cached && Date.now() - cached.timestamp < NET_WORTH_CACHE_TTL_MS) {
+      setNetWorth(cached.data);
+      return;
+    }
+
+    const { data: response, error } = await supabase.functions.invoke<NetWorthResponse>(
+      'net-worth',
+      { body: { window: '30d' } },
+    );
+
+    if (error) {
+      console.error('[dashboard] net-worth failed', error);
+      return;
+    }
+
+    if (response) {
+      netWorthCache.set(user.id, { data: response, timestamp: Date.now() });
+      setNetWorth(response);
+    }
+  }, [user?.id]);
+
+  useEffect(() => {
+    void fetchNetWorth(false);
+  }, [fetchNetWorth]);
 
   // Overspend Notification — at most once per calendar day
   const hasWarnedOverspend = useRef(false); // in-memory guard to prevent double-alert in one session
@@ -521,6 +765,142 @@ export default function DashboardScreen() {
   const fallbackMonthDays = new Date(new Date().getFullYear(), new Date().getMonth() + 1, 0).getDate();
   const dailyBudget = data.monthlyBudget / Math.max(1, data.payCycleDaysRemaining ?? fallbackMonthDays);
 
+  /** Calendar-day delta from today (local midnight) to due date ISO (date portion). */
+  function daysUntil(iso: string): number {
+    const part = iso.slice(0, 10);
+    const [ys, ms, ds] = part.split('-');
+    const y = Number(ys);
+    const m = Number(ms);
+    const d = Number(ds);
+    if (!Number.isFinite(y) || !Number.isFinite(m) || !Number.isFinite(d)) return NaN;
+    const target = new Date(y, m - 1, d);
+    target.setHours(0, 0, 0, 0);
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    return Math.round((target.getTime() - today.getTime()) / 86400000);
+  }
+
+  const { creditSummary } = data;
+  const payCurrency = currencyCode || 'GBP';
+
+  let creditTileEl: React.ReactElement | null = null;
+  if (creditSummary != null && creditSummary.totalLimit !== 0) {
+    const util = Math.min(1, Math.max(0, creditSummary.utilization ?? 0));
+    const barColor =
+      util < 0.3 ? '#10B981' : util < 0.7 ? '#F59E0B' : util < 0.9 ? '#F97316' : '#EF4444';
+    const filledSegs = Math.min(12, Math.max(0, Math.round(util * 12)));
+    const usedMinor = Math.round(creditSummary.totalUsed * 100);
+    const limitMinor = Math.round(creditSummary.totalLimit * 100);
+    const nextIso = creditSummary.nextDueDate;
+    const nextDays = nextIso != null ? daysUntil(nextIso) : NaN;
+    const showNextRow = nextIso != null && Number.isFinite(nextDays);
+    const duePhrase =
+      nextDays === 0 ? 'today' : nextDays === 1 ? 'tomorrow' : `in ${nextDays} days`;
+    const pillUrgent = showNextRow && nextDays <= 3;
+    const pillWarn = showNextRow && nextDays <= 14 && !pillUrgent;
+    const nextMeta =
+      creditSummary.nextDueMinor != null
+        ? `${formatBalance(creditSummary.nextDueMinor, payCurrency)} · ${duePhrase}`
+        : duePhrase;
+
+    // One-line "Insight" row showing the top spend category for the last 30
+    // days on the user's credit cards. Hidden entirely if we don't have data
+    // yet (no transactions tied to a card account_type).
+    const insightCategory = creditSummary.topCategory30d;
+    const showInsightRow = insightCategory != null;
+    const insightEmoji = insightCategory ? (CATEGORY_EMOJIS[insightCategory] ?? '💳') : '';
+
+    creditTileEl = (
+      <Pressable
+        style={styles.creditTile}
+        onPress={() => router.push('/connected-accounts')}
+        accessible
+        accessibilityRole="button"
+        accessibilityLabel="Credit cards, view connected accounts"
+      >
+        {creditSummary.overdueCount > 0 ? (
+          <View style={styles.creditOverdueBanner}>
+            <AlertCircle color="#FECACA" size={16} strokeWidth={2.4} />
+            <Text style={styles.creditOverdueText}>
+              {creditSummary.overdueCount === 1
+                ? '1 payment overdue'
+                : `${creditSummary.overdueCount} payments overdue`}
+            </Text>
+          </View>
+        ) : null}
+        <View style={styles.creditTileHeader}>
+          <CreditCard color="#9CA3AF" size={18} strokeWidth={2} />
+          <Text style={styles.creditTileTitle}>CREDIT CARDS</Text>
+          <ChevronRight color="#6B7280" size={20} strokeWidth={2} />
+        </View>
+        <Text style={styles.creditUsedLine}>
+          {formatBalance(usedMinor, payCurrency)} used of {formatBalance(limitMinor, payCurrency)}
+        </Text>
+        <View style={styles.creditBarRow}>
+          <View style={styles.creditSegBar}>
+            {Array.from({ length: 12 }, (_, i) => (
+              <View
+                key={i}
+                style={[
+                  styles.creditSeg,
+                  i < filledSegs ? { backgroundColor: barColor } : styles.creditSegEmpty,
+                ]}
+              />
+            ))}
+          </View>
+          <Text style={styles.creditPct}>{Math.round(util * 100)}%</Text>
+        </View>
+        {showNextRow ? (
+          <View style={styles.creditNextRow}>
+            <Text style={styles.creditNextLabel}>Next payment</Text>
+            <View style={styles.creditNextRight}>
+              <Text style={styles.creditNextMeta}>{nextMeta}</Text>
+              <View
+                style={[
+                  styles.creditDuePill,
+                  pillUrgent && styles.creditDuePillRose,
+                  pillWarn && styles.creditDuePillAmber,
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.creditDuePillText,
+                    pillUrgent && styles.creditDuePillTextRose,
+                    pillWarn && styles.creditDuePillTextAmber,
+                  ]}
+                >
+                  {duePhrase}
+                </Text>
+              </View>
+            </View>
+          </View>
+        ) : null}
+        {showInsightRow ? (
+          <Text style={styles.creditInsightRow} numberOfLines={1}>
+            💡 Most card spend on {insightEmoji} {insightCategory} this month
+          </Text>
+        ) : null}
+      </Pressable>
+    );
+  }
+
+  const cashflowTileEl = cashflowSummary &&
+    (cashflowSummary.income.actualMinor !== 0 || cashflowSummary.expenses.totalMinor !== 0) ? (
+      <CashflowTile
+        summary={cashflowSummary}
+        currency={payCurrency}
+        onPress={() => router.push('/cashflow' as Href)}
+      />
+    ) : null;
+
+  const netWorthTileEl = netWorth &&
+    (netWorth.netWorthMinor !== 0 || netWorth.breakdown.liquid.length > 0 || netWorth.breakdown.debt.length > 0) ? (
+      <NetWorthTile
+        response={netWorth}
+        onPress={() => router.push('/net-worth' as Href)}
+      />
+    ) : null;
+
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
       <BottomSheetModalProvider>
@@ -533,6 +913,8 @@ export default function DashboardScreen() {
                 refreshing={refreshing}
                 onRefresh={() => {
                   refetch();
+                  void fetchCashflowSummary(true);
+                  void fetchNetWorth(true);
                   // FIX (BUG-26-4b): pull-to-refresh also regenerates the AI
                   // Whisper for Pro users. silent:true prevents the paywall
                   // from popping on swipe for free users.
@@ -543,6 +925,16 @@ export default function DashboardScreen() {
               />
             }
           >
+            {netWorthTileEl}
+
+            {cardAlerts.length > 0 ? (
+              <ActiveCardAlerts
+                alerts={cardAlerts}
+                onDismiss={dismissCardAlert}
+                onViewCard={(bankAccountId) => router.push(`/credit-card/${bankAccountId}` as Href)}
+              />
+            ) : null}
+
             {/* Hero Section — Wallet Balance + Safe-to-Spend */}
             <View style={styles.hero}>
               {/* Reports Button - Top Right */}
@@ -561,6 +953,9 @@ export default function DashboardScreen() {
                 isStretchMode={data.isStretchMode}
                 stretchHorizonDays={data.stretchHorizonDays}
               />
+
+              {creditTileEl}
+              {cashflowTileEl}
 
               {/* Pots sub-metric */}
               {data.totalLocked > 0 && (
@@ -678,7 +1073,10 @@ export default function DashboardScreen() {
             />
 
             {/* Solon impulse-guard flags — only renders if user has active flags */}
-            <SolonFlagsCard currencySymbol={currencySymbol} />
+            <SolonFlagsCard
+              currencySymbol={currencySymbol}
+              onFlagPress={(payload) => router.push(`/chat?solonFlag=${encodeURIComponent(JSON.stringify(payload))}` as Href)}
+            />
 
             {/* UK Tax estimate — UK-region only */}
             {currencyCode === 'GBP' && data.monthlyIncome > 0 && (
@@ -1015,6 +1413,255 @@ export default function DashboardScreen() {
   );
 }
 
+function NetWorthTile(props: {
+  response: NetWorthResponse;
+  onPress: () => void;
+}) {
+  const { response, onPress } = props;
+  const change30d = response.change.change30d;
+  const isPositiveNetWorth = response.netWorthMinor >= 0;
+  const isPositiveChange = (change30d?.deltaMinor ?? 0) >= 0;
+  const netWorthColor = isPositiveNetWorth ? '#10B981' : '#EF4444';
+  const changeColor = isPositiveChange ? '#10B981' : '#EF4444';
+  const changePrefix = isPositiveChange ? '↑' : '↓';
+  const changePct = change30d?.deltaPct != null
+    ? ` (${Math.abs(change30d.deltaPct).toFixed(1)}%)`
+    : '';
+
+  return (
+    <Pressable
+      style={styles.netWorthTile}
+      onPress={onPress}
+      accessible
+      accessibilityRole="button"
+      accessibilityLabel="Net worth, view full hub"
+    >
+      <View style={styles.netWorthHeader}>
+        <Text style={styles.netWorthTitle}>NET WORTH</Text>
+        <ChevronRight color="#6B7280" size={20} strokeWidth={2} />
+      </View>
+
+      <Text style={[styles.netWorthAmount, { color: netWorthColor }]}>
+        {formatBalance(response.netWorthMinor, response.currency)}
+      </Text>
+      <Text style={styles.netWorthSubtitle}>
+        {formatBalance(response.liquidMinor, response.currency)} cash  -  {formatBalance(response.debtMinor, response.currency)} debt
+      </Text>
+
+      {change30d ? (
+        <Text style={[styles.netWorthChange, { color: changeColor }]}>
+          {changePrefix} {formatBalance(Math.abs(change30d.deltaMinor), response.currency)} this month{changePct}
+        </Text>
+      ) : (
+        <Text style={styles.netWorthHistoryText}>History begins today</Text>
+      )}
+    </Pressable>
+  );
+}
+
+function CashflowTile(props: {
+  summary: CashflowSummary;
+  currency: string;
+  onPress: () => void;
+}) {
+  const { summary, currency, onPress } = props;
+  const incomeMinor = summary.income.actualMinor;
+  const expensesMinor = summary.expenses.totalMinor;
+  const progressRatio = incomeMinor > 0 ? expensesMinor / incomeMinor : 1;
+  const clampedProgress = Math.min(1, Math.max(0, progressRatio));
+  const progressPct = Math.round(progressRatio * 100);
+  const progressColor = progressRatio < 0.5
+    ? '#10B981'
+    : progressRatio < 0.8
+      ? '#F59E0B'
+      : '#EF4444';
+  const savedMinor = incomeMinor - expensesMinor;
+  const savingsDeltaPct = cashflowSavingsDeltaPct(summary);
+  const deltaIsPositive = savingsDeltaPct == null || savingsDeltaPct >= 0;
+
+  return (
+    <Pressable
+      style={styles.cashflowTile}
+      onPress={onPress}
+      accessible
+      accessibilityRole="button"
+      accessibilityLabel="Cashflow, view full hub"
+    >
+      <View style={styles.cashflowHeader}>
+        <Text style={styles.cashflowTitle}>CASHFLOW</Text>
+        <ChevronRight color="#6B7280" size={20} strokeWidth={2} />
+      </View>
+
+      <Text style={styles.cashflowSpendLine}>
+        {formatBalance(expensesMinor, currency)} spent of {formatBalance(incomeMinor, currency)} income
+      </Text>
+
+      <View style={styles.cashflowProgressRow}>
+        <View style={styles.cashflowProgressTrack}>
+          <View
+            style={[
+              styles.cashflowProgressFill,
+              { width: `${clampedProgress * 100}%`, backgroundColor: progressColor },
+            ]}
+          />
+        </View>
+        <Text style={styles.cashflowProgressPct}>{progressPct}%</Text>
+      </View>
+
+      {summary.comparison ? (
+        <View style={styles.cashflowSavedRow}>
+          <Text style={styles.cashflowSavedText}>
+            {formatBalance(savedMinor, currency)} saved this cycle
+          </Text>
+          {savingsDeltaPct != null ? (
+            <Text style={[styles.cashflowDeltaText, deltaIsPositive ? styles.cashflowDeltaUp : styles.cashflowDeltaDown]}>
+              {deltaIsPositive ? '↑' : '↓'} {Math.abs(Math.round(savingsDeltaPct))}%
+            </Text>
+          ) : null}
+        </View>
+      ) : null}
+    </Pressable>
+  );
+}
+
+function cashflowSavingsDeltaPct(summary: CashflowSummary): number | null {
+  if (!summary.comparison) return null;
+  const currentSaved = summary.income.actualMinor - summary.expenses.totalMinor;
+  const previousSaved = summary.comparison.previousIncomeMinor - summary.comparison.previousExpensesMinor;
+  if (previousSaved === 0) {
+    if (currentSaved === 0) return 0;
+    return currentSaved > 0 ? 100 : -100;
+  }
+  return ((currentSaved - previousSaved) / Math.abs(previousSaved)) * 100;
+}
+
+function ActiveCardAlerts(props: {
+  alerts: CardAlert[];
+  onDismiss: (alert: CardAlert) => void;
+  onViewCard: (bankAccountId: string) => void;
+}) {
+  const { alerts, onDismiss, onViewCard } = props;
+
+  if (alerts.length === 1) {
+    const [alert] = alerts;
+    return (
+      <CardAlertBanner
+        alert={alert}
+        compact={false}
+        onDismiss={onDismiss}
+        onViewCard={onViewCard}
+      />
+    );
+  }
+
+  return (
+    <ScrollView
+      horizontal
+      showsHorizontalScrollIndicator={false}
+      style={styles.alertCarousel}
+      contentContainerStyle={styles.alertCarouselContent}
+    >
+      {alerts.map(alert => (
+        <CardAlertBanner
+          key={alert.id}
+          alert={alert}
+          compact
+          onDismiss={onDismiss}
+          onViewCard={onViewCard}
+        />
+      ))}
+    </ScrollView>
+  );
+}
+
+function CardAlertBanner(props: {
+  alert: CardAlert;
+  compact: boolean;
+  onDismiss: (alert: CardAlert) => void;
+  onViewCard: (bankAccountId: string) => void;
+}) {
+  const { alert, compact, onDismiss, onViewCard } = props;
+  const severity = cardAlertSeverity(alert.severity);
+
+  const handleDismiss = (event: GestureResponderEvent) => {
+    event.stopPropagation();
+    onDismiss(alert);
+  };
+
+  return (
+    <Pressable
+      onPress={() => onViewCard(alert.bank_account_id)}
+      style={[
+        styles.alertCard,
+        compact && styles.alertCardCompact,
+        { backgroundColor: severity.backgroundColor, borderColor: severity.borderColor },
+      ]}
+      accessible
+      accessibilityRole="button"
+      accessibilityLabel={`${alert.title}. ${alert.body}. View card.`}
+    >
+      <View style={styles.alertHeader}>
+        <View style={styles.alertTitleRow}>
+          {severity.icon}
+          <Text style={styles.alertTitle} numberOfLines={1}>
+            {alert.title}
+          </Text>
+        </View>
+        <Pressable
+          onPress={handleDismiss}
+          hitSlop={10}
+          style={styles.alertDismissBtn}
+          accessible
+          accessibilityRole="button"
+          accessibilityLabel={`Dismiss ${alert.title}`}
+        >
+          <X color="#9CA3AF" size={16} strokeWidth={2.4} />
+        </Pressable>
+      </View>
+
+      <Text style={styles.alertBody} numberOfLines={3}>
+        {alert.body}
+      </Text>
+
+      <Text style={[styles.alertCta, { color: severity.accentColor }]}>
+        View card →
+      </Text>
+    </Pressable>
+  );
+}
+
+function cardAlertSeverity(severity: CardAlert['severity']): {
+  accentColor: string;
+  backgroundColor: string;
+  borderColor: string;
+  icon: React.ReactElement;
+} {
+  if (severity === 'critical') {
+    return {
+      accentColor: '#EF4444',
+      backgroundColor: '#EF44441A',
+      borderColor: '#EF444455',
+      icon: <AlertCircle color="#EF4444" size={18} strokeWidth={2.4} />,
+    };
+  }
+
+  if (severity === 'warning') {
+    return {
+      accentColor: '#F59E0B',
+      backgroundColor: '#F59E0B1A',
+      borderColor: '#F59E0B55',
+      icon: <AlertTriangle color="#F59E0B" size={18} strokeWidth={2.4} />,
+    };
+  }
+
+  return {
+    accentColor: '#10B981',
+    backgroundColor: '#10B9811A',
+    borderColor: '#10B98155',
+    icon: <Info color="#10B981" size={18} strokeWidth={2.4} />,
+  };
+}
+
 const styles = StyleSheet.create({
   container: {
     flex: 1,
@@ -1032,6 +1679,108 @@ const styles = StyleSheet.create({
   content: {
     padding: 20,
     paddingBottom: 100, // Extra padding for FAB
+  },
+  alertCarousel: {
+    marginHorizontal: -20,
+    marginBottom: 18,
+  },
+  alertCarouselContent: {
+    paddingHorizontal: 20,
+    gap: 12,
+  },
+  alertCard: {
+    borderRadius: 16,
+    padding: 16,
+    marginBottom: 18,
+    borderWidth: 1,
+  },
+  alertCardCompact: {
+    width: 312,
+    marginBottom: 0,
+  },
+  alertHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+    marginBottom: 10,
+  },
+  alertTitleRow: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  alertTitle: {
+    flex: 1,
+    color: '#FFFFFF',
+    fontSize: 15,
+    fontWeight: '700',
+    fontFamily: 'Inter_700Bold',
+  },
+  alertDismissBtn: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#11182799',
+  },
+  alertBody: {
+    color: '#E5E7EB',
+    fontSize: 14,
+    lineHeight: 20,
+    fontFamily: 'Inter_400Regular',
+    marginBottom: 14,
+  },
+  alertCta: {
+    fontSize: 13,
+    fontWeight: '700',
+    fontFamily: 'Inter_700Bold',
+  },
+  netWorthTile: {
+    backgroundColor: '#1F2937',
+    borderRadius: 16,
+    padding: 16,
+    marginBottom: 18,
+    borderWidth: 1,
+    borderColor: '#222222',
+  },
+  netWorthHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 18,
+  },
+  netWorthTitle: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#FFFFFF',
+    letterSpacing: 0.6,
+    fontFamily: 'Inter_700Bold',
+  },
+  netWorthAmount: {
+    fontSize: 32,
+    fontWeight: '700',
+    fontFamily: 'Inter_700Bold',
+    marginBottom: 8,
+  },
+  netWorthSubtitle: {
+    color: '#9CA3AF',
+    fontSize: 14,
+    lineHeight: 20,
+    fontFamily: 'Inter_400Regular',
+    marginBottom: 18,
+  },
+  netWorthChange: {
+    fontSize: 14,
+    fontWeight: '700',
+    fontFamily: 'Inter_700Bold',
+  },
+  netWorthHistoryText: {
+    color: '#9CA3AF',
+    fontSize: 14,
+    fontFamily: 'Inter_400Regular',
   },
   hero: {
     alignItems: 'center',
@@ -1387,6 +2136,220 @@ const styles = StyleSheet.create({
     backgroundColor: '#111827',
     paddingHorizontal: 20,
     paddingTop: 20,
+  },
+  creditTile: {
+    alignSelf: 'stretch',
+    width: '100%',
+    backgroundColor: '#1F2937',
+    borderRadius: 16,
+    padding: 16,
+    marginTop: 20,
+    borderWidth: 1,
+    borderColor: '#222222',
+    overflow: 'hidden',
+  },
+  creditOverdueBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: 'rgba(239, 68, 68, 0.2)',
+    paddingVertical: 10,
+    paddingHorizontal: 16,
+    marginHorizontal: -16,
+    marginTop: -16,
+    marginBottom: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: 'rgba(239, 68, 68, 0.35)',
+  },
+  creditOverdueText: {
+    flex: 1,
+    fontSize: 13,
+    fontWeight: '600',
+    color: '#FECACA',
+    fontFamily: 'Inter_600SemiBold',
+  },
+  creditTileHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginBottom: 10,
+  },
+  creditTileTitle: {
+    flex: 1,
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#FFFFFF',
+    letterSpacing: 0.6,
+    fontFamily: 'Inter_700Bold',
+  },
+  creditUsedLine: {
+    fontSize: 15,
+    color: '#E5E7EB',
+    marginBottom: 10,
+    fontFamily: 'Inter_400Regular',
+  },
+  creditBarRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  creditSegBar: {
+    flex: 1,
+    flexDirection: 'row',
+    gap: 3,
+    height: 10,
+  },
+  creditSeg: {
+    flex: 1,
+    borderRadius: 2,
+    minWidth: 0,
+  },
+  creditSegEmpty: {
+    backgroundColor: '#374151',
+  },
+  creditPct: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: '#9CA3AF',
+    minWidth: 36,
+    textAlign: 'right',
+    fontFamily: 'Inter_600SemiBold',
+  },
+  creditNextRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: 14,
+    gap: 10,
+  },
+  creditNextLabel: {
+    fontSize: 13,
+    color: '#9CA3AF',
+    fontFamily: 'Inter_400Regular',
+    flexShrink: 0,
+  },
+  creditNextRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flex: 1,
+    justifyContent: 'flex-end',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  creditNextMeta: {
+    fontSize: 13,
+    fontWeight: '500',
+    color: '#F3F4F6',
+    fontFamily: 'Inter_600SemiBold',
+    textAlign: 'right',
+  },
+  creditDuePill: {
+    paddingVertical: 5,
+    paddingHorizontal: 10,
+    borderRadius: 999,
+    backgroundColor: '#374151',
+  },
+  creditDuePillRose: {
+    backgroundColor: 'rgba(244, 63, 94, 0.28)',
+  },
+  creditDuePillAmber: {
+    backgroundColor: 'rgba(245, 158, 11, 0.25)',
+  },
+  creditDuePillText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#D1D5DB',
+    fontFamily: 'Inter_600SemiBold',
+  },
+  creditDuePillTextRose: {
+    color: '#FECDD3',
+  },
+  creditDuePillTextAmber: {
+    color: '#FDE68A',
+  },
+  creditInsightRow: {
+    marginTop: 12,
+    fontSize: 12.5,
+    color: '#D1D5DB',
+    fontFamily: 'Inter_500Medium',
+  },
+  cashflowTile: {
+    alignSelf: 'stretch',
+    width: '100%',
+    backgroundColor: '#1F2937',
+    borderRadius: 16,
+    padding: 16,
+    marginTop: 16,
+    borderWidth: 1,
+    borderColor: '#222222',
+  },
+  cashflowHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 18,
+  },
+  cashflowTitle: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#FFFFFF',
+    letterSpacing: 0.6,
+    fontFamily: 'Inter_700Bold',
+  },
+  cashflowSpendLine: {
+    fontSize: 15,
+    color: '#E5E7EB',
+    marginBottom: 12,
+    fontFamily: 'Inter_400Regular',
+  },
+  cashflowProgressRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  cashflowProgressTrack: {
+    flex: 1,
+    height: 10,
+    borderRadius: 999,
+    backgroundColor: '#374151',
+    overflow: 'hidden',
+  },
+  cashflowProgressFill: {
+    height: '100%',
+    borderRadius: 999,
+  },
+  cashflowProgressPct: {
+    minWidth: 40,
+    textAlign: 'right',
+    color: '#9CA3AF',
+    fontSize: 13,
+    fontWeight: '600',
+    fontFamily: 'Inter_600SemiBold',
+  },
+  cashflowSavedRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+    marginTop: 18,
+  },
+  cashflowSavedText: {
+    flex: 1,
+    color: '#F3F4F6',
+    fontSize: 14,
+    fontWeight: '600',
+    fontFamily: 'Inter_600SemiBold',
+  },
+  cashflowDeltaText: {
+    fontSize: 14,
+    fontWeight: '700',
+    fontFamily: 'Inter_700Bold',
+  },
+  cashflowDeltaUp: {
+    color: '#10B981',
+  },
+  cashflowDeltaDown: {
+    color: '#EF4444',
   },
   // Pro upsell nudge
   nudgeBackdrop: {

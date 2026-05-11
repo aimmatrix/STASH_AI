@@ -18,6 +18,7 @@ export interface Goal {
     target_date?: string | null;
     is_shared: boolean;
     invite_code: string | null;
+    currency_code?: string | null;
 }
 
 const IS_DEMO = __DEV__ && USE_DEMO_DATA;

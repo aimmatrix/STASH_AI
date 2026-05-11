@@ -48,6 +48,15 @@ export interface BankAccount {
     balance_minor: number | null;
     available_balance_minor: number | null;
     overdraft_minor: number | null;
+    credit_limit_minor: number | null;
+    available_credit_minor: number | null;
+    last_statement_balance_minor: number | null;
+    last_statement_date: string | null;
+    minimum_payment_minor: number | null;
+    payment_due_date: string | null;
+    apr: number | null;
+    card_network: 'visa' | 'mastercard' | 'amex' | 'other' | null;
+    card_name: string | null;
     account_number_last4: string | null;
     sort_code_last2: string | null;
     last_balance_at: string | null;
@@ -138,4 +147,43 @@ export function formatBalance(minor: number | null, currency: string): string {
     return new Intl.NumberFormat('en-GB', {
         style: 'currency', currency: currency || 'GBP',
     }).format(major);
+}
+
+export function isCreditCard(account: BankAccount): boolean;
+export function isCreditCard(account: { account_type: string | null }): boolean;
+export function isCreditCard(account: { account_type: string | null }): boolean {
+    return account.account_type === 'CREDIT_CARD';
+}
+
+export function creditUtilization(account: BankAccount): number | null;
+export function creditUtilization(
+    balanceMinor: number | null,
+    limitMinor: number | null,
+): { ratio: number; percent: number; barColor: string };
+/**
+ * Credit utilisation fill colour — same tier breakpoints as CategoryBudgetProgress
+ * (emerald → amber → rose as usage approaches the limit).
+ */
+export function creditUtilization(
+    accountOrBalance: BankAccount | number | null,
+    limitMinor?: number | null,
+): number | null | { ratio: number; percent: number; barColor: string } {
+    if (typeof accountOrBalance === 'object' && accountOrBalance !== null) {
+        if (!isCreditCard(accountOrBalance) || !accountOrBalance.credit_limit_minor || accountOrBalance.credit_limit_minor === 0) {
+            return null;
+        }
+        return Math.min(1, Math.max(0, (accountOrBalance.balance_minor ?? 0) / accountOrBalance.credit_limit_minor));
+    }
+
+    const emerald = '#10B981';
+    if (limitMinor == null || limitMinor <= 0) {
+        return { ratio: 0, percent: 0, barColor: emerald };
+    }
+    const used = Math.max(0, Number(accountOrBalance) || 0);
+    const ratio = Math.min(used / limitMinor, 1);
+    const percent = Math.round(ratio * 100);
+    let barColor = emerald;
+    if (percent >= 90) barColor = '#EF4444';
+    else if (percent >= 70) barColor = '#F59E0B';
+    return { ratio, percent, barColor };
 }

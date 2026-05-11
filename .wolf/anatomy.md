@@ -1,11 +1,67 @@
 # anatomy.md
 
-> Auto-maintained by OpenWolf. Last scanned: 2026-05-06T15:57:41.681Z
-> Files: 594 tracked | Anatomy hits: 0 | Misses: 0
+> Auto-maintained by OpenWolf. Last scanned: 2026-05-11T13:33:42.672Z
+> Files: 642 tracked | Anatomy hits: 0 | Misses: 0
 
 ## ../../.claude/skills/impeccable/
 
 - `SKILL.md` — Context Gathering Protocol (~5271 tok)
+
+## ../STASH_AI-payouts/components/
+
+- `PayoutConsentBanner.tsx` — Non-creator payout consent banner — shows **only** the viewer's formatted share (spec Q5c privacy). (~1316 tok)
+- `PayoutResponseModal.tsx` — Full-sheet payout consent confirmation — matches goals accent (#10B981) + surface (#1F2937). (~1777 tok)
+
+## ../STASH_AI-payouts/hooks/
+
+- `useSharedGoalPayouts.ts` — Shared-goal payout consent + initiation helpers (spec §4). (~3398 tok)
+
+## ../STASH_AI-payouts/supabase/functions/notify-goal-payout/
+
+- `deno.json` (~25 tok)
+- `index.ts` — Sends payout-consent / payout-result pushes — patterned after notify-goal-contribution. (~4713 tok)
+
+## ../STASH_AI-payouts/supabase/migrations/
+
+- `20260514000000_shared_goal_payouts.sql` — ============================================================================ (~9422 tok)
+
+## ../STASH_AI-pis/docs/
+
+- `M5-pis-setup.md` — M5 — TrueLayer PIS (Payment Initiation) — Setup (~962 tok)
+
+## ../STASH_AI-splitbill/app/join-split/
+
+- `[code].tsx` — app/join-split/[code].tsx (~2717 tok)
+
+## ../STASH_AI-splitbill/app/split-bill/
+
+- `[id].tsx` — app/split-bill/[id].tsx (~3369 tok)
+- `create.tsx` — app/split-bill/create.tsx (~3865 tok)
+- `index.tsx` — app/split-bill/index.tsx (~1856 tok)
+
+## ../STASH_AI-splitbill/hooks/
+
+- `useSplitBills.ts` — hooks/useSplitBills.ts (~1087 tok)
+
+## ../STASH_AI-splitbill/lib/
+
+- `splitBill.ts` — Initiates a TrueLayer PIS payment for a participant. Opens the bank's (~996 tok)
+
+## ../STASH_AI-splitbill/supabase/functions/splitbill-create/
+
+- `index.ts` — supabase/functions/splitbill-create/index.ts (~1673 tok)
+
+## ../STASH_AI-splitbill/supabase/functions/splitbill-mark-paid/
+
+- `index.ts` — supabase/functions/splitbill-mark-paid/index.ts (~1311 tok)
+
+## ../STASH_AI-splitbill/supabase/functions/splitbill-respond/
+
+- `index.ts` — supabase/functions/splitbill-respond/index.ts (~1311 tok)
+
+## ../STASH_AI-splitbill/supabase/migrations/
+
+- `20260513000000_split_bills.sql` — ============================================================================ (~1958 tok)
 
 ## ./
 
@@ -108,22 +164,31 @@
 
 ## __tests__/
 
+- `cardAlerts.test.ts` — Pure unit tests for `notify-card-alerts` helpers: utilizationBucket (floor(ratio*10)), ISO year-week key (YYYY-WW Monday-anchored), sub-price-increase detection (≥3 prior occurrences + ≥thresholdPct), dedupe-key shapes for utilization/sub_price_increase/overdue_payment, and body composition for all three. Inline reference impls until Codex's PR lands (TODO(import)). (~4792 tok)
+- `creditCard.test.ts` — Tests for the credit-card helpers exported by `lib/banking/trueLayer.ts`. (~1040 tok)
 - `featureNudges.test.ts` — featureNudges round-trip tests. (~931 tok)
 - `importBillingSchedule.test.ts` — __tests__/importBillingSchedule.test.ts (~2494 tok)
 - `irregularIncome.test.ts` (~723 tok)
+- `notifyCardPayments.test.ts` — Tests for the `notify-card-payments` daily cron edge function. (~2278 tok)
 - `payCycle.test.ts` — Declares cycle (~1697 tok)
 - `paydayTrigger.test.ts` — __tests__/paydayTrigger.test.ts (~3297 tok)
 - `reviewPrompt.test.ts` — reviewPrompt gating tests. (~1582 tok)
 - `subscriptionDetector.test.ts` — __tests__/subscriptionDetector.test.ts (~2388 tok)
+- `useCardInsights.test.ts` — Coverage for useCardInsights: cache hit, different bankAccountId, different window, 5-min cache expiry (fake timers), error preserves previous data. (~2144 tok)
+- `useCashflowSummary.test.ts` — Coverage for useCashflowSummary: idle when not logged in, cache hit, different cycle, different userId, 5-min cache expiry (fake timers), error preserves previous data, thrown exception preserves data. Mocks useAuth with a mutable holder. (~2557 tok)
+- `useNetWorth.test.ts` — Coverage for useNetWorth: idle when not logged in, cache hit, different window, different userId, 5-min cache expiry (fake timers), error preserves previous data, {error} response path. Mocks useAuth with a mutable holder. (~2508 tok)
 - `wallet.test.ts` — __tests__/wallet.test.ts (~2232 tok)
 
 ## app/
 
-- `_layout.tsx` — SPLASH_FALLBACK_MS (~5012 tok)
+- `_layout.tsx` — Discriminated union of `data.type` payloads sent by our push notifications. (~6342 tok)
 - `+html.tsx` — This file is web-only and used to configure the root HTML for every (~397 tok)
 - `+not-found.tsx` — NotFoundScreen (~241 tok)
+- `cashflow.tsx` — Response shape from the `cashflow-summary` edge function. (~7284 tok)
+- `connected-accounts.tsx` — app/connected-accounts.tsx (~9412 tok)
 - `customer-center.tsx` — CustomerCenterScreen — uses useRouter, useEffect (~268 tok)
 - `modal.tsx` — ModalScreen (~264 tok)
+- `net-worth.tsx` — Approximate Y position (px from top) for net-worth = 0 inside chart-kit LineChart (~180px). (~7006 tok)
 - `quick-subscription.tsx` — Mirrors app/quick-expense.tsx — Siri Shortcut deep-link landing route. (~334 tok)
 - `roadmap.tsx` — RoadmapPage (~95 tok)
 - `upgrade.tsx` — UpgradeScreen — uses useRouter, useState, useEffect (~774 tok)
@@ -142,11 +207,11 @@
 - `_layout.tsx` — TabLayout (~694 tok)
 - `audit.tsx` — FIX (BUG-26-4a): resolve Pro status from three sources so a Pro user (~4581 tok)
 - `billing.tsx` — BillingCalendar — uses useState, useMemo, useCallback (~7742 tok)
-- `calendar.tsx` — PaydayCalendar (~7998 tok)
-- `chat.tsx` — Check if a user message is a short confirmation (e.g. "yes", "sure", "do it") (~18108 tok)
+- `calendar.tsx` — PaydayCalendar (~8362 tok)
+- `chat.tsx` — 60-second cache for the `cashflow-summary` edge function so re-opening (~22899 tok)
 - `import.tsx` — ImportTab (~49 tok)
-- `index.tsx` — DashboardScreen (~14821 tok)
-- `profile.tsx` — PAY_FREQUENCIES (~19000 tok)
+- `index.tsx` — NET_WORTH_CACHE_TTL_MS (~22468 tok)
+- `profile.tsx` — PAY_FREQUENCIES (~27017 tok)
 - `simulator.tsx` — SimulatorTab (~50 tok)
 - `spending.tsx` — INPUT_ACCESSORY_ID — uses useState, useEffect (~8248 tok)
 - `two.tsx` — DEPRECATED: Atlas Planner functionality has been merged into chat.tsx (~2583 tok)
@@ -157,6 +222,10 @@
 - `[id].tsx` — ISO 4217 code the goal is denominated in. All target/current amounts are in this. (~15534 tok)
 - `index.tsx` — GoalsScreen (~7569 tok)
 - `new.tsx` — INPUT_ACCESSORY_ID (~7942 tok)
+
+## app/credit-card/
+
+- `[id].tsx` — Mirrors bank_accounts.* + nested bank_connections(...) from Supabase. (~15737 tok)
 
 ## app/join-goal/
 
@@ -184,6 +253,7 @@
 - `BankImportScreen.tsx` — YYYY-MM-DD of the most recent observed statement entry. (~14802 tok)
 - `BiometricVault.tsx` — Called once each time the vault transitions from locked → unlocked. (~2940 tok)
 - `BudgetWidget.tsx` — INPUT_ACCESSORY_ID — uses useState, useEffect (~2258 tok)
+- `CascadeCard.tsx` — components/CascadeCard.tsx (~1656 tok)
 - `CategoryBudgetProgress.tsx` — CategoryBudgetProgress (~1571 tok)
 - `ComingSoonCarousel.tsx` — WAITLIST_STORAGE_KEY — uses useEffect (~3230 tok)
 - `CompactTransactionList.tsx` — Dummy data for testing (~1375 tok)
@@ -214,7 +284,7 @@
 - `ProGate.tsx` — ProGate — uses useRouter (~404 tok)
 - `ProPaywallModal.tsx` — PRO_FEATURES — renders modal (~6794 tok)
 - `ProWaitlistModal.tsx` — FEATURE_META — renders modal — uses useRef, useEffect (~3867 tok)
-- `QuickExpenseModal.tsx` — INPUT_ACCESSORY_ID — renders modal — uses useState, useEffect (~3890 tok)
+- `QuickExpenseModal.tsx` — INPUT_ACCESSORY_ID — renders modal (~4041 tok)
 - `QuickSubscriptionModal.tsx` — INPUT_ACCESSORY_ID — renders modal (~5757 tok)
 - `ReviewQueue.tsx` — REVIEW_INPUT_ACCESSORY_ID — uses useState, useEffect (~6876 tok)
 - `ReviewTransactionsBtn.tsx` — ReviewTransactionsBtn — uses useRef (~808 tok)
@@ -235,7 +305,7 @@
 - `SuccessAnimation.tsx` — MESSAGES — uses useState, useRef, useEffect (~1330 tok)
 - `SwipeQueue.tsx` — SWIPE_THRESHOLD — uses useState, useRef, useEffect, useCallback (~6464 tok)
 - `Themed.tsx` — Learn more about Light and Dark modes: (~380 tok)
-- `TransactionBottomSheet.tsx` — TXN_INPUT_ACCESSORY_ID (~5865 tok)
+- `TransactionBottomSheet.tsx` — TXN_INPUT_ACCESSORY_ID (~6041 tok)
 - `TransactionList.tsx` — TXN_LIST_ACCESSORY_ID — uses useState (~3037 tok)
 - `useClientOnlyValue.ts` — This function is web-only as native doesn't currently support server (or build-time) rendering. (~55 tok)
 - `useClientOnlyValue.web.ts` — `useEffect` is not invoked during server rendering, meaning (~106 tok)
@@ -301,10 +371,14 @@
 
 - `useAchievements.ts` — Evaluate which achievements should be unlocked based on real user data. (~2109 tok)
 - `useActivityFeed.ts` — Exports ActivityItem, CategorySpending, useActivityFeed (~1830 tok)
-- `useChatContext.ts` — Exports useChatContext, buildSystemPrompt (~2691 tok)
-- `useDashboardData.ts` — Exports DashboardData, CategoryBudgetStatus, Transaction, useDashboardData (~6153 tok)
+- `useBankConnections.ts` — Fetches/realtime-subscribes bank_connections + bank_accounts, including credit-card columns for connected accounts. (~1080 tok)
+- `useCardInsights.ts` — Shared hook for credit-card detail + cards-glance screens. Invokes `card-insights` edge function, caches by (bankAccountId, window) for 5 min, preserves last good data on error. Exports the canonical CardInsights type. (~1789 tok)
+- `useCashflowSummary.ts` — Shared hook for the Cashflow Hub screen (`app/cashflow.tsx`) + dashboard tile. Invokes `cashflow-summary` edge function, args `cycle: 'current' | 'previous'`, caches by (userId, cycle) for 5 min, preserves last good data on error. Exports the canonical CashflowSummary type. (~1963 tok)
+- `useChatContext.ts` — Module-level 60-second cache for the `cashflow-summary` edge function so (~9267 tok)
+- `useDashboardData.ts` — Exports DashboardData, CreditSummary, CategoryBudgetStatus, Transaction, useDashboardData (~7678 tok)
 - `useFeatureNudge.ts` — Exports useFeatureNudge (~506 tok)
 - `useGoals.ts` — ISO 4217 code the goal is denominated in. Set from creator's profile at create time. (~3980 tok)
+- `useNetWorth.ts` — Shared hook for the Net Worth Hub screen (`app/net-worth.tsx`) + dashboard tile. Invokes `net-worth` edge function, args `window: '30d' | '90d' | '365d'`, caches by (userId, window) for 5 min, idles when logged out, preserves last good data on error. Exports the canonical NetWorthResponse type. (~2138 tok)
 - `useSubscription.ts` — Exports useSubscription (~321 tok)
 - `useWaitlist.ts` — Whether the current user is already on the waitlist for this feature (~1449 tok)
 
@@ -833,7 +907,7 @@
 - `exchangeRates.ts` — Single source for fiat exchange-rate fetching/conversion. Wraps open.er-api.com with 12h AsyncStorage cache + in-memory mirror + in-flight dedupe. Exports `getExchangeRate(from, to)` and `convertAmount(amount, from, to)`. Used by `context/CurrencyContext` (wallet conversion on currency switch) and `app/(tabs)/goals/[id].tsx` (cross-region shared-goal contributions). Returns null on total failure — callers must treat as "no rate available" not "rate=1". (~1500 tok)
 - `featureNudges.ts` — Exports NUDGE_KEYS, NudgeKey, hasSeenNudge, markNudgeSeen + 2 more (~493 tok)
 - `functionAuth.ts` — Exports getFunctionAuthHeaders, invokeAuthedFunction (~493 tok)
-- `gemini_v2.ts` — Strip any JSON structure from a model reply so raw JSON never leaks to the UI. (~6923 tok)
+- `gemini_v2.ts` — Strip any JSON structure from a model reply so raw JSON never leaks to the UI. (~10030 tok)
 - `importBillingSchedule.ts` — lib/importBillingSchedule.ts (~1441 tok)
 - `notificationService.ts` — Request notification permissions. Must only be called AFTER the user has (~5281 tok)
 - `paydayTrigger.ts` — Checks if today is the user's payday and processes income if so. (~2008 tok)
@@ -850,13 +924,33 @@
 
 - `geminiWrapper.ts` — Scrub any JSON envelope from a reply so the UI never shows raw structure. (~1289 tok)
 
+## lib/banking/
+
+- `trueLayer.ts` — Client TrueLayer connect/sync wrapper plus bank account types and credit-card helpers/utilization. (~1760 tok)
+
+## lib/cascade/
+
+- `cascadeLogic.ts` — Validates a cascade returned by the model. Returns a sanitised version (~988 tok)
+
 ## plugins/
 
 - `withQuickExpenseAppIntent.js` — fs: withQuickExpenseSwiftFile, withQuickExpenseAppDelegate, withQuickExpenseXcodeProject, withQuickE (~1399 tok)
 
+## supabase/functions/_shared/
+
+- `trueLayerClient.ts` — Shared TrueLayer AIS client for accounts, cards, balances, and transactions. (~3050 tok)
+
 ## supabase/functions/analyze-bank-statement/
 
 - `index.ts` — Maximum allowed size per file (10 MB) (~15106 tok)
+
+## supabase/functions/card-insights/
+
+- `index.ts` — User-facing Pro endpoint: computes 30d/90d spend analytics, category rollups, top merchants/transactions, utilization trend from snapshots, and statement delta for one credit-card account. (~5120 tok)
+
+## supabase/functions/cashflow-summary/
+
+- `index.ts` — Pro-only pay-cycle cashflow snapshot API: reimplements getPayCycle logic server-side, returns income/expense/category/merchant aggregates for current or previous cycle, recurring/subscription due items, previous-cycle comparison, and safe-to-spend per-day. (~8200 tok)
 
 ## supabase/functions/delete-user/
 
@@ -864,11 +958,31 @@
 
 ## supabase/functions/gemini-proxy/
 
-- `index.ts` — supabase/functions/gemini-proxy/index.ts (~11608 tok)
+- `index.ts` — supabase/functions/gemini-proxy/index.ts (~12797 tok)
+
+## supabase/functions/net-worth/
+
+- `index.ts` — Pro-only net-worth API: computes current liquid/debt/net values from active non-hidden accounts, builds carry-forward historical net-worth series from balance snapshots, returns 7d/30d/90d change metrics, and includes institution/account liquid+debt breakdowns. (~7600 tok)
+
+## supabase/functions/notify-card-alerts/
+
+- `index.ts` — Cron-protected smart card alert worker: evaluates utilization threshold breaches (weekly bucket dedupe), detects subscription price increases per merchant/card, flags overdue minimum payments, writes `card_alerts` history, and fanouts Expo pushes. (~8200 tok)
+
+## supabase/functions/notify-card-payments/
+
+- `index.ts` — Daily cron: fans out push notifications for credit-card payments coming due within any of the user's `card_due_lead_days`; batches Expo pushes, dedupes via `notified_card_payments`, and emits `{ type: 'card_due', accountId, leadDays }`. (~7350 tok)
 
 ## supabase/functions/revenuecat-webhook/
 
 - `index.ts` — API routes: GET (4 endpoints) (~1027 tok)
+
+## supabase/functions/truelayer-callback/
+
+- `index.ts` — OAuth callback: stores encrypted TrueLayer tokens and seeds bank_accounts rows for accounts/cards. (~2410 tok)
+
+## supabase/functions/truelayer-sync/
+
+- `index.ts` — supabase/functions/truelayer-sync/index.ts (~5414 tok)
 
 ## supabase/migrations/
 
@@ -882,6 +996,12 @@
 - `20260503000000_goal_multi_currency.sql` — Adds `goals.currency_code` (denomination, set from creator's profile, backfilled to creator's currency) + `goal_contributions.{source_amount,source_currency,exchange_rate}` (per-contribution provenance for cross-region groups). Updates `add_shared_goal_contribution` (back-compat new optional source params), `get_shared_goal_detail`, `get_goal_preview_by_code`, `join_shared_goal` to surface goal currency. (~2700 tok)
 - `20260503000000_goal_multi_currency.sql` — ============================================================================ (~4561 tok)
 - `20260506000000_profiles_stretch_horizon.sql` — Adds the stretch_horizon_days column used by irregular-income users (~223 tok)
+- `20260511000000_bank_accounts_credit_cards.sql` — Extends bank_accounts with nullable credit-card fields, due-date index, and credit-card currency check. (~360 tok)
+- `20260512000000_credit_card_due_prefs.sql` — Ensures the notification prefs table exists with owner RLS, adds card-due reminder settings, and creates the `notified_card_payments` dedupe table keyed by (bank_account_id, payment_due_date, lead_days). (~1260 tok)
+- `20260512000001_notify_card_payments_cron.sql` — Registers the daily 14:00 UTC pg_cron job that invokes `/notify-card-payments` with the shared cron bearer secret. (~344 tok)
+- `20260513000000_bank_account_balance_snapshots.sql` — Adds `bank_account_balance_snapshots` (daily account/card balances + credit limit), user/date index, and owner SELECT RLS. (~380 tok)
+- `20260514000000_smart_card_alerts.sql` — Extends `user_notification_prefs` with smart-card thresholds/toggles and creates `card_alerts` dedupe+history table (owner SELECT/UPDATE RLS, unique `(bank_account_id, alert_type, dedupe_key)`). (~760 tok)
+- `20260514000001_notify_card_alerts_cron.sql` — Registers a pg_cron `*/30 * * * *` job that POSTs `/notify-card-alerts` with the shared cron bearer secret via pg_net. (~370 tok)
 
 ## utils/
 

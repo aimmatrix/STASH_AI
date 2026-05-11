@@ -9,7 +9,7 @@
 // associating it with their own user_id (the state was signed for the
 // original user only).
 
-import { exchangeAuthCode, listAccounts } from '../_shared/trueLayerClient.ts';
+import { exchangeAuthCode, listAccounts, listCards, type TLCard } from '../_shared/trueLayerClient.ts';
 import { encryptToken } from '../_shared/cryptoTokens.ts';
 import {
     AuthError,
@@ -32,6 +32,14 @@ function getCorsHeaders(req?: Request) {
         'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
         'Access-Control-Allow-Methods': 'POST, OPTIONS',
     };
+}
+
+function normaliseCardNetwork(cardNetwork: string): 'visa' | 'mastercard' | 'amex' | 'other' {
+    const network = cardNetwork.toLowerCase();
+    if (network.includes('visa')) return 'visa';
+    if (network.includes('master')) return 'mastercard';
+    if (network.includes('amex')) return 'amex';
+    return 'other';
 }
 
 async function verifyState(state: string, userId: string): Promise<boolean> {
@@ -142,11 +150,34 @@ Deno.serve(async (req: Request) => {
             }, { onConflict: 'connection_id,external_account_id' });
         }
 
+        let cards: TLCard[] = [];
+        try {
+            cards = await listCards(tokens.access_token);
+        } catch (e) {
+            console.error('[truelayer-callback] card list failed:', e);
+            cards = [];
+        }
+
+        for (const c of cards) {
+            await ctx.serviceClient.from('bank_accounts').upsert({
+                connection_id: connection.id,
+                user_id: ctx.user.id,
+                external_account_id: c.account_id,
+                account_name: c.display_name,
+                account_type: 'CREDIT_CARD',
+                currency: c.currency,
+                account_number_last4: c.partial_card_number,
+                sort_code_last2: null,
+                card_network: normaliseCardNetwork(c.card_network),
+                card_name: c.name_on_card ?? c.display_name,
+            }, { onConflict: 'connection_id,external_account_id' });
+        }
+
         return new Response(
             JSON.stringify({
                 connectionId: connection.id,
                 institutionName,
-                accountCount: accounts.length,
+                accountCount: accounts.length + cards.length,
             }),
             { status: 200, headers: { ...cors, 'Content-Type': 'application/json' } },
         );

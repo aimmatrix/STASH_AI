@@ -16,6 +16,7 @@ const ID = {
     goal: (id: string) => `goal_reached_${id}`,
     budgetWarning: (cat: string) => `budget_warning_${cat.toLowerCase().replace(/\s+/g, '_')}`,
     bankTx: (txId: string) => `bank_tx_${txId}`,
+    solonFlag: (txId: string) => `solon_flag_${txId}`,
 };
 
 // AsyncStorage key for budget warning cooldowns (prevents re-alerting within 24h)
@@ -243,6 +244,44 @@ export async function scheduleGoalReachedNotification(
         if (__DEV__) console.log(`[Notifications] Goal reached notification fired for "${goalName}".`);
     } catch (err) {
         if (__DEV__) console.log('[Notifications] Goal reached notification error:', err);
+    }
+}
+
+/**
+ * Fire an immediate notification when Solon (the impulse-guard) flags a
+ * transaction. Routes the user back to the chat / detail flow on tap via
+ * the data payload.
+ */
+export async function scheduleSolonFlagNotification(params: {
+    transactionId: string;
+    merchant: string;
+    amount: number;
+    reason: string;
+}): Promise<void> {
+    try {
+        if (!(await hasPermission())) return;
+
+        const formatted = new Intl.NumberFormat('en-GB', {
+            style: 'currency',
+            currency: 'GBP',
+            maximumFractionDigits: 2,
+        }).format(params.amount);
+
+        await Notifications.scheduleNotificationAsync({
+            identifier: ID.solonFlag(params.transactionId),
+            content: {
+                title: 'Heads up',
+                body: `${params.merchant} ${formatted} — ${params.reason}`,
+                sound: 'default',
+                data: { type: 'solon_flag', transactionId: params.transactionId },
+                ...(Platform.OS === 'android' ? { color: '#F59E0B' } : {}),
+            },
+            trigger: null,
+        });
+
+        if (__DEV__) console.log(`[Notifications] Solon flag fired for tx ${params.transactionId}`);
+    } catch (err) {
+        if (__DEV__) console.log('[Notifications] Solon flag notification error:', err);
     }
 }
 

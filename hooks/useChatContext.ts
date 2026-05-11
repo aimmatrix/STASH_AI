@@ -1,8 +1,69 @@
 import { useEffect, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { supabase } from '../lib/supabase';
+import type { CashflowSummary } from './useCashflowSummary';
+import type { NetWorthResponse } from './useNetWorth';
 import { getPayCycle } from '../utils/payCycle';
 import { hasIncomeEstimate, isIrregularFrequency, useStretchMode } from '../utils/paydayLogic';
+
+/**
+ * Module-level 60-second cache for the `cashflow-summary` edge function so
+ * re-opening the chat (or rebuilding context after a mutation) does not
+ * hammer the endpoint. Keyed by userId. Distinct from the 5-minute cache
+ * inside `useCashflowSummary` itself because the chat-context path needs
+ * tighter freshness for the Atlas grounding fields but is invoked far more
+ * often than a dedicated screen mount.
+ */
+const CHAT_CASHFLOW_CACHE_TTL_MS = 60 * 1000;
+interface ChatCashflowCacheEntry { data: CashflowSummary; timestamp: number }
+const chatCashflowCache: Map<string, ChatCashflowCacheEntry> = new Map();
+
+async function fetchCashflowForChat(userId: string): Promise<CashflowSummary | null> {
+    const cached = chatCashflowCache.get(userId);
+    if (cached && Date.now() - cached.timestamp < CHAT_CASHFLOW_CACHE_TTL_MS) {
+        return cached.data;
+    }
+    try {
+        const { data, error } = await supabase.functions.invoke<CashflowSummary>(
+            'cashflow-summary',
+            { body: { cycle: 'current' } },
+        );
+        if (error || !data) return cached?.data ?? null;
+        chatCashflowCache.set(userId, { data, timestamp: Date.now() });
+        return data;
+    } catch {
+        return cached?.data ?? null;
+    }
+}
+
+/**
+ * Module-level 60-second cache for the `net-worth` edge function. Same
+ * rationale as the cashflow cache above: chat rebuilds context more often
+ * than a dedicated screen mount, but the hook-side cache (5 min) is too
+ * stale for the Atlas grounding fields. Keyed by userId — the chat path
+ * always uses the default '30d' window so window is not part of the key.
+ */
+const CHAT_NET_WORTH_CACHE_TTL_MS = 60 * 1000;
+interface ChatNetWorthCacheEntry { data: NetWorthResponse; timestamp: number }
+const chatNetWorthCache: Map<string, ChatNetWorthCacheEntry> = new Map();
+
+async function fetchNetWorthForChat(userId: string): Promise<NetWorthResponse | null> {
+    const cached = chatNetWorthCache.get(userId);
+    if (cached && Date.now() - cached.timestamp < CHAT_NET_WORTH_CACHE_TTL_MS) {
+        return cached.data;
+    }
+    try {
+        const { data, error } = await supabase.functions.invoke<NetWorthResponse>(
+            'net-worth',
+            { body: { window: '30d' } },
+        );
+        if (error || !data) return cached?.data ?? null;
+        chatNetWorthCache.set(userId, { data, timestamp: Date.now() });
+        return data;
+    } catch {
+        return cached?.data ?? null;
+    }
+}
 
 interface Pot {
     id: string;
@@ -15,6 +76,18 @@ interface Goal {
     name: string;
     target_amount: number;
     current_amount: number;
+}
+
+/**
+ * Smart card alert (from the `card_alerts` table, populated by the
+ * `notify-card-alerts` edge function). Atlas uses these to open the
+ * conversation when something critical is active.
+ */
+export interface ActiveCardAlert {
+    alert_type: 'utilization' | 'sub_price_increase' | 'overdue_payment';
+    severity: 'info' | 'warning' | 'critical';
+    title: string;
+    body: string;
 }
 
 interface ChatContext {
@@ -31,6 +104,44 @@ interface ChatContext {
     isIrregularIncome: boolean;
     hasIncomeEstimate: boolean;
     stretchHorizonDays: number;
+    // Credit-card summary — derived from bank_accounts rows with
+    // account_type='CREDIT_CARD' and is_hidden=false. balance_minor for
+    // those rows is DEBT, not cash. Atlas uses these to flag high
+    // utilization or imminent payment due dates.
+    totalCreditLimitMinor: number;
+    totalCreditUsedMinor: number;
+    cardsWithPaymentDueSoon: number;
+    nextCardPaymentDate: string | null;
+    nextCardPaymentMinor: number | null;
+    // Last-30-day card-spend aggregates surfaced to Atlas so it grounds
+    // "where does my card money go?" answers in real numbers. Source: sum
+    // of abs(amount) of negative-amount transactions whose bank_account_id
+    // belongs to a non-hidden CREDIT_CARD account.
+    cardSpend30dMinor: number;
+    topCardCategory30d: string | null;
+    // Active (undismissed, last 14 days) smart card alerts so Atlas can
+    // open with the most critical one. Sourced from the `card_alerts`
+    // table populated by the `notify-card-alerts` edge function.
+    activeCardAlerts: ActiveCardAlert[];
+    // Cashflow Hub rollup (from `cashflow-summary` edge function, 60s
+    // chat-context cache). Atlas uses these to ground "where is my money
+    // going" / "how can I save more" answers in the user's actual pay
+    // cycle. All amounts in minor units.
+    cycleExpensesMinor: number;
+    cycleIncomeMinor: number;
+    cycleDaysRemaining: number;
+    topGrowingCategory: string | null;
+    topGrowingCategoryDeltaPct: number | null;
+    // Net Worth Hub rollup (from `net-worth` edge function, 60s chat-context
+    // cache). Atlas uses these to ground "how am I doing financially" /
+    // "what's my net worth" answers and to reinforce/diagnose direction of
+    // travel. All amounts in minor units. Null fields are surfaced as-is so
+    // Atlas can honestly say "data isn't available yet" rather than invent.
+    netWorthMinor: number | null;
+    netWorthLiquidMinor: number | null;
+    netWorthDebtMinor: number | null;
+    netWorthChange30dMinor: number | null;
+    netWorthChange30dPct: number | null;
 }
 
 export function useChatContext(): ChatContext {
@@ -47,6 +158,24 @@ export function useChatContext(): ChatContext {
     const [isIrregularIncome, setIsIrregularIncome] = useState(false);
     const [hasEstimate, setHasEstimate] = useState(false);
     const [stretchHorizonDays, setStretchHorizonDays] = useState(30);
+    const [totalCreditLimitMinor, setTotalCreditLimitMinor] = useState(0);
+    const [totalCreditUsedMinor, setTotalCreditUsedMinor] = useState(0);
+    const [cardsWithPaymentDueSoon, setCardsWithPaymentDueSoon] = useState(0);
+    const [nextCardPaymentDate, setNextCardPaymentDate] = useState<string | null>(null);
+    const [nextCardPaymentMinor, setNextCardPaymentMinor] = useState<number | null>(null);
+    const [cardSpend30dMinor, setCardSpend30dMinor] = useState(0);
+    const [topCardCategory30d, setTopCardCategory30d] = useState<string | null>(null);
+    const [activeCardAlerts, setActiveCardAlerts] = useState<ActiveCardAlert[]>([]);
+    const [cycleExpensesMinor, setCycleExpensesMinor] = useState(0);
+    const [cycleIncomeMinor, setCycleIncomeMinor] = useState(0);
+    const [cycleDaysRemaining, setCycleDaysRemaining] = useState(0);
+    const [topGrowingCategory, setTopGrowingCategory] = useState<string | null>(null);
+    const [topGrowingCategoryDeltaPct, setTopGrowingCategoryDeltaPct] = useState<number | null>(null);
+    const [netWorthMinor, setNetWorthMinor] = useState<number | null>(null);
+    const [netWorthLiquidMinor, setNetWorthLiquidMinor] = useState<number | null>(null);
+    const [netWorthDebtMinor, setNetWorthDebtMinor] = useState<number | null>(null);
+    const [netWorthChange30dMinor, setNetWorthChange30dMinor] = useState<number | null>(null);
+    const [netWorthChange30dPct, setNetWorthChange30dPct] = useState<number | null>(null);
 
     useEffect(() => {
         async function fetchContext() {
@@ -94,6 +223,121 @@ export function useChatContext(): ChatContext {
                 if (goalsData) {
                     setGoals(goalsData);
                 }
+
+                // Fetch credit cards (bank_accounts rows where account_type='CREDIT_CARD').
+                // balance_minor is DEBT for cards. Skip hidden cards.
+                const { data: cardsData } = await supabase
+                    .from('bank_accounts')
+                    .select('id, balance_minor, credit_limit_minor, payment_due_date, minimum_payment_minor')
+                    .eq('user_id', user.id)
+                    .eq('account_type', 'CREDIT_CARD')
+                    .eq('is_hidden', false);
+
+                const cards = (cardsData ?? []) as Array<{
+                    id: string;
+                    balance_minor: number | null;
+                    credit_limit_minor: number | null;
+                    payment_due_date: string | null;
+                    minimum_payment_minor: number | null;
+                }>;
+                const creditLimit = cards.reduce((s, c) => s + (Number(c.credit_limit_minor) || 0), 0);
+                const creditUsed = cards.reduce((s, c) => s + (Number(c.balance_minor) || 0), 0);
+                setTotalCreditLimitMinor(creditLimit);
+                setTotalCreditUsedMinor(creditUsed);
+
+                const todayMidnight = new Date();
+                todayMidnight.setHours(0, 0, 0, 0);
+                const dueSoonCutoff = new Date(todayMidnight);
+                dueSoonCutoff.setDate(dueSoonCutoff.getDate() + 14);
+                const dueSoon = cards.filter(c => {
+                    if (!c.payment_due_date) return false;
+                    const due = new Date(c.payment_due_date);
+                    return due >= todayMidnight && due <= dueSoonCutoff;
+                }).length;
+                setCardsWithPaymentDueSoon(dueSoon);
+
+                const upcomingDue = cards
+                    .filter(c => c.payment_due_date && new Date(c.payment_due_date) >= todayMidnight)
+                    .sort((a, b) => new Date(a.payment_due_date as string).getTime() - new Date(b.payment_due_date as string).getTime());
+                setNextCardPaymentDate(upcomingDue[0]?.payment_due_date ?? null);
+                setNextCardPaymentMinor(upcomingDue[0]?.minimum_payment_minor ?? null);
+
+                // 30-day card-spend aggregates. Sum abs(amount) of negative
+                // transactions tied to the non-hidden credit-card account IDs,
+                // and pick the category with the highest total. Source of
+                // truth for Atlas's "where does my card money go" framing.
+                const cardIds = cards.map(c => c.id).filter((id): id is string => !!id);
+                let totalCardSpendMinor = 0;
+                let topCategory: string | null = null;
+                if (cardIds.length > 0) {
+                    const thirtyDaysAgo = new Date();
+                    thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
+                    const { data: cardTxData } = await supabase
+                        .from('transactions')
+                        .select('amount, category, bank_account_id')
+                        .eq('user_id', user.id)
+                        .in('bank_account_id', cardIds)
+                        .lt('amount', 0)
+                        .gte('created_at', thirtyDaysAgo.toISOString());
+
+                    const cardTx = (cardTxData ?? []) as Array<{
+                        amount: number;
+                        category: string | null;
+                    }>;
+                    const categoryTotals: Record<string, number> = {};
+                    for (const t of cardTx) {
+                        // Convert major units (DB stores e.g. -12.50) to minor (pence/cents).
+                        const minor = Math.round(Math.abs(Number(t.amount)) * 100);
+                        totalCardSpendMinor += minor;
+                        const cat = t.category || 'Other';
+                        categoryTotals[cat] = (categoryTotals[cat] || 0) + minor;
+                    }
+                    const sortedCats = Object.entries(categoryTotals)
+                        .sort(([, a], [, b]) => b - a);
+                    topCategory = sortedCats[0]?.[0] ?? null;
+                }
+                setCardSpend30dMinor(totalCardSpendMinor);
+                setTopCardCategory30d(topCategory);
+
+                // Active smart card alerts — populated by the `notify-card-alerts`
+                // edge function. Only fetch undismissed rows from the last 14 days
+                // so stale or already-handled alerts do not bias Atlas's opener.
+                const fourteenDaysAgo = new Date();
+                fourteenDaysAgo.setDate(fourteenDaysAgo.getDate() - 14);
+                const { data: alertsData } = await supabase
+                    .from('card_alerts')
+                    .select('alert_type, severity, title, body')
+                    .eq('user_id', user.id)
+                    .is('dismissed_at', null)
+                    .gte('created_at', fourteenDaysAgo.toISOString())
+                    .order('created_at', { ascending: false });
+
+                const alerts = (alertsData ?? []) as Array<{
+                    alert_type: string;
+                    severity: string;
+                    title: string;
+                    body: string;
+                }>;
+                const validAlertTypes: ReadonlyArray<ActiveCardAlert['alert_type']> = [
+                    'utilization',
+                    'sub_price_increase',
+                    'overdue_payment',
+                ];
+                const validSeverities: ReadonlyArray<ActiveCardAlert['severity']> = [
+                    'info',
+                    'warning',
+                    'critical',
+                ];
+                const typedAlerts: ActiveCardAlert[] = alerts
+                    .filter(a => validAlertTypes.includes(a.alert_type as ActiveCardAlert['alert_type']))
+                    .filter(a => validSeverities.includes(a.severity as ActiveCardAlert['severity']))
+                    .map(a => ({
+                        alert_type: a.alert_type as ActiveCardAlert['alert_type'],
+                        severity: a.severity as ActiveCardAlert['severity'],
+                        title: a.title,
+                        body: a.body,
+                    }));
+                setActiveCardAlerts(typedAlerts);
 
                 // Fetch spending. We need both calendar-month (for AI context
                 // like "you've spent X this month") AND pay-cycle (for the
@@ -153,6 +397,31 @@ export function useChatContext(): ChatContext {
                 }
                 setSafeToSpend(safe);
 
+                // Cashflow Hub rollup — 60s cache. Used by Atlas to ground
+                // "where is my money going" / "how can I save more" answers
+                // in the user's actual pay cycle.
+                const cashflow = await fetchCashflowForChat(user.id);
+                if (cashflow) {
+                    setCycleExpensesMinor(cashflow.expenses.totalMinor);
+                    setCycleIncomeMinor(cashflow.income.actualMinor);
+                    setCycleDaysRemaining(cashflow.daysRemaining);
+                    setTopGrowingCategory(cashflow.comparison?.topGrowingCategory?.category ?? null);
+                    setTopGrowingCategoryDeltaPct(cashflow.comparison?.topGrowingCategory?.deltaPct ?? null);
+                }
+
+                // Net Worth Hub rollup — 60s cache. Atlas grounds "how am I
+                // doing financially" / "what's my net worth" answers here.
+                // Fields stay null when the user has no linked accounts so
+                // Atlas can honestly say data isn't available yet.
+                const netWorth = await fetchNetWorthForChat(user.id);
+                if (netWorth) {
+                    setNetWorthMinor(netWorth.netWorthMinor);
+                    setNetWorthLiquidMinor(netWorth.liquidMinor);
+                    setNetWorthDebtMinor(netWorth.debtMinor);
+                    setNetWorthChange30dMinor(netWorth.change.change30d?.deltaMinor ?? null);
+                    setNetWorthChange30dPct(netWorth.change.change30d?.deltaPct ?? null);
+                }
+
             } catch (error) {
                 console.error('Error fetching chat context:', error);
             } finally {
@@ -176,11 +445,58 @@ export function useChatContext(): ChatContext {
         isIrregularIncome,
         hasIncomeEstimate: hasEstimate,
         stretchHorizonDays,
+        totalCreditLimitMinor,
+        totalCreditUsedMinor,
+        cardsWithPaymentDueSoon,
+        nextCardPaymentDate,
+        nextCardPaymentMinor,
+        cardSpend30dMinor,
+        topCardCategory30d,
+        activeCardAlerts,
+        cycleExpensesMinor,
+        cycleIncomeMinor,
+        cycleDaysRemaining,
+        topGrowingCategory,
+        topGrowingCategoryDeltaPct,
+        netWorthMinor,
+        netWorthLiquidMinor,
+        netWorthDebtMinor,
+        netWorthChange30dMinor,
+        netWorthChange30dPct,
     };
 }
 
 export function buildSystemPrompt(context: ChatContext): string {
-    const { safeToSpend, pots, goals, region, currencySymbol, monthlyIncome, totalSpentThisMonth, isIrregularIncome, hasIncomeEstimate, stretchHorizonDays } = context;
+    const {
+        safeToSpend,
+        pots,
+        goals,
+        region,
+        currencySymbol,
+        monthlyIncome,
+        totalSpentThisMonth,
+        isIrregularIncome,
+        hasIncomeEstimate,
+        stretchHorizonDays,
+        totalCreditLimitMinor,
+        totalCreditUsedMinor,
+        cardsWithPaymentDueSoon,
+        nextCardPaymentDate,
+        nextCardPaymentMinor,
+        cardSpend30dMinor,
+        topCardCategory30d,
+        activeCardAlerts,
+        cycleExpensesMinor,
+        cycleIncomeMinor,
+        cycleDaysRemaining,
+        topGrowingCategory,
+        topGrowingCategoryDeltaPct,
+        netWorthMinor,
+        netWorthLiquidMinor,
+        netWorthDebtMinor,
+        netWorthChange30dMinor,
+        netWorthChange30dPct,
+    } = context;
 
     const potsString = pots.length > 0
         ? pots.map(p => `${p.name} (${currencySymbol}${p.amount_locked.toFixed(2)})`).join(', ')
@@ -205,13 +521,96 @@ export function buildSystemPrompt(context: ChatContext): string {
             ? '\nUser has irregular income — treat the estimate as a soft target, actual income will vary.'
             : '';
 
+    const utilizationPct = totalCreditLimitMinor > 0
+        ? Math.round((totalCreditUsedMinor / totalCreditLimitMinor) * 100)
+        : null;
+    const creditCardsSummary = totalCreditLimitMinor > 0 || totalCreditUsedMinor > 0
+        ? `Credit Cards: ${currencySymbol}${(totalCreditUsedMinor / 100).toFixed(2)} owed of ${currencySymbol}${(totalCreditLimitMinor / 100).toFixed(2)} limit${utilizationPct !== null ? ` (${utilizationPct}% utilization)` : ''}${cardsWithPaymentDueSoon > 0 ? `, ${cardsWithPaymentDueSoon} card(s) due in ≤14d` : ''}${nextCardPaymentDate ? `, next payment ${nextCardPaymentDate}${nextCardPaymentMinor != null ? ` (${currencySymbol}${(nextCardPaymentMinor / 100).toFixed(2)} min)` : ''}` : ''}`
+        : 'Credit Cards: none linked';
+
+    const cardSpendSummary = cardSpend30dMinor > 0
+        ? `Card spend (last 30d): ${currencySymbol}${(cardSpend30dMinor / 100).toFixed(2)}${topCardCategory30d ? `, top category: ${topCardCategory30d}` : ''}`
+        : 'Card spend (last 30d): not enough data';
+
+    // CARD ALERTS sub-section — surfaces the proactive smart alerts written
+    // by `notify-card-alerts`. The opener-bias is severity-driven: if any
+    // active alert is `critical`, Atlas should lead with it before anything
+    // else. Otherwise alerts are reference-only context.
+    const criticalAlerts = activeCardAlerts.filter(a => a.severity === 'critical');
+    const cardAlertsList = activeCardAlerts.length > 0
+        ? activeCardAlerts
+            .map(a => `  - [${a.severity}] ${a.alert_type}: ${a.title} — ${a.body}`)
+            .join('\n')
+        : '  (none active)';
+    const cardAlertsRules = `
+CARD ALERTS:
+Active alerts (undismissed, last 14d):
+${cardAlertsList}
+- If any alert above has severity 'critical', OPEN the conversation by surfacing the MOST critical one (title + the actionable body) BEFORE you answer any other topic the user raised.
+- Otherwise, only mention an active alert if it is directly relevant to the user's question.
+- NEVER invent or paraphrase an alert that is not listed above — only use the exact titles and bodies provided.
+- Once an alert has been surfaced in this session, do not repeat it unless the user explicitly asks; pivot to their actual question.${criticalAlerts.length > 0 ? `\n- There ${criticalAlerts.length === 1 ? 'is 1 critical alert' : `are ${criticalAlerts.length} critical alerts`} right now — leading with it is mandatory for this turn.` : ''}`;
+
+    const creditCardsRules = `
+CREDIT CARDS:
+- Credit-card balance is DEBT, not cash. Never describe a card's balance as "money you have".
+- Utilization above 30% should be flagged; above 70% is concerning.
+- A card with payment_due_date within 7 days should be surfaced proactively.
+- When suggesting where to find money, paying down a card with high utilization is usually higher-leverage than topping up a low-yield pot.
+- If cards_with_payment_due_soon > 0 AND this is the user's first message of the day (no chat history yet today), OPEN the conversation by surfacing the impending payment(s) — name the card, the due date, and the minimum payment — BEFORE answering whatever else the user asked.
+- Once a card-due item has been surfaced in this session, do not repeat it unless the user asks; pivot to their actual question.
+- When the user asks about "spending", "where my money goes", or names a specific card, GROUND the answer in card_spend_30d and top_card_category_30d above — do not guess.
+- When card_spend_30d > 0, you may proactively mention the top category if it's relevant to the user's question (e.g. they're asking about cutting back).`;
+
+    // CASHFLOW block — pay-cycle aggregates from the `cashflow-summary` edge
+    // function. The pay-cycle window (cycle_days_remaining) is the canonical
+    // anchor for "this month" framing — calendar-month numbers exist only for
+    // legacy phrasing. top_growing_category is the cycle-over-cycle biggest
+    // mover and is the natural answer to "where can I save".
+    const cashflowSummary = (cycleExpensesMinor > 0 || cycleIncomeMinor > 0)
+        ? `Cycle Expenses: ${currencySymbol}${(cycleExpensesMinor / 100).toFixed(2)}, Cycle Income: ${currencySymbol}${(cycleIncomeMinor / 100).toFixed(2)}, Days Left in Cycle: ${cycleDaysRemaining}${topGrowingCategory ? `, Top Growing Category: ${topGrowingCategory}${topGrowingCategoryDeltaPct != null ? ` (+${Math.round(topGrowingCategoryDeltaPct)}% vs last cycle)` : ''}` : ''}`
+        : 'Cashflow: not enough data';
+
+    const cashflowRules = `
+CASHFLOW:
+- When the user asks "where is my money going" / "what am I spending on" / similar, GROUND the answer in cycle_expenses and the top-expense categories from the cashflow rollup. Do not guess and do not fall back to vague generalities.
+- When the user asks about saving more, cutting back, or trimming spend: if top_growing_category is present, surface it FIRST as the highest-leverage place to start, then suggest others. The growth delta is cycle-over-cycle so it reflects an actual behavioural change.
+- ALWAYS anchor "this month" to the user's pay cycle (cycle_days_remaining days remaining). NEVER assume "this month" means the calendar month — most users get paid mid-month and their budget runs to next payday, not the 31st.
+- If cashflow data is "not enough data", say so honestly rather than inventing numbers.`;
+
+    // NET WORTH block — point-in-time aggregate from the `net-worth` edge
+    // function (liquid bank-account balances minus credit-card debt). Atlas
+    // anchors "how am I doing financially" / "how rich am I" / "what's my
+    // net worth" framing here. Direction-of-travel (change_30d) is the
+    // emotional hook: positive = reinforce, negative = diagnose with the
+    // CREDIT CARDS block above.
+    const netWorthSummary = netWorthMinor != null
+        ? `Net Worth: ${currencySymbol}${(netWorthMinor / 100).toFixed(2)} (liquid ${currencySymbol}${((netWorthLiquidMinor ?? 0) / 100).toFixed(2)} − debt ${currencySymbol}${((netWorthDebtMinor ?? 0) / 100).toFixed(2)})${netWorthChange30dMinor != null ? `, 30d change ${netWorthChange30dMinor >= 0 ? '+' : ''}${currencySymbol}${(netWorthChange30dMinor / 100).toFixed(2)}${netWorthChange30dPct != null ? ` (${netWorthChange30dPct >= 0 ? '+' : ''}${netWorthChange30dPct.toFixed(1)}%)` : ''}` : ''}`
+        : 'Net Worth: not available yet';
+
+    const netWorthRules = `
+NET WORTH:
+- When the user asks "how am I doing financially" / "how rich am I" / "what's my net worth" / "what am I worth", GROUND the answer in net_worth above. Do not guess and do not invent a number.
+- If net_worth is "not available yet", say so honestly — explain we need linked accounts (or a fresh sync) before we can compute it. Never fabricate a value.
+- When change_30d is positive, positively reinforce the progress — name the delta and the % so the user feels the win. Keep it brief; don't lecture.
+- When change_30d is negative, surface the most likely drivers by combining this block with the CREDIT CARDS context above. If credit-card debt has grown, call that out as the probable cause. If liquid is shrinking faster than debt, the issue is spending — pair with the CASHFLOW top_growing_category for a sharper diagnosis.
+- Treat net worth as a long-horizon signal; do NOT alarm the user on a single bad 7-day delta. A 30-day decline >10% is significant enough to surface proactively (urgent_action_needed will already flag it).`;
+
     return `[SYSTEM CONTEXT - DO NOT REFERENCE DIRECTLY]
 Safe-to-Spend Today: ${currencySymbol}${safeToSpend.toFixed(2)}
 ${incomeFraming}
 Spent This Month: ${currencySymbol}${totalSpentThisMonth.toFixed(2)}
 Pots: ${potsString}
 Goals: ${goalsString}
+${creditCardsSummary}
+${cardSpendSummary}
+${cashflowSummary}
+${netWorthSummary}
 Region: ${region || 'Not set'} | Currency: ${currencySymbol}${irregularGuidance}
+${creditCardsRules}
+${cardAlertsRules}
+${cashflowRules}
+${netWorthRules}
 
 You are a Minimalist Financial Strategist called "Stash AI". Be direct, witty, and never use more words than necessary. Help the user manage their money wisely. Keep responses concise - aim for 2-3 sentences max unless they ask for detail.
 [END CONTEXT]

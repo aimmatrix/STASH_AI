@@ -1349,3 +1349,383 @@
 | 14:21 | Created components/SolonFlagModal.tsx | — | ~4704 |
 | 14:21 | Created components/SolonFlagModal.tsx | — | ~4713 |
 | — | Shipped Solon module: lib/solon (pre-check hook, reactiveScan, rules), solon_flags migration + SQL velocity scan, Solon* UI, tests | components, lib/solon, migration, __tests__ | branch v2-m2-solon | ~ |
+| 15:33 | Edited app/(tabs)/chat.tsx | added 2 import(s) | ~125 |
+| 15:33 | Edited app/(tabs)/chat.tsx | expanded (+7 lines) | ~216 |
+| 15:33 | Edited app/(tabs)/chat.tsx | expanded (+9 lines) | ~350 |
+| 15:34 | Edited app/(tabs)/chat.tsx | 6→11 lines | ~73 |
+| 15:34 | Edited components/QuickExpenseModal.tsx | added 1 import(s) | ~72 |
+| 15:34 | Edited components/QuickExpenseModal.tsx | CSS: data, impulse-guard | ~330 |
+| 15:35 | Edited components/TransactionBottomSheet.tsx | added 1 import(s) | ~67 |
+| 15:35 | Edited components/TransactionBottomSheet.tsx | CSS: id | ~160 |
+| 15:35 | Edited components/TransactionBottomSheet.tsx | added optional chaining | ~254 |
+| 15:35 | Edited app/(tabs)/index.tsx | added 2 import(s) | ~101 |
+| 15:36 | Edited app/(tabs)/index.tsx | expanded (+11 lines) | ~221 |
+| 15:36 | Edited supabase/functions/gemini-proxy/index.ts | modified ACCOUNTS() | ~792 |
+| 15:37 | Created ../STASH_AI-payouts/supabase/migrations/20260514000000_shared_goal_payouts.sql | — | ~5988 |
+| 15:37 | Created ../STASH_AI-payouts/supabase/migrations/20260514000000_shared_goal_payouts.sql | — | ~6000 |
+| 15:37 | Created lib/cascade/cascadeLogic.ts | — | ~988 |
+| 15:38 | Created ../STASH_AI-payouts/supabase/migrations/20260514000000_shared_goal_payouts.sql | — | ~9386 |
+| 15:38 | Created components/CascadeCard.tsx | — | ~1656 |
+| 15:38 | Created ../STASH_AI-payouts/supabase/migrations/20260514000000_shared_goal_payouts.sql | — | ~9406 |
+| 15:38 | Created ../STASH_AI-payouts/supabase/migrations/20260514000000_shared_goal_payouts.sql | — | ~9408 |
+| 15:38 | Edited lib/gemini_v2.ts | expanded (+16 lines) | ~219 |
+| 15:38 | Edited lib/gemini_v2.ts | added optional chaining | ~584 |
+| 15:38 | Edited app/(tabs)/chat.tsx | added 1 import(s) | ~142 |
+| 15:39 | Edited app/(tabs)/chat.tsx | CSS: width, marginBottom | ~446 |
+| 15:39 | Edited supabase/functions/gemini-proxy/index.ts | modified CASCADE() | ~299 |
+| 15:39 | Edited supabase/functions/gemini-proxy/index.ts | modified OUTPUT() | ~298 |
+| 15:39 | Created ../STASH_AI-payouts/supabase/migrations/20260514000000_shared_goal_payouts.sql | — | ~9422 |
+| 15:40 | Session end: 26 writes across 9 files (chat.tsx, QuickExpenseModal.tsx, TransactionBottomSheet.tsx, index.tsx, index.ts) | 16 reads | ~169692 tok |
+| 15:42 | Created ../STASH_AI-payouts/supabase/functions/notify-goal-payout/deno.json | — | ~25 |
+| 15:42 | Created ../STASH_AI-payouts/supabase/functions/notify-goal-payout/index.ts | — | ~4743 |
+| 15:43 | Created ../STASH_AI-payouts/supabase/functions/notify-goal-payout/index.ts | — | ~4835 |
+| 15:43 | Created ../STASH_AI-payouts/supabase/functions/notify-goal-payout/index.ts | — | ~4795 |
+| 15:43 | Created ../STASH_AI-payouts/supabase/functions/notify-goal-payout/index.ts | — | ~4829 |
+| 15:43 | Created ../STASH_AI-payouts/supabase/functions/notify-goal-payout/index.ts | — | ~4751 |
+| 15:43 | Created ../STASH_AI-payouts/supabase/functions/notify-goal-payout/index.ts | — | ~4713 |
+| 15:45 | Created ../STASH_AI-payouts/hooks/useSharedGoalPayouts.ts | — | ~3398 |
+| 15:53 | Created ../STASH_AI-payouts/components/PayoutResponseModal.tsx | — | ~1777 |
+| 15:53 | Created ../STASH_AI-payouts/components/PayoutConsentBanner.tsx | — | ~1316 |
+| 15:56 | Session end: 36 writes across 13 files (chat.tsx, QuickExpenseModal.tsx, TransactionBottomSheet.tsx, index.tsx, index.ts) | 21 reads | ~220408 tok |
+| 16:00 | Session end: 36 writes across 13 files (chat.tsx, QuickExpenseModal.tsx, TransactionBottomSheet.tsx, index.tsx, index.ts) | 21 reads | ~220408 tok |
+| 16:03 | Session end: 36 writes across 13 files (chat.tsx, QuickExpenseModal.tsx, TransactionBottomSheet.tsx, index.tsx, index.ts) | 21 reads | ~220408 tok |
+| 16:05 | Created ../STASH_AI-pis/docs/M5-pis-setup.md | — | ~1026 |
+| 16:06 | Created ../STASH_AI-splitbill/supabase/migrations/20260513000000_split_bills.sql | — | ~1958 |
+| 16:07 | Created ../STASH_AI-splitbill/supabase/functions/splitbill-create/index.ts | — | ~1673 |
+| 16:07 | Created ../STASH_AI-splitbill/supabase/functions/splitbill-respond/index.ts | — | ~1311 |
+| 16:07 | Created ../STASH_AI-splitbill/supabase/functions/splitbill-mark-paid/index.ts | — | ~1311 |
+| 16:07 | Created ../STASH_AI-splitbill/lib/splitBill.ts | — | ~996 |
+| 16:08 | Created ../STASH_AI-splitbill/hooks/useSplitBills.ts | — | ~1087 |
+| 16:08 | Created ../STASH_AI-splitbill/app/split-bill/index.tsx | — | ~1856 |
+| 16:09 | Created ../STASH_AI-splitbill/app/split-bill/create.tsx | — | ~3865 |
+| 16:09 | Created ../STASH_AI-splitbill/app/split-bill/[id].tsx | — | ~3369 |
+| 16:10 | Created ../STASH_AI-splitbill/app/join-split/[code].tsx | — | ~2717 |
+| 16:11 | Session end: 47 writes across 20 files (chat.tsx, QuickExpenseModal.tsx, TransactionBottomSheet.tsx, index.tsx, index.ts) | 21 reads | ~241791 tok |
+| 16:21 | Session end: 47 writes across 20 files (chat.tsx, QuickExpenseModal.tsx, TransactionBottomSheet.tsx, index.tsx, index.ts) | 21 reads | ~241791 tok |
+| 16:23 | Session end: 47 writes across 20 files (chat.tsx, QuickExpenseModal.tsx, TransactionBottomSheet.tsx, index.tsx, index.ts) | 21 reads | ~241791 tok |
+| 16:24 | Session end: 47 writes across 20 files (chat.tsx, QuickExpenseModal.tsx, TransactionBottomSheet.tsx, index.tsx, index.ts) | 21 reads | ~241791 tok |
+| 16:48 | Session end: 47 writes across 20 files (chat.tsx, QuickExpenseModal.tsx, TransactionBottomSheet.tsx, index.tsx, index.ts) | 28 reads | ~241791 tok |
+| 16:52 | Session end: 47 writes across 20 files (chat.tsx, QuickExpenseModal.tsx, TransactionBottomSheet.tsx, index.tsx, index.ts) | 28 reads | ~241791 tok |
+| 20:46 | Session end: 47 writes across 20 files (chat.tsx, QuickExpenseModal.tsx, TransactionBottomSheet.tsx, index.tsx, index.ts) | 28 reads | ~241791 tok |
+| 20:48 | Session end: 47 writes across 20 files (chat.tsx, QuickExpenseModal.tsx, TransactionBottomSheet.tsx, index.tsx, index.ts) | 28 reads | ~241791 tok |
+| 20:52 | Session end: 47 writes across 20 files (chat.tsx, QuickExpenseModal.tsx, TransactionBottomSheet.tsx, index.tsx, index.ts) | 28 reads | ~241791 tok |
+| 21:00 | Session end: 47 writes across 20 files (chat.tsx, QuickExpenseModal.tsx, TransactionBottomSheet.tsx, index.tsx, index.ts) | 28 reads | ~241791 tok |
+| 21:07 | Edited app/(tabs)/profile.tsx | expanded (+48 lines) | ~1066 |
+| 21:07 | Session end: 48 writes across 21 files (chat.tsx, QuickExpenseModal.tsx, TransactionBottomSheet.tsx, index.tsx, index.ts) | 28 reads | ~244063 tok |
+| 21:14 | Session end: 48 writes across 21 files (chat.tsx, QuickExpenseModal.tsx, TransactionBottomSheet.tsx, index.tsx, index.ts) | 28 reads | ~244063 tok |
+| 23:12 | Session end: 48 writes across 21 files (chat.tsx, QuickExpenseModal.tsx, TransactionBottomSheet.tsx, index.tsx, index.ts) | 28 reads | ~244063 tok |
+| 23:19 | Session end: 48 writes across 21 files (chat.tsx, QuickExpenseModal.tsx, TransactionBottomSheet.tsx, index.tsx, index.ts) | 28 reads | ~244063 tok |
+| 23:20 | Session end: 48 writes across 21 files (chat.tsx, QuickExpenseModal.tsx, TransactionBottomSheet.tsx, index.tsx, index.ts) | 28 reads | ~244063 tok |
+| 23:22 | Session end: 48 writes across 21 files (chat.tsx, QuickExpenseModal.tsx, TransactionBottomSheet.tsx, index.tsx, index.ts) | 28 reads | ~244063 tok |
+| 23:23 | Session end: 48 writes across 21 files (chat.tsx, QuickExpenseModal.tsx, TransactionBottomSheet.tsx, index.tsx, index.ts) | 28 reads | ~244063 tok |
+| 23:24 | Session end: 48 writes across 21 files (chat.tsx, QuickExpenseModal.tsx, TransactionBottomSheet.tsx, index.tsx, index.ts) | 28 reads | ~244063 tok |
+
+## Session: 2026-05-11 12:18
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+| 12:31 | Edited lib/gemini_v2.ts | expanded (+7 lines) | ~154 |
+| 12:31 | Edited lib/gemini_v2.ts | expanded (+22 lines) | ~483 |
+| 12:31 | Edited app/(tabs)/chat.tsx | expanded (+9 lines) | ~179 |
+| 12:32 | Edited app/(tabs)/chat.tsx | expanded (+14 lines) | ~779 |
+| 12:32 | Edited app/(tabs)/chat.tsx | added optional chaining | ~489 |
+| 12:32 | Edited app/(tabs)/chat.tsx | 4→9 lines | ~114 |
+
+## Session: 2026-05-11 12:32
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+| 12:32 | Edited app/(tabs)/chat.tsx | 4→9 lines | ~186 |
+| 12:32 | Edited hooks/useChatContext.ts | expanded (+9 lines) | ~244 |
+
+## Session: 2026-05-11 12:32
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+| 12:32 | Edited hooks/useChatContext.ts | 3→8 lines | ~174 |
+| 12:32 | Edited hooks/useChatContext.ts | added optional chaining | ~706 |
+| 12:32 | Edited hooks/useChatContext.ts | 15→20 lines | ~129 |
+| 12:33 | Edited hooks/useChatContext.ts | modified buildSystemPrompt() | ~135 |
+| 12:33 | Edited hooks/useChatContext.ts | expanded (+16 lines) | ~521 |
+| 12:33 | Created app/connected-accounts.tsx | — | ~7318 |
+| 12:33 | Edited hooks/useDashboardData.ts | expanded (+13 lines) | ~264 |
+| 12:33 | Edited hooks/useDashboardData.ts | expanded (+9 lines) | ~452 |
+| 12:33 | Edited hooks/useDashboardData.ts | added optional chaining | ~716 |
+| 12:33 | Created app/connected-accounts.tsx | — | ~7321 |
+| 12:33 | Created app/connected-accounts.tsx | — | ~7354 |
+| 12:33 | Created app/connected-accounts.tsx | — | ~7363 |
+| 12:33 | Created __tests__/creditCard.test.ts | — | ~801 |
+| 12:34 | Created app/connected-accounts.tsx | — | ~7372 |
+| 12:34 | Created app/connected-accounts.tsx | — | ~7370 |
+| 12:34 | Created app/connected-accounts.tsx | — | ~7391 |
+| 12:34 | Created app/connected-accounts.tsx | — | ~7385 |
+| 12:34 | credit-card glue: Atlas context (chat.tsx, useChatContext, gemini_v2), useDashboardData.creditSummary, __tests__/creditCard.test.ts, cerebrum entry | 5 files | done | ~3500 |
+| 12:34 | Session end: 17 writes across 4 files (useChatContext.ts, connected-accounts.tsx, useDashboardData.ts, creditCard.test.ts) | 15 reads | ~103107 tok |
+| 12:34 | Created lib/banking/trueLayer.ts | — | ~1788 |
+| 12:34 | Created app/credit-card/[id].tsx | — | ~8912 |
+| 12:34 | Created __tests__/creditCard.test.ts | — | ~842 |
+| 12:35 | Created lib/banking/trueLayer.ts | — | ~1894 |
+| 12:35 | Created app/credit-card/[id].tsx | — | ~8934 |
+| 12:35 | Created app/credit-card/[id].tsx | — | ~9007 |
+| 12:35 | Created app/credit-card/[id].tsx | — | ~8998 |
+| 12:35 | Created app/credit-card/[id].tsx | — | ~9423 |
+| 12:35 | Created app/credit-card/[id].tsx | — | ~9422 |
+| 12:35 | Created app/credit-card/[id].tsx | — | ~9428 |
+| 12:35 | Created app/_layout.tsx | — | ~5025 |
+| 12:35 | Edited __tests__/creditCard.test.ts | expanded (+21 lines) | ~256 |
+| 12:35 | Created app/credit-card/[id].tsx | — | ~9422 |
+| 12:35 | Created app/credit-card/[id].tsx | — | ~9435 |
+| 12:35 | Created app/credit-card/[id].tsx | — | ~9461 |
+| 12:36 | Session end: 32 writes across 7 files (useChatContext.ts, connected-accounts.tsx, useDashboardData.ts, creditCard.test.ts, trueLayer.ts) | 17 reads | ~207984 tok |
+| 12:36 | Session end: 32 writes across 7 files (useChatContext.ts, connected-accounts.tsx, useDashboardData.ts, creditCard.test.ts, trueLayer.ts) | 17 reads | ~207984 tok |
+| 12:40 | Session end: 32 writes across 7 files (useChatContext.ts, connected-accounts.tsx, useDashboardData.ts, creditCard.test.ts, trueLayer.ts) | 17 reads | ~207984 tok |
+| 12:41 | Edited app/connected-accounts.tsx | reduced (-24 lines) | ~78 |
+| 12:41 | Edited app/connected-accounts.tsx | 3→1 lines | ~23 |
+| 12:41 | Edited app/connected-accounts.tsx | inline fix | ~23 |
+| 12:42 | Session end: 35 writes across 7 files (useChatContext.ts, connected-accounts.tsx, useDashboardData.ts, creditCard.test.ts, trueLayer.ts) | 17 reads | ~215493 tok |
+| 12:42 | Session end: 35 writes across 7 files (useChatContext.ts, connected-accounts.tsx, useDashboardData.ts, creditCard.test.ts, trueLayer.ts) | 17 reads | ~215493 tok |
+| 12:45 | Session end: 35 writes across 7 files (useChatContext.ts, connected-accounts.tsx, useDashboardData.ts, creditCard.test.ts, trueLayer.ts) | 17 reads | ~215493 tok |
+| 12:47 | Session end: 35 writes across 7 files (useChatContext.ts, connected-accounts.tsx, useDashboardData.ts, creditCard.test.ts, trueLayer.ts) | 17 reads | ~215493 tok |
+| 12:58 | Session end: 35 writes across 7 files (useChatContext.ts, connected-accounts.tsx, useDashboardData.ts, creditCard.test.ts, trueLayer.ts) | 17 reads | ~215493 tok |
+| 13:00 | Edited app/_layout.tsx | inline fix | ~23 |
+| 13:00 | Edited app/_layout.tsx | CSS: union, action | ~471 |
+| 13:00 | Edited app/_layout.tsx | added error handling | ~598 |
+| 13:00 | Edited hooks/useChatContext.ts | 6→8 lines | ~238 |
+| 13:00 | Edited lib/gemini_v2.ts | expanded (+6 lines) | ~407 |
+| 13:01 | Created __tests__/notifyCardPayments.test.ts | — | ~2278 |
+
+| 13:02 | card-due notifications: deep-link handler + Atlas surfacing + tests | app/_layout.tsx, hooks/useChatContext.ts, lib/gemini_v2.ts, __tests__/notifyCardPayments.test.ts, .wolf/cerebrum.md, .wolf/anatomy.md | 15/15 jest passing | ~9k |
+| 13:02 | Edited app/_layout.tsx | inline fix | ~26 |
+| 13:03 | Edited app/_layout.tsx | inline fix | ~18 |
+
+## Session: 2026-05-11 13:03
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+
+## Session: 2026-05-11 13:04
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+| 13:04 | Created app/(tabs)/profile.tsx | — | ~19726 |
+| 13:04 | Created app/(tabs)/profile.tsx | — | ~19949 |
+| 13:04 | Created app/(tabs)/profile.tsx | — | ~20054 |
+| 13:04 | Created app/(tabs)/profile.tsx | — | ~21007 |
+| 13:05 | Created app/(tabs)/profile.tsx | — | ~22508 |
+| 13:05 | Created app/(tabs)/profile.tsx | — | ~23001 |
+| 13:05 | Created app/(tabs)/profile.tsx | — | ~23003 |
+| 13:05 | Created app/(tabs)/profile.tsx | — | ~23026 |
+| 13:05 | Created app/(tabs)/profile.tsx | — | ~23019 |
+| 13:05 | Created app/(tabs)/profile.tsx | — | ~23062 |
+| 13:05 | Created app/(tabs)/profile.tsx | — | ~23060 |
+| 13:05 | Created app/(tabs)/profile.tsx | — | ~23119 |
+| 13:05 | Created app/(tabs)/profile.tsx | — | ~23092 |
+| 13:05 | Created app/(tabs)/profile.tsx | — | ~23130 |
+| 13:05 | Created app/(tabs)/profile.tsx | — | ~23090 |
+| 13:05 | Created app/(tabs)/profile.tsx | — | ~23084 |
+| 13:05 | Created app/(tabs)/profile.tsx | — | ~23084 |
+| 13:05 | Created app/(tabs)/profile.tsx | — | ~23082 |
+| 13:05 | Created app/(tabs)/index.tsx | — | ~14983 |
+| 13:05 | Created app/(tabs)/index.tsx | — | ~15000 |
+| 13:05 | Created app/(tabs)/index.tsx | — | ~15270 |
+| 13:05 | Created app/(tabs)/index.tsx | — | ~16612 |
+| 13:05 | Created app/(tabs)/profile.tsx | — | ~23077 |
+| 13:05 | Created app/(tabs)/profile.tsx | — | ~23087 |
+| 13:06 | Session end: 24 writes across 2 files (profile.tsx, index.tsx) | 5 reads | ~552843 tok |
+| 13:06 | Created app/(tabs)/index.tsx | — | ~16612 |
+| 13:06 | Created app/(tabs)/index.tsx | — | ~17567 |
+| 13:06 | Created app/(tabs)/index.tsx | — | ~16234 |
+| 13:06 | Created app/(tabs)/index.tsx | — | ~16236 |
+| 13:07 | Created app/(tabs)/index.tsx | — | ~16997 |
+| 13:07 | Session end: 29 writes across 2 files (profile.tsx, index.tsx) | 5 reads | ~636489 tok |
+| 13:15 | Session end: 29 writes across 2 files (profile.tsx, index.tsx) | 5 reads | ~636489 tok |
+
+## Session: 2026-05-11 13:19
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+| 13:31 | Created hooks/useCardInsights.ts | — | ~1789 |
+| 13:31 | Edited lib/gemini_v2.ts | expanded (+8 lines) | ~190 |
+| 13:31 | Edited lib/gemini_v2.ts | added nullish coalescing | ~198 |
+| 13:31 | Edited hooks/useChatContext.ts | expanded (+6 lines) | ~153 |
+| 13:31 | Edited hooks/useChatContext.ts | 2→4 lines | ~96 |
+| 13:31 | Edited hooks/useChatContext.ts | 13→14 lines | ~196 |
+| 13:31 | Edited hooks/useChatContext.ts | added 1 condition(s) | ~641 |
+| 13:31 | Edited hooks/useChatContext.ts | 5→7 lines | ~45 |
+| 13:31 | Edited hooks/useChatContext.ts | 4→6 lines | ~47 |
+| 13:32 | Edited hooks/useChatContext.ts | modified spend() | ~252 |
+| 13:32 | Edited hooks/useChatContext.ts | 2→4 lines | ~210 |
+| 13:32 | Edited hooks/useChatContext.ts | 2→3 lines | ~35 |
+| 13:32 | Edited app/(tabs)/chat.tsx | CSS: ts, cardSpend30dMinor, topCardCategory30d | ~119 |
+| 13:32 | Edited app/(tabs)/chat.tsx | 7→7 lines | ~113 |
+| 13:32 | Edited app/(tabs)/chat.tsx | CSS: id | ~103 |
+| 13:32 | Edited app/(tabs)/chat.tsx | added 1 condition(s) | ~589 |
+| 13:32 | Edited app/(tabs)/chat.tsx | 4→6 lines | ~72 |
+| 13:32 | Edited app/(tabs)/chat.tsx | CSS: card_spend_30d_minor, top_card_category_30d | ~120 |
+| 13:33 | Edited hooks/useDashboardData.ts | 8→13 lines | ~248 |
+| 13:33 | Edited hooks/useDashboardData.ts | 7→7 lines | ~97 |
+| 13:33 | Edited hooks/useDashboardData.ts | 6→7 lines | ~87 |
+| 13:33 | Edited hooks/useDashboardData.ts | added 2 condition(s) | ~684 |
+| 13:33 | Edited app/(tabs)/index.tsx | added 1 import(s) | ~34 |
+| 13:33 | Edited app/(tabs)/index.tsx | added nullish coalescing | ~167 |
+| 13:33 | Edited app/(tabs)/index.tsx | 28→33 lines | ~322 |
+| 13:33 | Edited app/(tabs)/index.tsx | expanded (+6 lines) | ~57 |
+| 13:34 | Created __tests__/useCardInsights.test.ts | — | ~2144 |
+
+## Session: 2026-05-11 13:34 (Card Insights wiring)
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+| 13:50 | Card Insights shared hook + Atlas/dashboard integration: created useCardInsights (canonical CardInsights type, 5-min cache, error preserves data), extended Atlas context with card_spend_30d_minor + top_card_category_30d, added topCategory30d to dashboard creditSummary + insight chip on credit tile, 7-case test suite. | hooks/useCardInsights.ts (new), __tests__/useCardInsights.test.ts (new), lib/gemini_v2.ts, hooks/useChatContext.ts, hooks/useDashboardData.ts, app/(tabs)/chat.tsx, app/(tabs)/index.tsx | All 7 hook tests pass, no new TS errors | ~9000 |
+
+## Session: 2026-05-11 13:34 (Card Insights wiring)
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+| 13:50 | Card Insights shared hook + Atlas/dashboard integration: created useCardInsights (canonical CardInsights type, 5-min cache, error preserves data), extended Atlas context with card_spend_30d_minor + top_card_category_30d, added topCategory30d to dashboard creditSummary + insight chip on credit tile, 7-case test suite. | hooks/useCardInsights.ts (new), __tests__/useCardInsights.test.ts (new), lib/gemini_v2.ts, hooks/useChatContext.ts, hooks/useDashboardData.ts, app/(tabs)/chat.tsx, app/(tabs)/index.tsx | All 7 hook tests pass, no new TS errors | ~9000 |
+
+## Session: 2026-05-11 13:35
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+| 13:35 | Created supabase/functions/truelayer-sync/index.ts | — | ~5414 |
+| 13:35 | Created supabase/migrations/20260513000000_bank_account_balance_snapshots.sql | — | ~285 |
+| 13:35 | Created app/credit-card/[id].tsx | — | ~9511 |
+| 13:35 | Created app/credit-card/[id].tsx | — | ~9977 |
+| 13:35 | Created app/credit-card/[id].tsx | — | ~10267 |
+| 13:35 | Created app/credit-card/[id].tsx | — | ~10290 |
+| 13:36 | Created app/credit-card/[id].tsx | — | ~10808 |
+| 13:36 | Created app/credit-card/[id].tsx | — | ~14807 |
+| 13:36 | Created supabase/functions/card-insights/index.ts | — | ~3024 |
+| 13:36 | Created app/credit-card/[id].tsx | — | ~14797 |
+| 13:36 | Created app/credit-card/[id].tsx | — | ~14757 |
+| 13:36 | Created app/credit-card/[id].tsx | — | ~14762 |
+| 13:36 | Created app/credit-card/[id].tsx | — | ~15744 |
+| 13:37 | Created app/credit-card/[id].tsx | — | ~15738 |
+| 13:37 | Created app/connected-accounts.tsx | — | ~9412 |
+| 13:37 | Created app/credit-card/[id].tsx | — | ~15737 |
+| 13:37 | Session end: 16 writes across 4 files (index.ts, 20260513000000_bank_account_balance_snapshots.sql, [id].tsx, connected-accounts.tsx) | 14 reads | ~200447 tok |
+| 13:38 | Session end: 16 writes across 4 files (index.ts, 20260513000000_bank_account_balance_snapshots.sql, [id].tsx, connected-accounts.tsx) | 14 reads | ~200447 tok |
+| 13:38 | Session end: 16 writes across 4 files (index.ts, 20260513000000_bank_account_balance_snapshots.sql, [id].tsx, connected-accounts.tsx) | 14 reads | ~200447 tok |
+| 13:38 | Session end: 16 writes across 4 files (index.ts, 20260513000000_bank_account_balance_snapshots.sql, [id].tsx, connected-accounts.tsx) | 14 reads | ~200447 tok |
+| 14:01 | Session end: 16 writes across 4 files (index.ts, 20260513000000_bank_account_balance_snapshots.sql, [id].tsx, connected-accounts.tsx) | 14 reads | ~200447 tok |
+| 14:03 | Edited app/_layout.tsx | CSS: alertType, validAlertTypes | ~992 |
+| 14:03 | Edited hooks/useChatContext.ts | expanded (+16 lines) | ~526 |
+| 14:03 | Edited hooks/useChatContext.ts | 2→3 lines | ~68 |
+| 14:03 | Edited hooks/useChatContext.ts | added nullish coalescing | ~612 |
+| 14:03 | Edited hooks/useChatContext.ts | 22→23 lines | ~152 |
+| 14:03 | Edited hooks/useChatContext.ts | 8→9 lines | ~72 |
+| 14:03 | Edited hooks/useChatContext.ts | modified join() | ~420 |
+| 14:03 | Edited hooks/useChatContext.ts | 2→3 lines | ~34 |
+| 14:04 | Edited lib/gemini_v2.ts | expanded (+10 lines) | ~163 |
+| 14:04 | Edited lib/gemini_v2.ts | expanded (+12 lines) | ~298 |
+| 14:04 | Edited app/(tabs)/chat.tsx | expanded (+9 lines) | ~189 |
+| 14:04 | Edited app/(tabs)/chat.tsx | 2→4 lines | ~88 |
+| 14:04 | Edited app/(tabs)/chat.tsx | CSS: ascending | ~293 |
+| 14:04 | Edited app/(tabs)/chat.tsx | expanded (+28 lines) | ~585 |
+| 14:04 | Edited app/(tabs)/chat.tsx | 3→4 lines | ~44 |
+| 14:04 | Edited app/(tabs)/chat.tsx | CSS: active_card_alerts | ~70 |
+| 14:05 | Created __tests__/cardAlerts.test.ts | — | ~4792 |
+| 14:05 | Created app/(tabs)/profile.tsx | — | ~23110 |
+| 14:05 | Created app/(tabs)/profile.tsx | — | ~23416 |
+| 14:05 | Created app/(tabs)/profile.tsx | — | ~23526 |
+| 14:05 | Created app/(tabs)/profile.tsx | — | ~23594 |
+| 14:06 | Created app/(tabs)/profile.tsx | — | ~23992 |
+| 14:06 | Created app/(tabs)/profile.tsx | — | ~24090 |
+| 14:06 | Created app/(tabs)/profile.tsx | — | ~24088 |
+| 14:06 | Created app/(tabs)/profile.tsx | — | ~24142 |
+| 14:06 | Created app/(tabs)/profile.tsx | — | ~24142 |
+| 14:06 | Created app/(tabs)/profile.tsx | — | ~27017 |
+| 14:06 | Created supabase/migrations/20260514000000_smart_card_alerts.sql | — | ~599 |
+| 14:06 | Session end: 44 writes across 11 files (index.ts, 20260513000000_bank_account_balance_snapshots.sql, [id].tsx, connected-accounts.tsx, _layout.tsx) | 25 reads | ~535353 tok |
+| 14:06 | Created app/(tabs)/index.tsx | — | ~17915 |
+| 14:06 | Created app/(tabs)/index.tsx | — | ~18838 |
+| 14:07 | Created app/(tabs)/index.tsx | — | ~19148 |
+| 14:07 | Session end: 47 writes across 12 files (index.ts, 20260513000000_bank_account_balance_snapshots.sql, [id].tsx, connected-accounts.tsx, _layout.tsx) | 25 reads | ~591254 tok |
+| 14:07 | Created supabase/functions/notify-card-alerts/index.ts | — | ~6305 |
+| 14:30 | Smart Card Alerts client-side wiring: card_alert deep-link in app/_layout.tsx, active_card_alerts in useChatContext+gemini_v2+chat.tsx fetchContext+CARD ALERTS system-prompt section, new __tests__/cardAlerts.test.ts (30 tests pass), wolf cerebrum+anatomy updates | _layout.tsx, useChatContext.ts, gemini_v2.ts, chat.tsx, cardAlerts.test.ts, cerebrum.md, anatomy.md | ok | ~15k |
+| 14:07 | Created supabase/migrations/20260514000001_notify_card_alerts_cron.sql | — | ~354 |
+| 14:08 | Session end: 49 writes across 13 files (index.ts, 20260513000000_bank_account_balance_snapshots.sql, [id].tsx, connected-accounts.tsx, _layout.tsx) | 27 reads | ~597938 tok |
+| 14:09 | Session end: 49 writes across 13 files (index.ts, 20260513000000_bank_account_balance_snapshots.sql, [id].tsx, connected-accounts.tsx, _layout.tsx) | 27 reads | ~597938 tok |
+| 14:14 | Session end: 49 writes across 13 files (index.ts, 20260513000000_bank_account_balance_snapshots.sql, [id].tsx, connected-accounts.tsx, _layout.tsx) | 28 reads | ~600082 tok |
+| 14:15 | Created hooks/useCashflowSummary.ts | — | ~1963 |
+| 14:16 | Created __tests__/useCashflowSummary.test.ts | — | ~2448 |
+| 14:16 | Edited lib/gemini_v2.ts | modified and() | ~318 |
+| 14:16 | Edited lib/gemini_v2.ts | expanded (+16 lines) | ~442 |
+| 14:16 | Edited hooks/useChatContext.ts | added error handling | ~459 |
+| 14:16 | Edited hooks/useChatContext.ts | expanded (+9 lines) | ~138 |
+| 14:17 | Edited hooks/useChatContext.ts | 1→6 lines | ~137 |
+| 14:17 | Edited hooks/useChatContext.ts | added optional chaining | ~233 |
+| 14:17 | Edited hooks/useChatContext.ts | 4→9 lines | ~60 |
+| 14:17 | Edited hooks/useChatContext.ts | 4→9 lines | ~70 |
+| 14:17 | Edited hooks/useChatContext.ts | expanded (+18 lines) | ~623 |
+| 14:17 | Edited app/(tabs)/chat.tsx | expanded (+8 lines) | ~175 |
+| 14:17 | Edited app/(tabs)/chat.tsx | added error handling | ~399 |
+| 14:18 | Edited app/(tabs)/chat.tsx | expanded (+14 lines) | ~752 |
+| 14:18 | Edited app/(tabs)/chat.tsx | 4→9 lines | ~181 |
+| 14:18 | Edited app/(tabs)/calendar.tsx | added 1 import(s) | ~138 |
+| 14:18 | Edited app/(tabs)/calendar.tsx | modified PaydayCalendar() | ~34 |
+| 14:18 | Edited app/(tabs)/calendar.tsx | CSS: opacity | ~266 |
+| 14:18 | Edited app/(tabs)/calendar.tsx | expanded (+19 lines) | ~181 |
+| 14:19 | Edited __tests__/useCashflowSummary.test.ts | expanded (+9 lines) | ~258 |
+| 14:19 | Created app/(tabs)/index.tsx | — | ~19782 |
+| 14:20 | Created app/cashflow.tsx | — | ~7197 |
+| 14:20 | Created app/(tabs)/index.tsx | — | ~20568 |
+| 14:20 | Created app/cashflow.tsx | — | ~7179 |
+| 14:20 | Created app/cashflow.tsx | — | ~7222 |
+| 14:20 | Built Cashflow Hub shared hook + Atlas integration | hooks/useCashflowSummary.ts, __tests__/useCashflowSummary.test.ts, lib/gemini_v2.ts, hooks/useChatContext.ts, app/(tabs)/chat.tsx, app/(tabs)/calendar.tsx | 7/7 tests pass, tsc clean | ~3000 |
+| 14:20 | Created app/cashflow.tsx | — | ~7236 |
+| 14:20 | Created app/cashflow.tsx | — | ~7269 |
+| 14:20 | Created app/cashflow.tsx | — | ~7274 |
+| 14:20 | Created app/(tabs)/index.tsx | — | ~21020 |
+| 14:20 | Created app/_layout.tsx | — | ~6331 |
+| 14:20 | Created app/cashflow.tsx | — | ~7268 |
+| 14:20 | Created app/cashflow.tsx | — | ~7313 |
+| 14:20 | Created app/cashflow.tsx | — | ~7284 |
+| 14:20 | Created app/(tabs)/index.tsx | — | ~21015 |
+| 14:20 | Created app/cashflow.tsx | — | ~7278 |
+| 14:20 | Created app/cashflow.tsx | — | ~7284 |
+| 14:20 | Created supabase/functions/cashflow-summary/index.ts | — | ~6040 |
+| 14:20 | Session end: 86 writes across 17 files (index.ts, 20260513000000_bank_account_balance_snapshots.sql, [id].tsx, connected-accounts.tsx, _layout.tsx) | 39 reads | ~827456 tok |
+| 14:21 | Session end: 86 writes across 17 files (index.ts, 20260513000000_bank_account_balance_snapshots.sql, [id].tsx, connected-accounts.tsx, _layout.tsx) | 39 reads | ~827456 tok |
+| 14:21 | Session end: 86 writes across 17 files (index.ts, 20260513000000_bank_account_balance_snapshots.sql, [id].tsx, connected-accounts.tsx, _layout.tsx) | 39 reads | ~827456 tok |
+| 14:21 | Edited app/(tabs)/index.tsx | inline fix | ~15 |
+| 14:21 | Edited app/(tabs)/index.tsx | inline fix | ~16 |
+| 14:21 | Edited app/(tabs)/index.tsx | inline fix | ~29 |
+| 14:22 | Edited app/(tabs)/calendar.tsx | inline fix | ~15 |
+| 14:22 | Edited app/(tabs)/calendar.tsx | inline fix | ~14 |
+| 14:23 | Session end: 91 writes across 17 files (index.ts, 20260513000000_bank_account_balance_snapshots.sql, [id].tsx, connected-accounts.tsx, _layout.tsx) | 39 reads | ~829773 tok |
+| 14:29 | Session end: 91 writes across 17 files (index.ts, 20260513000000_bank_account_balance_snapshots.sql, [id].tsx, connected-accounts.tsx, _layout.tsx) | 39 reads | ~829773 tok |
+| 14:30 | Created hooks/useNetWorth.ts | — | ~2138 |
+| 14:31 | Created __tests__/useNetWorth.test.ts | — | ~2508 |
+| 14:31 | Edited lib/gemini_v2.ts | modified and() | ~367 |
+| 14:31 | Edited lib/gemini_v2.ts | modified order() | ~322 |
+| 14:31 | Edited lib/gemini_v2.ts | expanded (+22 lines) | ~527 |
+| 14:31 | Edited hooks/useChatContext.ts | added 1 import(s) | ~114 |
+| 14:31 | Created supabase/functions/net-worth/index.ts | — | ~3280 |
+| 14:31 | Edited hooks/useChatContext.ts | added 2 condition(s) | ~528 |
+| 14:31 | Created app/(tabs)/index.tsx | — | ~21732 |
+| 14:31 | Edited hooks/useChatContext.ts | expanded (+10 lines) | ~217 |
+| 14:32 | Edited hooks/useChatContext.ts | 2→7 lines | ~179 |
+| 14:32 | Created app/(tabs)/index.tsx | — | ~22207 |
+| 14:32 | Created app/(tabs)/index.tsx | — | ~22468 |
+| 14:32 | Edited hooks/useChatContext.ts | added 1 condition(s) | ~381 |
+| 14:32 | Session end: 105 writes across 19 files (index.ts, 20260513000000_bank_account_balance_snapshots.sql, [id].tsx, connected-accounts.tsx, _layout.tsx) | 43 reads | ~923385 tok |
+| 14:32 | Edited hooks/useChatContext.ts | 4→9 lines | ~61 |
+| 14:32 | Created app/net-worth.tsx | — | ~6991 |
+| 14:32 | Created app/_layout.tsx | — | ~6342 |
+| 14:32 | Session end: 108 writes across 20 files (index.ts, 20260513000000_bank_account_balance_snapshots.sql, [id].tsx, connected-accounts.tsx, _layout.tsx) | 44 reads | ~936779 tok |
+| 14:32 | Edited hooks/useChatContext.ts | 3→8 lines | ~64 |
+| 14:32 | Created app/net-worth.tsx | — | ~6991 |
+| 14:32 | Created app/net-worth.tsx | — | ~6991 |
+| 14:32 | Created app/net-worth.tsx | — | ~7006 |
+| 14:32 | Edited hooks/useChatContext.ts | added nullish coalescing | ~837 |
+| 14:32 | Session end: 113 writes across 20 files (index.ts, 20260513000000_bank_account_balance_snapshots.sql, [id].tsx, connected-accounts.tsx, _layout.tsx) | 44 reads | ~958668 tok |
+| 14:32 | Edited hooks/useChatContext.ts | 7→9 lines | ~67 |
+| 14:33 | Edited app/(tabs)/chat.tsx | CSS: data, chatNetWorthCache, window | ~502 |
+| 14:33 | Edited app/(tabs)/chat.tsx | added 1 import(s) | ~39 |
+| 14:33 | Edited app/(tabs)/chat.tsx | expanded (+9 lines) | ~193 |
+| 14:33 | Edited app/(tabs)/chat.tsx | expanded (+10 lines) | ~404 |
+| 14:33 | Edited app/(tabs)/chat.tsx | 6→11 lines | ~135 |
+| 14:33 | Edited app/(tabs)/chat.tsx | added nullish coalescing | ~238 |
+| 14:35 | Net Worth Hub: shared hook + Atlas integration + tests | hooks/useNetWorth.ts, __tests__/useNetWorth.test.ts, lib/gemini_v2.ts, hooks/useChatContext.ts, app/(tabs)/chat.tsx | created hook, 7 tests, 5 atlas fields, urgent_action_needed=net_worth_declining (<-10% over 30d) | ~12000 |
