@@ -2,8 +2,8 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Haptics from 'expo-haptics';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useRouter } from 'expo-router';
-import { Calendar as CalendarIcon, Check, ChevronDown, Crown, Download, ExternalLink, MessageCircle, Plus, Shield } from 'lucide-react-native';
-import { useEffect, useMemo, useState } from 'react';
+import { Bell, Calendar as CalendarIcon, Check, ChevronDown, CreditCard, Crown, Download, ExternalLink, MessageCircle, Plus, Shield } from 'lucide-react-native';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
     ActivityIndicator,
     Alert,
@@ -60,6 +60,24 @@ const PAY_FREQUENCIES = [
     { label: 'Irregular', value: 'ondemand' },
 ] as const;
 
+const CARD_LEAD_CHIP_VALUES = [14, 7, 3, 1, 0] as const;
+type CardLeadChipValue = (typeof CARD_LEAD_CHIP_VALUES)[number];
+const DEFAULT_CARD_LEAD_DAYS: CardLeadChipValue[] = [7, 3, 1];
+
+function normalizeCardLeadDays(raw: unknown): CardLeadChipValue[] {
+    const allowed = new Set<number>([...CARD_LEAD_CHIP_VALUES]);
+    if (!Array.isArray(raw)) {
+        return [...DEFAULT_CARD_LEAD_DAYS];
+    }
+    const nums = raw.filter((x): x is number => typeof x === 'number' && Number.isInteger(x) && x >= 0 && x <= 30 && allowed.has(x));
+    const uniq = [...new Set(nums)];
+    const ordered = CARD_LEAD_CHIP_VALUES.filter((v) => uniq.includes(v));
+    if (ordered.length === 0) {
+        return [...DEFAULT_CARD_LEAD_DAYS];
+    }
+    return ordered.slice(0, 5);
+}
+
 export default function Profile() {
     const { user } = useAuth();
     const { setCurrency: setCurrencyContext } = useCurrency();
@@ -90,6 +108,13 @@ export default function Profile() {
     const [shakeToLogEnabled, setShakeToLogEnabled] = useState(false);
     const [biometricLockEnabled, setBiometricLockEnabledState] = useState(true);
     const [siriSheetOpen, setSiriSheetOpen] = useState(false);
+
+    const [notifyCardDue, setNotifyCardDue] = useState(true);
+    const [cardDueLeadDays, setCardDueLeadDays] = useState<CardLeadChipValue[]>([...DEFAULT_CARD_LEAD_DAYS]);
+    const [cardPrefsLoading, setCardPrefsLoading] = useState(false);
+    const [cardPrefsError, setCardPrefsError] = useState<string | null>(null);
+    const cardPrefsHydratedRef = useRef(false);
+    const skipNextCardPrefsPersistRef = useRef(false);
 
     useEffect(() => {
         getShakeEnabled().then(setShakeToLogEnabled);
@@ -142,6 +167,107 @@ export default function Profile() {
         }
         fetchProfile();
     }, [user]);
+
+    useEffect(() => {
+        let cancelled = false;
+
+        async function fetchCardNotificationPrefs() {
+            if (!user?.id) {
+                setNotifyCardDue(true);
+                setCardDueLeadDays([...DEFAULT_CARD_LEAD_DAYS]);
+                cardPrefsHydratedRef.current = false;
+                setCardPrefsLoading(false);
+                return;
+            }
+
+            setCardPrefsLoading(true);
+            cardPrefsHydratedRef.current = false;
+
+            const { data, error } = await supabase
+                .from('user_notification_prefs')
+                .select('notify_card_due, card_due_lead_days')
+                .eq('user_id', user.id)
+                .maybeSingle();
+
+            if (cancelled) return;
+
+            type CardPrefCols = {
+                notify_card_due: boolean | null;
+                card_due_lead_days: number[] | null;
+            };
+
+            if (error) {
+                console.error('[profile] card notification prefs load:', error.message);
+                setNotifyCardDue(true);
+                setCardDueLeadDays([...DEFAULT_CARD_LEAD_DAYS]);
+                setCardPrefsError('Could not load reminder settings.');
+            } else if (!data) {
+                setNotifyCardDue(true);
+                setCardDueLeadDays([...DEFAULT_CARD_LEAD_DAYS]);
+                setCardPrefsError(null);
+            } else {
+                const row = data as CardPrefCols;
+                setNotifyCardDue(row.notify_card_due ?? true);
+                setCardDueLeadDays(normalizeCardLeadDays(row.card_due_lead_days));
+                setCardPrefsError(null);
+            }
+
+            if (cancelled) return;
+
+            setCardPrefsLoading(false);
+            cardPrefsHydratedRef.current = true;
+            skipNextCardPrefsPersistRef.current = true;
+        }
+
+        void fetchCardNotificationPrefs();
+
+        return () => {
+            cancelled = true;
+        };
+    }, [user?.id]);
+
+    useEffect(() => {
+        if (!user?.id || !cardPrefsHydratedRef.current) return;
+        if (skipNextCardPrefsPersistRef.current) {
+            skipNextCardPrefsPersistRef.current = false;
+            return;
+        }
+
+        const handle = setTimeout(() => {
+            void (async () => {
+                setCardPrefsError(null);
+                const payload = {
+                    user_id: user.id,
+                    notify_card_due: notifyCardDue,
+                    card_due_lead_days: cardDueLeadDays,
+                };
+                const { error } = await supabase
+                    .from('user_notification_prefs')
+                    .upsert(payload, { onConflict: 'user_id' });
+
+                if (error) {
+                    console.error('[profile] card notification prefs save:', error.message);
+                    setCardPrefsError('Could not save reminder settings. Try again.');
+                }
+            })();
+        }, 400);
+
+        return () => clearTimeout(handle);
+    }, [notifyCardDue, cardDueLeadDays, user?.id]);
+
+    const toggleCardLeadChip = (value: CardLeadChipValue) => {
+        setCardDueLeadDays((prev) => {
+            const next = new Set(prev);
+            if (next.has(value)) {
+                if (next.size <= 1) return prev;
+                next.delete(value);
+            } else {
+                next.add(value);
+            }
+            return CARD_LEAD_CHIP_VALUES.filter((v) => next.has(v));
+        });
+        Haptics.selectionAsync().catch(() => {});
+    };
 
     // Calculate next payday reactively
     const nextPayday = useMemo(() => {
@@ -1009,6 +1135,101 @@ export default function Profile() {
                     </Pressable>
                 </View>
 
+                {/* Notifications — Card payment reminders */}
+                <View style={styles.section}>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 8 }}>
+                        <View style={{ backgroundColor: '#10B98115', padding: 6, borderRadius: 8 }}>
+                            <Bell size={18} color="#10B981" />
+                        </View>
+                        <Text style={styles.sectionTitle}>Notifications</Text>
+                    </View>
+                    <Text style={styles.sectionDescription}>
+                        Choose when we remind you about upcoming credit card payments.
+                    </Text>
+
+                    <View
+                        style={[
+                            styles.toggleRow,
+                            notifyCardDue ? styles.toggleRowFlushBottom : null,
+                            { marginBottom: notifyCardDue ? 0 : 20 },
+                        ]}
+                    >
+                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, flex: 1 }}>
+                            <CreditCard size={18} color="#10B981" accessible={false} />
+                            <Text style={[styles.toggleLabel, { marginBottom: 0 }]}>Card Payment Reminders</Text>
+                        </View>
+                        {cardPrefsLoading ? (
+                            <ActivityIndicator color="#10B981" />
+                        ) : (
+                            <Switch
+                                value={notifyCardDue}
+                                onValueChange={(v) => {
+                                    setNotifyCardDue(v);
+                                    Haptics.selectionAsync().catch(() => {});
+                                }}
+                                trackColor={{ false: '#333333', true: '#10B981' }}
+                                thumbColor={notifyCardDue ? '#FFFFFF' : '#666666'}
+                                accessible={true}
+                                accessibilityRole="switch"
+                                accessibilityLabel="Card payment reminders"
+                            />
+                        )}
+                    </View>
+
+                    {notifyCardDue && (
+                        <>
+                            <View style={styles.notificationSubCard}>
+                                <Text style={styles.notificationLeadCaption}>
+                                    Notify me this many days before a payment is due:
+                                </Text>
+                                <ScrollView
+                                    horizontal
+                                    showsHorizontalScrollIndicator={false}
+                                    contentContainerStyle={styles.cardLeadChipScroll}
+                                >
+                                    {CARD_LEAD_CHIP_VALUES.map((value) => {
+                                        const selected = cardDueLeadDays.includes(value);
+                                        const label = value === 0 ? 'Day of' : String(value);
+                                        return (
+                                            <Pressable
+                                                key={value}
+                                                onPress={() => toggleCardLeadChip(value)}
+                                                style={[
+                                                    styles.cardLeadChip,
+                                                    selected && styles.cardLeadChipSelected,
+                                                ]}
+                                                disabled={cardPrefsLoading}
+                                                accessibilityRole="button"
+                                                accessibilityState={{ selected }}
+                                                accessibilityLabel={
+                                                    value === 0
+                                                        ? 'Day of payment due'
+                                                        : `${value} days before payment due`
+                                                }
+                                            >
+                                                <Text
+                                                    style={[
+                                                        styles.cardLeadChipText,
+                                                        selected && styles.cardLeadChipTextSelected,
+                                                    ]}
+                                                >
+                                                    {label}
+                                                </Text>
+                                            </Pressable>
+                                        );
+                                    })}
+                                </ScrollView>
+                            </View>
+                        </>
+                    )}
+
+                    {cardPrefsError ? (
+                        <View style={styles.inlineErrorToast}>
+                            <Text style={styles.inlineErrorToastText}>{cardPrefsError}</Text>
+                        </View>
+                    ) : null}
+                </View>
+
                 {/* Export Section */}
                 <View style={styles.section}>
                     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 8 }}>
@@ -1535,6 +1756,11 @@ const styles = StyleSheet.create({
         borderWidth: 1,
         borderColor: '#222222',
     },
+    toggleRowFlushBottom: {
+        borderBottomLeftRadius: 0,
+        borderBottomRightRadius: 0,
+        marginBottom: 0,
+    },
     toggleLabel: {
         fontSize: 14,
         color: '#FFFFFF',
@@ -1682,5 +1908,67 @@ const styles = StyleSheet.create({
         color: '#9CA3AF',
         fontFamily: 'Inter_400Regular',
         lineHeight: 15,
+    },
+
+    notificationSubCard: {
+        backgroundColor: '#111827',
+        borderLeftWidth: 1,
+        borderRightWidth: 1,
+        borderBottomWidth: 1,
+        borderColor: '#222222',
+        borderBottomLeftRadius: 12,
+        borderBottomRightRadius: 12,
+        paddingHorizontal: 16,
+        paddingTop: 14,
+        paddingBottom: 16,
+        marginBottom: 0,
+        marginTop: -1,
+    },
+    notificationLeadCaption: {
+        fontSize: 11,
+        color: '#666666',
+        fontFamily: 'Inter_400Regular',
+        marginBottom: 12,
+    },
+    cardLeadChipScroll: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 8,
+        paddingRight: 4,
+    },
+    cardLeadChip: {
+        paddingVertical: 8,
+        paddingHorizontal: 14,
+        borderRadius: 999,
+        borderWidth: 1,
+        borderColor: '#374151',
+        backgroundColor: 'transparent',
+    },
+    cardLeadChipSelected: {
+        backgroundColor: '#10B981',
+        borderColor: '#10B981',
+    },
+    cardLeadChipText: {
+        fontSize: 13,
+        fontWeight: '600',
+        color: '#D1D5DB',
+        fontFamily: 'Inter_600SemiBold',
+    },
+    cardLeadChipTextSelected: {
+        color: '#000000',
+    },
+    inlineErrorToast: {
+        marginTop: 12,
+        backgroundColor: 'rgba(239, 68, 68, 0.12)',
+        borderRadius: 10,
+        borderWidth: 1,
+        borderColor: 'rgba(239, 68, 68, 0.35)',
+        paddingVertical: 10,
+        paddingHorizontal: 12,
+    },
+    inlineErrorToastText: {
+        fontSize: 13,
+        color: '#FCA5A5',
+        fontFamily: 'Inter_400Regular',
     },
 });
