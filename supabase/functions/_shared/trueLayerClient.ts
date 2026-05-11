@@ -76,6 +76,36 @@ export interface TLBalance {
     update_timestamp: string;
 }
 
+export interface TLCard {
+    account_id: string;
+    card_network: string;
+    card_type: string;
+    currency: string;
+    display_name: string;
+    partial_card_number: string;
+    name_on_card?: string;
+    valid_from?: string;
+    valid_to?: string;
+    update_timestamp?: string;
+    provider: {
+        provider_id: string;
+        display_name: string;
+        logo_uri?: string;
+    };
+}
+
+export interface TLCardBalance {
+    currency: string;
+    available: number;
+    current: number;
+    credit_limit: number;
+    last_statement_balance?: number;
+    last_statement_date?: string;
+    payment_due?: number;
+    payment_due_date?: string;
+    update_timestamp: string;
+}
+
 export interface TLTransaction {
     transaction_id: string;
     timestamp: string;
@@ -187,6 +217,55 @@ export async function listTransactions(
     });
     if (!res.ok) {
         throw new Error(`TrueLayer transactions failed: ${res.status} ${await res.text()}`);
+    }
+    const json = await res.json();
+    return json.results ?? [];
+}
+
+// ─── Data: list cards on a connection ──────────────────────────────────────
+export async function listCards(accessToken: string): Promise<TLCard[]> {
+    const res = await fetch(`${TL_API_BASE}/data/v1/cards`, {
+        headers: { Authorization: `Bearer ${accessToken}` },
+    });
+    if (!res.ok) {
+        throw new Error(`TrueLayer cards fetch failed: ${res.status} ${await res.text()}`);
+    }
+    const json = await res.json();
+    return json.results ?? [];
+}
+
+// ─── Data: get balance for one card ────────────────────────────────────────
+export async function getCardBalance(
+    accessToken: string,
+    cardId: string,
+): Promise<TLCardBalance | null> {
+    const res = await fetch(
+        `${TL_API_BASE}/data/v1/cards/${cardId}/balance`,
+        { headers: { Authorization: `Bearer ${accessToken}` } },
+    );
+    if (!res.ok) {
+        throw new Error(`TrueLayer card balance failed: ${res.status} ${await res.text()}`);
+    }
+    const json = await res.json();
+    return (json.results ?? [])[0] ?? null;
+}
+
+// ─── Data: list transactions for one card ──────────────────────────────────
+export async function listCardTransactions(
+    accessToken: string,
+    cardId: string,
+    fromIso?: string,
+    toIso?: string,
+): Promise<TLTransaction[]> {
+    const params = new URLSearchParams();
+    if (fromIso) params.set('from', fromIso);
+    if (toIso) params.set('to', toIso);
+    const url = `${TL_API_BASE}/data/v1/cards/${cardId}/transactions${params.toString() ? `?${params}` : ''}`;
+    const res = await fetch(url, {
+        headers: { Authorization: `Bearer ${accessToken}` },
+    });
+    if (!res.ok) {
+        throw new Error(`TrueLayer card transactions failed: ${res.status} ${await res.text()}`);
     }
     const json = await res.json();
     return json.results ?? [];
