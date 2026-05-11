@@ -200,6 +200,10 @@ interface FinancialContext {
     cardsWithPaymentDueSoon: number;
     nextCardPaymentDate: string | null;
     nextCardPaymentMinor: number | null;
+    // 30-day card-spend aggregates — surfaces "where does my card money go"
+    // grounding fields to Atlas (see lib/gemini_v2.ts::AtlasFinancialContext).
+    cardSpend30dMinor: number;
+    topCardCategory30d: string | null;
 }
 
 export default function Chat() {
@@ -289,7 +293,7 @@ export default function Chat() {
                         // We only want non-hidden cards. balance_minor here is DEBT, not cash.
                         supabase
                             .from('bank_accounts')
-                            .select('balance_minor, credit_limit_minor, payment_due_date, minimum_payment_minor')
+                            .select('id, balance_minor, credit_limit_minor, payment_due_date, minimum_payment_minor')
                             .eq('user_id', user.id)
                             .eq('account_type', 'CREDIT_CARD')
                             .eq('is_hidden', false),
@@ -301,6 +305,7 @@ export default function Chat() {
                     const obligations = obligationsRes.data;
                     const subscriptions = subsRes.data ?? [];
                     const cards = (cardsRes.data ?? []) as Array<{
+                        id: string;
                         balance_minor: number | null;
                         credit_limit_minor: number | null;
                         payment_due_date: string | null;
@@ -405,6 +410,36 @@ export default function Chat() {
                     const nextCardPaymentDate: string | null = nextDueCard?.payment_due_date ?? null;
                     const nextCardPaymentMinor: number | null = nextDueCard?.minimum_payment_minor ?? null;
 
+                    // 30-day card-spend aggregates. Sum abs(amount) of negative
+                    // transactions tied to the non-hidden credit-card account IDs.
+                    const cardIds = cards.map(c => c.id).filter((id): id is string => !!id);
+                    let cardSpend30dMinor = 0;
+                    let topCardCategory30d: string | null = null;
+                    if (cardIds.length > 0) {
+                        const thirtyDaysAgo = new Date();
+                        thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
+                        const { data: cardTxData } = await supabase
+                            .from('transactions')
+                            .select('amount, category, bank_account_id')
+                            .eq('user_id', user.id)
+                            .in('bank_account_id', cardIds)
+                            .lt('amount', 0)
+                            .gte('created_at', thirtyDaysAgo.toISOString());
+                        const cardTx = (cardTxData ?? []) as Array<{
+                            amount: number;
+                            category: string | null;
+                        }>;
+                        const categoryTotals: Record<string, number> = {};
+                        for (const t of cardTx) {
+                            const minor = Math.round(Math.abs(Number(t.amount)) * 100);
+                            cardSpend30dMinor += minor;
+                            const cat = t.category || 'Other';
+                            categoryTotals[cat] = (categoryTotals[cat] || 0) + minor;
+                        }
+                        const sortedCats = Object.entries(categoryTotals).sort(([, a], [, b]) => b - a);
+                        topCardCategory30d = sortedCats[0]?.[0] ?? null;
+                    }
+
                     setContext({
                         walletBalance,
                         safeToSpend,
@@ -435,6 +470,8 @@ export default function Chat() {
                         cardsWithPaymentDueSoon,
                         nextCardPaymentDate,
                         nextCardPaymentMinor,
+                        cardSpend30dMinor,
+                        topCardCategory30d,
                     });
                 } catch (error) {
                     if (__DEV__) console.error('Error fetching context:', error);
@@ -742,6 +779,8 @@ export default function Chat() {
                         cards_with_payment_due_soon: context!.cardsWithPaymentDueSoon,
                         next_card_payment_date: context!.nextCardPaymentDate,
                         next_card_payment_minor: context!.nextCardPaymentMinor,
+                        card_spend_30d_minor: context!.cardSpend30dMinor,
+                        top_card_category_30d: context!.topCardCategory30d,
                     },
                     userMessage,
                 ),

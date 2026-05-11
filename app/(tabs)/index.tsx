@@ -28,6 +28,7 @@ import { DashboardTutorial } from '../../components/DashboardTutorial';
 import { TransactionBottomSheet } from '../../components/TransactionBottomSheet';
 import { WeeklyRecapModal } from '../../components/WeeklyRecapModal';
 import { NotificationPrePrompt } from '../../components/NotificationPrePrompt';
+import { CATEGORY_EMOJIS } from '../../constants/Categories';
 import { formatMoney } from '../../constants/Currencies';
 import { useAuth } from '../../context/AuthContext';
 import { useCurrency } from '../../context/CurrencyContext';
@@ -560,6 +561,13 @@ export default function DashboardScreen() {
         ? `${formatBalance(creditSummary.nextDueMinor, payCurrency)} · ${duePhrase}`
         : duePhrase;
 
+    // One-line "Insight" row showing the top spend category for the last 30
+    // days on the user's credit cards. Hidden entirely if we don't have data
+    // yet (no transactions tied to a card account_type).
+    const insightCategory = creditSummary.topCategory30d;
+    const showInsightRow = insightCategory != null;
+    const insightEmoji = insightCategory ? (CATEGORY_EMOJIS[insightCategory] ?? '💳') : '';
+
     creditTileEl = (
       <Pressable
         style={styles.creditTile}
@@ -624,6 +632,11 @@ export default function DashboardScreen() {
               </View>
             </View>
           </View>
+        ) : null}
+        {showInsightRow ? (
+          <Text style={styles.creditInsightRow} numberOfLines={1}>
+            💡 Most card spend on {insightEmoji} {insightCategory} this month
+          </Text>
         ) : null}
       </Pressable>
     );
@@ -1627,6 +1640,12 @@ const styles = StyleSheet.create({
   },
   creditDuePillTextAmber: {
     color: '#FDE68A',
+  },
+  creditInsightRow: {
+    marginTop: 12,
+    fontSize: 12.5,
+    color: '#D1D5DB',
+    fontFamily: 'Inter_500Medium',
   },
   // Pro upsell nudge
   nudgeBackdrop: {

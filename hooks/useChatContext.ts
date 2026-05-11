@@ -40,6 +40,12 @@ interface ChatContext {
     cardsWithPaymentDueSoon: number;
     nextCardPaymentDate: string | null;
     nextCardPaymentMinor: number | null;
+    // Last-30-day card-spend aggregates surfaced to Atlas so it grounds
+    // "where does my card money go?" answers in real numbers. Source: sum
+    // of abs(amount) of negative-amount transactions whose bank_account_id
+    // belongs to a non-hidden CREDIT_CARD account.
+    cardSpend30dMinor: number;
+    topCardCategory30d: string | null;
 }
 
 export function useChatContext(): ChatContext {
@@ -61,6 +67,8 @@ export function useChatContext(): ChatContext {
     const [cardsWithPaymentDueSoon, setCardsWithPaymentDueSoon] = useState(0);
     const [nextCardPaymentDate, setNextCardPaymentDate] = useState<string | null>(null);
     const [nextCardPaymentMinor, setNextCardPaymentMinor] = useState<number | null>(null);
+    const [cardSpend30dMinor, setCardSpend30dMinor] = useState(0);
+    const [topCardCategory30d, setTopCardCategory30d] = useState<string | null>(null);
 
     useEffect(() => {
         async function fetchContext() {
@@ -113,12 +121,13 @@ export function useChatContext(): ChatContext {
                 // balance_minor is DEBT for cards. Skip hidden cards.
                 const { data: cardsData } = await supabase
                     .from('bank_accounts')
-                    .select('balance_minor, credit_limit_minor, payment_due_date, minimum_payment_minor')
+                    .select('id, balance_minor, credit_limit_minor, payment_due_date, minimum_payment_minor')
                     .eq('user_id', user.id)
                     .eq('account_type', 'CREDIT_CARD')
                     .eq('is_hidden', false);
 
                 const cards = (cardsData ?? []) as Array<{
+                    id: string;
                     balance_minor: number | null;
                     credit_limit_minor: number | null;
                     payment_due_date: string | null;
@@ -145,6 +154,43 @@ export function useChatContext(): ChatContext {
                     .sort((a, b) => new Date(a.payment_due_date as string).getTime() - new Date(b.payment_due_date as string).getTime());
                 setNextCardPaymentDate(upcomingDue[0]?.payment_due_date ?? null);
                 setNextCardPaymentMinor(upcomingDue[0]?.minimum_payment_minor ?? null);
+
+                // 30-day card-spend aggregates. Sum abs(amount) of negative
+                // transactions tied to the non-hidden credit-card account IDs,
+                // and pick the category with the highest total. Source of
+                // truth for Atlas's "where does my card money go" framing.
+                const cardIds = cards.map(c => c.id).filter((id): id is string => !!id);
+                let totalCardSpendMinor = 0;
+                let topCategory: string | null = null;
+                if (cardIds.length > 0) {
+                    const thirtyDaysAgo = new Date();
+                    thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
+                    const { data: cardTxData } = await supabase
+                        .from('transactions')
+                        .select('amount, category, bank_account_id')
+                        .eq('user_id', user.id)
+                        .in('bank_account_id', cardIds)
+                        .lt('amount', 0)
+                        .gte('created_at', thirtyDaysAgo.toISOString());
+
+                    const cardTx = (cardTxData ?? []) as Array<{
+                        amount: number;
+                        category: string | null;
+                    }>;
+                    const categoryTotals: Record<string, number> = {};
+                    for (const t of cardTx) {
+                        // Convert major units (DB stores e.g. -12.50) to minor (pence/cents).
+                        const minor = Math.round(Math.abs(Number(t.amount)) * 100);
+                        totalCardSpendMinor += minor;
+                        const cat = t.category || 'Other';
+                        categoryTotals[cat] = (categoryTotals[cat] || 0) + minor;
+                    }
+                    const sortedCats = Object.entries(categoryTotals)
+                        .sort(([, a], [, b]) => b - a);
+                    topCategory = sortedCats[0]?.[0] ?? null;
+                }
+                setCardSpend30dMinor(totalCardSpendMinor);
+                setTopCardCategory30d(topCategory);
 
                 // Fetch spending. We need both calendar-month (for AI context
                 // like "you've spent X this month") AND pay-cycle (for the
@@ -232,6 +278,8 @@ export function useChatContext(): ChatContext {
         cardsWithPaymentDueSoon,
         nextCardPaymentDate,
         nextCardPaymentMinor,
+        cardSpend30dMinor,
+        topCardCategory30d,
     };
 }
 
@@ -252,6 +300,8 @@ export function buildSystemPrompt(context: ChatContext): string {
         cardsWithPaymentDueSoon,
         nextCardPaymentDate,
         nextCardPaymentMinor,
+        cardSpend30dMinor,
+        topCardCategory30d,
     } = context;
 
     const potsString = pots.length > 0
@@ -284,6 +334,10 @@ export function buildSystemPrompt(context: ChatContext): string {
         ? `Credit Cards: ${currencySymbol}${(totalCreditUsedMinor / 100).toFixed(2)} owed of ${currencySymbol}${(totalCreditLimitMinor / 100).toFixed(2)} limit${utilizationPct !== null ? ` (${utilizationPct}% utilization)` : ''}${cardsWithPaymentDueSoon > 0 ? `, ${cardsWithPaymentDueSoon} card(s) due in ≤14d` : ''}${nextCardPaymentDate ? `, next payment ${nextCardPaymentDate}${nextCardPaymentMinor != null ? ` (${currencySymbol}${(nextCardPaymentMinor / 100).toFixed(2)} min)` : ''}` : ''}`
         : 'Credit Cards: none linked';
 
+    const cardSpendSummary = cardSpend30dMinor > 0
+        ? `Card spend (last 30d): ${currencySymbol}${(cardSpend30dMinor / 100).toFixed(2)}${topCardCategory30d ? `, top category: ${topCardCategory30d}` : ''}`
+        : 'Card spend (last 30d): not enough data';
+
     const creditCardsRules = `
 CREDIT CARDS:
 - Credit-card balance is DEBT, not cash. Never describe a card's balance as "money you have".
@@ -291,7 +345,9 @@ CREDIT CARDS:
 - A card with payment_due_date within 7 days should be surfaced proactively.
 - When suggesting where to find money, paying down a card with high utilization is usually higher-leverage than topping up a low-yield pot.
 - If cards_with_payment_due_soon > 0 AND this is the user's first message of the day (no chat history yet today), OPEN the conversation by surfacing the impending payment(s) — name the card, the due date, and the minimum payment — BEFORE answering whatever else the user asked.
-- Once a card-due item has been surfaced in this session, do not repeat it unless the user asks; pivot to their actual question.`;
+- Once a card-due item has been surfaced in this session, do not repeat it unless the user asks; pivot to their actual question.
+- When the user asks about "spending", "where my money goes", or names a specific card, GROUND the answer in card_spend_30d and top_card_category_30d above — do not guess.
+- When card_spend_30d > 0, you may proactively mention the top category if it's relevant to the user's question (e.g. they're asking about cutting back).`;
 
     return `[SYSTEM CONTEXT - DO NOT REFERENCE DIRECTLY]
 Safe-to-Spend Today: ${currencySymbol}${safeToSpend.toFixed(2)}
@@ -300,6 +356,7 @@ Spent This Month: ${currencySymbol}${totalSpentThisMonth.toFixed(2)}
 Pots: ${potsString}
 Goals: ${goalsString}
 ${creditCardsSummary}
+${cardSpendSummary}
 Region: ${region || 'Not set'} | Currency: ${currencySymbol}${irregularGuidance}
 ${creditCardsRules}
 

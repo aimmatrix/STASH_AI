@@ -49,6 +49,11 @@ export interface CreditSummary {
     nextDueDate: string | null; // ISO date of earliest non-null payment_due_date
     nextDueMinor: number | null; // minimum_payment_minor of that earliest card (minor units)
     overdueCount: number;       // count of cards whose payment_due_date is in the past
+    // 30-day top-spend category across credit cards. Sum of abs(amount) of
+    // negative-amount transactions on non-hidden CREDIT_CARD bank_account_ids,
+    // grouped by category. Drives the dashboard insight chip and Atlas grounding.
+    topCategory30d: string | null;
+    topCategorySpendMinor: number | null;
 }
 
 export interface CategoryBudgetStatus {
@@ -230,7 +235,7 @@ export function useDashboardData() {
                 // balance_minor here is DEBT, not cash. Skip hidden cards.
                 supabase
                     .from('bank_accounts')
-                    .select('balance_minor, credit_limit_minor, payment_due_date, minimum_payment_minor')
+                    .select('id, balance_minor, credit_limit_minor, payment_due_date, minimum_payment_minor')
                     .eq('user_id', user.id)
                     .eq('account_type', 'CREDIT_CARD')
                     .eq('is_hidden', false),
@@ -388,6 +393,7 @@ export function useDashboardData() {
             // Derive credit-card summary for a future dashboard widget.
             // No UI is changed here; data is just exposed.
             const cards = (creditCardsData ?? []) as Array<{
+                id: string;
                 balance_minor: number | null;
                 credit_limit_minor: number | null;
                 payment_due_date: string | null;
@@ -410,6 +416,41 @@ export function useDashboardData() {
                 c => c.payment_due_date && new Date(c.payment_due_date) < todayMidnight,
             ).length;
 
+            // Top-spend category across credit cards over the last 30 days.
+            // Used by the dashboard insight chip and (downstream) Atlas
+            // grounding. Sum abs(amount) of negative-amount transactions
+            // tied to non-hidden CREDIT_CARD bank_account_ids, grouped by
+            // category. Server-side bucketing rolls unknowns into 'Other'.
+            const cardIds = cards.map(c => c.id).filter((id): id is string => !!id);
+            let topCategory30d: string | null = null;
+            let topCategorySpendMinor: number | null = null;
+            if (cardIds.length > 0) {
+                const thirtyDaysAgo = new Date();
+                thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
+                const { data: cardTxData } = await supabase
+                    .from('transactions')
+                    .select('amount, category')
+                    .eq('user_id', user.id)
+                    .in('bank_account_id', cardIds)
+                    .lt('amount', 0)
+                    .gte('created_at', thirtyDaysAgo.toISOString());
+                const cardTx = (cardTxData ?? []) as Array<{
+                    amount: number;
+                    category: string | null;
+                }>;
+                const categoryTotals: Record<string, number> = {};
+                for (const t of cardTx) {
+                    const minor = Math.round(Math.abs(Number(t.amount)) * 100);
+                    const cat = t.category || 'Other';
+                    categoryTotals[cat] = (categoryTotals[cat] || 0) + minor;
+                }
+                const sortedCats = Object.entries(categoryTotals).sort(([, a], [, b]) => b - a);
+                if (sortedCats.length > 0) {
+                    topCategory30d = sortedCats[0][0];
+                    topCategorySpendMinor = sortedCats[0][1];
+                }
+            }
+
             const creditSummary: CreditSummary = {
                 totalLimit: totalLimitMinor / 100,
                 totalUsed: totalUsedMinor / 100,
@@ -417,6 +458,8 @@ export function useDashboardData() {
                 nextDueDate: upcomingDueCards[0]?.payment_due_date ?? null,
                 nextDueMinor: upcomingDueCards[0]?.minimum_payment_minor ?? null,
                 overdueCount,
+                topCategory30d,
+                topCategorySpendMinor,
             };
 
             const dashboardPayload = {

@@ -353,6 +353,14 @@ export interface AtlasFinancialContext {
     cards_with_payment_due_soon?: number;
     next_card_payment_date?: string | null;
     next_card_payment_minor?: number | null;
+    // Per-card spending aggregates (last 30 days) so Atlas can ground answers
+    // about "where my money goes on the card" / "[card name] spending" in
+    // real numbers instead of guessing. Source: sum of abs(amount) of
+    // negative-amount transactions where bank_account_id belongs to a
+    // non-hidden CREDIT_CARD account. top_card_category_30d is the category
+    // with the highest such sum (canonical names from constants/Categories.ts).
+    card_spend_30d_minor?: number;
+    top_card_category_30d?: string | null;
 }
 
 /**
@@ -494,6 +502,14 @@ export const getAtlasResponse = async (
             next_card_payment_amount: context.next_card_payment_minor != null
                 ? `${cs}${(context.next_card_payment_minor / 100).toFixed(2)}`
                 : null,
+            // Last-30-day spend across all the user's credit cards. Atlas
+            // should ground "where does my card money go?" answers in these
+            // numbers rather than guessing. Server-side bucketing rolls
+            // unknowns into "Other".
+            card_spend_30d: context.card_spend_30d_minor != null
+                ? `${cs}${(context.card_spend_30d_minor / 100).toFixed(2)}`
+                : null,
+            top_card_category_30d: context.top_card_category_30d ?? null,
         },
         // Top-level flag so the prompt can detect "should I open with the card-due
         // surfacing" without traversing the credit_cards sub-object. Mirrors how
