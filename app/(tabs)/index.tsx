@@ -3,8 +3,8 @@ import BottomSheet, { BottomSheetModalProvider } from '@gorhom/bottom-sheet';
 import { useFocusEffect } from '@react-navigation/native';
 import * as Haptics from 'expo-haptics';
 import { useRouter } from 'expo-router';
-import { ChevronRight, Coins, FileText, Lock, Pencil, Plus, Target, TrendingUp, Upload, Wallet, Zap } from 'lucide-react-native';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AlertCircle, ChevronRight, Coins, CreditCard, FileText, Lock, Pencil, Plus, Target, TrendingUp, Upload, Wallet, Zap } from 'lucide-react-native';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Animated, Modal, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { ActivityModal } from '../../components/ActivityModal';
@@ -50,6 +50,7 @@ import { getShakeEnabled, setShakeEnabled, hasShownShakePrompt, markShakePromptS
 import { useNetwork } from '../../context/NetworkContext';
 import { supabase } from '../../lib/supabase';
 import { Analytics } from '../../lib/analytics';
+import { formatBalance } from '../../lib/banking/trueLayer';
 import { clearImportHistoryOpenRequest, subscribeToImportHistoryRequests } from '../../lib/dashboardEvents';
 
 export default function DashboardScreen() {
@@ -521,6 +522,113 @@ export default function DashboardScreen() {
   const fallbackMonthDays = new Date(new Date().getFullYear(), new Date().getMonth() + 1, 0).getDate();
   const dailyBudget = data.monthlyBudget / Math.max(1, data.payCycleDaysRemaining ?? fallbackMonthDays);
 
+  /** Calendar-day delta from today (local midnight) to due date ISO (date portion). */
+  function daysUntil(iso: string): number {
+    const part = iso.slice(0, 10);
+    const [ys, ms, ds] = part.split('-');
+    const y = Number(ys);
+    const m = Number(ms);
+    const d = Number(ds);
+    if (!Number.isFinite(y) || !Number.isFinite(m) || !Number.isFinite(d)) return NaN;
+    const target = new Date(y, m - 1, d);
+    target.setHours(0, 0, 0, 0);
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    return Math.round((target.getTime() - today.getTime()) / 86400000);
+  }
+
+  const { creditSummary } = data;
+  const payCurrency = currencyCode || 'GBP';
+
+  let creditTileEl: React.ReactElement | null = null;
+  if (creditSummary != null && creditSummary.totalLimit !== 0) {
+    const util = Math.min(1, Math.max(0, creditSummary.utilization ?? 0));
+    const barColor =
+      util < 0.3 ? '#10B981' : util < 0.7 ? '#F59E0B' : util < 0.9 ? '#F97316' : '#EF4444';
+    const filledSegs = Math.min(12, Math.max(0, Math.round(util * 12)));
+    const usedMinor = Math.round(creditSummary.totalUsed * 100);
+    const limitMinor = Math.round(creditSummary.totalLimit * 100);
+    const nextIso = creditSummary.nextDueDate;
+    const nextDays = nextIso != null ? daysUntil(nextIso) : NaN;
+    const showNextRow = nextIso != null && Number.isFinite(nextDays);
+    const duePhrase =
+      nextDays === 0 ? 'today' : nextDays === 1 ? 'tomorrow' : `in ${nextDays} days`;
+    const pillUrgent = showNextRow && nextDays <= 3;
+    const pillWarn = showNextRow && nextDays <= 14 && !pillUrgent;
+    const nextMeta =
+      creditSummary.nextDueMinor != null
+        ? `${formatBalance(creditSummary.nextDueMinor, payCurrency)} · ${duePhrase}`
+        : duePhrase;
+
+    creditTileEl = (
+      <Pressable
+        style={styles.creditTile}
+        onPress={() => router.push('/connected-accounts')}
+        accessible
+        accessibilityRole="button"
+        accessibilityLabel="Credit cards, view connected accounts"
+      >
+        {creditSummary.overdueCount > 0 ? (
+          <View style={styles.creditOverdueBanner}>
+            <AlertCircle color="#FECACA" size={16} strokeWidth={2.4} />
+            <Text style={styles.creditOverdueText}>
+              {creditSummary.overdueCount === 1
+                ? '1 payment overdue'
+                : `${creditSummary.overdueCount} payments overdue`}
+            </Text>
+          </View>
+        ) : null}
+        <View style={styles.creditTileHeader}>
+          <CreditCard color="#9CA3AF" size={18} strokeWidth={2} />
+          <Text style={styles.creditTileTitle}>CREDIT CARDS</Text>
+          <ChevronRight color="#6B7280" size={20} strokeWidth={2} />
+        </View>
+        <Text style={styles.creditUsedLine}>
+          {formatBalance(usedMinor, payCurrency)} used of {formatBalance(limitMinor, payCurrency)}
+        </Text>
+        <View style={styles.creditBarRow}>
+          <View style={styles.creditSegBar}>
+            {Array.from({ length: 12 }, (_, i) => (
+              <View
+                key={i}
+                style={[
+                  styles.creditSeg,
+                  i < filledSegs ? { backgroundColor: barColor } : styles.creditSegEmpty,
+                ]}
+              />
+            ))}
+          </View>
+          <Text style={styles.creditPct}>{Math.round(util * 100)}%</Text>
+        </View>
+        {showNextRow ? (
+          <View style={styles.creditNextRow}>
+            <Text style={styles.creditNextLabel}>Next payment</Text>
+            <View style={styles.creditNextRight}>
+              <Text style={styles.creditNextMeta}>{nextMeta}</Text>
+              <View
+                style={[
+                  styles.creditDuePill,
+                  pillUrgent && styles.creditDuePillRose,
+                  pillWarn && styles.creditDuePillAmber,
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.creditDuePillText,
+                    pillUrgent && styles.creditDuePillTextRose,
+                    pillWarn && styles.creditDuePillTextAmber,
+                  ]}
+                >
+                  {duePhrase}
+                </Text>
+              </View>
+            </View>
+          </View>
+        ) : null}
+      </Pressable>
+    );
+  }
+
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
       <BottomSheetModalProvider>
@@ -561,6 +669,8 @@ export default function DashboardScreen() {
                 isStretchMode={data.isStretchMode}
                 stretchHorizonDays={data.stretchHorizonDays}
               />
+
+              {creditTileEl}
 
               {/* Pots sub-metric */}
               {data.totalLocked > 0 && (
@@ -1387,6 +1497,136 @@ const styles = StyleSheet.create({
     backgroundColor: '#111827',
     paddingHorizontal: 20,
     paddingTop: 20,
+  },
+  creditTile: {
+    alignSelf: 'stretch',
+    width: '100%',
+    backgroundColor: '#1F2937',
+    borderRadius: 16,
+    padding: 16,
+    marginTop: 20,
+    borderWidth: 1,
+    borderColor: '#222222',
+    overflow: 'hidden',
+  },
+  creditOverdueBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: 'rgba(239, 68, 68, 0.2)',
+    paddingVertical: 10,
+    paddingHorizontal: 16,
+    marginHorizontal: -16,
+    marginTop: -16,
+    marginBottom: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: 'rgba(239, 68, 68, 0.35)',
+  },
+  creditOverdueText: {
+    flex: 1,
+    fontSize: 13,
+    fontWeight: '600',
+    color: '#FECACA',
+    fontFamily: 'Inter_600SemiBold',
+  },
+  creditTileHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginBottom: 10,
+  },
+  creditTileTitle: {
+    flex: 1,
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#FFFFFF',
+    letterSpacing: 0.6,
+    fontFamily: 'Inter_700Bold',
+  },
+  creditUsedLine: {
+    fontSize: 15,
+    color: '#E5E7EB',
+    marginBottom: 10,
+    fontFamily: 'Inter_400Regular',
+  },
+  creditBarRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  creditSegBar: {
+    flex: 1,
+    flexDirection: 'row',
+    gap: 3,
+    height: 10,
+  },
+  creditSeg: {
+    flex: 1,
+    borderRadius: 2,
+    minWidth: 0,
+  },
+  creditSegEmpty: {
+    backgroundColor: '#374151',
+  },
+  creditPct: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: '#9CA3AF',
+    minWidth: 36,
+    textAlign: 'right',
+    fontFamily: 'Inter_600SemiBold',
+  },
+  creditNextRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: 14,
+    gap: 10,
+  },
+  creditNextLabel: {
+    fontSize: 13,
+    color: '#9CA3AF',
+    fontFamily: 'Inter_400Regular',
+    flexShrink: 0,
+  },
+  creditNextRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flex: 1,
+    justifyContent: 'flex-end',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  creditNextMeta: {
+    fontSize: 13,
+    fontWeight: '500',
+    color: '#F3F4F6',
+    fontFamily: 'Inter_600SemiBold',
+    textAlign: 'right',
+  },
+  creditDuePill: {
+    paddingVertical: 5,
+    paddingHorizontal: 10,
+    borderRadius: 999,
+    backgroundColor: '#374151',
+  },
+  creditDuePillRose: {
+    backgroundColor: 'rgba(244, 63, 94, 0.28)',
+  },
+  creditDuePillAmber: {
+    backgroundColor: 'rgba(245, 158, 11, 0.25)',
+  },
+  creditDuePillText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#D1D5DB',
+    fontFamily: 'Inter_600SemiBold',
+  },
+  creditDuePillTextRose: {
+    color: '#FECDD3',
+  },
+  creditDuePillTextAmber: {
+    color: '#FDE68A',
   },
   // Pro upsell nudge
   nudgeBackdrop: {
