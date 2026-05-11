@@ -2,7 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import BottomSheet, { BottomSheetModalProvider } from '@gorhom/bottom-sheet';
 import { useFocusEffect } from '@react-navigation/native';
 import * as Haptics from 'expo-haptics';
-import { useRouter } from 'expo-router';
+import { useRouter, type Href } from 'expo-router';
 import { AlertCircle, AlertTriangle, ChevronRight, Coins, CreditCard, FileText, Info, Lock, Pencil, Plus, Target, TrendingUp, Upload, Wallet, X, Zap } from 'lucide-react-native';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Animated, Modal, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View, type GestureResponderEvent } from 'react-native';
@@ -66,6 +66,44 @@ interface CardAlert {
   created_at: string;
 }
 
+interface CashflowSummary {
+  cycle: 'current' | 'previous';
+  cycleStart: string;
+  cycleEnd: string;
+  daysElapsed: number;
+  daysRemaining: number;
+  income: {
+    expectedMinor: number;
+    actualMinor: number;
+    deltaMinor: number;
+  };
+  expenses: {
+    totalMinor: number;
+    byCategory: { category: string; spendMinor: number; pct: number }[];
+    dailyAvgMinor: number;
+    largestMerchants: { name: string; spendMinor: number; count: number }[];
+  };
+  subscriptions: {
+    monthlyEstMinor: number;
+    dueThisCycle: {
+      id: string;
+      name: string;
+      amountMinor: number;
+      nextBillingDate: string;
+      billingDay: number | null;
+    }[];
+  };
+  comparison: {
+    previousIncomeMinor: number;
+    previousExpensesMinor: number;
+    expensesDeltaPct: number | null;
+    topGrowingCategory: { category: string; deltaPct: number } | null;
+  } | null;
+  safeToSpendPerDayMinor: number | null;
+}
+
+const cashflowSummaryCache = new Map<string, CashflowSummary>();
+
 export default function DashboardScreen() {
   const { data, loading, refreshing, error: dashboardError, refetch, updateBudget } = useDashboardData();
   const { goals, refetch: refetchGoals, addSavings } = useGoals();
@@ -103,6 +141,7 @@ export default function DashboardScreen() {
   const [pendingReviewCount, setPendingReviewCount] = useState(0);
   const [importModalVisible, setImportModalVisible] = useState(false);
   const [cardAlerts, setCardAlerts] = useState<CardAlert[]>([]);
+  const [cashflowSummary, setCashflowSummary] = useState<CashflowSummary | null>(null);
 
   // Pulse animation for windfall
   const pulseAnim = useRef(new Animated.Value(1)).current;
@@ -296,6 +335,38 @@ export default function DashboardScreen() {
       await fetchCardAlerts();
     }
   }, [fetchCardAlerts, user?.id]);
+
+  const fetchCashflowSummary = useCallback(async (force = false) => {
+    if (!user?.id) {
+      setCashflowSummary(null);
+      return;
+    }
+
+    const cached = cashflowSummaryCache.get(user.id);
+    if (!force && cached) {
+      setCashflowSummary(cached);
+      return;
+    }
+
+    const { data: summary, error } = await supabase.functions.invoke<CashflowSummary>(
+      'cashflow-summary',
+      { body: {} },
+    );
+
+    if (error) {
+      console.error('[dashboard] cashflow-summary failed', error);
+      return;
+    }
+
+    if (summary) {
+      cashflowSummaryCache.set(user.id, summary);
+      setCashflowSummary(summary);
+    }
+  }, [user?.id]);
+
+  useEffect(() => {
+    void fetchCashflowSummary(false);
+  }, [fetchCashflowSummary]);
 
   // Overspend Notification — at most once per calendar day
   const hasWarnedOverspend = useRef(false); // in-memory guard to prevent double-alert in one session
@@ -722,6 +793,15 @@ export default function DashboardScreen() {
     );
   }
 
+  const cashflowTileEl = cashflowSummary &&
+    (cashflowSummary.income.actualMinor !== 0 || cashflowSummary.expenses.totalMinor !== 0) ? (
+      <CashflowTile
+        summary={cashflowSummary}
+        currency={payCurrency}
+        onPress={() => router.push('/cashflow' as Href)}
+      />
+    ) : null;
+
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
       <BottomSheetModalProvider>
@@ -734,6 +814,7 @@ export default function DashboardScreen() {
                 refreshing={refreshing}
                 onRefresh={() => {
                   refetch();
+                  void fetchCashflowSummary(true);
                   // FIX (BUG-26-4b): pull-to-refresh also regenerates the AI
                   // Whisper for Pro users. silent:true prevents the paywall
                   // from popping on swipe for free users.
@@ -748,7 +829,7 @@ export default function DashboardScreen() {
               <ActiveCardAlerts
                 alerts={cardAlerts}
                 onDismiss={dismissCardAlert}
-                onViewCard={(bankAccountId) => router.push(`/credit-card/${bankAccountId}`)}
+                onViewCard={(bankAccountId) => router.push(`/credit-card/${bankAccountId}` as Href)}
               />
             ) : null}
 
@@ -772,6 +853,7 @@ export default function DashboardScreen() {
               />
 
               {creditTileEl}
+              {cashflowTileEl}
 
               {/* Pots sub-metric */}
               {data.totalLocked > 0 && (
@@ -1224,6 +1306,82 @@ export default function DashboardScreen() {
       </BottomSheetModalProvider >
     </GestureHandlerRootView >
   );
+}
+
+function CashflowTile(props: {
+  summary: CashflowSummary;
+  currency: string;
+  onPress: () => void;
+}) {
+  const { summary, currency, onPress } = props;
+  const incomeMinor = summary.income.actualMinor;
+  const expensesMinor = summary.expenses.totalMinor;
+  const progressRatio = incomeMinor > 0 ? expensesMinor / incomeMinor : 1;
+  const clampedProgress = Math.min(1, Math.max(0, progressRatio));
+  const progressPct = Math.round(progressRatio * 100);
+  const progressColor = progressRatio < 0.5
+    ? '#10B981'
+    : progressRatio < 0.8
+      ? '#F59E0B'
+      : '#EF4444';
+  const savedMinor = incomeMinor - expensesMinor;
+  const savingsDeltaPct = cashflowSavingsDeltaPct(summary);
+  const deltaIsPositive = savingsDeltaPct == null || savingsDeltaPct >= 0;
+
+  return (
+    <Pressable
+      style={styles.cashflowTile}
+      onPress={onPress}
+      accessible
+      accessibilityRole="button"
+      accessibilityLabel="Cashflow, view full hub"
+    >
+      <View style={styles.cashflowHeader}>
+        <Text style={styles.cashflowTitle}>CASHFLOW</Text>
+        <ChevronRight color="#6B7280" size={20} strokeWidth={2} />
+      </View>
+
+      <Text style={styles.cashflowSpendLine}>
+        {formatBalance(expensesMinor, currency)} spent of {formatBalance(incomeMinor, currency)} income
+      </Text>
+
+      <View style={styles.cashflowProgressRow}>
+        <View style={styles.cashflowProgressTrack}>
+          <View
+            style={[
+              styles.cashflowProgressFill,
+              { width: `${clampedProgress * 100}%`, backgroundColor: progressColor },
+            ]}
+          />
+        </View>
+        <Text style={styles.cashflowProgressPct}>{progressPct}%</Text>
+      </View>
+
+      {summary.comparison ? (
+        <View style={styles.cashflowSavedRow}>
+          <Text style={styles.cashflowSavedText}>
+            {formatBalance(savedMinor, currency)} saved this cycle
+          </Text>
+          {savingsDeltaPct != null ? (
+            <Text style={[styles.cashflowDeltaText, deltaIsPositive ? styles.cashflowDeltaUp : styles.cashflowDeltaDown]}>
+              {deltaIsPositive ? '↑' : '↓'} {Math.abs(Math.round(savingsDeltaPct))}%
+            </Text>
+          ) : null}
+        </View>
+      ) : null}
+    </Pressable>
+  );
+}
+
+function cashflowSavingsDeltaPct(summary: CashflowSummary): number | null {
+  if (!summary.comparison) return null;
+  const currentSaved = summary.income.actualMinor - summary.expenses.totalMinor;
+  const previousSaved = summary.comparison.previousIncomeMinor - summary.comparison.previousExpensesMinor;
+  if (previousSaved === 0) {
+    if (currentSaved === 0) return 0;
+    return currentSaved > 0 ? 100 : -100;
+  }
+  return ((currentSaved - previousSaved) / Math.abs(previousSaved)) * 100;
 }
 
 function ActiveCardAlerts(props: {
@@ -1919,6 +2077,84 @@ const styles = StyleSheet.create({
     fontSize: 12.5,
     color: '#D1D5DB',
     fontFamily: 'Inter_500Medium',
+  },
+  cashflowTile: {
+    alignSelf: 'stretch',
+    width: '100%',
+    backgroundColor: '#1F2937',
+    borderRadius: 16,
+    padding: 16,
+    marginTop: 16,
+    borderWidth: 1,
+    borderColor: '#222222',
+  },
+  cashflowHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 18,
+  },
+  cashflowTitle: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#FFFFFF',
+    letterSpacing: 0.6,
+    fontFamily: 'Inter_700Bold',
+  },
+  cashflowSpendLine: {
+    fontSize: 15,
+    color: '#E5E7EB',
+    marginBottom: 12,
+    fontFamily: 'Inter_400Regular',
+  },
+  cashflowProgressRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  cashflowProgressTrack: {
+    flex: 1,
+    height: 10,
+    borderRadius: 999,
+    backgroundColor: '#374151',
+    overflow: 'hidden',
+  },
+  cashflowProgressFill: {
+    height: '100%',
+    borderRadius: 999,
+  },
+  cashflowProgressPct: {
+    minWidth: 40,
+    textAlign: 'right',
+    color: '#9CA3AF',
+    fontSize: 13,
+    fontWeight: '600',
+    fontFamily: 'Inter_600SemiBold',
+  },
+  cashflowSavedRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+    marginTop: 18,
+  },
+  cashflowSavedText: {
+    flex: 1,
+    color: '#F3F4F6',
+    fontSize: 14,
+    fontWeight: '600',
+    fontFamily: 'Inter_600SemiBold',
+  },
+  cashflowDeltaText: {
+    fontSize: 14,
+    fontWeight: '700',
+    fontFamily: 'Inter_700Bold',
+  },
+  cashflowDeltaUp: {
+    color: '#10B981',
+  },
+  cashflowDeltaDown: {
+    color: '#EF4444',
   },
   // Pro upsell nudge
   nudgeBackdrop: {
