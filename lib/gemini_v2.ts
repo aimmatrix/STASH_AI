@@ -382,6 +382,18 @@ export interface AtlasFinancialContext {
     cycle_days_remaining?: number;
     top_growing_category?: string | null;
     top_growing_category_delta_pct?: number | null;
+    // Net Worth Hub rollup — sourced from the `net-worth` edge function and
+    // cached for 60s in the chat-context build path. All amounts are minor
+    // units (pence/cents). Atlas uses these to ground "how am I doing
+    // financially" / "how rich am I" / "what's my net worth" answers in
+    // real numbers, and to react to direction-of-travel (positive change =
+    // reinforce, negative change = surface drivers from the credit-cards
+    // context).
+    net_worth_minor?: number;
+    net_worth_liquid_minor?: number;
+    net_worth_debt_minor?: number;
+    net_worth_change_30d_minor?: number | null;
+    net_worth_change_30d_pct?: number | null;
 }
 
 /**
@@ -544,12 +556,19 @@ export const getAtlasResponse = async (
         // Top-level flag so the prompt can detect "should I open with the card-due
         // surfacing" without traversing the credit_cards sub-object. Mirrors how
         // other discrete urgency signals are emitted (irregular-income flags etc.).
-        // A critical smart-alert outranks a generic upcoming payment.
+        // Priority order (highest → lowest):
+        //   1. card_alert_critical    — any smart card alert with severity 'critical'
+        //   2. card_payment_due_soon  — any card with payment_due_date within 14d
+        //   3. net_worth_declining    — net_worth_change_30d_pct < -10 (dropped >10% in 30d)
+        // A critical smart-alert outranks an upcoming payment which outranks a
+        // declining net worth. Only one urgency surfaces per turn.
         urgent_action_needed: (context.active_card_alerts ?? []).some(a => a.severity === 'critical')
             ? 'card_alert_critical'
             : (context.cards_with_payment_due_soon ?? 0) > 0
                 ? 'card_payment_due_soon'
-                : null,
+                : (context.net_worth_change_30d_pct != null && context.net_worth_change_30d_pct < -10)
+                    ? 'net_worth_declining'
+                    : null,
         // Pay-cycle Cashflow Hub rollup. Sourced from the `cashflow-summary`
         // edge function. Atlas should ALWAYS anchor "this month" to the
         // user's actual pay cycle (cycle_days_remaining) — never the
@@ -565,6 +584,28 @@ export const getAtlasResponse = async (
             cycle_days_remaining: context.cycle_days_remaining ?? null,
             top_growing_category: context.top_growing_category ?? null,
             top_growing_category_delta_pct: context.top_growing_category_delta_pct ?? null,
+        },
+        // Net Worth Hub rollup. Sourced from the `net-worth` edge function.
+        // Atlas should ground "how am I doing financially" / "how rich am I"
+        // / "what's my net worth" answers in net_worth. When change_30d is
+        // positive, reinforce progress. When negative, surface drivers by
+        // pairing with the credit_cards block (e.g. card debt grew). If
+        // net_worth is null, the data is not yet available — say so honestly
+        // and never invent a number.
+        net_worth: {
+            net_worth: context.net_worth_minor != null
+                ? `${cs}${(context.net_worth_minor / 100).toFixed(2)}`
+                : null,
+            liquid: context.net_worth_liquid_minor != null
+                ? `${cs}${(context.net_worth_liquid_minor / 100).toFixed(2)}`
+                : null,
+            debt: context.net_worth_debt_minor != null
+                ? `${cs}${(context.net_worth_debt_minor / 100).toFixed(2)}`
+                : null,
+            change_30d: context.net_worth_change_30d_minor != null
+                ? `${cs}${(context.net_worth_change_30d_minor / 100).toFixed(2)}`
+                : null,
+            change_30d_pct: context.net_worth_change_30d_pct ?? null,
         },
     }, null, 2);
 

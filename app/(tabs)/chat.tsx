@@ -37,6 +37,7 @@ import { getPayCycle } from '../../utils/payCycle';
 import { hasIncomeEstimate, isIrregularFrequency, useStretchMode } from '../../utils/paydayLogic';
 import { ProPaywallModal } from '../../components/ProPaywallModal';
 import type { CashflowSummary } from '../../hooks/useCashflowSummary';
+import type { NetWorthResponse } from '../../hooks/useNetWorth';
 
 const INPUT_ACCESSORY_ID = 'chatInput';
 const ATLAS_INTRO_KEY = 'atlas_intro_shown';
@@ -64,6 +65,34 @@ async function fetchCashflowForChatContext(userId: string): Promise<CashflowSumm
         );
         if (error || !data) return cached?.data ?? null;
         chatCashflowCache.set(userId, { data, timestamp: Date.now() });
+        return data;
+    } catch {
+        return cached?.data ?? null;
+    }
+}
+
+/**
+ * 60-second cache for the `net-worth` edge function, same rationale as the
+ * cashflow cache above. Keyed by userId; chat always uses the default '30d'
+ * window so window is not part of the key. Mirrors the in-module cache
+ * inside `hooks/useChatContext.ts`.
+ */
+const CHAT_NET_WORTH_CACHE_TTL_MS = 60 * 1000;
+interface ChatNetWorthCacheEntry { data: NetWorthResponse; timestamp: number }
+const chatNetWorthCache: Map<string, ChatNetWorthCacheEntry> = new Map();
+
+async function fetchNetWorthForChatContext(userId: string): Promise<NetWorthResponse | null> {
+    const cached = chatNetWorthCache.get(userId);
+    if (cached && Date.now() - cached.timestamp < CHAT_NET_WORTH_CACHE_TTL_MS) {
+        return cached.data;
+    }
+    try {
+        const { data, error } = await supabase.functions.invoke<NetWorthResponse>(
+            'net-worth',
+            { body: { window: '30d' } },
+        );
+        if (error || !data) return cached?.data ?? null;
+        chatNetWorthCache.set(userId, { data, timestamp: Date.now() });
         return data;
     } catch {
         return cached?.data ?? null;
@@ -250,6 +279,15 @@ interface FinancialContext {
     cycleDaysRemaining: number;
     topGrowingCategory: string | null;
     topGrowingCategoryDeltaPct: number | null;
+    // Net Worth Hub rollup (from `net-worth` edge function, 60s chat-context
+    // cache). Atlas uses these to ground "how am I doing financially" /
+    // "what's my net worth" answers. Null fields are surfaced as-is so
+    // Atlas honestly says data isn't available yet rather than inventing.
+    netWorthMinor: number | null;
+    netWorthLiquidMinor: number | null;
+    netWorthDebtMinor: number | null;
+    netWorthChange30dMinor: number | null;
+    netWorthChange30dPct: number | null;
 }
 
 export default function Chat() {
@@ -535,6 +573,16 @@ export default function Chat() {
                     const topGrowingCategory = cashflow?.comparison?.topGrowingCategory?.category ?? null;
                     const topGrowingCategoryDeltaPct = cashflow?.comparison?.topGrowingCategory?.deltaPct ?? null;
 
+                    // Net Worth Hub rollup — 60s cache. Atlas grounds
+                    // "how am I doing financially" / "what's my net worth"
+                    // answers and reinforces / diagnoses 30d direction.
+                    const netWorth = await fetchNetWorthForChatContext(user.id);
+                    const netWorthMinor = netWorth?.netWorthMinor ?? null;
+                    const netWorthLiquidMinor = netWorth?.liquidMinor ?? null;
+                    const netWorthDebtMinor = netWorth?.debtMinor ?? null;
+                    const netWorthChange30dMinor = netWorth?.change.change30d?.deltaMinor ?? null;
+                    const netWorthChange30dPct = netWorth?.change.change30d?.deltaPct ?? null;
+
                     setContext({
                         walletBalance,
                         safeToSpend,
@@ -573,6 +621,11 @@ export default function Chat() {
                         cycleDaysRemaining,
                         topGrowingCategory,
                         topGrowingCategoryDeltaPct,
+                        netWorthMinor,
+                        netWorthLiquidMinor,
+                        netWorthDebtMinor,
+                        netWorthChange30dMinor,
+                        netWorthChange30dPct,
                     });
                 } catch (error) {
                     if (__DEV__) console.error('Error fetching context:', error);
@@ -888,6 +941,11 @@ export default function Chat() {
                         cycle_days_remaining: context!.cycleDaysRemaining,
                         top_growing_category: context!.topGrowingCategory,
                         top_growing_category_delta_pct: context!.topGrowingCategoryDeltaPct,
+                        net_worth_minor: context!.netWorthMinor ?? undefined,
+                        net_worth_liquid_minor: context!.netWorthLiquidMinor ?? undefined,
+                        net_worth_debt_minor: context!.netWorthDebtMinor ?? undefined,
+                        net_worth_change_30d_minor: context!.netWorthChange30dMinor,
+                        net_worth_change_30d_pct: context!.netWorthChange30dPct,
                     },
                     userMessage,
                 ),

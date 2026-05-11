@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { supabase } from '../lib/supabase';
 import type { CashflowSummary } from './useCashflowSummary';
+import type { NetWorthResponse } from './useNetWorth';
 import { getPayCycle } from '../utils/payCycle';
 import { hasIncomeEstimate, isIrregularFrequency, useStretchMode } from '../utils/paydayLogic';
 
@@ -29,6 +30,35 @@ async function fetchCashflowForChat(userId: string): Promise<CashflowSummary | n
         );
         if (error || !data) return cached?.data ?? null;
         chatCashflowCache.set(userId, { data, timestamp: Date.now() });
+        return data;
+    } catch {
+        return cached?.data ?? null;
+    }
+}
+
+/**
+ * Module-level 60-second cache for the `net-worth` edge function. Same
+ * rationale as the cashflow cache above: chat rebuilds context more often
+ * than a dedicated screen mount, but the hook-side cache (5 min) is too
+ * stale for the Atlas grounding fields. Keyed by userId — the chat path
+ * always uses the default '30d' window so window is not part of the key.
+ */
+const CHAT_NET_WORTH_CACHE_TTL_MS = 60 * 1000;
+interface ChatNetWorthCacheEntry { data: NetWorthResponse; timestamp: number }
+const chatNetWorthCache: Map<string, ChatNetWorthCacheEntry> = new Map();
+
+async function fetchNetWorthForChat(userId: string): Promise<NetWorthResponse | null> {
+    const cached = chatNetWorthCache.get(userId);
+    if (cached && Date.now() - cached.timestamp < CHAT_NET_WORTH_CACHE_TTL_MS) {
+        return cached.data;
+    }
+    try {
+        const { data, error } = await supabase.functions.invoke<NetWorthResponse>(
+            'net-worth',
+            { body: { window: '30d' } },
+        );
+        if (error || !data) return cached?.data ?? null;
+        chatNetWorthCache.set(userId, { data, timestamp: Date.now() });
         return data;
     } catch {
         return cached?.data ?? null;
@@ -102,6 +132,16 @@ interface ChatContext {
     cycleDaysRemaining: number;
     topGrowingCategory: string | null;
     topGrowingCategoryDeltaPct: number | null;
+    // Net Worth Hub rollup (from `net-worth` edge function, 60s chat-context
+    // cache). Atlas uses these to ground "how am I doing financially" /
+    // "what's my net worth" answers and to reinforce/diagnose direction of
+    // travel. All amounts in minor units. Null fields are surfaced as-is so
+    // Atlas can honestly say "data isn't available yet" rather than invent.
+    netWorthMinor: number | null;
+    netWorthLiquidMinor: number | null;
+    netWorthDebtMinor: number | null;
+    netWorthChange30dMinor: number | null;
+    netWorthChange30dPct: number | null;
 }
 
 export function useChatContext(): ChatContext {
@@ -131,6 +171,11 @@ export function useChatContext(): ChatContext {
     const [cycleDaysRemaining, setCycleDaysRemaining] = useState(0);
     const [topGrowingCategory, setTopGrowingCategory] = useState<string | null>(null);
     const [topGrowingCategoryDeltaPct, setTopGrowingCategoryDeltaPct] = useState<number | null>(null);
+    const [netWorthMinor, setNetWorthMinor] = useState<number | null>(null);
+    const [netWorthLiquidMinor, setNetWorthLiquidMinor] = useState<number | null>(null);
+    const [netWorthDebtMinor, setNetWorthDebtMinor] = useState<number | null>(null);
+    const [netWorthChange30dMinor, setNetWorthChange30dMinor] = useState<number | null>(null);
+    const [netWorthChange30dPct, setNetWorthChange30dPct] = useState<number | null>(null);
 
     useEffect(() => {
         async function fetchContext() {
@@ -364,6 +409,19 @@ export function useChatContext(): ChatContext {
                     setTopGrowingCategoryDeltaPct(cashflow.comparison?.topGrowingCategory?.deltaPct ?? null);
                 }
 
+                // Net Worth Hub rollup — 60s cache. Atlas grounds "how am I
+                // doing financially" / "what's my net worth" answers here.
+                // Fields stay null when the user has no linked accounts so
+                // Atlas can honestly say data isn't available yet.
+                const netWorth = await fetchNetWorthForChat(user.id);
+                if (netWorth) {
+                    setNetWorthMinor(netWorth.netWorthMinor);
+                    setNetWorthLiquidMinor(netWorth.liquidMinor);
+                    setNetWorthDebtMinor(netWorth.debtMinor);
+                    setNetWorthChange30dMinor(netWorth.change.change30d?.deltaMinor ?? null);
+                    setNetWorthChange30dPct(netWorth.change.change30d?.deltaPct ?? null);
+                }
+
             } catch (error) {
                 console.error('Error fetching chat context:', error);
             } finally {
@@ -400,6 +458,11 @@ export function useChatContext(): ChatContext {
         cycleDaysRemaining,
         topGrowingCategory,
         topGrowingCategoryDeltaPct,
+        netWorthMinor,
+        netWorthLiquidMinor,
+        netWorthDebtMinor,
+        netWorthChange30dMinor,
+        netWorthChange30dPct,
     };
 }
 
@@ -428,6 +491,11 @@ export function buildSystemPrompt(context: ChatContext): string {
         cycleDaysRemaining,
         topGrowingCategory,
         topGrowingCategoryDeltaPct,
+        netWorthMinor,
+        netWorthLiquidMinor,
+        netWorthDebtMinor,
+        netWorthChange30dMinor,
+        netWorthChange30dPct,
     } = context;
 
     const potsString = pots.length > 0
@@ -510,6 +578,24 @@ CASHFLOW:
 - ALWAYS anchor "this month" to the user's pay cycle (cycle_days_remaining days remaining). NEVER assume "this month" means the calendar month — most users get paid mid-month and their budget runs to next payday, not the 31st.
 - If cashflow data is "not enough data", say so honestly rather than inventing numbers.`;
 
+    // NET WORTH block — point-in-time aggregate from the `net-worth` edge
+    // function (liquid bank-account balances minus credit-card debt). Atlas
+    // anchors "how am I doing financially" / "how rich am I" / "what's my
+    // net worth" framing here. Direction-of-travel (change_30d) is the
+    // emotional hook: positive = reinforce, negative = diagnose with the
+    // CREDIT CARDS block above.
+    const netWorthSummary = netWorthMinor != null
+        ? `Net Worth: ${currencySymbol}${(netWorthMinor / 100).toFixed(2)} (liquid ${currencySymbol}${((netWorthLiquidMinor ?? 0) / 100).toFixed(2)} − debt ${currencySymbol}${((netWorthDebtMinor ?? 0) / 100).toFixed(2)})${netWorthChange30dMinor != null ? `, 30d change ${netWorthChange30dMinor >= 0 ? '+' : ''}${currencySymbol}${(netWorthChange30dMinor / 100).toFixed(2)}${netWorthChange30dPct != null ? ` (${netWorthChange30dPct >= 0 ? '+' : ''}${netWorthChange30dPct.toFixed(1)}%)` : ''}` : ''}`
+        : 'Net Worth: not available yet';
+
+    const netWorthRules = `
+NET WORTH:
+- When the user asks "how am I doing financially" / "how rich am I" / "what's my net worth" / "what am I worth", GROUND the answer in net_worth above. Do not guess and do not invent a number.
+- If net_worth is "not available yet", say so honestly — explain we need linked accounts (or a fresh sync) before we can compute it. Never fabricate a value.
+- When change_30d is positive, positively reinforce the progress — name the delta and the % so the user feels the win. Keep it brief; don't lecture.
+- When change_30d is negative, surface the most likely drivers by combining this block with the CREDIT CARDS context above. If credit-card debt has grown, call that out as the probable cause. If liquid is shrinking faster than debt, the issue is spending — pair with the CASHFLOW top_growing_category for a sharper diagnosis.
+- Treat net worth as a long-horizon signal; do NOT alarm the user on a single bad 7-day delta. A 30-day decline >10% is significant enough to surface proactively (urgent_action_needed will already flag it).`;
+
     return `[SYSTEM CONTEXT - DO NOT REFERENCE DIRECTLY]
 Safe-to-Spend Today: ${currencySymbol}${safeToSpend.toFixed(2)}
 ${incomeFraming}
@@ -519,10 +605,12 @@ Goals: ${goalsString}
 ${creditCardsSummary}
 ${cardSpendSummary}
 ${cashflowSummary}
+${netWorthSummary}
 Region: ${region || 'Not set'} | Currency: ${currencySymbol}${irregularGuidance}
 ${creditCardsRules}
 ${cardAlertsRules}
 ${cashflowRules}
+${netWorthRules}
 
 You are a Minimalist Financial Strategist called "Stash AI". Be direct, witty, and never use more words than necessary. Help the user manage their money wisely. Keep responses concise - aim for 2-3 sentences max unless they ask for detail.
 [END CONTEXT]
