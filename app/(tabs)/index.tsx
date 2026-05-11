@@ -102,6 +102,64 @@ interface CashflowSummary {
   safeToSpendPerDayMinor: number | null;
 }
 
+type NetWorthWindow = '30d' | '90d' | '365d';
+
+interface NetWorthChangeEntry {
+  fromMinor: number;
+  toMinor: number;
+  deltaMinor: number;
+  deltaPct: number | null;
+}
+
+interface NetWorthHistoryPoint {
+  date: string;
+  netWorthMinor: number;
+  liquidMinor: number;
+  debtMinor: number;
+}
+
+interface NetWorthBreakdownLiquid {
+  institutionName: string;
+  accountName: string;
+  balanceMinor: number;
+  currency: string;
+}
+
+interface NetWorthBreakdownDebt {
+  institutionName: string;
+  accountName: string;
+  balanceMinor: number;
+  creditLimitMinor: number | null;
+  utilization: number | null;
+}
+
+interface NetWorthResponse {
+  window: NetWorthWindow;
+  asOfDate: string;
+  netWorthMinor: number;
+  liquidMinor: number;
+  debtMinor: number;
+  currency: string;
+  history: NetWorthHistoryPoint[];
+  change: {
+    change7d: NetWorthChangeEntry | null;
+    change30d: NetWorthChangeEntry | null;
+    change90d: NetWorthChangeEntry | null;
+  };
+  breakdown: {
+    liquid: NetWorthBreakdownLiquid[];
+    debt: NetWorthBreakdownDebt[];
+  };
+  historyAvailable: boolean;
+}
+
+interface NetWorthCacheEntry {
+  data: NetWorthResponse;
+  timestamp: number;
+}
+
+const NET_WORTH_CACHE_TTL_MS = 5 * 60 * 1000;
+const netWorthCache = new Map<string, NetWorthCacheEntry>();
 const cashflowSummaryCache = new Map<string, CashflowSummary>();
 
 export default function DashboardScreen() {
@@ -142,6 +200,7 @@ export default function DashboardScreen() {
   const [importModalVisible, setImportModalVisible] = useState(false);
   const [cardAlerts, setCardAlerts] = useState<CardAlert[]>([]);
   const [cashflowSummary, setCashflowSummary] = useState<CashflowSummary | null>(null);
+  const [netWorth, setNetWorth] = useState<NetWorthResponse | null>(null);
 
   // Pulse animation for windfall
   const pulseAnim = useRef(new Animated.Value(1)).current;
@@ -367,6 +426,38 @@ export default function DashboardScreen() {
   useEffect(() => {
     void fetchCashflowSummary(false);
   }, [fetchCashflowSummary]);
+
+  const fetchNetWorth = useCallback(async (force = false) => {
+    if (!user?.id) {
+      setNetWorth(null);
+      return;
+    }
+
+    const cached = netWorthCache.get(user.id);
+    if (!force && cached && Date.now() - cached.timestamp < NET_WORTH_CACHE_TTL_MS) {
+      setNetWorth(cached.data);
+      return;
+    }
+
+    const { data: response, error } = await supabase.functions.invoke<NetWorthResponse>(
+      'net-worth',
+      { body: { window: '30d' } },
+    );
+
+    if (error) {
+      console.error('[dashboard] net-worth failed', error);
+      return;
+    }
+
+    if (response) {
+      netWorthCache.set(user.id, { data: response, timestamp: Date.now() });
+      setNetWorth(response);
+    }
+  }, [user?.id]);
+
+  useEffect(() => {
+    void fetchNetWorth(false);
+  }, [fetchNetWorth]);
 
   // Overspend Notification — at most once per calendar day
   const hasWarnedOverspend = useRef(false); // in-memory guard to prevent double-alert in one session
@@ -802,6 +893,14 @@ export default function DashboardScreen() {
       />
     ) : null;
 
+  const netWorthTileEl = netWorth &&
+    (netWorth.netWorthMinor !== 0 || netWorth.breakdown.liquid.length > 0 || netWorth.breakdown.debt.length > 0) ? (
+      <NetWorthTile
+        response={netWorth}
+        onPress={() => router.push('/net-worth' as Href)}
+      />
+    ) : null;
+
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
       <BottomSheetModalProvider>
@@ -815,6 +914,7 @@ export default function DashboardScreen() {
                 onRefresh={() => {
                   refetch();
                   void fetchCashflowSummary(true);
+                  void fetchNetWorth(true);
                   // FIX (BUG-26-4b): pull-to-refresh also regenerates the AI
                   // Whisper for Pro users. silent:true prevents the paywall
                   // from popping on swipe for free users.
@@ -825,6 +925,8 @@ export default function DashboardScreen() {
               />
             }
           >
+            {netWorthTileEl}
+
             {cardAlerts.length > 0 ? (
               <ActiveCardAlerts
                 alerts={cardAlerts}
@@ -1308,6 +1410,52 @@ export default function DashboardScreen() {
   );
 }
 
+function NetWorthTile(props: {
+  response: NetWorthResponse;
+  onPress: () => void;
+}) {
+  const { response, onPress } = props;
+  const change30d = response.change.change30d;
+  const isPositiveNetWorth = response.netWorthMinor >= 0;
+  const isPositiveChange = (change30d?.deltaMinor ?? 0) >= 0;
+  const netWorthColor = isPositiveNetWorth ? '#10B981' : '#EF4444';
+  const changeColor = isPositiveChange ? '#10B981' : '#EF4444';
+  const changePrefix = isPositiveChange ? '↑' : '↓';
+  const changePct = change30d?.deltaPct != null
+    ? ` (${Math.abs(change30d.deltaPct).toFixed(1)}%)`
+    : '';
+
+  return (
+    <Pressable
+      style={styles.netWorthTile}
+      onPress={onPress}
+      accessible
+      accessibilityRole="button"
+      accessibilityLabel="Net worth, view full hub"
+    >
+      <View style={styles.netWorthHeader}>
+        <Text style={styles.netWorthTitle}>NET WORTH</Text>
+        <ChevronRight color="#6B7280" size={20} strokeWidth={2} />
+      </View>
+
+      <Text style={[styles.netWorthAmount, { color: netWorthColor }]}>
+        {formatBalance(response.netWorthMinor, response.currency)}
+      </Text>
+      <Text style={styles.netWorthSubtitle}>
+        {formatBalance(response.liquidMinor, response.currency)} cash  -  {formatBalance(response.debtMinor, response.currency)} debt
+      </Text>
+
+      {change30d ? (
+        <Text style={[styles.netWorthChange, { color: changeColor }]}>
+          {changePrefix} {formatBalance(Math.abs(change30d.deltaMinor), response.currency)} this month{changePct}
+        </Text>
+      ) : (
+        <Text style={styles.netWorthHistoryText}>History begins today</Text>
+      )}
+    </Pressable>
+  );
+}
+
 function CashflowTile(props: {
   summary: CashflowSummary;
   currency: string;
@@ -1586,6 +1734,50 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '700',
     fontFamily: 'Inter_700Bold',
+  },
+  netWorthTile: {
+    backgroundColor: '#1F2937',
+    borderRadius: 16,
+    padding: 16,
+    marginBottom: 18,
+    borderWidth: 1,
+    borderColor: '#222222',
+  },
+  netWorthHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 18,
+  },
+  netWorthTitle: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#FFFFFF',
+    letterSpacing: 0.6,
+    fontFamily: 'Inter_700Bold',
+  },
+  netWorthAmount: {
+    fontSize: 32,
+    fontWeight: '700',
+    fontFamily: 'Inter_700Bold',
+    marginBottom: 8,
+  },
+  netWorthSubtitle: {
+    color: '#9CA3AF',
+    fontSize: 14,
+    lineHeight: 20,
+    fontFamily: 'Inter_400Regular',
+    marginBottom: 18,
+  },
+  netWorthChange: {
+    fontSize: 14,
+    fontWeight: '700',
+    fontFamily: 'Inter_700Bold',
+  },
+  netWorthHistoryText: {
+    color: '#9CA3AF',
+    fontSize: 14,
+    fontFamily: 'Inter_400Regular',
   },
   hero: {
     alignItems: 'center',
