@@ -1538,3 +1538,72 @@
 | 13:06 | Created app/(tabs)/index.tsx | — | ~16236 |
 | 13:07 | Created app/(tabs)/index.tsx | — | ~16997 |
 | 13:07 | Session end: 29 writes across 2 files (profile.tsx, index.tsx) | 5 reads | ~636489 tok |
+| 13:15 | Session end: 29 writes across 2 files (profile.tsx, index.tsx) | 5 reads | ~636489 tok |
+
+## Session: 2026-05-11 13:19
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+| 13:31 | Created hooks/useCardInsights.ts | — | ~1789 |
+| 13:31 | Edited lib/gemini_v2.ts | expanded (+8 lines) | ~190 |
+| 13:31 | Edited lib/gemini_v2.ts | added nullish coalescing | ~198 |
+| 13:31 | Edited hooks/useChatContext.ts | expanded (+6 lines) | ~153 |
+| 13:31 | Edited hooks/useChatContext.ts | 2→4 lines | ~96 |
+| 13:31 | Edited hooks/useChatContext.ts | 13→14 lines | ~196 |
+| 13:31 | Edited hooks/useChatContext.ts | added 1 condition(s) | ~641 |
+| 13:31 | Edited hooks/useChatContext.ts | 5→7 lines | ~45 |
+| 13:31 | Edited hooks/useChatContext.ts | 4→6 lines | ~47 |
+| 13:32 | Edited hooks/useChatContext.ts | modified spend() | ~252 |
+| 13:32 | Edited hooks/useChatContext.ts | 2→4 lines | ~210 |
+| 13:32 | Edited hooks/useChatContext.ts | 2→3 lines | ~35 |
+| 13:32 | Edited app/(tabs)/chat.tsx | CSS: ts, cardSpend30dMinor, topCardCategory30d | ~119 |
+| 13:32 | Edited app/(tabs)/chat.tsx | 7→7 lines | ~113 |
+| 13:32 | Edited app/(tabs)/chat.tsx | CSS: id | ~103 |
+| 13:32 | Edited app/(tabs)/chat.tsx | added 1 condition(s) | ~589 |
+| 13:32 | Edited app/(tabs)/chat.tsx | 4→6 lines | ~72 |
+| 13:32 | Edited app/(tabs)/chat.tsx | CSS: card_spend_30d_minor, top_card_category_30d | ~120 |
+| 13:33 | Edited hooks/useDashboardData.ts | 8→13 lines | ~248 |
+| 13:33 | Edited hooks/useDashboardData.ts | 7→7 lines | ~97 |
+| 13:33 | Edited hooks/useDashboardData.ts | 6→7 lines | ~87 |
+| 13:33 | Edited hooks/useDashboardData.ts | added 2 condition(s) | ~684 |
+| 13:33 | Edited app/(tabs)/index.tsx | added 1 import(s) | ~34 |
+| 13:33 | Edited app/(tabs)/index.tsx | added nullish coalescing | ~167 |
+| 13:33 | Edited app/(tabs)/index.tsx | 28→33 lines | ~322 |
+| 13:33 | Edited app/(tabs)/index.tsx | expanded (+6 lines) | ~57 |
+| 13:34 | Created __tests__/useCardInsights.test.ts | — | ~2144 |
+
+## Session: 2026-05-11 13:34 (Card Insights wiring)
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+| 13:50 | Card Insights shared hook + Atlas/dashboard integration: created useCardInsights (canonical CardInsights type, 5-min cache, error preserves data), extended Atlas context with card_spend_30d_minor + top_card_category_30d, added topCategory30d to dashboard creditSummary + insight chip on credit tile, 7-case test suite. | hooks/useCardInsights.ts (new), __tests__/useCardInsights.test.ts (new), lib/gemini_v2.ts, hooks/useChatContext.ts, hooks/useDashboardData.ts, app/(tabs)/chat.tsx, app/(tabs)/index.tsx | All 7 hook tests pass, no new TS errors | ~9000 |
+
+## Session: 2026-05-11 13:34 (Card Insights wiring)
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+| 13:50 | Card Insights shared hook + Atlas/dashboard integration: created useCardInsights (canonical CardInsights type, 5-min cache, error preserves data), extended Atlas context with card_spend_30d_minor + top_card_category_30d, added topCategory30d to dashboard creditSummary + insight chip on credit tile, 7-case test suite. | hooks/useCardInsights.ts (new), __tests__/useCardInsights.test.ts (new), lib/gemini_v2.ts, hooks/useChatContext.ts, hooks/useDashboardData.ts, app/(tabs)/chat.tsx, app/(tabs)/index.tsx | All 7 hook tests pass, no new TS errors | ~9000 |
+
+## Session: 2026-05-11 13:35
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+| 13:35 | Created supabase/functions/truelayer-sync/index.ts | — | ~5414 |
+| 13:35 | Created supabase/migrations/20260513000000_bank_account_balance_snapshots.sql | — | ~285 |
+| 13:35 | Created app/credit-card/[id].tsx | — | ~9511 |
+| 13:35 | Created app/credit-card/[id].tsx | — | ~9977 |
+| 13:35 | Created app/credit-card/[id].tsx | — | ~10267 |
+| 13:35 | Created app/credit-card/[id].tsx | — | ~10290 |
+| 13:36 | Created app/credit-card/[id].tsx | — | ~10808 |
+| 13:36 | Created app/credit-card/[id].tsx | — | ~14807 |
+| 13:36 | Created supabase/functions/card-insights/index.ts | — | ~3024 |
+| 13:36 | Created app/credit-card/[id].tsx | — | ~14797 |
+| 13:36 | Created app/credit-card/[id].tsx | — | ~14757 |
+| 13:36 | Created app/credit-card/[id].tsx | — | ~14762 |
+| 13:36 | Created app/credit-card/[id].tsx | — | ~15744 |
+| 13:37 | Created app/credit-card/[id].tsx | — | ~15738 |
+| 13:37 | Created app/connected-accounts.tsx | — | ~9412 |
+| 13:37 | Created app/credit-card/[id].tsx | — | ~15737 |
+| 13:37 | Session end: 16 writes across 4 files (index.ts, 20260513000000_bank_account_balance_snapshots.sql, [id].tsx, connected-accounts.tsx) | 14 reads | ~200447 tok |
+| 13:38 | Session end: 16 writes across 4 files (index.ts, 20260513000000_bank_account_balance_snapshots.sql, [id].tsx, connected-accounts.tsx) | 14 reads | ~200447 tok |
+| 13:38 | Session end: 16 writes across 4 files (index.ts, 20260513000000_bank_account_balance_snapshots.sql, [id].tsx, connected-accounts.tsx) | 14 reads | ~200447 tok |
