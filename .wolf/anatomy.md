@@ -1,7 +1,7 @@
 # anatomy.md
 
-> Auto-maintained by OpenWolf. Last scanned: 2026-05-11T13:07:37.879Z
-> Files: 634 tracked | Anatomy hits: 0 | Misses: 0
+> Auto-maintained by OpenWolf. Last scanned: 2026-05-11T13:20:51.844Z
+> Files: 638 tracked | Anatomy hits: 0 | Misses: 0
 
 ## ../../.claude/skills/impeccable/
 
@@ -175,13 +175,15 @@
 - `reviewPrompt.test.ts` — reviewPrompt gating tests. (~1582 tok)
 - `subscriptionDetector.test.ts` — __tests__/subscriptionDetector.test.ts (~2388 tok)
 - `useCardInsights.test.ts` — Coverage for useCardInsights: cache hit, different bankAccountId, different window, 5-min cache expiry (fake timers), error preserves previous data. (~2144 tok)
+- `useCashflowSummary.test.ts` — Coverage for useCashflowSummary: idle when not logged in, cache hit, different cycle, different userId, 5-min cache expiry (fake timers), error preserves previous data, thrown exception preserves data. Mocks useAuth with a mutable holder. (~2557 tok)
 - `wallet.test.ts` — __tests__/wallet.test.ts (~2232 tok)
 
 ## app/
 
-- `_layout.tsx` — Discriminated union of `data.type` payloads sent by our push notifications. (~6320 tok)
+- `_layout.tsx` — Discriminated union of `data.type` payloads sent by our push notifications. (~6331 tok)
 - `+html.tsx` — This file is web-only and used to configure the root HTML for every (~397 tok)
 - `+not-found.tsx` — NotFoundScreen (~241 tok)
+- `cashflow.tsx` — Response shape from the `cashflow-summary` edge function. (~7284 tok)
 - `connected-accounts.tsx` — app/connected-accounts.tsx (~9412 tok)
 - `customer-center.tsx` — CustomerCenterScreen — uses useRouter, useEffect (~268 tok)
 - `modal.tsx` — ModalScreen (~264 tok)
@@ -203,10 +205,10 @@
 - `_layout.tsx` — TabLayout (~694 tok)
 - `audit.tsx` — FIX (BUG-26-4a): resolve Pro status from three sources so a Pro user (~4581 tok)
 - `billing.tsx` — BillingCalendar — uses useState, useMemo, useCallback (~7742 tok)
-- `calendar.tsx` — PaydayCalendar (~7998 tok)
-- `chat.tsx` — Check if a user message is a short confirmation (e.g. "yes", "sure", "do it") (~21197 tok)
+- `calendar.tsx` — PaydayCalendar (~8359 tok)
+- `chat.tsx` — 60-second cache for the `cashflow-summary` edge function so re-opening (~22031 tok)
 - `import.tsx` — ImportTab (~49 tok)
-- `index.tsx` — DashboardScreen (~19148 tok)
+- `index.tsx` — cashflowSummaryCache (~21015 tok)
 - `profile.tsx` — PAY_FREQUENCIES (~27017 tok)
 - `simulator.tsx` — SimulatorTab (~50 tok)
 - `spending.tsx` — INPUT_ACCESSORY_ID — uses useState, useEffect (~8248 tok)
@@ -369,7 +371,8 @@
 - `useActivityFeed.ts` — Exports ActivityItem, CategorySpending, useActivityFeed (~1830 tok)
 - `useBankConnections.ts` — Fetches/realtime-subscribes bank_connections + bank_accounts, including credit-card columns for connected accounts. (~1080 tok)
 - `useCardInsights.ts` — Shared hook for credit-card detail + cards-glance screens. Invokes `card-insights` edge function, caches by (bankAccountId, window) for 5 min, preserves last good data on error. Exports the canonical CardInsights type. (~1789 tok)
-- `useChatContext.ts` — Smart card alert (from the `card_alerts` table, populated by the (~6290 tok)
+- `useCashflowSummary.ts` — Shared hook for the Cashflow Hub screen (`app/cashflow.tsx`) + dashboard tile. Invokes `cashflow-summary` edge function, args `cycle: 'current' | 'previous'`, caches by (userId, cycle) for 5 min, preserves last good data on error. Exports the canonical CashflowSummary type. (~1963 tok)
+- `useChatContext.ts` — Module-level 60-second cache for the `cashflow-summary` edge function so (~7707 tok)
 - `useDashboardData.ts` — Exports DashboardData, CreditSummary, CategoryBudgetStatus, Transaction, useDashboardData (~7678 tok)
 - `useFeatureNudge.ts` — Exports useFeatureNudge (~506 tok)
 - `useGoals.ts` — ISO 4217 code the goal is denominated in. Set from creator's profile at create time. (~3980 tok)
@@ -901,7 +904,7 @@
 - `exchangeRates.ts` — Single source for fiat exchange-rate fetching/conversion. Wraps open.er-api.com with 12h AsyncStorage cache + in-memory mirror + in-flight dedupe. Exports `getExchangeRate(from, to)` and `convertAmount(amount, from, to)`. Used by `context/CurrencyContext` (wallet conversion on currency switch) and `app/(tabs)/goals/[id].tsx` (cross-region shared-goal contributions). Returns null on total failure — callers must treat as "no rate available" not "rate=1". (~1500 tok)
 - `featureNudges.ts` — Exports NUDGE_KEYS, NudgeKey, hasSeenNudge, markNudgeSeen + 2 more (~493 tok)
 - `functionAuth.ts` — Exports getFunctionAuthHeaders, invokeAuthedFunction (~493 tok)
-- `gemini_v2.ts` — Strip any JSON structure from a model reply so raw JSON never leaks to the UI. (~8889 tok)
+- `gemini_v2.ts` — Strip any JSON structure from a model reply so raw JSON never leaks to the UI. (~9335 tok)
 - `importBillingSchedule.ts` — lib/importBillingSchedule.ts (~1441 tok)
 - `notificationService.ts` — Request notification permissions. Must only be called AFTER the user has (~5281 tok)
 - `paydayTrigger.ts` — Checks if today is the user's payday and processes income if so. (~2008 tok)
@@ -941,6 +944,10 @@
 ## supabase/functions/card-insights/
 
 - `index.ts` — User-facing Pro endpoint: computes 30d/90d spend analytics, category rollups, top merchants/transactions, utilization trend from snapshots, and statement delta for one credit-card account. (~5120 tok)
+
+## supabase/functions/cashflow-summary/
+
+- `index.ts` — Pro-only pay-cycle cashflow snapshot API: reimplements getPayCycle logic server-side, returns income/expense/category/merchant aggregates for current or previous cycle, recurring/subscription due items, previous-cycle comparison, and safe-to-spend per-day. (~8200 tok)
 
 ## supabase/functions/delete-user/
 
