@@ -1,11 +1,67 @@
 # anatomy.md
 
-> Auto-maintained by OpenWolf. Last scanned: 2026-05-06T15:57:41.681Z
-> Files: 594 tracked | Anatomy hits: 0 | Misses: 0
+> Auto-maintained by OpenWolf. Last scanned: 2026-05-11T11:41:17.009Z
+> Files: 622 tracked | Anatomy hits: 0 | Misses: 0
 
 ## ../../.claude/skills/impeccable/
 
 - `SKILL.md` — Context Gathering Protocol (~5271 tok)
+
+## ../STASH_AI-payouts/components/
+
+- `PayoutConsentBanner.tsx` — Non-creator payout consent banner — shows **only** the viewer's formatted share (spec Q5c privacy). (~1316 tok)
+- `PayoutResponseModal.tsx` — Full-sheet payout consent confirmation — matches goals accent (#10B981) + surface (#1F2937). (~1777 tok)
+
+## ../STASH_AI-payouts/hooks/
+
+- `useSharedGoalPayouts.ts` — Shared-goal payout consent + initiation helpers (spec §4). (~3398 tok)
+
+## ../STASH_AI-payouts/supabase/functions/notify-goal-payout/
+
+- `deno.json` (~25 tok)
+- `index.ts` — Sends payout-consent / payout-result pushes — patterned after notify-goal-contribution. (~4713 tok)
+
+## ../STASH_AI-payouts/supabase/migrations/
+
+- `20260514000000_shared_goal_payouts.sql` — ============================================================================ (~9422 tok)
+
+## ../STASH_AI-pis/docs/
+
+- `M5-pis-setup.md` — M5 — TrueLayer PIS (Payment Initiation) — Setup (~962 tok)
+
+## ../STASH_AI-splitbill/app/join-split/
+
+- `[code].tsx` — app/join-split/[code].tsx (~2717 tok)
+
+## ../STASH_AI-splitbill/app/split-bill/
+
+- `[id].tsx` — app/split-bill/[id].tsx (~3369 tok)
+- `create.tsx` — app/split-bill/create.tsx (~3865 tok)
+- `index.tsx` — app/split-bill/index.tsx (~1856 tok)
+
+## ../STASH_AI-splitbill/hooks/
+
+- `useSplitBills.ts` — hooks/useSplitBills.ts (~1087 tok)
+
+## ../STASH_AI-splitbill/lib/
+
+- `splitBill.ts` — Initiates a TrueLayer PIS payment for a participant. Opens the bank's (~996 tok)
+
+## ../STASH_AI-splitbill/supabase/functions/splitbill-create/
+
+- `index.ts` — supabase/functions/splitbill-create/index.ts (~1673 tok)
+
+## ../STASH_AI-splitbill/supabase/functions/splitbill-mark-paid/
+
+- `index.ts` — supabase/functions/splitbill-mark-paid/index.ts (~1311 tok)
+
+## ../STASH_AI-splitbill/supabase/functions/splitbill-respond/
+
+- `index.ts` — supabase/functions/splitbill-respond/index.ts (~1311 tok)
+
+## ../STASH_AI-splitbill/supabase/migrations/
+
+- `20260513000000_split_bills.sql` — ============================================================================ (~1958 tok)
 
 ## ./
 
@@ -108,6 +164,7 @@
 
 ## __tests__/
 
+- `creditCard.test.ts` — Tests for the credit-card helpers exported by `lib/banking/trueLayer.ts`. (~1040 tok)
 - `featureNudges.test.ts` — featureNudges round-trip tests. (~931 tok)
 - `importBillingSchedule.test.ts` — __tests__/importBillingSchedule.test.ts (~2494 tok)
 - `irregularIncome.test.ts` (~723 tok)
@@ -119,9 +176,10 @@
 
 ## app/
 
-- `_layout.tsx` — SPLASH_FALLBACK_MS (~5012 tok)
+- `_layout.tsx` — SPLASH_FALLBACK_MS (~5025 tok)
 - `+html.tsx` — This file is web-only and used to configure the root HTML for every (~397 tok)
 - `+not-found.tsx` — NotFoundScreen (~241 tok)
+- `connected-accounts.tsx` — Connected Accounts settings screen — lists TrueLayer connections with separate cash/debt summary chips, renders credit-card rows with tiered utilization bar + statement due pill, taps route to /credit-card/[id]. Imports isCreditCard/creditUtilization from lib/banking/trueLayer (no local duplicates). (~7084 tok)
 - `customer-center.tsx` — CustomerCenterScreen — uses useRouter, useEffect (~268 tok)
 - `modal.tsx` — ModalScreen (~264 tok)
 - `quick-subscription.tsx` — Mirrors app/quick-expense.tsx — Siri Shortcut deep-link landing route. (~334 tok)
@@ -143,10 +201,10 @@
 - `audit.tsx` — FIX (BUG-26-4a): resolve Pro status from three sources so a Pro user (~4581 tok)
 - `billing.tsx` — BillingCalendar — uses useState, useMemo, useCallback (~7742 tok)
 - `calendar.tsx` — PaydayCalendar (~7998 tok)
-- `chat.tsx` — Check if a user message is a short confirmation (e.g. "yes", "sure", "do it") (~18108 tok)
+- `chat.tsx` — Check if a user message is a short confirmation (e.g. "yes", "sure", "do it") (~19674 tok)
 - `import.tsx` — ImportTab (~49 tok)
-- `index.tsx` — DashboardScreen (~14821 tok)
-- `profile.tsx` — PAY_FREQUENCIES (~19000 tok)
+- `index.tsx` — DashboardScreen (~14976 tok)
+- `profile.tsx` — PAY_FREQUENCIES (~19720 tok)
 - `simulator.tsx` — SimulatorTab (~50 tok)
 - `spending.tsx` — INPUT_ACCESSORY_ID — uses useState, useEffect (~8248 tok)
 - `two.tsx` — DEPRECATED: Atlas Planner functionality has been merged into chat.tsx (~2583 tok)
@@ -157,6 +215,10 @@
 - `[id].tsx` — ISO 4217 code the goal is denominated in. All target/current amounts are in this. (~15534 tok)
 - `index.tsx` — GoalsScreen (~7569 tok)
 - `new.tsx` — INPUT_ACCESSORY_ID (~7942 tok)
+
+## app/credit-card/
+
+- `[id].tsx` — Credit-card detail screen: hero card (network-gradient), utilization, statement/payment-due block, recent transactions, rename/hide/disconnect actions. Subscribes to realtime changes on the bank_accounts row. (~9461 tok)
 
 ## app/join-goal/
 
@@ -184,6 +246,7 @@
 - `BankImportScreen.tsx` — YYYY-MM-DD of the most recent observed statement entry. (~14802 tok)
 - `BiometricVault.tsx` — Called once each time the vault transitions from locked → unlocked. (~2940 tok)
 - `BudgetWidget.tsx` — INPUT_ACCESSORY_ID — uses useState, useEffect (~2258 tok)
+- `CascadeCard.tsx` — components/CascadeCard.tsx (~1656 tok)
 - `CategoryBudgetProgress.tsx` — CategoryBudgetProgress (~1571 tok)
 - `ComingSoonCarousel.tsx` — WAITLIST_STORAGE_KEY — uses useEffect (~3230 tok)
 - `CompactTransactionList.tsx` — Dummy data for testing (~1375 tok)
@@ -214,7 +277,7 @@
 - `ProGate.tsx` — ProGate — uses useRouter (~404 tok)
 - `ProPaywallModal.tsx` — PRO_FEATURES — renders modal (~6794 tok)
 - `ProWaitlistModal.tsx` — FEATURE_META — renders modal — uses useRef, useEffect (~3867 tok)
-- `QuickExpenseModal.tsx` — INPUT_ACCESSORY_ID — renders modal — uses useState, useEffect (~3890 tok)
+- `QuickExpenseModal.tsx` — INPUT_ACCESSORY_ID — renders modal (~4041 tok)
 - `QuickSubscriptionModal.tsx` — INPUT_ACCESSORY_ID — renders modal (~5757 tok)
 - `ReviewQueue.tsx` — REVIEW_INPUT_ACCESSORY_ID — uses useState, useEffect (~6876 tok)
 - `ReviewTransactionsBtn.tsx` — ReviewTransactionsBtn — uses useRef (~808 tok)
@@ -235,7 +298,7 @@
 - `SuccessAnimation.tsx` — MESSAGES — uses useState, useRef, useEffect (~1330 tok)
 - `SwipeQueue.tsx` — SWIPE_THRESHOLD — uses useState, useRef, useEffect, useCallback (~6464 tok)
 - `Themed.tsx` — Learn more about Light and Dark modes: (~380 tok)
-- `TransactionBottomSheet.tsx` — TXN_INPUT_ACCESSORY_ID (~5865 tok)
+- `TransactionBottomSheet.tsx` — TXN_INPUT_ACCESSORY_ID (~6041 tok)
 - `TransactionList.tsx` — TXN_LIST_ACCESSORY_ID — uses useState (~3037 tok)
 - `useClientOnlyValue.ts` — This function is web-only as native doesn't currently support server (or build-time) rendering. (~55 tok)
 - `useClientOnlyValue.web.ts` — `useEffect` is not invoked during server rendering, meaning (~106 tok)
@@ -302,8 +365,8 @@
 - `useAchievements.ts` — Evaluate which achievements should be unlocked based on real user data. (~2109 tok)
 - `useActivityFeed.ts` — Exports ActivityItem, CategorySpending, useActivityFeed (~1830 tok)
 - `useBankConnections.ts` — Fetches/realtime-subscribes bank_connections + bank_accounts, including credit-card columns for connected accounts. (~1080 tok)
-- `useChatContext.ts` — Exports useChatContext, buildSystemPrompt (~2691 tok)
-- `useDashboardData.ts` — Exports DashboardData, CategoryBudgetStatus, Transaction, useDashboardData (~6153 tok)
+- `useChatContext.ts` — Exports useChatContext, buildSystemPrompt (~4008 tok)
+- `useDashboardData.ts` — Exports DashboardData, CreditSummary, CategoryBudgetStatus, Transaction, useDashboardData (~7022 tok)
 - `useFeatureNudge.ts` — Exports useFeatureNudge (~506 tok)
 - `useGoals.ts` — ISO 4217 code the goal is denominated in. Set from creator's profile at create time. (~3980 tok)
 - `useSubscription.ts` — Exports useSubscription (~321 tok)
@@ -834,7 +897,7 @@
 - `exchangeRates.ts` — Single source for fiat exchange-rate fetching/conversion. Wraps open.er-api.com with 12h AsyncStorage cache + in-memory mirror + in-flight dedupe. Exports `getExchangeRate(from, to)` and `convertAmount(amount, from, to)`. Used by `context/CurrencyContext` (wallet conversion on currency switch) and `app/(tabs)/goals/[id].tsx` (cross-region shared-goal contributions). Returns null on total failure — callers must treat as "no rate available" not "rate=1". (~1500 tok)
 - `featureNudges.ts` — Exports NUDGE_KEYS, NudgeKey, hasSeenNudge, markNudgeSeen + 2 more (~493 tok)
 - `functionAuth.ts` — Exports getFunctionAuthHeaders, invokeAuthedFunction (~493 tok)
-- `gemini_v2.ts` — Strip any JSON structure from a model reply so raw JSON never leaks to the UI. (~6923 tok)
+- `gemini_v2.ts` — Strip any JSON structure from a model reply so raw JSON never leaks to the UI. (~8160 tok)
 - `importBillingSchedule.ts` — lib/importBillingSchedule.ts (~1441 tok)
 - `notificationService.ts` — Request notification permissions. Must only be called AFTER the user has (~5281 tok)
 - `paydayTrigger.ts` — Checks if today is the user's payday and processes income if so. (~2008 tok)
@@ -855,9 +918,17 @@
 
 - `trueLayer.ts` — Client TrueLayer connect/sync wrapper plus bank account types and credit-card helpers/utilization. (~1760 tok)
 
+## lib/cascade/
+
+- `cascadeLogic.ts` — Validates a cascade returned by the model. Returns a sanitised version (~988 tok)
+
 ## plugins/
 
 - `withQuickExpenseAppIntent.js` — fs: withQuickExpenseSwiftFile, withQuickExpenseAppDelegate, withQuickExpenseXcodeProject, withQuickE (~1399 tok)
+
+## supabase/functions/_shared/
+
+- `trueLayerClient.ts` — Shared TrueLayer AIS client for accounts, cards, balances, and transactions. (~3050 tok)
 
 ## supabase/functions/analyze-bank-statement/
 
@@ -869,15 +940,11 @@
 
 ## supabase/functions/gemini-proxy/
 
-- `index.ts` — supabase/functions/gemini-proxy/index.ts (~11608 tok)
+- `index.ts` — supabase/functions/gemini-proxy/index.ts (~12797 tok)
 
 ## supabase/functions/revenuecat-webhook/
 
 - `index.ts` — API routes: GET (4 endpoints) (~1027 tok)
-
-## supabase/functions/_shared/
-
-- `trueLayerClient.ts` — Shared TrueLayer AIS client for accounts, cards, balances, and transactions. (~3050 tok)
 
 ## supabase/functions/truelayer-callback/
 
