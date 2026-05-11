@@ -1485,3 +1485,56 @@
 | 12:42 | Session end: 35 writes across 7 files (useChatContext.ts, connected-accounts.tsx, useDashboardData.ts, creditCard.test.ts, trueLayer.ts) | 17 reads | ~215493 tok |
 | 12:42 | Session end: 35 writes across 7 files (useChatContext.ts, connected-accounts.tsx, useDashboardData.ts, creditCard.test.ts, trueLayer.ts) | 17 reads | ~215493 tok |
 | 12:45 | Session end: 35 writes across 7 files (useChatContext.ts, connected-accounts.tsx, useDashboardData.ts, creditCard.test.ts, trueLayer.ts) | 17 reads | ~215493 tok |
+| 12:47 | Session end: 35 writes across 7 files (useChatContext.ts, connected-accounts.tsx, useDashboardData.ts, creditCard.test.ts, trueLayer.ts) | 17 reads | ~215493 tok |
+| 12:58 | Session end: 35 writes across 7 files (useChatContext.ts, connected-accounts.tsx, useDashboardData.ts, creditCard.test.ts, trueLayer.ts) | 17 reads | ~215493 tok |
+| 13:00 | Edited app/_layout.tsx | inline fix | ~23 |
+| 13:00 | Edited app/_layout.tsx | CSS: union, action | ~471 |
+| 13:00 | Edited app/_layout.tsx | added error handling | ~598 |
+| 13:00 | Edited hooks/useChatContext.ts | 6→8 lines | ~238 |
+| 13:00 | Edited lib/gemini_v2.ts | expanded (+6 lines) | ~407 |
+| 13:01 | Created __tests__/notifyCardPayments.test.ts | — | ~2278 |
+
+| 13:02 | card-due notifications: deep-link handler + Atlas surfacing + tests | app/_layout.tsx, hooks/useChatContext.ts, lib/gemini_v2.ts, __tests__/notifyCardPayments.test.ts, .wolf/cerebrum.md, .wolf/anatomy.md | 15/15 jest passing | ~9k |
+| 13:02 | Edited app/_layout.tsx | inline fix | ~26 |
+| 13:03 | Edited app/_layout.tsx | inline fix | ~18 |
+
+## Session: 2026-05-11 13:03
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+
+## Session: 2026-05-11 13:04
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+| 13:04 | Created app/(tabs)/profile.tsx | — | ~19726 |
+| 13:04 | Created app/(tabs)/profile.tsx | — | ~19949 |
+| 13:04 | Created app/(tabs)/profile.tsx | — | ~20054 |
+| 13:04 | Created app/(tabs)/profile.tsx | — | ~21007 |
+| 13:05 | Created app/(tabs)/profile.tsx | — | ~22508 |
+| 13:05 | Created app/(tabs)/profile.tsx | — | ~23001 |
+| 13:05 | Created app/(tabs)/profile.tsx | — | ~23003 |
+| 13:05 | Created app/(tabs)/profile.tsx | — | ~23026 |
+| 13:05 | Created app/(tabs)/profile.tsx | — | ~23019 |
+| 13:05 | Created app/(tabs)/profile.tsx | — | ~23062 |
+| 13:05 | Created app/(tabs)/profile.tsx | — | ~23060 |
+| 13:05 | Created app/(tabs)/profile.tsx | — | ~23119 |
+| 13:05 | Created app/(tabs)/profile.tsx | — | ~23092 |
+| 13:05 | Created app/(tabs)/profile.tsx | — | ~23130 |
+| 13:05 | Created app/(tabs)/profile.tsx | — | ~23090 |
+| 13:05 | Created app/(tabs)/profile.tsx | — | ~23084 |
+| 13:05 | Created app/(tabs)/profile.tsx | — | ~23084 |
+| 13:05 | Created app/(tabs)/profile.tsx | — | ~23082 |
+| 13:05 | Created app/(tabs)/index.tsx | — | ~14983 |
+| 13:05 | Created app/(tabs)/index.tsx | — | ~15000 |
+| 13:05 | Created app/(tabs)/index.tsx | — | ~15270 |
+| 13:05 | Created app/(tabs)/index.tsx | — | ~16612 |
+| 13:05 | Created app/(tabs)/profile.tsx | — | ~23077 |
+| 13:05 | Created app/(tabs)/profile.tsx | — | ~23087 |
+| 13:06 | Session end: 24 writes across 2 files (profile.tsx, index.tsx) | 5 reads | ~552843 tok |
+| 13:06 | Created app/(tabs)/index.tsx | — | ~16612 |
+| 13:06 | Created app/(tabs)/index.tsx | — | ~17567 |
+| 13:06 | Created app/(tabs)/index.tsx | — | ~16234 |
+| 13:06 | Created app/(tabs)/index.tsx | — | ~16236 |
+| 13:07 | Created app/(tabs)/index.tsx | — | ~16997 |
+| 13:07 | Session end: 29 writes across 2 files (profile.tsx, index.tsx) | 5 reads | ~636489 tok |

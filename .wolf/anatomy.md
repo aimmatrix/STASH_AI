@@ -1,7 +1,7 @@
 # anatomy.md
 
-> Auto-maintained by OpenWolf. Last scanned: 2026-05-11T11:41:17.009Z
-> Files: 622 tracked | Anatomy hits: 0 | Misses: 0
+> Auto-maintained by OpenWolf. Last scanned: 2026-05-11T12:07:00.251Z
+> Files: 626 tracked | Anatomy hits: 0 | Misses: 0
 
 ## ../../.claude/skills/impeccable/
 
@@ -168,6 +168,7 @@
 - `featureNudges.test.ts` — featureNudges round-trip tests. (~931 tok)
 - `importBillingSchedule.test.ts` — __tests__/importBillingSchedule.test.ts (~2494 tok)
 - `irregularIncome.test.ts` (~723 tok)
+- `notifyCardPayments.test.ts` — Tests for the `notify-card-payments` daily cron edge function. (~2278 tok)
 - `payCycle.test.ts` — Declares cycle (~1697 tok)
 - `paydayTrigger.test.ts` — __tests__/paydayTrigger.test.ts (~3297 tok)
 - `reviewPrompt.test.ts` — reviewPrompt gating tests. (~1582 tok)
@@ -176,7 +177,7 @@
 
 ## app/
 
-- `_layout.tsx` — SPLASH_FALLBACK_MS (~5025 tok)
+- `_layout.tsx` — Discriminated union of `data.type` payloads sent by our push notifications. (~5918 tok)
 - `+html.tsx` — This file is web-only and used to configure the root HTML for every (~397 tok)
 - `+not-found.tsx` — NotFoundScreen (~241 tok)
 - `connected-accounts.tsx` — Connected Accounts settings screen — lists TrueLayer connections with separate cash/debt summary chips, renders credit-card rows with tiered utilization bar + statement due pill, taps route to /credit-card/[id]. Imports isCreditCard/creditUtilization from lib/banking/trueLayer (no local duplicates). (~7084 tok)
@@ -203,8 +204,8 @@
 - `calendar.tsx` — PaydayCalendar (~7998 tok)
 - `chat.tsx` — Check if a user message is a short confirmation (e.g. "yes", "sure", "do it") (~19674 tok)
 - `import.tsx` — ImportTab (~49 tok)
-- `index.tsx` — DashboardScreen (~14976 tok)
-- `profile.tsx` — PAY_FREQUENCIES (~19720 tok)
+- `index.tsx` — DashboardScreen (~16997 tok)
+- `profile.tsx` — PAY_FREQUENCIES (~23087 tok)
 - `simulator.tsx` — SimulatorTab (~50 tok)
 - `spending.tsx` — INPUT_ACCESSORY_ID — uses useState, useEffect (~8248 tok)
 - `two.tsx` — DEPRECATED: Atlas Planner functionality has been merged into chat.tsx (~2583 tok)
@@ -365,7 +366,7 @@
 - `useAchievements.ts` — Evaluate which achievements should be unlocked based on real user data. (~2109 tok)
 - `useActivityFeed.ts` — Exports ActivityItem, CategorySpending, useActivityFeed (~1830 tok)
 - `useBankConnections.ts` — Fetches/realtime-subscribes bank_connections + bank_accounts, including credit-card columns for connected accounts. (~1080 tok)
-- `useChatContext.ts` — Exports useChatContext, buildSystemPrompt (~4008 tok)
+- `useChatContext.ts` — Exports useChatContext, buildSystemPrompt (~4124 tok)
 - `useDashboardData.ts` — Exports DashboardData, CreditSummary, CategoryBudgetStatus, Transaction, useDashboardData (~7022 tok)
 - `useFeatureNudge.ts` — Exports useFeatureNudge (~506 tok)
 - `useGoals.ts` — ISO 4217 code the goal is denominated in. Set from creator's profile at create time. (~3980 tok)
@@ -897,7 +898,7 @@
 - `exchangeRates.ts` — Single source for fiat exchange-rate fetching/conversion. Wraps open.er-api.com with 12h AsyncStorage cache + in-memory mirror + in-flight dedupe. Exports `getExchangeRate(from, to)` and `convertAmount(amount, from, to)`. Used by `context/CurrencyContext` (wallet conversion on currency switch) and `app/(tabs)/goals/[id].tsx` (cross-region shared-goal contributions). Returns null on total failure — callers must treat as "no rate available" not "rate=1". (~1500 tok)
 - `featureNudges.ts` — Exports NUDGE_KEYS, NudgeKey, hasSeenNudge, markNudgeSeen + 2 more (~493 tok)
 - `functionAuth.ts` — Exports getFunctionAuthHeaders, invokeAuthedFunction (~493 tok)
-- `gemini_v2.ts` — Strip any JSON structure from a model reply so raw JSON never leaks to the UI. (~8160 tok)
+- `gemini_v2.ts` — Strip any JSON structure from a model reply so raw JSON never leaks to the UI. (~8270 tok)
 - `importBillingSchedule.ts` — lib/importBillingSchedule.ts (~1441 tok)
 - `notificationService.ts` — Request notification permissions. Must only be called AFTER the user has (~5281 tok)
 - `paydayTrigger.ts` — Checks if today is the user's payday and processes income if so. (~2008 tok)

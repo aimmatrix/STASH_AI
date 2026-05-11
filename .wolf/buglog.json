@@ -3483,6 +3483,54 @@
       "related_bugs": [],
       "occurrences": 1,
       "last_seen": "2026-05-11T11:41:17.016Z"
+    },
+    {
+      "id": "bug-206",
+      "timestamp": "2026-05-11T12:00:20.620Z",
+      "error_message": "Missing guard clause",
+      "file": "app/_layout.tsx",
+      "root_cause": "No early return/throw for edge case: data?.action === 'quick_expense' && !quickExpenseVisibleRef.",
+      "fix": "Added guard clause: if (data?.action === 'quick_expense' && !qui)",
+      "tags": [
+        "auto-detected",
+        "guard-clause",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-05-11T12:00:20.620Z"
+    },
+    {
+      "id": "bug-207",
+      "timestamp": "2026-05-11T12:00:32.188Z",
+      "error_message": "Missing error handling in isNotificationData",
+      "file": "app/_layout.tsx",
+      "root_cause": "Code path had no error handling — exceptions would propagate uncaught",
+      "fix": "Added try/catch block",
+      "tags": [
+        "auto-detected",
+        "error-handling",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-05-11T12:00:32.188Z"
+    },
+    {
+      "id": "bug-208",
+      "timestamp": "2026-05-11T12:03:00.858Z",
+      "error_message": "Type error",
+      "file": "app/_layout.tsx",
+      "root_cause": "Missing or incorrect type annotation",
+      "fix": "Added type assertion/annotation",
+      "tags": [
+        "auto-detected",
+        "type-fix",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-05-11T12:03:00.858Z"
     }
   ]
 }
