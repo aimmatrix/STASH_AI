@@ -147,7 +147,7 @@ export async function transcribeAudioWithWhisper(uri: string, durationMs: number
   }
 
   if (!res.ok || payload.error) {
-    throw new Error(payload.error ?? raw || `Transcription failed (${res.status})`);
+    throw new Error((payload.error ?? raw) || `Transcription failed (${res.status})`);
   }
 
   const text = typeof payload.text === 'string' ? payload.text.trim() : '';

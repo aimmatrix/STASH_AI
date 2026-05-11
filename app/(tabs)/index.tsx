@@ -1073,7 +1073,10 @@ export default function DashboardScreen() {
             />
 
             {/* Solon impulse-guard flags — only renders if user has active flags */}
-            <SolonFlagsCard currencySymbol={currencySymbol} />
+            <SolonFlagsCard
+              currencySymbol={currencySymbol}
+              onFlagPress={(payload) => router.push(`/chat?solonFlag=${encodeURIComponent(JSON.stringify(payload))}` as Href)}
+            />
 
             {/* UK Tax estimate — UK-region only */}
             {currencyCode === 'GBP' && data.monthlyIncome > 0 && (
