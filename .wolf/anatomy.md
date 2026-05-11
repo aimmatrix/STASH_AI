@@ -1,7 +1,7 @@
 # anatomy.md
 
-> Auto-maintained by OpenWolf. Last scanned: 2026-05-11T12:07:00.251Z
-> Files: 626 tracked | Anatomy hits: 0 | Misses: 0
+> Auto-maintained by OpenWolf. Last scanned: 2026-05-11T12:37:18.003Z
+> Files: 630 tracked | Anatomy hits: 0 | Misses: 0
 
 ## ../../.claude/skills/impeccable/
 
@@ -173,6 +173,7 @@
 - `paydayTrigger.test.ts` — __tests__/paydayTrigger.test.ts (~3297 tok)
 - `reviewPrompt.test.ts` — reviewPrompt gating tests. (~1582 tok)
 - `subscriptionDetector.test.ts` — __tests__/subscriptionDetector.test.ts (~2388 tok)
+- `useCardInsights.test.ts` — Coverage for useCardInsights: cache hit, different bankAccountId, different window, 5-min cache expiry (fake timers), error preserves previous data. (~2144 tok)
 - `wallet.test.ts` — __tests__/wallet.test.ts (~2232 tok)
 
 ## app/
@@ -180,7 +181,7 @@
 - `_layout.tsx` — Discriminated union of `data.type` payloads sent by our push notifications. (~5918 tok)
 - `+html.tsx` — This file is web-only and used to configure the root HTML for every (~397 tok)
 - `+not-found.tsx` — NotFoundScreen (~241 tok)
-- `connected-accounts.tsx` — Connected Accounts settings screen — lists TrueLayer connections with separate cash/debt summary chips, renders credit-card rows with tiered utilization bar + statement due pill, taps route to /credit-card/[id]. Imports isCreditCard/creditUtilization from lib/banking/trueLayer (no local duplicates). (~7084 tok)
+- `connected-accounts.tsx` — app/connected-accounts.tsx (~9412 tok)
 - `customer-center.tsx` — CustomerCenterScreen — uses useRouter, useEffect (~268 tok)
 - `modal.tsx` — ModalScreen (~264 tok)
 - `quick-subscription.tsx` — Mirrors app/quick-expense.tsx — Siri Shortcut deep-link landing route. (~334 tok)
@@ -202,9 +203,9 @@
 - `audit.tsx` — FIX (BUG-26-4a): resolve Pro status from three sources so a Pro user (~4581 tok)
 - `billing.tsx` — BillingCalendar — uses useState, useMemo, useCallback (~7742 tok)
 - `calendar.tsx` — PaydayCalendar (~7998 tok)
-- `chat.tsx` — Check if a user message is a short confirmation (e.g. "yes", "sure", "do it") (~19674 tok)
+- `chat.tsx` — Check if a user message is a short confirmation (e.g. "yes", "sure", "do it") (~20337 tok)
 - `import.tsx` — ImportTab (~49 tok)
-- `index.tsx` — DashboardScreen (~16997 tok)
+- `index.tsx` — DashboardScreen (~17228 tok)
 - `profile.tsx` — PAY_FREQUENCIES (~23087 tok)
 - `simulator.tsx` — SimulatorTab (~50 tok)
 - `spending.tsx` — INPUT_ACCESSORY_ID — uses useState, useEffect (~8248 tok)
@@ -219,7 +220,7 @@
 
 ## app/credit-card/
 
-- `[id].tsx` — Credit-card detail screen: hero card (network-gradient), utilization, statement/payment-due block, recent transactions, rename/hide/disconnect actions. Subscribes to realtime changes on the bank_accounts row. (~9461 tok)
+- `[id].tsx` — Mirrors bank_accounts.* + nested bank_connections(...) from Supabase. (~15737 tok)
 
 ## app/join-goal/
 
@@ -366,8 +367,9 @@
 - `useAchievements.ts` — Evaluate which achievements should be unlocked based on real user data. (~2109 tok)
 - `useActivityFeed.ts` — Exports ActivityItem, CategorySpending, useActivityFeed (~1830 tok)
 - `useBankConnections.ts` — Fetches/realtime-subscribes bank_connections + bank_accounts, including credit-card columns for connected accounts. (~1080 tok)
-- `useChatContext.ts` — Exports useChatContext, buildSystemPrompt (~4124 tok)
-- `useDashboardData.ts` — Exports DashboardData, CreditSummary, CategoryBudgetStatus, Transaction, useDashboardData (~7022 tok)
+- `useCardInsights.ts` — Shared hook for credit-card detail + cards-glance screens. Invokes `card-insights` edge function, caches by (bankAccountId, window) for 5 min, preserves last good data on error. Exports the canonical CardInsights type. (~1789 tok)
+- `useChatContext.ts` — Exports useChatContext (~5075 tok)
+- `useDashboardData.ts` — Exports DashboardData, CreditSummary, CategoryBudgetStatus, Transaction, useDashboardData (~7678 tok)
 - `useFeatureNudge.ts` — Exports useFeatureNudge (~506 tok)
 - `useGoals.ts` — ISO 4217 code the goal is denominated in. Set from creator's profile at create time. (~3980 tok)
 - `useSubscription.ts` — Exports useSubscription (~321 tok)
@@ -898,7 +900,7 @@
 - `exchangeRates.ts` — Single source for fiat exchange-rate fetching/conversion. Wraps open.er-api.com with 12h AsyncStorage cache + in-memory mirror + in-flight dedupe. Exports `getExchangeRate(from, to)` and `convertAmount(amount, from, to)`. Used by `context/CurrencyContext` (wallet conversion on currency switch) and `app/(tabs)/goals/[id].tsx` (cross-region shared-goal contributions). Returns null on total failure — callers must treat as "no rate available" not "rate=1". (~1500 tok)
 - `featureNudges.ts` — Exports NUDGE_KEYS, NudgeKey, hasSeenNudge, markNudgeSeen + 2 more (~493 tok)
 - `functionAuth.ts` — Exports getFunctionAuthHeaders, invokeAuthedFunction (~493 tok)
-- `gemini_v2.ts` — Strip any JSON structure from a model reply so raw JSON never leaks to the UI. (~8270 tok)
+- `gemini_v2.ts` — Strip any JSON structure from a model reply so raw JSON never leaks to the UI. (~8566 tok)
 - `importBillingSchedule.ts` — lib/importBillingSchedule.ts (~1441 tok)
 - `notificationService.ts` — Request notification permissions. Must only be called AFTER the user has (~5281 tok)
 - `paydayTrigger.ts` — Checks if today is the user's payday and processes income if so. (~2008 tok)
@@ -935,6 +937,10 @@
 
 - `index.ts` — Maximum allowed size per file (10 MB) (~15106 tok)
 
+## supabase/functions/card-insights/
+
+- `index.ts` — User-facing Pro endpoint: computes 30d/90d spend analytics, category rollups, top merchants/transactions, utilization trend from snapshots, and statement delta for one credit-card account. (~5120 tok)
+
 ## supabase/functions/delete-user/
 
 - `index.ts` — supabase/functions/delete-user/index.ts (~1447 tok)
@@ -957,7 +963,7 @@
 
 ## supabase/functions/truelayer-sync/
 
-- `index.ts` — Syncs TrueLayer bank_accounts rows, balances, card metadata/payment fields, and transactions. (~4550 tok)
+- `index.ts` — supabase/functions/truelayer-sync/index.ts (~5414 tok)
 
 ## supabase/migrations/
 
@@ -974,6 +980,7 @@
 - `20260511000000_bank_accounts_credit_cards.sql` — Extends bank_accounts with nullable credit-card fields, due-date index, and credit-card currency check. (~360 tok)
 - `20260512000000_credit_card_due_prefs.sql` — Ensures the notification prefs table exists with owner RLS, adds card-due reminder settings, and creates the `notified_card_payments` dedupe table keyed by (bank_account_id, payment_due_date, lead_days). (~1260 tok)
 - `20260512000001_notify_card_payments_cron.sql` — Registers the daily 14:00 UTC pg_cron job that invokes `/notify-card-payments` with the shared cron bearer secret. (~344 tok)
+- `20260513000000_bank_account_balance_snapshots.sql` — Adds `bank_account_balance_snapshots` (daily account/card balances + credit limit), user/date index, and owner SELECT RLS. (~380 tok)
 
 ## utils/
 
