@@ -2,11 +2,12 @@
 
 import { LinearGradient } from 'expo-linear-gradient';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
-import { ArrowLeft, MoreVertical } from 'lucide-react-native';
+import { ArrowDown, ArrowLeft, ArrowUp, MoreVertical } from 'lucide-react-native';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
     ActivityIndicator,
     Alert,
+    Dimensions,
     Image,
     Modal,
     Platform,
@@ -18,7 +19,9 @@ import {
     TextInput,
     View,
 } from 'react-native';
+import { LineChart, PieChart } from 'react-native-chart-kit';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { CATEGORY_COLORS, CATEGORY_EMOJIS } from '../../constants/Categories';
 import { supabase } from '../../lib/supabase';
 import {
     creditUtilization,
@@ -38,6 +41,57 @@ const COLORS = {
     rose: '#EF4444',
     amber: '#F59E0B',
 };
+
+type CardInsightsWindow = '30d' | '90d';
+
+interface CardInsights {
+    window: CardInsightsWindow;
+    totalSpendMinor: number;
+    transactionCount: number;
+    avgDailySpendMinor: number;
+    categoryBreakdown: { category: string; spendMinor: number; pct: number }[];
+    topMerchants: { name: string; spendMinor: number; count: number }[];
+    largestTransactions: {
+        id: string;
+        amount: number;
+        merchant: string | null;
+        description: string;
+        date: string;
+        category: string | null;
+    }[];
+    utilizationTrend: { date: string; ratio: number | null }[];
+    statementDelta: {
+        previousMinor: number | null;
+        currentMinor: number;
+        deltaPct: number | null;
+    } | null;
+}
+
+function formatInsightAxisDate(iso: string): string {
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return '';
+    return d.toLocaleDateString('en-GB', { month: 'short', day: 'numeric' });
+}
+
+function buildUtilizationChartLabels(dates: readonly string[]): string[] {
+    const n = dates.length;
+    if (n === 0) return [];
+    const labels = Array.from({ length: n }, () => '');
+    const indices = new Set<number>([0, n - 1]);
+    if (n >= 3) {
+        indices.add(Math.floor((n - 1) / 3));
+        indices.add(Math.floor((2 * (n - 1)) / 3));
+    }
+    [...indices].sort((a, b) => a - b).forEach(i => {
+        labels[i] = formatInsightAxisDate(dates[i] ?? '');
+    });
+    return labels;
+}
+
+function categoryPieColor(category: string): string {
+    if (category === 'Other') return '#6B7280';
+    return CATEGORY_COLORS[category] ?? '#6B7280';
+}
 
 type BankConnectionSnippet = {
     institution_name: string | null;
@@ -169,6 +223,28 @@ export default function CreditCardDetailScreen() {
     const [error, setError] = useState<string | null>(null);
     const [renameOpen, setRenameOpen] = useState(false);
     const [renameDraft, setRenameDraft] = useState('');
+    const [insightsWindow, setInsightsWindow] = useState<CardInsightsWindow>('30d');
+    const [insights, setInsights] = useState<CardInsights | null>(null);
+    const [insightsLoading, setInsightsLoading] = useState(false);
+    const [insightsError, setInsightsError] = useState<string | null>(null);
+
+    const fetchCardInsights = useCallback(async () => {
+        if (!accountId) return;
+        setInsightsLoading(true);
+        setInsightsError(null);
+        try {
+            const { data, error: fnErr } = await supabase.functions.invoke<CardInsights>('card-insights', {
+                body: { bankAccountId: accountId, window: insightsWindow },
+            });
+            if (fnErr) throw new Error(fnErr.message);
+            setInsights(data ?? null);
+        } catch (e) {
+            setInsightsError(e instanceof Error ? e.message : 'Failed to load insights');
+            setInsights(null);
+        } finally {
+            setInsightsLoading(false);
+        }
+    }, [accountId, insightsWindow]);
 
     const loadAll = useCallback(async (isPull: boolean) => {
         if (!accountId) {
@@ -220,6 +296,10 @@ export default function CreditCardDetailScreen() {
     useEffect(() => {
         loadAll(false);
     }, [loadAll]);
+
+    useEffect(() => {
+        fetchCardInsights();
+    }, [fetchCardInsights]);
 
     useEffect(() => {
         if (!accountId) return;
@@ -441,6 +521,56 @@ export default function CreditCardDetailScreen() {
     const grad = gradientForNetwork(network);
     const institution = account.bank_connections;
     const last4 = account.account_number_last4 ?? '••••';
+    const chartWidth = Dimensions.get('window').width - 32;
+
+    const emptyInsightsFallback: CardInsights = {
+        window: insightsWindow,
+        totalSpendMinor: 0,
+        transactionCount: 0,
+        avgDailySpendMinor: 0,
+        categoryBreakdown: [],
+        topMerchants: [],
+        largestTransactions: [],
+        utilizationTrend: [],
+        statementDelta: null,
+    };
+    const insightDisplay = insights ?? emptyInsightsFallback;
+
+    const insightsLineChartConfig = {
+        backgroundGradientFrom: COLORS.surface,
+        backgroundGradientTo: COLORS.surface,
+        decimalPlaces: 0,
+        color: (_opacity = 1) => COLORS.emerald,
+        labelColor: (_opacity = 1) => COLORS.textMuted,
+        fillShadowGradientFrom: COLORS.emerald,
+        fillShadowGradientFromOpacity: 0.3,
+        fillShadowGradientTo: COLORS.emerald,
+        fillShadowGradientToOpacity: 0.05,
+    };
+
+    const insightsPieChartConfig = {
+        backgroundGradientFrom: COLORS.surface,
+        backgroundGradientTo: COLORS.surface,
+        color: (_opacity = 1) => COLORS.emerald,
+        labelColor: (_opacity = 1) => COLORS.textMuted,
+    };
+
+    const trendDates = insightDisplay.utilizationTrend.map(t => t.date);
+    const trendPctData = insightDisplay.utilizationTrend.map(t =>
+        t.ratio != null ? t.ratio * 100 : 0,
+    );
+    const trendAllNull =
+        insightDisplay.utilizationTrend.length === 0 ||
+        insightDisplay.utilizationTrend.every(t => t.ratio == null);
+    const trendLabels = buildUtilizationChartLabels(trendDates);
+
+    const pieSlices = insightDisplay.categoryBreakdown.map(c => ({
+        name: c.category,
+        value: Math.max(0, c.spendMinor),
+        color: categoryPieColor(c.category),
+        legendFontColor: COLORS.textMuted,
+        legendFontSize: 11,
+    }));
 
     return (
         <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
@@ -607,6 +737,229 @@ export default function CreditCardDetailScreen() {
                     </View>
                 ) : null}
 
+                <View style={styles.sectionCard}>
+                    <View style={styles.insightsHeaderRow}>
+                        <Text style={styles.insightsSectionTitle}>Spending Insights</Text>
+                        <View style={styles.insightsPillRow}>
+                            <Pressable
+                                onPress={() => setInsightsWindow('30d')}
+                                style={[
+                                    styles.insightsPill,
+                                    insightsWindow === '30d' ? styles.insightsPillActive : styles.insightsPillInactive,
+                                ]}
+                            >
+                                <Text
+                                    style={[
+                                        styles.insightsPillText,
+                                        insightsWindow === '30d' ? styles.insightsPillTextActive : styles.insightsPillTextIdle,
+                                    ]}
+                                >
+                                    30 days
+                                </Text>
+                            </Pressable>
+                            <Pressable
+                                onPress={() => setInsightsWindow('90d')}
+                                style={[
+                                    styles.insightsPill,
+                                    insightsWindow === '90d' ? styles.insightsPillActive : styles.insightsPillInactive,
+                                ]}
+                            >
+                                <Text
+                                    style={[
+                                        styles.insightsPillText,
+                                        insightsWindow === '90d' ? styles.insightsPillTextActive : styles.insightsPillTextIdle,
+                                    ]}
+                                >
+                                    90 days
+                                </Text>
+                            </Pressable>
+                        </View>
+                    </View>
+
+                    {insightsLoading ? (
+                        <View style={styles.insightsLoadingBox}>
+                            <ActivityIndicator color={COLORS.emerald} />
+                        </View>
+                    ) : insightsError ? (
+                        <View style={styles.insightsErrorBox}>
+                            <Text style={styles.insightsErrorText}>{insightsError}</Text>
+                            <Pressable style={styles.insightsRetryBtn} onPress={fetchCardInsights}>
+                                <Text style={styles.insightsRetryBtnText}>Retry</Text>
+                            </Pressable>
+                        </View>
+                    ) : (
+                        <>
+                            <View style={styles.insightsStatRow}>
+                                <View style={styles.insightStatTile}>
+                                    <Text style={styles.insightStatLabel}>Total spent</Text>
+                                    <Text style={styles.insightStatValue} numberOfLines={1}>
+                                        {formatBalance(insightDisplay.totalSpendMinor, account.currency)}
+                                    </Text>
+                                </View>
+                                <View style={styles.insightStatTile}>
+                                    <Text style={styles.insightStatLabel}>Avg/day</Text>
+                                    <Text style={styles.insightStatValue} numberOfLines={1}>
+                                        {formatBalance(insightDisplay.avgDailySpendMinor, account.currency)}
+                                    </Text>
+                                </View>
+                                <View style={styles.insightStatTile}>
+                                    <Text style={styles.insightStatLabel}>Transactions</Text>
+                                    <Text style={styles.insightStatValue} numberOfLines={1}>
+                                        {insightDisplay.transactionCount}
+                                    </Text>
+                                </View>
+                            </View>
+
+                            {trendAllNull ? (
+                                <Text style={styles.insightsEmptyHint}>No utilization data yet</Text>
+                            ) : (
+                                <View style={styles.insightsChartWrap}>
+                                    <LineChart
+                                        data={{
+                                            labels: trendLabels,
+                                            datasets: [
+                                                {
+                                                    data: trendPctData,
+                                                    color: (opacity = 1) => `rgba(16, 185, 129, ${opacity})`,
+                                                    strokeWidth: 2,
+                                                },
+                                            ],
+                                        }}
+                                        width={chartWidth}
+                                        height={120}
+                                        chartConfig={insightsLineChartConfig}
+                                        bezier
+                                        style={styles.insightsLineChart}
+                                        withDots={false}
+                                        withInnerLines={false}
+                                        withOuterLines={false}
+                                        withVerticalLines={false}
+                                        withHorizontalLines={false}
+                                        withVerticalLabels={false}
+                                        fromZero
+                                    />
+                                </View>
+                            )}
+
+                            {insightDisplay.categoryBreakdown.length === 0 ? (
+                                <Text style={styles.insightsEmptyHint}>No spending yet in this window</Text>
+                            ) : (
+                                <>
+                                    <View style={styles.insightsChartWrap}>
+                                        <PieChart
+                                            data={pieSlices}
+                                            width={chartWidth}
+                                            height={200}
+                                            chartConfig={insightsPieChartConfig}
+                                            accessor="value"
+                                            backgroundColor="transparent"
+                                            paddingLeft="15"
+                                            absolute
+                                            hasLegend={false}
+                                        />
+                                    </View>
+                                    <View style={styles.insightsLegend}>
+                                        {insightDisplay.categoryBreakdown.map((c, idx) => {
+                                            const emoji = CATEGORY_EMOJIS[c.category] ?? '📦';
+                                            return (
+                                                <View key={`${c.category}-${idx}`} style={styles.insightsLegendRow}>
+                                                    <Text style={styles.insightsLegendEmoji}>{emoji}</Text>
+                                                    <Text style={styles.insightsLegendName} numberOfLines={1}>
+                                                        {c.category}
+                                                    </Text>
+                                                    <Text style={styles.insightsLegendAmount}>
+                                                        {formatBalance(c.spendMinor, account.currency)}{' '}
+                                                        <Text style={styles.insightsLegendPct}>
+                                                            ({c.pct.toFixed(1)}%)
+                                                        </Text>
+                                                    </Text>
+                                                </View>
+                                            );
+                                        })}
+                                    </View>
+                                </>
+                            )}
+
+                            <View style={styles.insightsSubBlock}>
+                                {insightDisplay.topMerchants.slice(0, 3).map((m, idx) => (
+                                    <View key={`${m.name}-${idx}`} style={styles.insightsMerchantRow}>
+                                        <View style={styles.insightsMerchantLeft}>
+                                            <Text style={styles.insightsMerchantName} numberOfLines={1}>
+                                                {m.name.trim() ? m.name : '(Uncategorised)'}
+                                            </Text>
+                                            <Text style={styles.insightsMerchantSub}>
+                                                {m.count} tx{m.count === 1 ? '' : 's'}
+                                            </Text>
+                                        </View>
+                                        <Text style={styles.insightsMerchantAmount}>
+                                            {formatBalance(m.spendMinor, account.currency)}
+                                        </Text>
+                                    </View>
+                                ))}
+                            </View>
+
+                            <View style={styles.insightsSubBlock}>
+                                {insightDisplay.largestTransactions.map(lt => {
+                                    const title =
+                                        lt.merchant?.trim() ||
+                                        lt.description?.trim() ||
+                                        'Transaction';
+                                    const cat = lt.category?.trim() || 'Uncategorised';
+                                    const signed = lt.amount;
+                                    const isOut = signed < 0;
+                                    const colour = isOut ? COLORS.rose : COLORS.emerald;
+                                    const prefix = signed > 0 ? '+' : '';
+                                    return (
+                                        <Pressable key={lt.id} style={styles.txnRow} onPress={() => {}}>
+                                            <View style={styles.txnLeft}>
+                                                <Text style={styles.txnTitle} numberOfLines={1}>
+                                                    {title}
+                                                </Text>
+                                                <Text style={styles.txnSub} numberOfLines={1}>
+                                                    {cat} · {formatTxnDate(lt.date)}
+                                                </Text>
+                                            </View>
+                                            <Text style={[styles.txnAmount, { color: colour }]}>
+                                                {prefix}
+                                                {formatTxnAmountMajor(signed, account.currency)}
+                                            </Text>
+                                        </Pressable>
+                                    );
+                                })}
+                            </View>
+
+                            {insightDisplay.statementDelta != null &&
+                            insightDisplay.statementDelta.previousMinor != null ? (
+                                <View style={styles.statementDeltaCard}>
+                                    {(() => {
+                                        const sd = insightDisplay.statementDelta;
+                                        const prev = sd.previousMinor as number;
+                                        const cur = sd.currentMinor;
+                                        const pct = sd.deltaPct;
+                                        const increased = pct != null ? pct > 0 : cur > prev;
+                                        const decreased = pct != null ? pct < 0 : cur < prev;
+                                        const absDeltaMinor = Math.abs(cur - prev);
+                                        return (
+                                            <View style={styles.statementDeltaRow}>
+                                                <Text style={styles.statementDeltaText}>Statement balance changed </Text>
+                                                {increased ? (
+                                                    <ArrowUp size={16} color={COLORS.rose} />
+                                                ) : decreased ? (
+                                                    <ArrowDown size={16} color={COLORS.emerald} />
+                                                ) : null}
+                                                <Text style={styles.statementDeltaText}>
+                                                    {pct != null ? ` ${Math.abs(pct).toFixed(1)}% ` : ' '}
+                                                    from last cycle ({formatBalance(absDeltaMinor, account.currency)})
+                                                </Text>
+                                            </View>
+                                        );
+                                    })()}
+                                </View>
+                            ) : null}
+                        </>
+                    )}
+                </View>
+
                 <Text style={styles.activityHeader}>Recent Activity</Text>
                 {transactions.length === 0 ? (
                     <Text style={styles.emptyTx}>No transactions yet.</Text>
@@ -741,6 +1094,82 @@ const styles = StyleSheet.create({
     paymentDueRight: { alignItems: 'flex-end', gap: 6 },
     duePill: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 999 },
     duePillText: { fontSize: 12, fontWeight: '600' },
+    insightsHeaderRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        gap: 12,
+        marginBottom: 14,
+        flexWrap: 'wrap',
+    },
+    insightsSectionTitle: { color: COLORS.text, fontSize: 16, fontWeight: '600', flexShrink: 1 },
+    insightsPillRow: { flexDirection: 'row', gap: 8 },
+    insightsPill: { paddingHorizontal: 14, paddingVertical: 8, borderRadius: 999 },
+    insightsPillActive: { backgroundColor: COLORS.emerald },
+    insightsPillInactive: { backgroundColor: COLORS.surfaceAlt },
+    insightsPillText: { fontSize: 13, fontWeight: '600' },
+    insightsPillTextActive: { color: COLORS.bg },
+    insightsPillTextIdle: { color: COLORS.textMuted },
+    insightsLoadingBox: { paddingVertical: 24, alignItems: 'center', justifyContent: 'center' },
+    insightsErrorBox: { gap: 10 },
+    insightsErrorText: { color: COLORS.rose, fontSize: 13 },
+    insightsRetryBtn: {
+        alignSelf: 'flex-start',
+        backgroundColor: COLORS.emerald,
+        paddingHorizontal: 16,
+        paddingVertical: 10,
+        borderRadius: 10,
+    },
+    insightsRetryBtnText: { color: COLORS.bg, fontWeight: '600', fontSize: 14 },
+    insightsStatRow: { flexDirection: 'row', gap: 8, marginBottom: 16 },
+    insightStatTile: {
+        flex: 1,
+        backgroundColor: COLORS.surfaceAlt,
+        borderRadius: 12,
+        paddingVertical: 10,
+        paddingHorizontal: 8,
+        borderWidth: StyleSheet.hairlineWidth,
+        borderColor: COLORS.border,
+    },
+    insightStatLabel: { color: COLORS.textMuted, fontSize: 11, marginBottom: 4 },
+    insightStatValue: { color: COLORS.text, fontSize: 13, fontWeight: '700' },
+    insightsEmptyHint: { color: COLORS.textMuted, fontSize: 13, marginBottom: 12 },
+    insightsChartWrap: { alignItems: 'center', marginBottom: 12, overflow: 'hidden' },
+    insightsLineChart: { marginVertical: 0, paddingRight: 0, borderRadius: 12 },
+    insightsLegend: { marginBottom: 16, gap: 4 },
+    insightsLegendRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        paddingVertical: 6,
+        gap: 8,
+    },
+    insightsLegendEmoji: { fontSize: 16, width: 28 },
+    insightsLegendName: { flex: 1, color: COLORS.text, fontSize: 14 },
+    insightsLegendAmount: { color: COLORS.text, fontSize: 14, fontWeight: '600' },
+    insightsLegendPct: { color: COLORS.textMuted, fontWeight: '500', fontSize: 13 },
+    insightsSubBlock: { marginBottom: 12 },
+    insightsMerchantRow: {
+        flexDirection: 'row',
+        justifyContent: 'space-between',
+        alignItems: 'center',
+        paddingVertical: 10,
+        borderBottomWidth: StyleSheet.hairlineWidth,
+        borderBottomColor: COLORS.border,
+    },
+    insightsMerchantLeft: { flex: 1, marginRight: 12 },
+    insightsMerchantName: { color: COLORS.text, fontSize: 15, fontWeight: '500' },
+    insightsMerchantSub: { color: COLORS.textMuted, fontSize: 12, marginTop: 2 },
+    insightsMerchantAmount: { color: COLORS.text, fontSize: 15, fontWeight: '600' },
+    statementDeltaCard: {
+        marginTop: 8,
+        backgroundColor: COLORS.surfaceAlt,
+        borderRadius: 12,
+        padding: 12,
+        borderWidth: StyleSheet.hairlineWidth,
+        borderColor: COLORS.border,
+    },
+    statementDeltaRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 4 },
+    statementDeltaText: { color: COLORS.text, fontSize: 13, lineHeight: 18 },
     activityHeader: {
         marginTop: 24,
         marginHorizontal: 16,
