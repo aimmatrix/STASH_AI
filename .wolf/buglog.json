@@ -3643,6 +3643,54 @@
       "related_bugs": [],
       "occurrences": 1,
       "last_seen": "2026-05-11T12:33:54.863Z"
+    },
+    {
+      "id": "bug-216",
+      "timestamp": "2026-05-11T13:03:03.562Z",
+      "error_message": "CSS fix: accountId, value, stashai",
+      "file": "app/_layout.tsx",
+      "root_cause": "accountId: string → string): void {; value: NotificationData): value is Extract<NotificationData, { type: 'card_due' → NotificationData): value is Extract<NotificationData, { type: 'card_alert'; stashai: ///credit-card/${data.accountId → ///credit-card/${accountId",
+      "fix": "Changed accountId: string → string): void {; value: NotificationData): value is Extract<NotificationData, { type: 'card_due' → NotificationData): value is Extract<NotificationData, { type: 'card_alert'; stashai: ///credit-card/${data.accountId → ///credit-card/${accountId",
+      "tags": [
+        "auto-detected",
+        "style-fix",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-05-11T13:03:03.562Z"
+    },
+    {
+      "id": "bug-217",
+      "timestamp": "2026-05-11T13:03:31.161Z",
+      "error_message": "Null/undefined access in ",
+      "file": "hooks/useChatContext.ts",
+      "root_cause": "Property access on potentially null/undefined value",
+      "fix": "Added null safety (optional chaining or null check)",
+      "tags": [
+        "auto-detected",
+        "null-safety",
+        "ts"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-05-11T13:03:31.161Z"
+    },
+    {
+      "id": "bug-218",
+      "timestamp": "2026-05-11T13:03:51.978Z",
+      "error_message": "Type error",
+      "file": "hooks/useChatContext.ts",
+      "root_cause": "Missing or incorrect type annotation",
+      "fix": "Added type assertion/annotation",
+      "tags": [
+        "auto-detected",
+        "type-fix",
+        "ts"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-05-11T13:03:51.978Z"
     }
   ]
 }
