@@ -1,7 +1,7 @@
 # anatomy.md
 
-> Auto-maintained by OpenWolf. Last scanned: 2026-05-11T13:32:04.704Z
-> Files: 641 tracked | Anatomy hits: 0 | Misses: 0
+> Auto-maintained by OpenWolf. Last scanned: 2026-05-11T13:33:42.672Z
+> Files: 642 tracked | Anatomy hits: 0 | Misses: 0
 
 ## ../../.claude/skills/impeccable/
 
@@ -176,18 +176,19 @@
 - `subscriptionDetector.test.ts` — __tests__/subscriptionDetector.test.ts (~2388 tok)
 - `useCardInsights.test.ts` — Coverage for useCardInsights: cache hit, different bankAccountId, different window, 5-min cache expiry (fake timers), error preserves previous data. (~2144 tok)
 - `useCashflowSummary.test.ts` — Coverage for useCashflowSummary: idle when not logged in, cache hit, different cycle, different userId, 5-min cache expiry (fake timers), error preserves previous data, thrown exception preserves data. Mocks useAuth with a mutable holder. (~2557 tok)
-- `useNetWorth.test.ts` — __tests__/useNetWorth.test.ts (~2508 tok)
+- `useNetWorth.test.ts` — Coverage for useNetWorth: idle when not logged in, cache hit, different window, different userId, 5-min cache expiry (fake timers), error preserves previous data, {error} response path. Mocks useAuth with a mutable holder. (~2508 tok)
 - `wallet.test.ts` — __tests__/wallet.test.ts (~2232 tok)
 
 ## app/
 
-- `_layout.tsx` — Discriminated union of `data.type` payloads sent by our push notifications. (~6331 tok)
+- `_layout.tsx` — Discriminated union of `data.type` payloads sent by our push notifications. (~6342 tok)
 - `+html.tsx` — This file is web-only and used to configure the root HTML for every (~397 tok)
 - `+not-found.tsx` — NotFoundScreen (~241 tok)
 - `cashflow.tsx` — Response shape from the `cashflow-summary` edge function. (~7284 tok)
 - `connected-accounts.tsx` — app/connected-accounts.tsx (~9412 tok)
 - `customer-center.tsx` — CustomerCenterScreen — uses useRouter, useEffect (~268 tok)
 - `modal.tsx` — ModalScreen (~264 tok)
+- `net-worth.tsx` — Approximate Y position (px from top) for net-worth = 0 inside chart-kit LineChart (~180px). (~7006 tok)
 - `quick-subscription.tsx` — Mirrors app/quick-expense.tsx — Siri Shortcut deep-link landing route. (~334 tok)
 - `roadmap.tsx` — RoadmapPage (~95 tok)
 - `upgrade.tsx` — UpgradeScreen — uses useRouter, useState, useEffect (~774 tok)
@@ -207,9 +208,9 @@
 - `audit.tsx` — FIX (BUG-26-4a): resolve Pro status from three sources so a Pro user (~4581 tok)
 - `billing.tsx` — BillingCalendar — uses useState, useMemo, useCallback (~7742 tok)
 - `calendar.tsx` — PaydayCalendar (~8362 tok)
-- `chat.tsx` — 60-second cache for the `cashflow-summary` edge function so re-opening (~22031 tok)
+- `chat.tsx` — 60-second cache for the `cashflow-summary` edge function so re-opening (~22899 tok)
 - `import.tsx` — ImportTab (~49 tok)
-- `index.tsx` — NET_WORTH_CACHE_TTL_MS (~22207 tok)
+- `index.tsx` — NET_WORTH_CACHE_TTL_MS (~22468 tok)
 - `profile.tsx` — PAY_FREQUENCIES (~27017 tok)
 - `simulator.tsx` — SimulatorTab (~50 tok)
 - `spending.tsx` — INPUT_ACCESSORY_ID — uses useState, useEffect (~8248 tok)
@@ -373,11 +374,11 @@
 - `useBankConnections.ts` — Fetches/realtime-subscribes bank_connections + bank_accounts, including credit-card columns for connected accounts. (~1080 tok)
 - `useCardInsights.ts` — Shared hook for credit-card detail + cards-glance screens. Invokes `card-insights` edge function, caches by (bankAccountId, window) for 5 min, preserves last good data on error. Exports the canonical CardInsights type. (~1789 tok)
 - `useCashflowSummary.ts` — Shared hook for the Cashflow Hub screen (`app/cashflow.tsx`) + dashboard tile. Invokes `cashflow-summary` edge function, args `cycle: 'current' | 'previous'`, caches by (userId, cycle) for 5 min, preserves last good data on error. Exports the canonical CashflowSummary type. (~1963 tok)
-- `useChatContext.ts` — Module-level 60-second cache for the `cashflow-summary` edge function so (~8358 tok)
+- `useChatContext.ts` — Module-level 60-second cache for the `cashflow-summary` edge function so (~9267 tok)
 - `useDashboardData.ts` — Exports DashboardData, CreditSummary, CategoryBudgetStatus, Transaction, useDashboardData (~7678 tok)
 - `useFeatureNudge.ts` — Exports useFeatureNudge (~506 tok)
 - `useGoals.ts` — ISO 4217 code the goal is denominated in. Set from creator's profile at create time. (~3980 tok)
-- `useNetWorth.ts` — useNetWorth — shared hook backing the new "Net Worth Hub" screen (~2138 tok)
+- `useNetWorth.ts` — Shared hook for the Net Worth Hub screen (`app/net-worth.tsx`) + dashboard tile. Invokes `net-worth` edge function, args `window: '30d' | '90d' | '365d'`, caches by (userId, window) for 5 min, idles when logged out, preserves last good data on error. Exports the canonical NetWorthResponse type. (~2138 tok)
 - `useSubscription.ts` — Exports useSubscription (~321 tok)
 - `useWaitlist.ts` — Whether the current user is already on the waitlist for this feature (~1449 tok)
 

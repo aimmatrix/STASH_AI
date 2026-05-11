@@ -3851,6 +3851,86 @@
       "related_bugs": [],
       "occurrences": 1,
       "last_seen": "2026-05-11T13:22:06.953Z"
+    },
+    {
+      "id": "bug-229",
+      "timestamp": "2026-05-11T13:31:23.952Z",
+      "error_message": "Null/undefined access in ",
+      "file": "lib/gemini_v2.ts",
+      "root_cause": "Property access on potentially null/undefined value",
+      "fix": "Added null safety (optional chaining or null check)",
+      "tags": [
+        "auto-detected",
+        "null-safety",
+        "ts"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-05-11T13:31:23.952Z"
+    },
+    {
+      "id": "bug-230",
+      "timestamp": "2026-05-11T13:31:50.981Z",
+      "error_message": "Type error",
+      "file": "hooks/useChatContext.ts",
+      "root_cause": "Missing or incorrect type annotation",
+      "fix": "Added type assertion/annotation",
+      "tags": [
+        "auto-detected",
+        "type-fix",
+        "ts"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-05-11T13:31:50.981Z"
+    },
+    {
+      "id": "bug-231",
+      "timestamp": "2026-05-11T13:32:45.896Z",
+      "error_message": "Null/undefined access in ",
+      "file": "hooks/useChatContext.ts",
+      "root_cause": "Property access on potentially null/undefined value",
+      "fix": "Added null safety (optional chaining or null check)",
+      "tags": [
+        "auto-detected",
+        "null-safety",
+        "ts"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-05-11T13:32:45.896Z"
+    },
+    {
+      "id": "bug-232",
+      "timestamp": "2026-05-11T13:33:05.790Z",
+      "error_message": "Type error",
+      "file": "app/(tabs)/chat.tsx",
+      "root_cause": "Missing or incorrect type annotation",
+      "fix": "Added type assertion/annotation",
+      "tags": [
+        "auto-detected",
+        "type-fix",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-05-11T13:33:05.790Z"
+    },
+    {
+      "id": "bug-233",
+      "timestamp": "2026-05-11T13:33:42.680Z",
+      "error_message": "Null/undefined access in ",
+      "file": "app/(tabs)/chat.tsx",
+      "root_cause": "Property access on potentially null/undefined value",
+      "fix": "Added null safety (optional chaining or null check)",
+      "tags": [
+        "auto-detected",
+        "null-safety",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-05-11T13:33:42.680Z"
     }
   ]
 }
