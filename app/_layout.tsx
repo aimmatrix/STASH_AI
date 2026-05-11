@@ -283,6 +283,7 @@ function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
       <Stack.Screen name="(tabs)" />
       <Stack.Screen name="(auth)" />
       <Stack.Screen name="join-goal/[code]" />
+      <Stack.Screen name="credit-card/[id]" />
       <Stack.Screen name="quick-expense" />
       <Stack.Screen name="quick-subscription" />
       <Stack.Screen name="+not-found" />
