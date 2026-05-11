@@ -301,6 +301,7 @@
 
 - `useAchievements.ts` — Evaluate which achievements should be unlocked based on real user data. (~2109 tok)
 - `useActivityFeed.ts` — Exports ActivityItem, CategorySpending, useActivityFeed (~1830 tok)
+- `useBankConnections.ts` — Fetches/realtime-subscribes bank_connections + bank_accounts, including credit-card columns for connected accounts. (~1080 tok)
 - `useChatContext.ts` — Exports useChatContext, buildSystemPrompt (~2691 tok)
 - `useDashboardData.ts` — Exports DashboardData, CategoryBudgetStatus, Transaction, useDashboardData (~6153 tok)
 - `useFeatureNudge.ts` — Exports useFeatureNudge (~506 tok)
@@ -850,6 +851,10 @@
 
 - `geminiWrapper.ts` — Scrub any JSON envelope from a reply so the UI never shows raw structure. (~1289 tok)
 
+## lib/banking/
+
+- `trueLayer.ts` — Client TrueLayer connect/sync wrapper plus bank account types and credit-card helpers/utilization. (~1760 tok)
+
 ## plugins/
 
 - `withQuickExpenseAppIntent.js` — fs: withQuickExpenseSwiftFile, withQuickExpenseAppDelegate, withQuickExpenseXcodeProject, withQuickE (~1399 tok)
@@ -870,6 +875,18 @@
 
 - `index.ts` — API routes: GET (4 endpoints) (~1027 tok)
 
+## supabase/functions/_shared/
+
+- `trueLayerClient.ts` — Shared TrueLayer AIS client for accounts, cards, balances, and transactions. (~3050 tok)
+
+## supabase/functions/truelayer-callback/
+
+- `index.ts` — OAuth callback: stores encrypted TrueLayer tokens and seeds bank_accounts rows for accounts/cards. (~2410 tok)
+
+## supabase/functions/truelayer-sync/
+
+- `index.ts` — Syncs TrueLayer bank_accounts rows, balances, card metadata/payment fields, and transactions. (~4550 tok)
+
 ## supabase/migrations/
 
 - `20260421000001_subscriptions_pro_dedup_and_unique.sql` — Dedup existing duplicate (user_id, merchant) rows in subscriptions, keeping only the oldest. (~155 tok)
@@ -882,6 +899,7 @@
 - `20260503000000_goal_multi_currency.sql` — Adds `goals.currency_code` (denomination, set from creator's profile, backfilled to creator's currency) + `goal_contributions.{source_amount,source_currency,exchange_rate}` (per-contribution provenance for cross-region groups). Updates `add_shared_goal_contribution` (back-compat new optional source params), `get_shared_goal_detail`, `get_goal_preview_by_code`, `join_shared_goal` to surface goal currency. (~2700 tok)
 - `20260503000000_goal_multi_currency.sql` — ============================================================================ (~4561 tok)
 - `20260506000000_profiles_stretch_horizon.sql` — Adds the stretch_horizon_days column used by irregular-income users (~223 tok)
+- `20260511000000_bank_accounts_credit_cards.sql` — Extends bank_accounts with nullable credit-card fields, due-date index, and credit-card currency check. (~360 tok)
 
 ## utils/
 

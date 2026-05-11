@@ -51,7 +51,7 @@ export function useBankConnections() {
                 .order('created_at', { ascending: false }),
             supabase
                 .from('bank_accounts')
-                .select('id, connection_id, user_id, external_account_id, account_name, account_type, currency, balance_minor, available_balance_minor, overdraft_minor, account_number_last4, sort_code_last2, last_balance_at, last_transaction_at, is_hidden')
+                .select('id, connection_id, user_id, external_account_id, account_name, account_type, currency, balance_minor, available_balance_minor, overdraft_minor, account_number_last4, sort_code_last2, last_balance_at, last_transaction_at, is_hidden, credit_limit_minor, available_credit_minor, last_statement_balance_minor, last_statement_date, minimum_payment_minor, payment_due_date, apr, card_network, card_name')
                 .eq('user_id', user.id),
         ]);
 
