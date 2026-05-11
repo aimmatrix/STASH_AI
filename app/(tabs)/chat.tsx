@@ -36,10 +36,39 @@ import { supabase } from '../../lib/supabase';
 import { getPayCycle } from '../../utils/payCycle';
 import { hasIncomeEstimate, isIrregularFrequency, useStretchMode } from '../../utils/paydayLogic';
 import { ProPaywallModal } from '../../components/ProPaywallModal';
+import type { CashflowSummary } from '../../hooks/useCashflowSummary';
 
 const INPUT_ACCESSORY_ID = 'chatInput';
 const ATLAS_INTRO_KEY = 'atlas_intro_shown';
 const FREE_ATLAS_LIMIT = 5;
+
+/**
+ * 60-second cache for the `cashflow-summary` edge function so re-opening
+ * the chat (or any focus-triggered fetchContext rebuild) does not hammer
+ * the endpoint. Keyed by userId. Mirrors the in-module cache inside
+ * `hooks/useChatContext.ts` for parity across both Atlas context paths.
+ */
+const CHAT_CASHFLOW_CACHE_TTL_MS = 60 * 1000;
+interface ChatCashflowCacheEntry { data: CashflowSummary; timestamp: number }
+const chatCashflowCache: Map<string, ChatCashflowCacheEntry> = new Map();
+
+async function fetchCashflowForChatContext(userId: string): Promise<CashflowSummary | null> {
+    const cached = chatCashflowCache.get(userId);
+    if (cached && Date.now() - cached.timestamp < CHAT_CASHFLOW_CACHE_TTL_MS) {
+        return cached.data;
+    }
+    try {
+        const { data, error } = await supabase.functions.invoke<CashflowSummary>(
+            'cashflow-summary',
+            { body: { cycle: 'current' } },
+        );
+        if (error || !data) return cached?.data ?? null;
+        chatCashflowCache.set(userId, { data, timestamp: Date.now() });
+        return data;
+    } catch {
+        return cached?.data ?? null;
+    }
+}
 
 interface Message {
     id: string;
@@ -213,6 +242,14 @@ interface FinancialContext {
         title: string;
         body: string;
     }>;
+    // Cashflow Hub rollup (from `cashflow-summary` edge function, 60s
+    // chat-context cache). Atlas grounds "where is my money going" and
+    // "how can I save more" answers in these. All amounts in minor units.
+    cycleExpensesMinor: number;
+    cycleIncomeMinor: number;
+    cycleDaysRemaining: number;
+    topGrowingCategory: string | null;
+    topGrowingCategoryDeltaPct: number | null;
 }
 
 export default function Chat() {
@@ -489,6 +526,15 @@ export default function Chat() {
                         topCardCategory30d = sortedCats[0]?.[0] ?? null;
                     }
 
+                    // Cashflow Hub rollup — 60s cache. Atlas grounds
+                    // "where is my money going" / "save more" answers here.
+                    const cashflow = await fetchCashflowForChatContext(user.id);
+                    const cycleExpensesMinor = cashflow?.expenses.totalMinor ?? 0;
+                    const cycleIncomeMinor = cashflow?.income.actualMinor ?? 0;
+                    const cycleDaysRemaining = cashflow?.daysRemaining ?? 0;
+                    const topGrowingCategory = cashflow?.comparison?.topGrowingCategory?.category ?? null;
+                    const topGrowingCategoryDeltaPct = cashflow?.comparison?.topGrowingCategory?.deltaPct ?? null;
+
                     setContext({
                         walletBalance,
                         safeToSpend,
@@ -522,6 +568,11 @@ export default function Chat() {
                         cardSpend30dMinor,
                         topCardCategory30d,
                         activeCardAlerts,
+                        cycleExpensesMinor,
+                        cycleIncomeMinor,
+                        cycleDaysRemaining,
+                        topGrowingCategory,
+                        topGrowingCategoryDeltaPct,
                     });
                 } catch (error) {
                     if (__DEV__) console.error('Error fetching context:', error);
@@ -832,6 +883,11 @@ export default function Chat() {
                         card_spend_30d_minor: context!.cardSpend30dMinor,
                         top_card_category_30d: context!.topCardCategory30d,
                         active_card_alerts: context!.activeCardAlerts,
+                        cycle_expenses_minor: context!.cycleExpensesMinor,
+                        cycle_income_minor: context!.cycleIncomeMinor,
+                        cycle_days_remaining: context!.cycleDaysRemaining,
+                        top_growing_category: context!.topGrowingCategory,
+                        top_growing_category_delta_pct: context!.topGrowingCategoryDeltaPct,
                     },
                     userMessage,
                 ),

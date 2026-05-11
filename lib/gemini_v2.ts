@@ -371,6 +371,17 @@ export interface AtlasFinancialContext {
         title: string;
         body: string;
     }>;
+    // Pay-cycle Cashflow Hub rollup — sourced from the `cashflow-summary`
+    // edge function and cached for 60s in the chat-context build path so
+    // re-opening the chat doesn't hammer it. All amounts are minor units
+    // (pence/cents). These exist so Atlas grounds "where is my money going"
+    // and "how can I save more" answers in the user's actual pay cycle,
+    // never in calendar-month or guessed numbers.
+    cycle_expenses_minor?: number;
+    cycle_income_minor?: number;
+    cycle_days_remaining?: number;
+    top_growing_category?: string | null;
+    top_growing_category_delta_pct?: number | null;
 }
 
 /**
@@ -539,6 +550,22 @@ export const getAtlasResponse = async (
             : (context.cards_with_payment_due_soon ?? 0) > 0
                 ? 'card_payment_due_soon'
                 : null,
+        // Pay-cycle Cashflow Hub rollup. Sourced from the `cashflow-summary`
+        // edge function. Atlas should ALWAYS anchor "this month" to the
+        // user's actual pay cycle (cycle_days_remaining) — never the
+        // calendar month. top_growing_category is the category whose
+        // spend has grown the most vs the previous cycle.
+        cashflow: {
+            cycle_expenses: context.cycle_expenses_minor != null
+                ? `${cs}${(context.cycle_expenses_minor / 100).toFixed(2)}`
+                : null,
+            cycle_income: context.cycle_income_minor != null
+                ? `${cs}${(context.cycle_income_minor / 100).toFixed(2)}`
+                : null,
+            cycle_days_remaining: context.cycle_days_remaining ?? null,
+            top_growing_category: context.top_growing_category ?? null,
+            top_growing_category_delta_pct: context.top_growing_category_delta_pct ?? null,
+        },
     }, null, 2);
 
     // If the user is asking about currency exchange, fetch a live rate and inject it.

@@ -1,7 +1,8 @@
 import { useFocusEffect } from '@react-navigation/native';
-import { Calendar as CalendarIcon, Clock, CreditCard } from 'lucide-react-native';
+import { useRouter, type Href } from 'expo-router';
+import { Calendar as CalendarIcon, Clock, CreditCard, TrendingUp } from 'lucide-react-native';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Animated, Dimensions, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Animated, Dimensions, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Calendar } from 'react-native-calendars';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { formatMoney, type CurrencyCode } from '../../constants/Currencies';
@@ -22,6 +23,7 @@ import {
 const { width } = Dimensions.get('window');
 
 export default function PaydayCalendar() {
+    const router = useRouter();
     const { currencyCode } = useCurrency();
     const [payDay, setPayDay] = useState(25);
     const [workingDaysOnly, setWorkingDaysOnly] = useState(false);
@@ -306,6 +308,18 @@ export default function PaydayCalendar() {
         <SafeAreaView style={styles.container} edges={['bottom']}>
             <ScrollView style={{ flex: 1 }}>
                 <View style={styles.content}>
+                    {/* Cashflow Hub entry point — minimal Pressable styled
+                        like other in-tab entry buttons. Routes to /cashflow. */}
+                    <Pressable
+                        onPress={() => router.push('/cashflow' as Href)}
+                        style={({ pressed }) => [styles.cashflowEntry, pressed && { opacity: 0.85 }]}
+                        accessibilityRole="button"
+                        accessibilityLabel="View Cashflow"
+                    >
+                        <TrendingUp size={18} color="#10B981" />
+                        <Text style={styles.cashflowEntryText}>View Cashflow</Text>
+                    </Pressable>
+
                     {/* Calendar */}
                     <View style={styles.calendarWrapper}>
                         <Calendar
@@ -512,6 +526,25 @@ const styles = StyleSheet.create({
         overflow: 'hidden',
         backgroundColor: '#111827',
         marginBottom: 12,
+    },
+    cashflowEntry: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 8,
+        backgroundColor: '#0A0A0A',
+        borderRadius: 14,
+        borderWidth: 1,
+        borderColor: '#10B98130',
+        paddingVertical: 12,
+        paddingHorizontal: 16,
+        marginTop: 12,
+        marginBottom: 12,
+    },
+    cashflowEntryText: {
+        color: '#FFFFFF',
+        fontSize: 14,
+        fontFamily: 'Inter_600SemiBold',
     },
     legendRow: {
         flexDirection: 'row',

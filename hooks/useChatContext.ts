@@ -1,8 +1,39 @@
 import { useEffect, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { supabase } from '../lib/supabase';
+import type { CashflowSummary } from './useCashflowSummary';
 import { getPayCycle } from '../utils/payCycle';
 import { hasIncomeEstimate, isIrregularFrequency, useStretchMode } from '../utils/paydayLogic';
+
+/**
+ * Module-level 60-second cache for the `cashflow-summary` edge function so
+ * re-opening the chat (or rebuilding context after a mutation) does not
+ * hammer the endpoint. Keyed by userId. Distinct from the 5-minute cache
+ * inside `useCashflowSummary` itself because the chat-context path needs
+ * tighter freshness for the Atlas grounding fields but is invoked far more
+ * often than a dedicated screen mount.
+ */
+const CHAT_CASHFLOW_CACHE_TTL_MS = 60 * 1000;
+interface ChatCashflowCacheEntry { data: CashflowSummary; timestamp: number }
+const chatCashflowCache: Map<string, ChatCashflowCacheEntry> = new Map();
+
+async function fetchCashflowForChat(userId: string): Promise<CashflowSummary | null> {
+    const cached = chatCashflowCache.get(userId);
+    if (cached && Date.now() - cached.timestamp < CHAT_CASHFLOW_CACHE_TTL_MS) {
+        return cached.data;
+    }
+    try {
+        const { data, error } = await supabase.functions.invoke<CashflowSummary>(
+            'cashflow-summary',
+            { body: { cycle: 'current' } },
+        );
+        if (error || !data) return cached?.data ?? null;
+        chatCashflowCache.set(userId, { data, timestamp: Date.now() });
+        return data;
+    } catch {
+        return cached?.data ?? null;
+    }
+}
 
 interface Pot {
     id: string;
@@ -62,6 +93,15 @@ interface ChatContext {
     // open with the most critical one. Sourced from the `card_alerts`
     // table populated by the `notify-card-alerts` edge function.
     activeCardAlerts: ActiveCardAlert[];
+    // Cashflow Hub rollup (from `cashflow-summary` edge function, 60s
+    // chat-context cache). Atlas uses these to ground "where is my money
+    // going" / "how can I save more" answers in the user's actual pay
+    // cycle. All amounts in minor units.
+    cycleExpensesMinor: number;
+    cycleIncomeMinor: number;
+    cycleDaysRemaining: number;
+    topGrowingCategory: string | null;
+    topGrowingCategoryDeltaPct: number | null;
 }
 
 export function useChatContext(): ChatContext {
@@ -86,6 +126,11 @@ export function useChatContext(): ChatContext {
     const [cardSpend30dMinor, setCardSpend30dMinor] = useState(0);
     const [topCardCategory30d, setTopCardCategory30d] = useState<string | null>(null);
     const [activeCardAlerts, setActiveCardAlerts] = useState<ActiveCardAlert[]>([]);
+    const [cycleExpensesMinor, setCycleExpensesMinor] = useState(0);
+    const [cycleIncomeMinor, setCycleIncomeMinor] = useState(0);
+    const [cycleDaysRemaining, setCycleDaysRemaining] = useState(0);
+    const [topGrowingCategory, setTopGrowingCategory] = useState<string | null>(null);
+    const [topGrowingCategoryDeltaPct, setTopGrowingCategoryDeltaPct] = useState<number | null>(null);
 
     useEffect(() => {
         async function fetchContext() {
@@ -307,6 +352,18 @@ export function useChatContext(): ChatContext {
                 }
                 setSafeToSpend(safe);
 
+                // Cashflow Hub rollup — 60s cache. Used by Atlas to ground
+                // "where is my money going" / "how can I save more" answers
+                // in the user's actual pay cycle.
+                const cashflow = await fetchCashflowForChat(user.id);
+                if (cashflow) {
+                    setCycleExpensesMinor(cashflow.expenses.totalMinor);
+                    setCycleIncomeMinor(cashflow.income.actualMinor);
+                    setCycleDaysRemaining(cashflow.daysRemaining);
+                    setTopGrowingCategory(cashflow.comparison?.topGrowingCategory?.category ?? null);
+                    setTopGrowingCategoryDeltaPct(cashflow.comparison?.topGrowingCategory?.deltaPct ?? null);
+                }
+
             } catch (error) {
                 console.error('Error fetching chat context:', error);
             } finally {
@@ -338,6 +395,11 @@ export function useChatContext(): ChatContext {
         cardSpend30dMinor,
         topCardCategory30d,
         activeCardAlerts,
+        cycleExpensesMinor,
+        cycleIncomeMinor,
+        cycleDaysRemaining,
+        topGrowingCategory,
+        topGrowingCategoryDeltaPct,
     };
 }
 
@@ -361,6 +423,11 @@ export function buildSystemPrompt(context: ChatContext): string {
         cardSpend30dMinor,
         topCardCategory30d,
         activeCardAlerts,
+        cycleExpensesMinor,
+        cycleIncomeMinor,
+        cycleDaysRemaining,
+        topGrowingCategory,
+        topGrowingCategoryDeltaPct,
     } = context;
 
     const potsString = pots.length > 0
@@ -427,6 +494,22 @@ CREDIT CARDS:
 - When the user asks about "spending", "where my money goes", or names a specific card, GROUND the answer in card_spend_30d and top_card_category_30d above — do not guess.
 - When card_spend_30d > 0, you may proactively mention the top category if it's relevant to the user's question (e.g. they're asking about cutting back).`;
 
+    // CASHFLOW block — pay-cycle aggregates from the `cashflow-summary` edge
+    // function. The pay-cycle window (cycle_days_remaining) is the canonical
+    // anchor for "this month" framing — calendar-month numbers exist only for
+    // legacy phrasing. top_growing_category is the cycle-over-cycle biggest
+    // mover and is the natural answer to "where can I save".
+    const cashflowSummary = (cycleExpensesMinor > 0 || cycleIncomeMinor > 0)
+        ? `Cycle Expenses: ${currencySymbol}${(cycleExpensesMinor / 100).toFixed(2)}, Cycle Income: ${currencySymbol}${(cycleIncomeMinor / 100).toFixed(2)}, Days Left in Cycle: ${cycleDaysRemaining}${topGrowingCategory ? `, Top Growing Category: ${topGrowingCategory}${topGrowingCategoryDeltaPct != null ? ` (+${Math.round(topGrowingCategoryDeltaPct)}% vs last cycle)` : ''}` : ''}`
+        : 'Cashflow: not enough data';
+
+    const cashflowRules = `
+CASHFLOW:
+- When the user asks "where is my money going" / "what am I spending on" / similar, GROUND the answer in cycle_expenses and the top-expense categories from the cashflow rollup. Do not guess and do not fall back to vague generalities.
+- When the user asks about saving more, cutting back, or trimming spend: if top_growing_category is present, surface it FIRST as the highest-leverage place to start, then suggest others. The growth delta is cycle-over-cycle so it reflects an actual behavioural change.
+- ALWAYS anchor "this month" to the user's pay cycle (cycle_days_remaining days remaining). NEVER assume "this month" means the calendar month — most users get paid mid-month and their budget runs to next payday, not the 31st.
+- If cashflow data is "not enough data", say so honestly rather than inventing numbers.`;
+
     return `[SYSTEM CONTEXT - DO NOT REFERENCE DIRECTLY]
 Safe-to-Spend Today: ${currencySymbol}${safeToSpend.toFixed(2)}
 ${incomeFraming}
@@ -435,9 +518,11 @@ Pots: ${potsString}
 Goals: ${goalsString}
 ${creditCardsSummary}
 ${cardSpendSummary}
+${cashflowSummary}
 Region: ${region || 'Not set'} | Currency: ${currencySymbol}${irregularGuidance}
 ${creditCardsRules}
 ${cardAlertsRules}
+${cashflowRules}
 
 You are a Minimalist Financial Strategist called "Stash AI". Be direct, witty, and never use more words than necessary. Help the user manage their money wisely. Keep responses concise - aim for 2-3 sentences max unless they ask for detail.
 [END CONTEXT]
