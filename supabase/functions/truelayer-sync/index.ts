@@ -149,6 +149,21 @@ async function syncOne(
                             last_balance_at: bal.update_timestamp ?? new Date().toISOString(),
                         })
                         .eq('id', accountRow.id);
+
+                    try {
+                        await serviceClient
+                            .from('bank_account_balance_snapshots')
+                            .upsert({
+                                bank_account_id: accountRow.id,
+                                user_id: conn.user_id,
+                                snapshot_date: new Date().toISOString().slice(0, 10),
+                                balance_minor: Math.round(bal.current * 100),
+                                available_balance_minor: Math.round(bal.available * 100),
+                                credit_limit_minor: null,
+                            }, { onConflict: 'bank_account_id,snapshot_date' });
+                    } catch (snapshotErr) {
+                        console.error('[truelayer-sync] balance snapshot upsert failed for', a.account_id, snapshotErr);
+                    }
                 }
             } catch (e) {
                 console.error('[truelayer-sync] balance failed for', a.account_id, e);
@@ -250,6 +265,23 @@ async function syncOne(
                                 last_balance_at: bal.update_timestamp ?? new Date().toISOString(),
                             })
                             .eq('id', cardRow.id);
+
+                        try {
+                            await serviceClient
+                                .from('bank_account_balance_snapshots')
+                                .upsert({
+                                    bank_account_id: cardRow.id,
+                                    user_id: conn.user_id,
+                                    snapshot_date: new Date().toISOString().slice(0, 10),
+                                    balance_minor: Math.round(bal.current * 100),
+                                    available_balance_minor: Math.round(bal.available * 100),
+                                    credit_limit_minor: bal.credit_limit != null
+                                        ? Math.round(bal.credit_limit * 100)
+                                        : null,
+                                }, { onConflict: 'bank_account_id,snapshot_date' });
+                        } catch (snapshotErr) {
+                            console.error('[truelayer-sync] card balance snapshot upsert failed for', c.account_id, snapshotErr);
+                        }
                     }
                 } catch (e) {
                     console.error('[truelayer-sync] card balance failed for', c.account_id, e);
