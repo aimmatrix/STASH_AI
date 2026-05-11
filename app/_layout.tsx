@@ -3,7 +3,7 @@ import { Inter_400Regular, Inter_600SemiBold, Inter_700Bold, useFonts } from '@e
 import { DarkTheme, ThemeProvider } from '@react-navigation/native';
 import * as Sentry from '@sentry/react-native';
 import * as Notifications from 'expo-notifications';
-import { Stack, useGlobalSearchParams, usePathname } from 'expo-router';
+import { Stack, router, useGlobalSearchParams, usePathname, type Href } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -48,6 +48,56 @@ import { getSubscriptionStatus } from '../lib/subscription';
 import "../global.css";
 
 const SPLASH_FALLBACK_MS = 2500;
+
+/**
+ * Discriminated union of `data.type` payloads sent by our push notifications.
+ * Edge functions that schedule pushes must emit `data.type` matching one of
+ * these variants so the client can route the tap deterministically.
+ *
+ * - `card_due` — sent by `notify-card-payments` for upcoming credit-card
+ *   payment dates. Deep-links to `/credit-card/<accountId>`.
+ * - `large_transaction` — sent by `notify-large-transaction`. Carries a
+ *   `transaction_id`; no deep-link target today, surfaced opportunistically.
+ * - `goal_payout` / `goal_payout_cancelled` — sent by `notify-goal-payout`.
+ *   Carries `request_id` + `goal_id`.
+ */
+type NotificationData =
+  | { type: 'card_due'; accountId: string; leadDays: number }
+  | { type: 'large_transaction'; transaction_id: string }
+  | { type: 'goal_payout'; request_id: string; goal_id: string }
+  | { type: 'goal_payout_cancelled'; request_id: string; goal_id: string };
+
+function isNotificationData(value: unknown): value is NotificationData {
+  if (!value || typeof value !== 'object') return false;
+  const v = value as { type?: unknown };
+  return typeof v.type === 'string';
+}
+
+function isCardDueData(value: NotificationData): value is Extract<NotificationData, { type: 'card_due' }> {
+  return value.type === 'card_due'
+    && typeof (value as { accountId?: unknown }).accountId === 'string'
+    && (value as { accountId: string }).accountId.length > 0;
+}
+
+/**
+ * Route a `data.type`-tagged notification tap. Mirrors the pattern existing
+ * action-tagged taps use (router.push, falling back to Linking).
+ */
+function handleTypedNotificationTap(data: unknown): void {
+  if (!isNotificationData(data)) return;
+  if (isCardDueData(data)) {
+    try {
+      router.push(`/credit-card/${data.accountId}` as Href);
+    } catch {
+      // Router not ready (cold start before mount). Fall back to deep link.
+      try {
+        Linking.openURL(`stashai:///credit-card/${data.accountId}`).catch(() => {});
+      } catch {
+        // No-op: tap cannot be routed; user can still navigate manually.
+      }
+    }
+  }
+}
 
 // Initialize Sentry for crash reporting (no-op if DSN is empty)
 const SENTRY_DSN = process.env.EXPO_PUBLIC_SENTRY_DSN ?? '';
@@ -235,10 +285,31 @@ function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
         } else if (data?.action === 'weekly_summary') {
           // Signal the dashboard to open the weekly recap modal
           AsyncStorage.setItem('pending_weekly_recap_open', '1').catch(() => {});
+        } else {
+          // Typed `data.type` notifications (push, sent from edge functions).
+          // See `NotificationData` union: card_due, large_transaction, goal_payout, ...
+          handleTypedNotificationTap(data);
         }
       });
     } catch {
       // Listener registration failed — app continues without cold-start notification handling.
+    }
+
+    // Cold-start path for typed `data.type` notifications. The action-based check
+    // above only catches `action: 'quick_expense'`; type-based payloads from
+    // edge functions (e.g. card_due, large_transaction) need their own pickup.
+    try {
+      Notifications.getLastNotificationResponseAsync().then((response) => {
+        if (!response) return;
+        const ageMs = Date.now() - response.notification.date * 1000;
+        if (ageMs > 30000) return;
+        const data = response.notification.request.content.data;
+        // Skip the action-based handling already done above.
+        if (data?.action) return;
+        handleTypedNotificationTap(data);
+      }).catch(() => {});
+    } catch {
+      // TurboModule bridge not ready — typed notification will not deep-link on this cold start.
     }
 
     // FIX (BUG-26-9): pick up Siri-Shortcut deep-link flag set by the

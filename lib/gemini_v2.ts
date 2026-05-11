@@ -495,6 +495,12 @@ export const getAtlasResponse = async (
                 ? `${cs}${(context.next_card_payment_minor / 100).toFixed(2)}`
                 : null,
         },
+        // Top-level flag so the prompt can detect "should I open with the card-due
+        // surfacing" without traversing the credit_cards sub-object. Mirrors how
+        // other discrete urgency signals are emitted (irregular-income flags etc.).
+        urgent_action_needed: (context.cards_with_payment_due_soon ?? 0) > 0
+            ? 'card_payment_due_soon'
+            : null,
     }, null, 2);
 
     // If the user is asking about currency exchange, fetch a live rate and inject it.

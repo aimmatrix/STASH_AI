@@ -289,7 +289,9 @@ CREDIT CARDS:
 - Credit-card balance is DEBT, not cash. Never describe a card's balance as "money you have".
 - Utilization above 30% should be flagged; above 70% is concerning.
 - A card with payment_due_date within 7 days should be surfaced proactively.
-- When suggesting where to find money, paying down a card with high utilization is usually higher-leverage than topping up a low-yield pot.`;
+- When suggesting where to find money, paying down a card with high utilization is usually higher-leverage than topping up a low-yield pot.
+- If cards_with_payment_due_soon > 0 AND this is the user's first message of the day (no chat history yet today), OPEN the conversation by surfacing the impending payment(s) — name the card, the due date, and the minimum payment — BEFORE answering whatever else the user asked.
+- Once a card-due item has been surfaced in this session, do not repeat it unless the user asks; pivot to their actual question.`;
 
     return `[SYSTEM CONTEXT - DO NOT REFERENCE DIRECTLY]
 Safe-to-Spend Today: ${currencySymbol}${safeToSpend.toFixed(2)}
