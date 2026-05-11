@@ -361,6 +361,16 @@ export interface AtlasFinancialContext {
     // with the highest such sum (canonical names from constants/Categories.ts).
     card_spend_30d_minor?: number;
     top_card_category_30d?: string | null;
+    // Smart card alerts (proactive) — populated from the `card_alerts` table
+    // by `useChatContext` / `chat.tsx::fetchContext`. Only undismissed rows
+    // from the last 14 days are forwarded. Atlas opens with the most-critical
+    // one when severity === 'critical'.
+    active_card_alerts?: Array<{
+        alert_type: 'utilization' | 'sub_price_increase' | 'overdue_payment';
+        severity: 'info' | 'warning' | 'critical';
+        title: string;
+        body: string;
+    }>;
 }
 
 /**
@@ -511,12 +521,24 @@ export const getAtlasResponse = async (
                 : null,
             top_card_category_30d: context.top_card_category_30d ?? null,
         },
+        // Smart card alerts (proactive) — written by the `notify-card-alerts`
+        // edge function. Atlas must lead with the most-critical one and must
+        // NEVER invent an alert that is not present in this array.
+        active_card_alerts: (context.active_card_alerts ?? []).map(a => ({
+            alert_type: a.alert_type,
+            severity: a.severity,
+            title: a.title,
+            body: a.body,
+        })),
         // Top-level flag so the prompt can detect "should I open with the card-due
         // surfacing" without traversing the credit_cards sub-object. Mirrors how
         // other discrete urgency signals are emitted (irregular-income flags etc.).
-        urgent_action_needed: (context.cards_with_payment_due_soon ?? 0) > 0
-            ? 'card_payment_due_soon'
-            : null,
+        // A critical smart-alert outranks a generic upcoming payment.
+        urgent_action_needed: (context.active_card_alerts ?? []).some(a => a.severity === 'critical')
+            ? 'card_alert_critical'
+            : (context.cards_with_payment_due_soon ?? 0) > 0
+                ? 'card_payment_due_soon'
+                : null,
     }, null, 2);
 
     // If the user is asking about currency exchange, fetch a live rate and inject it.

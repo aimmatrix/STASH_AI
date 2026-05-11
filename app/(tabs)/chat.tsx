@@ -204,6 +204,15 @@ interface FinancialContext {
     // grounding fields to Atlas (see lib/gemini_v2.ts::AtlasFinancialContext).
     cardSpend30dMinor: number;
     topCardCategory30d: string | null;
+    // Active smart card alerts (undismissed, last 14d) — from `card_alerts`
+    // table populated by `notify-card-alerts`. Atlas leads with the most
+    // critical one and must never invent alerts outside this array.
+    activeCardAlerts: Array<{
+        alert_type: 'utilization' | 'sub_price_increase' | 'overdue_payment';
+        severity: 'info' | 'warning' | 'critical';
+        title: string;
+        body: string;
+    }>;
 }
 
 export default function Chat() {
@@ -264,7 +273,9 @@ export default function Chat() {
 
                 try {
                     // Fetch all data in parallel
-                    const [profileRes, potsRes, goalsRes, obligationsRes, subsRes, cardsRes] = await Promise.all([
+                    const fourteenDaysAgo = new Date();
+                    fourteenDaysAgo.setDate(fourteenDaysAgo.getDate() - 14);
+                    const [profileRes, potsRes, goalsRes, obligationsRes, subsRes, cardsRes, alertsRes] = await Promise.all([
                         supabase
                             .from('profiles')
                             .select('monthly_income, manual_wallet_balance, wallet_balance, currency_symbol, currency_code, region, full_name, pay_day, next_payday, working_days_only, pay_frequency, stretch_horizon_days')
@@ -297,6 +308,16 @@ export default function Chat() {
                             .eq('user_id', user.id)
                             .eq('account_type', 'CREDIT_CARD')
                             .eq('is_hidden', false),
+                        // Active smart card alerts — undismissed, last 14d.
+                        // Populated by `notify-card-alerts`. Atlas uses these
+                        // to open with the most critical one.
+                        supabase
+                            .from('card_alerts')
+                            .select('alert_type, severity, title, body')
+                            .eq('user_id', user.id)
+                            .is('dismissed_at', null)
+                            .gte('created_at', fourteenDaysAgo.toISOString())
+                            .order('created_at', { ascending: false }),
                     ]);
 
                     const profile = profileRes.data;
@@ -311,6 +332,34 @@ export default function Chat() {
                         payment_due_date: string | null;
                         minimum_payment_minor: number | null;
                     }>;
+
+                    // Filter + narrow card alerts to the discriminated-union type
+                    // we forward to Atlas. Defensive against unexpected DB values.
+                    const validAlertTypes: ReadonlyArray<FinancialContext['activeCardAlerts'][number]['alert_type']> = [
+                        'utilization',
+                        'sub_price_increase',
+                        'overdue_payment',
+                    ];
+                    const validSeverities: ReadonlyArray<FinancialContext['activeCardAlerts'][number]['severity']> = [
+                        'info',
+                        'warning',
+                        'critical',
+                    ];
+                    const rawAlerts = (alertsRes.data ?? []) as Array<{
+                        alert_type: string;
+                        severity: string;
+                        title: string;
+                        body: string;
+                    }>;
+                    const activeCardAlerts: FinancialContext['activeCardAlerts'] = rawAlerts
+                        .filter(a => validAlertTypes.includes(a.alert_type as FinancialContext['activeCardAlerts'][number]['alert_type']))
+                        .filter(a => validSeverities.includes(a.severity as FinancialContext['activeCardAlerts'][number]['severity']))
+                        .map(a => ({
+                            alert_type: a.alert_type as FinancialContext['activeCardAlerts'][number]['alert_type'],
+                            severity: a.severity as FinancialContext['activeCardAlerts'][number]['severity'],
+                            title: a.title,
+                            body: a.body,
+                        }));
 
                     // Fetch spending. We need calendar-month spend for AI
                     // context ("you've spent X this month") AND pay-cycle
@@ -472,6 +521,7 @@ export default function Chat() {
                         nextCardPaymentMinor,
                         cardSpend30dMinor,
                         topCardCategory30d,
+                        activeCardAlerts,
                     });
                 } catch (error) {
                     if (__DEV__) console.error('Error fetching context:', error);
@@ -781,6 +831,7 @@ export default function Chat() {
                         next_card_payment_minor: context!.nextCardPaymentMinor,
                         card_spend_30d_minor: context!.cardSpend30dMinor,
                         top_card_category_30d: context!.topCardCategory30d,
+                        active_card_alerts: context!.activeCardAlerts,
                     },
                     userMessage,
                 ),

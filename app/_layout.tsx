@@ -56,13 +56,21 @@ const SPLASH_FALLBACK_MS = 2500;
  *
  * - `card_due` — sent by `notify-card-payments` for upcoming credit-card
  *   payment dates. Deep-links to `/credit-card/<accountId>`.
+ * - `card_alert` — sent by `notify-card-alerts` for proactive smart alerts
+ *   (utilization threshold crossed, subscription price increase, overdue
+ *   payment). Regardless of `alertType`, taps deep-link to
+ *   `/credit-card/<accountId>` (same pattern as `card_due`) so the user
+ *   lands on the relevant card detail screen.
  * - `large_transaction` — sent by `notify-large-transaction`. Carries a
  *   `transaction_id`; no deep-link target today, surfaced opportunistically.
  * - `goal_payout` / `goal_payout_cancelled` — sent by `notify-goal-payout`.
  *   Carries `request_id` + `goal_id`.
  */
+type CardAlertType = 'utilization' | 'sub_price_increase' | 'overdue_payment';
+
 type NotificationData =
   | { type: 'card_due'; accountId: string; leadDays: number }
+  | { type: 'card_alert'; alertType: CardAlertType; accountId: string }
   | { type: 'large_transaction'; transaction_id: string }
   | { type: 'goal_payout'; request_id: string; goal_id: string }
   | { type: 'goal_payout_cancelled'; request_id: string; goal_id: string };
@@ -79,6 +87,33 @@ function isCardDueData(value: NotificationData): value is Extract<NotificationDa
     && (value as { accountId: string }).accountId.length > 0;
 }
 
+function isCardAlertData(value: NotificationData): value is Extract<NotificationData, { type: 'card_alert' }> {
+  if (value.type !== 'card_alert') return false;
+  const v = value as { accountId?: unknown; alertType?: unknown };
+  const validAlertTypes: ReadonlyArray<CardAlertType> = [
+    'utilization',
+    'sub_price_increase',
+    'overdue_payment',
+  ];
+  return typeof v.accountId === 'string'
+    && (v.accountId as string).length > 0
+    && typeof v.alertType === 'string'
+    && validAlertTypes.includes(v.alertType as CardAlertType);
+}
+
+function navigateToCreditCard(accountId: string): void {
+  try {
+    router.push(`/credit-card/${accountId}` as Href);
+  } catch {
+    // Router not ready (cold start before mount). Fall back to deep link.
+    try {
+      Linking.openURL(`stashai:///credit-card/${accountId}`).catch(() => {});
+    } catch {
+      // No-op: tap cannot be routed; user can still navigate manually.
+    }
+  }
+}
+
 /**
  * Route a `data.type`-tagged notification tap. Mirrors the pattern existing
  * action-tagged taps use (router.push, falling back to Linking).
@@ -86,16 +121,15 @@ function isCardDueData(value: NotificationData): value is Extract<NotificationDa
 function handleTypedNotificationTap(data: unknown): void {
   if (!isNotificationData(data)) return;
   if (isCardDueData(data)) {
-    try {
-      router.push(`/credit-card/${data.accountId}` as Href);
-    } catch {
-      // Router not ready (cold start before mount). Fall back to deep link.
-      try {
-        Linking.openURL(`stashai:///credit-card/${data.accountId}`).catch(() => {});
-      } catch {
-        // No-op: tap cannot be routed; user can still navigate manually.
-      }
-    }
+    navigateToCreditCard(data.accountId);
+    return;
+  }
+  if (isCardAlertData(data)) {
+    // All three card_alert variants deep-link to the same target — the
+    // card detail screen is the single place the user can action any of
+    // utilization / sub_price_increase / overdue_payment.
+    navigateToCreditCard(data.accountId);
+    return;
   }
 }
 

@@ -17,6 +17,18 @@ interface Goal {
     current_amount: number;
 }
 
+/**
+ * Smart card alert (from the `card_alerts` table, populated by the
+ * `notify-card-alerts` edge function). Atlas uses these to open the
+ * conversation when something critical is active.
+ */
+export interface ActiveCardAlert {
+    alert_type: 'utilization' | 'sub_price_increase' | 'overdue_payment';
+    severity: 'info' | 'warning' | 'critical';
+    title: string;
+    body: string;
+}
+
 interface ChatContext {
     safeToSpend: number;
     pots: Pot[];
@@ -46,6 +58,10 @@ interface ChatContext {
     // belongs to a non-hidden CREDIT_CARD account.
     cardSpend30dMinor: number;
     topCardCategory30d: string | null;
+    // Active (undismissed, last 14 days) smart card alerts so Atlas can
+    // open with the most critical one. Sourced from the `card_alerts`
+    // table populated by the `notify-card-alerts` edge function.
+    activeCardAlerts: ActiveCardAlert[];
 }
 
 export function useChatContext(): ChatContext {
@@ -69,6 +85,7 @@ export function useChatContext(): ChatContext {
     const [nextCardPaymentMinor, setNextCardPaymentMinor] = useState<number | null>(null);
     const [cardSpend30dMinor, setCardSpend30dMinor] = useState(0);
     const [topCardCategory30d, setTopCardCategory30d] = useState<string | null>(null);
+    const [activeCardAlerts, setActiveCardAlerts] = useState<ActiveCardAlert[]>([]);
 
     useEffect(() => {
         async function fetchContext() {
@@ -192,6 +209,46 @@ export function useChatContext(): ChatContext {
                 setCardSpend30dMinor(totalCardSpendMinor);
                 setTopCardCategory30d(topCategory);
 
+                // Active smart card alerts — populated by the `notify-card-alerts`
+                // edge function. Only fetch undismissed rows from the last 14 days
+                // so stale or already-handled alerts do not bias Atlas's opener.
+                const fourteenDaysAgo = new Date();
+                fourteenDaysAgo.setDate(fourteenDaysAgo.getDate() - 14);
+                const { data: alertsData } = await supabase
+                    .from('card_alerts')
+                    .select('alert_type, severity, title, body')
+                    .eq('user_id', user.id)
+                    .is('dismissed_at', null)
+                    .gte('created_at', fourteenDaysAgo.toISOString())
+                    .order('created_at', { ascending: false });
+
+                const alerts = (alertsData ?? []) as Array<{
+                    alert_type: string;
+                    severity: string;
+                    title: string;
+                    body: string;
+                }>;
+                const validAlertTypes: ReadonlyArray<ActiveCardAlert['alert_type']> = [
+                    'utilization',
+                    'sub_price_increase',
+                    'overdue_payment',
+                ];
+                const validSeverities: ReadonlyArray<ActiveCardAlert['severity']> = [
+                    'info',
+                    'warning',
+                    'critical',
+                ];
+                const typedAlerts: ActiveCardAlert[] = alerts
+                    .filter(a => validAlertTypes.includes(a.alert_type as ActiveCardAlert['alert_type']))
+                    .filter(a => validSeverities.includes(a.severity as ActiveCardAlert['severity']))
+                    .map(a => ({
+                        alert_type: a.alert_type as ActiveCardAlert['alert_type'],
+                        severity: a.severity as ActiveCardAlert['severity'],
+                        title: a.title,
+                        body: a.body,
+                    }));
+                setActiveCardAlerts(typedAlerts);
+
                 // Fetch spending. We need both calendar-month (for AI context
                 // like "you've spent X this month") AND pay-cycle (for the
                 // safe-to-spend math, which must spread the remaining budget
@@ -280,6 +337,7 @@ export function useChatContext(): ChatContext {
         nextCardPaymentMinor,
         cardSpend30dMinor,
         topCardCategory30d,
+        activeCardAlerts,
     };
 }
 
@@ -302,6 +360,7 @@ export function buildSystemPrompt(context: ChatContext): string {
         nextCardPaymentMinor,
         cardSpend30dMinor,
         topCardCategory30d,
+        activeCardAlerts,
     } = context;
 
     const potsString = pots.length > 0
@@ -338,6 +397,25 @@ export function buildSystemPrompt(context: ChatContext): string {
         ? `Card spend (last 30d): ${currencySymbol}${(cardSpend30dMinor / 100).toFixed(2)}${topCardCategory30d ? `, top category: ${topCardCategory30d}` : ''}`
         : 'Card spend (last 30d): not enough data';
 
+    // CARD ALERTS sub-section — surfaces the proactive smart alerts written
+    // by `notify-card-alerts`. The opener-bias is severity-driven: if any
+    // active alert is `critical`, Atlas should lead with it before anything
+    // else. Otherwise alerts are reference-only context.
+    const criticalAlerts = activeCardAlerts.filter(a => a.severity === 'critical');
+    const cardAlertsList = activeCardAlerts.length > 0
+        ? activeCardAlerts
+            .map(a => `  - [${a.severity}] ${a.alert_type}: ${a.title} — ${a.body}`)
+            .join('\n')
+        : '  (none active)';
+    const cardAlertsRules = `
+CARD ALERTS:
+Active alerts (undismissed, last 14d):
+${cardAlertsList}
+- If any alert above has severity 'critical', OPEN the conversation by surfacing the MOST critical one (title + the actionable body) BEFORE you answer any other topic the user raised.
+- Otherwise, only mention an active alert if it is directly relevant to the user's question.
+- NEVER invent or paraphrase an alert that is not listed above — only use the exact titles and bodies provided.
+- Once an alert has been surfaced in this session, do not repeat it unless the user explicitly asks; pivot to their actual question.${criticalAlerts.length > 0 ? `\n- There ${criticalAlerts.length === 1 ? 'is 1 critical alert' : `are ${criticalAlerts.length} critical alerts`} right now — leading with it is mandatory for this turn.` : ''}`;
+
     const creditCardsRules = `
 CREDIT CARDS:
 - Credit-card balance is DEBT, not cash. Never describe a card's balance as "money you have".
@@ -359,6 +437,7 @@ ${creditCardsSummary}
 ${cardSpendSummary}
 Region: ${region || 'Not set'} | Currency: ${currencySymbol}${irregularGuidance}
 ${creditCardsRules}
+${cardAlertsRules}
 
 You are a Minimalist Financial Strategist called "Stash AI". Be direct, witty, and never use more words than necessary. Help the user manage their money wisely. Keep responses concise - aim for 2-3 sentences max unless they ask for detail.
 [END CONTEXT]
