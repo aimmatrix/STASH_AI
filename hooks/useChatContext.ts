@@ -4,7 +4,7 @@ import { supabase } from '../lib/supabase';
 import type { CashflowSummary } from './useCashflowSummary';
 import type { NetWorthResponse } from './useNetWorth';
 import { getPayCycle } from '../utils/payCycle';
-import { hasIncomeEstimate, isIrregularFrequency, useStretchMode } from '../utils/paydayLogic';
+import { hasIncomeEstimate, isIrregularFrequency, shouldUseStretchMode } from '../utils/paydayLogic';
 
 /**
  * Module-level 60-second cache for the `cashflow-summary` edge function so
@@ -376,7 +376,7 @@ export function useChatContext(): ChatContext {
                 const totalLocked = potsData?.reduce((sum, p) => sum + p.amount_locked, 0) || 0;
                 const goalContributions = goalsData?.reduce((sum, g) => sum + g.current_amount, 0) || 0;
 
-                const stretch = useStretchMode(profile);
+                const stretch = shouldUseStretchMode(profile);
                 const horizon = Number((profile as any)?.stretch_horizon_days) || 30;
 
                 let safe: number;

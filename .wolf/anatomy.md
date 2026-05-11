@@ -1,7 +1,7 @@
 # anatomy.md
 
-> Auto-maintained by OpenWolf. Last scanned: 2026-05-11T13:33:42.672Z
-> Files: 642 tracked | Anatomy hits: 0 | Misses: 0
+> Auto-maintained by OpenWolf. Last scanned: 2026-05-11T14:28:39.372Z
+> Files: 644 tracked | Anatomy hits: 0 | Misses: 0
 
 ## ../../.claude/skills/impeccable/
 
@@ -87,7 +87,7 @@
 - `LAUNCH_ASSETS.md` — Stash AI — Launch Assets (~4513 tok)
 - `LAUNCH_CHECKLIST.md` — Launch checklist (~834 tok)
 - `LAUNCH_ROADMAP.md` — Stash AI — Launch Roadmap (~1986 tok)
-- `LEGAL_SUBPROCESSORS.md` — Stash AI — Subprocessors (~542 tok)
+- `LEGAL_SUBPROCESSORS.md` — Stash AI — Subprocessors (~739 tok)
 - `list_models.js` — fs: listModels (~393 tok)
 - `MARKETING_PLAN.md` — Stash AI — 30-Day User Acquisition Plan (~5459 tok)
 - `models_list.txt` (~606 tok)
@@ -95,7 +95,7 @@
 - `package-lock.json` — npm lock file (~187872 tok)
 - `package.json` — Node.js package manifest (~872 tok)
 - `posthog-setup-report.md` — PostHog post-wizard report (~1099 tok)
-- `PRIVACY_POLICY.md` — PRIVACY POLICY (~2366 tok)
+- `PRIVACY_POLICY.md` — PRIVACY POLICY (~2799 tok)
 - `ROADMAP_V2.md` — Stash AI — V2 Roadmap (~635 tok)
 - `stash-context.txt` (~118 tok)
 - `tailwind.config.js` — Tailwind CSS configuration (~92 tok)
@@ -168,7 +168,7 @@
 - `creditCard.test.ts` — Tests for the credit-card helpers exported by `lib/banking/trueLayer.ts`. (~1040 tok)
 - `featureNudges.test.ts` — featureNudges round-trip tests. (~931 tok)
 - `importBillingSchedule.test.ts` — __tests__/importBillingSchedule.test.ts (~2494 tok)
-- `irregularIncome.test.ts` (~723 tok)
+- `irregularIncome.test.ts` (~735 tok)
 - `notifyCardPayments.test.ts` — Tests for the `notify-card-payments` daily cron edge function. (~2278 tok)
 - `payCycle.test.ts` — Declares cycle (~1697 tok)
 - `paydayTrigger.test.ts` — __tests__/paydayTrigger.test.ts (~3297 tok)
@@ -208,7 +208,7 @@
 - `audit.tsx` — FIX (BUG-26-4a): resolve Pro status from three sources so a Pro user (~4581 tok)
 - `billing.tsx` — BillingCalendar — uses useState, useMemo, useCallback (~7742 tok)
 - `calendar.tsx` — PaydayCalendar (~8362 tok)
-- `chat.tsx` — 60-second cache for the `cashflow-summary` edge function so re-opening (~22899 tok)
+- `chat.tsx` — 60-second cache for the `cashflow-summary` edge function so re-opening (~22902 tok)
 - `import.tsx` — ImportTab (~49 tok)
 - `index.tsx` — NET_WORTH_CACHE_TTL_MS (~22468 tok)
 - `profile.tsx` — PAY_FREQUENCIES (~27017 tok)
@@ -374,8 +374,8 @@
 - `useBankConnections.ts` — Fetches/realtime-subscribes bank_connections + bank_accounts, including credit-card columns for connected accounts. (~1080 tok)
 - `useCardInsights.ts` — Shared hook for credit-card detail + cards-glance screens. Invokes `card-insights` edge function, caches by (bankAccountId, window) for 5 min, preserves last good data on error. Exports the canonical CardInsights type. (~1789 tok)
 - `useCashflowSummary.ts` — Shared hook for the Cashflow Hub screen (`app/cashflow.tsx`) + dashboard tile. Invokes `cashflow-summary` edge function, args `cycle: 'current' | 'previous'`, caches by (userId, cycle) for 5 min, preserves last good data on error. Exports the canonical CashflowSummary type. (~1963 tok)
-- `useChatContext.ts` — Module-level 60-second cache for the `cashflow-summary` edge function so (~9267 tok)
-- `useDashboardData.ts` — Exports DashboardData, CreditSummary, CategoryBudgetStatus, Transaction, useDashboardData (~7678 tok)
+- `useChatContext.ts` — Module-level 60-second cache for the `cashflow-summary` edge function so (~9270 tok)
+- `useDashboardData.ts` — Exports DashboardData, CreditSummary, CategoryBudgetStatus, Transaction, useDashboardData (~7682 tok)
 - `useFeatureNudge.ts` — Exports useFeatureNudge (~506 tok)
 - `useGoals.ts` — ISO 4217 code the goal is denominated in. Set from creator's profile at create time. (~3980 tok)
 - `useNetWorth.ts` — Shared hook for the Net Worth Hub screen (`app/net-worth.tsx`) + dashboard tile. Invokes `net-worth` edge function, args `window: '30d' | '90d' | '365d'`, caches by (userId, window) for 5 min, idles when logged out, preserves last good data on error. Exports the canonical NetWorthResponse type. (~2138 tok)
@@ -932,6 +932,11 @@
 
 - `cascadeLogic.ts` — Validates a cascade returned by the model. Returns a sanitised version (~988 tok)
 
+## lib/solon/
+
+- `loadSpendContext.ts` — Fetches profile, wallet, locked funds, and recent spending to mirror (~1040 tok)
+- `reactiveScan.ts` — Scans the last 7 days of outflows and writes `solon_flags` (+ syncs `transactions` (~2092 tok)
+
 ## plugins/
 
 - `withQuickExpenseAppIntent.js` — fs: withQuickExpenseSwiftFile, withQuickExpenseAppDelegate, withQuickExpenseXcodeProject, withQuickE (~1399 tok)
@@ -1006,4 +1011,4 @@
 ## utils/
 
 - `payCycle.ts` — Exports PaydayProfile, PayCycle, daysUntilPayday, getPayCycle, calculateDailySafeToSpend (~1491 tok)
-- `paydayLogic.ts` — Matches both the app value 'ondemand' and the DB value 'irregular' (case-insensitive). (~1919 tok)
+- `paydayLogic.ts` — Matches both the app value 'ondemand' and the DB value 'irregular' (case-insensitive). (~1921 tok)

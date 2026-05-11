@@ -2,14 +2,14 @@
   "version": 1,
   "created_at": "2026-04-16T23:49:46.906Z",
   "lifetime": {
-    "total_tokens_estimated": 4610215,
-    "total_reads": 787,
-    "total_writes": 1292,
+    "total_tokens_estimated": 4678828,
+    "total_reads": 793,
+    "total_writes": 1296,
     "total_sessions": 64,
-    "anatomy_hits": 613,
+    "anatomy_hits": 619,
     "anatomy_misses": 147,
-    "repeated_reads_blocked": 467,
-    "estimated_savings_vs_bare_cli": 4904884
+    "repeated_reads_blocked": 473,
+    "estimated_savings_vs_bare_cli": 4990409
   },
   "sessions": [
     {
@@ -12494,6 +12494,79 @@
         "writes_count": 67,
         "repeated_reads_blocked": 20,
         "anatomy_lookups": 22
+      }
+    },
+    {
+      "id": "session-2026-05-06-2310",
+      "started": "2026-05-06T22:10:24.095Z",
+      "ended": "2026-05-11T14:24:30.168Z",
+      "reads": [
+        {
+          "file": "/Users/ammad/Downloads/Projects/STASH_AI-v2/hooks/useChatContext.ts",
+          "tokens_estimated": 1911,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/Projects/STASH_AI-v2/app/(tabs)/chat.tsx",
+          "tokens_estimated": 18122,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/Projects/STASH_AI-v2/app/(tabs)/profile.tsx",
+          "tokens_estimated": 17794,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/Projects/STASH_AI-v2/components/onboarding/OnboardingFlow.tsx",
+          "tokens_estimated": 26465,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/Projects/STASH_AI-v2/LEGAL_SUBPROCESSORS.md",
+          "tokens_estimated": 542,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/Users/ammad/Downloads/Projects/STASH_AI-v2/PRIVACY_POLICY.md",
+          "tokens_estimated": 2366,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        }
+      ],
+      "writes": [
+        {
+          "file": "/Users/ammad/Downloads/Projects/STASH_AI-v2/LEGAL_SUBPROCESSORS.md",
+          "tokens_estimated": 622,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/Projects/STASH_AI-v2/PRIVACY_POLICY.md",
+          "tokens_estimated": 245,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/Projects/STASH_AI-v2/PRIVACY_POLICY.md",
+          "tokens_estimated": 360,
+          "action": "edit"
+        },
+        {
+          "file": "/Users/ammad/Downloads/Projects/STASH_AI-v2/PRIVACY_POLICY.md",
+          "tokens_estimated": 186,
+          "action": "edit"
+        }
+      ],
+      "totals": {
+        "input_tokens_estimated": 67200,
+        "output_tokens_estimated": 1413,
+        "reads_count": 6,
+        "writes_count": 4,
+        "repeated_reads_blocked": 6,
+        "anatomy_lookups": 6
       }
     }
   ],

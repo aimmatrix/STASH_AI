@@ -34,7 +34,7 @@ import { Analytics } from '../../lib/analytics';
 import { PotBottomSheet } from '../../components/PotBottomSheet';
 import { supabase } from '../../lib/supabase';
 import { getPayCycle } from '../../utils/payCycle';
-import { hasIncomeEstimate, isIrregularFrequency, useStretchMode } from '../../utils/paydayLogic';
+import { hasIncomeEstimate, isIrregularFrequency, shouldUseStretchMode } from '../../utils/paydayLogic';
 import { ProPaywallModal } from '../../components/ProPaywallModal';
 import type { CashflowSummary } from '../../hooks/useCashflowSummary';
 import type { NetWorthResponse } from '../../hooks/useNetWorth';
@@ -480,7 +480,7 @@ export default function Chat() {
                     const isIrregularIncome = isIrregularFrequency((profile as any)?.pay_frequency);
                     const hasEstimate = hasIncomeEstimate(profile);
                     const stretchHorizonDays = Number((profile as any)?.stretch_horizon_days) || 30;
-                    const stretch = useStretchMode(profile);
+                    const stretch = shouldUseStretchMode(profile);
 
                     const safeToSpend = stretch
                         ? Math.max(0, (walletBalance - totalLocked) / Math.max(1, stretchHorizonDays))

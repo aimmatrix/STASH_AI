@@ -68,7 +68,7 @@ export function hasIncomeEstimate(profile: { monthly_income?: number | null } | 
 }
 
 /** True when the user is irregular AND has no estimate — drives stretch-mode UI/math. */
-export function useStretchMode(profile: {
+export function shouldUseStretchMode(profile: {
     pay_frequency?: string | null;
     monthly_income?: number | null;
 } | null | undefined): boolean {

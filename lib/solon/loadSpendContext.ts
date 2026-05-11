@@ -1,7 +1,7 @@
 import { supabase } from '../supabase';
 import { getManualWalletBalance } from '../wallet';
 import { calculateDailySafeToSpend, getPayCycle, type PaydayProfile } from '../../utils/payCycle';
-import { useStretchMode } from '../../utils/paydayLogic';
+import { shouldUseStretchMode } from '../../utils/paydayLogic';
 import type { OutflowTxnLike } from './impulseRules';
 
 export interface SolonSpendContext {
@@ -72,7 +72,7 @@ export async function loadSolonSpendContext(userId: string): Promise<SolonSpendC
         .reduce((sum, t) => sum + Math.abs(Number(t.amount)), 0);
 
     const daysRemaining = payCycle.daysRemaining;
-    const isStretchMode = useStretchMode(p);
+    const isStretchMode = shouldUseStretchMode(p);
     const stretchHorizonDays = Number(p.stretch_horizon_days) || 30;
 
     const safeToSpendToday = isStretchMode

@@ -3931,6 +3931,150 @@
       "related_bugs": [],
       "occurrences": 1,
       "last_seen": "2026-05-11T13:33:42.680Z"
+    },
+    {
+      "id": "bug-234",
+      "timestamp": "2026-05-11T14:23:30.554Z",
+      "error_message": "Significant refactor of ",
+      "file": "LEGAL_SUBPROCESSORS.md",
+      "root_cause": "3 lines replaced/restructured",
+      "fix": "Rewrote 14→15 lines (3 removed)",
+      "tags": [
+        "auto-detected",
+        "refactor",
+        "md"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-05-11T14:23:30.554Z"
+    },
+    {
+      "id": "bug-235",
+      "timestamp": "2026-05-11T14:23:44.859Z",
+      "error_message": "Significant refactor of ",
+      "file": "PRIVACY_POLICY.md",
+      "root_cause": "2 lines replaced/restructured",
+      "fix": "Rewrote 3→3 lines (2 removed)",
+      "tags": [
+        "auto-detected",
+        "refactor",
+        "md"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-05-11T14:23:44.859Z"
+    },
+    {
+      "id": "bug-236",
+      "timestamp": "2026-05-11T14:27:51.472Z",
+      "error_message": "Wrong reference: useStretchMode should be shouldUseStretchMode",
+      "file": "utils/paydayLogic.ts",
+      "root_cause": "Used \"useStretchMode\" instead of \"shouldUseStretchMode\"",
+      "fix": "Changed useStretchMode → shouldUseStretchMode",
+      "tags": [
+        "auto-detected",
+        "wrong-reference",
+        "ts"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-05-11T14:27:51.472Z"
+    },
+    {
+      "id": "bug-237",
+      "timestamp": "2026-05-11T14:27:52.538Z",
+      "error_message": "Wrong reference: useStretchMode should be shouldUseStretchMode",
+      "file": "app/(tabs)/chat.tsx",
+      "root_cause": "Used \"useStretchMode\" instead of \"shouldUseStretchMode\"",
+      "fix": "Changed useStretchMode → shouldUseStretchMode",
+      "tags": [
+        "auto-detected",
+        "wrong-reference",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-05-11T14:27:52.538Z"
+    },
+    {
+      "id": "bug-238",
+      "timestamp": "2026-05-11T14:28:08.606Z",
+      "error_message": "Wrong reference: useStretchMode should be shouldUseStretchMode",
+      "file": "hooks/useChatContext.ts",
+      "root_cause": "Used \"useStretchMode\" instead of \"shouldUseStretchMode\"",
+      "fix": "Changed useStretchMode → shouldUseStretchMode",
+      "tags": [
+        "auto-detected",
+        "wrong-reference",
+        "ts"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-05-11T14:28:08.606Z"
+    },
+    {
+      "id": "bug-239",
+      "timestamp": "2026-05-11T14:28:09.361Z",
+      "error_message": "Wrong reference: useStretchMode should be shouldUseStretchMode",
+      "file": "hooks/useDashboardData.ts",
+      "root_cause": "Used \"useStretchMode\" instead of \"shouldUseStretchMode\"",
+      "fix": "Changed useStretchMode → shouldUseStretchMode",
+      "tags": [
+        "auto-detected",
+        "wrong-reference",
+        "ts"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-05-11T14:28:09.361Z"
+    },
+    {
+      "id": "bug-240",
+      "timestamp": "2026-05-11T14:28:10.604Z",
+      "error_message": "Wrong reference: useStretchMode should be shouldUseStretchMode",
+      "file": "lib/solon/reactiveScan.ts",
+      "root_cause": "Used \"useStretchMode\" instead of \"shouldUseStretchMode\"",
+      "fix": "Changed useStretchMode → shouldUseStretchMode",
+      "tags": [
+        "auto-detected",
+        "wrong-reference",
+        "ts"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-05-11T14:28:10.604Z"
+    },
+    {
+      "id": "bug-241",
+      "timestamp": "2026-05-11T14:28:11.393Z",
+      "error_message": "Wrong reference: useStretchMode should be shouldUseStretchMode",
+      "file": "lib/solon/loadSpendContext.ts",
+      "root_cause": "Used \"useStretchMode\" instead of \"shouldUseStretchMode\"",
+      "fix": "Changed useStretchMode → shouldUseStretchMode",
+      "tags": [
+        "auto-detected",
+        "wrong-reference",
+        "ts"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-05-11T14:28:11.393Z"
+    },
+    {
+      "id": "bug-242",
+      "timestamp": "2026-05-11T14:28:39.380Z",
+      "error_message": "Wrong reference: useStretchMode should be shouldUseStretchMode",
+      "file": "__tests__/irregularIncome.test.ts",
+      "root_cause": "Used \"useStretchMode\" instead of \"shouldUseStretchMode\"",
+      "fix": "Changed useStretchMode → shouldUseStretchMode",
+      "tags": [
+        "auto-detected",
+        "wrong-reference",
+        "ts"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-05-11T14:28:39.380Z"
     }
   ]
 }

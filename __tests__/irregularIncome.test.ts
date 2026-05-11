@@ -8,7 +8,7 @@ jest.mock('expo-calendar', () => ({
 import {
     isIrregularFrequency,
     hasIncomeEstimate,
-    useStretchMode,
+    shouldUseStretchMode,
 } from '../utils/paydayLogic';
 
 describe('isIrregularFrequency', () => {
@@ -44,18 +44,18 @@ describe('hasIncomeEstimate', () => {
     });
 });
 
-describe('useStretchMode', () => {
+describe('shouldUseStretchMode', () => {
     it('returns true only when irregular AND no estimate', () => {
-        expect(useStretchMode({ pay_frequency: 'irregular', monthly_income: 0 })).toBe(true);
-        expect(useStretchMode({ pay_frequency: 'ondemand', monthly_income: null })).toBe(true);
+        expect(shouldUseStretchMode({ pay_frequency: 'irregular', monthly_income: 0 })).toBe(true);
+        expect(shouldUseStretchMode({ pay_frequency: 'ondemand', monthly_income: null })).toBe(true);
     });
 
     it('returns false for irregular with estimate', () => {
-        expect(useStretchMode({ pay_frequency: 'irregular', monthly_income: 1200 })).toBe(false);
+        expect(shouldUseStretchMode({ pay_frequency: 'irregular', monthly_income: 1200 })).toBe(false);
     });
 
     it('returns false for monthly users regardless of estimate', () => {
-        expect(useStretchMode({ pay_frequency: 'monthly', monthly_income: 0 })).toBe(false);
-        expect(useStretchMode({ pay_frequency: 'monthly', monthly_income: 1200 })).toBe(false);
+        expect(shouldUseStretchMode({ pay_frequency: 'monthly', monthly_income: 0 })).toBe(false);
+        expect(shouldUseStretchMode({ pay_frequency: 'monthly', monthly_income: 1200 })).toBe(false);
     });
 });

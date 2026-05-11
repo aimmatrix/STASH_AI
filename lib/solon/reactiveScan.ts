@@ -1,6 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { calculateDailySafeToSpend, getPayCycle, type PaydayProfile } from '../../utils/payCycle';
-import { useStretchMode } from '../../utils/paydayLogic';
+import { shouldUseStretchMode } from '../../utils/paydayLogic';
 import { getManualWalletBalance } from '../wallet';
 import { evaluateReactiveTxn, type OutflowTxnLike } from './impulseRules';
 
@@ -45,7 +45,7 @@ function safeToSpendAtReference(
 
     const monthlyBudget = Number(profile.monthly_budget) || 0;
     const daysRemaining = payCycle.daysRemaining;
-    const isStretchMode = useStretchMode(profile);
+    const isStretchMode = shouldUseStretchMode(profile);
     const stretchHorizonDays = Number(profile.stretch_horizon_days) || 30;
 
     if (isStretchMode) {

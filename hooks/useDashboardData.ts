@@ -7,7 +7,7 @@ import { getUpcomingSubscriptionTotal } from '../lib/subscriptionDetector';
 import { supabase } from '../lib/supabase';
 import { getManualWalletBalance } from '../lib/wallet';
 import { calculateDailySafeToSpend, daysUntilPayday, getPayCycle } from '../utils/payCycle';
-import { useStretchMode } from '../utils/paydayLogic';
+import { shouldUseStretchMode } from '../utils/paydayLogic';
 
 export interface DashboardData {
     monthlyIncome: number;
@@ -306,7 +306,7 @@ export function useDashboardData() {
             // bypasses cycle math entirely: their daily figure is just
             // (wallet - locked) divided by their chosen stretch_horizon_days.
             const daysRemaining = payCycle.daysRemaining;
-            const isStretchMode = useStretchMode(profile);
+            const isStretchMode = shouldUseStretchMode(profile);
             const stretchHorizonDays = Number((profile as any)?.stretch_horizon_days) || 30;
             if (__DEV__) console.log("Budget:", monthlyBudget, "Pay cycle spent:", totalSpentThisPayCycle, "Today:", todaySpending, "Days to payday:", daysRemaining, "Stretch:", isStretchMode);
             const safeToSpend = isStretchMode
