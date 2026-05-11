@@ -15,9 +15,9 @@ This Privacy Notice for Stash AI ('we', 'us', or 'our') describes how and why we
 
 **What personal information do we process?** We collect your email address, name, and the financial data you manually enter into the app — such as transactions, budgets, savings pots, and goals.
 
-**Do we process sensitive personal information?** Yes — we process financial data that you voluntarily enter. We do not collect your bank account credentials or card numbers directly. All payment processing is handled securely by RevenueCat and Apple In-App Purchases.
+**Do we process sensitive personal information?** Yes — we process financial data that you voluntarily enter, plus (if you choose to link a bank account) read-only banking data we receive from your bank through TrueLayer, a UK FCA-regulated Open Banking provider. This includes balances, transactions, credit-card limits and statement information for accounts you explicitly authorise. We never see or store your online-banking credentials. All subscription payments to Stash AI are handled by RevenueCat and Apple In-App Purchases.
 
-**Do we collect information from third parties?** We do not purchase or obtain data from marketing partners or data brokers. We receive crash and performance data via Sentry to keep the app stable.
+**Do we collect information from third parties?** Yes, with your explicit consent: if you link a bank account, we receive read-only account data from your bank via TrueLayer. We do not purchase or obtain data from marketing partners or data brokers. We receive crash and performance data via Sentry to keep the app stable.
 
 **How do we process your information?** We use your data to provide the app's features, generate AI-powered insights, send notifications, and keep your account secure.
 
@@ -56,6 +56,17 @@ We collect personal information that you voluntarily provide when you register f
 - Financial data you manually enter — including transactions, spending categories, budget limits, savings pots, and financial goals
 - Subscription and bill information you add or that is detected from your own transaction history
 - Payday and income details you configure
+
+**Linked Bank Account Data (optional Pro feature):**
+
+If you choose to connect a bank account or credit card via TrueLayer (an FCA-regulated Open Banking provider), TrueLayer obtains your explicit consent through your bank's secure authentication flow, then provides Stash AI with read-only access to:
+
+- Institution and account / card identifiers and metadata
+- Current and available balances, agreed overdraft, credit limit
+- Transaction history (up to 90 days on initial connect, then ongoing)
+- For credit cards: statement balance, last statement date, minimum payment, payment due date
+
+We store daily snapshots of your account balances so you can see your net worth and utilization change over time. We never receive or store your online-banking username, password, or PIN. The OAuth tokens that let our edge functions refresh your data are encrypted at rest (AES-GCM, key held only in Supabase Edge Function environment variables). You can disconnect any linked bank at any time from Profile → Connected Accounts; past transactions stay in the app for your records but no new ones will sync.
 
 **Payment Data:**
 If you subscribe to Stash AI Premium, payment is processed through Apple In-App Purchases, managed by RevenueCat. We do not store your card number or bank details. All payment data is handled by Apple in accordance with their privacy policy: https://www.apple.com/legal/privacy/.
@@ -103,6 +114,7 @@ We do not sell your personal data. We share data only with the following essenti
 | Provider | Purpose | Privacy Policy |
 |---|---|---|
 | Supabase | Database, authentication, and secure data storage | https://supabase.com/privacy |
+| TrueLayer | UK FCA-regulated Open Banking — read-only access to balances, transactions and credit-card data from accounts you explicitly link, plus payment initiation for Split Bill / shared-goal payouts | https://truelayer.com/privacy/ |
 | RevenueCat | Subscription management and entitlement verification | https://www.revenuecat.com/privacy |
 | Apple | In-app purchase payment processing | https://www.apple.com/legal/privacy/ |
 | Google Cloud AI (Gemini) | Powers the Atlas AI assistant and spending insights | https://policies.google.com/privacy |

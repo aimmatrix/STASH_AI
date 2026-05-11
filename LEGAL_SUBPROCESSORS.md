@@ -4,16 +4,17 @@ This document lists every third-party service that processes Stash AI user data.
 Your Privacy Policy (`PRIVACY_POLICY.md`) must list each of these with a brief
 description of the data shared.
 
-Last updated: 2026-04-14
+Last updated: 2026-05-11
 
 | Subprocessor | Purpose | Data shared | Region |
 |---|---|---|---|
-| **Supabase** (Supabase Inc.) | Auth, Postgres database, edge functions, storage | Account data, transactions, goals, pots, budgets, push tokens | EU / US (check project region) |
+| **Supabase** (Supabase Inc.) | Auth, Postgres database, edge functions, storage | Account data, transactions, goals, pots, budgets, push tokens, linked-bank metadata, credit-card balances and limits, daily balance snapshots, statement and payment-due dates | EU / US (check project region) |
+| **TrueLayer** (TrueLayer Ltd.) — Open Banking (PSD2 AIS + PIS) | Read-only access to linked bank-account and credit-card data (balances, transactions, statement balances, payment due dates), and payment-initiation for Split Bill / shared-goal payouts | OAuth tokens (encrypted at-rest via Supabase Edge Function WebCrypto AES-GCM), institution metadata, account / card identifiers, balances, transactions, statement information. Tokens are NEVER stored in plaintext. | UK / EU |
 | **RevenueCat** (RevenueCat Inc.) | Subscription / IAP management | User ID, purchase events, entitlement state | US |
 | **Apple App Store** | iOS IAP payment processing | Purchase metadata | Global |
 | **Google Play** | Android IAP payment processing | Purchase metadata | Global |
 | **Expo / EAS** (650 Industries, Inc.) | Push notifications (Expo push), OTA updates | Expo push token | US |
-| **Google — Gemini API** (via Supabase edge function `gemini-proxy`) | AI Whisper, Atlas chat, monthly audits | Prompt contents derived from budget summary + anonymised spending patterns. No raw transaction descriptions sent by default. | US |
+| **Google — Gemini API** (via Supabase edge function `gemini-proxy`) | AI Whisper, Atlas chat, monthly audits, bank-statement analysis | Prompt contents derived from budget summary + anonymised spending patterns + credit-card aggregates (utilization, top categories, upcoming payments) + net-worth aggregates. No raw transaction descriptions sent by default. PDF/CSV bank statements uploaded by the user are processed via this API. | US |
 | **PostHog** (PostHog Inc.) | Product analytics, screen tracking | Hashed user ID, pseudonymous events, screen names | EU or US (depends on host) |
 | **Sentry** (Functional Software, Inc.) | Crash reporting (production only) | Error stack traces, device model, app version, user ID | EU / US |
 | **Apple Sign in with Apple** | Social auth | Apple relay email, full name (once) | Global |
