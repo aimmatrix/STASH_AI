@@ -13,7 +13,11 @@ import {
     listAccounts,
     getAccountBalance,
     listTransactions,
+    listCards,
+    getCardBalance,
+    listCardTransactions,
     refreshAccessToken,
+    type TLCard,
 } from '../_shared/trueLayerClient.ts';
 import { encryptToken, decryptToken } from '../_shared/cryptoTokens.ts';
 import {
@@ -47,6 +51,14 @@ interface ConnectionRow {
     token_expires_at: string | null;
     consent_expires_at: string | null;
     status: string;
+}
+
+function normaliseCardNetwork(cardNetwork: string): 'visa' | 'mastercard' | 'amex' | 'other' {
+    const network = cardNetwork.toLowerCase();
+    if (network.includes('visa')) return 'visa';
+    if (network.includes('master')) return 'mastercard';
+    if (network.includes('amex')) return 'amex';
+    return 'other';
 }
 
 async function ensureFreshToken(
@@ -188,6 +200,110 @@ async function syncOne(
             }
         }
 
+        let cards: TLCard[] = [];
+        try {
+            cards = await listCards(accessToken);
+
+            for (const c of cards) {
+                // Upsert card row + capture local id
+                const { data: cardRow, error: cardErr } = await serviceClient
+                    .from('bank_accounts')
+                    .upsert({
+                        connection_id: conn.id,
+                        user_id: conn.user_id,
+                        external_account_id: c.account_id,
+                        account_name: c.display_name,
+                        account_type: 'CREDIT_CARD',
+                        currency: c.currency,
+                        account_number_last4: c.partial_card_number,
+                        sort_code_last2: null,
+                        card_network: normaliseCardNetwork(c.card_network),
+                        card_name: c.name_on_card ?? c.display_name,
+                    }, { onConflict: 'connection_id,external_account_id' })
+                    .select('id')
+                    .single();
+
+                if (cardErr || !cardRow) {
+                    console.error('[truelayer-sync] card upsert failed:', cardErr);
+                    continue;
+                }
+
+                // Card balance
+                try {
+                    const bal = await getCardBalance(accessToken, c.account_id);
+                    if (bal) {
+                        await serviceClient
+                            .from('bank_accounts')
+                            .update({
+                                balance_minor: Math.round(bal.current * 100),
+                                available_balance_minor: Math.round(bal.available * 100),
+                                credit_limit_minor: Math.round(bal.credit_limit * 100),
+                                available_credit_minor: Math.round(bal.available * 100),
+                                last_statement_balance_minor: bal.last_statement_balance != null
+                                    ? Math.round(bal.last_statement_balance * 100)
+                                    : null,
+                                last_statement_date: bal.last_statement_date ?? null,
+                                minimum_payment_minor: bal.payment_due != null
+                                    ? Math.round(bal.payment_due * 100)
+                                    : null,
+                                payment_due_date: bal.payment_due_date ?? null,
+                                last_balance_at: bal.update_timestamp ?? new Date().toISOString(),
+                            })
+                            .eq('id', cardRow.id);
+                    }
+                } catch (e) {
+                    console.error('[truelayer-sync] card balance failed for', c.account_id, e);
+                }
+
+                // Card transactions — last 90 days
+                try {
+                    const fromIso = new Date(Date.now() - 90 * 86400 * 1000).toISOString().slice(0, 10);
+                    const txns = await listCardTransactions(accessToken, c.account_id, fromIso);
+
+                    if (txns.length > 0) {
+                        const formatted = txns.map(t => ({
+                            user_id: conn.user_id,
+                            bank_account_id: cardRow.id,
+                            external_id: `tl_${t.transaction_id}`,
+                            amount: t.transaction_type === 'DEBIT' ? -Math.abs(t.amount) : Math.abs(t.amount),
+                            currency: t.currency,
+                            description: t.description,
+                            merchant_name: t.merchant_name ?? null,
+                            category: t.transaction_classification?.[0] ?? t.transaction_category ?? null,
+                            transaction_date: t.timestamp,
+                            source: 'truelayer',
+                        }));
+
+                        const { error: upsertErr, count } = await serviceClient
+                            .from('transactions')
+                            .upsert(formatted, {
+                                onConflict: 'user_id,external_id',
+                                ignoreDuplicates: true,
+                                count: 'exact',
+                            });
+
+                        if (upsertErr) {
+                            console.error('[truelayer-sync] card txn upsert failed:', upsertErr);
+                        } else {
+                            txnTotal += count ?? 0;
+                        }
+
+                        // Track newest transaction date for incremental future syncs
+                        const newest = txns.reduce((m, t) =>
+                            t.timestamp > m ? t.timestamp : m, '1970-01-01');
+                        await serviceClient
+                            .from('bank_accounts')
+                            .update({ last_transaction_at: newest })
+                            .eq('id', cardRow.id);
+                    }
+                } catch (e) {
+                    console.error('[truelayer-sync] card txns failed for', c.account_id, e);
+                }
+            }
+        } catch (e) {
+            console.error('[truelayer-sync] cards fetch failed:', e);
+        }
+
         // 5. Mark success
         await serviceClient
             .from('bank_connections')
@@ -200,7 +316,7 @@ async function syncOne(
             })
             .eq('id', conn.id);
 
-        return { accounts: accounts.length, transactions: txnTotal };
+        return { accounts: accounts.length + cards.length, transactions: txnTotal };
     } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         console.error('[truelayer-sync] sync failed for', conn.id, msg);
