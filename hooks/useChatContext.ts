@@ -31,6 +31,15 @@ interface ChatContext {
     isIrregularIncome: boolean;
     hasIncomeEstimate: boolean;
     stretchHorizonDays: number;
+    // Credit-card summary — derived from bank_accounts rows with
+    // account_type='CREDIT_CARD' and is_hidden=false. balance_minor for
+    // those rows is DEBT, not cash. Atlas uses these to flag high
+    // utilization or imminent payment due dates.
+    totalCreditLimitMinor: number;
+    totalCreditUsedMinor: number;
+    cardsWithPaymentDueSoon: number;
+    nextCardPaymentDate: string | null;
+    nextCardPaymentMinor: number | null;
 }
 
 export function useChatContext(): ChatContext {
@@ -47,6 +56,11 @@ export function useChatContext(): ChatContext {
     const [isIrregularIncome, setIsIrregularIncome] = useState(false);
     const [hasEstimate, setHasEstimate] = useState(false);
     const [stretchHorizonDays, setStretchHorizonDays] = useState(30);
+    const [totalCreditLimitMinor, setTotalCreditLimitMinor] = useState(0);
+    const [totalCreditUsedMinor, setTotalCreditUsedMinor] = useState(0);
+    const [cardsWithPaymentDueSoon, setCardsWithPaymentDueSoon] = useState(0);
+    const [nextCardPaymentDate, setNextCardPaymentDate] = useState<string | null>(null);
+    const [nextCardPaymentMinor, setNextCardPaymentMinor] = useState<number | null>(null);
 
     useEffect(() => {
         async function fetchContext() {
@@ -94,6 +108,43 @@ export function useChatContext(): ChatContext {
                 if (goalsData) {
                     setGoals(goalsData);
                 }
+
+                // Fetch credit cards (bank_accounts rows where account_type='CREDIT_CARD').
+                // balance_minor is DEBT for cards. Skip hidden cards.
+                const { data: cardsData } = await supabase
+                    .from('bank_accounts')
+                    .select('balance_minor, credit_limit_minor, payment_due_date, minimum_payment_minor')
+                    .eq('user_id', user.id)
+                    .eq('account_type', 'CREDIT_CARD')
+                    .eq('is_hidden', false);
+
+                const cards = (cardsData ?? []) as Array<{
+                    balance_minor: number | null;
+                    credit_limit_minor: number | null;
+                    payment_due_date: string | null;
+                    minimum_payment_minor: number | null;
+                }>;
+                const creditLimit = cards.reduce((s, c) => s + (Number(c.credit_limit_minor) || 0), 0);
+                const creditUsed = cards.reduce((s, c) => s + (Number(c.balance_minor) || 0), 0);
+                setTotalCreditLimitMinor(creditLimit);
+                setTotalCreditUsedMinor(creditUsed);
+
+                const todayMidnight = new Date();
+                todayMidnight.setHours(0, 0, 0, 0);
+                const dueSoonCutoff = new Date(todayMidnight);
+                dueSoonCutoff.setDate(dueSoonCutoff.getDate() + 14);
+                const dueSoon = cards.filter(c => {
+                    if (!c.payment_due_date) return false;
+                    const due = new Date(c.payment_due_date);
+                    return due >= todayMidnight && due <= dueSoonCutoff;
+                }).length;
+                setCardsWithPaymentDueSoon(dueSoon);
+
+                const upcomingDue = cards
+                    .filter(c => c.payment_due_date && new Date(c.payment_due_date) >= todayMidnight)
+                    .sort((a, b) => new Date(a.payment_due_date as string).getTime() - new Date(b.payment_due_date as string).getTime());
+                setNextCardPaymentDate(upcomingDue[0]?.payment_due_date ?? null);
+                setNextCardPaymentMinor(upcomingDue[0]?.minimum_payment_minor ?? null);
 
                 // Fetch spending. We need both calendar-month (for AI context
                 // like "you've spent X this month") AND pay-cycle (for the
@@ -176,11 +227,32 @@ export function useChatContext(): ChatContext {
         isIrregularIncome,
         hasIncomeEstimate: hasEstimate,
         stretchHorizonDays,
+        totalCreditLimitMinor,
+        totalCreditUsedMinor,
+        cardsWithPaymentDueSoon,
+        nextCardPaymentDate,
+        nextCardPaymentMinor,
     };
 }
 
 export function buildSystemPrompt(context: ChatContext): string {
-    const { safeToSpend, pots, goals, region, currencySymbol, monthlyIncome, totalSpentThisMonth, isIrregularIncome, hasIncomeEstimate, stretchHorizonDays } = context;
+    const {
+        safeToSpend,
+        pots,
+        goals,
+        region,
+        currencySymbol,
+        monthlyIncome,
+        totalSpentThisMonth,
+        isIrregularIncome,
+        hasIncomeEstimate,
+        stretchHorizonDays,
+        totalCreditLimitMinor,
+        totalCreditUsedMinor,
+        cardsWithPaymentDueSoon,
+        nextCardPaymentDate,
+        nextCardPaymentMinor,
+    } = context;
 
     const potsString = pots.length > 0
         ? pots.map(p => `${p.name} (${currencySymbol}${p.amount_locked.toFixed(2)})`).join(', ')
@@ -205,13 +277,29 @@ export function buildSystemPrompt(context: ChatContext): string {
             ? '\nUser has irregular income — treat the estimate as a soft target, actual income will vary.'
             : '';
 
+    const utilizationPct = totalCreditLimitMinor > 0
+        ? Math.round((totalCreditUsedMinor / totalCreditLimitMinor) * 100)
+        : null;
+    const creditCardsSummary = totalCreditLimitMinor > 0 || totalCreditUsedMinor > 0
+        ? `Credit Cards: ${currencySymbol}${(totalCreditUsedMinor / 100).toFixed(2)} owed of ${currencySymbol}${(totalCreditLimitMinor / 100).toFixed(2)} limit${utilizationPct !== null ? ` (${utilizationPct}% utilization)` : ''}${cardsWithPaymentDueSoon > 0 ? `, ${cardsWithPaymentDueSoon} card(s) due in ≤14d` : ''}${nextCardPaymentDate ? `, next payment ${nextCardPaymentDate}${nextCardPaymentMinor != null ? ` (${currencySymbol}${(nextCardPaymentMinor / 100).toFixed(2)} min)` : ''}` : ''}`
+        : 'Credit Cards: none linked';
+
+    const creditCardsRules = `
+CREDIT CARDS:
+- Credit-card balance is DEBT, not cash. Never describe a card's balance as "money you have".
+- Utilization above 30% should be flagged; above 70% is concerning.
+- A card with payment_due_date within 7 days should be surfaced proactively.
+- When suggesting where to find money, paying down a card with high utilization is usually higher-leverage than topping up a low-yield pot.`;
+
     return `[SYSTEM CONTEXT - DO NOT REFERENCE DIRECTLY]
 Safe-to-Spend Today: ${currencySymbol}${safeToSpend.toFixed(2)}
 ${incomeFraming}
 Spent This Month: ${currencySymbol}${totalSpentThisMonth.toFixed(2)}
 Pots: ${potsString}
 Goals: ${goalsString}
+${creditCardsSummary}
 Region: ${region || 'Not set'} | Currency: ${currencySymbol}${irregularGuidance}
+${creditCardsRules}
 
 You are a Minimalist Financial Strategist called "Stash AI". Be direct, witty, and never use more words than necessary. Help the user manage their money wisely. Keep responses concise - aim for 2-3 sentences max unless they ask for detail.
 [END CONTEXT]

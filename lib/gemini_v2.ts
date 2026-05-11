@@ -346,6 +346,13 @@ export interface AtlasFinancialContext {
     is_irregular_income?: boolean;
     has_income_estimate?: boolean;
     stretch_horizon_days?: number;
+    // Credit-card summary (cards live in bank_accounts with account_type='CREDIT_CARD').
+    // balance_minor on a credit-card row is DEBT (positive = owed), NOT cash.
+    total_credit_limit_minor?: number;
+    total_credit_used_minor?: number;
+    cards_with_payment_due_soon?: number;
+    next_card_payment_date?: string | null;
+    next_card_payment_minor?: number | null;
 }
 
 /**
@@ -466,6 +473,28 @@ export const getAtlasResponse = async (
             merchant: s.merchant,
             amount: `${cs}${s.amount.toFixed(2)}/${s.cycle}`,
         })),
+        // Credit cards (account_type='CREDIT_CARD' in bank_accounts).
+        // balance_minor for cards is DEBT, not cash. All *_minor values are minor units (pence).
+        // Rules Atlas should follow:
+        //   - Utilization above 30% should be flagged; above 70% is concerning.
+        //   - A card with payment_due_date within 7 days should be surfaced proactively.
+        //   - Never describe credit-card balance as "money you have" — it is money you owe.
+        credit_cards: {
+            total_credit_limit: context.total_credit_limit_minor != null
+                ? `${cs}${(context.total_credit_limit_minor / 100).toFixed(2)}`
+                : 'unknown',
+            total_credit_used: context.total_credit_used_minor != null
+                ? `${cs}${(context.total_credit_used_minor / 100).toFixed(2)}`
+                : 'unknown',
+            utilization_pct: (context.total_credit_limit_minor != null && context.total_credit_limit_minor > 0 && context.total_credit_used_minor != null)
+                ? Math.round((context.total_credit_used_minor / context.total_credit_limit_minor) * 100)
+                : null,
+            cards_with_payment_due_soon: context.cards_with_payment_due_soon ?? 0,
+            next_card_payment_date: context.next_card_payment_date ?? null,
+            next_card_payment_amount: context.next_card_payment_minor != null
+                ? `${cs}${(context.next_card_payment_minor / 100).toFixed(2)}`
+                : null,
+        },
     }, null, 2);
 
     // If the user is asking about currency exchange, fetch a live rate and inject it.

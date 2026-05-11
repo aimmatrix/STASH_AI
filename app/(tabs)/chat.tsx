@@ -191,6 +191,15 @@ interface FinancialContext {
     isIrregularIncome: boolean;
     hasIncomeEstimate: boolean;
     stretchHorizonDays: number;
+    // Credit-card summary — derived from bank_accounts rows where
+    // account_type='CREDIT_CARD' and is_hidden=false. balance_minor for
+    // these rows is DEBT (positive = owed), NOT cash. Surface so Atlas
+    // can flag high utilization or imminent payments due.
+    totalCreditLimitMinor: number;
+    totalCreditUsedMinor: number;
+    cardsWithPaymentDueSoon: number;
+    nextCardPaymentDate: string | null;
+    nextCardPaymentMinor: number | null;
 }
 
 export default function Chat() {
@@ -251,7 +260,7 @@ export default function Chat() {
 
                 try {
                     // Fetch all data in parallel
-                    const [profileRes, potsRes, goalsRes, obligationsRes, subsRes] = await Promise.all([
+                    const [profileRes, potsRes, goalsRes, obligationsRes, subsRes, cardsRes] = await Promise.all([
                         supabase
                             .from('profiles')
                             .select('monthly_income, manual_wallet_balance, wallet_balance, currency_symbol, currency_code, region, full_name, pay_day, next_payday, working_days_only, pay_frequency, stretch_horizon_days')
@@ -276,6 +285,14 @@ export default function Chat() {
                             .select('merchant, amount, cycle')
                             .eq('user_id', user.id)
                             .eq('is_active', true),
+                        // Credit cards live in bank_accounts with account_type='CREDIT_CARD'.
+                        // We only want non-hidden cards. balance_minor here is DEBT, not cash.
+                        supabase
+                            .from('bank_accounts')
+                            .select('balance_minor, credit_limit_minor, payment_due_date, minimum_payment_minor')
+                            .eq('user_id', user.id)
+                            .eq('account_type', 'CREDIT_CARD')
+                            .eq('is_hidden', false),
                     ]);
 
                     const profile = profileRes.data;
@@ -283,6 +300,12 @@ export default function Chat() {
                     const goals = goalsRes.data;
                     const obligations = obligationsRes.data;
                     const subscriptions = subsRes.data ?? [];
+                    const cards = (cardsRes.data ?? []) as Array<{
+                        balance_minor: number | null;
+                        credit_limit_minor: number | null;
+                        payment_due_date: string | null;
+                        minimum_payment_minor: number | null;
+                    }>;
 
                     // Fetch spending. We need calendar-month spend for AI
                     // context ("you've spent X this month") AND pay-cycle
@@ -357,6 +380,31 @@ export default function Chat() {
                     // True safe-to-spend: what's left in the wallet after covering imminent bills
                     const trueSafeToSpend = Math.max(0, walletBalance - upcomingObsTotal);
 
+                    // Credit-card aggregates. balance_minor here is DEBT, not cash.
+                    const totalCreditLimitMinor = cards.reduce(
+                        (sum, c) => sum + (Number(c.credit_limit_minor) || 0),
+                        0,
+                    );
+                    const totalCreditUsedMinor = cards.reduce(
+                        (sum, c) => sum + (Number(c.balance_minor) || 0),
+                        0,
+                    );
+
+                    const dueSoonCutoff = new Date(todayMidnight);
+                    dueSoonCutoff.setDate(dueSoonCutoff.getDate() + 14);
+                    const cardsWithPaymentDueSoon = cards.filter(c => {
+                        if (!c.payment_due_date) return false;
+                        const due = new Date(c.payment_due_date);
+                        return due >= todayMidnight && due <= dueSoonCutoff;
+                    }).length;
+
+                    const upcomingDueCards = cards
+                        .filter(c => c.payment_due_date && new Date(c.payment_due_date) >= todayMidnight)
+                        .sort((a, b) => new Date(a.payment_due_date as string).getTime() - new Date(b.payment_due_date as string).getTime());
+                    const nextDueCard = upcomingDueCards[0];
+                    const nextCardPaymentDate: string | null = nextDueCard?.payment_due_date ?? null;
+                    const nextCardPaymentMinor: number | null = nextDueCard?.minimum_payment_minor ?? null;
+
                     setContext({
                         walletBalance,
                         safeToSpend,
@@ -382,6 +430,11 @@ export default function Chat() {
                         isIrregularIncome,
                         hasIncomeEstimate: hasEstimate,
                         stretchHorizonDays,
+                        totalCreditLimitMinor,
+                        totalCreditUsedMinor,
+                        cardsWithPaymentDueSoon,
+                        nextCardPaymentDate,
+                        nextCardPaymentMinor,
                     });
                 } catch (error) {
                     if (__DEV__) console.error('Error fetching context:', error);
@@ -684,6 +737,11 @@ export default function Chat() {
                         is_irregular_income: context!.isIrregularIncome,
                         has_income_estimate: context!.hasIncomeEstimate,
                         stretch_horizon_days: context!.stretchHorizonDays,
+                        total_credit_limit_minor: context!.totalCreditLimitMinor,
+                        total_credit_used_minor: context!.totalCreditUsedMinor,
+                        cards_with_payment_due_soon: context!.cardsWithPaymentDueSoon,
+                        next_card_payment_date: context!.nextCardPaymentDate,
+                        next_card_payment_minor: context!.nextCardPaymentMinor,
                     },
                     userMessage,
                 ),

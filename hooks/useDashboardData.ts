@@ -36,6 +36,19 @@ export interface DashboardData {
     // Irregular-income mode (freelancers / students with no estimate)
     isStretchMode?: boolean;
     stretchHorizonDays?: number;
+    // Credit-card summary derived from bank_accounts (account_type='CREDIT_CARD').
+    // balance_minor for cards is DEBT (positive = owed), NOT cash.
+    // Exposed for a future widget — no UI yet.
+    creditSummary?: CreditSummary;
+}
+
+export interface CreditSummary {
+    totalLimit: number;        // major units (e.g. pounds), summed across non-hidden cards
+    totalUsed: number;         // major units, summed balance_minor across non-hidden cards
+    utilization: number | null; // 0..1, or null when totalLimit is 0
+    nextDueDate: string | null; // ISO date of earliest non-null payment_due_date
+    nextDueMinor: number | null; // minimum_payment_minor of that earliest card (minor units)
+    overdueCount: number;       // count of cards whose payment_due_date is in the past
 }
 
 export interface CategoryBudgetStatus {
@@ -198,6 +211,7 @@ export function useDashboardData() {
                 { data: goalsData },
                 { data: transactions },
                 upcomingSubsTotal,
+                { data: creditCardsData },
             ] = await Promise.all([
                 supabase.from('category_budgets').select('category_name, monthly_limit').eq('user_id', user.id),
                 supabase.from('pots').select('amount_locked').eq('user_id', user.id),
@@ -212,6 +226,14 @@ export function useDashboardData() {
                     if (__DEV__) console.log('[Dashboard] Subscription fetch skipped:', err);
                     return 0;
                 }),
+                // Credit-card summary source (bank_accounts where account_type='CREDIT_CARD').
+                // balance_minor here is DEBT, not cash. Skip hidden cards.
+                supabase
+                    .from('bank_accounts')
+                    .select('balance_minor, credit_limit_minor, payment_due_date, minimum_payment_minor')
+                    .eq('user_id', user.id)
+                    .eq('account_type', 'CREDIT_CARD')
+                    .eq('is_hidden', false),
             ]);
 
             const categoryLimits: Record<string, number> = {};
@@ -363,6 +385,40 @@ export function useDashboardData() {
                 }
             });
 
+            // Derive credit-card summary for a future dashboard widget.
+            // No UI is changed here; data is just exposed.
+            const cards = (creditCardsData ?? []) as Array<{
+                balance_minor: number | null;
+                credit_limit_minor: number | null;
+                payment_due_date: string | null;
+                minimum_payment_minor: number | null;
+            }>;
+            const totalLimitMinor = cards.reduce(
+                (sum, c) => sum + (Number(c.credit_limit_minor) || 0),
+                0,
+            );
+            const totalUsedMinor = cards.reduce(
+                (sum, c) => sum + (Number(c.balance_minor) || 0),
+                0,
+            );
+            const todayMidnight = new Date();
+            todayMidnight.setHours(0, 0, 0, 0);
+            const upcomingDueCards = cards
+                .filter(c => c.payment_due_date && new Date(c.payment_due_date) >= todayMidnight)
+                .sort((a, b) => new Date(a.payment_due_date as string).getTime() - new Date(b.payment_due_date as string).getTime());
+            const overdueCount = cards.filter(
+                c => c.payment_due_date && new Date(c.payment_due_date) < todayMidnight,
+            ).length;
+
+            const creditSummary: CreditSummary = {
+                totalLimit: totalLimitMinor / 100,
+                totalUsed: totalUsedMinor / 100,
+                utilization: totalLimitMinor > 0 ? totalUsedMinor / totalLimitMinor : null,
+                nextDueDate: upcomingDueCards[0]?.payment_due_date ?? null,
+                nextDueMinor: upcomingDueCards[0]?.minimum_payment_minor ?? null,
+                overdueCount,
+            };
+
             const dashboardPayload = {
                 monthlyIncome,
                 totalLocked,
@@ -386,6 +442,7 @@ export function useDashboardData() {
                 payCycleDaysRemaining: daysRemaining,
                 isStretchMode,
                 stretchHorizonDays,
+                creditSummary,
             };
 
             setData(dashboardPayload);
