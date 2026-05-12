@@ -82,6 +82,7 @@ export function ManualCreditCardForm({ mode, cardId }: ManualCreditCardFormProps
     const [loading, setLoading] = useState(true);
     const [saving, setSaving] = useState(false);
     const [userId, setUserId] = useState<string | null>(null);
+    const [saveError, setSaveError] = useState<string | null>(null);
 
     const [cardName, setCardName] = useState('');
     const [cardNetwork, setCardNetwork] = useState<ManualCardNetwork>('visa');
@@ -157,6 +158,7 @@ export function ManualCreditCardForm({ mode, cardId }: ManualCreditCardFormProps
         if (!userId || saving) return;
         Keyboard.dismiss();
         setSaving(true);
+        setSaveError(null);
         try {
             let connectionId = '';
             if (isEdit && cardId) {
@@ -232,9 +234,11 @@ export function ManualCreditCardForm({ mode, cardId }: ManualCreditCardFormProps
             Alert.alert('Card saved', 'Your card is now tracked in Stash.');
             router.replace(`/credit-card/${(inserted as { id: string }).id}` as Href);
         } catch (err) {
+            const msg = err instanceof Error ? err.message : 'Please check the details and try again.';
+            setSaveError(msg);
             Alert.alert(
                 isEdit ? 'Could not update card' : 'Could not save card',
-                err instanceof Error ? err.message : 'Please check the details and try again.',
+                msg,
             );
         } finally {
             setSaving(false);
@@ -373,6 +377,12 @@ export function ManualCreditCardForm({ mode, cardId }: ManualCreditCardFormProps
                     autoCapitalize="none"
                 />
 
+                {saveError ? (
+                    <View style={styles.errorBanner}>
+                        <Text style={styles.errorBannerText}>{saveError}</Text>
+                    </View>
+                ) : null}
+
                 <Pressable
                     style={[styles.submitBtn, !canSubmit && styles.submitBtnDisabled]}
                     onPress={handleSave}
@@ -494,4 +504,13 @@ const styles = StyleSheet.create({
     },
     submitBtnDisabled: { opacity: 0.5 },
     submitText: { color: '#00130C', fontSize: 15, fontWeight: '800' },
+    errorBanner: {
+        backgroundColor: '#EF44441A',
+        borderColor: COLORS.rose,
+        borderWidth: 1,
+        borderRadius: 12,
+        padding: 12,
+        marginTop: 4,
+    },
+    errorBannerText: { color: '#FCA5A5', fontSize: 13, lineHeight: 18 },
 });
