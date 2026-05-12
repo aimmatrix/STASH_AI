@@ -45,6 +45,7 @@ import { supabase } from '../../lib/supabase';
 import { invokeAuthedFunction } from '../../lib/functionAuth';
 import { isIrregularFrequency, toDbPayFrequency } from '../../utils/paydayLogic';
 import { ProPaywallModal } from '../ProPaywallModal';
+import { OnboardingLinkCardStep } from './OnboardingLinkCardStep';
 
 
 // Enable LayoutAnimation on Android
@@ -354,6 +355,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
 
     const [showPaywall, setShowPaywall] = useState(false);
     const [showEndPaywall, setShowEndPaywall] = useState(false);
+    const [showLinkCardStep, setShowLinkCardStep] = useState(false);
     const [showDatePicker, setShowDatePicker] = useState(false);
 
     const [editedBudget, setEditedBudget] = useState<StashBudgetResponse | null>(null);
@@ -915,9 +917,13 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                 primary_goal: formData.primary_goal,
             });
             if (alreadyPro) {
-                onComplete();
+                // Already Pro — skip paywall, but still offer the link-card
+                // interstitial so the dashboard isn't empty on first open.
+                setShowLinkCardStep(true);
             } else {
-                setShowEndPaywall(true);
+                // Free user — show link-card first, then the paywall on
+                // continue (handled in the Modal's onContinue).
+                setShowLinkCardStep(true);
             }
         } catch (err: any) {
             console.error('Onboarding save error:', err);
@@ -1674,6 +1680,29 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                 </View>
 
                 <KeyboardDoneBar nativeID="onboardingInput" />
+
+                {/* Link-card interstitial — runs BEFORE the paywall so the
+                    user lands in the dashboard with real transactions and a
+                    subscription scan rather than a blank slate. */}
+                <OnboardingLinkCardStep
+                    visible={showLinkCardStep}
+                    onContinue={async () => {
+                        setShowLinkCardStep(false);
+                        // Re-check Pro because connecting some bank flows can
+                        // resolve a pending RevenueCat sync. If already Pro,
+                        // skip the paywall.
+                        try {
+                            const { isPro } = await getSubscriptionStatus({ forceSync: false });
+                            if (isPro) {
+                                onComplete();
+                                return;
+                            }
+                        } catch {
+                            // Fall through to paywall on status check failure.
+                        }
+                        setShowEndPaywall(true);
+                    }}
+                />
 
                 {/* End-of-onboarding Pro paywall — dismissing proceeds to app */}
                 <ProPaywallModal
