@@ -1,14 +1,15 @@
 import BottomSheet, { BottomSheetScrollView, BottomSheetTextInput } from '@gorhom/bottom-sheet';
 import { useRouter } from 'expo-router';
 import * as Haptics from 'expo-haptics';
-import { Users, WifiOff } from 'lucide-react-native';
-import { forwardRef, useState } from 'react';
+import { Check, Users, WifiOff } from 'lucide-react-native';
+import { forwardRef, useCallback, useEffect, useState } from 'react';
 import {
     ActivityIndicator,
     Alert,
     Keyboard,
     Platform,
     Pressable,
+    ScrollView,
     StyleSheet,
     Text,
     View
@@ -37,6 +38,27 @@ interface TransactionBottomSheetProps {
     currencySymbol?: string;
 }
 
+type BankAccountOption = {
+    id: string;
+    account_name: string | null;
+    account_type: string | null;
+    card_name: string | null;
+};
+
+function accountKindLabel(accountType: string | null): string {
+    const normalized = (accountType ?? '').toUpperCase();
+    if (normalized === 'CREDIT_CARD') return 'credit';
+    if (normalized === 'TRANSACTION') return 'debit';
+    if (normalized === 'SAVINGS') return 'savings';
+    if (normalized === 'LOAN') return 'loan';
+    return 'account';
+}
+
+function accountDisplayLabel(account: BankAccountOption): string {
+    const name = account.card_name || account.account_name || 'Account';
+    return `${name} · ${accountKindLabel(account.account_type)}`;
+}
+
 export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomSheetProps>(
     function TransactionBottomSheet({ onTransactionAdded, currencySymbol = '$' }, ref) {
         const [amount, setAmount] = useState('');
@@ -45,6 +67,9 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
         const [loading, setLoading] = useState(false);
         const [siriSheetOpen, setSiriSheetOpen] = useState(false);
         const [splitWithOthers, setSplitWithOthers] = useState(false);
+        const [bankAccounts, setBankAccounts] = useState<BankAccountOption[]>([]);
+        const [accountsLoading, setAccountsLoading] = useState(false);
+        const [selectedBankAccountId, setSelectedBankAccountId] = useState<string | null>(null);
         const router = useRouter();
         const { user } = useAuth();
         const siriNudge = useFeatureNudge(NUDGE_KEYS.siriQuickExpense, {
@@ -52,6 +77,43 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
             surface: 'transaction_sheet',
         });
         const { isOnline, refreshPendingCount } = useNetwork();
+
+        const loadBankAccounts = useCallback(async () => {
+            if (!user?.id) {
+                setBankAccounts([]);
+                setSelectedBankAccountId(null);
+                setAccountsLoading(false);
+                return;
+            }
+
+            setAccountsLoading(true);
+            const { data, error } = await supabase
+                .from('bank_accounts')
+                .select('id, account_name, account_type, card_name')
+                .eq('user_id', user.id)
+                .eq('is_hidden', false)
+                .order('is_manual', { ascending: true })
+                .order('account_name', { ascending: true });
+
+            if (error) {
+                console.warn('[TxnSheet] bank account picker fetch failed:', error.message);
+                setBankAccounts([]);
+                setSelectedBankAccountId(null);
+                setAccountsLoading(false);
+                return;
+            }
+
+            const rows = (data ?? []) as BankAccountOption[];
+            setBankAccounts(rows);
+            setSelectedBankAccountId((current) => (
+                current && rows.some(account => account.id === current) ? current : null
+            ));
+            setAccountsLoading(false);
+        }, [user?.id]);
+
+        useEffect(() => {
+            void loadBankAccounts();
+        }, [loadBankAccounts]);
 
         const handleSubmit = async () => {
             const amountValue = parseFloat(amount);
@@ -81,8 +143,20 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
             setLoading(true);
 
             try {
+                const selectedAccountId = selectedBankAccountId;
+                const amountMinor = Math.round(amountValue * 100);
+
                 // ── Offline path: queue locally ──────────────────────────
                 if (!isOnline) {
+                    if (selectedAccountId) {
+                        Alert.alert(
+                            'Account unavailable offline',
+                            'Choose Wallet to save offline, or reconnect before logging this expense to a card.',
+                        );
+                        setLoading(false);
+                        return;
+                    }
+
                     const offlineTxn: OfflineTransaction = {
                         localId: uuidv4(),
                         user_id: user.id,
@@ -100,6 +174,7 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
                     setAmount('');
                     setMerchant('');
                     setSelectedCategory('Food');
+                    setSelectedBankAccountId(null);
                     setLoading(false);
 
                     onTransactionAdded();
@@ -111,42 +186,52 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
                 }
 
                 // ── Online path ──────────────────────────────────────────
-                // Fetch balance first and check affordability before inserting.
-                // Use the canonical wallet helper (handles null vs 0 correctly).
-                const currentBalance = await getManualWalletBalance(user.id);
+                let currentBalance = 0;
+                if (!selectedAccountId) {
+                    // Fetch balance first and check affordability before inserting.
+                    // Use the canonical wallet helper (handles null vs 0 correctly).
+                    currentBalance = await getManualWalletBalance(user.id);
 
-                if (amountValue > currentBalance) {
-                    // Tracked wallet balance is below this expense. Don't
-                    // block — most users haven't manually topped up the
-                    // wallet but still paid for the thing in real life.
-                    // Confirm so they can choose to log it anyway.
-                    await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
-                    const shortfall = amountValue - currentBalance;
-                    const proceed = await new Promise<boolean>((resolve) => {
-                        Alert.alert(
-                            'Over your tracked balance',
-                            `Your tracked wallet balance is ${currencySymbol}${currentBalance.toFixed(2)} — this expense is ${currencySymbol}${shortfall.toFixed(2)} over.\n\nLog it anyway? You can top up your wallet later from the dashboard.`,
-                            [
-                                { text: 'Cancel', style: 'cancel', onPress: () => resolve(false) },
-                                { text: 'Log it', style: 'default', onPress: () => resolve(true) },
-                            ],
-                        );
-                    });
-                    if (!proceed) {
-                        setLoading(false);
-                        return;
+                    if (amountValue > currentBalance) {
+                        // Tracked wallet balance is below this expense. Don't
+                        // block — most users haven't manually topped up the
+                        // wallet but still paid for the thing in real life.
+                        // Confirm so they can choose to log it anyway.
+                        await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
+                        const shortfall = amountValue - currentBalance;
+                        const proceed = await new Promise<boolean>((resolve) => {
+                            Alert.alert(
+                                'Over your tracked balance',
+                                `Your tracked wallet balance is ${currencySymbol}${currentBalance.toFixed(2)} — this expense is ${currencySymbol}${shortfall.toFixed(2)} over.\n\nLog it anyway? You can top up your wallet later from the dashboard.`,
+                                [
+                                    { text: 'Cancel', style: 'cancel', onPress: () => resolve(false) },
+                                    { text: 'Log it', style: 'default', onPress: () => resolve(true) },
+                                ],
+                            );
+                        });
+                        if (!proceed) {
+                            setLoading(false);
+                            return;
+                        }
                     }
                 }
 
                 let insertResult: { data?: { id: string } | null; error: any } | null = null;
                 try {
-                    insertResult = await supabase.from('transactions').insert({
+                    const transactionPayload = {
                         user_id: user.id,
                         amount: -amountValue, // Negative for spending
                         merchant: merchant.trim(),
                         category: selectedCategory,
                         created_at: new Date().toISOString(),
-                    }).select('id').single();
+                        ...(selectedAccountId ? { bank_account_id: selectedAccountId } : {}),
+                    };
+
+                    insertResult = await supabase
+                        .from('transactions')
+                        .insert(transactionPayload)
+                        .select('id')
+                        .single();
                 } catch (netErr: any) {
                     // FIX (BUG-26-2): NetworkContext.isOnline is debounced 3.5s.
                     // If the user hits "Add" within that window while actually
@@ -165,6 +250,15 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
                         String(err.message ?? '').toLowerCase().includes('failed to fetch');
 
                     if (isNetworkError) {
+                        if (selectedAccountId) {
+                            Alert.alert(
+                                'Account unavailable offline',
+                                'Reconnect before logging this expense to a card, or choose Wallet and save offline.',
+                            );
+                            setLoading(false);
+                            return;
+                        }
+
                         // Offline save fallback
                         const offlineTxn: OfflineTransaction = {
                             localId: uuidv4(),
@@ -181,6 +275,7 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
                         setAmount('');
                         setMerchant('');
                         setSelectedCategory('Food');
+                        setSelectedBankAccountId(null);
                         setLoading(false);
                         onTransactionAdded();
                         if (ref && typeof ref !== 'function' && ref.current) {
@@ -194,27 +289,38 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
                     return;
                 }
 
-                // Solon impulse-guard: evaluate the new transaction asynchronously.
-                // Any flag fires its own push notification + lands in
-                // solon_flags so the dashboard SolonFlagsCard surfaces it.
-                if (insertResult?.data?.id) {
-                    evaluateTransactionForSolon(insertResult.data.id).catch((e) => {
-                        if (__DEV__) console.warn('[solon] post-txn-sheet eval failed', e);
+                if (selectedAccountId) {
+                    const { error: accountError } = await supabase.rpc('apply_transaction_to_account', {
+                        p_account_id: selectedAccountId,
+                        p_amount_minor: amountMinor,
                     });
-                }
 
-                // Auto-deduct from manual_wallet_balance (and legacy wallet_balance).
-                // Dashboard has a realtime subscription on transactions, so the
-                // insert above already triggers a refetch — this keeps the
-                // persisted balance in sync for screens that read it directly.
-                const newBalance = currentBalance - amountValue;
-                await supabase
-                    .from('profiles')
-                    .update({
-                        manual_wallet_balance: newBalance,
-                        wallet_balance: newBalance,
-                    })
-                    .eq('id', user.id);
+                    if (accountError) {
+                        if (insertResult?.data?.id) {
+                            await supabase
+                                .from('transactions')
+                                .delete()
+                                .eq('id', insertResult.data.id)
+                                .eq('user_id', user.id);
+                        }
+                        Alert.alert('Could not update account', accountError.message);
+                        setLoading(false);
+                        return;
+                    }
+                } else {
+                    // Auto-deduct from manual_wallet_balance (and legacy wallet_balance).
+                    // Dashboard has a realtime subscription on transactions, so the
+                    // insert above already triggers a refetch — this keeps the
+                    // persisted balance in sync for screens that read it directly.
+                    const newBalance = currentBalance - amountValue;
+                    await supabase
+                        .from('profiles')
+                        .update({
+                            manual_wallet_balance: newBalance,
+                            wallet_balance: newBalance,
+                        })
+                        .eq('id', user.id);
+                }
 
                 // Advance next_billing_date if merchant matches an existing subscription
                 await advanceSubscriptionIfMatch(user.id, merchant.trim());
@@ -238,6 +344,15 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
                     }
                 }
 
+                // Solon impulse-guard: evaluate the new transaction asynchronously.
+                // Any flag fires its own push notification + lands in
+                // solon_flags so the dashboard SolonFlagsCard surfaces it.
+                if (insertResult?.data?.id) {
+                    evaluateTransactionForSolon(insertResult.data.id).catch((e) => {
+                        if (__DEV__) console.warn('[solon] post-txn-sheet eval failed', e);
+                    });
+                }
+
                 // Success Haptic
                 await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
 
@@ -250,6 +365,7 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
                 setAmount('');
                 setMerchant('');
                 setSelectedCategory('Food');
+                setSelectedBankAccountId(null);
                 setSplitWithOthers(false);
                 setLoading(false);
 
@@ -325,6 +441,66 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
                         <Pressable onPress={() => { Keyboard.dismiss(); if (ref && typeof ref !== 'function' && ref.current) ref.current.close(); }} style={styles.doneButton}>
                             <Text style={styles.doneButtonText}>Done</Text>
                         </Pressable>
+                    </View>
+
+                    {/* Account Selector */}
+                    <View style={styles.inputGroup}>
+                        <Text style={styles.label}>Pay from</Text>
+                        <ScrollView
+                            horizontal
+                            showsHorizontalScrollIndicator={false}
+                            keyboardShouldPersistTaps="handled"
+                            contentContainerStyle={styles.accountChipRow}
+                        >
+                            <Pressable
+                                onPress={() => setSelectedBankAccountId(null)}
+                                style={[
+                                    styles.accountChip,
+                                    selectedBankAccountId === null && styles.accountChipSelected,
+                                ]}
+                                accessibilityRole="button"
+                                accessibilityState={{ selected: selectedBankAccountId === null }}
+                            >
+                                {selectedBankAccountId === null ? <Check size={13} color="#FFFFFF" /> : null}
+                                <Text
+                                    style={[
+                                        styles.accountChipText,
+                                        selectedBankAccountId === null && styles.accountChipTextSelected,
+                                    ]}
+                                >
+                                    Wallet
+                                </Text>
+                            </Pressable>
+                            {bankAccounts.map(account => {
+                                const active = selectedBankAccountId === account.id;
+                                return (
+                                    <Pressable
+                                        key={account.id}
+                                        onPress={() => setSelectedBankAccountId(account.id)}
+                                        style={[
+                                            styles.accountChip,
+                                            active && styles.accountChipSelected,
+                                        ]}
+                                        accessibilityRole="button"
+                                        accessibilityState={{ selected: active }}
+                                    >
+                                        {active ? <Check size={13} color="#FFFFFF" /> : null}
+                                        <Text
+                                            style={[
+                                                styles.accountChipText,
+                                                active && styles.accountChipTextSelected,
+                                            ]}
+                                            numberOfLines={1}
+                                        >
+                                            {accountDisplayLabel(account)}
+                                        </Text>
+                                    </Pressable>
+                                );
+                            })}
+                        </ScrollView>
+                        {accountsLoading ? (
+                            <Text style={styles.accountHint}>Loading accounts...</Text>
+                        ) : null}
                     </View>
 
                     {/* Amount Input */}
@@ -497,6 +673,42 @@ const styles = StyleSheet.create({
         fontWeight: '600',
         marginLeft: 4,
         fontFamily: 'Inter_600SemiBold',
+    },
+    accountChipRow: {
+        gap: 8,
+        paddingRight: 20,
+    },
+    accountChip: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 6,
+        maxWidth: 220,
+        backgroundColor: '#111827',
+        borderRadius: 999,
+        paddingHorizontal: 12,
+        paddingVertical: 9,
+        borderWidth: 1,
+        borderColor: '#374151',
+    },
+    accountChipSelected: {
+        backgroundColor: '#10B981',
+        borderColor: '#10B981',
+    },
+    accountChipText: {
+        flexShrink: 1,
+        color: '#9CA3AF',
+        fontSize: 13,
+        fontWeight: '700',
+        fontFamily: 'Inter_600SemiBold',
+    },
+    accountChipTextSelected: {
+        color: '#FFFFFF',
+    },
+    accountHint: {
+        color: '#9CA3AF',
+        fontSize: 11,
+        marginLeft: 4,
+        fontFamily: 'Inter_400Regular',
     },
     input: {
         backgroundColor: '#111827',
