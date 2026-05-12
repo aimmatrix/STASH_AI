@@ -94,6 +94,7 @@ function categoryPieColor(category: string): string {
 }
 
 type BankConnectionSnippet = {
+    provider?: string | null;
     institution_name: string | null;
     institution_logo_url: string | null;
 };
@@ -125,6 +126,7 @@ type CardRow = {
     last_statement_date?: string | null;
     available_credit_minor?: number | null;
     card_network?: 'visa' | 'mastercard' | 'amex' | 'other' | string | null;
+    is_manual?: boolean | null;
     bank_connections: BankConnectionSnippet | null;
 };
 
@@ -260,7 +262,7 @@ export default function CreditCardDetailScreen() {
 
         const { data: accData, error: accErr } = await supabase
             .from('bank_accounts')
-            .select('*, bank_connections(institution_name, institution_logo_url)')
+            .select('*, bank_connections(provider, institution_name, institution_logo_url)')
             .eq('id', accountId)
             .single();
 
@@ -331,14 +333,18 @@ export default function CreditCardDetailScreen() {
         if (!account) return;
         const hidden = account.is_hidden;
         const acct = account;
+        const isManual = acct.is_manual === true || acct.bank_connections?.provider === 'manual';
         Alert.alert('Card', undefined, [
-            {
+            ...(isManual ? [{
+                text: 'Edit details',
+                onPress: () => router.push(`/credit-card/manual/${acct.id}` as any),
+            }] : [{
                 text: 'Rename',
                 onPress: () => {
                     setRenameDraft(acct.account_name ?? '');
                     setRenameOpen(true);
                 },
-            },
+            }]),
             {
                 text: hidden ? 'Show' : 'Hide',
                 onPress: async () => {
@@ -352,9 +358,32 @@ export default function CreditCardDetailScreen() {
                 },
             },
             {
-                text: 'Disconnect Connection',
+                text: isManual ? 'Delete manual card' : 'Disconnect Connection',
                 style: 'destructive',
                 onPress: () => {
+                    if (isManual) {
+                        Alert.alert(
+                            'Delete manual card',
+                            'Delete this manually tracked card? This removes the card row from Stash.',
+                            [
+                                { text: 'Cancel', style: 'cancel' },
+                                {
+                                    text: 'Delete',
+                                    style: 'destructive',
+                                    onPress: async () => {
+                                        const { error: deleteErr } = await supabase
+                                            .from('bank_accounts')
+                                            .delete()
+                                            .eq('id', acct.id)
+                                            .eq('is_manual', true);
+                                        if (deleteErr) Alert.alert('Delete failed', deleteErr.message);
+                                        else router.back();
+                                    },
+                                },
+                            ],
+                        );
+                        return;
+                    }
                     Alert.alert(
                         'Disconnect bank',
                         'Disconnect this bank? Past transactions stay in Stash, but new ones will stop syncing.',
@@ -416,6 +445,30 @@ export default function CreditCardDetailScreen() {
 
     const confirmDisconnect = useCallback(() => {
         if (!account) return;
+        const isManual = account.is_manual === true || account.bank_connections?.provider === 'manual';
+        if (isManual) {
+            Alert.alert(
+                'Delete manual card',
+                'Delete this manually tracked card? This removes the card row from Stash.',
+                [
+                    { text: 'Cancel', style: 'cancel' },
+                    {
+                        text: 'Delete',
+                        style: 'destructive',
+                        onPress: async () => {
+                            const { error: deleteErr } = await supabase
+                                .from('bank_accounts')
+                                .delete()
+                                .eq('id', account.id)
+                                .eq('is_manual', true);
+                            if (deleteErr) Alert.alert('Delete failed', deleteErr.message);
+                            else router.back();
+                        },
+                    },
+                ],
+            );
+            return;
+        }
         Alert.alert(
             'Disconnect bank',
             'Disconnect this bank? Past transactions stay in Stash, but new ones will stop syncing.',
@@ -520,6 +573,7 @@ export default function CreditCardDetailScreen() {
 
     const grad = gradientForNetwork(network);
     const institution = account.bank_connections;
+    const isManualCard = account.is_manual === true || institution?.provider === 'manual';
     const last4 = account.account_number_last4 ?? '••••';
     const chartWidth = Dimensions.get('window').width - 32;
 
@@ -621,7 +675,9 @@ export default function CreditCardDetailScreen() {
                     <LinearGradient colors={grad} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.heroCard}>
                         <View style={styles.heroTop}>
                             <Text style={styles.networkBadge}>{networkLabel(network)}</Text>
-                            {institution?.institution_logo_url ? (
+                            {isManualCard ? (
+                                <Text style={styles.manualBadge}>MANUAL</Text>
+                            ) : institution?.institution_logo_url ? (
                                 <Image source={{ uri: institution.institution_logo_url }} style={styles.instLogo} />
                             ) : (
                                 <View style={styles.instLogoPlaceholder} />
@@ -992,6 +1048,14 @@ export default function CreditCardDetailScreen() {
                 )}
 
                 <View style={styles.actionsBlock}>
+                    {isManualCard ? (
+                        <Pressable
+                            style={styles.actionRow}
+                            onPress={() => router.push(`/credit-card/manual/${account.id}` as any)}
+                        >
+                            <Text style={styles.actionText}>Edit details</Text>
+                        </Pressable>
+                    ) : null}
                     <Pressable
                         style={styles.actionRow}
                         onPress={() => {
@@ -1007,7 +1071,9 @@ export default function CreditCardDetailScreen() {
                         </Text>
                     </Pressable>
                     <Pressable style={styles.actionRow} onPress={confirmDisconnect}>
-                        <Text style={[styles.actionText, { color: COLORS.rose }]}>Disconnect bank</Text>
+                        <Text style={[styles.actionText, { color: COLORS.rose }]}>
+                            {isManualCard ? 'Delete manual card' : 'Disconnect bank'}
+                        </Text>
                     </Pressable>
                 </View>
             </ScrollView>
@@ -1050,6 +1116,17 @@ const styles = StyleSheet.create({
         fontSize: 11,
         fontWeight: '700',
         letterSpacing: 1.2,
+    },
+    manualBadge: {
+        color: '#00130C',
+        backgroundColor: COLORS.emerald,
+        borderRadius: 999,
+        overflow: 'hidden',
+        paddingHorizontal: 10,
+        paddingVertical: 4,
+        fontSize: 11,
+        fontWeight: '900',
+        letterSpacing: 1,
     },
     instLogo: { width: 36, height: 36, borderRadius: 8, backgroundColor: 'rgba(255,255,255,0.1)' },
     instLogoPlaceholder: { width: 36, height: 36 },

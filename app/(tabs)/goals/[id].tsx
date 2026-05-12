@@ -17,7 +17,7 @@ import {
     Text,
     View,
 } from 'react-native';
-import { GestureHandlerRootView } from 'react-native-gesture-handler';
+// NOTE (bug-244): no nested GestureHandlerRootView — see app/(tabs)/index.tsx.
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { GoalWithdrawModal, type GoalWithdrawModalRef } from '../../../components/GoalWithdrawModal';
 import { KeyboardDoneBar } from '../../../components/KeyboardDoneBar';
@@ -29,6 +29,7 @@ import { convertAmount, getExchangeRate } from '../../../lib/exchangeRates';
 import { invokeAuthedFunction } from '../../../lib/functionAuth';
 import { emitGoalsChanged } from '../../../lib/goals';
 import { maybeRequestReview } from '../../../lib/reviewPrompt';
+import { contributionAmountLabel, sharedWithdrawAvailable } from '../../../lib/sharedGoalWithdraw';
 import { supabase } from '../../../lib/supabase';
 
 const CONTRIBUTION_INPUT_ID = 'contributionInput';
@@ -68,6 +69,7 @@ interface Contribution {
     source_amount: number;
     source_currency: CurrencyCode;
     exchange_rate: number;
+    withdrawn_amount?: number | null;
     note: string | null;
     created_at: string;
 }
@@ -183,6 +185,7 @@ function SharedGoalDetailScreen() {
 
     // Add contribution sheet
     const addSheetRef = useRef<BottomSheet>(null);
+    const withdrawModalRef = useRef<GoalWithdrawModalRef>(null);
     const [amount, setAmount] = useState('');
     const [note, setNote] = useState('');
     const [submitting, setSubmitting] = useState(false);
@@ -197,6 +200,12 @@ function SharedGoalDetailScreen() {
     const [liveRate, setLiveRate] = useState<number | null>(null);
     const [rateLoading, setRateLoading] = useState(false);
     const [rateError, setRateError] = useState(false);
+
+    const {
+        contributions: myContributions,
+        withdrawShared,
+        undoSharedContribution,
+    } = useGoalWithdrawals(id);
 
     // Goal's denominated currency, with a safe fallback for stale rows.
     const goalCurrency: CurrencyCode = (goal?.currency_code as CurrencyCode) || viewerCurrency;
@@ -443,6 +452,37 @@ function SharedGoalDetailScreen() {
         }
     };
 
+    const handleSharedWithdrawFree = async (withdrawAmount: number): Promise<boolean> => {
+        if (!goal) return false;
+        const res = await withdrawShared(goal.id, withdrawAmount, { name: goal.name });
+        if (!res.success) {
+            Alert.alert(
+                'Withdraw Failed',
+                res.message || (res.error === 'insufficient_available'
+                    ? 'You can only withdraw your own net contributions.'
+                    : 'Please try again.'),
+            );
+            return false;
+        }
+
+        emitGoalsChanged({ reason: 'contribution_changed', goalId: goal.id });
+        await loadDetail(true);
+        return true;
+    };
+
+    const handleSharedUndoRow = async (contributionId: string): Promise<boolean> => {
+        if (!goal) return false;
+        const res = await undoSharedContribution(goal.id, contributionId, { name: goal.name });
+        if (!res.success) {
+            Alert.alert('Undo Failed', res.message || 'Please try again.');
+            return false;
+        }
+
+        emitGoalsChanged({ reason: 'contribution_changed', goalId: goal.id });
+        await loadDetail(true);
+        return true;
+    };
+
     // ── Progress helpers ───────────────────────────────────────────────────
 
     const percentage = goal
@@ -499,6 +539,9 @@ function SharedGoalDetailScreen() {
 
     const entryCurrencyMeta = SUPPORTED_CURRENCIES[entryCurrency];
     const goalCurrencyMeta = SUPPORTED_CURRENCIES[goalCurrency];
+    const mySharedWithdrawable = user?.id
+        ? Math.min(goal?.current_amount ?? 0, sharedWithdrawAvailable(myContributions, user.id))
+        : 0;
 
     // ── Loading state ──────────────────────────────────────────────────────
 
@@ -515,8 +558,7 @@ function SharedGoalDetailScreen() {
     // ── Render ─────────────────────────────────────────────────────────────
 
     return (
-        <GestureHandlerRootView style={{ flex: 1 }}>
-            <SafeAreaView style={styles.container} edges={['top']}>
+        <SafeAreaView style={styles.container} edges={['top']}>
 
                 {/* ── Header ── */}
                 <View style={styles.header}>
@@ -701,6 +743,8 @@ function SharedGoalDetailScreen() {
                                 {contributions.map((c) => {
                                     // Show "(typed $100)" sub-line whenever the contributor
                                     // entered the value in a different currency than the goal.
+                                    const isWithdrawal = c.amount < 0;
+                                    const absAmount = Math.abs(c.amount);
                                     const showSource = c.source_currency
                                         && c.source_currency !== goalCurrency
                                         && c.source_amount > 0;
@@ -715,13 +759,13 @@ function SharedGoalDetailScreen() {
                                                         {c.contributor_id === user?.id ? 'You' : c.display_name.split(' ')[0]}
                                                         {c.is_creator ? ' 👑' : ''}
                                                     </Text>
-                                                    <Text style={styles.historyAmount}>
-                                                        +{fmtGoal(c.amount)}
+                                                    <Text style={[styles.historyAmount, isWithdrawal && styles.historyAmountNegative]}>
+                                                        {contributionAmountLabel(c.amount, fmtGoal(absAmount))}
                                                     </Text>
                                                 </View>
                                                 {showSource && (
                                                     <Text style={styles.historySource}>
-                                                        Typed {formatMoney(c.source_amount, c.source_currency)}
+                                                        {isWithdrawal ? 'Refunded' : 'Typed'} {formatMoney(Math.abs(c.source_amount), c.source_currency)}
                                                     </Text>
                                                 )}
                                                 {c.note && (
@@ -740,10 +784,10 @@ function SharedGoalDetailScreen() {
                     <View style={{ height: 100 }} />
                 </ScrollView>
 
-                {/* ── Fixed footer: Add Contribution ── */}
+                {/* ── Fixed footer: Add / Withdraw ── */}
                 <View style={styles.footer}>
                     <Pressable
-                        style={styles.addContributionBtn}
+                        style={[styles.addContributionBtn, styles.footerHalfBtn]}
                         onPress={() => {
                             setAmount('');
                             setNote('');
@@ -752,7 +796,34 @@ function SharedGoalDetailScreen() {
                     >
                         <Text style={styles.addContributionBtnText}>Add Contribution</Text>
                     </Pressable>
+                    <Pressable
+                        style={[
+                            styles.withdrawContributionBtn,
+                            styles.footerHalfBtn,
+                            mySharedWithdrawable <= 0 && styles.footerBtnDisabled,
+                        ]}
+                        onPress={() => withdrawModalRef.current?.open()}
+                        disabled={mySharedWithdrawable <= 0}
+                        accessibilityRole="button"
+                        accessibilityLabel="Withdraw your own shared goal contributions"
+                    >
+                        <ArrowDownToLine color="#10B981" size={16} />
+                        <Text style={styles.withdrawContributionBtnText}>Withdraw</Text>
+                    </Pressable>
                 </View>
+
+                <GoalWithdrawModal
+                    ref={withdrawModalRef}
+                    mode="shared"
+                    goalName={goal.name}
+                    goalEmoji={goal.emoji}
+                    goalCurrentAmount={goal.current_amount}
+                    currencyCode={goalCurrency}
+                    currencySymbol={goalCurrencyMeta.symbol}
+                    contributions={myContributions}
+                    onWithdrawFree={handleSharedWithdrawFree}
+                    onUndoContribution={handleSharedUndoRow}
+                />
 
                 {/* ── Add Contribution Bottom Sheet ── */}
                 <BottomSheet
@@ -915,8 +986,7 @@ function SharedGoalDetailScreen() {
                 {/* Done bar lives outside <BottomSheet> so its absolute */}
                 {/* positioning pins to the screen root, not the sheet portal. */}
                 <KeyboardDoneBar nativeID={CONTRIBUTION_INPUT_ID} />
-            </SafeAreaView>
-        </GestureHandlerRootView>
+        </SafeAreaView>
     );
 }
 
@@ -964,6 +1034,7 @@ function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: 
 
     const {
         contributions,
+        withdrawals,
         refetch: refetchContributions,
         saveToGoal,
         withdrawFree,
@@ -1095,6 +1166,23 @@ function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: 
         [contributions],
     );
 
+    const personalActivity = useMemo(() => {
+        const deposits = contributions.map(c => ({
+            id: `deposit-${c.id}`,
+            type: 'deposit' as const,
+            amount: c.amount,
+            created_at: c.created_at,
+        }));
+        const refunds = withdrawals.map(w => ({
+            id: `withdraw-${w.id}`,
+            type: 'withdrawal' as const,
+            amount: w.amount,
+            created_at: w.created_at,
+        }));
+        return [...deposits, ...refunds]
+            .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+    }, [contributions, withdrawals]);
+
     if (loading || !goalRow) {
         return (
             <View style={styles.loadingContainer}>
@@ -1104,8 +1192,7 @@ function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: 
     }
 
     return (
-        <GestureHandlerRootView style={{ flex: 1 }}>
-            <SafeAreaView style={styles.container} edges={['top']}>
+        <SafeAreaView style={styles.container} edges={['top']}>
                 <View style={styles.header}>
                     <Pressable style={styles.backBtn} onPress={onBack}>
                         <ChevronLeft color="#FFFFFF" size={28} />
@@ -1192,6 +1279,41 @@ function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: 
                             <ArrowDownToLine color="#10B981" size={16} />
                             <Text style={personalStyles.withdrawBtnText}>Withdraw</Text>
                         </Pressable>
+                    </View>
+
+                    <View style={styles.section}>
+                        <View style={styles.sectionHeader}>
+                            <Text style={styles.sectionTitle}>Activity</Text>
+                        </View>
+
+                        {personalActivity.length === 0 ? (
+                            <View style={styles.emptyHistory}>
+                                <Text style={styles.emptyHistoryText}>
+                                    No activity yet.{'\n'}Add savings to start tracking this goal.
+                                </Text>
+                            </View>
+                        ) : (
+                            <View style={styles.historyList}>
+                                {personalActivity.map((item) => {
+                                    const isWithdrawal = item.type === 'withdrawal';
+                                    return (
+                                        <View key={item.id} style={styles.historyRow}>
+                                            <View style={styles.historyDetails}>
+                                                <View style={styles.historyTopRow}>
+                                                    <Text style={styles.historyName}>
+                                                        {isWithdrawal ? 'Withdrawn' : 'Deposited'}
+                                                    </Text>
+                                                    <Text style={[styles.historyAmount, isWithdrawal && styles.historyAmountNegative]}>
+                                                        {isWithdrawal ? '−' : '+'}{fmt(item.amount)}
+                                                    </Text>
+                                                </View>
+                                                <Text style={styles.historyTime}>{timeAgo(item.created_at)}</Text>
+                                            </View>
+                                        </View>
+                                    );
+                                })}
+                            </View>
+                        )}
                     </View>
 
                     {/* Saved entries list (spec 2.3) */}
@@ -1340,8 +1462,7 @@ function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: 
                     onWithdrawFree={handleWithdrawFree}
                     onUndoContribution={handleUndoRow}
                 />
-            </SafeAreaView>
-        </GestureHandlerRootView>
+        </SafeAreaView>
     );
 }
 
@@ -1740,6 +1861,9 @@ const styles = StyleSheet.create({
         fontFamily: 'Inter_700Bold',
         color: '#10B981',
     },
+    historyAmountNegative: {
+        color: '#F87171',
+    },
     historyNote: {
         fontSize: 13,
         color: '#888888',
@@ -1754,6 +1878,8 @@ const styles = StyleSheet.create({
     },
     // Footer
     footer: {
+        flexDirection: 'row',
+        gap: 10,
         paddingHorizontal: 20,
         paddingBottom: Platform.OS === 'ios' ? 28 : 20,
         paddingTop: 12,
@@ -1766,6 +1892,29 @@ const styles = StyleSheet.create({
         borderRadius: 12,
         paddingVertical: 16,
         alignItems: 'center',
+    },
+    footerHalfBtn: {
+        flex: 1,
+        justifyContent: 'center',
+    },
+    withdrawContributionBtn: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 6,
+        borderRadius: 12,
+        paddingVertical: 16,
+        borderWidth: 1,
+        borderColor: '#10B98166',
+        backgroundColor: '#10B98114',
+    },
+    withdrawContributionBtnText: {
+        fontSize: 16,
+        fontFamily: 'Inter_700Bold',
+        color: '#10B981',
+    },
+    footerBtnDisabled: {
+        opacity: 0.45,
     },
     addContributionBtnText: {
         fontSize: 16,

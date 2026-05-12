@@ -14,6 +14,9 @@ export interface PersonalGoalContribution {
     withdrawn_amount: number;
     fully_withdrawn_at: string | null;
     note: string | null;
+    source_amount?: number | null;
+    source_currency?: string | null;
+    exchange_rate?: number | null;
     created_at: string;
 }
 
@@ -23,6 +26,20 @@ interface WithdrawResult {
     new_total?: number;
     error?: string;
     message?: string;
+    refunded_source_amount?: number;
+    refunded_source_currency?: string;
+}
+
+export interface GoalWithdrawal {
+    id: string;
+    goal_id: string;
+    withdrawer_id: string;
+    contribution_id: string;
+    amount: number;
+    source_amount: number;
+    source_currency: string | null;
+    exchange_rate: number | null;
+    created_at: string;
 }
 
 /**
@@ -44,12 +61,14 @@ interface WithdrawResult {
  */
 export function useGoalWithdrawals(goalId: string | null | undefined) {
     const [contributions, setContributions] = useState<PersonalGoalContribution[]>([]);
+    const [withdrawals, setWithdrawals] = useState<GoalWithdrawal[]>([]);
     const [loading, setLoading] = useState(false);
     const [viewerId, setViewerId] = useState<string | null>(null);
 
     const fetchContributions = useCallback(async () => {
         if (!goalId) {
             setContributions([]);
+            setWithdrawals([]);
             return;
         }
         setLoading(true);
@@ -57,21 +76,32 @@ export function useGoalWithdrawals(goalId: string | null | undefined) {
             const { data: { user } } = await supabase.auth.getUser();
             if (!user) {
                 setContributions([]);
+                setWithdrawals([]);
                 setViewerId(null);
                 return;
             }
             setViewerId(user.id);
 
-            const { data, error } = await supabase
+            const [{ data, error }, withdrawalRes] = await Promise.all([
+                supabase
                 .from('goal_contributions')
-                .select('id, goal_id, contributor_id, amount, withdrawn_amount, fully_withdrawn_at, note, created_at')
+                    .select('id, goal_id, contributor_id, amount, withdrawn_amount, fully_withdrawn_at, note, source_amount, source_currency, exchange_rate, created_at')
                 .eq('goal_id', goalId)
                 .eq('contributor_id', user.id)
-                .order('created_at', { ascending: true });
+                    .order('created_at', { ascending: true }),
+                supabase
+                    .from('goal_withdrawals')
+                    .select('id, goal_id, withdrawer_id, contribution_id, amount, source_amount, source_currency, exchange_rate, created_at')
+                    .eq('goal_id', goalId)
+                    .eq('withdrawer_id', user.id)
+                    .order('created_at', { ascending: false }),
+            ]);
 
             if (error) {
                 console.error('[goal-withdraw-failed] fetch contributions', error);
-                return;
+            }
+            if (withdrawalRes.error) {
+                console.error('[goal-withdraw-failed] fetch withdrawals', withdrawalRes.error);
             }
 
             setContributions(
@@ -83,6 +113,22 @@ export function useGoalWithdrawals(goalId: string | null | undefined) {
                     withdrawn_amount: Number(row.withdrawn_amount) || 0,
                     fully_withdrawn_at: row.fully_withdrawn_at,
                     note: row.note,
+                    source_amount: row.source_amount == null ? null : Number(row.source_amount),
+                    source_currency: row.source_currency,
+                    exchange_rate: row.exchange_rate == null ? null : Number(row.exchange_rate),
+                    created_at: row.created_at,
+                })),
+            );
+            setWithdrawals(
+                (withdrawalRes.data || []).map((row) => ({
+                    id: row.id,
+                    goal_id: row.goal_id,
+                    withdrawer_id: row.withdrawer_id,
+                    contribution_id: row.contribution_id,
+                    amount: Number(row.amount) || 0,
+                    source_amount: Number(row.source_amount) || 0,
+                    source_currency: row.source_currency,
+                    exchange_rate: row.exchange_rate == null ? null : Number(row.exchange_rate),
                     created_at: row.created_at,
                 })),
             );
@@ -302,13 +348,127 @@ export function useGoalWithdrawals(goalId: string | null | undefined) {
         [fetchContributions],
     );
 
+    const withdrawShared = useCallback(
+        async (
+            goalIdArg: string,
+            amount: number,
+            meta: { name: string },
+        ): Promise<WithdrawResult> => {
+            if (!goalIdArg || !amount || amount <= 0) {
+                return { success: false, error: 'invalid_amount' };
+            }
+
+            const { data: { user } } = await supabase.auth.getUser();
+            if (!user) return { success: false, error: 'not_authenticated' };
+
+            const { data, error } = await supabase.rpc('withdraw_shared_goal_contribution', {
+                p_goal_id: goalIdArg,
+                p_amount: amount,
+                p_contribution_id: null,
+            });
+
+            if (error || !data?.success) {
+                console.error('[goal-withdraw-failed] withdraw_shared_goal_contribution', error || data);
+                return {
+                    success: false,
+                    error: data?.error || error?.message || 'rpc_failed',
+                    message: data?.message,
+                };
+            }
+
+            const refunded = Number(data.refunded_source_amount ?? data.withdrawn ?? amount) || amount;
+
+            const { error: txError } = await supabase.from('transactions').insert({
+                user_id: user.id,
+                amount: Math.abs(refunded),
+                merchant: `Refunded from ${meta.name || 'Shared goal'}`,
+                category: 'Goal',
+                created_at: new Date().toISOString(),
+            });
+
+            if (txError) {
+                console.error('[goal-withdraw-failed] transaction insert after shared withdraw', txError);
+            }
+
+            await fetchContributions();
+
+            return {
+                success: true,
+                refunded_amount: Number(data.withdrawn) || amount,
+                refunded_source_amount: refunded,
+                refunded_source_currency: data.refunded_source_currency,
+                new_total: Number(data.new_total) || 0,
+            };
+        },
+        [fetchContributions],
+    );
+
+    const undoSharedContribution = useCallback(
+        async (
+            goalIdArg: string,
+            contributionId: string,
+            meta: { name: string },
+        ): Promise<WithdrawResult> => {
+            if (!goalIdArg || !contributionId) {
+                return { success: false, error: 'invalid_args' };
+            }
+
+            const { data: { user } } = await supabase.auth.getUser();
+            if (!user) return { success: false, error: 'not_authenticated' };
+
+            const { data, error } = await supabase.rpc('withdraw_shared_goal_contribution', {
+                p_goal_id: goalIdArg,
+                p_amount: null,
+                p_contribution_id: contributionId,
+            });
+
+            if (error || !data?.success) {
+                console.error('[goal-withdraw-failed] undo shared contribution', error || data);
+                return {
+                    success: false,
+                    error: data?.error || error?.message || 'rpc_failed',
+                    message: data?.message,
+                };
+            }
+
+            const refunded = Number(data.refunded_source_amount ?? data.withdrawn ?? 0) || 0;
+            if (refunded > 0) {
+                const { error: txError } = await supabase.from('transactions').insert({
+                    user_id: user.id,
+                    amount: Math.abs(refunded),
+                    merchant: `Refunded from ${meta.name || 'Shared goal'}`,
+                    category: 'Goal',
+                    created_at: new Date().toISOString(),
+                });
+
+                if (txError) {
+                    console.error('[goal-withdraw-failed] transaction insert after shared undo', txError);
+                }
+            }
+
+            await fetchContributions();
+
+            return {
+                success: true,
+                refunded_amount: Number(data.withdrawn) || 0,
+                refunded_source_amount: refunded,
+                refunded_source_currency: data.refunded_source_currency,
+                new_total: Number(data.new_total) || 0,
+            };
+        },
+        [fetchContributions],
+    );
+
     return {
         contributions,
+        withdrawals,
         loading,
         viewerId,
         refetch: fetchContributions,
         saveToGoal,
         withdrawFree,
         undoContribution,
+        withdrawShared,
+        undoSharedContribution,
     };
 }

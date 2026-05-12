@@ -39,6 +39,7 @@ export interface GoalWithdrawModalRef {
 }
 
 interface GoalWithdrawModalProps {
+    mode?: 'personal' | 'shared';
     goalName: string;
     goalEmoji: string;
     /** Goal total, in the goal's currency. The free-amount input is capped to this. */
@@ -65,6 +66,7 @@ export const GoalWithdrawModal = forwardRef<GoalWithdrawModalRef, GoalWithdrawMo
         {
             goalName,
             goalEmoji,
+            mode = 'personal',
             goalCurrentAmount,
             currencyCode,
             currencySymbol,
@@ -95,7 +97,9 @@ export const GoalWithdrawModal = forwardRef<GoalWithdrawModalRef, GoalWithdrawMo
         const totalAvailable = useMemo(
             () =>
                 contributions.reduce(
-                    (sum, c) => sum + Math.max(0, (c.amount || 0) - (c.withdrawn_amount || 0)),
+                    (sum, c) => c.amount > 0
+                        ? sum + Math.max(0, (c.amount || 0) - (c.withdrawn_amount || 0))
+                        : sum,
                     0,
                 ),
             [contributions],
@@ -113,6 +117,7 @@ export const GoalWithdrawModal = forwardRef<GoalWithdrawModalRef, GoalWithdrawMo
             const refundable: PersonalGoalContribution[] = [];
             const withdrawn: PersonalGoalContribution[] = [];
             for (const c of contributions) {
+                if (c.amount <= 0) continue;
                 if ((c.amount || 0) - (c.withdrawn_amount || 0) > 0) refundable.push(c);
                 else withdrawn.push(c);
             }
@@ -128,7 +133,7 @@ export const GoalWithdrawModal = forwardRef<GoalWithdrawModalRef, GoalWithdrawMo
             if (value > maxWithdrawable + 1e-9) {
                 Alert.alert(
                     'Amount Too High',
-                    `You can withdraw up to ${formatMoney(maxWithdrawable, currencyCode)}. Older saves from before this feature shipped cannot be undone.`,
+                    `You can withdraw up to ${formatMoney(maxWithdrawable, currencyCode)} from ${mode === 'shared' ? 'your own contributions' : 'your reversible saves'}.`,
                 );
                 return;
             }
@@ -222,7 +227,7 @@ export const GoalWithdrawModal = forwardRef<GoalWithdrawModalRef, GoalWithdrawMo
 
                         <View style={styles.trackingNotice}>
                             <Text style={styles.trackingNoticeText}>
-                                📊 Tracking only — money returns to your spending balance. No bank transfer.
+                                Tracking only - money returns to your spending balance. No bank transfer.
                             </Text>
                         </View>
 
@@ -258,7 +263,9 @@ export const GoalWithdrawModal = forwardRef<GoalWithdrawModalRef, GoalWithdrawMo
                                 </Pressable>
                             </View>
                             <Text style={styles.helperText}>
-                                Oldest saves refund first.
+                                {mode === 'shared'
+                                    ? 'Oldest personal contributions refund first. You cannot withdraw other members\' money.'
+                                    : 'Oldest saves refund first.'}
                             </Text>
 
                             <Pressable
@@ -281,22 +288,26 @@ export const GoalWithdrawModal = forwardRef<GoalWithdrawModalRef, GoalWithdrawMo
 
                         {/* ── Per-row undo list ─────────────────────────────── */}
                         <View style={styles.listHeader}>
-                            <Text style={styles.listHeaderTitle}>Undo a specific save</Text>
+                            <Text style={styles.listHeaderTitle}>
+                                {mode === 'shared' ? 'Undo a specific contribution' : 'Undo a specific save'}
+                            </Text>
                             <Text style={styles.listHeaderSubtitle}>
-                                Each row refunds the full remaining amount of that save.
+                                Each row refunds the full remaining amount.
                             </Text>
                         </View>
 
                         {refundableRows.length === 0 && withdrawnRows.length === 0 ? (
                             <View style={styles.emptyState}>
                                 <Text style={styles.emptyStateText}>
-                                    No saves yet. Add some savings to this goal first.
+                                    {mode === 'shared'
+                                        ? 'No contributions yet. Add to this goal first.'
+                                        : 'No saves yet. Add some savings to this goal first.'}
                                 </Text>
                             </View>
                         ) : refundableRows.length === 0 ? (
                             <View style={styles.emptyState}>
                                 <Text style={styles.emptyStateText}>
-                                    All saves have been refunded.
+                                    {mode === 'shared' ? 'All contributions have been refunded.' : 'All saves have been refunded.'}
                                 </Text>
                             </View>
                         ) : (
@@ -347,7 +358,7 @@ export const GoalWithdrawModal = forwardRef<GoalWithdrawModalRef, GoalWithdrawMo
                                     accessibilityRole="button"
                                 >
                                     <Text style={styles.disclosureText}>
-                                        {showWithdrawn ? 'Hide' : 'Show'} refunded saves ({withdrawnRows.length})
+                                        {showWithdrawn ? 'Hide' : 'Show'} refunded {mode === 'shared' ? 'contributions' : 'saves'} ({withdrawnRows.length})
                                     </Text>
                                 </Pressable>
                                 {showWithdrawn && (

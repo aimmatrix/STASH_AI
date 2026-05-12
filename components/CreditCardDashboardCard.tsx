@@ -1,13 +1,12 @@
 // components/CreditCardDashboardCard.tsx
 //
 // Dashboard entry point for credit-card tracking. Either:
-//   - Shows the user's linked credit-card accounts with a tap-to-detail
+//   - Shows the user's linked/manual credit-card accounts with a tap-to-detail
 //     plus an "Add another card" CTA, or
 //   - Shows an empty-state CTA prompting them to connect their first card.
 //
-// All linking flows through TrueLayer Open Banking via the existing
-// /connected-accounts screen — we don't have a manual "punch in a card
-// number" path, and shouldn't (PCI scope creep).
+// Manual tracking never asks for a card number; it records balance/limit/due
+// metadata in the same bank_accounts shape as linked cards.
 
 import { useRouter, type Href } from 'expo-router';
 import { ChevronRight, CreditCard, Plus } from 'lucide-react-native';
@@ -42,7 +41,7 @@ export function CreditCardDashboardCard({ currencyCode }: CreditCardDashboardCar
                 <View style={styles.body}>
                     <Text style={styles.title}>Add a credit card</Text>
                     <Text style={styles.subtitle}>
-                        Track balances, utilization, and payment dates. We never see your card number — your bank handles login.
+                        Track balances, utilization, and payment dates. Link your bank or enter the card details manually.
                     </Text>
                 </View>
                 <ChevronRight size={16} color="#6B7280" />

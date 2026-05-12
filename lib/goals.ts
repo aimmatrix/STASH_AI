@@ -8,6 +8,7 @@ type GoalsChangedReason =
     | 'joined'
     | 'updated'
     | 'deleted'
+    | 'contribution_changed'
     | 'membership_changed';
 
 interface GoalsChangedPayload {

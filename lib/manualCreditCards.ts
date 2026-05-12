@@ -1,0 +1,122 @@
+import type { CurrencyCode } from '../constants/Currencies';
+
+export type ManualCardNetwork = 'visa' | 'mastercard' | 'amex' | 'other';
+
+export interface ManualCreditCardInput {
+    userId: string;
+    connectionId: string;
+    cardName: string;
+    cardNetwork: ManualCardNetwork;
+    balance: string;
+    creditLimit: string;
+    apr: string;
+    statementBalance: string;
+    statementDate: string;
+    minimumPayment: string;
+    paymentDueDate: string;
+    currency: CurrencyCode;
+}
+
+export interface ManualCreditCardPayload {
+    user_id: string;
+    connection_id: string;
+    external_account_id: string;
+    account_name: string;
+    account_type: 'CREDIT_CARD';
+    currency: CurrencyCode;
+    balance_minor: number;
+    available_balance_minor: null;
+    overdraft_minor: null;
+    credit_limit_minor: number | null;
+    available_credit_minor: number | null;
+    last_statement_balance_minor: number | null;
+    last_statement_date: string | null;
+    minimum_payment_minor: number | null;
+    payment_due_date: string | null;
+    apr: number | null;
+    card_network: ManualCardNetwork;
+    card_name: string;
+    account_number_last4: null;
+    sort_code_last2: null;
+    is_manual: true;
+    is_hidden: false;
+    last_balance_at: string;
+}
+
+export function parseMajorToMinor(value: string): number | null {
+    const trimmed = value.trim();
+    if (!trimmed) return null;
+    const parsed = Number(trimmed.replace(/,/g, ''));
+    if (!Number.isFinite(parsed)) return null;
+    return Math.round(parsed * 100);
+}
+
+export function parseOptionalApr(value: string): number | null {
+    const trimmed = value.trim();
+    if (!trimmed) return null;
+    const parsed = Number(trimmed);
+    if (!Number.isFinite(parsed)) return null;
+    return Math.round(parsed * 100) / 100;
+}
+
+export function cleanDate(value: string): string | null {
+    const trimmed = value.trim();
+    if (!trimmed) return null;
+    return /^\d{4}-\d{2}-\d{2}$/.test(trimmed) ? trimmed : null;
+}
+
+export function manualCardExternalId(userId: string): string {
+    return `manual-${userId}-${Date.now()}`;
+}
+
+export function buildManualCreditCardPayload(input: ManualCreditCardInput): ManualCreditCardPayload {
+    const balanceMinor = parseMajorToMinor(input.balance);
+    if (balanceMinor == null || balanceMinor <= 0) {
+        throw new Error('Balance owed must be greater than zero.');
+    }
+
+    const cardName = input.cardName.trim();
+    if (!cardName) {
+        throw new Error('Card name is required.');
+    }
+
+    const creditLimitMinor = parseMajorToMinor(input.creditLimit);
+    const statementMinor = parseMajorToMinor(input.statementBalance);
+    const minimumMinor = parseMajorToMinor(input.minimumPayment);
+    const apr = parseOptionalApr(input.apr);
+
+    if (apr != null && (apr < 0 || apr > 100)) {
+        throw new Error('APR must be between 0 and 100.');
+    }
+
+    const availableCreditMinor =
+        creditLimitMinor != null && creditLimitMinor > 0
+            ? Math.max(0, creditLimitMinor - balanceMinor)
+            : null;
+
+    return {
+        user_id: input.userId,
+        connection_id: input.connectionId,
+        external_account_id: manualCardExternalId(input.userId),
+        account_name: cardName,
+        account_type: 'CREDIT_CARD',
+        currency: input.currency,
+        balance_minor: balanceMinor,
+        available_balance_minor: null,
+        overdraft_minor: null,
+        credit_limit_minor: creditLimitMinor,
+        available_credit_minor: availableCreditMinor,
+        last_statement_balance_minor: statementMinor,
+        last_statement_date: cleanDate(input.statementDate),
+        minimum_payment_minor: minimumMinor,
+        payment_due_date: cleanDate(input.paymentDueDate),
+        apr,
+        card_network: input.cardNetwork,
+        card_name: cardName,
+        account_number_last4: null,
+        sort_code_last2: null,
+        is_manual: true,
+        is_hidden: false,
+        last_balance_at: new Date().toISOString(),
+    };
+}

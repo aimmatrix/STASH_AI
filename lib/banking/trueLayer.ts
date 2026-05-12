@@ -23,7 +23,7 @@ export type BankConnectionStatus =
 export interface BankConnection {
     id: string;
     user_id: string;
-    provider: 'truelayer' | 'plaid' | 'stripe_fc' | 'mono' | 'flutterwave';
+    provider: 'truelayer' | 'plaid' | 'stripe_fc' | 'mono' | 'flutterwave' | 'manual';
     institution_id: string | null;
     institution_name: string | null;
     institution_logo_url: string | null;
@@ -62,6 +62,7 @@ export interface BankAccount {
     last_balance_at: string | null;
     last_transaction_at: string | null;
     is_hidden: boolean;
+    is_manual?: boolean | null;
 }
 
 export interface SyncResult {

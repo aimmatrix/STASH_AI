@@ -279,6 +279,32 @@ export default function ConnectedAccountsScreen() {
     };
 
     const handleDisconnect = (conn: BankConnection) => {
+        if (conn.provider === 'manual') {
+            Alert.alert(
+                'Remove manual cards',
+                'Remove this manual card tracker and its cards? This only deletes the manually entered card rows.',
+                [
+                    { text: 'Cancel', style: 'cancel' },
+                    {
+                        text: 'Remove',
+                        style: 'destructive',
+                        onPress: async () => {
+                            const { error } = await supabase
+                                .from('bank_connections')
+                                .delete()
+                                .eq('id', conn.id);
+                            if (error) {
+                                Alert.alert('Remove failed', error.message);
+                                return;
+                            }
+                            await refresh();
+                        },
+                    },
+                ],
+            );
+            return;
+        }
+
         Alert.alert(
             'Disconnect Bank',
             `Disconnect ${conn.institution_name ?? 'this connection'}?\n\nYour past transactions stay in Stash, but new ones will stop syncing.`,
@@ -304,6 +330,7 @@ export default function ConnectedAccountsScreen() {
     const renderConnection = ({ item: conn }: { item: BankConnection }) => {
         const connAccounts = accounts.filter(a => a.connection_id === conn.id);
         const currency = connAccounts[0]?.currency ?? 'GBP';
+        const isManualConnection = conn.provider === 'manual';
 
         const cashAccounts = connAccounts.filter(a => !isCreditCard(a));
         const cardAccounts = connAccounts.filter(a => isCreditCard(a));
@@ -321,13 +348,19 @@ export default function ConnectedAccountsScreen() {
                 <View style={styles.cardHeader}>
                     {conn.institution_logo_url ? (
                         <Image source={{ uri: conn.institution_logo_url }} style={styles.logo} />
+                    ) : isManualConnection ? (
+                        <View style={[styles.logo, styles.logoFallback]}>
+                            <CreditCard size={20} color={COLORS.emerald} />
+                        </View>
                     ) : (
                         <View style={[styles.logo, styles.logoFallback]}>
                             <Building2 size={20} color={COLORS.emerald} />
                         </View>
                     )}
                     <View style={{ flex: 1 }}>
-                        <Text style={styles.bankName}>{conn.institution_name ?? 'Connected Bank'}</Text>
+                        <Text style={styles.bankName}>
+                            {isManualConnection ? 'Manual cards' : conn.institution_name ?? 'Connected Bank'}
+                        </Text>
                         {cashAccounts.length > 0 && cardAccounts.length > 0 ? (
                             <View style={styles.summaryChipRow}>
                                 <Text style={styles.cashChip}>
@@ -363,7 +396,7 @@ export default function ConnectedAccountsScreen() {
                             </Text>
                         )}
                     </View>
-                    {isSyncing ? (
+                    {isManualConnection ? null : isSyncing ? (
                         <ActivityIndicator color={COLORS.emerald} size="small" />
                     ) : (
                         <Pressable onPress={() => handleSync(conn.id)} hitSlop={10} style={styles.iconBtn}>
@@ -372,13 +405,13 @@ export default function ConnectedAccountsScreen() {
                     )}
                 </View>
 
-                {conn.status === 'expired' && (
+                {!isManualConnection && conn.status === 'expired' && (
                     <View style={styles.warning}>
                         <AlertCircle size={14} color={COLORS.amber} />
                         <Text style={styles.warningText}>Consent expired — reconnect to keep syncing.</Text>
                     </View>
                 )}
-                {conn.status === 'error' && conn.last_error && (
+                {!isManualConnection && conn.status === 'error' && conn.last_error && (
                     <View style={styles.warning}>
                         <AlertCircle size={14} color={COLORS.rose} />
                         <Text style={styles.warningText} numberOfLines={2}>
@@ -386,7 +419,7 @@ export default function ConnectedAccountsScreen() {
                         </Text>
                     </View>
                 )}
-                {consentExpiringSoon && conn.status === 'active' && (
+                {!isManualConnection && consentExpiringSoon && conn.status === 'active' && (
                     <View style={styles.warning}>
                         <AlertCircle size={14} color={COLORS.amber} />
                         <Text style={styles.warningText}>
@@ -420,10 +453,10 @@ export default function ConnectedAccountsScreen() {
 
                 <Pressable onPress={() => handleDisconnect(conn)} style={styles.disconnectBtn} hitSlop={6}>
                     <Trash2 size={14} color={COLORS.rose} />
-                    <Text style={styles.disconnectText}>Disconnect</Text>
+                    <Text style={styles.disconnectText}>{isManualConnection ? 'Remove manual cards' : 'Disconnect'}</Text>
                 </Pressable>
 
-                {conn.last_synced_at && (
+                {!isManualConnection && conn.last_synced_at && (
                     <Text style={styles.metaText}>
                         Last synced {timeAgo(new Date(conn.last_synced_at))}
                     </Text>
@@ -481,20 +514,31 @@ export default function ConnectedAccountsScreen() {
                         </View>
                     }
                     ListFooterComponent={
-                        <Pressable
-                            onPress={handleConnect}
-                            disabled={connecting}
-                            style={[styles.connectBtn, connecting && { opacity: 0.6 }]}
-                        >
-                            {connecting ? (
-                                <Loader size={18} color={COLORS.bg} />
-                            ) : (
-                                <LinkIcon size={18} color={COLORS.bg} />
-                            )}
-                            <Text style={styles.connectBtnText}>
-                                {connecting ? 'Opening secure browser…' : 'Connect a bank'}
-                            </Text>
-                        </Pressable>
+                        <View style={styles.footerActions}>
+                            <Pressable
+                                onPress={handleConnect}
+                                disabled={connecting}
+                                style={[styles.connectBtn, connecting && { opacity: 0.6 }]}
+                            >
+                                {connecting ? (
+                                    <Loader size={18} color={COLORS.bg} />
+                                ) : (
+                                    <LinkIcon size={18} color={COLORS.bg} />
+                                )}
+                                <Text style={styles.connectBtnText}>
+                                    {connecting ? 'Opening secure browser…' : 'Connect a bank'}
+                                </Text>
+                            </Pressable>
+                            <Pressable
+                                onPress={() => router.push('/credit-card/manual/new' as Href)}
+                                style={styles.manualCardBtn}
+                                accessibilityRole="button"
+                                accessibilityLabel="Track a card manually"
+                            >
+                                <CreditCard size={18} color={COLORS.emerald} />
+                                <Text style={styles.manualCardBtnText}>Track a card manually</Text>
+                            </Pressable>
+                        </View>
                     }
                 />
             )}
@@ -717,6 +761,25 @@ const styles = StyleSheet.create({
         backgroundColor: COLORS.emerald, padding: 16, borderRadius: 12, marginTop: 8,
     },
     connectBtnText: { color: COLORS.bg, fontSize: 15, fontWeight: '600' },
+    footerActions: {
+        gap: 10,
+    },
+    manualCardBtn: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 8,
+        borderWidth: 1,
+        borderColor: '#10B98166',
+        backgroundColor: '#10B98114',
+        padding: 16,
+        borderRadius: 12,
+    },
+    manualCardBtnText: {
+        color: COLORS.emerald,
+        fontSize: 15,
+        fontWeight: '600',
+    },
 
     summaryChipRow: {
         flexDirection: 'row',
