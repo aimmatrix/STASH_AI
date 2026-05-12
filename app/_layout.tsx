@@ -47,7 +47,10 @@ import { supabase } from '../lib/supabase';
 import { getSubscriptionStatus } from '../lib/subscription';
 import "../global.css";
 
-const SPLASH_FALLBACK_MS = 2500;
+// Splash animation budget is ~1100ms (see AnimatedSplashScreen). 1800ms gives
+// reanimated headroom on cold-start while ensuring the overlay never traps
+// the UI if `runOnJS(onFinish)` is dropped (bug-244).
+const SPLASH_FALLBACK_MS = 1800;
 
 // Initialize Sentry for crash reporting (no-op if DSN is empty)
 const SENTRY_DSN = process.env.EXPO_PUBLIC_SENTRY_DSN ?? '';

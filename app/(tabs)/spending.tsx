@@ -14,7 +14,7 @@ import {
     TextInput,
     View,
 } from 'react-native';
-import { GestureHandlerRootView } from 'react-native-gesture-handler';
+// NOTE (bug-244): no nested GestureHandlerRootView — see app/(tabs)/index.tsx.
 import { KeyboardDoneBar } from '../../components/KeyboardDoneBar';
 import { PotBottomSheet } from '../../components/PotBottomSheet';
 import { ProPaywallModal } from '../../components/ProPaywallModal';
@@ -281,10 +281,9 @@ export default function SpendingScreen() {
     }
 
     return (
-        <GestureHandlerRootView style={{ flex: 1 }}>
-            <BottomSheetModalProvider>
-                <View style={styles.container}>
-                    <ScrollView style={styles.scrollView} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+        <BottomSheetModalProvider>
+            <View style={styles.container}>
+                <ScrollView style={styles.scrollView} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
                         {/* Header */}
                         <View style={styles.header}>
                             <View>
@@ -484,11 +483,10 @@ export default function SpendingScreen() {
 
                         </BottomSheetScrollView>
                     </BottomSheet>
-                </View>
-            </BottomSheetModalProvider>
+            </View>
             <KeyboardDoneBar nativeID={INPUT_ACCESSORY_ID} />
             <ProPaywallModal visible={paywallVisible} onClose={() => setPaywallVisible(false)} />
-        </GestureHandlerRootView>
+        </BottomSheetModalProvider>
     );
 }
 

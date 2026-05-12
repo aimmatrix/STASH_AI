@@ -145,6 +145,12 @@ export const DEMO_GOALS: Goal[] = [
         target_date: null,
         is_shared: false,
         invite_code: null,
+        currency_code: 'GBP',
+        // Demo goals are mono-currency (GBP). display_* mirrors stored values.
+        display_target_amount: 2000,
+        display_current_amount: 850,
+        display_currency_code: 'GBP',
+        display_exchange_rate: 1,
     },
     {
         id: 'demo-goal-2',
@@ -159,6 +165,11 @@ export const DEMO_GOALS: Goal[] = [
         target_date: null,
         is_shared: false,
         invite_code: null,
+        currency_code: 'GBP',
+        display_target_amount: 3000,
+        display_current_amount: 1200,
+        display_currency_code: 'GBP',
+        display_exchange_rate: 1,
     },
     {
         id: 'demo-goal-3',
@@ -173,6 +184,11 @@ export const DEMO_GOALS: Goal[] = [
         target_date: null,
         is_shared: false,
         invite_code: null,
+        currency_code: 'GBP',
+        display_target_amount: 1299,
+        display_current_amount: 340,
+        display_currency_code: 'GBP',
+        display_exchange_rate: 1,
     },
 ];
 

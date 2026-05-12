@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
 import { DeviceEventEmitter } from 'react-native';
+import type { CurrencyCode } from '../constants/Currencies';
+import { useCurrency } from '../context/CurrencyContext';
 import { DEMO_GOALS, USE_DEMO_DATA } from '../lib/demoData';
+import { convertAmount } from '../lib/exchangeRates';
 import { GOALS_CHANGED_EVENT } from '../lib/goals';
 import { scheduleGoalReachedNotification } from '../lib/notificationService';
 import { supabase } from '../lib/supabase';
@@ -10,7 +13,9 @@ export interface Goal {
     user_id: string;
     name: string;
     emoji: string;
+    /** Stored target amount, in `currency_code` (the goal's denomination). */
     target_amount: number;
+    /** Stored current amount, in `currency_code` (the goal's denomination). */
     current_amount: number;
     created_at: string;
     percentage: number;
@@ -18,6 +23,21 @@ export interface Goal {
     target_date?: string | null;
     is_shared: boolean;
     invite_code: string | null;
+    /** ISO 4217 code the goal is denominated in. Set from creator's profile at create time. */
+    currency_code: CurrencyCode;
+    /** target_amount converted to the VIEWER's currency for display.
+        Equal to target_amount when goal currency == viewer currency. */
+    display_target_amount: number;
+    /** current_amount converted to the VIEWER's currency for display.
+        Equal to current_amount when goal currency == viewer currency. */
+    display_current_amount: number;
+    /** Currency the display_* fields are denominated in. Equal to viewer's
+        currency when conversion succeeds; falls back to goal's currency when
+        the FX rate is unavailable (no network and no cache). */
+    display_currency_code: CurrencyCode;
+    /** Rate used for goal_currency → display_currency conversion. 1 when
+        currencies match or conversion fell back. */
+    display_exchange_rate: number;
 }
 
 const IS_DEMO = __DEV__ && USE_DEMO_DATA;
@@ -34,6 +54,7 @@ interface GoalRow {
     target_date?: string | null;
     is_shared?: boolean | null;
     invite_code?: string | null;
+    currency_code?: string | null;
 }
 
 interface GoalMembershipRow {
@@ -45,9 +66,16 @@ export function useGoals() {
     const [goals, setGoals] = useState<Goal[]>(IS_DEMO ? DEMO_GOALS : []);
     const [loading, setLoading] = useState(!IS_DEMO);
     const [refreshing, setRefreshing] = useState(false);
+    // Viewer's own profile currency — used as the DEFAULT for newly-created
+    // goals and as the TARGET currency the goal totals are converted into
+    // for display. Each individual Goal carries its own `currency_code` (the
+    // creator's currency at create time) so cross-region math stays coherent.
     const [currencySymbol, setCurrencySymbol] = useState(IS_DEMO ? '£' : '$');
-    const [currencyCode, setCurrencyCode] = useState(IS_DEMO ? 'GBP' : 'USD');
+    const [currencyCode, setCurrencyCode] = useState<CurrencyCode>(IS_DEMO ? 'GBP' : 'USD' as CurrencyCode);
     const [viewerUserId, setViewerUserId] = useState<string | null>(null);
+    // Pull viewer's live currency from CurrencyContext so that switching
+    // currency in Settings re-runs FX conversion without a stale display.
+    const { currencyCode: liveViewerCurrency, conversionVersion } = useCurrency();
 
     const calculatePercentage = (current: number | null | undefined, target: number | null | undefined): number => {
         const t = Number(target) || 0;
@@ -104,7 +132,7 @@ export function useGoals() {
                 setCurrencySymbol(profile.currency_symbol);
             }
             if (profile?.currency_code) {
-                setCurrencyCode(profile.currency_code);
+                setCurrencyCode(profile.currency_code as CurrencyCode);
             }
 
             if (goalsError) {
@@ -135,32 +163,91 @@ export function useGoals() {
                     return new Date(bSortDate).getTime() - new Date(aSortDate).getTime();
                 });
 
-            const goalsWithPercentage: Goal[] = allGoals.map(goal => ({
-                id: goal.id,
-                user_id: goal.user_id,
-                name: goal.name || 'Untitled Goal',
-                emoji: goal.emoji || '🎯',
-                target_amount: Number(goal.target_amount) || 0,
-                current_amount: Number(goal.current_amount) || 0,
-                created_at: goal.created_at,
-                percentage: calculatePercentage(
-                    Number(goal.current_amount) || 0,
-                    Number(goal.target_amount) || 0
-                ),
-                is_top_goal: goal.is_top_goal || false,
-                target_date: goal.target_date || null,
-                is_shared: goal.is_shared || false,
-                invite_code: goal.invite_code || null,
-            }));
+            // Prefer the LIVE viewer currency from CurrencyContext over the
+            // profile snapshot — context updates immediately on a Settings
+            // change while the profile row may lag a tick.
+            const viewerCurrency = liveViewerCurrency
+                || (profile?.currency_code as CurrencyCode)
+                || currencyCode;
 
-            setGoals(goalsWithPercentage);
+            const goalsBase = allGoals.map(goal => {
+                const goalCurrency =
+                    (goal.currency_code as CurrencyCode) || viewerCurrency;
+                const targetAmt = Number(goal.target_amount) || 0;
+                const currentAmt = Number(goal.current_amount) || 0;
+                return {
+                    id: goal.id,
+                    user_id: goal.user_id,
+                    name: goal.name || 'Untitled Goal',
+                    emoji: goal.emoji || '🎯',
+                    target_amount: targetAmt,
+                    current_amount: currentAmt,
+                    created_at: goal.created_at,
+                    percentage: calculatePercentage(currentAmt, targetAmt),
+                    is_top_goal: goal.is_top_goal || false,
+                    target_date: goal.target_date || null,
+                    is_shared: goal.is_shared || false,
+                    invite_code: goal.invite_code || null,
+                    // Goals created before the multi-currency migration may
+                    // not have currency_code set — fall back to the viewer's
+                    // currency (matches the pre-migration assumption that
+                    // everything was treated as the viewer's currency).
+                    currency_code: goalCurrency,
+                };
+            });
+
+            // Convert each goal's amounts into the VIEWER's currency for
+            // display. Goals already in viewer currency take a fast path with
+            // rate=1. Cross-currency goals hit lib/exchangeRates which is
+            // memoised + AsyncStorage-cached so this is cheap on warm runs.
+            // If the FX rate is unavailable, we degrade gracefully by
+            // displaying in the goal's own currency rather than refusing to
+            // render — better to show £5,000 than a blank card.
+            const goalsWithDisplay: Goal[] = await Promise.all(
+                goalsBase.map(async (g) => {
+                    if (g.currency_code === viewerCurrency) {
+                        return {
+                            ...g,
+                            display_target_amount: g.target_amount,
+                            display_current_amount: g.current_amount,
+                            display_currency_code: viewerCurrency,
+                            display_exchange_rate: 1,
+                        };
+                    }
+                    const [tgt, curr] = await Promise.all([
+                        convertAmount(g.target_amount, g.currency_code, viewerCurrency),
+                        convertAmount(g.current_amount, g.currency_code, viewerCurrency),
+                    ]);
+                    if (!tgt || !curr) {
+                        // No rate available — show original currency rather
+                        // than a meaningless symbol-swap.
+                        return {
+                            ...g,
+                            display_target_amount: g.target_amount,
+                            display_current_amount: g.current_amount,
+                            display_currency_code: g.currency_code,
+                            display_exchange_rate: 1,
+                        };
+                    }
+                    return {
+                        ...g,
+                        display_target_amount: tgt.converted,
+                        display_current_amount: curr.converted,
+                        display_currency_code: viewerCurrency,
+                        display_exchange_rate: tgt.rate,
+                    };
+                }),
+            );
+
+            setGoals(goalsWithDisplay);
         } catch (error) {
             console.error('Error fetching goals:', error);
         } finally {
             setLoading(false);
             setRefreshing(false);
         }
-    }, []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [liveViewerCurrency]);
 
     const addSavings = useCallback(async (goalId: string, amount: number): Promise<boolean> => {
         try {
@@ -290,6 +377,16 @@ export function useGoals() {
     useEffect(() => {
         fetchGoals();
     }, [fetchGoals]);
+
+    // Re-run FX conversion when CurrencyContext signals a wallet conversion
+    // (setCurrency() bumps conversionVersion). Without this, switching from
+    // GBP→NGN in Settings leaves goal cards showing yesterday's display
+    // amounts in the previous currency until the next refetch trigger.
+    useEffect(() => {
+        if (IS_DEMO) return;
+        if (conversionVersion === 0) return; // skip initial mount
+        fetchGoals(true);
+    }, [conversionVersion, fetchGoals]);
 
     // Listen for goal-change events (e.g. created from the modal "new goal" screen,
     // where useFocusEffect on the parent may not re-fire on dismiss).

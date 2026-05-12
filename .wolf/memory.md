@@ -1171,3 +1171,11 @@
 
 | Time | Action | File(s) | Outcome | ~Tokens |
 |------|--------|---------|---------|--------|
+| 12:24 | Edited app/(tabs)/goals/[id].tsx | inline fix | ~23 |
+| 12:24 | Edited app/(tabs)/goals/[id].tsx | 3→2 lines | ~22 |
+| 12:24 | Edited app/(tabs)/goals/[id].tsx | 7→6 lines | ~75 |
+| 12:24 | Edited app/(tabs)/goals/index.tsx | inline fix | ~23 |
+| 12:24 | Edited app/(tabs)/goals/index.tsx | 4→3 lines | ~26 |
+| 12:25 | Edited app/(tabs)/goals/index.tsx | 8→7 lines | ~74 |
+
+| 12:30 | bug-244 fix shipped to TestFlight as v1.0.5/70: removed nested GestureHandlerRootView from 5 tab screens + lowered SPLASH_FALLBACK_MS. Apple rejected v1.0.4/68 (ITMS-90186 train closed); bumped 1.0.4→1.0.5, switched eas.json to local appVersionSource. tsc clean, jest 99/99 pass. | app/(tabs)/{index,spending,goals/index,goals/[id],two}.tsx + app/_layout.tsx + app.json + eas.json + .wolf/* | dashboard scroll+taps restored, binary at App Store Connect | ~4200 |

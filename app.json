@@ -2,7 +2,7 @@
   "expo": {
     "name": "Stash AI",
     "slug": "stash-ai",
-    "version": "1.0.2",
+    "version": "1.0.5",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "stashai",
@@ -21,7 +21,7 @@
         "ITSAppUsesNonExemptEncryption": false
       },
       "bundleIdentifier": "com.ammadd04.stashai",
-      "buildNumber": "2"
+      "buildNumber": "70"
     },
     "android": {
       "adaptiveIcon": {
@@ -45,7 +45,10 @@
               "scheme": "stashai"
             }
           ],
-          "category": ["BROWSABLE", "DEFAULT"]
+          "category": [
+            "BROWSABLE",
+            "DEFAULT"
+          ]
         }
       ]
     },
@@ -73,7 +76,13 @@
       "expo-localization",
       "@react-native-community/datetimepicker",
       "@sentry/react-native",
-      "expo-apple-authentication"
+      "expo-apple-authentication",
+      [
+        "@react-native-google-signin/google-signin",
+        {
+          "iosUrlScheme": "com.googleusercontent.apps.962921734323-e9v4o5h7s6m240a0aj2np2fssru7plei"
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true

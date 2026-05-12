@@ -6,7 +6,11 @@ import { useRouter } from 'expo-router';
 import { ChevronRight, Coins, FileText, Lock, Pencil, Plus, Target, TrendingUp, Upload, Wallet, Zap } from 'lucide-react-native';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Animated, Modal, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { GestureHandlerRootView } from 'react-native-gesture-handler';
+// NOTE (bug-244): a single GestureHandlerRootView already wraps the whole app
+// in app/_layout.tsx. Nesting another one inside a tab screen on RN new arch
+// (0.81 + gesture-handler 2.28 + reanimated 4) silently swallows ScrollView
+// scrolls and Pressable taps — the inner root captures gesture state and never
+// forwards it back up. Tab screens must NOT mount their own root.
 import { ActivityModal } from '../../components/ActivityModal';
 import { AIWhisper, AIWhisperRef } from '../../components/AIWhisper';
 import { BalanceHeader } from '../../components/BalanceHeader';
@@ -403,10 +407,9 @@ export default function DashboardScreen() {
   // Previously all three no-data branches rendered a full-screen spinner /
   // error that hid the FAB entirely, so offline users had no way to log.
   const renderOfflineFallback = (message: string) => (
-    <GestureHandlerRootView style={{ flex: 1 }}>
-      <BottomSheetModalProvider>
-        <View style={styles.container}>
-          <ScrollView
+    <BottomSheetModalProvider>
+      <View style={styles.container}>
+        <ScrollView
             style={styles.scrollView}
             contentContainerStyle={styles.content}
             refreshControl={
@@ -445,9 +448,8 @@ export default function DashboardScreen() {
             <Plus color="#000000" size={28} strokeWidth={2.5} />
           </Pressable>
           <TransactionBottomSheet ref={bottomSheetRef} onTransactionAdded={handleTransactionAdded} currencySymbol={currencySymbol} />
-        </View>
-      </BottomSheetModalProvider>
-    </GestureHandlerRootView>
+      </View>
+    </BottomSheetModalProvider>
   );
 
   if (loading && !data) {
@@ -520,16 +522,15 @@ export default function DashboardScreen() {
   const dailyBudget = data.monthlyBudget / Math.max(1, data.payCycleDaysRemaining ?? fallbackMonthDays);
 
   return (
-    <GestureHandlerRootView style={{ flex: 1 }}>
-      <BottomSheetModalProvider>
-        <View style={styles.container}>
-          <ScrollView
-            style={styles.scrollView}
-            contentContainerStyle={styles.content}
-            refreshControl={
-              <RefreshControl
-                refreshing={refreshing}
-                onRefresh={() => {
+    <BottomSheetModalProvider>
+      <View style={styles.container}>
+        <ScrollView
+          style={styles.scrollView}
+          contentContainerStyle={styles.content}
+          refreshControl={
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={() => {
                   refetch();
                   // FIX (BUG-26-4b): pull-to-refresh also regenerates the AI
                   // Whisper for Pro users. silent:true prevents the paywall
@@ -996,9 +997,8 @@ export default function DashboardScreen() {
 
           {/* First-time dashboard tutorial */}
           {user && <DashboardTutorial userId={user.id} />}
-        </View>
-      </BottomSheetModalProvider >
-    </GestureHandlerRootView >
+      </View>
+    </BottomSheetModalProvider>
   );
 }
 

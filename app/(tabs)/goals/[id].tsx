@@ -17,7 +17,7 @@ import {
     Text,
     View,
 } from 'react-native';
-import { GestureHandlerRootView } from 'react-native-gesture-handler';
+// NOTE (bug-244): no nested GestureHandlerRootView — see app/(tabs)/index.tsx.
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useAuth } from '../../../context/AuthContext';
 import { useCurrency } from '../../../context/CurrencyContext';
@@ -453,8 +453,7 @@ export default function SharedGoalDetailScreen() {
     // ── Render ─────────────────────────────────────────────────────────────
 
     return (
-        <GestureHandlerRootView style={{ flex: 1 }}>
-            <SafeAreaView style={styles.container} edges={['top']}>
+        <SafeAreaView style={styles.container} edges={['top']}>
 
                 {/* ── Header ── */}
                 <View style={styles.header}>
@@ -853,8 +852,7 @@ export default function SharedGoalDetailScreen() {
                 {/* Done bar lives outside <BottomSheet> so its absolute */}
                 {/* positioning pins to the screen root, not the sheet portal. */}
                 <KeyboardDoneBar nativeID={CONTRIBUTION_INPUT_ID} />
-            </SafeAreaView>
-        </GestureHandlerRootView>
+        </SafeAreaView>
     );
 }
 

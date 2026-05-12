@@ -11,7 +11,7 @@ import {
     View,
 } from 'react-native';
 import BottomSheet from '@gorhom/bottom-sheet';
-import { GestureHandlerRootView } from 'react-native-gesture-handler';
+// NOTE (bug-244): no nested GestureHandlerRootView — see app/(tabs)/index.tsx.
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { GoalBottomSheet } from '../../components/GoalBottomSheet';
 import { PotBottomSheet } from '../../components/PotBottomSheet';
@@ -83,7 +83,7 @@ export default function AtlasPlannerScreen() {
     };
 
     return (
-        <GestureHandlerRootView style={{ flex: 1 }}>
+        <>
             <View style={[styles.container, { paddingTop: insets.top + 16 }]}>
                 <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
                     {/* Header */}
@@ -154,7 +154,7 @@ export default function AtlasPlannerScreen() {
                 visible={paywallVisible}
                 onClose={() => setPaywallVisible(false)}
             />
-        </GestureHandlerRootView>
+        </>
     );
 }
 
