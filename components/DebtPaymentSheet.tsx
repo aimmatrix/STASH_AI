@@ -1,23 +1,25 @@
-import BottomSheet, { BottomSheetScrollView, BottomSheetTextInput } from '@gorhom/bottom-sheet';
 import * as Haptics from 'expo-haptics';
 import { Check, Wallet, X } from 'lucide-react-native';
-import { forwardRef, useCallback, useEffect, useMemo, useState } from 'react';
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useState } from 'react';
 import {
     ActivityIndicator,
     Alert,
+    Keyboard,
+    Modal,
+    Platform,
     Pressable,
+    ScrollView,
     StyleSheet,
     Text,
+    TextInput,
     View,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import type { CurrencyCode } from '../constants/Currencies';
 import { formatMoney } from '../constants/Currencies';
 import { useAuth } from '../context/AuthContext';
 import { payDebt } from '../lib/debtPayments';
 import { supabase } from '../lib/supabase';
-import { KeyboardDoneBar } from './KeyboardDoneBar';
-
-const INPUT_ACCESSORY_ID = 'debtPaymentSheetInput';
 
 interface DebtPaymentSheetProps {
     debt: {
@@ -31,19 +33,34 @@ interface DebtPaymentSheetProps {
     onPaid: () => void;
 }
 
+export interface DebtPaymentSheetRef {
+    expand: () => void;
+    close: () => void;
+}
+
 interface AccountOption {
     id: string;
     label: string;
     sub: string;
 }
 
-export const DebtPaymentSheet = forwardRef<BottomSheet, DebtPaymentSheetProps>(
+export const DebtPaymentSheet = forwardRef<DebtPaymentSheetRef, DebtPaymentSheetProps>(
     function DebtPaymentSheet({ debt, currencyCode, onClose, onPaid }, ref) {
         const { user } = useAuth();
+        const [visible, setVisible] = useState(false);
         const [amount, setAmount] = useState('');
         const [source, setSource] = useState<string | 'wallet'>('wallet');
         const [accounts, setAccounts] = useState<AccountOption[]>([]);
         const [submitting, setSubmitting] = useState(false);
+
+        useImperativeHandle(
+            ref,
+            () => ({
+                expand: () => setVisible(true),
+                close: () => setVisible(false),
+            }),
+            [],
+        );
 
         const balanceLabel = formatMoney(debt?.balance ?? 0, currencyCode);
         const minPaymentLabel = formatMoney(debt?.minimumPayment ?? 0, currencyCode);
@@ -71,24 +88,24 @@ export const DebtPaymentSheet = forwardRef<BottomSheet, DebtPaymentSheetProps>(
                 .order('account_name', { ascending: true })
                 .then(({ data }) => {
                     if (cancelled) return;
-                    const list = (data ?? []).map(a => ({
-                        id: a.id,
-                        label: a.account_name ?? 'Bank account',
-                        sub: a.account_type === 'SAVINGS' ? 'Savings' : 'Current',
-                    }));
-                    setAccounts(list);
+                    setAccounts(
+                        (data ?? []).map(a => ({
+                            id: a.id,
+                            label: a.account_name ?? 'Bank account',
+                            sub: a.account_type === 'SAVINGS' ? 'Savings' : 'Current',
+                        })),
+                    );
                 });
             return () => {
                 cancelled = true;
             };
         }, [user?.id]);
 
-        const handleSheetChange = useCallback(
-            (index: number) => {
-                if (index === -1) onClose();
-            },
-            [onClose],
-        );
+        const dismiss = useCallback(() => {
+            Keyboard.dismiss();
+            setVisible(false);
+            onClose();
+        }, [onClose]);
 
         const canSubmit = useMemo(() => {
             const n = parseFloat(amount);
@@ -119,116 +136,96 @@ export const DebtPaymentSheet = forwardRef<BottomSheet, DebtPaymentSheetProps>(
 
             await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
             onPaid();
-            if (ref && typeof ref !== 'function' && ref.current) {
-                ref.current.close();
-            }
-        }, [user?.id, debt, amount, source, onPaid, ref]);
+            setVisible(false);
+        }, [user?.id, debt, amount, source, onPaid]);
 
         return (
-            <BottomSheet
-                ref={ref}
-                index={-1}
-                snapPoints={['100%']}
-                topInset={0}
-                enablePanDownToClose
-                onChange={handleSheetChange}
-                backgroundStyle={styles.sheetBg}
-                handleIndicatorStyle={styles.handle}
-                keyboardBehavior="interactive"
-                keyboardBlurBehavior="restore"
+            <Modal
+                visible={visible}
+                animationType="slide"
+                presentationStyle={Platform.OS === 'web' ? undefined : 'fullScreen'}
+                onRequestClose={dismiss}
+                statusBarTranslucent
             >
-                <View style={styles.headerRow}>
-                    <Pressable
-                        onPress={() => {
-                            if (ref && typeof ref !== 'function' && ref.current) ref.current.close();
-                        }}
-                        hitSlop={12}
-                        style={styles.closeBtn}
-                        accessibilityRole="button"
-                        accessibilityLabel="Close payment sheet"
-                    >
-                        <X color="#9CA3AF" size={22} />
-                    </Pressable>
-                    <Text style={styles.headerTitle}>Log payment</Text>
-                    <View style={{ width: 22 }} />
-                </View>
-                <BottomSheetScrollView contentContainerStyle={styles.content}>
-                    {debt ? (
-                        <>
-                            <Text style={styles.title}>Pay {debt.name}</Text>
-                            <Text style={styles.subtitle}>
-                                Owed {balanceLabel}
-                                {debt.minimumPayment > 0 ? `  ·  Min ${minPaymentLabel}` : ''}
-                            </Text>
+                <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
+                    <View style={styles.headerRow}>
+                        <Pressable onPress={dismiss} hitSlop={12} style={styles.closeBtn} accessibilityLabel="Close payment screen" accessibilityRole="button">
+                            <X color="#F9FAFB" size={24} />
+                        </Pressable>
+                        <Text style={styles.headerTitle}>Log payment</Text>
+                        <View style={{ width: 24 }} />
+                    </View>
 
-                            <Text style={styles.label}>Amount</Text>
-                            <View style={styles.amountRow}>
-                                <Text style={styles.amountPrefix}>£</Text>
-                                <BottomSheetTextInput
-                                    value={amount}
-                                    onChangeText={setAmount}
-                                    keyboardType="decimal-pad"
-                                    style={styles.amountInput}
-                                    placeholder="0.00"
-                                    placeholderTextColor="#666666"
-                                    inputAccessoryViewID={INPUT_ACCESSORY_ID}
-                                />
-                            </View>
-                            <View style={styles.quickRow}>
-                                {debt.minimumPayment > 0 ? (
-                                    <Pressable
-                                        onPress={() => setAmount(String(debt.minimumPayment))}
-                                        style={styles.quickChip}
-                                    >
-                                        <Text style={styles.quickChipText}>Min</Text>
-                                    </Pressable>
-                                ) : null}
-                                <Pressable
-                                    onPress={() => setAmount(String(debt.balance))}
-                                    style={styles.quickChip}
-                                >
-                                    <Text style={styles.quickChipText}>Pay it off</Text>
-                                </Pressable>
-                            </View>
+                    <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+                        {debt ? (
+                            <>
+                                <Text style={styles.title}>Pay {debt.name}</Text>
+                                <Text style={styles.subtitle}>
+                                    Owed {balanceLabel}
+                                    {debt.minimumPayment > 0 ? `  ·  Min ${minPaymentLabel}` : ''}
+                                </Text>
 
-                            <Text style={styles.label}>Pay from</Text>
-                            <View style={styles.sourceList}>
-                                <SourceRow
-                                    label="Wallet"
-                                    sub="Manual balance"
-                                    icon={<Wallet color="#10B981" size={18} />}
-                                    active={source === 'wallet'}
-                                    onPress={() => setSource('wallet')}
-                                />
-                                {accounts.map(a => (
-                                    <SourceRow
-                                        key={a.id}
-                                        label={a.label}
-                                        sub={a.sub}
-                                        active={source === a.id}
-                                        onPress={() => setSource(a.id)}
+                                <Text style={styles.label}>Amount</Text>
+                                <View style={styles.amountRow}>
+                                    <Text style={styles.amountPrefix}>£</Text>
+                                    <TextInput
+                                        value={amount}
+                                        onChangeText={setAmount}
+                                        keyboardType="decimal-pad"
+                                        style={styles.amountInput}
+                                        placeholder="0.00"
+                                        placeholderTextColor="#666666"
                                     />
-                                ))}
-                            </View>
+                                </View>
+                                <View style={styles.quickRow}>
+                                    {debt.minimumPayment > 0 ? (
+                                        <Pressable onPress={() => setAmount(String(debt.minimumPayment))} style={styles.quickChip}>
+                                            <Text style={styles.quickChipText}>Min</Text>
+                                        </Pressable>
+                                    ) : null}
+                                    <Pressable onPress={() => setAmount(String(debt.balance))} style={styles.quickChip}>
+                                        <Text style={styles.quickChipText}>Pay it off</Text>
+                                    </Pressable>
+                                </View>
 
-                            <Pressable
-                                onPress={handleSubmit}
-                                disabled={!canSubmit}
-                                style={[styles.submit, !canSubmit && styles.submitDisabled]}
-                            >
-                                {submitting ? (
-                                    <ActivityIndicator color="#000000" />
-                                ) : (
-                                    <Text style={styles.submitText}>Log payment</Text>
-                                )}
-                            </Pressable>
-                        </>
-                    ) : (
-                        <ActivityIndicator color="#10B981" />
-                    )}
-                </BottomSheetScrollView>
-                <KeyboardDoneBar nativeID={INPUT_ACCESSORY_ID} />
-            </BottomSheet>
+                                <Text style={styles.label}>Pay from</Text>
+                                <View style={styles.sourceList}>
+                                    <SourceRow
+                                        label="Wallet"
+                                        sub="Manual balance"
+                                        icon={<Wallet color="#10B981" size={18} />}
+                                        active={source === 'wallet'}
+                                        onPress={() => setSource('wallet')}
+                                    />
+                                    {accounts.map(a => (
+                                        <SourceRow
+                                            key={a.id}
+                                            label={a.label}
+                                            sub={a.sub}
+                                            active={source === a.id}
+                                            onPress={() => setSource(a.id)}
+                                        />
+                                    ))}
+                                </View>
+
+                                <Pressable
+                                    onPress={handleSubmit}
+                                    disabled={!canSubmit}
+                                    style={[styles.submit, !canSubmit && styles.submitDisabled]}
+                                >
+                                    {submitting ? (
+                                        <ActivityIndicator color="#000000" />
+                                    ) : (
+                                        <Text style={styles.submitText}>Log payment</Text>
+                                    )}
+                                </Pressable>
+                            </>
+                        ) : (
+                            <ActivityIndicator color="#10B981" />
+                        )}
+                    </ScrollView>
+                </SafeAreaView>
+            </Modal>
         );
     },
 );
@@ -272,33 +269,32 @@ function SourceRow({ label, sub, icon, active, onPress }: SourceRowProps) {
 }
 
 const styles = StyleSheet.create({
-    sheetBg: { backgroundColor: '#1F2937' },
-    handle: { backgroundColor: '#666666' },
+    container: { flex: 1, backgroundColor: '#0F1116' },
     headerRow: {
         flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'space-between',
-        paddingHorizontal: 18,
-        paddingVertical: 10,
+        paddingHorizontal: 16,
+        paddingVertical: 12,
         borderBottomWidth: StyleSheet.hairlineWidth,
-        borderBottomColor: '#374151',
+        borderBottomColor: '#1F2937',
     },
     headerTitle: {
         color: '#FFFFFF',
-        fontSize: 15,
+        fontSize: 17,
         fontWeight: '700',
         fontFamily: 'Inter_700Bold',
     },
     closeBtn: {
-        width: 22,
-        height: 22,
+        width: 24,
+        height: 24,
         alignItems: 'center',
         justifyContent: 'center',
     },
-    content: { padding: 20, gap: 14, paddingBottom: 40 },
+    content: { padding: 20, gap: 14, paddingBottom: 60 },
     title: {
-        fontSize: 22,
-        fontWeight: '700',
+        fontSize: 24,
+        fontWeight: '800',
         color: '#FFFFFF',
         fontFamily: 'Inter_700Bold',
     },
@@ -311,12 +307,12 @@ const styles = StyleSheet.create({
         color: '#FFFFFF',
         fontSize: 13,
         fontWeight: '700',
-        marginTop: 6,
+        marginTop: 8,
     },
     amountRow: {
         flexDirection: 'row',
         alignItems: 'center',
-        backgroundColor: '#111827',
+        backgroundColor: '#1F2937',
         borderRadius: 12,
         borderWidth: 1,
         borderColor: '#374151',
@@ -324,28 +320,28 @@ const styles = StyleSheet.create({
     },
     amountPrefix: {
         color: '#10B981',
-        fontSize: 18,
+        fontSize: 22,
         fontWeight: '700',
         marginRight: 8,
     },
     amountInput: {
         flex: 1,
         color: '#FFFFFF',
-        fontSize: 22,
+        fontSize: 28,
         fontWeight: '700',
-        paddingVertical: 14,
+        paddingVertical: 16,
     },
     quickRow: { flexDirection: 'row', gap: 8 },
     quickChip: {
-        paddingHorizontal: 12,
-        paddingVertical: 8,
+        paddingHorizontal: 14,
+        paddingVertical: 9,
         borderRadius: 999,
         borderWidth: 1,
         borderColor: '#374151',
-        backgroundColor: '#111827',
+        backgroundColor: '#1F2937',
     },
     quickChipText: {
-        color: '#9CA3AF',
+        color: '#D1D5DB',
         fontSize: 12,
         fontWeight: '700',
     },
@@ -359,11 +355,11 @@ const styles = StyleSheet.create({
         borderRadius: 12,
         borderWidth: 1,
         borderColor: '#374151',
-        backgroundColor: '#111827',
+        backgroundColor: '#1F2937',
     },
     sourceRowActive: {
         borderColor: '#10B981',
-        backgroundColor: 'rgba(16, 185, 129, 0.08)',
+        backgroundColor: 'rgba(16, 185, 129, 0.10)',
     },
     sourceIconWrap: {
         width: 28,
@@ -381,10 +377,10 @@ const styles = StyleSheet.create({
         fontSize: 12,
     },
     submit: {
-        marginTop: 14,
+        marginTop: 18,
         backgroundColor: '#10B981',
         borderRadius: 14,
-        paddingVertical: 15,
+        paddingVertical: 17,
         alignItems: 'center',
     },
     submitDisabled: { opacity: 0.45 },

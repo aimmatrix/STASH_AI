@@ -9,7 +9,6 @@
 // discriminator means we don't need a new table — we just keep liabilities
 // out of every "wealth" rollup and surface them here instead.
 
-import BottomSheet from '@gorhom/bottom-sheet';
 import { Coins, Flame, Snowflake } from 'lucide-react-native';
 import { useCallback, useRef, useState } from 'react';
 import {
@@ -26,7 +25,7 @@ import {
 import { supabase } from '../lib/supabase';
 import type { DebtRow, DebtSummary } from '../hooks/useDashboardData';
 import { formatMoney, type CurrencyCode } from '../constants/Currencies';
-import { DebtPaymentSheet } from './DebtPaymentSheet';
+import { DebtPaymentSheet, type DebtPaymentSheetRef } from './DebtPaymentSheet';
 
 if (Platform.OS === 'android' && UIManager.setLayoutAnimationEnabledExperimental) {
     UIManager.setLayoutAnimationEnabledExperimental(true);
@@ -46,7 +45,7 @@ export function DebtSummaryCard({
     const { totalDebt, totalMinimums, debts, weightedAvgApr } = debtSummary;
     const [savingId, setSavingId] = useState<string | null>(null);
     const [activePay, setActivePay] = useState<DebtRow | null>(null);
-    const paySheetRef = useRef<BottomSheet>(null);
+    const paySheetRef = useRef<DebtPaymentSheetRef>(null);
 
     const sorted = sortByStrategy(debts);
 
