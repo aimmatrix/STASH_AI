@@ -5,6 +5,7 @@
 // disconnect.
 
 import { Stack, useRouter, type Href } from 'expo-router';
+import { safeGoBack } from '../lib/navigation';
 import {
     AlertCircle,
     ArrowLeft,
@@ -469,7 +470,7 @@ export default function ConnectedAccountsScreen() {
         <SafeAreaView style={styles.container} edges={['top']}>
             <Stack.Screen options={{ headerShown: false }} />
             <View style={styles.header}>
-                <Pressable onPress={() => router.back()} hitSlop={12}>
+                <Pressable onPress={() => safeGoBack('/' as Href)} hitSlop={12}>
                     <ArrowLeft size={24} color={COLORS.text} />
                 </Pressable>
                 <Text style={styles.headerTitle}>Connected Accounts</Text>
