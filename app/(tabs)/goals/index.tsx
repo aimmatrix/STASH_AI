@@ -18,13 +18,14 @@ import {
     Text,
     View,
 } from 'react-native';
-import { GestureHandlerRootView } from 'react-native-gesture-handler';
+// NOTE (bug-244): no nested GestureHandlerRootView — see app/(tabs)/index.tsx.
 import { AddSavingsBottomSheet, AddSavingsBottomSheetRef } from '../../../components/AddSavingsBottomSheet';
 import { GoalProgressCard } from '../../../components/GoalProgressCard';
 import { JoinGoalSheet, JoinGoalSheetRef } from '../../../components/JoinGoalSheet';
 import { ProPaywallModal } from '../../../components/ProPaywallModal';
 import { Goal, useGoals } from '../../../hooks/useGoals';
 import { getManualWalletBalance } from '../../../lib/wallet';
+import { confirmAction } from '../../../lib/webConfirm';
 import { canCreateGoal, FREE_LIMITS, getSubscriptionStatus } from '../../../lib/subscription';
 import { useAuth } from '../../../context/AuthContext';
 import { FeatureNudgeCard } from '../../../components/FeatureNudgeCard';
@@ -108,7 +109,7 @@ export default function GoalsScreen() {
     };
 
     const handleDeleteGoal = (goal: Goal) => {
-        Alert.alert(
+        confirmAction(
             'Delete Goal',
             `Are you sure you want to delete "${goal.name}"? This cannot be undone.`,
             [
@@ -191,9 +192,8 @@ export default function GoalsScreen() {
     }
 
     return (
-        <GestureHandlerRootView style={{ flex: 1 }}>
-            <BottomSheetModalProvider>
-                <View style={styles.container}>
+        <BottomSheetModalProvider>
+            <View style={styles.container}>
                     <ScrollView
                         style={styles.scrollView}
                         contentContainerStyle={styles.content}
@@ -404,10 +404,9 @@ export default function GoalsScreen() {
                         onJoined={refetch}
                         onUpgradeNeeded={() => setPaywallVisible(true)}
                     />
-                </View>
-            </BottomSheetModalProvider>
+            </View>
             <ProPaywallModal visible={paywallVisible} onClose={() => setPaywallVisible(false)} />
-        </GestureHandlerRootView>
+        </BottomSheetModalProvider>
     );
 }
 
