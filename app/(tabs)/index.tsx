@@ -25,6 +25,7 @@ import { SubscriptionBilledModal } from '../../components/SubscriptionBilledModa
 import { SubscriptionToast } from '../../components/SubscriptionToast';
 import SwipeQueue from '../../components/SwipeQueue';
 import { DashboardTutorial } from '../../components/DashboardTutorial';
+import { CreditCardDashboardCard } from '../../components/CreditCardDashboardCard';
 import { DebtBottomSheet } from '../../components/DebtBottomSheet';
 import { SolonImpulseModal } from '../../components/SolonImpulseModal';
 import { TransactionBottomSheet } from '../../components/TransactionBottomSheet';
@@ -1149,6 +1150,11 @@ export default function DashboardScreen() {
                 employmentType="employed"
               />
             )}
+
+            {/* Credit-card dashboard entry — empty state CTA when no cards,
+                or a compact list of linked cards with an "Add card" button. */}
+            <CreditCardDashboardCard currencyCode={currencyCode} />
+
 
             {/* Monthly Review Card - UPDATED TO NEW COMPONENT */}
             <MonthlyReviewCardNew
