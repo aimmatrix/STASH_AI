@@ -13,6 +13,7 @@ import {
 import { formatMoney, type CurrencyCode } from '../constants/Currencies';
 import type { PersonalGoalContribution } from '../hooks/useGoalWithdrawals';
 import { KeyboardDoneBar } from './KeyboardDoneBar';
+import { MathWithdrawChallenge } from './MathWithdrawChallenge';
 
 /**
  * Goal withdraw modal — implements spec section Q2 ("both modes"):
@@ -81,10 +82,20 @@ export const GoalWithdrawModal = forwardRef<GoalWithdrawModalRef, GoalWithdrawMo
         const [submitting, setSubmitting] = useState(false);
         const [undoingId, setUndoingId] = useState<string | null>(null);
         const [showWithdrawn, setShowWithdrawn] = useState(false);
+        const [gatePhase, setGatePhase] = useState<'main' | 'withdraw_math' | 'undo_math'>('main');
+        const [pendingFreeAmount, setPendingFreeAmount] = useState<number | null>(null);
+        const [pendingUndoRow, setPendingUndoRow] = useState<PersonalGoalContribution | null>(null);
+
+        const resetGate = () => {
+            setGatePhase('main');
+            setPendingFreeAmount(null);
+            setPendingUndoRow(null);
+        };
 
         useImperativeHandle(ref, () => ({
             open: () => {
                 setAmount('');
+                resetGate();
                 sheetRef.current?.expand();
             },
             close: () => {
@@ -124,20 +135,7 @@ export const GoalWithdrawModal = forwardRef<GoalWithdrawModalRef, GoalWithdrawMo
             return { refundableRows: refundable, withdrawnRows: withdrawn };
         }, [contributions]);
 
-        const handleFreeSubmit = async () => {
-            const value = parseFloat(amount);
-            if (isNaN(value) || value <= 0) {
-                Alert.alert('Invalid Amount', 'Please enter an amount greater than zero.');
-                return;
-            }
-            if (value > maxWithdrawable + 1e-9) {
-                Alert.alert(
-                    'Amount Too High',
-                    `You can withdraw up to ${formatMoney(maxWithdrawable, currencyCode)} from ${mode === 'shared' ? 'your own contributions' : 'your reversible saves'}.`,
-                );
-                return;
-            }
-
+        const confirmFreeWithdraw = (value: number) => {
             Alert.alert(
                 'Refund to spending balance?',
                 `Refund ${formatMoney(value, currencyCode)} back to your spending balance? This is tracking-only — no real money moves.`,
@@ -165,7 +163,31 @@ export const GoalWithdrawModal = forwardRef<GoalWithdrawModalRef, GoalWithdrawMo
             );
         };
 
-        const handleRowUndo = (row: PersonalGoalContribution) => {
+        const handleFreeSubmit = async () => {
+            const value = parseFloat(amount);
+            if (isNaN(value) || value <= 0) {
+                Alert.alert('Invalid Amount', 'Please enter an amount greater than zero.');
+                return;
+            }
+            if (value > maxWithdrawable + 1e-9) {
+                Alert.alert(
+                    'Amount Too High',
+                    `You can withdraw up to ${formatMoney(maxWithdrawable, currencyCode)} from ${mode === 'shared' ? 'your own contributions' : 'your reversible saves'}.`,
+                );
+                return;
+            }
+
+            if (value > 5) {
+                setPendingFreeAmount(value);
+                setGatePhase('withdraw_math');
+                Keyboard.dismiss();
+                return;
+            }
+
+            confirmFreeWithdraw(value);
+        };
+
+        const confirmUndoRow = (row: PersonalGoalContribution) => {
             const remaining = (row.amount || 0) - (row.withdrawn_amount || 0);
             if (remaining <= 0) return;
             Alert.alert(
@@ -192,6 +214,28 @@ export const GoalWithdrawModal = forwardRef<GoalWithdrawModalRef, GoalWithdrawMo
             );
         };
 
+        const handleRowUndo = (row: PersonalGoalContribution) => {
+            const remaining = (row.amount || 0) - (row.withdrawn_amount || 0);
+            if (remaining <= 0) return;
+            if (remaining > 5) {
+                setPendingUndoRow(row);
+                setGatePhase('undo_math');
+                return;
+            }
+            confirmUndoRow(row);
+        };
+
+        const handleMathLockedOut = () => {
+            Alert.alert('Withdrawal cancelled', 'Too many incorrect answers.');
+            resetGate();
+            sheetRef.current?.close();
+        };
+
+        const undoRemaining =
+            pendingUndoRow != null
+                ? Math.max(0, (pendingUndoRow.amount || 0) - (pendingUndoRow.withdrawn_amount || 0))
+                : 0;
+
         return (
             <>
                 <BottomSheet
@@ -204,6 +248,9 @@ export const GoalWithdrawModal = forwardRef<GoalWithdrawModalRef, GoalWithdrawMo
                     keyboardBehavior="interactive"
                     keyboardBlurBehavior="restore"
                     android_keyboardInputMode="adjustResize"
+                    onChange={(idx) => {
+                        if (idx === -1) resetGate();
+                    }}
                 >
                     <BottomSheetScrollView
                         contentContainerStyle={styles.content}
@@ -213,18 +260,72 @@ export const GoalWithdrawModal = forwardRef<GoalWithdrawModalRef, GoalWithdrawMo
                             <View style={styles.headerLeft}>
                                 <Text style={styles.emoji}>{goalEmoji}</Text>
                                 <View style={{ flexShrink: 1 }}>
-                                    <Text style={styles.title}>Withdraw</Text>
+                                    <Text style={styles.title}>
+                                        {gatePhase === 'main' ? 'Withdraw' : 'Verify withdrawal'}
+                                    </Text>
                                     <Text style={styles.subtitle} numberOfLines={1}>{goalName}</Text>
                                 </View>
                             </View>
                             <Pressable
-                                onPress={() => { Keyboard.dismiss(); sheetRef.current?.close(); }}
+                                onPress={() => { Keyboard.dismiss(); resetGate(); sheetRef.current?.close(); }}
                                 style={styles.cancelBtn}
                             >
                                 <Text style={styles.cancelText}>Cancel</Text>
                             </Pressable>
                         </View>
 
+                        {gatePhase === 'withdraw_math' && pendingFreeAmount != null ? (
+                            <>
+                                <Text style={styles.mathLead}>
+                                    Quick check before refunding{' '}
+                                    {formatMoney(pendingFreeAmount, currencyCode)}.
+                                </Text>
+                                <MathWithdrawChallenge
+                                    key={`wf-${pendingFreeAmount}`}
+                                    amountMajor={pendingFreeAmount}
+                                    onVerified={() => {
+                                        const v = pendingFreeAmount;
+                                        resetGate();
+                                        confirmFreeWithdraw(v);
+                                    }}
+                                    onLockedOut={handleMathLockedOut}
+                                />
+                                <Pressable
+                                    style={styles.backLink}
+                                    onPress={resetGate}
+                                    accessibilityRole="button"
+                                    accessibilityLabel="Back to withdrawal form"
+                                >
+                                    <Text style={styles.backLinkText}>Back</Text>
+                                </Pressable>
+                            </>
+                        ) : gatePhase === 'undo_math' && pendingUndoRow != null && undoRemaining > 0 ? (
+                            <>
+                                <Text style={styles.mathLead}>
+                                    Quick check before undoing{' '}
+                                    {formatMoney(undoRemaining, currencyCode)}.
+                                </Text>
+                                <MathWithdrawChallenge
+                                    key={`uo-${pendingUndoRow.id}`}
+                                    amountMajor={undoRemaining}
+                                    onVerified={() => {
+                                        const row = pendingUndoRow;
+                                        resetGate();
+                                        if (row) confirmUndoRow(row);
+                                    }}
+                                    onLockedOut={handleMathLockedOut}
+                                />
+                                <Pressable
+                                    style={styles.backLink}
+                                    onPress={resetGate}
+                                    accessibilityRole="button"
+                                    accessibilityLabel="Back to withdrawal form"
+                                >
+                                    <Text style={styles.backLinkText}>Back</Text>
+                                </Pressable>
+                            </>
+                        ) : (
+                            <>
                         <View style={styles.trackingNotice}>
                             <Text style={styles.trackingNoticeText}>
                                 Tracking only - money returns to your spending balance. No bank transfer.
@@ -380,6 +481,8 @@ export const GoalWithdrawModal = forwardRef<GoalWithdrawModalRef, GoalWithdrawMo
                         )}
 
                         <View style={{ height: 32 }} />
+                            </>
+                        )}
                     </BottomSheetScrollView>
                 </BottomSheet>
                 <KeyboardDoneBar nativeID={WITHDRAW_INPUT_ID} />
@@ -631,5 +734,20 @@ const styles = StyleSheet.create({
         fontSize: 13,
         color: '#9CA3AF',
         fontFamily: 'Inter_500Medium',
+    },
+    mathLead: {
+        fontSize: 15,
+        color: '#D1D5DB',
+        fontFamily: 'Inter_400Regular',
+        lineHeight: 22,
+    },
+    backLink: {
+        alignSelf: 'flex-start',
+        paddingVertical: 8,
+    },
+    backLinkText: {
+        fontSize: 15,
+        color: '#10B981',
+        fontFamily: 'Inter_600SemiBold',
     },
 });

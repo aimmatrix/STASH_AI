@@ -1,33 +1,54 @@
 import BottomSheet, { BottomSheetScrollView } from '@gorhom/bottom-sheet';
 import { Check, Square } from 'lucide-react-native';
-import { forwardRef, useCallback, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { forwardRef, useCallback, useEffect, useState } from 'react';
+import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
 import { WITHDRAWAL_REASONS } from '../lib/withdrawalReasons';
+import { MathWithdrawChallenge } from './MathWithdrawChallenge';
 
 export interface WithdrawConfirmSheetProps {
   potName?: string;
+  /** Withdrawal amount in major units — math shown when > £5 */
+  withdrawAmountMajor?: number;
   onConfirm: (reason: string) => void;
   onCancel: () => void;
 }
 
 export const WithdrawConfirmSheet = forwardRef<BottomSheet, WithdrawConfirmSheetProps>(
-  function WithdrawConfirmSheet({ potName, onConfirm, onCancel }, ref) {
+  function WithdrawConfirmSheet({ potName, withdrawAmountMajor = 0, onConfirm, onCancel }, ref) {
+    const needsMath = withdrawAmountMajor > 5;
+    const [phase, setPhase] = useState<'math' | 'reason'>(needsMath ? 'math' : 'reason');
     const [selectedReason, setSelectedReason] = useState<string | null>(null);
     const [acknowledged, setAcknowledged] = useState(false);
 
-    const resetForm = useCallback(() => {
+    useEffect(() => {
+      setPhase(withdrawAmountMajor > 5 ? 'math' : 'reason');
       setSelectedReason(null);
       setAcknowledged(false);
-    }, []);
+    }, [withdrawAmountMajor]);
+
+    const resetForm = useCallback(() => {
+      setPhase(needsMath ? 'math' : 'reason');
+      setSelectedReason(null);
+      setAcknowledged(false);
+    }, [needsMath]);
 
     const handleSheetChange = useCallback(
       (index: number) => {
         if (index === -1) {
           resetForm();
+        } else {
+          setPhase(withdrawAmountMajor > 5 ? 'math' : 'reason');
+          setSelectedReason(null);
+          setAcknowledged(false);
         }
       },
-      [resetForm],
+      [withdrawAmountMajor, resetForm],
     );
+
+    const handleMathLockedOut = () => {
+      Alert.alert('Withdrawal cancelled', 'Too many incorrect answers.');
+      onCancel();
+    };
 
     const canContinue = selectedReason !== null && acknowledged;
 
@@ -48,67 +69,91 @@ export const WithdrawConfirmSheet = forwardRef<BottomSheet, WithdrawConfirmSheet
         handleIndicatorStyle={styles.handle}
       >
         <BottomSheetScrollView contentContainerStyle={styles.content}>
-          <Text style={styles.title}>Why withdraw?</Text>
-          {potName ? (
-            <Text style={styles.subtitle}>From &ldquo;{potName}&rdquo;</Text>
-          ) : null}
+          {phase === 'math' ? (
+            <>
+              <Text style={styles.title}>Verify withdrawal</Text>
+              {potName ? (
+                <Text style={styles.subtitle}>From &ldquo;{potName}&rdquo;</Text>
+              ) : null}
+              <MathWithdrawChallenge
+                amountMajor={withdrawAmountMajor}
+                onVerified={() => setPhase('reason')}
+                onLockedOut={handleMathLockedOut}
+              />
+              <Pressable
+                onPress={onCancel}
+                style={styles.btnCancelWide}
+                accessibilityRole="button"
+                accessibilityLabel="Cancel withdrawal"
+              >
+                <Text style={styles.btnCancelText}>Cancel</Text>
+              </Pressable>
+            </>
+          ) : (
+            <>
+              <Text style={styles.title}>Why withdraw?</Text>
+              {potName ? (
+                <Text style={styles.subtitle}>From &ldquo;{potName}&rdquo;</Text>
+              ) : null}
 
-          <Text style={styles.sectionLabel}>Reason</Text>
-          <View style={styles.chips}>
-            {WITHDRAWAL_REASONS.map((r) => {
-              const selected = selectedReason === r;
-              return (
+              <Text style={styles.sectionLabel}>Reason</Text>
+              <View style={styles.chips}>
+                {WITHDRAWAL_REASONS.map((r) => {
+                  const selected = selectedReason === r;
+                  return (
+                    <Pressable
+                      key={r}
+                      onPress={() => setSelectedReason(r)}
+                      style={[styles.chip, selected && styles.chipSelected]}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected }}
+                      accessibilityLabel={`Reason: ${r}`}
+                    >
+                      <Text style={[styles.chipText, selected && styles.chipTextSelected]}>{r}</Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+
+              <Pressable
+                onPress={() => setAcknowledged((v) => !v)}
+                style={styles.checkboxRow}
+                accessibilityRole="checkbox"
+                accessibilityState={{ checked: acknowledged }}
+                accessibilityLabel="I understand this resets progress toward this pot's purpose"
+              >
+                {acknowledged ? (
+                  <Check color="#10B981" strokeWidth={2.5} size={22} />
+                ) : (
+                  <Square color="#666666" strokeWidth={1.5} size={22} />
+                )}
+                <Text style={styles.checkboxLabel}>
+                  I understand this resets progress toward this pot&apos;s purpose.
+                </Text>
+              </Pressable>
+
+              <View style={styles.actions}>
                 <Pressable
-                  key={r}
-                  onPress={() => setSelectedReason(r)}
-                  style={[styles.chip, selected && styles.chipSelected]}
+                  onPress={onCancel}
+                  style={styles.btnCancel}
                   accessibilityRole="button"
-                  accessibilityState={{ selected }}
-                  accessibilityLabel={`Reason: ${r}`}
+                  accessibilityLabel="Cancel withdrawal"
                 >
-                  <Text style={[styles.chipText, selected && styles.chipTextSelected]}>{r}</Text>
+                  <Text style={styles.btnCancelText}>Cancel</Text>
                 </Pressable>
-              );
-            })}
-          </View>
-
-          <Pressable
-            onPress={() => setAcknowledged((v) => !v)}
-            style={styles.checkboxRow}
-            accessibilityRole="checkbox"
-            accessibilityState={{ checked: acknowledged }}
-            accessibilityLabel="I understand this resets progress toward this pot's purpose"
-          >
-            {acknowledged ? (
-              <Check color="#10B981" strokeWidth={2.5} size={22} />
-            ) : (
-              <Square color="#666666" strokeWidth={1.5} size={22} />
-            )}
-            <Text style={styles.checkboxLabel}>
-              I understand this resets progress toward this pot&apos;s purpose.
-            </Text>
-          </Pressable>
-
-          <View style={styles.actions}>
-            <Pressable
-              onPress={onCancel}
-              style={styles.btnCancel}
-              accessibilityRole="button"
-              accessibilityLabel="Cancel withdrawal"
-            >
-              <Text style={styles.btnCancelText}>Cancel</Text>
-            </Pressable>
-            <Pressable
-              onPress={handleContinue}
-              disabled={!canContinue}
-              style={[styles.btnContinue, !canContinue && styles.btnDisabled]}
-              accessibilityRole="button"
-              accessibilityLabel="Continue withdrawal"
-              accessibilityState={{ disabled: !canContinue }}
-            >
-              <Text style={styles.btnContinueText}>Continue</Text>
-            </Pressable>
-          </View>
+                <Pressable
+                  onPress={handleContinue}
+                  disabled={!canContinue}
+                  style={[styles.btnContinue, !canContinue && styles.btnDisabled]}
+                  accessibilityRole="button"
+                  accessibilityLabel="Continue withdrawal"
+                  accessibilityState={{ disabled: !canContinue }}
+                >
+                  <Text style={styles.btnContinueText}>Continue</Text>
+                </Pressable>
+              </View>
+            </>
+          )}
         </BottomSheetScrollView>
       </BottomSheet>
     );
@@ -198,6 +243,14 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: '#333333',
     alignItems: 'center',
+  },
+  btnCancelWide: {
+    paddingVertical: 14,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: '#333333',
+    alignItems: 'center',
+    marginTop: 8,
   },
   btnCancelText: {
     fontSize: 16,
