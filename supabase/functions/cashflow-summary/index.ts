@@ -42,6 +42,7 @@ interface ProfileRow {
     monthly_income: number | string | null;
     stretch_horizon_days: number | null;
     income_estimate: number | string | null;
+    currency_code: string | null;
 }
 
 interface TransactionRow {
@@ -53,6 +54,8 @@ interface TransactionRow {
     description: string | null;
     transaction_date: string | null;
     created_at: string;
+    bank_account_id: string | null;
+    currency?: string | null;
 }
 
 interface SubscriptionRow {
@@ -73,6 +76,22 @@ interface RecurringPaymentsLegacyRow {
     amount: number | string | null;
     frequency: string | null;
     source: string | null;
+}
+
+interface BankAccountCurrencyRow {
+    id: string;
+    currency: string | null;
+}
+
+interface SubscriptionsSummary {
+    monthlyEstMinor: number;
+    dueThisCycle: {
+        id: string;
+        name: string;
+        amountMinor: number;
+        nextBillingDate: string;
+        billingDay: number | null;
+    }[];
 }
 
 interface PayCycleResult {
@@ -151,8 +170,11 @@ function daysUntilPayday(fromDate: Date, nextPayday: Date): number {
 }
 
 function isIrregularFrequency(value: string | null | undefined): boolean {
-    const normalized = (value ?? '').trim().toLowerCase();
-    return normalized === 'irregular' || normalized === 'ondemand';
+    const normalized = (value ?? '').trim().toLowerCase().replace(/[\s-]+/g, '_');
+    return normalized === 'irregular' ||
+        normalized === 'ondemand' ||
+        normalized === 'on_demand' ||
+        normalized === 'other';
 }
 
 function getPayCycle(profile: ProfileRow, now = new Date()): PayCycleResult {
@@ -209,6 +231,52 @@ function roundOneDecimal(value: number): number {
 
 function dateIso(value: Date): string {
     return value.toISOString().slice(0, 10);
+}
+
+function userLogPrefix(userId: string | null | undefined): string {
+    return userId ? userId.slice(0, 8) : 'unknown';
+}
+
+function errorMessage(err: unknown): string {
+    return err instanceof Error ? err.message : String(err);
+}
+
+function logCashflowWarning(userId: string, label: string, err: unknown): void {
+    console.warn(`[cashflow-summary] ${label}: ${errorMessage(err)} user=${userLogPrefix(userId)}`);
+}
+
+function userIdFromAuthHeader(req: Request): string | null {
+    const authHeader = req.headers.get('Authorization') ?? '';
+    const token = authHeader.replace(/^Bearer\s+/i, '');
+    const payload = token.split('.')[1];
+    if (!payload) return null;
+
+    try {
+        const base64 = payload.replace(/-/g, '+').replace(/_/g, '/');
+        const padded = base64.padEnd(Math.ceil(base64.length / 4) * 4, '=');
+        const parsed = JSON.parse(atob(padded)) as { sub?: unknown };
+        return typeof parsed.sub === 'string' ? parsed.sub : null;
+    } catch {
+        return null;
+    }
+}
+
+function normalizeCurrency(value: string | null | undefined): string | null {
+    const currency = (value ?? '').trim().toUpperCase();
+    return /^[A-Z]{3}$/.test(currency) ? currency : null;
+}
+
+function pickPrimaryCurrency(profile: ProfileRow, transactions: TransactionRow[]): string {
+    const currencyCounts = new Map<string, number>();
+    for (const tx of transactions) {
+        const key = normalizeCurrency(tx.currency);
+        if (!key) continue;
+        currencyCounts.set(key, (currencyCounts.get(key) ?? 0) + 1);
+    }
+    return Array.from(currencyCounts.entries())
+        .sort((a, b) => b[1] - a[1])[0]?.[0] ??
+        normalizeCurrency(profile.currency_code) ??
+        'GBP';
 }
 
 function clampToDay(value: Date): Date {
@@ -297,6 +365,42 @@ function buildLargestMerchants(expenseTransactions: TransactionRow[]) {
         .slice(0, 5);
 }
 
+async function attachTransactionCurrencies(
+    serviceClient: ReturnType<typeof import('https://esm.sh/@supabase/supabase-js@2').createClient>,
+    userId: string,
+    transactions: TransactionRow[],
+): Promise<TransactionRow[]> {
+    const accountIds = Array.from(new Set(
+        transactions
+            .map((tx) => tx.bank_account_id)
+            .filter((id): id is string => typeof id === 'string' && id.length > 0),
+    ));
+
+    if (accountIds.length === 0) return transactions;
+
+    const { data, error } = await serviceClient
+        .from('bank_accounts')
+        .select('id, currency')
+        .eq('user_id', userId)
+        .in('id', accountIds);
+
+    if (error) {
+        logCashflowWarning(userId, 'bank account currency lookup failed', error);
+        return transactions;
+    }
+
+    const currencyByAccount = new Map<string, string>();
+    for (const row of (data ?? []) as BankAccountCurrencyRow[]) {
+        const currency = normalizeCurrency(row.currency);
+        if (currency) currencyByAccount.set(row.id, currency);
+    }
+
+    return transactions.map((tx) => ({
+        ...tx,
+        currency: tx.bank_account_id ? currencyByAccount.get(tx.bank_account_id) ?? null : null,
+    }));
+}
+
 async function fetchWindowTransactions(
     serviceClient: ReturnType<typeof import('https://esm.sh/@supabase/supabase-js@2').createClient>,
     userId: string,
@@ -309,13 +413,13 @@ async function fetchWindowTransactions(
     const [fromCreated, fromTransactionDate] = await Promise.all([
         serviceClient
             .from('transactions')
-            .select('id, amount, category, merchant_name, merchant, description, transaction_date, created_at')
+            .select('id, amount, category, merchant_name, merchant, description, transaction_date, created_at, bank_account_id')
             .eq('user_id', userId)
             .gte('created_at', createdStart.toISOString())
             .lt('created_at', createdEndExclusive.toISOString()),
         serviceClient
             .from('transactions')
-            .select('id, amount, category, merchant_name, merchant, description, transaction_date, created_at')
+            .select('id, amount, category, merchant_name, merchant, description, transaction_date, created_at, bank_account_id')
             .eq('user_id', userId)
             .gte('transaction_date', dateIso(rangeStart))
             .lte('transaction_date', dateIso(rangeEndInclusive)),
@@ -332,10 +436,12 @@ async function fetchWindowTransactions(
     const deduped = new Map<string, TransactionRow>();
     for (const tx of all) deduped.set(tx.id, tx);
 
-    return Array.from(deduped.values()).filter((tx) => {
+    const filtered = Array.from(deduped.values()).filter((tx) => {
         const d = txEffectiveDate(tx);
         return d >= rangeStart && d <= rangeEndInclusive;
     });
+
+    return attachTransactionCurrencies(serviceClient, userId, filtered);
 }
 
 function monthlyMinorFromLegacy(amount: number, frequency: string | null): number {
@@ -379,6 +485,51 @@ async function fetchSubscriptionsMonthlyEstimateMinor(
     }, 0);
 }
 
+async function fetchSubscriptionsSummary(
+    serviceClient: ReturnType<typeof import('https://esm.sh/@supabase/supabase-js@2').createClient>,
+    userId: string,
+    windowStart: Date,
+    windowEnd: Date,
+): Promise<SubscriptionsSummary> {
+    let monthlyEstMinor = 0;
+    let dueThisCycle: SubscriptionsSummary['dueThisCycle'] = [];
+
+    try {
+        monthlyEstMinor = await fetchSubscriptionsMonthlyEstimateMinor(serviceClient, userId);
+    } catch (err) {
+        logCashflowWarning(userId, 'subscriptions monthly estimate failed', err);
+    }
+
+    try {
+        const dueSubscriptionsRes = await serviceClient
+            .from('subscriptions')
+            .select('id, name, merchant, amount, next_billing_date, billing_day')
+            .eq('user_id', userId)
+            .eq('is_active', true)
+            .gte('next_billing_date', dateIso(windowStart))
+            .lte('next_billing_date', dateIso(windowEnd))
+            .order('next_billing_date', { ascending: true });
+
+        if (dueSubscriptionsRes.error) {
+            throw new Error(`Failed to fetch subscriptions due this cycle: ${dueSubscriptionsRes.error.message}`);
+        }
+
+        dueThisCycle = ((dueSubscriptionsRes.data ?? []) as SubscriptionRow[]).map((row) => ({
+            id: row.id,
+            name: row.name ?? row.merchant ?? 'Subscription',
+            amountMinor: Math.round(asNumber(row.amount) * 100),
+            nextBillingDate: (row.next_billing_date ?? '').slice(0, 10),
+            billingDay: row.billing_day ?? null,
+        }));
+    } catch (err) {
+        logCashflowWarning(userId, 'subscriptions due lookup failed', err);
+        monthlyEstMinor = 0;
+        dueThisCycle = [];
+    }
+
+    return { monthlyEstMinor, dueThisCycle };
+}
+
 function toCycleRequest(value: unknown): CycleRequest {
     return value === 'previous' ? 'previous' : 'current';
 }
@@ -388,8 +539,11 @@ Deno.serve(async (req: Request) => {
     if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
     if (req.method !== 'POST') return json({ error: 'Method not allowed' }, 405, req);
 
+    let userIdForLog: string | null = null;
+
     try {
         const ctx = await requireProUser(req);
+        userIdForLog = ctx.user.id;
 
         let body: RequestBody = {};
         try {
@@ -402,7 +556,7 @@ Deno.serve(async (req: Request) => {
         const { data: profile, error: profileErr } = await ctx.serviceClient
             .from('profiles')
             .select(
-                'id, pay_day, next_payday, working_days_only, pay_frequency, monthly_income, stretch_horizon_days, income_estimate',
+                'id, pay_day, next_payday, working_days_only, pay_frequency, monthly_income, stretch_horizon_days, income_estimate, currency_code',
             )
             .eq('id', ctx.user.id)
             .maybeSingle();
@@ -427,28 +581,17 @@ Deno.serve(async (req: Request) => {
         const previousWindowStart = previousStart;
         const previousWindowEnd = previousEnd;
 
-        const [windowTxs, previousTxs, dueSubscriptionsRes, monthlyEstMinor] = await Promise.all([
+        const [windowTxs, previousTxs, subscriptions] = await Promise.all([
             fetchWindowTransactions(ctx.serviceClient, ctx.user.id, windowStart, windowEnd),
             cycle === 'current'
                 ? fetchWindowTransactions(ctx.serviceClient, ctx.user.id, previousWindowStart, previousWindowEnd)
                 : Promise.resolve([] as TransactionRow[]),
-            ctx.serviceClient
-                .from('subscriptions')
-                .select('id, name, merchant, amount, next_billing_date, billing_day')
-                .eq('user_id', ctx.user.id)
-                .eq('is_active', true)
-                .gte('next_billing_date', dateIso(windowStart))
-                .lte('next_billing_date', dateIso(windowEnd))
-                .order('next_billing_date', { ascending: true }),
-            fetchSubscriptionsMonthlyEstimateMinor(ctx.serviceClient, ctx.user.id),
+            fetchSubscriptionsSummary(ctx.serviceClient, ctx.user.id, windowStart, windowEnd),
         ]);
-
-        if (dueSubscriptionsRes.error) {
-            throw new Error(`Failed to fetch subscriptions due this cycle: ${dueSubscriptionsRes.error.message}`);
-        }
 
         const incomeTxs = windowTxs.filter((tx) => asNumber(tx.amount) > 0);
         const expenseTxs = windowTxs.filter((tx) => asNumber(tx.amount) < 0);
+        const primaryCurrency = pickPrimaryCurrency(profile as ProfileRow, [...windowTxs, ...previousTxs]);
 
         const actualIncomeMinor = incomeTxs.reduce((sum, tx) => sum + Math.round(asNumber(tx.amount) * 100), 0);
         const totalExpenseMinor = expenseTxs.reduce((sum, tx) => sum + Math.round(Math.abs(asNumber(tx.amount)) * 100), 0);
@@ -468,14 +611,6 @@ Deno.serve(async (req: Request) => {
             ? Math.max(0, payCycle.daysRemaining)
             : 0;
 
-        const dueThisCycle = ((dueSubscriptionsRes.data ?? []) as SubscriptionRow[]).map((row) => ({
-            id: row.id,
-            name: row.name ?? row.merchant ?? 'Subscription',
-            amountMinor: Math.round(asNumber(row.amount) * 100),
-            nextBillingDate: (row.next_billing_date ?? '').slice(0, 10),
-            billingDay: row.billing_day ?? null,
-        }));
-
         const prevIncomeMinor = previousTxs
             .filter((tx) => asNumber(tx.amount) > 0)
             .reduce((sum, tx) => sum + Math.round(asNumber(tx.amount) * 100), 0);
@@ -483,7 +618,7 @@ Deno.serve(async (req: Request) => {
             .filter((tx) => asNumber(tx.amount) < 0)
             .reduce((sum, tx) => sum + Math.round(Math.abs(asNumber(tx.amount)) * 100), 0);
 
-        const comparison = cycle === 'previous'
+        const comparison = cycle === 'previous' || previousTxs.length === 0
             ? null
             : (() => {
                 const currByCategory = new Map<string, number>();
@@ -525,6 +660,7 @@ Deno.serve(async (req: Request) => {
 
         return json({
             cycle,
+            currency: primaryCurrency,
             cycleStart: dateIso(windowStart),
             cycleEnd: dateIso(windowEnd),
             daysElapsed,
@@ -541,14 +677,15 @@ Deno.serve(async (req: Request) => {
                 largestMerchants,
             },
             subscriptions: {
-                monthlyEstMinor: monthlyEstMinor,
-                dueThisCycle,
+                monthlyEstMinor: subscriptions.monthlyEstMinor,
+                dueThisCycle: subscriptions.dueThisCycle,
             },
             comparison,
             safeToSpendPerDayMinor,
         }, 200, req);
     } catch (err) {
-        console.error('[cashflow-summary] error:', err instanceof Error ? err.message : err);
+        const logUserId = userIdForLog ?? userIdFromAuthHeader(req);
+        console.error(`[cashflow-summary] ${errorMessage(err)} user=${userLogPrefix(logUserId)}`);
         if (err instanceof AuthError) {
             if (err.status === 402) {
                 // Surface as 402 + pro_required so the client paywall handler
@@ -563,6 +700,12 @@ Deno.serve(async (req: Request) => {
                     error: err.message || 'Please sign in again.',
                     code: 'auth_error',
                 }, 401, req);
+            }
+            if (err.status >= 500) {
+                return json({
+                    error: err.message || 'Internal error',
+                    code: 'internal_error',
+                }, 500, req);
             }
             return authErrorResponse(err, cors);
         }

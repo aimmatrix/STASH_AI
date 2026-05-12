@@ -438,7 +438,37 @@ export default function DashboardScreen() {
     );
 
     if (error) {
-      console.error('[dashboard] cashflow-summary failed', error);
+      const errorLike = error as {
+        message?: string;
+        code?: string;
+        status?: number;
+        context?: unknown;
+      };
+      let status = typeof errorLike.status === 'number' ? errorLike.status : undefined;
+      let code = typeof errorLike.code === 'string' ? errorLike.code : undefined;
+
+      const response = errorLike.context as any;
+      if (typeof status !== 'number' && typeof response?.status === 'number') {
+        status = response.status;
+      }
+      if (!code && typeof response?.clone === 'function') {
+        try {
+          const body = await response.clone().json();
+          if (body && typeof body === 'object' && typeof (body as { code?: unknown }).code === 'string') {
+            code = (body as { code: string }).code;
+          }
+        } catch {
+          // Supabase may have already consumed the response body.
+        }
+      }
+
+      if (status === 402 || code === 'pro_required') {
+        cashflowSummaryCache.delete(user.id);
+        setCashflowSummary(null);
+        return;
+      }
+
+      console.warn('[dashboard] cashflow-summary failed', errorLike.message ?? 'Unknown error', code);
       return;
     }
 

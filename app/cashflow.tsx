@@ -15,12 +15,14 @@ import {
 } from 'react-native';
 import { PieChart } from 'react-native-chart-kit';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { ProPaywallModal } from '../components/ProPaywallModal';
 import { CATEGORY_COLORS, CATEGORY_EMOJIS } from '../constants/Categories';
 import { useAuth } from '../context/AuthContext';
 import { useCurrency } from '../context/CurrencyContext';
 import { useEdgeFunctionError } from '../hooks/useEdgeFunctionError';
 import { formatBalance } from '../lib/banking/trueLayer';
 import { invokeEdgeFunction } from '../lib/edgeFunctions';
+import { ensureStashProSync, getSubscriptionStatus } from '../lib/subscription';
 
 const COLORS = {
     bg: '#111827',
@@ -37,6 +39,7 @@ const COLORS = {
 /** Response shape from the `cashflow-summary` edge function. */
 interface CashflowSummary {
     cycle: 'current' | 'previous';
+    currency?: string;
     cycleStart: string;
     cycleEnd: string;
     daysElapsed: number;
@@ -73,6 +76,9 @@ interface CashflowSummary {
 
 type CashflowCycle = 'current' | 'previous';
 
+const CASHFLOW_PRO_CTA =
+    'Cashflow Prediction is a Pro feature — see exactly how your pay cycle will land before it happens. Upgrade to Pro.';
+
 function formatBannerDate(iso: string): string {
     const d = new Date(iso);
     if (Number.isNaN(d.getTime())) return '—';
@@ -88,6 +94,22 @@ function categoryPieColor(category: string): string {
     return CATEGORY_COLORS[category] ?? '#6B7280';
 }
 
+async function resolveProStatus(): Promise<boolean> {
+    const first = await getSubscriptionStatus().catch(() => ({ isPro: false }));
+    if (first.isPro) return true;
+
+    await ensureStashProSync().catch(() => null);
+
+    const second = await getSubscriptionStatus({ forceSync: true }).catch(() => ({ isPro: false }));
+    return second.isPro;
+}
+
+function isProRequiredError(err: unknown): boolean {
+    if (!err || typeof err !== 'object') return false;
+    const maybeErr = err as { code?: unknown; status?: unknown };
+    return maybeErr.code === 'pro_required' || maybeErr.status === 402;
+}
+
 export default function CashflowScreen() {
     const router = useRouter();
     const { user } = useAuth();
@@ -97,6 +119,8 @@ export default function CashflowScreen() {
 
     const [cycle, setCycle] = useState<CashflowCycle>('current');
     const [summary, setSummary] = useState<CashflowSummary | null>(null);
+    const [hasProAccess, setHasProAccess] = useState<boolean | null>(null);
+    const [paywallVisible, setPaywallVisible] = useState(false);
     const [loading, setLoading] = useState(true);
     const [refreshing, setRefreshing] = useState(false);
     const [error, setError] = useState<string | null>(null);
@@ -107,6 +131,7 @@ export default function CashflowScreen() {
         async (isPull: boolean) => {
             if (!user?.id) {
                 setSummary(null);
+                setHasProAccess(null);
                 setLoading(false);
                 setRefreshing(false);
                 setError(null);
@@ -116,17 +141,27 @@ export default function CashflowScreen() {
             else setLoading(true);
             setError(null);
             try {
+                const isPro = await resolveProStatus();
+                setHasProAccess(isPro);
+                if (!isPro) {
+                    setSummary(null);
+                    return;
+                }
+
                 const fnData = await invokeEdgeFunction<CashflowSummary>(
                     'cashflow-summary',
                     { cycle },
                 );
                 setSummary(fnData);
             } catch (e) {
+                if (isProRequiredError(e)) {
+                    setHasProAccess(false);
+                    setSummary(null);
+                    setError(null);
+                    return;
+                }
                 setError(e instanceof Error ? e.message : 'Failed to load cashflow summary');
                 if (!isPull) setSummary(null);
-                // Surface paywall / re-login on the structured codes from the
-                // edge function. Silently no-op on transient network errors —
-                // the inline error string above tells the user to retry.
                 handleEdgeError(e, { title: 'Cashflow unavailable' });
             } finally {
                 setLoading(false);
@@ -135,6 +170,12 @@ export default function CashflowScreen() {
         },
         [cycle, user?.id, handleEdgeError],
     );
+
+    const handleSubscribed = useCallback(async () => {
+        await ensureStashProSync().catch(() => null);
+        setHasProAccess(null);
+        await fetchSummary(false);
+    }, [fetchSummary]);
 
     useEffect(() => {
         void fetchSummary(false);
@@ -164,6 +205,7 @@ export default function CashflowScreen() {
     const incomeDeltaColor = summary ? (summary.income.deltaMinor >= 0 ? COLORS.emerald : COLORS.rose) : COLORS.textMuted;
 
     const totalCycleDays = summary ? summary.daysElapsed + summary.daysRemaining : 0;
+    const summaryCurrency = summary?.currency ?? currency;
 
     return (
         <SafeAreaView style={styles.container} edges={['top']}>
@@ -207,6 +249,17 @@ export default function CashflowScreen() {
                 <View style={styles.fullBleedCenter}>
                     <ActivityIndicator color={COLORS.emerald} size="large" />
                 </View>
+            ) : hasProAccess === false ? (
+                <View style={styles.proGate}>
+                    <Text style={styles.proGateTitle}>Cashflow Prediction</Text>
+                    <Pressable
+                        style={styles.proGateCta}
+                        onPress={() => setPaywallVisible(true)}
+                        accessibilityRole="button"
+                    >
+                        <Text style={styles.proGateCtaText}>{CASHFLOW_PRO_CTA}</Text>
+                    </Pressable>
+                </View>
             ) : error && !summary ? (
                 <View style={styles.fullBleedCenter}>
                     <Text style={styles.errorText}>{error}</Text>
@@ -246,14 +299,14 @@ export default function CashflowScreen() {
                     {/* Income hero */}
                     <View style={styles.sectionCard}>
                         <Text style={styles.cardEyebrow}>Income</Text>
-                        <Text style={styles.incomeHeroAmount}>{formatBalance(summary.income.actualMinor, currency)}</Text>
+                        <Text style={styles.incomeHeroAmount}>{formatBalance(summary.income.actualMinor, summaryCurrency)}</Text>
                         <Text style={styles.heroSubtitle}>
                             <Text style={styles.heroSubtitleMuted}>
-                                Expected {formatBalance(summary.income.expectedMinor, currency)} · Delta{' '}
+                                Expected {formatBalance(summary.income.expectedMinor, summaryCurrency)} · Delta{' '}
                             </Text>
                             <Text style={[styles.heroSubtitleDelta, { color: incomeDeltaColor }]}>
                                 {summary.income.deltaMinor >= 0 ? '+' : ''}
-                                {formatBalance(Math.abs(summary.income.deltaMinor), currency)}
+                                {formatBalance(Math.abs(summary.income.deltaMinor), summaryCurrency)}
                             </Text>
                         </Text>
                     </View>
@@ -261,7 +314,7 @@ export default function CashflowScreen() {
                     {/* Expenses */}
                     <View style={styles.sectionCard}>
                         <Text style={styles.cardTitle}>Spent this cycle</Text>
-                        <Text style={styles.expenseTotal}>{formatBalance(summary.expenses.totalMinor, currency)}</Text>
+                        <Text style={styles.expenseTotal}>{formatBalance(summary.expenses.totalMinor, summaryCurrency)}</Text>
 
                         {summary.expenses.byCategory.length === 0 ? (
                             <Text style={styles.mutedCaption}>No categorized spending this cycle.</Text>
@@ -290,7 +343,7 @@ export default function CashflowScreen() {
                                                     {c.category}
                                                 </Text>
                                                 <Text style={styles.legendAmount}>
-                                                    {formatBalance(c.spendMinor, currency)}{' '}
+                                                    {formatBalance(c.spendMinor, summaryCurrency)}{' '}
                                                     <Text style={styles.legendPct}>({c.pct.toFixed(1)}%)</Text>
                                                 </Text>
                                             </View>
@@ -303,7 +356,7 @@ export default function CashflowScreen() {
                         <View style={styles.dailyAvgRow}>
                             <Text style={styles.dailyAvgLabel}>Daily average</Text>
                             <Text style={styles.dailyAvgValue}>
-                                {formatBalance(summary.expenses.dailyAvgMinor, currency)} / day
+                                {formatBalance(summary.expenses.dailyAvgMinor, summaryCurrency)} / day
                             </Text>
                         </View>
                     </View>
@@ -321,7 +374,7 @@ export default function CashflowScreen() {
                                         {m.count} tx{m.count === 1 ? '' : 's'}
                                     </Text>
                                 </View>
-                                <Text style={styles.merchantAmount}>{formatBalance(m.spendMinor, currency)}</Text>
+                                <Text style={styles.merchantAmount}>{formatBalance(m.spendMinor, summaryCurrency)}</Text>
                             </View>
                         ))}
                     </View>
@@ -330,7 +383,7 @@ export default function CashflowScreen() {
                     <View style={styles.sectionCard}>
                         <Text style={styles.cardTitle}>Subscriptions</Text>
                         <Text style={styles.subMonthlyEst}>
-                            Monthly est. {formatBalance(summary.subscriptions.monthlyEstMinor, currency)}
+                            Monthly est. {formatBalance(summary.subscriptions.monthlyEstMinor, summaryCurrency)}
                         </Text>
                         {summary.subscriptions.dueThisCycle.length === 0 ? (
                             <Text style={styles.mutedCaption}>No subs due this cycle</Text>
@@ -345,7 +398,7 @@ export default function CashflowScreen() {
                                             </Text>
                                             <Text style={styles.subDate}>{formatBillingDate(sub.nextBillingDate)}</Text>
                                         </View>
-                                        <Text style={styles.subAmount}>{formatBalance(sub.amountMinor, currency)}</Text>
+                                        <Text style={styles.subAmount}>{formatBalance(sub.amountMinor, summaryCurrency)}</Text>
                                     </View>
                                 ))}
                             </View>
@@ -361,14 +414,14 @@ export default function CashflowScreen() {
                                 label="Spending"
                                 currentMinor={summary.expenses.totalMinor}
                                 previousMinor={summary.comparison.previousExpensesMinor}
-                                currency={currency}
+                                currency={summaryCurrency}
                                 invertTone
                             />
                             <ComparisonSpendRow
                                 label="Income"
                                 currentMinor={summary.income.actualMinor}
                                 previousMinor={summary.comparison.previousIncomeMinor}
-                                currency={currency}
+                                currency={summaryCurrency}
                                 invertTone={false}
                             />
 
@@ -387,7 +440,7 @@ export default function CashflowScreen() {
                         <View style={styles.safeTile}>
                             <Text style={styles.safeLabel}>Safe to spend</Text>
                             <Text style={styles.safeValue}>
-                                {formatBalance(summary.safeToSpendPerDayMinor, currency)} / day · for {summary.daysRemaining}{' '}
+                                {formatBalance(summary.safeToSpendPerDayMinor, summaryCurrency)} / day · for {summary.daysRemaining}{' '}
                                 days
                             </Text>
                         </View>
@@ -400,6 +453,11 @@ export default function CashflowScreen() {
                     <Text style={styles.mutedCaption}>Sign in to view cashflow.</Text>
                 </View>
             )}
+            <ProPaywallModal
+                visible={paywallVisible}
+                onClose={() => setPaywallVisible(false)}
+                onSubscribe={handleSubscribed}
+            />
         </SafeAreaView>
     );
 }
@@ -463,6 +521,16 @@ const styles = StyleSheet.create({
     cyclePillTextActive: { color: COLORS.bg },
     cyclePillTextIdle: { color: COLORS.textMuted },
     fullBleedCenter: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24 },
+    proGate: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24 },
+    proGateTitle: { color: COLORS.text, fontSize: 22, fontWeight: '700', marginBottom: 14, textAlign: 'center' },
+    proGateCta: {
+        backgroundColor: COLORS.emerald,
+        borderRadius: 12,
+        paddingHorizontal: 18,
+        paddingVertical: 14,
+        maxWidth: 360,
+    },
+    proGateCtaText: { color: COLORS.bg, fontSize: 15, fontWeight: '700', lineHeight: 21, textAlign: 'center' },
     scroll: { flex: 1 },
     scrollContent: { paddingHorizontal: 16, paddingBottom: 24 },
     errorText: { color: COLORS.rose, fontSize: 15, textAlign: 'center', marginBottom: 16 },
