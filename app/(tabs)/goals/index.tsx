@@ -4,7 +4,7 @@ import { useFocusEffect } from '@react-navigation/native';
 import { PENDING_INVITE_KEY } from '../../join-goal/[code]';
 import * as Haptics from 'expo-haptics';
 import { useRouter } from 'expo-router';
-import { Plus, Share2, Star, Trash2, Zap } from 'lucide-react-native';
+import { Minus, Plus, Share2, Star, Trash2, Zap } from 'lucide-react-native';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { SUPPORTED_CURRENCIES, type CurrencyCode } from '../../../constants/Currencies';
 import { supabase } from '../../../lib/supabase';
@@ -359,6 +359,18 @@ export default function GoalsScreen() {
                                                 >
                                                     <Share2 color="#10B981" size={16} />
                                                     <Text style={styles.actionBtnText}>Make Shared</Text>
+                                                </Pressable>
+                                            )}
+                                            {(goal.current_amount ?? 0) > 0 && (
+                                                <Pressable
+                                                    style={styles.actionBtn}
+                                                    onPress={() => router.push({ pathname: '/(tabs)/goals/[id]', params: { id: goal.id, withdraw: '1' } })}
+                                                    accessible={true}
+                                                    accessibilityRole="button"
+                                                    accessibilityLabel={`Withdraw from ${goal.name}`}
+                                                >
+                                                    <Minus color="#10B981" size={16} />
+                                                    <Text style={styles.actionBtnText}>Withdraw</Text>
                                                 </Pressable>
                                             )}
                                             <Pressable

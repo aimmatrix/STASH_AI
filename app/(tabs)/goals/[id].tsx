@@ -171,7 +171,7 @@ export default function GoalDetailDispatcher() {
 
 
 function SharedGoalDetailScreen() {
-    const { id } = useLocalSearchParams<{ id: string }>();
+    const { id, withdraw: withdrawParam } = useLocalSearchParams<{ id: string; withdraw?: string }>();
     const router = useRouter();
     const { user } = useAuth();
     const { currencyCode: viewerCurrency } = useCurrency();
@@ -246,6 +246,17 @@ function SharedGoalDetailScreen() {
     useEffect(() => {
         setEntryCurrency(viewerCurrency);
     }, [viewerCurrency, goal?.id]);
+
+    // Auto-open the withdraw modal when the goals list deep-links with ?withdraw=1
+    const autoOpenedRef = useRef(false);
+    useEffect(() => {
+        if (autoOpenedRef.current) return;
+        if (withdrawParam !== '1') return;
+        if (!goal?.id) return;
+        autoOpenedRef.current = true;
+        const t = setTimeout(() => withdrawModalRef.current?.open(), 250);
+        return () => clearTimeout(t);
+    }, [withdrawParam, goal?.id]);
 
     // ── Data fetching ──────────────────────────────────────────────────────
 
@@ -1019,6 +1030,7 @@ function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: 
     const { user } = useAuth();
     const { currencyCode: viewerCurrency } = useCurrency();
     const viewerCurrencyMeta = SUPPORTED_CURRENCIES[viewerCurrency];
+    const { withdraw: withdrawParam } = useLocalSearchParams<{ withdraw?: string }>();
 
     const [goalRow, setGoalRow] = useState<PersonalGoalRow | null>(null);
     const [loading, setLoading] = useState(true);
@@ -1031,6 +1043,7 @@ function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: 
 
     // Withdraw modal
     const withdrawModalRef = useRef<GoalWithdrawModalRef>(null);
+    const personalAutoOpenedRef = useRef(false);
 
     const {
         contributions,
@@ -1040,6 +1053,16 @@ function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: 
         withdrawFree,
         undoContribution,
     } = useGoalWithdrawals(goalId);
+
+    // Auto-open the withdraw modal when the goals list deep-links with ?withdraw=1
+    useEffect(() => {
+        if (personalAutoOpenedRef.current) return;
+        if (withdrawParam !== '1') return;
+        if (!goalRow?.id) return;
+        personalAutoOpenedRef.current = true;
+        const t = setTimeout(() => withdrawModalRef.current?.open(), 250);
+        return () => clearTimeout(t);
+    }, [withdrawParam, goalRow?.id]);
 
     const loadGoal = useCallback(async (isRefreshing = false) => {
         if (!goalId || !user?.id) return;
