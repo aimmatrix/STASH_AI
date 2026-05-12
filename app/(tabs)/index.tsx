@@ -25,6 +25,7 @@ import { SubscriptionBilledModal } from '../../components/SubscriptionBilledModa
 import { SubscriptionToast } from '../../components/SubscriptionToast';
 import SwipeQueue from '../../components/SwipeQueue';
 import { DashboardTutorial } from '../../components/DashboardTutorial';
+import { DebtBottomSheet } from '../../components/DebtBottomSheet';
 import { TransactionBottomSheet } from '../../components/TransactionBottomSheet';
 import { WeeklyRecapModal } from '../../components/WeeklyRecapModal';
 import { NotificationPrePrompt } from '../../components/NotificationPrePrompt';
@@ -35,6 +36,7 @@ import { useCurrency } from '../../context/CurrencyContext';
 import { useActivityFeed } from '../../hooks/useActivityFeed';
 import { useDashboardData } from '../../hooks/useDashboardData';
 import { useGoals } from '../../hooks/useGoals';
+import { useUserRegion } from '../../hooks/useUserRegion';
 import { BillingResult, processSubscriptionBilling } from '../../lib/subscriptionBilling';
 import { DetectedSubscription, detectRecurringPayments } from '../../lib/subscriptionDetector';
 import {
@@ -49,6 +51,7 @@ import { scheduleAllSubscriptionReminders } from '../../lib/subscriptionNotifica
 import { getSubscriptionStatus, ensureStashProSync } from '../../lib/subscription';
 import { getShakeEnabled, setShakeEnabled, hasShownShakePrompt, markShakePromptShown } from '../../lib/shakePrefs';
 import { useNetwork } from '../../context/NetworkContext';
+import { posthog } from '../../lib/posthog';
 import { supabase } from '../../lib/supabase';
 import { Analytics } from '../../lib/analytics';
 import { formatBalance } from '../../lib/banking/trueLayer';
@@ -167,8 +170,10 @@ export default function DashboardScreen() {
   const { goals, refetch: refetchGoals, addSavings } = useGoals();
   const { activities, categorySpending, loading: feedLoading, refetch: refetchFeed } = useActivityFeed();
   const { currencyCode, currencySymbol, conversionVersion } = useCurrency();
+  const { isUk, regionResolved } = useUserRegion();
   const { isOnline } = useNetwork();
   const bottomSheetRef = useRef<BottomSheet>(null);
+  const debtSheetRef = useRef<BottomSheet>(null);
   const aiWhisperRef = useRef<AIWhisperRef>(null);
   const [shakePromptVisible, setShakePromptVisible] = useState(false);
   const [weeklyRecapVisible, setWeeklyRecapVisible] = useState(false);
@@ -212,6 +217,23 @@ export default function DashboardScreen() {
       refetch();
     }
   }, [conversionVersion, refetch]);
+
+  useEffect(() => {
+    if (!regionResolved || isUk) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const seen = await AsyncStorage.getItem('@stashai:uk_tax_card_seen');
+        if (cancelled || seen !== '1') return;
+        posthog.capture('uk_tax_card_hidden');
+      } catch {
+        /* ignore */
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [regionResolved, isUk]);
 
   // Open weekly recap if a notification tap set the pending flag
   useFocusEffect(
@@ -588,6 +610,18 @@ export default function DashboardScreen() {
     }, [user?.id])
   );
 
+  const handleOpenDebtSheet = () => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+    debtSheetRef.current?.expand();
+  };
+
+  const handleDebtAdded = () => {
+    // Pots feed the dashboard's "monthly minimums" calc and the Debt Planner.
+    // Refetch the dashboard so the new debt appears in net-worth + planner.
+    refetch();
+    refetchFeed();
+  };
+
   const handleOpenBottomSheet = async () => {
     bottomSheetRef.current?.expand();
 
@@ -679,6 +713,15 @@ export default function DashboardScreen() {
             </View>
           </ScrollView>
           <Pressable
+            style={styles.fabSecondary}
+            onPress={handleOpenDebtSheet}
+            accessible
+            accessibilityRole="button"
+            accessibilityLabel="Add a debt to track"
+          >
+            <Text style={styles.fabSecondaryText}>+ Debt</Text>
+          </Pressable>
+          <Pressable
             style={styles.fab}
             onPress={() => {
               Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
@@ -691,6 +734,7 @@ export default function DashboardScreen() {
             <Plus color="#000000" size={28} strokeWidth={2.5} />
           </Pressable>
           <TransactionBottomSheet ref={bottomSheetRef} onTransactionAdded={handleTransactionAdded} currencySymbol={currencySymbol} />
+          <DebtBottomSheet ref={debtSheetRef} onDebtAdded={handleDebtAdded} currencySymbol={currencySymbol} />
         </View>
       </BottomSheetModalProvider>
     </GestureHandlerRootView>
@@ -1078,8 +1122,9 @@ export default function DashboardScreen() {
               onFlagPress={(payload) => router.push(`/chat?solonFlag=${encodeURIComponent(JSON.stringify(payload))}` as Href)}
             />
 
+            {/* Region gate — see hooks/useUserRegion.ts. Currency is user-pickable and not a reliable proxy for residence. */}
             {/* UK Tax estimate — UK-region only */}
-            {currencyCode === 'GBP' && data.monthlyIncome > 0 && (
+            {regionResolved && isUk && data.monthlyIncome > 0 && (
               <UkTaxCard
                 gross={data.monthlyIncome * 12}
                 employmentType="employed"
@@ -1208,6 +1253,19 @@ export default function DashboardScreen() {
 
           </ScrollView>
 
+          {/* Secondary FAB — Add Debt. Sits above the primary FAB so users
+              have a parallel entry point for "track a debt" alongside
+              "log an expense". */}
+          <Pressable
+            style={styles.fabSecondary}
+            onPress={handleOpenDebtSheet}
+            accessible={true}
+            accessibilityRole="button"
+            accessibilityLabel="Add a debt to track"
+          >
+            <Text style={styles.fabSecondaryText}>+ Debt</Text>
+          </Pressable>
+
           {/* Floating Action Button */}
           <Pressable
             style={styles.fab}
@@ -1229,6 +1287,9 @@ export default function DashboardScreen() {
 
           {/* Transaction Bottom Sheet */}
           <TransactionBottomSheet ref={bottomSheetRef} onTransactionAdded={handleTransactionAdded} currencySymbol={currencySymbol} />
+
+          {/* Debt Bottom Sheet — parallel to Add Transaction. */}
+          <DebtBottomSheet ref={debtSheetRef} onDebtAdded={handleDebtAdded} currencySymbol={currencySymbol} />
 
           {/* Bank Import Modal */}
           <Modal
@@ -1950,6 +2011,31 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.3,
     shadowRadius: 8,
+  },
+  fabSecondary: {
+    position: 'absolute',
+    bottom: 102,
+    right: 20,
+    minHeight: 40,
+    paddingHorizontal: 16,
+    borderRadius: 22,
+    backgroundColor: '#1F2937',
+    borderWidth: 1,
+    borderColor: '#374151',
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexDirection: 'row',
+    elevation: 6,
+    shadowColor: '#000000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.3,
+    shadowRadius: 6,
+  },
+  fabSecondaryText: {
+    color: '#10B981',
+    fontSize: 13,
+    fontWeight: '700',
+    fontFamily: 'Inter_700Bold',
   },
   updatingContainer: {
     flexDirection: 'row',

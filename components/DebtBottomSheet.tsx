@@ -1,0 +1,340 @@
+// components/DebtBottomSheet.tsx
+//
+// Track a debt — credit card, loan, BNPL, anything with a balance and
+// minimum payment. Creates a `pots` row with goal_type='debt_payoff' so
+// the existing calculate-debt-payoff edge function picks it up.
+//
+// Exposed alongside Add Transaction on the dashboard so users have a
+// single mental anchor for "log something owed".
+
+import BottomSheet, { BottomSheetScrollView, BottomSheetTextInput } from '@gorhom/bottom-sheet';
+import * as Haptics from 'expo-haptics';
+import { forwardRef, useState } from 'react';
+import {
+    ActivityIndicator,
+    Alert,
+    Keyboard,
+    Pressable,
+    StyleSheet,
+    Text,
+    View,
+} from 'react-native';
+import { useAuth } from '../context/AuthContext';
+import { supabase } from '../lib/supabase';
+import { KeyboardDoneBar } from './KeyboardDoneBar';
+
+interface DebtBottomSheetProps {
+    onDebtAdded: () => void;
+    currencySymbol?: string;
+}
+
+const DEBT_INPUT_ACCESSORY_ID = 'debtBottomSheetInputs';
+
+export const DebtBottomSheet = forwardRef<BottomSheet, DebtBottomSheetProps>(
+    function DebtBottomSheet({ onDebtAdded, currencySymbol = '$' }, ref) {
+        const [name, setName] = useState('');
+        const [balance, setBalance] = useState('');
+        const [interestRate, setInterestRate] = useState('');
+        const [minimumPayment, setMinimumPayment] = useState('');
+        const [loading, setLoading] = useState(false);
+        const { user } = useAuth();
+
+        const reset = () => {
+            setName('');
+            setBalance('');
+            setInterestRate('');
+            setMinimumPayment('');
+        };
+
+        const handleSubmit = async () => {
+            if (!user) {
+                Alert.alert('Not signed in', 'Please sign in again to track debts.');
+                return;
+            }
+
+            const trimmedName = name.trim();
+            if (!trimmedName) {
+                Alert.alert('Missing name', 'Give this debt a name (e.g. "Barclaycard").');
+                return;
+            }
+
+            const balanceValue = parseFloat(balance);
+            if (!Number.isFinite(balanceValue) || balanceValue <= 0) {
+                Alert.alert('Invalid balance', 'Outstanding balance must be greater than 0.');
+                return;
+            }
+
+            const rateValue = parseFloat(interestRate);
+            if (!Number.isFinite(rateValue) || rateValue < 0 || rateValue > 200) {
+                Alert.alert('Invalid rate', 'Annual interest rate must be a percentage between 0 and 200.');
+                return;
+            }
+
+            const minPaymentValue = parseFloat(minimumPayment);
+            if (!Number.isFinite(minPaymentValue) || minPaymentValue < 0) {
+                Alert.alert('Invalid minimum payment', 'Minimum payment must be 0 or greater.');
+                return;
+            }
+
+            setLoading(true);
+
+            try {
+                const { error } = await supabase.from('pots').insert({
+                    user_id: user.id,
+                    name: trimmedName,
+                    goal_type: 'debt_payoff',
+                    amount_locked: balanceValue,
+                    interest_rate: rateValue,
+                    minimum_payment: minPaymentValue,
+                    created_at: new Date().toISOString(),
+                });
+
+                if (error) {
+                    Alert.alert('Could not save debt', error.message);
+                    setLoading(false);
+                    return;
+                }
+
+                await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+                reset();
+                setLoading(false);
+                onDebtAdded();
+                if (ref && typeof ref !== 'function' && ref.current) {
+                    ref.current.close();
+                }
+            } catch (err) {
+                console.error('[DebtBottomSheet] insert failed:', err);
+                Alert.alert('Could not save debt', err instanceof Error ? err.message : 'Unexpected error.');
+                setLoading(false);
+            }
+        };
+
+        return (
+            <BottomSheet
+                ref={ref}
+                index={-1}
+                snapPoints={['85%']}
+                enablePanDownToClose
+                backgroundStyle={styles.bottomSheetBackground}
+                handleIndicatorStyle={styles.handleIndicator}
+                keyboardBehavior="interactive"
+                keyboardBlurBehavior="restore"
+                android_keyboardInputMode="adjustResize"
+            >
+                <BottomSheetScrollView style={styles.scrollContent} contentContainerStyle={styles.content}>
+                    <View style={styles.header}>
+                        <Text style={styles.title}>Add Debt</Text>
+                        <Pressable
+                            onPress={() => {
+                                Keyboard.dismiss();
+                                if (ref && typeof ref !== 'function' && ref.current) ref.current.close();
+                            }}
+                            style={styles.doneButton}
+                        >
+                            <Text style={styles.doneButtonText}>Done</Text>
+                        </Pressable>
+                    </View>
+
+                    <Text style={styles.subtitle}>
+                        Track what you owe so Stash can plan a payoff strategy. You can switch
+                        between snowball and avalanche later in the Debt Planner.
+                    </Text>
+
+                    <View style={styles.inputGroup}>
+                        <Text style={styles.label}>Name</Text>
+                        <BottomSheetTextInput
+                            style={styles.input}
+                            placeholder="e.g., Barclaycard, Student loan"
+                            placeholderTextColor="#666666"
+                            value={name}
+                            onChangeText={setName}
+                            returnKeyType="next"
+                            inputAccessoryViewID={DEBT_INPUT_ACCESSORY_ID}
+                        />
+                    </View>
+
+                    <View style={styles.inputGroup}>
+                        <Text style={styles.label}>Outstanding balance</Text>
+                        <View style={styles.inputWithPrefix}>
+                            <Text style={styles.prefix}>{currencySymbol}</Text>
+                            <BottomSheetTextInput
+                                style={[styles.input, styles.inputWithPrefixField]}
+                                placeholder="0.00"
+                                placeholderTextColor="#666666"
+                                value={balance}
+                                onChangeText={setBalance}
+                                keyboardType="decimal-pad"
+                                returnKeyType="next"
+                                inputAccessoryViewID={DEBT_INPUT_ACCESSORY_ID}
+                            />
+                        </View>
+                    </View>
+
+                    <View style={styles.inputGroup}>
+                        <Text style={styles.label}>Annual interest rate</Text>
+                        <View style={styles.inputWithSuffix}>
+                            <BottomSheetTextInput
+                                style={[styles.input, styles.inputWithSuffixField]}
+                                placeholder="0.0"
+                                placeholderTextColor="#666666"
+                                value={interestRate}
+                                onChangeText={setInterestRate}
+                                keyboardType="decimal-pad"
+                                returnKeyType="next"
+                                inputAccessoryViewID={DEBT_INPUT_ACCESSORY_ID}
+                            />
+                            <Text style={styles.suffix}>% APR</Text>
+                        </View>
+                        <Text style={styles.helper}>
+                            Your card or loan statement lists this — often called APR or representative rate.
+                        </Text>
+                    </View>
+
+                    <View style={styles.inputGroup}>
+                        <Text style={styles.label}>Minimum monthly payment</Text>
+                        <View style={styles.inputWithPrefix}>
+                            <Text style={styles.prefix}>{currencySymbol}</Text>
+                            <BottomSheetTextInput
+                                style={[styles.input, styles.inputWithPrefixField]}
+                                placeholder="0.00"
+                                placeholderTextColor="#666666"
+                                value={minimumPayment}
+                                onChangeText={setMinimumPayment}
+                                keyboardType="decimal-pad"
+                                returnKeyType="done"
+                                onSubmitEditing={() => Keyboard.dismiss()}
+                                inputAccessoryViewID={DEBT_INPUT_ACCESSORY_ID}
+                            />
+                        </View>
+                        <Text style={styles.helper}>
+                            The lowest payment required to stay current. Stash uses this to schedule payoff.
+                        </Text>
+                    </View>
+
+                    <Pressable
+                        style={[styles.button, loading && styles.buttonDisabled]}
+                        onPress={handleSubmit}
+                        disabled={loading}
+                    >
+                        {loading ? (
+                            <ActivityIndicator color="#000000" />
+                        ) : (
+                            <Text style={styles.buttonText}>Add debt</Text>
+                        )}
+                    </Pressable>
+                </BottomSheetScrollView>
+                <KeyboardDoneBar nativeID={DEBT_INPUT_ACCESSORY_ID} />
+            </BottomSheet>
+        );
+    },
+);
+
+DebtBottomSheet.displayName = 'DebtBottomSheet';
+
+const styles = StyleSheet.create({
+    bottomSheetBackground: { backgroundColor: '#1F2937' },
+    handleIndicator: { backgroundColor: '#666666' },
+    scrollContent: { flex: 1 },
+    content: { padding: 20, gap: 20, paddingBottom: 40 },
+    header: {
+        flexDirection: 'row',
+        justifyContent: 'space-between',
+        alignItems: 'center',
+    },
+    title: {
+        fontSize: 24,
+        fontWeight: '700',
+        color: '#FFFFFF',
+        fontFamily: 'Inter_700Bold',
+    },
+    subtitle: {
+        fontSize: 13,
+        color: '#9CA3AF',
+        lineHeight: 18,
+    },
+    doneButton: { paddingHorizontal: 12, paddingVertical: 6 },
+    doneButtonText: {
+        fontSize: 16,
+        color: '#10B981',
+        fontWeight: '600',
+        fontFamily: 'Inter_600SemiBold',
+    },
+    inputGroup: { gap: 8 },
+    label: {
+        fontSize: 14,
+        color: '#FFFFFF',
+        fontWeight: '600',
+        marginLeft: 4,
+        fontFamily: 'Inter_600SemiBold',
+    },
+    helper: {
+        fontSize: 11,
+        color: '#6B7280',
+        marginLeft: 4,
+        lineHeight: 14,
+    },
+    input: {
+        backgroundColor: '#111827',
+        borderRadius: 12,
+        paddingHorizontal: 16,
+        paddingVertical: 16,
+        fontSize: 16,
+        color: '#FFFFFF',
+        borderWidth: 1,
+        borderColor: '#222222',
+    },
+    inputWithPrefix: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        backgroundColor: '#111827',
+        borderRadius: 12,
+        borderWidth: 1,
+        borderColor: '#222222',
+    },
+    prefix: {
+        fontSize: 16,
+        color: '#10B981',
+        fontWeight: '600',
+        paddingLeft: 16,
+        fontFamily: 'Inter_600SemiBold',
+    },
+    inputWithPrefixField: {
+        flex: 1,
+        borderWidth: 0,
+        backgroundColor: 'transparent',
+    },
+    inputWithSuffix: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        backgroundColor: '#111827',
+        borderRadius: 12,
+        borderWidth: 1,
+        borderColor: '#222222',
+    },
+    inputWithSuffixField: {
+        flex: 1,
+        borderWidth: 0,
+        backgroundColor: 'transparent',
+    },
+    suffix: {
+        fontSize: 14,
+        color: '#9CA3AF',
+        paddingRight: 16,
+        fontWeight: '600',
+        fontFamily: 'Inter_600SemiBold',
+    },
+    button: {
+        backgroundColor: '#10B981',
+        borderRadius: 12,
+        paddingVertical: 16,
+        alignItems: 'center',
+        marginTop: 8,
+    },
+    buttonDisabled: { opacity: 0.7 },
+    buttonText: {
+        color: '#000000',
+        fontSize: 16,
+        fontWeight: '600',
+        fontFamily: 'Inter_600SemiBold',
+    },
+});
