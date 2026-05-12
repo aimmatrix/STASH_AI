@@ -8,7 +8,6 @@ import { supabase } from '../lib/supabase';
 import { getManualWalletBalance } from '../lib/wallet';
 import { calculateDailySafeToSpend, daysUntilPayday, getPayCycle } from '../utils/payCycle';
 import { shouldUseStretchMode } from '../utils/paydayLogic';
-import { seedDevDebitDashboardTransaction } from '../lib/devDebitDashboardSeed';
 
 export interface DashboardData {
     monthlyIncome: number;
@@ -236,10 +235,6 @@ export function useDashboardData() {
 
                     if (__DEV__) console.log(`[Dashboard] manual_wallet_balance synced: ${walletBalance} (transactions: ${computedBalance}, pots: ${lockedForSync})`);
                 }
-            }
-
-            if (__DEV__) {
-                await seedDevDebitDashboardTransaction(user.id).catch(() => {});
             }
 
             // 1b–4. Parallelize all independent fetches after profile
