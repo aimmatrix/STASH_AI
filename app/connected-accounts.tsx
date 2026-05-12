@@ -538,6 +538,15 @@ export default function ConnectedAccountsScreen() {
                                 <CreditCard size={18} color={COLORS.emerald} />
                                 <Text style={styles.manualCardBtnText}>Track a card manually</Text>
                             </Pressable>
+                            <Pressable
+                                onPress={() => router.push('/manual-bank/new' as Href)}
+                                style={styles.manualCardBtn}
+                                accessibilityRole="button"
+                                accessibilityLabel="Add a bank account manually"
+                            >
+                                <Building2 size={18} color={COLORS.emerald} />
+                                <Text style={styles.manualCardBtnText}>Add bank account manually</Text>
+                            </Pressable>
                         </View>
                     }
                 />
