@@ -539,6 +539,7 @@ export default function SpendingScreen() {
                     <WithdrawConfirmSheet
                         ref={withdrawConfirmRef}
                         potName={pendingWithdraw?.potName}
+                        withdrawAmountMajor={pendingWithdraw?.amount ?? 0}
                         onConfirm={handleWithdrawReasonConfirm}
                         onCancel={dismissWithdrawConfirm}
                     />
