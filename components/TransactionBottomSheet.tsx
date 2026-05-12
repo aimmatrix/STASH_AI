@@ -113,17 +113,26 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
                 const currentBalance = await getManualWalletBalance(user.id);
 
                 if (amountValue > currentBalance) {
-                    await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+                    // Tracked wallet balance is below this expense. Don't
+                    // block — most users haven't manually topped up the
+                    // wallet but still paid for the thing in real life.
+                    // Confirm so they can choose to log it anyway.
+                    await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
                     const shortfall = amountValue - currentBalance;
-                    await new Promise<void>((resolve) => {
+                    const proceed = await new Promise<boolean>((resolve) => {
                         Alert.alert(
-                            'Insufficient Funds',
-                            `Your current balance is ${currencySymbol}${currentBalance.toFixed(2)} but this transaction is ${currencySymbol}${amountValue.toFixed(2)} — that's ${currencySymbol}${shortfall.toFixed(2)} short.\n\nReview the amount, check your bank balance, or top up your wallet before logging this payment.`,
-                            [{ text: 'OK', onPress: () => resolve() }]
+                            'Over your tracked balance',
+                            `Your tracked wallet balance is ${currencySymbol}${currentBalance.toFixed(2)} — this expense is ${currencySymbol}${shortfall.toFixed(2)} over.\n\nLog it anyway? You can top up your wallet later from the dashboard.`,
+                            [
+                                { text: 'Cancel', style: 'cancel', onPress: () => resolve(false) },
+                                { text: 'Log it', style: 'default', onPress: () => resolve(true) },
+                            ],
                         );
                     });
-                    setLoading(false);
-                    return;
+                    if (!proceed) {
+                        setLoading(false);
+                        return;
+                    }
                 }
 
                 let insertResult: { data?: { id: string } | null; error: any } | null = null;
@@ -242,8 +251,21 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
                 if (ref && typeof ref !== 'function' && ref.current) {
                     ref.current.close();
                 }
-            } catch {
-                Alert.alert('Error', 'An unexpected error occurred');
+            } catch (err) {
+                // Surface the real error so users + Sentry can act on it.
+                // Previously this was a bare `catch {}` that swallowed
+                // everything, which is what users hit when something
+                // downstream of the insert (subscription detect, Solon eval,
+                // wallet update) threw — they'd see "An unexpected error
+                // occurred" with no clue what went wrong.
+                console.error('[TxnSheet] log expense failed:', err);
+                const msg = err instanceof Error ? err.message : String(err || '');
+                Alert.alert(
+                    'Could not log expense',
+                    msg
+                        ? `${msg}\n\nIf this keeps happening, please pull to refresh the dashboard or restart the app.`
+                        : 'Something went wrong. Pull to refresh the dashboard or restart the app and try again.',
+                );
                 setLoading(false);
             }
         };
