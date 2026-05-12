@@ -15,34 +15,33 @@ export interface WithdrawConfirmSheetProps {
 
 export const WithdrawConfirmSheet = forwardRef<BottomSheet, WithdrawConfirmSheetProps>(
   function WithdrawConfirmSheet({ potName, withdrawAmountMajor = 0, onConfirm, onCancel }, ref) {
-    const needsMath = withdrawAmountMajor > 5;
-    const [phase, setPhase] = useState<'math' | 'reason'>(needsMath ? 'math' : 'reason');
+    const [phase, setPhase] = useState<'math' | 'reason'>('math');
     const [selectedReason, setSelectedReason] = useState<string | null>(null);
     const [acknowledged, setAcknowledged] = useState(false);
 
     useEffect(() => {
-      setPhase(withdrawAmountMajor > 5 ? 'math' : 'reason');
+      setPhase('math');
       setSelectedReason(null);
       setAcknowledged(false);
     }, [withdrawAmountMajor]);
 
     const resetForm = useCallback(() => {
-      setPhase(needsMath ? 'math' : 'reason');
+      setPhase('math');
       setSelectedReason(null);
       setAcknowledged(false);
-    }, [needsMath]);
+    }, []);
 
     const handleSheetChange = useCallback(
       (index: number) => {
         if (index === -1) {
           resetForm();
         } else {
-          setPhase(withdrawAmountMajor > 5 ? 'math' : 'reason');
+          setPhase('math');
           setSelectedReason(null);
           setAcknowledged(false);
         }
       },
-      [withdrawAmountMajor, resetForm],
+      [resetForm],
     );
 
     const handleMathLockedOut = () => {

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import {
     Animated,
     Pressable,
@@ -12,20 +12,17 @@ import { generateMathChallenge } from '../lib/withdrawalReasons';
 const MAX_WRONG = 3;
 
 export interface MathWithdrawChallengeProps {
-    /** Amount in major units (e.g. GBP). Math skipped when ≤ threshold. */
-    amountMajor: number;
-    /** Skip challenge at or below this amount (default 5). */
-    thresholdMajor?: number;
+    /** Amount in major units (kept for analytics; the gate always shows now). */
+    amountMajor?: number;
     onVerified: () => void;
     onLockedOut: () => void;
 }
 
 /**
- * Simple arithmetic gate for withdrawals. Auto-calls onVerified when amount ≤ threshold.
+ * Simple arithmetic gate for withdrawals — always shown so the friction is
+ * consistent no matter how small the amount.
  */
 export function MathWithdrawChallenge({
-    amountMajor,
-    thresholdMajor = 5,
     onVerified,
     onLockedOut,
 }: MathWithdrawChallengeProps) {
@@ -34,15 +31,6 @@ export function MathWithdrawChallenge({
     const [error, setError] = useState<string | null>(null);
     const [wrongCount, setWrongCount] = useState(0);
     const shake = useRef(new Animated.Value(0)).current;
-
-    const skip = amountMajor <= thresholdMajor;
-    const skipVerified = useRef(false);
-
-    useEffect(() => {
-        if (!skip || skipVerified.current) return;
-        skipVerified.current = true;
-        onVerified();
-    }, [skip, onVerified]);
 
     const shakeAnim = useCallback(() => {
         shake.setValue(0);
@@ -55,7 +43,6 @@ export function MathWithdrawChallenge({
     }, [shake]);
 
     const handleVerify = () => {
-        if (skip) return;
         const n = parseInt(answer.trim(), 10);
         if (!Number.isFinite(n)) {
             setError('Enter a whole number.');
@@ -73,8 +60,6 @@ export function MathWithdrawChallenge({
         setError(null);
         onVerified();
     };
-
-    if (skip) return null;
 
     return (
         <View style={styles.wrap}>
