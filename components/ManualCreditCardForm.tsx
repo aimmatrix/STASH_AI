@@ -79,6 +79,14 @@ export function ManualCreditCardForm({ mode, cardId }: ManualCreditCardFormProps
     const router = useRouter();
     const isEdit = mode === 'edit';
 
+    const goBack = useCallback(() => {
+        if (router.canGoBack()) {
+            goBack();
+        } else {
+            router.replace('/connected-accounts' as Href);
+        }
+    }, [router]);
+
     const [loading, setLoading] = useState(true);
     const [saving, setSaving] = useState(false);
     const [userId, setUserId] = useState<string | null>(null);
@@ -107,7 +115,7 @@ export function ManualCreditCardForm({ mode, cardId }: ManualCreditCardFormProps
         if (!user) {
             setLoading(false);
             Alert.alert('Sign in required', 'Please sign in to track a card.');
-            router.back();
+            goBack();
             return;
         }
         setUserId(user.id);
@@ -130,7 +138,7 @@ export function ManualCreditCardForm({ mode, cardId }: ManualCreditCardFormProps
 
             if (error || !data || !(data as ManualCardRow).is_manual) {
                 Alert.alert('Card not editable', 'Only manually tracked cards can be edited here.');
-                router.back();
+                goBack();
                 return;
             }
 
@@ -268,7 +276,7 @@ export function ManualCreditCardForm({ mode, cardId }: ManualCreditCardFormProps
         <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
             <Stack.Screen options={{ headerShown: false }} />
             <View style={styles.header}>
-                <Pressable onPress={() => router.back()} hitSlop={12}>
+                <Pressable onPress={() => goBack()} hitSlop={12}>
                     <ArrowLeft size={24} color={COLORS.text} />
                 </Pressable>
                 <Text style={styles.headerTitle}>{title}</Text>

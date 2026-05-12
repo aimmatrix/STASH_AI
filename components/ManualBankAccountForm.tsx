@@ -52,6 +52,14 @@ interface ManualBankAccountFormProps {
 export function ManualBankAccountForm({ mode }: ManualBankAccountFormProps) {
     const router = useRouter();
 
+    const goBack = useCallback(() => {
+        if (router.canGoBack()) {
+            goBack();
+        } else {
+            router.replace('/connected-accounts' as Href);
+        }
+    }, [router]);
+
     const [loading, setLoading] = useState(true);
     const [saving, setSaving] = useState(false);
     const [userId, setUserId] = useState<string | null>(null);
@@ -72,7 +80,7 @@ export function ManualBankAccountForm({ mode }: ManualBankAccountFormProps) {
         if (!user) {
             setLoading(false);
             Alert.alert('Sign in required', 'Please sign in to track an account.');
-            router.back();
+            goBack();
             return;
         }
         setUserId(user.id);
@@ -167,7 +175,7 @@ export function ManualBankAccountForm({ mode }: ManualBankAccountFormProps) {
         <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
             <Stack.Screen options={{ headerShown: false }} />
             <View style={styles.header}>
-                <Pressable onPress={() => router.back()} hitSlop={12}>
+                <Pressable onPress={() => goBack()} hitSlop={12}>
                     <ArrowLeft size={24} color={COLORS.text} />
                 </Pressable>
                 <Text style={styles.headerTitle}>Track bank manually</Text>
