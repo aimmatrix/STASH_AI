@@ -1,0 +1,93 @@
+import { supabase } from './supabase';
+
+export interface DebtPaymentResult {
+    success: boolean;
+    error?: string;
+    actualAmount?: number;
+    newDebtBalance?: number;
+    newWalletBalance?: number | null;
+    newAccountMinor?: number | null;
+}
+
+const ERROR_MESSAGES: Record<string, string> = {
+    not_authenticated: 'Please sign in to pay this debt.',
+    amount_required: 'Payment amount must be greater than zero.',
+    debt_not_found: 'That debt is no longer available.',
+    debt_already_paid: 'This debt is already paid off.',
+    profile_not_found: 'Could not load your wallet.',
+    insufficient_wallet: 'Not enough in your wallet to cover this payment.',
+    account_not_found: 'That account is no longer available.',
+};
+
+/**
+ * Pay down a debt from the user's wallet or a bank account.
+ *
+ *   sourceAccountId === null → pay from manual_wallet_balance
+ *   sourceAccountId is a UUID → debit that bank account's balance_minor
+ *
+ * The RPC clamps the payment to the debt's remaining balance, so passing
+ * an amount larger than what's owed is safe (you just won't overpay).
+ *
+ * After the atomic balance update, a "Debt payment" transaction row is
+ * inserted so Recent Activity and cashflow reflect the outflow.
+ */
+export async function payDebt(opts: {
+    userId: string;
+    potId: string;
+    potName: string;
+    amount: number;
+    sourceAccountId: string | null;
+}): Promise<DebtPaymentResult> {
+    const { userId, potId, potName, amount, sourceAccountId } = opts;
+
+    if (!Number.isFinite(amount) || amount <= 0) {
+        return { success: false, error: 'Payment amount must be greater than zero.' };
+    }
+
+    const { data, error } = await supabase.rpc('pay_debt_from_source', {
+        p_user_id: userId,
+        p_pot_id: potId,
+        p_amount: amount,
+        p_account_id: sourceAccountId,
+    });
+
+    if (error) {
+        const slug = (error.message || '').toLowerCase();
+        for (const key of Object.keys(ERROR_MESSAGES)) {
+            if (slug.includes(key)) {
+                return { success: false, error: ERROR_MESSAGES[key] };
+            }
+        }
+        return { success: false, error: error.message || 'Payment failed.' };
+    }
+
+    const actualAmount = Number(data?.actual_amount ?? 0);
+    const newPotAmount = Number(data?.new_pot_amount ?? 0);
+    const newWalletBalance =
+        data?.new_wallet_balance == null ? null : Number(data.new_wallet_balance);
+    const newAccountMinor =
+        data?.new_account_minor == null ? null : Number(data.new_account_minor);
+
+    const { error: txError } = await supabase.from('transactions').insert({
+        user_id: userId,
+        amount: -actualAmount,
+        merchant: `Debt payment · ${potName}`,
+        category: 'Debt Payment',
+        is_one_off: true,
+        bank_account_id: sourceAccountId,
+        created_at: new Date().toISOString(),
+    });
+
+    if (txError) {
+        // Non-fatal — the balance moves are already committed.
+        console.warn('[payDebt] transaction log failed:', txError.message);
+    }
+
+    return {
+        success: true,
+        actualAmount,
+        newDebtBalance: newPotAmount,
+        newWalletBalance,
+        newAccountMinor,
+    };
+}

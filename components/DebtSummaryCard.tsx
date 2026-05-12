@@ -9,8 +9,9 @@
 // discriminator means we don't need a new table — we just keep liabilities
 // out of every "wealth" rollup and surface them here instead.
 
-import { Flame, Snowflake } from 'lucide-react-native';
-import { useCallback, useState } from 'react';
+import BottomSheet from '@gorhom/bottom-sheet';
+import { Coins, Flame, Snowflake } from 'lucide-react-native';
+import { useCallback, useRef, useState } from 'react';
 import {
     ActivityIndicator,
     Alert,
@@ -25,6 +26,7 @@ import {
 import { supabase } from '../lib/supabase';
 import type { DebtRow, DebtSummary } from '../hooks/useDashboardData';
 import { formatMoney, type CurrencyCode } from '../constants/Currencies';
+import { DebtPaymentSheet } from './DebtPaymentSheet';
 
 if (Platform.OS === 'android' && UIManager.setLayoutAnimationEnabledExperimental) {
     UIManager.setLayoutAnimationEnabledExperimental(true);
@@ -43,8 +45,25 @@ export function DebtSummaryCard({
 }: DebtSummaryCardProps) {
     const { totalDebt, totalMinimums, debts, weightedAvgApr } = debtSummary;
     const [savingId, setSavingId] = useState<string | null>(null);
+    const [activePay, setActivePay] = useState<DebtRow | null>(null);
+    const paySheetRef = useRef<BottomSheet>(null);
 
     const sorted = sortByStrategy(debts);
+
+    const openPay = useCallback((debt: DebtRow) => {
+        setActivePay(debt);
+        paySheetRef.current?.expand();
+    }, []);
+
+    const closePay = useCallback(() => {
+        paySheetRef.current?.close();
+        setActivePay(null);
+    }, []);
+
+    const handlePaid = useCallback(() => {
+        onUpdate();
+        closePay();
+    }, [onUpdate, closePay]);
 
     const handleStrategyChange = useCallback(
         async (debtId: string, next: 'avalanche' | 'snowball') => {
@@ -103,9 +122,27 @@ export function DebtSummaryCard({
                         currencyCode={currencyCode}
                         saving={savingId === debt.id}
                         onChangeStrategy={(next) => handleStrategyChange(debt.id, next)}
+                        onPay={() => openPay(debt)}
                     />
                 ))}
             </View>
+
+            <DebtPaymentSheet
+                ref={paySheetRef}
+                debt={
+                    activePay
+                        ? {
+                            potId: activePay.id,
+                            name: activePay.name,
+                            balance: activePay.balance,
+                            minimumPayment: activePay.minimumPayment,
+                        }
+                        : null
+                }
+                currencyCode={currencyCode as CurrencyCode}
+                onClose={() => setActivePay(null)}
+                onPaid={handlePaid}
+            />
         </View>
     );
 }
@@ -116,9 +153,10 @@ interface DebtRowViewProps {
     currencyCode: string;
     saving: boolean;
     onChangeStrategy: (next: 'avalanche' | 'snowball') => void;
+    onPay: () => void;
 }
 
-function DebtRowView({ debt, rank, currencyCode, saving, onChangeStrategy }: DebtRowViewProps) {
+function DebtRowView({ debt, rank, currencyCode, saving, onChangeStrategy, onPay }: DebtRowViewProps) {
     return (
         <View style={styles.row}>
             <View style={styles.rowTop}>
@@ -131,6 +169,16 @@ function DebtRowView({ debt, rank, currencyCode, saving, onChangeStrategy }: Deb
                         {formatMoney(debt.balance, currencyCode as CurrencyCode)}  ·  {debt.interestRate.toFixed(2)}% APR  ·  Min {formatMoney(debt.minimumPayment, currencyCode as CurrencyCode)}
                     </Text>
                 </View>
+                <Pressable
+                    onPress={onPay}
+                    disabled={debt.balance <= 0}
+                    style={[styles.payBtn, debt.balance <= 0 && styles.payBtnDisabled]}
+                    accessibilityLabel={`Pay ${debt.name}`}
+                    accessibilityRole="button"
+                >
+                    <Coins size={12} color="#00130C" />
+                    <Text style={styles.payBtnText}>Pay</Text>
+                </Pressable>
             </View>
             <View style={styles.strategyToggleWrap}>
                 <Pressable
@@ -309,5 +357,23 @@ const styles = StyleSheet.create({
     },
     strategyTextActive: {
         color: '#FFFFFF',
+    },
+    payBtn: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 4,
+        paddingHorizontal: 12,
+        paddingVertical: 7,
+        borderRadius: 999,
+        backgroundColor: '#10B981',
+    },
+    payBtnDisabled: {
+        opacity: 0.4,
+    },
+    payBtnText: {
+        color: '#00130C',
+        fontSize: 12,
+        fontWeight: '800',
+        fontFamily: 'Inter_700Bold',
     },
 });
