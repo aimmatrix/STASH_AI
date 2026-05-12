@@ -36,22 +36,6 @@ const COLORS = {
     rose: '#EF4444',
 };
 
-export const MANUAL_BANK_BRANDS = [
-    'Halifax',
-    'Barclays',
-    'Monzo',
-    'Lloyds',
-    'NatWest',
-    'Santander',
-    'HSBC',
-    'RBS',
-    'Nationwide',
-    'Starling',
-    'Other',
-] as const;
-
-export type ManualBankBrand = (typeof MANUAL_BANK_BRANDS)[number];
-
 const ACCOUNT_TYPES: Array<{ value: ManualBankAccountType; label: string }> = [
     { value: 'TRANSACTION', label: 'Current / checking' },
     { value: 'SAVINGS', label: 'Savings' },
@@ -73,14 +57,13 @@ export function ManualBankAccountForm({ mode }: ManualBankAccountFormProps) {
     const [userId, setUserId] = useState<string | null>(null);
     const [saveError, setSaveError] = useState<string | null>(null);
 
-    const [brand, setBrand] = useState<ManualBankBrand>('Halifax');
-    const [otherBrandName, setOtherBrandName] = useState('');
+    const [bankName, setBankName] = useState('');
     const [accountName, setAccountName] = useState('');
     const [accountType, setAccountType] = useState<ManualBankAccountType>('TRANSACTION');
     const [balance, setBalance] = useState('');
     const [currency, setCurrency] = useState<CurrencyCode>('GBP');
 
-    const institutionDisplayName = brand === 'Other' ? otherBrandName.trim() : brand;
+    const institutionDisplayName = bankName.trim();
 
     const loadInitial = useCallback(async () => {
         setLoading(true);
@@ -163,9 +146,9 @@ export function ManualBankAccountForm({ mode }: ManualBankAccountFormProps) {
     const canSubmit = useMemo(() => {
         const balMinor = parseMajorToMinor(balance);
         const nameOk = accountName.trim().length > 0;
-        const brandOk = brand !== 'Other' || otherBrandName.trim().length > 0;
-        return nameOk && brandOk && balMinor != null && balMinor >= 0 && !saving;
-    }, [accountName, balance, brand, otherBrandName, saving]);
+        const bankOk = bankName.trim().length > 0;
+        return nameOk && bankOk && balMinor != null && balMinor >= 0 && !saving;
+    }, [accountName, balance, bankName, saving]);
 
     const currencyMeta = SUPPORTED_CURRENCIES[currency];
 
@@ -202,28 +185,12 @@ export function ManualBankAccountForm({ mode }: ManualBankAccountFormProps) {
                     </Text>
                 </View>
 
-                <Text style={styles.label}>Bank</Text>
-                <View style={styles.chipWrap}>
-                    {MANUAL_BANK_BRANDS.map(b => (
-                        <Pressable
-                            key={b}
-                            onPress={() => setBrand(b)}
-                            style={[styles.chip, brand === b && styles.chipActive]}
-                        >
-                            {brand === b ? <Check size={13} color="#00130C" /> : null}
-                            <Text style={[styles.chipText, brand === b && styles.chipTextActive]}>{b}</Text>
-                        </Pressable>
-                    ))}
-                </View>
-
-                {brand === 'Other' ? (
-                    <Field
-                        label="Bank name"
-                        value={otherBrandName}
-                        onChangeText={setOtherBrandName}
-                        placeholder="e.g. First Direct"
-                    />
-                ) : null}
+                <Field
+                    label="Bank name"
+                    value={bankName}
+                    onChangeText={setBankName}
+                    placeholder="e.g. Halifax, Monzo, First Direct"
+                />
 
                 <Field
                     label="Account label"
