@@ -33,13 +33,13 @@ export function CreditCardDashboardCard({ currencyCode }: CreditCardDashboardCar
                 onPress={() => router.push('/connected-accounts' as Href)}
                 style={({ pressed }) => [styles.card, pressed && styles.cardPressed]}
                 accessibilityRole="button"
-                accessibilityLabel="Add a credit card to track"
+                accessibilityLabel="Add a card to track"
             >
                 <View style={styles.iconWrap}>
                     <CreditCard size={20} color="#10B981" strokeWidth={1.7} />
                 </View>
                 <View style={styles.body}>
-                    <Text style={styles.title}>Add a credit card</Text>
+                    <Text style={styles.title}>Add a card</Text>
                     <Text style={styles.subtitle}>
                         Track balances, utilization, and payment dates. Link your bank or enter the card details manually.
                     </Text>
@@ -56,7 +56,7 @@ export function CreditCardDashboardCard({ currencyCode }: CreditCardDashboardCar
                 <View style={styles.iconWrap}>
                     <CreditCard size={18} color="#10B981" strokeWidth={1.7} />
                 </View>
-                <Text style={styles.connectedTitle}>Credit cards</Text>
+                <Text style={styles.connectedTitle}>Cards</Text>
                 <Pressable
                     onPress={() => router.push('/connected-accounts' as Href)}
                     hitSlop={8}
