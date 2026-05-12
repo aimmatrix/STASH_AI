@@ -48,10 +48,8 @@ interface TransactionRow {
     id: string;
     amount: number | string;
     category: string | null;
-    merchant_name: string | null;
     merchant: string | null;
     description: string | null;
-    transaction_date: string | null;
     created_at: string;
     bank_account_id: string | null;
     currency?: string | null;
@@ -295,12 +293,11 @@ function categoryLabel(rawCategory: string | null | undefined): string {
 }
 
 function txEffectiveDate(tx: TransactionRow): Date {
-    return parseDateOnly(tx.transaction_date) ?? new Date(tx.created_at);
+    return new Date(tx.created_at);
 }
 
 function merchantLabel(tx: TransactionRow): string {
-    return tx.merchant_name?.trim() ||
-        tx.merchant?.trim() ||
+    return tx.merchant?.trim() ||
         tx.description?.trim() ||
         'Unknown merchant';
 }
@@ -409,29 +406,18 @@ async function fetchWindowTransactions(
     const createdStart = new Date(rangeStart.getTime() - 3 * MS_PER_DAY);
     const createdEndExclusive = new Date(rangeEndInclusive.getTime() + 1 * MS_PER_DAY);
 
-    const [fromCreated, fromTransactionDate] = await Promise.all([
-        serviceClient
-            .from('transactions')
-            .select('id, amount, category, merchant_name, merchant, description, transaction_date, created_at, bank_account_id')
-            .eq('user_id', userId)
-            .gte('created_at', createdStart.toISOString())
-            .lt('created_at', createdEndExclusive.toISOString()),
-        serviceClient
-            .from('transactions')
-            .select('id, amount, category, merchant_name, merchant, description, transaction_date, created_at, bank_account_id')
-            .eq('user_id', userId)
-            .gte('transaction_date', dateIso(rangeStart))
-            .lte('transaction_date', dateIso(rangeEndInclusive)),
-    ]);
+    const fromCreated = await serviceClient
+        .from('transactions')
+        .select('id, amount, category, merchant, description, created_at, bank_account_id')
+        .eq('user_id', userId)
+        .gte('created_at', createdStart.toISOString())
+        .lt('created_at', createdEndExclusive.toISOString());
 
     if (fromCreated.error) {
         throw new Error(`Failed to fetch transactions by created_at: ${fromCreated.error.message}`);
     }
-    if (fromTransactionDate.error) {
-        throw new Error(`Failed to fetch transactions by transaction_date: ${fromTransactionDate.error.message}`);
-    }
 
-    const all = [...(fromCreated.data ?? []), ...(fromTransactionDate.data ?? [])] as TransactionRow[];
+    const all = (fromCreated.data ?? []) as TransactionRow[];
     const deduped = new Map<string, TransactionRow>();
     for (const tx of all) deduped.set(tx.id, tx);
 
