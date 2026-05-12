@@ -927,7 +927,7 @@ export default function DashboardScreen() {
         ) : null}
         <View style={styles.creditTileHeader}>
           <CreditCard color="#9CA3AF" size={18} strokeWidth={2} />
-          <Text style={styles.creditTileTitle}>CREDIT CARDS</Text>
+          <Text style={styles.creditTileTitle}>CARDS</Text>
           <ChevronRight color="#6B7280" size={20} strokeWidth={2} />
         </View>
         <Text style={styles.creditUsedLine}>
@@ -1021,8 +1021,6 @@ export default function DashboardScreen() {
               />
             }
           >
-            {netWorthTileEl}
-
             {cardAlerts.length > 0 ? (
               <ActiveCardAlerts
                 alerts={cardAlerts}
@@ -1055,9 +1053,6 @@ export default function DashboardScreen() {
                 stretchHorizonDays={data.stretchHorizonDays}
                 safeToSpendPages={data.safeToSpendPages}
               />
-
-              {creditTileEl}
-              {cashflowTileEl}
 
               {/* Pots sub-metric */}
               {data.totalLocked > 0 && (
@@ -1107,6 +1102,12 @@ export default function DashboardScreen() {
               userId={user?.id}
               onPress={() => openWeeklyRecap()}
             />
+
+            {/* Cards tile — sits right below AI Whisper. Same control that
+                used to live in the hero, now in a calmer position. When the
+                user has no cards yet, the CreditCardDashboardCard empty-state
+                CTA takes its place. */}
+            {creditTileEl ?? <CreditCardDashboardCard currencyCode={currencyCode} />}
 
             {/* Review Queue Trigger Button */}
             <ReviewTransactionsBtn
@@ -1193,11 +1194,6 @@ export default function DashboardScreen() {
               />
             )}
 
-            {/* Credit-card dashboard entry — empty state CTA when no cards,
-                or a compact list of linked cards with an "Add card" button. */}
-            <CreditCardDashboardCard currencyCode={currencyCode} />
-
-
             {/* Monthly Review Card - UPDATED TO NEW COMPONENT */}
             <MonthlyReviewCardNew
               monthlyIncome={data.monthlyIncome}
@@ -1219,6 +1215,10 @@ export default function DashboardScreen() {
                 <Text style={styles.importBtnText}>Import History</Text>
               </Pressable>
             </View>
+
+            {/* Cashflow card — moved out of the hero so the top of the
+                dashboard stays focused on Daily Safe to Spend. */}
+            {cashflowTileEl}
 
             {/* Debt summary — auto-updates from useDashboardData. Only renders
                 when the user is tracking at least one debt. Lets the user
