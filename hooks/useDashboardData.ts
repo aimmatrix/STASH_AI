@@ -8,6 +8,7 @@ import { supabase } from '../lib/supabase';
 import { getManualWalletBalance } from '../lib/wallet';
 import { calculateDailySafeToSpend, daysUntilPayday, getPayCycle } from '../utils/payCycle';
 import { shouldUseStretchMode } from '../utils/paydayLogic';
+import { seedDevDebitDashboardTransaction } from '../lib/devDebitDashboardSeed';
 
 export interface DashboardData {
     monthlyIncome: number;
@@ -35,13 +36,24 @@ export interface DashboardData {
     primaryIntent: string;
     yesterdaySafeToSpend: number | undefined;
     payCycleDaysRemaining?: number;
+    /** Derived credit utilization — dashboard chip uses when limits exist */
+    creditSummary?: CreditSummary;
     // Irregular-income mode (freelancers / students with no estimate)
     isStretchMode?: boolean;
     stretchHorizonDays?: number;
     // Credit-card summary derived from bank_accounts (account_type='CREDIT_CARD').
     // balance_minor for cards is DEBT (positive = owed), NOT cash.
     // Exposed for a future widget — no UI yet.
-    creditSummary?: CreditSummary;
+    // Safe-to-spend horizontal pager (Total + per bank_accounts row).
+    safeToSpendPages?: SafeToSpendPagerPage[];
+    /** Same as first pager entry when pages exist; else daily safe-to-spend. */
+    safeToSpendDisplayTotal: number;
+}
+
+export interface SafeToSpendPagerPage {
+    id: string;
+    label: string;
+    amount: number;
 }
 
 export interface DebtRow {
@@ -87,6 +99,8 @@ export interface Transaction {
     description: string;
     created_at: string;
     is_one_off?: boolean;
+    /** Friendly bank account label when transaction is tied to bank_accounts */
+    bankAccountLabel?: string | null;
 }
 
 const IS_DEMO = __DEV__ && USE_DEMO_DATA;
@@ -224,6 +238,10 @@ export function useDashboardData() {
                 }
             }
 
+            if (__DEV__) {
+                await seedDevDebitDashboardTransaction(user.id).catch(() => {});
+            }
+
             // 1b–4. Parallelize all independent fetches after profile
             const now = new Date();
             const payCycle = getPayCycle(profile, now);
@@ -238,7 +256,8 @@ export function useDashboardData() {
                 { data: goalsData },
                 { data: transactions },
                 upcomingSubsTotal,
-                { data: creditCardsData },
+                { data: bankAccountsRaw },
+                { data: recentFeedRows },
             ] = await Promise.all([
                 supabase.from('category_budgets').select('category_name, monthly_limit').eq('user_id', user.id),
                 supabase.from('pots').select('id, name, amount_locked, goal_type, interest_rate, minimum_payment, strategy').eq('user_id', user.id),
@@ -253,15 +272,37 @@ export function useDashboardData() {
                     if (__DEV__) console.log('[Dashboard] Subscription fetch skipped:', err);
                     return 0;
                 }),
-                // Credit-card summary source (bank_accounts where account_type='CREDIT_CARD').
-                // balance_minor here is DEBT, not cash. Skip hidden cards.
                 supabase
                     .from('bank_accounts')
-                    .select('id, balance_minor, credit_limit_minor, payment_due_date, minimum_payment_minor')
+                    .select(
+                        'id, account_type, balance_minor, available_credit_minor, credit_limit_minor, payment_due_date, minimum_payment_minor, account_name, is_manual, is_hidden',
+                    )
                     .eq('user_id', user.id)
-                    .eq('account_type', 'CREDIT_CARD')
                     .eq('is_hidden', false),
+                supabase
+                    .from('transactions')
+                    .select(
+                        'id, amount, merchant, description, created_at, category, is_one_off, bank_account_id',
+                    )
+                    .eq('user_id', user.id)
+                    .order('created_at', { ascending: false })
+                    .limit(12),
             ]);
+
+            type BankRowLite = {
+                id: string;
+                account_type: string;
+                balance_minor: number | null;
+                available_credit_minor: number | null;
+                credit_limit_minor: number | null;
+                payment_due_date: string | null;
+                minimum_payment_minor: number | null;
+                account_name: string | null;
+                is_manual: boolean | null;
+                is_hidden: boolean | null;
+            };
+
+            const bankRows = (bankAccountsRaw ?? []) as BankRowLite[];
 
             const categoryLimits: Record<string, number> = {};
             if (categoryBudgetsData) {
@@ -340,15 +381,36 @@ export function useDashboardData() {
                 .filter(t => new Date(t.created_at) >= today && Number(t.amount) < 0)
                 .reduce((sum, t) => sum + Math.abs(Number(t.amount)), 0);
 
-            // Recent Transactions (Limit 3)
-            const recentTransactions: Transaction[] = allTransactions
+            const acctNameById = new Map(bankRows.map(b => [b.id, b.account_name?.trim() || null]));
+
+            // Recent Activity — newest transactions overall (not pay-cycle window).
+            type RecentFeedRow = {
+                id: string;
+                amount: number | string | null;
+                merchant: string | null;
+                description: string | null;
+                created_at: string;
+                category?: string | null;
+                is_one_off?: boolean | null;
+                bank_account_id?: string | null;
+            };
+            const recentTransactions: Transaction[] = ((recentFeedRows ?? []) as RecentFeedRow[])
                 .slice(0, 3)
-                .map(t => ({
-                    id: t.id,
-                    amount: Number(t.amount),
-                    description: t.merchant || t.description || 'Unknown',
-                    created_at: t.created_at
-                }));
+                .map((t) => {
+                    const acctLabel =
+                        t.bank_account_id != null ? acctNameById.get(t.bank_account_id) ?? null : null;
+                    const baseDesc = (t.merchant?.trim() || t.description?.trim() || acctLabel || 'Unknown').trim();
+                    const description =
+                        acctLabel && !baseDesc.includes(acctLabel) ? `${baseDesc} · ${acctLabel}` : baseDesc;
+                    return {
+                        id: t.id,
+                        amount: Number(t.amount),
+                        description,
+                        created_at: t.created_at,
+                        is_one_off: t.is_one_off ?? undefined,
+                        bankAccountLabel: acctLabel,
+                    };
+                });
 
             // Calculate Today's Windfall (One-off positive transactions, excluding adjustments/income)
             const todayWindfall = allTransactions
@@ -377,6 +439,37 @@ export function useDashboardData() {
                 ? Math.max(0, (walletBalance - totalLocked) / Math.max(1, stretchHorizonDays))
                 : calculateDailySafeToSpend(monthlyBudget, totalSpentThisPayCycle, todaySpending, daysRemaining);
 
+            const daysDivSts = isStretchMode ? Math.max(1, stretchHorizonDays) : Math.max(1, daysRemaining);
+            const pagerAccountTypes = new Set(['TRANSACTION', 'SAVINGS', 'CREDIT_CARD']);
+            const pagerAccountsSorted = bankRows
+                .filter(a => pagerAccountTypes.has(a.account_type))
+                .sort((a, b) => {
+                    const ma = a.is_manual ? 1 : 0;
+                    const mb = b.is_manual ? 1 : 0;
+                    if (ma !== mb) return ma - mb;
+                    return (a.account_name || '').localeCompare(b.account_name || '');
+                });
+            let accountsStsSum = 0;
+            const accountPages: SafeToSpendPagerPage[] = [];
+            for (const acc of pagerAccountsSorted) {
+                const minorBase =
+                    acc.account_type === 'CREDIT_CARD'
+                        ? Number(acc.available_credit_minor ?? 0)
+                        : Number(acc.balance_minor ?? 0);
+                const sts = Math.max(0, minorBase / 100 / daysDivSts);
+                accountsStsSum += sts;
+                accountPages.push({
+                    id: acc.id,
+                    label: acc.account_name?.trim() || 'Account',
+                    amount: sts,
+                });
+            }
+            const safeToSpendDisplayTotal = safeToSpend + accountsStsSum;
+            const safeToSpendPages: SafeToSpendPagerPage[] | undefined =
+                accountPages.length > 0
+                    ? [{ id: 'total', label: 'Total', amount: safeToSpendDisplayTotal }, ...accountPages]
+                    : undefined;
+
             // Yesterday's Safe to Spend — used to show a trend arrow on the dashboard
             const yesterday = new Date(today);
             yesterday.setDate(today.getDate() - 1);
@@ -396,10 +489,20 @@ export function useDashboardData() {
                     ? calculateDailySafeToSpend(monthlyBudget, spentBeforeYesterday + yesterdaySpending, yesterdaySpending, daysRemainingYesterday)
                     : undefined;
 
-            // Net worth = wallet + savings pots − debt. Debt pots are NOT in
-            // totalLocked (already excluded above), so we subtract totalDebt
-            // explicitly. Net worth can legitimately be negative.
-            const totalBalance = walletBalance + totalLocked - totalDebt;
+            // Net worth = wallet + linked liquid accounts + savings pots − tracked
+            // debts − credit-card debt (balance_minor on cards is owed).
+            const liquidMinorSum = bankRows
+                .filter(a => a.account_type === 'TRANSACTION' || a.account_type === 'SAVINGS')
+                .reduce((s, a) => s + Number(a.balance_minor || 0), 0);
+            const creditDebtMinorSum = bankRows
+                .filter(a => a.account_type === 'CREDIT_CARD')
+                .reduce((s, a) => s + Number(a.balance_minor || 0), 0);
+            const totalBalance =
+                walletBalance +
+                liquidMinorSum / 100 +
+                totalLocked -
+                totalDebt -
+                creditDebtMinorSum / 100;
 
             // Monthly Review: Net Savings
             const netSavings = monthlyIncome - totalSpentThisMonth;
@@ -456,15 +559,8 @@ export function useDashboardData() {
                 }
             });
 
-            // Derive credit-card summary for a future dashboard widget.
-            // No UI is changed here; data is just exposed.
-            const cards = (creditCardsData ?? []) as Array<{
-                id: string;
-                balance_minor: number | null;
-                credit_limit_minor: number | null;
-                payment_due_date: string | null;
-                minimum_payment_minor: number | null;
-            }>;
+            // Derive credit-card summary from visible bank rows.
+            const cards = bankRows.filter(a => a.account_type === 'CREDIT_CARD');
             const totalLimitMinor = cards.reduce(
                 (sum, c) => sum + (Number(c.credit_limit_minor) || 0),
                 0,
@@ -554,6 +650,8 @@ export function useDashboardData() {
                 isStretchMode,
                 stretchHorizonDays,
                 creditSummary,
+                safeToSpendPages,
+                safeToSpendDisplayTotal,
             };
 
             setData(dashboardPayload);
@@ -612,6 +710,18 @@ export function useDashboardData() {
                         }
                         fetchData(true);
                     }
+                )
+                .on(
+                    'postgres_changes',
+                    {
+                        event: '*',
+                        schema: 'public',
+                        table: 'bank_accounts',
+                        filter: `user_id=eq.${user.id}`,
+                    },
+                    () => {
+                        fetchData(true);
+                    },
                 )
                 .subscribe();
         });

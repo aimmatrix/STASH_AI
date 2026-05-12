@@ -1040,14 +1040,20 @@ export default function DashboardScreen() {
 
               {/* New Balance Header implementation */}
               <BalanceHeader
-                safeToSpend={data.safeToSpend}
+                safeToSpend={
+                  data.safeToSpendPages?.length
+                    ? data.safeToSpendDisplayTotal
+                    : data.safeToSpend
+                }
                 walletBalance={data.walletBalance}
+                heroBalanceAmount={data.totalBalance}
                 currencyCode={currencyCode}
                 pulseAnim={pulseAnim}
                 onEditWallet={() => setWalletModalVisible(true)}
                 yesterdaySafeToSpend={data.yesterdaySafeToSpend}
                 isStretchMode={data.isStretchMode}
                 stretchHorizonDays={data.stretchHorizonDays}
+                safeToSpendPages={data.safeToSpendPages}
               />
 
               {creditTileEl}
@@ -1084,7 +1090,11 @@ export default function DashboardScreen() {
             {/* AI Whisper Widget */}
             <AIWhisper
               ref={aiWhisperRef}
-              safeToSpend={data.safeToSpend}
+              safeToSpend={
+                data.safeToSpendPages?.length
+                  ? data.safeToSpendDisplayTotal
+                  : data.safeToSpend
+              }
               totalLocked={data.totalLocked}
               recentTransactions={data.recentTransactions}
               currencySymbol={currencySymbol}
