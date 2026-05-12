@@ -1,4 +1,4 @@
-import { Coins, Flame, Snowflake, X } from 'lucide-react-native';
+import { Coins, Flame, Pencil, Snowflake, X } from 'lucide-react-native';
 import { useCallback, useRef, useState } from 'react';
 import {
     Modal,
@@ -13,7 +13,9 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { formatMoney, type CurrencyCode } from '../constants/Currencies';
 import type { DebtRow, DebtSummary } from '../hooks/useDashboardData';
 import { supabase } from '../lib/supabase';
+import { DebtPaidCelebration } from './DebtPaidCelebration';
 import { DebtPaymentSheet, type DebtPaymentSheetRef } from './DebtPaymentSheet';
+import { EditDebtModal } from './EditDebtModal';
 
 interface DebtsAllModalProps {
     visible: boolean;
@@ -36,6 +38,8 @@ export function DebtsAllModal({
     onUpdate,
 }: DebtsAllModalProps) {
     const [activePay, setActivePay] = useState<DebtRow | null>(null);
+    const [editing, setEditing] = useState<DebtRow | null>(null);
+    const [celebratingName, setCelebratingName] = useState<string | null>(null);
     const [savingId, setSavingId] = useState<string | null>(null);
     const paySheetRef = useRef<DebtPaymentSheetRef>(null);
 
@@ -44,10 +48,14 @@ export function DebtsAllModal({
         paySheetRef.current?.expand();
     }, []);
 
-    const handlePaid = useCallback(() => {
+    const handlePaid = useCallback((paidOff?: boolean, debtName?: string) => {
         onUpdate();
         paySheetRef.current?.close();
         setActivePay(null);
+        if (paidOff && debtName) {
+            // Small delay so the payment sheet's slide-out finishes first.
+            setTimeout(() => setCelebratingName(debtName), 250);
+        }
     }, [onUpdate]);
 
     const handleStrategyChange = useCallback(
@@ -134,6 +142,15 @@ export function DebtsAllModal({
                                         </Text>
                                     </View>
                                     <Pressable
+                                        onPress={() => setEditing(debt)}
+                                        style={styles.editBtn}
+                                        accessibilityRole="button"
+                                        accessibilityLabel={`Edit ${debt.name}`}
+                                        hitSlop={6}
+                                    >
+                                        <Pencil size={14} color="#9CA3AF" />
+                                    </Pressable>
+                                    <Pressable
                                         onPress={() => openPay(debt)}
                                         style={styles.payBtn}
                                         accessibilityRole="button"
@@ -190,6 +207,26 @@ export function DebtsAllModal({
                     currencyCode={currencyCode as CurrencyCode}
                     onClose={() => setActivePay(null)}
                     onPaid={handlePaid}
+                />
+
+                <EditDebtModal
+                    visible={editing != null}
+                    debt={editing}
+                    onClose={() => setEditing(null)}
+                    onSaved={() => {
+                        setEditing(null);
+                        onUpdate();
+                    }}
+                    onDeleted={() => {
+                        setEditing(null);
+                        onUpdate();
+                    }}
+                />
+
+                <DebtPaidCelebration
+                    visible={celebratingName != null}
+                    debtName={celebratingName ?? ''}
+                    onClose={() => setCelebratingName(null)}
                 />
             </SafeAreaView>
         </Modal>
@@ -281,6 +318,17 @@ const styles = StyleSheet.create({
         fontFamily: 'Inter_600SemiBold',
     },
     debtDetails: { color: '#888888', fontSize: 12, marginTop: 2 },
+    editBtn: {
+        width: 32,
+        height: 32,
+        borderRadius: 16,
+        alignItems: 'center',
+        justifyContent: 'center',
+        backgroundColor: '#1F2937',
+        borderWidth: 1,
+        borderColor: '#374151',
+        marginLeft: 6,
+    },
     payBtn: {
         flexDirection: 'row',
         alignItems: 'center',

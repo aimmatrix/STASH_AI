@@ -30,7 +30,7 @@ interface DebtPaymentSheetProps {
     } | null;
     currencyCode: CurrencyCode;
     onClose: () => void;
-    onPaid: () => void;
+    onPaid: (paidOff?: boolean, debtName?: string) => void;
 }
 
 export interface DebtPaymentSheetRef {
@@ -135,14 +135,9 @@ export const DebtPaymentSheet = forwardRef<DebtPaymentSheetRef, DebtPaymentSheet
             }
 
             await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-            onPaid();
+            const paidOff = result.paidOff === true;
             setVisible(false);
-            if (result.paidOff) {
-                Alert.alert(
-                    `${debt.name} paid off 🎉`,
-                    'Removed from your debts.',
-                );
-            }
+            onPaid(paidOff, debt.name);
         }, [user?.id, debt, amount, source, onPaid]);
 
         return (
