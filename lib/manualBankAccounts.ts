@@ -1,4 +1,5 @@
 import type { CurrencyCode } from '../constants/Currencies';
+import { sanitizeCardColor } from './manualCreditCards';
 
 export type ManualBankAccountType = 'TRANSACTION' | 'SAVINGS';
 
@@ -11,6 +12,7 @@ export interface ManualBankAccountInput {
     accountType: ManualBankAccountType;
     balance: string;
     currency: CurrencyCode;
+    cardColor?: string | null;
 }
 
 export interface ManualBankAccountPayload {
@@ -37,6 +39,7 @@ export interface ManualBankAccountPayload {
     is_manual: true;
     is_hidden: false;
     last_balance_at: string;
+    card_color: string | null;
 }
 
 export function parseMajorToMinor(value: string): number | null {
@@ -90,5 +93,6 @@ export function buildManualBankAccountPayload(input: ManualBankAccountInput): Ma
         is_manual: true,
         is_hidden: false,
         last_balance_at: new Date().toISOString(),
+        card_color: sanitizeCardColor(input.cardColor),
     };
 }

@@ -1,5 +1,5 @@
 import { Stack, useRouter, type Href } from 'expo-router';
-import { ArrowLeft, Building2, Check } from 'lucide-react-native';
+import { ArrowLeft, Check } from 'lucide-react-native';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
     ActivityIndicator,
@@ -24,6 +24,8 @@ import {
     type ManualBankAccountType,
 } from '../lib/manualBankAccounts';
 import { supabase } from '../lib/supabase';
+import { BankCardArt } from './BankCardArt';
+import { CardColorPicker } from './CardColorPicker';
 
 const COLORS = {
     bg: '#111827',
@@ -70,6 +72,7 @@ export function ManualBankAccountForm({ mode }: ManualBankAccountFormProps) {
     const [accountType, setAccountType] = useState<ManualBankAccountType>('TRANSACTION');
     const [balance, setBalance] = useState('');
     const [currency, setCurrency] = useState<CurrencyCode>('GBP');
+    const [cardColor, setCardColor] = useState<string | null>(null);
 
     const institutionDisplayName = bankName.trim();
 
@@ -130,6 +133,7 @@ export function ManualBankAccountForm({ mode }: ManualBankAccountFormProps) {
                 accountType,
                 balance,
                 currency,
+                cardColor,
             });
 
             const { data: inserted, error } = await supabase
@@ -183,14 +187,15 @@ export function ManualBankAccountForm({ mode }: ManualBankAccountFormProps) {
             </View>
 
             <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-                <View style={styles.hero}>
-                    <View style={styles.heroIcon}>
-                        <Building2 size={22} color={COLORS.emerald} />
-                    </View>
-                    <Text style={styles.heroTitle}>Manual balance</Text>
-                    <Text style={styles.heroText}>
-                        Add a UK bank account you manage outside Open Banking. Great for savings pots or a second bank.
-                    </Text>
+                <View style={styles.previewWrap}>
+                    <BankCardArt
+                        variant="debit"
+                        customColor={cardColor}
+                        name={accountName.trim() || 'Account label'}
+                        subtitle={bankName.trim() || 'Bank name'}
+                        footer={accountType === 'SAVINGS' ? 'SAVINGS' : 'CURRENT'}
+                        badge="MANUAL"
+                    />
                 </View>
 
                 <Field
@@ -240,6 +245,8 @@ export function ManualBankAccountForm({ mode }: ManualBankAccountFormProps) {
                         </Pressable>
                     ))}
                 </View>
+
+                <CardColorPicker value={cardColor} onChange={setCardColor} />
 
                 {saveError ? <Text style={styles.saveError}>{saveError}</Text> : null}
 
@@ -301,6 +308,7 @@ const styles = StyleSheet.create({
         fontFamily: 'Inter_700Bold',
     },
     content: { padding: 20, gap: 16, paddingBottom: 48 },
+    previewWrap: { marginBottom: 4 },
     hero: {
         backgroundColor: COLORS.surface,
         borderRadius: 14,

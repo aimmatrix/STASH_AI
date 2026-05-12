@@ -15,6 +15,7 @@ export interface ManualCreditCardInput {
     minimumPayment: string;
     paymentDueDate: string;
     currency: CurrencyCode;
+    cardColor?: string | null;
 }
 
 export interface ManualCreditCardPayload {
@@ -41,6 +42,13 @@ export interface ManualCreditCardPayload {
     is_manual: true;
     is_hidden: false;
     last_balance_at: string;
+    card_color: string | null;
+}
+
+const HEX_RE = /^#[0-9A-Fa-f]{6}$/;
+export function sanitizeCardColor(input: string | null | undefined): string | null {
+    if (!input) return null;
+    return HEX_RE.test(input) ? input : null;
 }
 
 export function parseMajorToMinor(value: string): number | null {
@@ -118,5 +126,6 @@ export function buildManualCreditCardPayload(input: ManualCreditCardInput): Manu
         is_manual: true,
         is_hidden: false,
         last_balance_at: new Date().toISOString(),
+        card_color: sanitizeCardColor(input.cardColor),
     };
 }

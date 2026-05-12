@@ -21,9 +21,12 @@ import {
 import {
     buildManualCreditCardPayload,
     parseMajorToMinor,
+    sanitizeCardColor,
     type ManualCardNetwork,
 } from '../lib/manualCreditCards';
 import { supabase } from '../lib/supabase';
+import { BankCardArt } from './BankCardArt';
+import { CardColorPicker } from './CardColorPicker';
 
 const COLORS = {
     bg: '#111827',
@@ -59,6 +62,7 @@ type ManualCardRow = {
     payment_due_date: string | null;
     apr: number | null;
     is_manual: boolean | null;
+    card_color: string | null;
 };
 
 interface ManualCreditCardFormProps {
@@ -81,7 +85,7 @@ export function ManualCreditCardForm({ mode, cardId }: ManualCreditCardFormProps
 
     const goBack = useCallback(() => {
         if (router.canGoBack()) {
-            goBack();
+            router.back();
         } else {
             router.replace('/connected-accounts' as Href);
         }
@@ -102,6 +106,7 @@ export function ManualCreditCardForm({ mode, cardId }: ManualCreditCardFormProps
     const [minimumPayment, setMinimumPayment] = useState('');
     const [paymentDueDate, setPaymentDueDate] = useState('');
     const [currency, setCurrency] = useState<CurrencyCode>('GBP');
+    const [cardColor, setCardColor] = useState<string | null>(null);
 
     const title = isEdit ? 'Edit Manual Card' : 'Track Card Manually';
     const submitLabel = isEdit ? 'Save details' : 'Save card';
@@ -131,7 +136,7 @@ export function ManualCreditCardForm({ mode, cardId }: ManualCreditCardFormProps
         if (isEdit && cardId) {
             const { data, error } = await supabase
                 .from('bank_accounts')
-                .select('id, user_id, connection_id, account_name, card_name, card_network, currency, balance_minor, credit_limit_minor, last_statement_balance_minor, last_statement_date, minimum_payment_minor, payment_due_date, apr, is_manual')
+                .select('id, user_id, connection_id, account_name, card_name, card_network, currency, balance_minor, credit_limit_minor, last_statement_balance_minor, last_statement_date, minimum_payment_minor, payment_due_date, apr, is_manual, card_color')
                 .eq('id', cardId)
                 .eq('user_id', user.id)
                 .maybeSingle();
@@ -153,6 +158,7 @@ export function ManualCreditCardForm({ mode, cardId }: ManualCreditCardFormProps
             setStatementDate(card.last_statement_date || '');
             setMinimumPayment(minorToInput(card.minimum_payment_minor));
             setPaymentDueDate(card.payment_due_date || '');
+            setCardColor(sanitizeCardColor(card.card_color));
         }
 
         setLoading(false);
@@ -200,6 +206,7 @@ export function ManualCreditCardForm({ mode, cardId }: ManualCreditCardFormProps
                 minimumPayment,
                 paymentDueDate,
                 currency,
+                cardColor,
             });
 
             if (isEdit && cardId) {
@@ -220,6 +227,7 @@ export function ManualCreditCardForm({ mode, cardId }: ManualCreditCardFormProps
                         apr: payload.apr,
                         last_balance_at: payload.last_balance_at,
                         is_manual: true,
+                        card_color: payload.card_color,
                     })
                     .eq('id', cardId)
                     .eq('user_id', userId)
@@ -284,15 +292,14 @@ export function ManualCreditCardForm({ mode, cardId }: ManualCreditCardFormProps
             </View>
 
             <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-                <View style={styles.hero}>
-                    <View style={styles.heroIcon}>
-                        <CreditCard size={22} color={COLORS.emerald} />
-                    </View>
-                    <Text style={styles.heroTitle}>Manual tracking</Text>
-                    <Text style={styles.heroText}>
-                        Enter what you owe and the dates you want Stash to remind you about. No card number needed.
-                    </Text>
-                </View>
+                <BankCardArt
+                    variant="credit"
+                    network={cardNetwork}
+                    customColor={cardColor}
+                    name={cardName.trim() || 'Card name'}
+                    footer={`•••• •••• •••• ${cardName.trim().slice(-4).padStart(4, '•').toUpperCase()}`}
+                    badge="MANUAL"
+                />
 
                 <Field label="Card name" value={cardName} onChangeText={setCardName} placeholder="Barclaycard Platinum" />
 
@@ -384,6 +391,8 @@ export function ManualCreditCardForm({ mode, cardId }: ManualCreditCardFormProps
                     placeholder="YYYY-MM-DD"
                     autoCapitalize="none"
                 />
+
+                <CardColorPicker value={cardColor} onChange={setCardColor} />
 
                 {saveError ? (
                     <View style={styles.errorBanner}>
