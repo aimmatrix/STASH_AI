@@ -12,11 +12,13 @@ import { shouldUseStretchMode } from '../utils/paydayLogic';
 export interface DashboardData {
     monthlyIncome: number;
     totalLocked: number;
+    totalDebt: number;
     todaySpending: number;
     safeToSpend: number;
     totalBalance: number;
     walletBalance: number;
     recentTransactions: Transaction[];
+    debtSummary: DebtSummary;
     // Monthly Review data
     netSavings: number;
     totalSpentThisMonth: number;
@@ -40,6 +42,22 @@ export interface DashboardData {
     // balance_minor for cards is DEBT (positive = owed), NOT cash.
     // Exposed for a future widget — no UI yet.
     creditSummary?: CreditSummary;
+}
+
+export interface DebtRow {
+    id: string;
+    name: string;
+    balance: number;        // major units, remaining principal (pots.amount_locked)
+    interestRate: number;   // annual % e.g. 23.49
+    minimumPayment: number; // major units
+    strategy: 'avalanche' | 'snowball';
+}
+
+export interface DebtSummary {
+    totalDebt: number;          // major units, sum of all debt balances
+    totalMinimums: number;      // major units, sum of monthly minimum payments
+    debts: DebtRow[];           // sorted by user's per-debt strategy preference
+    weightedAvgApr: number | null; // balance-weighted average APR, null when no debt
 }
 
 export interface CreditSummary {
@@ -183,9 +201,13 @@ export function useDashboardData() {
                     // Fetch pots total so we can subtract what's already locked
                     const { data: potsForSync } = await supabase
                         .from('pots')
-                        .select('amount_locked')
+                        .select('amount_locked, goal_type')
                         .eq('user_id', user.id);
-                    const lockedForSync = potsForSync?.reduce((s, p) => s + Number(p.amount_locked || 0), 0) || 0;
+                    // Debt pots are liabilities — never deduct them from wallet
+                    // (otherwise adding a $50k debt would zero out the wallet).
+                    const lockedForSync = potsForSync
+                        ?.filter(p => p.goal_type !== 'debt_payoff')
+                        .reduce((s, p) => s + Number(p.amount_locked || 0), 0) || 0;
 
                     walletBalance = computedBalance - lockedForSync;
 
@@ -219,7 +241,7 @@ export function useDashboardData() {
                 { data: creditCardsData },
             ] = await Promise.all([
                 supabase.from('category_budgets').select('category_name, monthly_limit').eq('user_id', user.id),
-                supabase.from('pots').select('amount_locked').eq('user_id', user.id),
+                supabase.from('pots').select('id, name, amount_locked, goal_type, interest_rate, minimum_payment, strategy').eq('user_id', user.id),
                 supabase.from('goals').select('current_amount').eq('user_id', user.id),
                 supabase
                     .from('transactions')
@@ -248,7 +270,49 @@ export function useDashboardData() {
                 });
             }
 
-            const totalLocked = potsData?.reduce((sum, pot) => sum + Number(pot.amount_locked || 0), 0) || 0;
+            // Split pots into savings vs debt. amount_locked on a debt pot is
+            // a LIABILITY (remaining principal owed), not cash — never sum it
+            // into totalLocked (which feeds net worth, safe-to-spend, and the
+            // "Locked in Pots" tile).
+            const allPots = (potsData ?? []) as Array<{
+                id: string;
+                name: string | null;
+                amount_locked: number | string | null;
+                goal_type: string | null;
+                interest_rate: number | string | null;
+                minimum_payment: number | string | null;
+                strategy: 'avalanche' | 'snowball' | null;
+            }>;
+            const savingsPots = allPots.filter(p => p.goal_type !== 'debt_payoff');
+            const debtPots = allPots.filter(p => p.goal_type === 'debt_payoff');
+
+            const totalLocked = savingsPots.reduce((sum, pot) => sum + Number(pot.amount_locked || 0), 0);
+            const totalDebt = debtPots.reduce((sum, pot) => sum + Number(pot.amount_locked || 0), 0);
+            const totalMinimums = debtPots.reduce((sum, pot) => sum + Number(pot.minimum_payment || 0), 0);
+
+            const debts: DebtRow[] = debtPots.map(p => ({
+                id: p.id,
+                name: (p.name || 'Debt').trim(),
+                balance: Number(p.amount_locked || 0),
+                interestRate: Number(p.interest_rate || 0),
+                minimumPayment: Number(p.minimum_payment || 0),
+                strategy: (p.strategy === 'snowball' ? 'snowball' : 'avalanche'),
+            }));
+
+            // Default sort: avalanche (highest APR first). Each row carries its
+            // own strategy though — the UI sorts the visible list accordingly.
+            debts.sort((a, b) => b.interestRate - a.interestRate);
+
+            const weightedAvgApr = totalDebt > 0
+                ? debts.reduce((acc, d) => acc + d.balance * d.interestRate, 0) / totalDebt
+                : null;
+
+            const debtSummary: DebtSummary = {
+                totalDebt,
+                totalMinimums,
+                debts,
+                weightedAvgApr,
+            };
 
             // Goals store current_amount - we need to track contributions this month
             // For now, we'll sum all current_amount as goal contributions
@@ -332,8 +396,10 @@ export function useDashboardData() {
                     ? calculateDailySafeToSpend(monthlyBudget, spentBeforeYesterday + yesterdaySpending, yesterdaySpending, daysRemainingYesterday)
                     : undefined;
 
-            // totalBalance = wallet + pots (total wealth), walletBalance = spendable cash only
-            const totalBalance = walletBalance + totalLocked;
+            // Net worth = wallet + savings pots − debt. Debt pots are NOT in
+            // totalLocked (already excluded above), so we subtract totalDebt
+            // explicitly. Net worth can legitimately be negative.
+            const totalBalance = walletBalance + totalLocked - totalDebt;
 
             // Monthly Review: Net Savings
             const netSavings = monthlyIncome - totalSpentThisMonth;
@@ -465,11 +531,13 @@ export function useDashboardData() {
             const dashboardPayload = {
                 monthlyIncome,
                 totalLocked,
+                totalDebt,
                 todaySpending,
                 safeToSpend,
                 totalBalance,
                 walletBalance,
                 recentTransactions,
+                debtSummary,
                 netSavings,
                 totalSpentThisMonth,
                 categorySpending,

@@ -86,6 +86,7 @@ export const DebtBottomSheet = forwardRef<BottomSheet, DebtBottomSheetProps>(
                     amount_locked: balanceValue,
                     interest_rate: rateValue,
                     minimum_payment: minPaymentValue,
+                    strategy: 'avalanche', // sensible default — user can flip on the Debt card
                     created_at: new Date().toISOString(),
                 });
 

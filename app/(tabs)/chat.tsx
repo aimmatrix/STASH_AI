@@ -359,7 +359,8 @@ export default function Chat() {
                         supabase
                             .from('pots')
                             .select('name, amount_locked')
-                            .eq('user_id', user.id),
+                            .eq('user_id', user.id)
+                            .neq('goal_type', 'debt_payoff'),
                         supabase
                             .from('goals')
                             .select('name, target_amount, current_amount, target_date')

@@ -720,10 +720,13 @@ export async function canCreatePot(userId: string): Promise<boolean> {
   const { isPro } = await getSubscriptionStatus();
   if (isPro) return true;
 
+  // The free-tier pot cap should only count savings pots. Debt pots are a
+  // separate concept tracked from the Debt card.
   const { count } = await supabase
     .from('pots')
     .select('id', { count: 'exact', head: true })
-    .eq('user_id', userId);
+    .eq('user_id', userId)
+    .neq('goal_type', 'debt_payoff');
 
   return (count ?? 0) < FREE_LIMITS.pots;
 }

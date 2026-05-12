@@ -85,7 +85,7 @@ export async function runSolonReactiveScan(client: SupabaseClient): Promise<void
                 .eq('user_id', userId)
                 .gte('created_at', since)
                 .order('created_at', { ascending: true }),
-            client.from('pots').select('amount_locked').eq('user_id', userId),
+            client.from('pots').select('amount_locked').eq('user_id', userId).neq('goal_type', 'debt_payoff'),
         ]);
 
     if (profileErr || !profile) {

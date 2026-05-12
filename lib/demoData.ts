@@ -220,11 +220,13 @@ const safeToSpend = Math.max(0, dailyAllowance - todaySpending);
 export const DEMO_DASHBOARD_DATA: DashboardData = {
     monthlyIncome,
     totalLocked,
+    totalDebt: 0,
     todaySpending,
     safeToSpend,
     totalBalance: walletBalance + totalLocked,
     walletBalance,
     recentTransactions: DEMO_TRANSACTIONS.slice(0, 3),
+    debtSummary: { totalDebt: 0, totalMinimums: 0, debts: [], weightedAvgApr: null },
     netSavings: monthlyIncome - totalSpentThisMonth,
     totalSpentThisMonth,
     categorySpending: {

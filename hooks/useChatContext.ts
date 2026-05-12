@@ -204,11 +204,13 @@ export function useChatContext(): ChatContext {
                     setStretchHorizonDays(Number((profile as any).stretch_horizon_days) || 30);
                 }
 
-                // Fetch pots
+                // Fetch pots (savings only — debt pots have goal_type='debt_payoff'
+                // and represent liabilities, not cash the user can spend).
                 const { data: potsData } = await supabase
                     .from('pots')
                     .select('id, name, amount_locked')
-                    .eq('user_id', user.id);
+                    .eq('user_id', user.id)
+                    .neq('goal_type', 'debt_payoff');
 
                 if (potsData) {
                     setPots(potsData);

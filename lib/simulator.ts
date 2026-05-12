@@ -75,11 +75,13 @@ export async function fetchUserFinancialContext(userId: string): Promise<Financi
             .eq('is_active', true)
             .order('next_due_date', { ascending: true }),
 
-        // All pots, richest-first (shows most meaningful goals at the top of the prompt)
+        // Savings pots, richest-first. Debt pots are liabilities (amount_locked
+        // is principal owed, not cash) and don't belong in a wealth simulator.
         supabase
             .from('pots')
             .select('id, name, amount_locked')
             .eq('user_id', userId)
+            .neq('goal_type', 'debt_payoff')
             .order('amount_locked', { ascending: false }),
     ]);
 

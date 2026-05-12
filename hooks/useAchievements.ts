@@ -74,9 +74,10 @@ async function evaluateUnlockConditions(userId: string): Promise<string[]> {
         earned.push('goal-crusher');
     }
 
-    // 5. Pot Pioneer — Created at least one Virtual Pot
+    // 5. Pot Pioneer — Created at least one savings pot. Debt pots don't
+    // count: the badge celebrates saving, not tracking a liability.
     const pots = potsRes.data ?? [];
-    if (pots.length > 0) {
+    if (pots.some(p => (p as any).goal_type !== 'debt_payoff')) {
         earned.push('pot-pioneer');
     }
 

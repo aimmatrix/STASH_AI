@@ -6,7 +6,11 @@ import { useRouter, type Href } from 'expo-router';
 import { AlertCircle, AlertTriangle, ChevronRight, Coins, CreditCard, FileText, Info, Lock, Pencil, Plus, Target, TrendingUp, Upload, Wallet, X, Zap } from 'lucide-react-native';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Animated, Modal, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View, type GestureResponderEvent } from 'react-native';
-import { GestureHandlerRootView } from 'react-native-gesture-handler';
+// NOTE (bug-244): a single GestureHandlerRootView already wraps the whole app
+// in app/_layout.tsx. Nesting another one inside a tab screen on RN new arch
+// (0.81 + gesture-handler 2.28 + reanimated 4) silently swallows ScrollView
+// scrolls and Pressable taps — the inner root captures gesture state and never
+// forwards it back up. Tab screens must NOT mount their own root.
 import { ActivityModal } from '../../components/ActivityModal';
 import { AIWhisper, AIWhisperRef } from '../../components/AIWhisper';
 import { BalanceHeader } from '../../components/BalanceHeader';
@@ -27,6 +31,7 @@ import SwipeQueue from '../../components/SwipeQueue';
 import { DashboardTutorial } from '../../components/DashboardTutorial';
 import { CreditCardDashboardCard } from '../../components/CreditCardDashboardCard';
 import { DebtBottomSheet } from '../../components/DebtBottomSheet';
+import { DebtSummaryCard } from '../../components/DebtSummaryCard';
 import { SolonImpulseModal } from '../../components/SolonImpulseModal';
 import { TransactionBottomSheet } from '../../components/TransactionBottomSheet';
 import { WeeklyRecapModal } from '../../components/WeeklyRecapModal';
@@ -716,9 +721,8 @@ export default function DashboardScreen() {
   // Previously all three no-data branches rendered a full-screen spinner /
   // error that hid the FAB entirely, so offline users had no way to log.
   const renderOfflineFallback = (message: string) => (
-    <GestureHandlerRootView style={{ flex: 1 }}>
-      <BottomSheetModalProvider>
-        <View style={styles.container}>
+    <BottomSheetModalProvider>
+      <View style={styles.container}>
           <ScrollView
             style={styles.scrollView}
             contentContainerStyle={styles.content}
@@ -785,9 +789,8 @@ export default function DashboardScreen() {
             onClose={() => setSolonImpulseVisible(false)}
             currencySymbol={currencySymbol}
           />
-        </View>
-      </BottomSheetModalProvider>
-    </GestureHandlerRootView>
+      </View>
+    </BottomSheetModalProvider>
   );
 
   if (loading && !data) {
@@ -996,12 +999,11 @@ export default function DashboardScreen() {
     ) : null;
 
   return (
-    <GestureHandlerRootView style={{ flex: 1 }}>
-      <BottomSheetModalProvider>
-        <View style={styles.container}>
-          <ScrollView
-            style={styles.scrollView}
-            contentContainerStyle={styles.content}
+    <BottomSheetModalProvider>
+      <View style={styles.container}>
+        <ScrollView
+          style={styles.scrollView}
+          contentContainerStyle={styles.content}
             refreshControl={
               <RefreshControl
                 refreshing={refreshing}
@@ -1208,6 +1210,17 @@ export default function DashboardScreen() {
               </Pressable>
             </View>
 
+            {/* Debt summary — auto-updates from useDashboardData. Only renders
+                when the user is tracking at least one debt. Lets the user
+                flip avalanche/snowball per debt inline. */}
+            {data.debtSummary && data.debtSummary.debts.length > 0 && (
+              <DebtSummaryCard
+                debtSummary={data.debtSummary}
+                currencyCode={currencyCode}
+                onUpdate={refetch}
+              />
+            )}
+
             {/* Bottom Grid (Budget, Wallet, Locked, Goals, Activity) */}
             <View style={styles.grid}>
               {/* Monthly Budget Card — tappable to edit */}
@@ -1232,7 +1245,9 @@ export default function DashboardScreen() {
                 <Text style={[styles.cardAmount, { color: data.totalBalance < 0 ? '#EF4444' : '#FFFFFF' }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.5}>
                   {formatMoney(data.totalBalance, currencyCode)}
                 </Text>
-                <Text style={styles.cardLabel}>Wallet + Pots</Text>
+                <Text style={styles.cardLabel}>
+                  {data.totalDebt > 0 ? 'Wallet + Pots − Debt' : 'Wallet + Pots'}
+                </Text>
                 <Text style={styles.cardTapHint}>Tap to edit</Text>
               </Pressable>
 
@@ -1528,9 +1543,8 @@ export default function DashboardScreen() {
 
           {/* First-time dashboard tutorial */}
           {user && <DashboardTutorial userId={user.id} />}
-        </View>
-      </BottomSheetModalProvider >
-    </GestureHandlerRootView >
+      </View>
+    </BottomSheetModalProvider>
   );
 }
 

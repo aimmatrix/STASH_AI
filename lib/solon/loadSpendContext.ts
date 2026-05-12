@@ -44,7 +44,7 @@ export async function loadSolonSpendContext(userId: string): Promise<SolonSpendC
 
     const [{ data: potsData }, { data: transactions }, walletBalance] =
         await Promise.all([
-            supabase.from('pots').select('amount_locked').eq('user_id', userId),
+            supabase.from('pots').select('amount_locked').eq('user_id', userId).neq('goal_type', 'debt_payoff'),
             supabase
                 .from('transactions')
                 .select('amount, category, created_at')
