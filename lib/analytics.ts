@@ -66,7 +66,7 @@ export const Analytics = {
   potCreated: () => track('pot_created'),
   potDeposited: (props: { amount: number; pot_name: string }) =>
     track('pot_deposited', props),
-  potWithdrawn: (props: { amount: number; pot_name: string }) =>
+  potWithdrawn: (props: { amount: number; pot_name: string; reason?: string }) =>
     track('pot_withdrawn', props),
   goalCreated: (props?: { is_shared: boolean; has_target_date: boolean; target_amount: number }) =>
     track('goal_created', props),

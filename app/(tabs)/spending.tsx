@@ -2,7 +2,7 @@ import BottomSheet, { BottomSheetModalProvider, BottomSheetScrollView, BottomShe
 import * as Haptics from 'expo-haptics';
 import * as LocalAuthentication from 'expo-local-authentication';
 import { Lock, Minus, Plus, Trash2 } from 'lucide-react-native';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
     ActivityIndicator,
     Alert,
@@ -14,17 +14,19 @@ import {
     TextInput,
     View,
 } from 'react-native';
-import { GestureHandlerRootView } from 'react-native-gesture-handler';
+// NOTE (bug-244): no nested GestureHandlerRootView — see app/(tabs)/index.tsx.
 import { KeyboardDoneBar } from '../../components/KeyboardDoneBar';
 import { PotBottomSheet } from '../../components/PotBottomSheet';
 import { ProPaywallModal } from '../../components/ProPaywallModal';
+import { WithdrawConfirmSheet } from '../../components/WithdrawConfirmSheet';
 import { formatMoney } from '../../constants/Currencies';
 import { useAuth } from '../../context/AuthContext';
 import { useCurrency } from '../../context/CurrencyContext';
+import { Analytics } from '../../lib/analytics';
+import { confirmAction } from '../../lib/webConfirm';
 import { canCreatePot, FREE_LIMITS } from '../../lib/subscription';
 import { supabase } from '../../lib/supabase';
 import { moveMoneyToPot, returnPotFundsToWallet, withdrawFromPot } from '../../lib/wallet';
-import { Analytics } from '../../lib/analytics';
 
 const INPUT_ACCESSORY_ID = 'spendingInputs';
 
@@ -34,6 +36,8 @@ interface Pot {
     amount_locked: number;
 }
 
+type PendingWithdraw = { amount: number; potId: string; potName: string };
+
 export default function SpendingScreen() {
     const [pots, setPots] = useState<Pot[]>([]);
     const [loading, setLoading] = useState(true);
@@ -41,6 +45,8 @@ export default function SpendingScreen() {
     const { currencySymbol, currencyCode } = useCurrency();
     const bottomSheetRef = useRef<BottomSheet>(null);
     const amountSheetRef = useRef<BottomSheet>(null);
+    const withdrawConfirmRef = useRef<BottomSheet>(null);
+    const pendingWithdrawRef = useRef<PendingWithdraw | null>(null);
     const { user } = useAuth();
 
     // Rename state
@@ -52,6 +58,7 @@ export default function SpendingScreen() {
     const [amountModalMode, setAmountModalMode] = useState<'deposit' | 'withdraw'>('deposit');
     const [amountInput, setAmountInput] = useState('');
     const [amountLoading, setAmountLoading] = useState(false);
+    const [pendingWithdraw, setPendingWithdraw] = useState<PendingWithdraw | null>(null);
 
     // ...
 
@@ -61,10 +68,14 @@ export default function SpendingScreen() {
         setLoading(true);
 
         try {
+            // Pots screen lists savings only. Debt pots live on the Dashboard
+            // Debt card and Debt Planner — they have their own UI and shouldn't
+            // appear alongside savings goals.
             const { data, error } = await supabase
                 .from('pots')
                 .select('*')
                 .eq('user_id', user.id)
+                .neq('goal_type', 'debt_payoff')
                 .order('created_at', { ascending: false });
 
             if (!error && data) {
@@ -159,6 +170,57 @@ export default function SpendingScreen() {
         amountSheetRef.current?.expand();
     };
 
+    const dismissWithdrawConfirm = useCallback(() => {
+        pendingWithdrawRef.current = null;
+        setPendingWithdraw(null);
+        withdrawConfirmRef.current?.close();
+    }, []);
+
+    const handleWithdrawReasonConfirm = (reason: string) => {
+        const pending = pendingWithdrawRef.current;
+        if (!pending || !user) return;
+        const pot = pots.find((p) => p.id === pending.potId);
+        if (!pot) return;
+
+        const isEmptyingPot = pending.amount >= pot.amount_locked;
+
+        const proceed = async () => {
+            withdrawConfirmRef.current?.close();
+            pendingWithdrawRef.current = null;
+            setPendingWithdraw(null);
+
+            const authReason = `Authenticate to withdraw from ${pot.name}`;
+            const authenticated = await authenticateUser(authReason);
+            if (!authenticated) return;
+
+            setAmountLoading(true);
+            const result = await withdrawFromPot(user.id, pending.amount, pending.potId, pot.name);
+            setAmountLoading(false);
+
+            if (!result.success) {
+                Alert.alert('Error', result.error || 'Failed to withdraw');
+                return;
+            }
+
+            await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+            Analytics.potWithdrawn({ amount: pending.amount, pot_name: pot.name, reason });
+            fetchPots();
+        };
+
+        if (isEmptyingPot) {
+            confirmAction(
+                'Empty this pot?',
+                `You're withdrawing everything from "${pot.name}". Continue?`,
+                [
+                    { text: 'Cancel', style: 'cancel' },
+                    { text: 'Withdraw all', style: 'destructive', onPress: () => void proceed() },
+                ],
+            );
+        } else {
+            void proceed();
+        }
+    };
+
     const handleAmountSubmit = async () => {
         const amount = parseFloat(amountInput);
         if (isNaN(amount) || amount <= 0) {
@@ -176,50 +238,40 @@ export default function SpendingScreen() {
             return;
         }
 
-        // Require biometric/PIN before proceeding
-        const action = amountModalMode === 'deposit' ? 'deposit into' : 'withdraw from';
-        const authReason = `Authenticate to ${action} ${pot?.name ?? 'this pot'}`;
-        const authenticated = await authenticateUser(authReason);
-        if (!authenticated) return;
+        if (amountModalMode === 'withdraw' && pot) {
+            const pending = { amount, potId: amountModalPotId, potName: pot.name };
+            pendingWithdrawRef.current = pending;
+            setPendingWithdraw(pending);
+            amountSheetRef.current?.close();
+            withdrawConfirmRef.current?.expand();
+            return;
+        }
 
         if (!pot) return;
 
+        // Deposit path — require biometric/PIN before proceeding
+        const authReason = `Authenticate to deposit into ${pot.name}`;
+        const authenticated = await authenticateUser(authReason);
+        if (!authenticated) return;
+
         setAmountLoading(true);
 
-        if (amountModalMode === 'deposit') {
-            // Moving money FROM manual_wallet_balance TO pot
-            const result = await moveMoneyToPot(user.id, amount, amountModalPotId, pot.name);
+        const result = await moveMoneyToPot(user.id, amount, amountModalPotId, pot.name);
 
-            if (!result.success) {
-                Alert.alert(
-                    result.error === 'Insufficient funds in wallet' ? 'Insufficient Funds' : 'Error',
-                    result.error === 'Insufficient funds in wallet'
-                        ? 'Your wallet is too light for this deposit. Add some funds first!'
-                        : result.error || 'Failed to deposit',
-                );
-                setAmountLoading(false);
-                return;
-            }
-        } else {
-            // Moving money FROM pot TO manual_wallet_balance
-            const result = await withdrawFromPot(user.id, amount, amountModalPotId, pot.name);
-
-            if (!result.success) {
-                Alert.alert('Error', result.error || 'Failed to withdraw');
-                setAmountLoading(false);
-                return;
-            }
+        if (!result.success) {
+            Alert.alert(
+                result.error === 'Insufficient funds in wallet' ? 'Insufficient Funds' : 'Error',
+                result.error === 'Insufficient funds in wallet'
+                    ? 'Your wallet is too light for this deposit. Add some funds first!'
+                    : result.error || 'Failed to deposit',
+            );
+            setAmountLoading(false);
+            return;
         }
 
         setAmountLoading(false);
         await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-
-        if (amountModalMode === 'deposit') {
-            Analytics.potDeposited({ amount, pot_name: pot.name });
-        } else {
-            Analytics.potWithdrawn({ amount, pot_name: pot.name });
-        }
-
+        Analytics.potDeposited({ amount, pot_name: pot.name });
         amountSheetRef.current?.close();
         fetchPots();
     };
@@ -230,7 +282,7 @@ export default function SpendingScreen() {
         const potAmount = pot?.amount_locked || 0;
         const potName = pot?.name || 'Pot';
 
-        Alert.alert(
+        confirmAction(
             'Delete Pot',
             potAmount > 0
                 ? `This will return ${formatMoney(potAmount, currencyCode)} to your wallet. Continue?`
@@ -281,10 +333,9 @@ export default function SpendingScreen() {
     }
 
     return (
-        <GestureHandlerRootView style={{ flex: 1 }}>
-            <BottomSheetModalProvider>
-                <View style={styles.container}>
-                    <ScrollView style={styles.scrollView} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+        <BottomSheetModalProvider>
+            <View style={styles.container}>
+                <ScrollView style={styles.scrollView} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
                         {/* Header */}
                         <View style={styles.header}>
                             <View>
@@ -484,11 +535,17 @@ export default function SpendingScreen() {
 
                         </BottomSheetScrollView>
                     </BottomSheet>
-                </View>
-            </BottomSheetModalProvider>
+
+                    <WithdrawConfirmSheet
+                        ref={withdrawConfirmRef}
+                        potName={pendingWithdraw?.potName}
+                        onConfirm={handleWithdrawReasonConfirm}
+                        onCancel={dismissWithdrawConfirm}
+                    />
+            </View>
             <KeyboardDoneBar nativeID={INPUT_ACCESSORY_ID} />
             <ProPaywallModal visible={paywallVisible} onClose={() => setPaywallVisible(false)} />
-        </GestureHandlerRootView>
+        </BottomSheetModalProvider>
     );
 }
 
