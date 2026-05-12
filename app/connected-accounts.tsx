@@ -43,6 +43,7 @@ import {
     syncBankConnections,
 } from '../lib/banking/trueLayer';
 import { supabase } from '../lib/supabase';
+import { confirmAction } from '../lib/webConfirm';
 
 const CARD_SURFACE = '#23303F';
 
@@ -281,7 +282,7 @@ export default function ConnectedAccountsScreen() {
 
     const handleDisconnect = (conn: BankConnection) => {
         if (conn.provider === 'manual') {
-            Alert.alert(
+            confirmAction(
                 'Remove manual cards',
                 'Remove this manual card tracker and its cards? This only deletes the manually entered card rows.',
                 [
@@ -306,7 +307,7 @@ export default function ConnectedAccountsScreen() {
             return;
         }
 
-        Alert.alert(
+        confirmAction(
             'Disconnect Bank',
             `Disconnect ${conn.institution_name ?? 'this connection'}?\n\nYour past transactions stay in Stash, but new ones will stop syncing.`,
             [

@@ -29,6 +29,7 @@ import {
     formatBalance,
     isCreditCard,
 } from '../../lib/banking/trueLayer';
+import { confirmAction } from '../../lib/webConfirm';
 
 const COLORS = {
     bg: '#111827',
@@ -362,7 +363,7 @@ export default function CreditCardDetailScreen() {
                 style: 'destructive',
                 onPress: () => {
                     if (isManual) {
-                        Alert.alert(
+                        confirmAction(
                             'Delete manual card',
                             'Delete this manually tracked card? This removes the card row from Stash.',
                             [
@@ -384,7 +385,7 @@ export default function CreditCardDetailScreen() {
                         );
                         return;
                     }
-                    Alert.alert(
+                    confirmAction(
                         'Disconnect bank',
                         'Disconnect this bank? Past transactions stay in Stash, but new ones will stop syncing.',
                         [
@@ -447,7 +448,7 @@ export default function CreditCardDetailScreen() {
         if (!account) return;
         const isManual = account.is_manual === true || account.bank_connections?.provider === 'manual';
         if (isManual) {
-            Alert.alert(
+            confirmAction(
                 'Delete manual card',
                 'Delete this manually tracked card? This removes the card row from Stash.',
                 [
@@ -469,7 +470,7 @@ export default function CreditCardDetailScreen() {
             );
             return;
         }
-        Alert.alert(
+        confirmAction(
             'Disconnect bank',
             'Disconnect this bank? Past transactions stay in Stash, but new ones will stop syncing.',
             [
