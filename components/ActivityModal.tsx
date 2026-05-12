@@ -1,4 +1,5 @@
-import { X } from 'lucide-react-native';
+import { useRouter } from 'expo-router';
+import { Users, X } from 'lucide-react-native';
 import React from 'react';
 import {
     ActivityIndicator,
@@ -35,6 +36,7 @@ export function ActivityModal({
     currencyCode,
     loading,
 }: ActivityModalProps) {
+    const router = useRouter();
 
     const formatDate = (dateString: string) => {
         const date = new Date(dateString);
@@ -44,25 +46,56 @@ export function ActivityModal({
         });
     };
 
-    const renderActivityItem = ({ item }: { item: ActivityItem }) => (
-        <View style={styles.activityItem}>
-            <View style={styles.activityLeft}>
-                <Text style={styles.activityEmoji}>{item.emoji}</Text>
-                <View style={styles.activityInfo}>
-                    <Text style={styles.activityDescription} numberOfLines={1}>
-                        {item.description}
+    const handleSplit = (item: ActivityItem) => {
+        // Pre-fill the split-bill create screen with this transaction's
+        // merchant + absolute amount. Only meaningful for outflows.
+        const amountAbs = Math.abs(item.amount);
+        onClose();
+        router.push({
+            pathname: '/split-bill/create',
+            params: {
+                merchant: item.description,
+                amount: amountAbs.toFixed(2),
+            },
+        } as never);
+    };
+
+    const renderActivityItem = ({ item }: { item: ActivityItem }) => {
+        const isOutflow = item.amount < 0;
+        return (
+            <View style={styles.activityItem}>
+                <View style={styles.activityLeft}>
+                    <Text style={styles.activityEmoji}>{item.emoji}</Text>
+                    <View style={styles.activityInfo}>
+                        <Text style={styles.activityDescription} numberOfLines={1}>
+                            {item.description}
+                        </Text>
+                        <Text style={styles.activityDate}>{formatDate(item.created_at)}</Text>
+                    </View>
+                </View>
+                <View style={styles.activityRight}>
+                    <Text style={[
+                        styles.activityAmount,
+                        isOutflow ? styles.amountNegative : styles.amountPositive,
+                    ]}>
+                        {isOutflow ? '-' : '+'}{formatMoney(Math.abs(item.amount), currencyCode as CurrencyCode)}
                     </Text>
-                    <Text style={styles.activityDate}>{formatDate(item.created_at)}</Text>
+                    {isOutflow ? (
+                        <Pressable
+                            onPress={() => handleSplit(item)}
+                            hitSlop={8}
+                            style={({ pressed }) => [styles.splitButton, pressed && styles.splitButtonPressed]}
+                            accessibilityRole="button"
+                            accessibilityLabel={`Split ${item.description}`}
+                        >
+                            <Users size={12} color="#10B981" />
+                            <Text style={styles.splitButtonText}>Split</Text>
+                        </Pressable>
+                    ) : null}
                 </View>
             </View>
-            <Text style={[
-                styles.activityAmount,
-                item.amount < 0 ? styles.amountNegative : styles.amountPositive
-            ]}>
-                {item.amount < 0 ? '-' : '+'}{formatMoney(Math.abs(item.amount), currencyCode as CurrencyCode)}
-            </Text>
-        </View>
-    );
+        );
+    };
 
     const chartConfig = {
         backgroundGradientFrom: '#111827',
@@ -219,11 +252,33 @@ const styles = StyleSheet.create({
         color: '#666666',
         fontFamily: 'Inter_400Regular',
     },
+    activityRight: {
+        alignItems: 'flex-end',
+        gap: 4,
+        marginLeft: 12,
+    },
     activityAmount: {
         fontSize: 15,
         fontWeight: '600',
         fontFamily: 'Inter_600SemiBold',
-        marginLeft: 12,
+    },
+    splitButton: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 4,
+        paddingHorizontal: 8,
+        paddingVertical: 4,
+        borderRadius: 12,
+        backgroundColor: 'rgba(16, 185, 129, 0.12)',
+        borderWidth: 1,
+        borderColor: 'rgba(16, 185, 129, 0.3)',
+    },
+    splitButtonPressed: { opacity: 0.7 },
+    splitButtonText: {
+        color: '#10B981',
+        fontSize: 11,
+        fontWeight: '600',
+        fontFamily: 'Inter_600SemiBold',
     },
     amountPositive: {
         color: '#10B981',

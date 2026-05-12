@@ -3,12 +3,13 @@
 // Create a split bill: title, total, currency, payee bank account, participants
 // (manual amounts or even-split). On create, share the invite link.
 
-import { Stack, useRouter } from 'expo-router';
+import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { ArrowLeft, Building2, Plus, Trash2, Users } from 'lucide-react-native';
 import { useEffect, useMemo, useState } from 'react';
 import {
     ActivityIndicator,
     Alert,
+    Keyboard,
     KeyboardAvoidingView,
     Platform,
     Pressable,
@@ -21,12 +22,33 @@ import {
     View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { useEdgeFunctionError } from '../../hooks/useEdgeFunctionError';
+import { buildShareMessage } from '../../lib/inviteLinks';
 import { createSplitBill } from '../../lib/splitBill';
 import { supabase } from '../../lib/supabase';
 
 const C = {
     bg: '#111827', surface: '#1F2937', surfaceAlt: '#0B1220', border: '#374151',
     text: '#F9FAFB', muted: '#9CA3AF', emerald: '#10B981', rose: '#EF4444',
+};
+
+const getMissingCreateRequirements = (
+    title: string,
+    totalNum: number,
+    namedParticipantCount: number,
+) => {
+    const missing: string[] = [];
+    if (title.trim() === '') missing.push('add a bill name');
+    if (totalNum <= 0) missing.push('set a total');
+    if (namedParticipantCount === 0) missing.push('add at least one name');
+    return missing;
+};
+
+const getCreateButtonLabel = (missing: string[]) => {
+    if (missing.length === 0) return 'Create & share';
+    if (missing.includes('add a bill name')) return 'Add a bill name';
+    if (missing.includes('set a total')) return 'Set a total';
+    return 'Add at least one name';
 };
 
 interface ParticipantDraft {
@@ -41,8 +63,20 @@ interface BankAccountOption {
 
 export default function CreateSplitBillScreen() {
     const router = useRouter();
-    const [title, setTitle] = useState('');
-    const [total, setTotal] = useState('');
+    const handleEdgeError = useEdgeFunctionError();
+    // Pre-fill from query params so callers (e.g. "Split this" buttons in
+    // the activity feed or post-expense flow) can hand the user a started
+    // form instead of a blank one.
+    const { merchant: merchantParam, amount: amountParam } = useLocalSearchParams<{
+        merchant?: string;
+        amount?: string;
+    }>();
+    const [title, setTitle] = useState(
+        typeof merchantParam === 'string' ? merchantParam : '',
+    );
+    const [total, setTotal] = useState(
+        typeof amountParam === 'string' ? amountParam : '',
+    );
     const [currency, setCurrency] = useState('GBP');
     const [evenSplit, setEvenSplit] = useState(true);
     const [participants, setParticipants] = useState<ParticipantDraft[]>([
@@ -80,6 +114,14 @@ export default function CreateSplitBillScreen() {
         return participants.map((p) => ({ ...p, amount: each.toFixed(2) }));
     }, [evenSplit, totalNum, participants]);
 
+    const namedParticipantCount = computedParticipants.filter((p) => p.contactName.trim()).length;
+    const missingCreateRequirements = getMissingCreateRequirements(title, totalNum, namedParticipantCount);
+    const isCreateBlocked = missingCreateRequirements.length > 0;
+    const createButtonLabel = getCreateButtonLabel(missingCreateRequirements);
+    const createHelperText = isCreateBlocked
+        ? `${missingCreateRequirements.join(', ')} to create a split bill.`
+        : null;
+
     const updateParticipant = (i: number, patch: Partial<ParticipantDraft>) => {
         setParticipants((prev) => prev.map((p, idx) => idx === i ? { ...p, ...patch } : p));
     };
@@ -94,33 +136,52 @@ export default function CreateSplitBillScreen() {
     };
 
     const handleCreate = async () => {
-        if (!title.trim()) return Alert.alert('Missing title', 'Give the bill a name.');
-        if (totalNum <= 0) return Alert.alert('Invalid total', 'Total must be greater than 0.');
-
-        const cleanParts = computedParticipants
-            .filter((p) => p.contactName.trim())
-            .map((p) => ({
-                contactName: p.contactName.trim(),
-                amountOwed: parseFloat(p.amount) || 0,
-            }));
-
-        if (cleanParts.length === 0) {
-            return Alert.alert('No participants', 'Add at least one person.');
-        }
-        if (cleanParts.some((p) => p.amountOwed <= 0)) {
-            return Alert.alert('Invalid amount', 'Each participant must owe more than 0.');
-        }
-
-        const sum = cleanParts.reduce((s, p) => s + p.amountOwed, 0);
-        if (Math.abs(sum - totalNum) > 0.01) {
-            return Alert.alert(
-                'Amounts don\'t match',
-                `Participants total ${sum.toFixed(2)} but the bill is ${totalNum.toFixed(2)}.`,
-            );
-        }
-
-        setSubmitting(true);
         try {
+            if (!title.trim()) {
+                console.warn('[split-bill] bailout:', 'missing_title');
+                Keyboard.dismiss();
+                Alert.alert('Missing title', 'Give the bill a name.');
+                return;
+            }
+            if (totalNum <= 0) {
+                console.warn('[split-bill] bailout:', 'invalid_total');
+                Keyboard.dismiss();
+                Alert.alert('Invalid total', 'Total must be greater than 0.');
+                return;
+            }
+
+            const cleanParts = computedParticipants
+                .filter((p) => p.contactName.trim())
+                .map((p) => ({
+                    contactName: p.contactName.trim(),
+                    amountOwed: parseFloat(p.amount) || 0,
+                }));
+
+            if (cleanParts.length === 0) {
+                console.warn('[split-bill] bailout:', 'no_participants');
+                Keyboard.dismiss();
+                Alert.alert('No participants', 'Add at least one person.');
+                return;
+            }
+            if (cleanParts.some((p) => p.amountOwed <= 0)) {
+                console.warn('[split-bill] bailout:', 'invalid_participant_amount');
+                Keyboard.dismiss();
+                Alert.alert('Invalid amount', 'Each participant must owe more than 0.');
+                return;
+            }
+
+            const sum = cleanParts.reduce((s, p) => s + p.amountOwed, 0);
+            if (Math.abs(sum - totalNum) > 0.01) {
+                console.warn('[split-bill] bailout:', 'participant_total_mismatch');
+                Keyboard.dismiss();
+                Alert.alert(
+                    'Amounts don\'t match',
+                    `Participants total ${sum.toFixed(2)} but the bill is ${totalNum.toFixed(2)}.`,
+                );
+                return;
+            }
+
+            setSubmitting(true);
             const result = await createSplitBill({
                 title: title.trim(),
                 totalAmount: totalNum,
@@ -129,15 +190,23 @@ export default function CreateSplitBillScreen() {
                 participants: cleanParts,
             });
 
-            const inviteUrl = `stashai://join-split/${result.inviteCode}`;
-            await Share.share({
-                message: `Join my split bill "${title}" on Stash AI:\n${inviteUrl}\n\nOr enter code ${result.inviteCode}`,
-            });
+            try {
+                await Share.share({
+                    message: buildShareMessage({
+                        kind: 'split',
+                        code: result.inviteCode,
+                        title: title.trim(),
+                    }),
+                });
+            } catch (shareErr) {
+                console.error('[split-bill] share failed:', shareErr);
+            }
 
             router.replace(`/split-bill/${result.billId}`);
         } catch (err) {
-            const msg = err instanceof Error ? err.message : 'Could not create bill.';
-            Alert.alert('Failed', msg);
+            console.error('[split-bill] create failed:', err);
+            Keyboard.dismiss();
+            handleEdgeError(err, { title: 'Could not create bill' });
         } finally {
             setSubmitting(false);
         }
@@ -262,16 +331,17 @@ export default function CreateSplitBillScreen() {
                     )}
 
                     <Pressable
-                        style={[styles.submitBtn, submitting && { opacity: 0.6 }]}
+                        style={[styles.submitBtn, (submitting || isCreateBlocked) && { opacity: 0.6 }]}
                         onPress={handleCreate}
-                        disabled={submitting}
+                        disabled={submitting || isCreateBlocked}
                     >
                         {submitting ? (
                             <ActivityIndicator color={C.bg} />
                         ) : (
-                            <Text style={styles.submitBtnText}>Create &amp; share</Text>
+                            <Text style={styles.submitBtnText}>{createButtonLabel}</Text>
                         )}
                     </Pressable>
+                    {createHelperText && <Text style={styles.submitHelper}>{createHelperText}</Text>}
                 </ScrollView>
             </KeyboardAvoidingView>
         </SafeAreaView>
@@ -317,4 +387,5 @@ const styles = StyleSheet.create({
         marginTop: 24,
     },
     submitBtnText: { color: C.bg, fontSize: 15, fontWeight: '700' },
+    submitHelper: { color: C.muted, fontSize: 12, lineHeight: 18, textAlign: 'center', marginTop: -4 },
 });

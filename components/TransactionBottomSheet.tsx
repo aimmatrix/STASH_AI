@@ -1,6 +1,7 @@
 import BottomSheet, { BottomSheetScrollView, BottomSheetTextInput } from '@gorhom/bottom-sheet';
+import { useRouter } from 'expo-router';
 import * as Haptics from 'expo-haptics';
-import { WifiOff } from 'lucide-react-native';
+import { Users, WifiOff } from 'lucide-react-native';
 import { forwardRef, useState } from 'react';
 import {
     ActivityIndicator,
@@ -43,6 +44,8 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
         const [selectedCategory, setSelectedCategory] = useState('Food');
         const [loading, setLoading] = useState(false);
         const [siriSheetOpen, setSiriSheetOpen] = useState(false);
+        const [splitWithOthers, setSplitWithOthers] = useState(false);
+        const router = useRouter();
         const { user } = useAuth();
         const siriNudge = useFeatureNudge(NUDGE_KEYS.siriQuickExpense, {
             enabled: Platform.OS === 'ios',
@@ -238,10 +241,16 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
                 // Success Haptic
                 await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
 
+                // Capture pre-reset values for the optional split-bill handoff.
+                const handoffMerchant = merchant.trim();
+                const handoffAmount = amountValue;
+                const shouldHandoffToSplit = splitWithOthers;
+
                 // Reset form
                 setAmount('');
                 setMerchant('');
                 setSelectedCategory('Food');
+                setSplitWithOthers(false);
                 setLoading(false);
 
                 // Notify parent to refresh
@@ -250,6 +259,18 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
                 // Close bottom sheet
                 if (ref && typeof ref !== 'function' && ref.current) {
                     ref.current.close();
+                }
+
+                // If the user opted to split this expense, hand off to the
+                // split-bill create flow with the merchant + amount prefilled.
+                if (shouldHandoffToSplit) {
+                    router.push({
+                        pathname: '/split-bill/create',
+                        params: {
+                            merchant: handoffMerchant,
+                            amount: handoffAmount.toFixed(2),
+                        },
+                    } as never);
                 }
             } catch (err) {
                 // Surface the real error so users + Sentry can act on it.
@@ -375,6 +396,31 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
                             </Text>
                         </View>
                     )}
+
+                    {/* Split-with-others toggle. When on, we save the expense
+                        then hand off to /split-bill/create with merchant +
+                        amount prefilled so the user lands on a started form. */}
+                    {isOnline ? (
+                        <Pressable
+                            onPress={() => setSplitWithOthers((v) => !v)}
+                            style={[styles.splitToggle, splitWithOthers && styles.splitToggleActive]}
+                            accessibilityRole="switch"
+                            accessibilityState={{ checked: splitWithOthers }}
+                            accessibilityLabel="Split this expense with others"
+                        >
+                            <Users size={16} color={splitWithOthers ? '#10B981' : '#9CA3AF'} />
+                            <View style={{ flex: 1 }}>
+                                <Text style={[styles.splitToggleTitle, splitWithOthers && styles.splitToggleTitleActive]}>
+                                    Split this with others
+                                </Text>
+                                <Text style={styles.splitToggleHint}>
+                                    {splitWithOthers
+                                        ? "After saving we'll open the split-bill flow with this amount prefilled."
+                                        : 'Save the expense and create a split bill in one tap.'}
+                                </Text>
+                            </View>
+                        </Pressable>
+                    ) : null}
 
                     {/* Submit Button */}
                     <Pressable
@@ -540,6 +586,34 @@ const styles = StyleSheet.create({
         flex: 1,
         fontSize: 13,
         color: '#F59E0B',
+        fontFamily: 'Inter_400Regular',
+    },
+    splitToggle: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 10,
+        backgroundColor: '#111827',
+        borderRadius: 12,
+        borderWidth: 1,
+        borderColor: '#222222',
+        paddingHorizontal: 14,
+        paddingVertical: 12,
+    },
+    splitToggleActive: {
+        borderColor: '#10B981',
+        backgroundColor: '#0D2B23',
+    },
+    splitToggleTitle: {
+        color: '#E5E7EB',
+        fontSize: 14,
+        fontWeight: '600',
+        fontFamily: 'Inter_600SemiBold',
+    },
+    splitToggleTitleActive: { color: '#10B981' },
+    splitToggleHint: {
+        color: '#9CA3AF',
+        fontSize: 11,
+        marginTop: 2,
         fontFamily: 'Inter_400Regular',
     },
 });
