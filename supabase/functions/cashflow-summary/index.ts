@@ -551,10 +551,24 @@ Deno.serve(async (req: Request) => {
         console.error('[cashflow-summary] error:', err instanceof Error ? err.message : err);
         if (err instanceof AuthError) {
             if (err.status === 402) {
-                return authErrorResponse(new AuthError(401, err.message), cors);
+                // Surface as 402 + pro_required so the client paywall handler
+                // (hooks/useEdgeFunctionError) routes the user to /upgrade.
+                return json({
+                    error: 'This is a Pro feature. Upgrade to Stash Pro to see your cashflow summary.',
+                    code: 'pro_required',
+                }, 402, req);
+            }
+            if (err.status === 401) {
+                return json({
+                    error: err.message || 'Please sign in again.',
+                    code: 'auth_error',
+                }, 401, req);
             }
             return authErrorResponse(err, cors);
         }
-        return json({ error: err instanceof Error ? err.message : 'Internal error' }, 500, req);
+        return json({
+            error: err instanceof Error ? err.message : 'Internal error',
+            code: 'internal_error',
+        }, 500, req);
     }
 });

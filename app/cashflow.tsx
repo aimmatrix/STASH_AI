@@ -18,8 +18,9 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { CATEGORY_COLORS, CATEGORY_EMOJIS } from '../constants/Categories';
 import { useAuth } from '../context/AuthContext';
 import { useCurrency } from '../context/CurrencyContext';
+import { useEdgeFunctionError } from '../hooks/useEdgeFunctionError';
 import { formatBalance } from '../lib/banking/trueLayer';
-import { supabase } from '../lib/supabase';
+import { invokeEdgeFunction } from '../lib/edgeFunctions';
 
 const COLORS = {
     bg: '#111827',
@@ -92,6 +93,7 @@ export default function CashflowScreen() {
     const { user } = useAuth();
     const { currencyCode } = useCurrency();
     const currency = currencyCode ?? 'GBP';
+    const handleEdgeError = useEdgeFunctionError();
 
     const [cycle, setCycle] = useState<CashflowCycle>('current');
     const [summary, setSummary] = useState<CashflowSummary | null>(null);
@@ -114,22 +116,24 @@ export default function CashflowScreen() {
             else setLoading(true);
             setError(null);
             try {
-                const { data: fnData, error: fnError } = await supabase.functions.invoke<CashflowSummary>(
+                const fnData = await invokeEdgeFunction<CashflowSummary>(
                     'cashflow-summary',
-                    { body: { cycle } },
+                    { cycle },
                 );
-                if (fnError) throw new Error(fnError.message || 'Failed to load cashflow summary');
-                if (!fnData) throw new Error('Failed to load cashflow summary');
                 setSummary(fnData);
             } catch (e) {
                 setError(e instanceof Error ? e.message : 'Failed to load cashflow summary');
                 if (!isPull) setSummary(null);
+                // Surface paywall / re-login on the structured codes from the
+                // edge function. Silently no-op on transient network errors —
+                // the inline error string above tells the user to retry.
+                handleEdgeError(e, { title: 'Cashflow unavailable' });
             } finally {
                 setLoading(false);
                 setRefreshing(false);
             }
         },
-        [cycle, user?.id],
+        [cycle, user?.id, handleEdgeError],
     );
 
     useEffect(() => {

@@ -18,7 +18,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
-import { supabase } from '../lib/supabase';
+import { invokeEdgeFunction } from '../lib/edgeFunctions';
 
 /** Canonical response shape returned by the `cashflow-summary` edge function. */
 export interface CashflowSummary {
@@ -132,26 +132,13 @@ export function useCashflowSummary(
             setError(null);
 
             try {
-                const { data: fnData, error: fnError } = await supabase.functions.invoke<CashflowSummary>(
+                const fnData = await invokeEdgeFunction<CashflowSummary>(
                     'cashflow-summary',
-                    { body: { cycle } },
+                    { cycle },
                 );
 
                 // Bail if the caller has moved on to a different (userId, cycle).
                 if (activeKeyRef.current !== key) return;
-
-                if (fnError) {
-                    // Preserve previously-successful data on error.
-                    setError(fnError.message || 'Failed to load cashflow summary');
-                    setLoading(false);
-                    return;
-                }
-
-                if (!fnData) {
-                    setError('Failed to load cashflow summary');
-                    setLoading(false);
-                    return;
-                }
 
                 cache.set(key, { data: fnData, timestamp: Date.now() });
                 setData(fnData);
