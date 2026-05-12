@@ -7,6 +7,8 @@ export interface DebtPaymentResult {
     newDebtBalance?: number;
     newWalletBalance?: number | null;
     newAccountMinor?: number | null;
+    /** True when this payment cleared the debt and we deleted the pot. */
+    paidOff?: boolean;
 }
 
 const ERROR_MESSAGES: Record<string, string> = {
@@ -83,11 +85,27 @@ export async function payDebt(opts: {
         console.warn('[payDebt] transaction log failed:', txError.message);
     }
 
+    let paidOff = false;
+    if (newPotAmount <= 0.005) {
+        // Debt fully paid — remove the pot so the dashboard stops showing it.
+        const { error: delErr } = await supabase
+            .from('pots')
+            .delete()
+            .eq('id', potId)
+            .eq('user_id', userId);
+        if (delErr) {
+            console.warn('[payDebt] cleanup delete failed:', delErr.message);
+        } else {
+            paidOff = true;
+        }
+    }
+
     return {
         success: true,
         actualAmount,
         newDebtBalance: newPotAmount,
         newWalletBalance,
         newAccountMinor,
+        paidOff,
     };
 }

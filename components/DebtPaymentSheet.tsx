@@ -137,6 +137,12 @@ export const DebtPaymentSheet = forwardRef<DebtPaymentSheetRef, DebtPaymentSheet
             await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
             onPaid();
             setVisible(false);
+            if (result.paidOff) {
+                Alert.alert(
+                    `${debt.name} paid off 🎉`,
+                    'Removed from your debts.',
+                );
+            }
         }, [user?.id, debt, amount, source, onPaid]);
 
         return (
