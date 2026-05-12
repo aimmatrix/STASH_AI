@@ -41,7 +41,6 @@ interface ProfileRow {
     pay_frequency: string | null;
     monthly_income: number | string | null;
     stretch_horizon_days: number | null;
-    income_estimate: number | string | null;
     currency_code: string | null;
 }
 
@@ -556,7 +555,7 @@ Deno.serve(async (req: Request) => {
         const { data: profile, error: profileErr } = await ctx.serviceClient
             .from('profiles')
             .select(
-                'id, pay_day, next_payday, working_days_only, pay_frequency, monthly_income, stretch_horizon_days, income_estimate, currency_code',
+                'id, pay_day, next_payday, working_days_only, pay_frequency, monthly_income, stretch_horizon_days, currency_code',
             )
             .eq('id', ctx.user.id)
             .maybeSingle();
@@ -596,11 +595,7 @@ Deno.serve(async (req: Request) => {
         const actualIncomeMinor = incomeTxs.reduce((sum, tx) => sum + Math.round(asNumber(tx.amount) * 100), 0);
         const totalExpenseMinor = expenseTxs.reduce((sum, tx) => sum + Math.round(Math.abs(asNumber(tx.amount)) * 100), 0);
 
-        const expectedBase = asNumber(
-            profile.monthly_income != null
-                ? profile.monthly_income
-                : profile.income_estimate,
-        );
+        const expectedBase = asNumber(profile.monthly_income ?? 0);
         const expectedMinor = Math.round(Math.max(0, expectedBase) * 100);
 
         const byCategory = buildCategoryBreakdown(expenseTxs, totalExpenseMinor);
