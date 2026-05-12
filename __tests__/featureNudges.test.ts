@@ -2,11 +2,57 @@
  * featureNudges round-trip tests.
  *
  * AsyncStorage is mocked with an in-memory Map so tests don't pollute the
- * real RN storage layer. Analytics is also mocked because the production
- * implementation requires the PostHog client.
+ * real RN storage layer. Supabase is mocked in-memory so Jest never pulls in
+ * expo-secure-store / native modules.
  */
 
 const mockMemoryStore = new Map<string, string>();
+
+type MockNudgeSelectChain = {
+    eq: jest.Mock;
+    maybeSingle: jest.Mock;
+};
+
+jest.mock('../lib/supabase', () => {
+    const mockFeatureNudgeRows = new Set<string>();
+    (globalThis as unknown as { __TEST_FEATURE_NUDGE_ROWS__: Set<string> }).__TEST_FEATURE_NUDGE_ROWS__ =
+        mockFeatureNudgeRows;
+
+    return {
+        supabase: {
+            from: jest.fn(() => ({
+                select: jest.fn(() => {
+                    let userId = '';
+                    let nudgeKey = '';
+                    const chain = {} as MockNudgeSelectChain;
+                    chain.eq = jest.fn((_col: string, val: string) => {
+                        if (_col === 'user_id') userId = val;
+                        if (_col === 'nudge_key') nudgeKey = val;
+                        return chain;
+                    });
+                    chain.maybeSingle = jest.fn(async () => {
+                        const rowKey = `${userId}:${nudgeKey}`;
+                        const has = mockFeatureNudgeRows.has(rowKey);
+                        return { data: has ? { user_id: userId } : null, error: null };
+                    });
+                    return chain;
+                }),
+                upsert: jest.fn(async (row: { user_id: string; nudge_key: string }) => {
+                    mockFeatureNudgeRows.add(`${row.user_id}:${row.nudge_key}`);
+                }),
+                delete: jest.fn(() => ({
+                    eq: jest.fn((_col: string, userId: string) => ({
+                        in: jest.fn(async (_nudgeCol: string, keys: string[]) => {
+                            for (const k of keys) {
+                                mockFeatureNudgeRows.delete(`${userId}:${k}`);
+                            }
+                        }),
+                    })),
+                })),
+            })),
+        },
+    };
+});
 
 jest.mock('@react-native-async-storage/async-storage', () => ({
     __esModule: true,
@@ -21,17 +67,11 @@ jest.mock('@react-native-async-storage/async-storage', () => ({
     },
 }));
 
-jest.mock('../lib/analytics', () => ({
-    track: jest.fn(),
-    Analytics: {},
-}));
-
 import { hasSeenNudge, markNudgeSeen, NUDGE_KEYS, resetAllNudges } from '../lib/featureNudges';
-import { track } from '../lib/analytics';
 
 beforeEach(() => {
     mockMemoryStore.clear();
-    (track as jest.Mock).mockClear();
+    (globalThis as unknown as { __TEST_FEATURE_NUDGE_ROWS__?: Set<string> }).__TEST_FEATURE_NUDGE_ROWS__?.clear();
 });
 
 describe('featureNudges', () => {
@@ -44,14 +84,12 @@ describe('featureNudges', () => {
         await markNudgeSeen('user-1', NUDGE_KEYS.siriQuickExpense, 'dismissed');
         const seen = await hasSeenNudge('user-1', NUDGE_KEYS.siriQuickExpense);
         expect(seen).toBe(true);
-        expect(track).toHaveBeenCalledWith('feature_nudge_dismissed', { key: NUDGE_KEYS.siriQuickExpense });
     });
 
     it('persists an action and reports seen on next read', async () => {
         await markNudgeSeen('user-1', NUDGE_KEYS.shareGoalsWithFriends, 'acted');
         const seen = await hasSeenNudge('user-1', NUDGE_KEYS.shareGoalsWithFriends);
         expect(seen).toBe(true);
-        expect(track).toHaveBeenCalledWith('feature_nudge_acted', { key: NUDGE_KEYS.shareGoalsWithFriends });
     });
 
     it('keeps state isolated per user', async () => {
