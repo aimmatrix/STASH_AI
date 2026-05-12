@@ -26,6 +26,7 @@ import { SubscriptionToast } from '../../components/SubscriptionToast';
 import SwipeQueue from '../../components/SwipeQueue';
 import { DashboardTutorial } from '../../components/DashboardTutorial';
 import { DebtBottomSheet } from '../../components/DebtBottomSheet';
+import { SolonImpulseModal } from '../../components/SolonImpulseModal';
 import { TransactionBottomSheet } from '../../components/TransactionBottomSheet';
 import { WeeklyRecapModal } from '../../components/WeeklyRecapModal';
 import { NotificationPrePrompt } from '../../components/NotificationPrePrompt';
@@ -174,6 +175,7 @@ export default function DashboardScreen() {
   const { isOnline } = useNetwork();
   const bottomSheetRef = useRef<BottomSheet>(null);
   const debtSheetRef = useRef<BottomSheet>(null);
+  const [solonImpulseVisible, setSolonImpulseVisible] = useState(false);
   const aiWhisperRef = useRef<AIWhisperRef>(null);
   const [shakePromptVisible, setShakePromptVisible] = useState(false);
   const [weeklyRecapVisible, setWeeklyRecapVisible] = useState(false);
@@ -713,6 +715,18 @@ export default function DashboardScreen() {
             </View>
           </ScrollView>
           <Pressable
+            style={styles.fabTertiary}
+            onPress={() => {
+              Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+              setSolonImpulseVisible(true);
+            }}
+            accessible
+            accessibilityRole="button"
+            accessibilityLabel="Ask Solon about an impulsive purchase"
+          >
+            <Text style={styles.fabTertiaryText}>⚖ Impulse?</Text>
+          </Pressable>
+          <Pressable
             style={styles.fabSecondary}
             onPress={handleOpenDebtSheet}
             accessible
@@ -735,6 +749,11 @@ export default function DashboardScreen() {
           </Pressable>
           <TransactionBottomSheet ref={bottomSheetRef} onTransactionAdded={handleTransactionAdded} currencySymbol={currencySymbol} />
           <DebtBottomSheet ref={debtSheetRef} onDebtAdded={handleDebtAdded} currencySymbol={currencySymbol} />
+          <SolonImpulseModal
+            visible={solonImpulseVisible}
+            onClose={() => setSolonImpulseVisible(false)}
+            currencySymbol={currencySymbol}
+          />
         </View>
       </BottomSheetModalProvider>
     </GestureHandlerRootView>
@@ -1290,6 +1309,11 @@ export default function DashboardScreen() {
 
           {/* Debt Bottom Sheet — parallel to Add Transaction. */}
           <DebtBottomSheet ref={debtSheetRef} onDebtAdded={handleDebtAdded} currencySymbol={currencySymbol} />
+          <SolonImpulseModal
+            visible={solonImpulseVisible}
+            onClose={() => setSolonImpulseVisible(false)}
+            currencySymbol={currencySymbol}
+          />
 
           {/* Bank Import Modal */}
           <Modal
@@ -2033,6 +2057,31 @@ const styles = StyleSheet.create({
   },
   fabSecondaryText: {
     color: '#10B981',
+    fontSize: 13,
+    fontWeight: '700',
+    fontFamily: 'Inter_700Bold',
+  },
+  fabTertiary: {
+    position: 'absolute',
+    bottom: 152,
+    right: 20,
+    minHeight: 40,
+    paddingHorizontal: 16,
+    borderRadius: 22,
+    backgroundColor: '#1F2937',
+    borderWidth: 1,
+    borderColor: '#374151',
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexDirection: 'row',
+    elevation: 6,
+    shadowColor: '#000000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.3,
+    shadowRadius: 6,
+  },
+  fabTertiaryText: {
+    color: '#F59E0B',
     fontSize: 13,
     fontWeight: '700',
     fontFamily: 'Inter_700Bold',
