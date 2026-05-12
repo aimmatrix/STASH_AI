@@ -1,6 +1,6 @@
 import BottomSheet, { BottomSheetScrollView, BottomSheetTextInput } from '@gorhom/bottom-sheet';
 import * as Haptics from 'expo-haptics';
-import { Check, Wallet } from 'lucide-react-native';
+import { Check, Wallet, X } from 'lucide-react-native';
 import { forwardRef, useCallback, useEffect, useMemo, useState } from 'react';
 import {
     ActivityIndicator,
@@ -128,7 +128,8 @@ export const DebtPaymentSheet = forwardRef<BottomSheet, DebtPaymentSheetProps>(
             <BottomSheet
                 ref={ref}
                 index={-1}
-                snapPoints={['70%']}
+                snapPoints={['100%']}
+                topInset={0}
                 enablePanDownToClose
                 onChange={handleSheetChange}
                 backgroundStyle={styles.sheetBg}
@@ -136,6 +137,21 @@ export const DebtPaymentSheet = forwardRef<BottomSheet, DebtPaymentSheetProps>(
                 keyboardBehavior="interactive"
                 keyboardBlurBehavior="restore"
             >
+                <View style={styles.headerRow}>
+                    <Pressable
+                        onPress={() => {
+                            if (ref && typeof ref !== 'function' && ref.current) ref.current.close();
+                        }}
+                        hitSlop={12}
+                        style={styles.closeBtn}
+                        accessibilityRole="button"
+                        accessibilityLabel="Close payment sheet"
+                    >
+                        <X color="#9CA3AF" size={22} />
+                    </Pressable>
+                    <Text style={styles.headerTitle}>Log payment</Text>
+                    <View style={{ width: 22 }} />
+                </View>
                 <BottomSheetScrollView contentContainerStyle={styles.content}>
                     {debt ? (
                         <>
@@ -258,6 +274,27 @@ function SourceRow({ label, sub, icon, active, onPress }: SourceRowProps) {
 const styles = StyleSheet.create({
     sheetBg: { backgroundColor: '#1F2937' },
     handle: { backgroundColor: '#666666' },
+    headerRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        paddingHorizontal: 18,
+        paddingVertical: 10,
+        borderBottomWidth: StyleSheet.hairlineWidth,
+        borderBottomColor: '#374151',
+    },
+    headerTitle: {
+        color: '#FFFFFF',
+        fontSize: 15,
+        fontWeight: '700',
+        fontFamily: 'Inter_700Bold',
+    },
+    closeBtn: {
+        width: 22,
+        height: 22,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
     content: { padding: 20, gap: 14, paddingBottom: 40 },
     title: {
         fontSize: 22,
