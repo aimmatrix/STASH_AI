@@ -13,6 +13,7 @@ import { Flame, Snowflake } from 'lucide-react-native';
 import { useCallback, useState } from 'react';
 import {
     ActivityIndicator,
+    Alert,
     LayoutAnimation,
     Platform,
     Pressable,
@@ -56,6 +57,7 @@ export function DebtSummaryCard({
             setSavingId(null);
             if (error) {
                 console.warn('[DebtSummaryCard] strategy update failed:', error.message);
+                Alert.alert('Could not update strategy', error.message);
                 return;
             }
             onUpdate();

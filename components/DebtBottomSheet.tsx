@@ -9,6 +9,7 @@
 
 import BottomSheet, { BottomSheetScrollView, BottomSheetTextInput } from '@gorhom/bottom-sheet';
 import * as Haptics from 'expo-haptics';
+import { Check } from 'lucide-react-native';
 import { forwardRef, useState } from 'react';
 import {
     ActivityIndicator,
@@ -30,12 +31,24 @@ interface DebtBottomSheetProps {
 
 const DEBT_INPUT_ACCESSORY_ID = 'debtBottomSheetInputs';
 
+type PayoffStrategy = 'avalanche' | 'snowball';
+
+const PAYOFF_STRATEGIES: Array<{
+    value: PayoffStrategy;
+    label: string;
+    detail: string;
+}> = [
+    { value: 'avalanche', label: 'Avalanche', detail: 'Highest APR first' },
+    { value: 'snowball', label: 'Snowball', detail: 'Smallest balance first' },
+];
+
 export const DebtBottomSheet = forwardRef<BottomSheet, DebtBottomSheetProps>(
     function DebtBottomSheet({ onDebtAdded, currencySymbol = '$' }, ref) {
         const [name, setName] = useState('');
         const [balance, setBalance] = useState('');
         const [interestRate, setInterestRate] = useState('');
         const [minimumPayment, setMinimumPayment] = useState('');
+        const [strategy, setStrategy] = useState<PayoffStrategy>('avalanche');
         const [loading, setLoading] = useState(false);
         const { user } = useAuth();
 
@@ -44,6 +57,7 @@ export const DebtBottomSheet = forwardRef<BottomSheet, DebtBottomSheetProps>(
             setBalance('');
             setInterestRate('');
             setMinimumPayment('');
+            setStrategy('avalanche');
         };
 
         const handleSubmit = async () => {
@@ -86,7 +100,7 @@ export const DebtBottomSheet = forwardRef<BottomSheet, DebtBottomSheetProps>(
                     amount_locked: balanceValue,
                     interest_rate: rateValue,
                     minimum_payment: minPaymentValue,
-                    strategy: 'avalanche', // sensible default — user can flip on the Debt card
+                    strategy,
                     created_at: new Date().toISOString(),
                 });
 
@@ -212,6 +226,38 @@ export const DebtBottomSheet = forwardRef<BottomSheet, DebtBottomSheetProps>(
                         </Text>
                     </View>
 
+                    <View style={styles.inputGroup}>
+                        <Text style={styles.label}>Payoff strategy</Text>
+                        <View style={styles.strategyChipRow}>
+                            {PAYOFF_STRATEGIES.map(item => {
+                                const active = strategy === item.value;
+                                return (
+                                    <Pressable
+                                        key={item.value}
+                                        onPress={() => setStrategy(item.value)}
+                                        style={[
+                                            styles.strategyChip,
+                                            active && styles.strategyChipActive,
+                                        ]}
+                                        accessibilityRole="button"
+                                        accessibilityState={{ selected: active }}
+                                        accessibilityLabel={`${item.label}: ${item.detail}`}
+                                    >
+                                        {active ? <Check size={13} color="#FFFFFF" /> : null}
+                                        <Text
+                                            style={[
+                                                styles.strategyChipText,
+                                                active && styles.strategyChipTextActive,
+                                            ]}
+                                        >
+                                            {item.label} — {item.detail}
+                                        </Text>
+                                    </Pressable>
+                                );
+                            })}
+                        </View>
+                    </View>
+
                     <Pressable
                         style={[styles.button, loading && styles.buttonDisabled]}
                         onPress={handleSubmit}
@@ -323,6 +369,35 @@ const styles = StyleSheet.create({
         paddingRight: 16,
         fontWeight: '600',
         fontFamily: 'Inter_600SemiBold',
+    },
+    strategyChipRow: {
+        flexDirection: 'row',
+        flexWrap: 'wrap',
+        gap: 8,
+    },
+    strategyChip: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 6,
+        paddingHorizontal: 12,
+        paddingVertical: 9,
+        borderRadius: 999,
+        borderWidth: 1,
+        borderColor: '#374151',
+        backgroundColor: '#111827',
+    },
+    strategyChipActive: {
+        backgroundColor: '#10B981',
+        borderColor: '#10B981',
+    },
+    strategyChipText: {
+        color: '#9CA3AF',
+        fontSize: 13,
+        fontWeight: '700',
+        fontFamily: 'Inter_600SemiBold',
+    },
+    strategyChipTextActive: {
+        color: '#FFFFFF',
     },
     button: {
         backgroundColor: '#10B981',
