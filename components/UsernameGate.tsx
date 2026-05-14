@@ -28,6 +28,7 @@ type Status =
     | { kind: 'available' }
     | { kind: 'taken'; suggestions: string[] }
     | { kind: 'reserved' }
+    | { kind: 'cooldown'; message: string }
     | { kind: 'network_error' };
 
 const FORMAT_MESSAGES: Record<'too_short' | 'too_long' | 'bad_chars', string> = {
@@ -104,6 +105,8 @@ export function UsernameForm({ mode, onSuccess, onCancel, onSignOut }: Props) {
             setStatus({ kind: 'reserved' });
         } else if (res.code === 'invalid') {
             setStatus({ kind: 'invalid', reason: 'bad_chars' });
+        } else if (res.code === 'cooldown') {
+            setStatus({ kind: 'cooldown', message: res.message ?? 'You can change your username again in 7 days.' });
         } else {
             setStatus({ kind: 'network_error' });
         }
@@ -183,6 +186,9 @@ function StatusRow({ status, onPickSuggestion }: { status: Status; onPickSuggest
     }
     if (status.kind === 'reserved') {
         return <Text style={styles.statusError}>That name is reserved — pick another</Text>;
+    }
+    if (status.kind === 'cooldown') {
+        return <Text style={styles.statusError}>{status.message}</Text>;
     }
     if (status.kind === 'network_error') {
         return <Text style={styles.statusMuted}>Couldn't check availability — tap Save to try anyway</Text>;
