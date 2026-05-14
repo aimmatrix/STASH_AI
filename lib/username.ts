@@ -5,6 +5,8 @@
 // land below. Server is the source of truth for format, reserved names,
 // uniqueness, and cooldown — these client-side helpers are UX polish only.
 
+import { supabase } from './supabase';
+
 export type FormatError = 'too_short' | 'too_long' | 'bad_chars';
 
 export type FormatResult =
@@ -83,4 +85,54 @@ export function suggestUsernames(desired: string, userId: string): string[] {
     }
 
     return [s1.slice(0, 20), s2.slice(0, 20), s3.slice(0, 20)];
+}
+
+// ---------------------------------------------------------------------------
+// Supabase RPC wrappers
+// ---------------------------------------------------------------------------
+
+export type AvailabilityReason = 'invalid' | 'reserved' | 'taken' | 'unauthenticated' | 'network_error';
+
+export type AvailabilityResult =
+    | { available: true }
+    | { available: false; reason: AvailabilityReason };
+
+export async function checkUsernameAvailable(input: string): Promise<AvailabilityResult> {
+    try {
+        const { data, error } = await supabase.rpc('check_username_available', { p_username: input });
+        if (error || !data) return { available: false, reason: 'network_error' };
+        if (data.available === true) return { available: true };
+        return { available: false, reason: (data.reason ?? 'network_error') as AvailabilityReason };
+    } catch {
+        return { available: false, reason: 'network_error' };
+    }
+}
+
+export type SetUsernameCode = 'invalid' | 'reserved' | 'taken' | 'cooldown' | 'unauthenticated' | 'network_error';
+
+export type SetUsernameResult =
+    | { ok: true }
+    | {
+        ok: false;
+        code: SetUsernameCode;
+        message?: string;
+        retry_after?: string;
+    };
+
+export async function setUsername(input: string): Promise<SetUsernameResult> {
+    try {
+        const { data, error } = await supabase.rpc('set_username', { p_username: input });
+        if (error || !data) {
+            return { ok: false, code: 'network_error', message: error?.message ?? 'Network error' };
+        }
+        if (data.ok === true) return { ok: true };
+        return {
+            ok: false,
+            code: (data.code ?? 'network_error') as SetUsernameCode,
+            message: data.message,
+            retry_after: data.retry_after,
+        };
+    } catch (err) {
+        return { ok: false, code: 'network_error', message: err instanceof Error ? err.message : 'Network error' };
+    }
 }

@@ -1,4 +1,17 @@
-import { validateUsernameFormat, suggestUsernames } from '../lib/username';
+import { validateUsernameFormat, suggestUsernames, checkUsernameAvailable, setUsername } from '../lib/username';
+import { supabase } from '../lib/supabase';
+
+jest.mock('../lib/supabase', () => ({
+    supabase: {
+        rpc: jest.fn(),
+    },
+}));
+
+const rpc = supabase.rpc as jest.Mock;
+
+beforeEach(() => {
+    rpc.mockReset();
+});
 
 describe('validateUsernameFormat', () => {
     test('accepts 3-char alphanumeric', () => {
@@ -106,5 +119,68 @@ describe('suggestUsernames', () => {
         for (const s of out) {
             expect(s).toMatch(/^[A-Za-z0-9_]{3,20}$/);
         }
+    });
+});
+
+describe('checkUsernameAvailable', () => {
+    test('returns available:true when server says so', async () => {
+        rpc.mockResolvedValueOnce({ data: { available: true }, error: null });
+        const res = await checkUsernameAvailable('jane');
+        expect(rpc).toHaveBeenCalledWith('check_username_available', { p_username: 'jane' });
+        expect(res).toEqual({ available: true });
+    });
+    test('maps taken response', async () => {
+        rpc.mockResolvedValueOnce({ data: { available: false, reason: 'taken' }, error: null });
+        const res = await checkUsernameAvailable('jane');
+        expect(res).toEqual({ available: false, reason: 'taken' });
+    });
+    test('maps reserved response', async () => {
+        rpc.mockResolvedValueOnce({ data: { available: false, reason: 'reserved' }, error: null });
+        expect(await checkUsernameAvailable('admin')).toEqual({ available: false, reason: 'reserved' });
+    });
+    test('maps invalid response', async () => {
+        rpc.mockResolvedValueOnce({ data: { available: false, reason: 'invalid' }, error: null });
+        expect(await checkUsernameAvailable('ab')).toEqual({ available: false, reason: 'invalid' });
+    });
+    test('returns network_error on rpc error', async () => {
+        rpc.mockResolvedValueOnce({ data: null, error: { message: 'boom' } });
+        expect(await checkUsernameAvailable('jane')).toEqual({ available: false, reason: 'network_error' });
+    });
+    test('returns network_error on thrown rejection', async () => {
+        rpc.mockRejectedValueOnce(new Error('offline'));
+        expect(await checkUsernameAvailable('jane')).toEqual({ available: false, reason: 'network_error' });
+    });
+});
+
+describe('setUsername', () => {
+    test('returns ok:true on success', async () => {
+        rpc.mockResolvedValueOnce({ data: { ok: true }, error: null });
+        const res = await setUsername('jane');
+        expect(rpc).toHaveBeenCalledWith('set_username', { p_username: 'jane' });
+        expect(res).toEqual({ ok: true });
+    });
+    test('maps cooldown response with retry_after', async () => {
+        rpc.mockResolvedValueOnce({
+            data: { ok: false, code: 'cooldown', message: 'Try later.', retry_after: '2026-05-21T00:00:00Z' },
+            error: null,
+        });
+        const res = await setUsername('jane');
+        expect(res).toEqual({
+            ok: false,
+            code: 'cooldown',
+            message: 'Try later.',
+            retry_after: '2026-05-21T00:00:00Z',
+        });
+    });
+    test('maps taken / invalid / reserved / unauthenticated codes', async () => {
+        for (const code of ['taken', 'invalid', 'reserved', 'unauthenticated'] as const) {
+            rpc.mockResolvedValueOnce({ data: { ok: false, code, message: code }, error: null });
+            const res = await setUsername('jane');
+            expect(res).toMatchObject({ ok: false, code });
+        }
+    });
+    test('returns network_error on rpc error', async () => {
+        rpc.mockResolvedValueOnce({ data: null, error: { message: 'boom' } });
+        expect(await setUsername('jane')).toMatchObject({ ok: false, code: 'network_error' });
     });
 });
