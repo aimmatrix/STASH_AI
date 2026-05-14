@@ -8,8 +8,14 @@ import { Stack, router, useGlobalSearchParams, usePathname, type Href } from 'ex
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Linking, View } from 'react-native';
+import { ActivityIndicator, Linking, Modal, View } from 'react-native';
+import { UsernameForm } from '../components/UsernameGate';
 import { PENDING_INVITE_KEY } from './join-goal/[code]';
+import { parseInviteUrl } from '../lib/inviteLinks';
+
+// Storage key for a pending split-bill invite. Read by app/join-split/[code]
+// or the split-bill list screen after auth completes.
+export const PENDING_SPLIT_INVITE_KEY = 'pending_split_invite_code';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import 'react-native-reanimated';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
@@ -40,6 +46,7 @@ import { AuthProvider, useAuth } from '../context/AuthContext';
 import { BiometricUnlockProvider, useBiometricUnlock } from '../context/BiometricUnlockContext';
 import { CurrencyProvider } from '../context/CurrencyContext';
 import { NetworkProvider } from '../context/NetworkContext';
+import { RegionProvider } from '../context/RegionProvider';
 import { startShakeDetector, stopShakeDetector, onShake } from '../lib/shakeDetector';
 import { getShakeEnabled, onShakeEnabledChange } from '../lib/shakePrefs';
 import { startAutoSync } from '../lib/offlineQueue';
@@ -48,7 +55,10 @@ import { supabase } from '../lib/supabase';
 import { getSubscriptionStatus } from '../lib/subscription';
 import "../global.css";
 
-const SPLASH_FALLBACK_MS = 2500;
+// Splash animation budget is ~1100ms (see AnimatedSplashScreen). 1800ms gives
+// reanimated headroom on cold-start while ensuring the overlay never traps
+// the UI if `runOnJS(onFinish)` is dropped (bug-244).
+const SPLASH_FALLBACK_MS = 1800;
 
 /**
  * Discriminated union of `data.type` payloads sent by our push notifications.
@@ -167,6 +177,24 @@ try {
     Sentry.captureException(err);
   }
   console.error('[envCheck] Missing required env vars — app may not function correctly:', err);
+}
+
+function UsernameGateMount() {
+  const { user, isLoading, username, signOut } = useAuth();
+  if (isLoading || !user) return null;
+  if (username) return null;
+  return (
+    <Modal
+      visible
+      animationType="slide"
+      presentationStyle="fullScreen"
+      onRequestClose={() => { /* non-dismissable */ }}
+    >
+      <View style={{ flex: 1, backgroundColor: '#0A0A0A' }}>
+        <UsernameForm mode="onboarding" onSignOut={signOut} />
+      </View>
+    </Modal>
+  );
 }
 
 function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
@@ -460,13 +488,15 @@ export default function RootLayout() {
     const handleDeepLink = (event: { url: string }) => {
       const { url } = event;
 
-      // stashai://join-goal/XXXXXX — shared goal invite
-      // Save the code so the join-goal screen (or goals tab after login) can process it.
-      const joinMatch = url.match(/stashai:\/\/join-goal\/([A-Z0-9]{1,10})/i);
-      if (joinMatch) {
-        AsyncStorage.setItem(PENDING_INVITE_KEY, joinMatch[1].toUpperCase());
-        // Expo Router will navigate to app/join-goal/[code].tsx automatically
-        // via its own Linking listener — no manual navigation needed here.
+      // Universal invite links — both the new https://stashai.app/join/<CODE>
+      // form and the legacy stashai://join-{split,goal}/<CODE> schemes. The
+      // parser tells us which kind it is so we stash the right pending key
+      // and let Expo Router's own Linking listener navigate the user to the
+      // matching route after auth.
+      const invite = parseInviteUrl(url);
+      if (invite) {
+        const key = invite.kind === 'split' ? PENDING_SPLIT_INVITE_KEY : PENDING_INVITE_KEY;
+        AsyncStorage.setItem(key, invite.code).catch(() => {});
         return;
       }
 
@@ -565,16 +595,19 @@ export default function RootLayout() {
             >
               <NetworkProvider>
                 <AuthProvider>
+                  <RegionProvider>
                   <BiometricUnlockProvider>
                   <CurrencyProvider>
                     <RootLayoutNav splashFinished={!showSplash} />
                     <NewBadgeModal />
                     <OfflineBanner />
                     <AuthTimeoutBanner />
+                    <UsernameGateMount />
                     <StatusBar style="light" />
                     {splashVisible && <AnimatedSplashScreen onFinish={handleSplashFinish} />}
                   </CurrencyProvider>
                   </BiometricUnlockProvider>
+                  </RegionProvider>
                 </AuthProvider>
               </NetworkProvider>
             </PostHogProvider>
