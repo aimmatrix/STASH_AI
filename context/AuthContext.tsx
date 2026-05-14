@@ -279,13 +279,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     useProtectedRoute(user, isLoading, hasCompletedOnboarding);
 
     const refreshProfile = useCallback(async () => {
-        if (!user?.id) return;
+        const userId = user?.id;
+        if (!userId) return;
         try {
             const { data } = await supabase
                 .from('profiles')
                 .select('has_completed_onboarding, username, username_last_changed_at')
-                .eq('id', user.id)
+                .eq('id', userId)
                 .single();
+            // Bail if sign-out happened while we were waiting for the response.
+            if (user?.id !== userId) return;
             setHasCompletedOnboarding(!!data?.has_completed_onboarding);
             setUsername(data?.username ?? null);
             setUsernameLastChangedAt(data?.username_last_changed_at ?? null);
