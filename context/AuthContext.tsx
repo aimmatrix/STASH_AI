@@ -9,6 +9,7 @@ import { supabase } from '../lib/supabase';
 import { initRevenueCat, logOutRevenueCat, resetProSyncState } from '../lib/subscription';
 import { registerPushToken } from '../lib/notificationService';
 import { posthog } from '../lib/posthog';
+import { invalidate as invalidateSWRCache } from '../lib/cache/persistentCache';
 
 WebBrowser.maybeCompleteAuthSession();
 
@@ -26,6 +27,9 @@ type AuthContextType = {
     retrySessionCheck: () => void;
     hasCompletedOnboarding: boolean | null;
     setHasCompletedOnboarding: (val: boolean) => void;
+    username: string | null;
+    usernameLastChangedAt: string | null;
+    refreshProfile: () => Promise<void>;
     signIn: (email: string, password: string) => Promise<{ error: Error | null }>;
     signUp: (email: string, password: string) => Promise<{ error: Error | null }>;
     signInWithGoogle: () => Promise<{ error: Error | null }>;
@@ -109,6 +113,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const [sessionCheckTimedOut, setSessionCheckTimedOut] = useState(false);
     const [retryTick, setRetryTick] = useState(0);
     const [hasCompletedOnboarding, setHasCompletedOnboarding] = useState<boolean | null>(null);
+    const [username, setUsername] = useState<string | null>(null);
+    const [usernameLastChangedAt, setUsernameLastChangedAt] = useState<string | null>(null);
 
     const retrySessionCheck = () => {
         setSessionCheckTimedOut(false);
@@ -119,7 +125,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const fetchProfileStatus = useCallback(async (userId: string): Promise<boolean> => {
         try {
             const result = await withTimeout(
-                supabase.from('profiles').select('has_completed_onboarding').eq('id', userId).single(),
+                supabase.from('profiles').select('has_completed_onboarding, username, username_last_changed_at').eq('id', userId).single(),
                 PROFILE_STATUS_TIMEOUT_MS
             );
 
@@ -133,6 +139,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                 return false;
             }
 
+            setUsername(result.data?.username ?? null);
+            setUsernameLastChangedAt(result.data?.username_last_changed_at ?? null);
             return !!result.data?.has_completed_onboarding;
         } catch (err) {
             console.warn('[Auth] Profile status check threw:', err);
@@ -190,6 +198,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
             if (!nextUser) {
                 setHasCompletedOnboarding(null);
+                setUsername(null);
+                setUsernameLastChangedAt(null);
                 setIsLoading(false);
                 return;
             }
@@ -267,6 +277,22 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }, [fetchProfileStatus, retryTick]);
 
     useProtectedRoute(user, isLoading, hasCompletedOnboarding);
+
+    const refreshProfile = useCallback(async () => {
+        if (!user?.id) return;
+        try {
+            const { data } = await supabase
+                .from('profiles')
+                .select('has_completed_onboarding, username, username_last_changed_at')
+                .eq('id', user.id)
+                .single();
+            setHasCompletedOnboarding(!!data?.has_completed_onboarding);
+            setUsername(data?.username ?? null);
+            setUsernameLastChangedAt(data?.username_last_changed_at ?? null);
+        } catch (e) {
+            console.error('[AuthContext] refreshProfile failed:', e);
+        }
+    }, [user?.id]);
 
     const signIn = async (email: string, password: string) => {
         const { error } = await supabase.auth.signInWithPassword({ email, password });
@@ -350,12 +376,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const signOut = async () => {
         // Cancel all scheduled notifications so old-account reminders don't fire for new users
         await Notifications.cancelAllScheduledNotificationsAsync().catch(() => {});
+        // Wipe SWR caches for this user (both memory and AsyncStorage) so the
+        // next login does NOT show the previous user's cashflow / net-worth /
+        // card-insights. Sweeps the whole `swr:v1:` namespace to also drop
+        // any 'shared' (bankAccountId-keyed) entries.
+        invalidateSWRCache('swr:v1:').catch(() => {});
         await logOutRevenueCat();
         await supabase.auth.signOut();
     };
 
     return (
-        <AuthContext.Provider value={{ user, session, isLoading, sessionCheckTimedOut, retrySessionCheck, hasCompletedOnboarding, setHasCompletedOnboarding, signIn, signUp, signInWithGoogle, signInWithApple, signOut }}>
+        <AuthContext.Provider value={{ user, session, isLoading, sessionCheckTimedOut, retrySessionCheck, hasCompletedOnboarding, setHasCompletedOnboarding, username, usernameLastChangedAt, refreshProfile, signIn, signUp, signInWithGoogle, signInWithApple, signOut }}>
             {children}
         </AuthContext.Provider>
     );
