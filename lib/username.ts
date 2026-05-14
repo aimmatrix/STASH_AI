@@ -93,6 +93,9 @@ export function suggestUsernames(desired: string, userId: string): string[] {
 
 export type AvailabilityReason = 'invalid' | 'reserved' | 'taken' | 'unauthenticated' | 'network_error';
 
+const AVAILABILITY_REASONS: readonly AvailabilityReason[] =
+    ['invalid', 'reserved', 'taken', 'unauthenticated', 'network_error'] as const;
+
 export type AvailabilityResult =
     | { available: true }
     | { available: false; reason: AvailabilityReason };
@@ -102,13 +105,19 @@ export async function checkUsernameAvailable(input: string): Promise<Availabilit
         const { data, error } = await supabase.rpc('check_username_available', { p_username: input });
         if (error || !data) return { available: false, reason: 'network_error' };
         if (data.available === true) return { available: true };
-        return { available: false, reason: (data.reason ?? 'network_error') as AvailabilityReason };
+        const reason = typeof data.reason === 'string' && (AVAILABILITY_REASONS as readonly string[]).includes(data.reason)
+            ? (data.reason as AvailabilityReason)
+            : 'network_error';
+        return { available: false, reason };
     } catch {
         return { available: false, reason: 'network_error' };
     }
 }
 
 export type SetUsernameCode = 'invalid' | 'reserved' | 'taken' | 'cooldown' | 'unauthenticated' | 'network_error';
+
+const SET_USERNAME_CODES: readonly SetUsernameCode[] =
+    ['invalid', 'reserved', 'taken', 'cooldown', 'unauthenticated', 'network_error'] as const;
 
 export type SetUsernameResult =
     | { ok: true }
@@ -126,9 +135,12 @@ export async function setUsername(input: string): Promise<SetUsernameResult> {
             return { ok: false, code: 'network_error', message: error?.message ?? 'Network error' };
         }
         if (data.ok === true) return { ok: true };
+        const code: SetUsernameCode = typeof data.code === 'string' && (SET_USERNAME_CODES as readonly string[]).includes(data.code)
+            ? (data.code as SetUsernameCode)
+            : 'network_error';
         return {
             ok: false,
-            code: (data.code ?? 'network_error') as SetUsernameCode,
+            code,
             message: data.message,
             retry_after: data.retry_after,
         };

@@ -150,6 +150,10 @@ describe('checkUsernameAvailable', () => {
         rpc.mockRejectedValueOnce(new Error('offline'));
         expect(await checkUsernameAvailable('jane')).toEqual({ available: false, reason: 'network_error' });
     });
+    test('falls back to network_error when server returns an unknown reason', async () => {
+        rpc.mockResolvedValueOnce({ data: { available: false, reason: 'rate_limited' }, error: null });
+        expect(await checkUsernameAvailable('jane')).toEqual({ available: false, reason: 'network_error' });
+    });
 });
 
 describe('setUsername', () => {
@@ -181,6 +185,10 @@ describe('setUsername', () => {
     });
     test('returns network_error on rpc error', async () => {
         rpc.mockResolvedValueOnce({ data: null, error: { message: 'boom' } });
+        expect(await setUsername('jane')).toMatchObject({ ok: false, code: 'network_error' });
+    });
+    test('falls back to network_error when server returns an unknown code', async () => {
+        rpc.mockResolvedValueOnce({ data: { ok: false, code: 'rate_limited', message: 'slow down' }, error: null });
         expect(await setUsername('jane')).toMatchObject({ ok: false, code: 'network_error' });
     });
 });
