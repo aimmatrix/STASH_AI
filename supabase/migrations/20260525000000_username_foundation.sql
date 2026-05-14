@@ -21,7 +21,7 @@ UPDATE profiles
 ALTER TABLE profiles
     ALTER COLUMN username TYPE CITEXT USING username::citext;
 
--- Add the format CHECK. nullable rows (column is NOT NULL-free) pass trivially.
+-- Add the format CHECK. NULL values pass trivially (the column has no NOT NULL constraint).
 -- Use DO block so it is idempotent (constraint may already exist from a prior partial run).
 DO $$ BEGIN
     ALTER TABLE profiles
@@ -34,9 +34,9 @@ END $$;
 
 -- Add UNIQUE (case-insensitive because the column is citext).
 -- Use a partial unique index so multiple users with NULL usernames don't
--- collide (regular UNIQUE on Postgres allows multiple NULLs anyway, but this
--- index is explicit and lets us add WHERE username IS NOT NULL later if we
--- want to e.g. allow soft-deletion).
+-- collide (regular UNIQUE on Postgres already allows multiple NULLs, but the
+-- partial index makes the intent explicit and stays compatible with future
+-- soft-deletion patterns where username could be set back to NULL).
 CREATE UNIQUE INDEX IF NOT EXISTS profiles_username_unique
     ON profiles (username)
     WHERE username IS NOT NULL;
@@ -60,6 +60,10 @@ INSERT INTO username_reserved (name) VALUES
     ('undefined'), ('anonymous'), ('mod'), ('moderator'),
     ('api'), ('www')
 ON CONFLICT DO NOTHING;
+
+ALTER TABLE username_reserved ENABLE ROW LEVEL SECURITY;
+-- No SELECT/INSERT/UPDATE/DELETE policies declared on purpose.
+-- The lookup is only consumed by SECURITY DEFINER RPCs, which bypass RLS.
 
 -- ============================================================================
 -- check_username_available — pure read, used for the live keystroke check
@@ -140,6 +144,18 @@ BEGIN
      WHERE id = v_caller
      FOR UPDATE;
 
+    -- Defensive: if the caller has no profiles row (orphaned auth user), fail
+    -- loudly rather than silently no-op.
+    IF NOT FOUND THEN
+        RETURN jsonb_build_object('ok', false, 'code', 'unauthenticated', 'message', 'Profile not found.');
+    END IF;
+
+    -- No-op: setting the same name should always succeed without burning the
+    -- cooldown window. Case-insensitive compare via citext.
+    IF v_existing IS NOT NULL AND v_existing::citext = v_clean::citext THEN
+        RETURN jsonb_build_object('ok', true);
+    END IF;
+
     -- Cooldown only applies after the FIRST change. v_last_changed IS NULL
     -- means the user has never changed (either no username yet, or set once
     -- in onboarding and never changed since) — both of those are free.
@@ -151,11 +167,6 @@ BEGIN
             'message', 'You can change your username again on ' || to_char(v_retry_after, 'Mon DD, YYYY') || '.',
             'retry_after', v_retry_after
         );
-    END IF;
-
-    -- No-op if the user is "changing" to the same name (case-insensitive).
-    IF v_existing IS NOT NULL AND v_existing::citext = v_clean::citext THEN
-        RETURN jsonb_build_object('ok', true);
     END IF;
 
     BEGIN
