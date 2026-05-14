@@ -35,16 +35,17 @@ import {
 } from 'react-native';
 import { BadgeGrid } from '../../components/achievements/BadgeGrid';
 import { AddCashModal } from '../../components/AddCashModal';
-import { ComingSoonCarousel } from '../../components/ComingSoonCarousel';
 import { ExportModal } from '../../components/ExportModal';
 import { KeyboardDoneBar } from '../../components/KeyboardDoneBar';
 import { ProPaywallModal } from '../../components/ProPaywallModal';
 import { ProWaitlistModal, type ProFeature } from '../../components/ProWaitlistModal';
 import { SiriShortcutSetupSheet } from '../../components/SiriShortcutSetupSheet';
+import { ChangeUsernameSheet } from '../../components/ChangeUsernameSheet';
 import { resetAllNudges } from '../../lib/featureNudges';
 import { useAuth } from '../../context/AuthContext';
 import { useCurrency } from '../../context/CurrencyContext';
 import { useAchievements } from '../../hooks/useAchievements';
+import { useUserRegion } from '../../hooks/useUserRegion';
 import { parseFunctionInvokeError } from '../../lib/functionErrors';
 import { invokeAuthedFunction } from '../../lib/functionAuth';
 import { supabase } from '../../lib/supabase';
@@ -114,8 +115,12 @@ function normalizeCardLeadDays(raw: unknown): CardLeadChipValue[] {
 }
 
 export default function Profile() {
-    const { user } = useAuth();
+    const { user, username, usernameLastChangedAt } = useAuth();
+    const cooldownUnlocksAt = usernameLastChangedAt
+        ? new Date(new Date(usernameLastChangedAt).getTime() + 7 * 24 * 60 * 60 * 1000).toISOString()
+        : null;
     const { setCurrency: setCurrencyContext } = useCurrency();
+    const { isUk, regionResolved } = useUserRegion();
     const router = useRouter();
     const [incomeAmount, setIncomeAmount] = useState('');
     const [payFrequency, setPayFrequency] = useState<PayFrequency>('monthly');
@@ -127,6 +132,9 @@ export default function Profile() {
     const [loading, setLoading] = useState(false);
     const [loggingOut, setLoggingOut] = useState(false);
     const [deletingAccount, setDeletingAccount] = useState(false);
+
+    // Username sheet
+    const [usernameSheetVisible, setUsernameSheetVisible] = useState(false);
 
     // Regional settings state
     const [region, setRegion] = useState('');
@@ -456,13 +464,17 @@ export default function Profile() {
         setSavingRegional(true);
 
         try {
+            // IMPORTANT: save `region` only here. `currency_code` / `currency_symbol`
+            // are owned by setCurrencyContext, which reads the *old* currency from
+            // the DB to offer a balance conversion. If we wrote the new currency
+            // first, oldCode would equal the new code and the conversion would be
+            // silently skipped (the bug behind "I changed region and nothing
+            // converted").
             const { error } = await supabase
                 .from('profiles')
                 .upsert({
                     id: user.id,
                     region,
-                    currency_code: currencyCode,
-                    currency_symbol: currencySymbol,
                 }, {
                     onConflict: 'id'
                 });
@@ -470,7 +482,9 @@ export default function Profile() {
             if (error) {
                 Alert.alert('Something went wrong', 'We couldn\'t save your regional settings. Please try again.');
             } else {
-                // Update the global CurrencyContext so all screens update immediately
+                // Update the global CurrencyContext: this offers the convert-all-balances
+                // prompt (when currency actually changed) and then writes the new
+                // currency_code/symbol to the profile.
                 await setCurrencyContext(currencyCode as CurrencyCode);
                 await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
                 Alert.alert('Settings Updated', `Regional settings saved successfully!\nSaved: ${region} with ${currencySymbol} (${currencyCode})`);
@@ -656,6 +670,24 @@ export default function Profile() {
                 <View style={styles.header}>
                     <Text style={styles.title}>Profile</Text>
                     <Text style={styles.subtitle}>Manage your account settings</Text>
+                </View>
+
+                {/* Username Section */}
+                <View style={styles.section}>
+                    <Pressable
+                        onPress={() => setUsernameSheetVisible(true)}
+                        style={profileStyles.usernameRow}
+                        accessibilityRole="button"
+                        accessibilityLabel="Change username"
+                    >
+                        <View style={{ flex: 1 }}>
+                            <Text style={styles.label}>Username</Text>
+                            <Text style={profileStyles.usernameValue}>
+                                {username ? `@${username}` : 'Not set'}
+                            </Text>
+                        </View>
+                        <Text style={profileStyles.usernameChevron}>›</Text>
+                    </Pressable>
                 </View>
 
                 {/* Achievements Section */}
@@ -1199,21 +1231,23 @@ export default function Profile() {
                         </View>
                     </Pressable>
 
-                    <Pressable
-                        style={styles.siriShortcutCard}
-                        onPress={() => router.push('/uk-tax')}
-                        accessible={true}
-                        accessibilityRole="button"
-                        accessibilityLabel="Open UK tax calculator"
-                    >
-                        <Text style={styles.siriShortcutEmoji}>🇬🇧</Text>
-                        <View style={{ flex: 1 }}>
-                            <Text style={styles.siriShortcutTitle}>UK Tax Calculator</Text>
-                            <Text style={styles.siriShortcutHint}>
-                                Estimate your take-home from gross income — Income Tax, NI, student loan, 2025/26 bands.
-                            </Text>
-                        </View>
-                    </Pressable>
+                    {regionResolved && isUk && (
+                        <Pressable
+                            style={styles.siriShortcutCard}
+                            onPress={() => router.push('/uk-tax')}
+                            accessible={true}
+                            accessibilityRole="button"
+                            accessibilityLabel="Open UK tax calculator"
+                        >
+                            <Text style={styles.siriShortcutEmoji}>🇬🇧</Text>
+                            <View style={{ flex: 1 }}>
+                                <Text style={styles.siriShortcutTitle}>UK Tax Calculator</Text>
+                                <Text style={styles.siriShortcutHint}>
+                                    Estimate your take-home from gross income — Income Tax, NI, student loan, 2025/26 bands.
+                                </Text>
+                            </View>
+                        </Pressable>
+                    )}
                 </View>
 
                 {/* Notifications — Card payment reminders */}
@@ -1570,11 +1604,6 @@ export default function Profile() {
                     </Pressable>
                 </View>
 
-                {/* V2 Roadmap — Coming Soon */}
-                <View style={{ marginHorizontal: -20 }}>
-                    <ComingSoonCarousel />
-                </View>
-
                 {/* Logout Section */}
                 <View style={styles.logoutSection}>
                     <Pressable
@@ -1653,10 +1682,35 @@ export default function Profile() {
                 </Pressable>
             </Modal>
 
+            <ChangeUsernameSheet
+                visible={usernameSheetVisible}
+                onClose={() => setUsernameSheetVisible(false)}
+                currentUsername={username}
+                cooldownUnlocksAt={cooldownUnlocksAt}
+            />
+
             <KeyboardDoneBar nativeID={inputAccessoryViewID} />
         </KeyboardAvoidingView>
     );
 }
+
+const profileStyles = StyleSheet.create({
+    usernameRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 12,
+        paddingVertical: 12,
+    },
+    usernameValue: {
+        fontSize: 16,
+        color: '#10B981',
+        fontFamily: 'Inter_600SemiBold',
+    },
+    usernameChevron: {
+        fontSize: 22,
+        color: '#9CA3AF',
+    },
+});
 
 const styles = StyleSheet.create({
     container: {
