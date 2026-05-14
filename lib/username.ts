@@ -25,3 +25,52 @@ export function validateUsernameFormat(input: string): FormatResult {
     if (!USERNAME_CHARS_RE.test(trimmed)) return { ok: false, reason: 'bad_chars' };
     return { ok: true, value: trimmed };
 }
+
+function hashToTwoDigits(seed: string): string {
+    // Stable, non-cryptographic 8-bit hash → 2-digit decimal.
+    let h = 0;
+    for (let i = 0; i < seed.length; i++) {
+        h = ((h * 31) + seed.charCodeAt(i)) & 0xff;
+    }
+    return String(h % 100).padStart(2, '0');
+}
+
+const VOWEL_SWAP: Record<string, string> = { a: '4', e: '3', i: '1', o: '0' };
+
+/**
+ * Generates 3 deterministic suggestion candidates for a desired username.
+ * Caller is responsible for calling checkUsernameAvailable on each.
+ *
+ * Strategy:
+ *  1. `<base>_<NN>` where NN is hashed from userId (stable per user).
+ *  2. `<base>_<year>` using the current year.
+ *  3. Vowel→digit swap (first swappable vowel only). If no swappable vowel,
+ *     falls back to `<base>_x`.
+ *
+ * Each suggestion is truncated to fit the 20-char max.
+ */
+export function suggestUsernames(desired: string, userId: string): string[] {
+    const base = desired.trim().toLowerCase().replace(/[^a-z0-9_]/g, '').slice(0, 20);
+    const truncatedBase = base.slice(0, 16); // leave room for "_NN" or "_YYYY"
+
+    const s1 = `${truncatedBase.slice(0, 17)}_${hashToTwoDigits(userId)}`;
+    const s2 = `${truncatedBase.slice(0, 15)}_${new Date().getFullYear()}`;
+
+    let s3: string;
+    let swapped = base;
+    let didSwap = false;
+    for (let i = 0; i < base.length && !didSwap; i++) {
+        const swap = VOWEL_SWAP[base[i]];
+        if (swap) {
+            swapped = base.slice(0, i) + swap + base.slice(i + 1);
+            didSwap = true;
+        }
+    }
+    if (didSwap) {
+        s3 = swapped.slice(0, 20);
+    } else {
+        s3 = `${truncatedBase.slice(0, 18)}_x`;
+    }
+
+    return [s1.slice(0, 20), s2.slice(0, 20), s3.slice(0, 20)];
+}

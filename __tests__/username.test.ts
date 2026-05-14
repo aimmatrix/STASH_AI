@@ -51,3 +51,55 @@ describe('validateUsernameFormat', () => {
         expect(validateUsernameFormat('  ab  ')).toEqual({ ok: false, reason: 'too_short' });
     });
 });
+
+import { suggestUsernames } from '../lib/username';
+
+describe('suggestUsernames', () => {
+    test('returns 3 suggestions for a typical name', () => {
+        const out = suggestUsernames('john', 'abc-uuid');
+        expect(out).toHaveLength(3);
+    });
+    test('all suggestions pass the format regex', () => {
+        const out = suggestUsernames('jane', 'abc-uuid');
+        for (const s of out) {
+            expect(s).toMatch(/^[A-Za-z0-9_]{3,20}$/);
+        }
+    });
+    test('is deterministic for the same user id', () => {
+        const a = suggestUsernames('john', 'fixed-user-id');
+        const b = suggestUsernames('john', 'fixed-user-id');
+        expect(a).toEqual(b);
+    });
+    test('produces different suggestions per user id', () => {
+        const a = suggestUsernames('john', 'user-1');
+        const b = suggestUsernames('john', 'user-2');
+        // At least one suggestion must differ (the id-anchored one).
+        expect(a).not.toEqual(b);
+    });
+    test('appends 2-digit number derived from user id as first suggestion', () => {
+        const [first] = suggestUsernames('john', 'fixed-user-id');
+        expect(first).toMatch(/^john_\d{2}$/);
+    });
+    test('appends current year as second suggestion', () => {
+        const [, second] = suggestUsernames('john', 'any');
+        const year = new Date().getFullYear();
+        expect(second).toBe(`john_${year}`);
+    });
+    test('vowel-to-digit swap as third suggestion when a swappable vowel exists', () => {
+        const [, , third] = suggestUsernames('john', 'any');
+        // 'o' -> '0'
+        expect(third).toBe('j0hn');
+    });
+    test('falls back to underscore-suffix when no swappable vowel', () => {
+        const [, , third] = suggestUsernames('xyz', 'any');
+        // no vowels — falls back to '<base>_x'
+        expect(third).toBe('xyz_x');
+    });
+    test('truncates over-long base before suffixing', () => {
+        const longBase = 'a'.repeat(20);
+        const out = suggestUsernames(longBase, 'fixed-user-id');
+        for (const s of out) {
+            expect(s.length).toBeLessThanOrEqual(20);
+        }
+    });
+});
