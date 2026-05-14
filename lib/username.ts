@@ -51,9 +51,19 @@ const VOWEL_SWAP: Record<string, string> = { a: '4', e: '3', i: '1', o: '0' };
  */
 export function suggestUsernames(desired: string, userId: string): string[] {
     const base = desired.trim().toLowerCase().replace(/[^a-z0-9_]/g, '').slice(0, 20);
+
+    // If the input has no usable characters, fall back to a deterministic stub
+    // so callers never see an invalid (sub-3-char) suggestion. The userId hash
+    // gives a unique tail; "user" is the safe stem.
+    if (base.length < 3) {
+        const tail = hashToTwoDigits(userId);
+        const year = new Date().getFullYear();
+        return [`user_${tail}`, `user_${year}`, `user${tail}x`];
+    }
+
     const truncatedBase = base.slice(0, 16); // leave room for "_NN" or "_YYYY"
 
-    const s1 = `${truncatedBase.slice(0, 17)}_${hashToTwoDigits(userId)}`;
+    const s1 = `${truncatedBase}_${hashToTwoDigits(userId)}`;
     const s2 = `${truncatedBase.slice(0, 15)}_${new Date().getFullYear()}`;
 
     let s3: string;

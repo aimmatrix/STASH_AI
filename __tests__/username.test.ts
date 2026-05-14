@@ -1,4 +1,4 @@
-import { validateUsernameFormat } from '../lib/username';
+import { validateUsernameFormat, suggestUsernames } from '../lib/username';
 
 describe('validateUsernameFormat', () => {
     test('accepts 3-char alphanumeric', () => {
@@ -52,8 +52,6 @@ describe('validateUsernameFormat', () => {
     });
 });
 
-import { suggestUsernames } from '../lib/username';
-
 describe('suggestUsernames', () => {
     test('returns 3 suggestions for a typical name', () => {
         const out = suggestUsernames('john', 'abc-uuid');
@@ -100,6 +98,13 @@ describe('suggestUsernames', () => {
         const out = suggestUsernames(longBase, 'fixed-user-id');
         for (const s of out) {
             expect(s.length).toBeLessThanOrEqual(20);
+        }
+    });
+    test('falls back to "user_*" stubs when the input has no usable characters', () => {
+        const out = suggestUsernames('!!!', 'fixed-user-id');
+        expect(out).toHaveLength(3);
+        for (const s of out) {
+            expect(s).toMatch(/^[A-Za-z0-9_]{3,20}$/);
         }
     });
 });
