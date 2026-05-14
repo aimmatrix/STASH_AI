@@ -8,15 +8,20 @@
 export type FormatError = 'too_short' | 'too_long' | 'bad_chars';
 
 export type FormatResult =
-    | { ok: true }
+    | { ok: true; value: string }
     | { ok: false; reason: FormatError };
 
-const USERNAME_FORMAT_RE = /^[A-Za-z0-9_]{3,20}$/;
+export const USERNAME_MIN_LENGTH = 3;
+export const USERNAME_MAX_LENGTH = 20;
+
+// Character class only — length is enforced by the explicit guards below so
+// there's one source of truth for min/max bounds.
+const USERNAME_CHARS_RE = /^[A-Za-z0-9_]+$/;
 
 export function validateUsernameFormat(input: string): FormatResult {
     const trimmed = input.trim();
-    if (trimmed.length < 3) return { ok: false, reason: 'too_short' };
-    if (trimmed.length > 20) return { ok: false, reason: 'too_long' };
-    if (!USERNAME_FORMAT_RE.test(trimmed)) return { ok: false, reason: 'bad_chars' };
-    return { ok: true };
+    if (trimmed.length < USERNAME_MIN_LENGTH) return { ok: false, reason: 'too_short' };
+    if (trimmed.length > USERNAME_MAX_LENGTH) return { ok: false, reason: 'too_long' };
+    if (!USERNAME_CHARS_RE.test(trimmed)) return { ok: false, reason: 'bad_chars' };
+    return { ok: true, value: trimmed };
 }
