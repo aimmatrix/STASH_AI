@@ -85,7 +85,7 @@ export function UsernameForm({ mode, onSuccess, onCancel, onSignOut }: Props) {
         return () => clearTimeout(timer);
     }, [value, user?.id]);
 
-    const canSubmit = status.kind === 'available' && !submitting;
+    const canSubmit = (status.kind === 'available' || status.kind === 'network_error') && !submitting;
 
     const handleSubmit = useCallback(async () => {
         const trimmed = value.trim();
@@ -191,7 +191,7 @@ function StatusRow({ status, onPickSuggestion }: { status: Status; onPickSuggest
         return <Text style={styles.statusError}>{status.message}</Text>;
     }
     if (status.kind === 'network_error') {
-        return <Text style={styles.statusMuted}>Couldn't check availability — tap Save to try anyway</Text>;
+        return <Text style={styles.statusMuted}>Couldn't check availability — tap the button to try anyway</Text>;
     }
     // taken
     return (
