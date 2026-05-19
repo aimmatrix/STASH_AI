@@ -5,11 +5,23 @@
 
 import * as Linking from 'expo-linking';
 import * as WebBrowser from 'expo-web-browser';
+import {
+    FunctionsFetchError,
+    FunctionsHttpError,
+    FunctionsRelayError,
+} from '@supabase/supabase-js';
 import { supabase } from './supabase';
 
 export type SplitBillStatus = 'open' | 'completed' | 'cancelled';
 export type ParticipantStatus = 'pending' | 'accepted' | 'declined' | 'paid';
 export type PaymentMethod = 'pis' | 'cash';
+/**
+ * Direction of the bill:
+ *  * 'owed_to_me' — creator paid up-front; participants owe the creator
+ *  * 'i_owe_them' — creator owes the participants (the other person isn't on
+ *                   the app; the creator is tracking their own IOU)
+ */
+export type SplitBillDirection = 'owed_to_me' | 'i_owe_them';
 
 export interface SplitBill {
     id: string;
@@ -18,6 +30,9 @@ export interface SplitBill {
     total_amount: number;
     currency: string;
     status: SplitBillStatus;
+    direction: SplitBillDirection;
+    /** For i_owe_them bills: who paid up-front. Null on owed_to_me bills. */
+    payee_contact_name: string | null;
     invite_code: string;
     payee_bank_account_id: string | null;
     created_at: string;
@@ -29,19 +44,161 @@ export interface SplitBillParticipant {
     split_bill_id: string;
     user_id: string | null;
     contact_name: string;
+    /** Owed in the BILL's settlement currency. */
     amount_owed: number;
+    /** Paid in the BILL's settlement currency. */
     amount_paid: number;
     status: ParticipantStatus;
     payment_method: PaymentMethod | null;
     payment_reference: string | null;
     paid_at: string | null;
+    /** True when this row represents the signed-in user's own share. */
+    is_self: boolean;
     created_at: string;
+    /**
+     * Participant's own display currency at the moment they accepted. Equal
+     * to the bill currency for same-currency participants and for pre-accept
+     * rows.
+     */
+    currency_code: string;
+    /**
+     * `amount_owed * fx_rate_locked`. The amount actually charged to this
+     * participant, denominated in `currency_code`. Equal to `amount_owed`
+     * when same-currency.
+     */
+    amount_owed_local: number;
+    /** Running total paid by this participant, in `currency_code`. */
+    amount_paid_local: number;
+    /**
+     * FX rate `bill.currency → currency_code`, frozen at accept time.
+     * Always `1` when same-currency or before accept.
+     */
+    fx_rate_locked: number;
 }
 
-async function invoke<T>(fn: string, body?: unknown): Promise<T> {
-    const { data, error } = await supabase.functions.invoke<T>(fn, { body: body ?? {} });
-    if (error) throw new Error(error.message || `${fn} failed`);
-    if (!data) throw new Error(`${fn} returned empty body`);
+/**
+ * Error subclass that carries the structured server response so callers
+ * (via hooks/useEdgeFunctionError) can route on `code` / `status` rather
+ * than string-matching messages.
+ */
+export class EdgeFunctionError extends Error {
+    public readonly status?: number;
+    public readonly code?: string;
+    public readonly fn: string;
+    public readonly body?: unknown;
+    constructor(opts: { fn: string; message: string; status?: number; code?: string; body?: unknown }) {
+        super(opts.message);
+        this.name = 'EdgeFunctionError';
+        this.fn = opts.fn;
+        this.status = opts.status;
+        this.code = opts.code;
+        this.body = opts.body;
+    }
+}
+
+function pickCodeFromBody(body: unknown): string | undefined {
+    if (body && typeof body === 'object' && 'code' in body) {
+        const c = (body as { code: unknown }).code;
+        if (typeof c === 'string' && c) return c;
+    }
+    return undefined;
+}
+
+async function extractHttpErrorDetail(response: Response): Promise<{
+    status: number;
+    serverMsg: string | null;
+    code: string | undefined;
+    body: unknown;
+}> {
+    const status = response.status;
+    const fallbackText = response.clone();
+    let body: unknown;
+    let serverMsg: string | null = null;
+
+    try {
+        body = await response.json();
+        if (body && typeof body === 'object' && body !== null && 'error' in body) {
+            const errField = (body as { error: unknown }).error;
+            if (errField != null) {
+                serverMsg = typeof errField === 'string' ? errField : JSON.stringify(errField);
+            }
+        }
+    } catch {
+        const text = await fallbackText.text();
+        body = text;
+        try {
+            const parsed = JSON.parse(text) as unknown;
+            body = parsed;
+            if (parsed && typeof parsed === 'object' && parsed !== null && 'error' in parsed) {
+                const errField = (parsed as { error: unknown }).error;
+                if (errField != null) {
+                    serverMsg = typeof errField === 'string' ? errField : JSON.stringify(errField);
+                }
+            }
+        } catch {
+            const trimmed = text.trim();
+            if (trimmed) serverMsg = trimmed;
+        }
+    }
+
+    return { status, serverMsg, code: pickCodeFromBody(body), body };
+}
+
+export async function invoke<T>(fn: string, payload?: unknown): Promise<T> {
+    // Safety timeout: supabase-js can hang indefinitely if the edge response
+    // never lands (CORS preflight, dropped socket on web). 20s is generous
+    // enough for cold-start latency but short enough that the user gets a
+    // real error instead of a spinning button.
+    const invocation = supabase.functions.invoke<T>(fn, { body: payload ?? {} });
+    const timer = new Promise<{ data: null; error: Error }>((resolve) =>
+        setTimeout(
+            () => resolve({ data: null, error: new Error(`${fn} timed out after 20s — check network`) }),
+            20_000,
+        ),
+    );
+    const { data, error } = (await Promise.race([invocation, timer])) as Awaited<typeof invocation>;
+    if (error) {
+        if (error instanceof FunctionsHttpError) {
+            const res = error.context as Response;
+            const statusFallback = res.status;
+            let status = statusFallback;
+            let code: string | undefined;
+            let errorBody: unknown;
+            let msg: string;
+            try {
+                const detail = await extractHttpErrorDetail(res);
+                status = detail.status;
+                code = detail.code;
+                errorBody = detail.body;
+                msg =
+                    detail.serverMsg != null && detail.serverMsg !== ''
+                        ? `${fn}: ${detail.serverMsg}`
+                        : `${fn} failed (${detail.status}): ${error.message}`;
+            } catch {
+                errorBody = undefined;
+                msg = `${fn} failed (${statusFallback}): ${error.message}`;
+            }
+            console.error('[splitBill] invoke error', { fn, status, code, body: errorBody });
+            throw new EdgeFunctionError({ fn, message: msg, status, code, body: errorBody });
+        }
+
+        if (error instanceof FunctionsRelayError) {
+            const res = error.context as Response | undefined;
+            const status = res?.status;
+            console.error('[splitBill] invoke error', { fn, status, body: undefined });
+            throw new EdgeFunctionError({ fn, message: `Network error reaching ${fn}`, status });
+        }
+
+        if (error instanceof FunctionsFetchError) {
+            console.error('[splitBill] invoke error', { fn, status: undefined, body: error.context });
+            throw new EdgeFunctionError({ fn, message: `Could not reach ${fn} — check internet` });
+        }
+
+        console.error('[splitBill] invoke error', { fn, status: undefined, body: undefined });
+        throw new EdgeFunctionError({ fn, message: error.message || `${fn} failed` });
+    }
+
+    if (!data) throw new EdgeFunctionError({ fn, message: `${fn} returned empty body` });
     return data;
 }
 
@@ -50,7 +207,19 @@ export async function createSplitBill(input: {
     totalAmount: number;
     currency: string;
     payeeBankAccountId: string | null;
-    participants: Array<{ contactName: string; amountOwed: number }>;
+    participants: Array<{
+        contactName: string;
+        amountOwed: number;
+        isSelf?: boolean;
+        /** Optional — set when the row was picked from the FriendPicker.
+         *  The edge function writes this onto split_bill_participants.user_id
+         *  so the notify edge fn can push a notification to that user. */
+        userId?: string | null;
+    }>;
+    /** Defaults to 'owed_to_me' server-side for backwards compatibility. */
+    direction?: SplitBillDirection;
+    /** Required when direction='i_owe_them' — the person who fronted the cost. */
+    payeeContactName?: string;
 }): Promise<{ billId: string; inviteCode: string }> {
     return invoke('splitbill-create', input);
 }

@@ -36,46 +36,119 @@ function getCorsHeaders(req?: Request) {
 interface ParticipantInput {
     contactName: string;
     amountOwed: number;
+    /** Optional — when the client picks a friend, this carries their user_id so
+     *  the row is auto-linked and the notify edge fn can push a notification. */
+    userId?: string | null;
+}
+
+function jsonError(
+    status: number,
+    error: string,
+    code: string,
+    cors: Record<string, string>,
+): Response {
+    return new Response(
+        JSON.stringify({ error, code }),
+        { status, headers: { ...cors, 'Content-Type': 'application/json' } },
+    );
 }
 
 Deno.serve(async (req: Request) => {
     const cors = getCorsHeaders(req);
     if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
 
+    console.log('[splitbill-create] start', {
+        hasAuth: !!req.headers.get('Authorization'),
+        origin: req.headers.get('Origin'),
+    });
+
     try {
-        const ctx = await requireProUser(req);
-        const body = await req.json();
+        let body: unknown;
+        try {
+            body = await req.json();
+        } catch {
+            return jsonError(400, 'Request body must be valid JSON.', 'validation_failed', cors);
+        }
+
         const {
             title,
             totalAmount,
             currency,
             payeeBankAccountId,
             participants,
+            direction,
         }: {
             title: string;
             totalAmount: number;
             currency: string;
             payeeBankAccountId: string | null;
             participants: ParticipantInput[];
-        } = body;
+            direction?: 'owed_to_me' | 'i_owe_them';
+        } = body as {
+            title: string;
+            totalAmount: number;
+            currency: string;
+            payeeBankAccountId: string | null;
+            participants: ParticipantInput[];
+            direction?: 'owed_to_me' | 'i_owe_them';
+        };
+
+        const resolvedDirection: 'owed_to_me' | 'i_owe_them' =
+            direction === 'i_owe_them' ? 'i_owe_them' : 'owed_to_me';
 
         if (!title || typeof title !== 'string' || !title.trim()) {
-            throw new AuthError(400, 'title required');
+            return jsonError(400, 'Title is required.', 'validation_failed', cors);
         }
         if (typeof totalAmount !== 'number' || totalAmount <= 0) {
-            throw new AuthError(400, 'totalAmount must be > 0');
+            return jsonError(400, 'Total amount must be greater than 0.', 'validation_failed', cors);
         }
         if (!currency || typeof currency !== 'string' || currency.length !== 3) {
-            throw new AuthError(400, 'currency must be 3-letter ISO');
+            return jsonError(400, 'Currency must be a 3-letter ISO code.', 'validation_failed', cors);
         }
         if (!Array.isArray(participants) || participants.length === 0) {
-            throw new AuthError(400, 'at least one participant required');
+            return jsonError(400, 'At least one participant is required.', 'validation_failed', cors);
+        }
+        if (participants.some((p) =>
+            !p ||
+            typeof p.contactName !== 'string' ||
+            !p.contactName.trim() ||
+            typeof p.amountOwed !== 'number' ||
+            p.amountOwed <= 0
+        )) {
+            return jsonError(
+                400,
+                'Each participant must include a name and amount owed greater than 0.',
+                'validation_failed',
+                cors,
+            );
         }
 
         const sumOwed = participants.reduce((s, p) => s + (Number(p.amountOwed) || 0), 0);
         if (Math.abs(sumOwed - totalAmount) > 0.01) {
-            throw new AuthError(400,
-                `participant amounts (${sumOwed.toFixed(2)}) must sum to total (${totalAmount.toFixed(2)})`);
+            return jsonError(
+                400,
+                `Participant amounts (${sumOwed.toFixed(2)}) must sum to total (${totalAmount.toFixed(2)}).`,
+                'validation_failed',
+                cors,
+            );
+        }
+
+        let ctx;
+        try {
+            ctx = await requireProUser(req);
+        } catch (err) {
+            if (err instanceof AuthError && err.status === 402) {
+                return jsonError(
+                    402,
+                    'This is a Pro feature. Upgrade to Stash Pro to create split bills.',
+                    'pro_required',
+                    cors,
+                );
+            }
+            if (err instanceof AuthError) {
+                return jsonError(err.status, err.message, 'auth_error', cors);
+            }
+            throw err;
         }
 
         // If payeeBankAccountId provided, verify caller owns it
@@ -90,7 +163,12 @@ Deno.serve(async (req: Request) => {
                 console.error('[splitbill-create] bank account lookup failed:', acctErr);
             }
             if (!acct) {
-                throw new AuthError(403, 'payee bank account not found or not owned by you');
+                return jsonError(
+                    403,
+                    'Selected bank account was not found or is not owned by you.',
+                    'bank_account_not_owned',
+                    cors,
+                );
             }
         }
 
@@ -99,7 +177,12 @@ Deno.serve(async (req: Request) => {
             .rpc('generate_split_bill_invite_code');
         if (codeErr || !codeRow) {
             console.error('[splitbill-create] invite code gen failed:', codeErr);
-            throw new AuthError(500, 'Failed to generate invite code');
+            return jsonError(
+                500,
+                'Could not generate an invite code. Please try again.',
+                'invite_code_failed',
+                cors,
+            );
         }
         const inviteCode = String(codeRow);
 
@@ -114,13 +197,19 @@ Deno.serve(async (req: Request) => {
                 invite_code: inviteCode,
                 payee_bank_account_id: payeeBankAccountId,
                 status: 'open',
+                direction: resolvedDirection,
             })
             .select('id')
             .single();
 
         if (billErr || !bill) {
             console.error('[splitbill-create] bill insert failed:', billErr);
-            throw new AuthError(500, `Failed to create bill: ${billErr?.message}`);
+            return jsonError(
+                500,
+                'Could not create the split bill. Please try again.',
+                'bill_insert_failed',
+                cors,
+            );
         }
 
         // Insert participants — auto-link creator's row if their name is in there
@@ -129,8 +218,12 @@ Deno.serve(async (req: Request) => {
             contact_name: p.contactName.trim(),
             amount_owed: Number(p.amountOwed),
             status: 'pending',
-            // Creator can be a participant — pre-claim their slot
-            user_id: null as string | null,
+            // Pre-link to the friend's user_id when the client passes one. Auth
+            // boundary: we only trust this when the client is the bill creator
+            // (which requireAuthenticatedUser already enforces above) and we
+            // never let them set their own user_id this way — self goes via
+            // the existing contactName='You' branch.
+            user_id: p.userId && p.userId !== ctx.user.id ? p.userId : null,
         }));
 
         const { error: partErr } = await ctx.serviceClient
@@ -141,8 +234,18 @@ Deno.serve(async (req: Request) => {
             console.error('[splitbill-create] participants insert failed:', partErr);
             // Rollback the bill
             await ctx.serviceClient.from('split_bills').delete().eq('id', bill.id);
-            throw new AuthError(500, `Failed to add participants: ${partErr.message}`);
+            return jsonError(
+                500,
+                'Could not add split bill participants. Please try again.',
+                'participants_failed',
+                cors,
+            );
         }
+
+        console.log('[splitbill-create] success', {
+            billId: bill.id,
+            participantCount: rows.length,
+        });
 
         return new Response(JSON.stringify({
             billId: bill.id,
@@ -150,10 +253,19 @@ Deno.serve(async (req: Request) => {
         }), { status: 200, headers: { ...cors, 'Content-Type': 'application/json' } });
     } catch (err) {
         console.error('[splitbill-create] error:', err instanceof Error ? err.message : err);
-        if (err instanceof AuthError) return authErrorResponse(err, cors);
+        if (err instanceof AuthError) {
+            const authResp = authErrorResponse(err, cors);
+            if (authResp.status >= 500) {
+                return jsonError(500, 'Internal server error.', 'internal_error', cors);
+            }
+            return jsonError(authResp.status, err.message, 'auth_error', cors);
+        }
         return new Response(
-            JSON.stringify({ error: err instanceof Error ? err.message : 'Internal error' }),
-            { status: 500, headers: { ...cors, 'Content-Type': 'application/json' } },
+            JSON.stringify({ error: 'Internal server error.', code: 'internal_error' }),
+            {
+                status: 500,
+                headers: { ...cors, 'Content-Type': 'application/json' },
+            },
         );
     }
 });

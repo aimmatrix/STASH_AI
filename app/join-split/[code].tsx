@@ -22,6 +22,9 @@ import {
     SplitBill,
     SplitBillParticipant,
 } from '../../lib/splitBill';
+import { formatMoney, type CurrencyCode } from '../../constants/Currencies';
+import { useCurrency } from '../../context/CurrencyContext';
+import { convertMajorDebt } from '../../lib/splitBillConversion';
 import { supabase } from '../../lib/supabase';
 
 const C = {
@@ -31,43 +34,82 @@ const C = {
 
 export default function JoinSplitScreen() {
     const router = useRouter();
+    const { currencyCode } = useCurrency();
     const { code } = useLocalSearchParams<{ code: string }>();
     const [bill, setBill] = useState<SplitBill | null>(null);
     const [openSlots, setOpenSlots] = useState<SplitBillParticipant[]>([]);
     const [pickedSlotId, setPickedSlotId] = useState<string | null>(null);
     const [loading, setLoading] = useState(true);
     const [acting, setActing] = useState(false);
+    const [equivTotal, setEquivTotal] = useState<string | null>(null);
+    const [equivSlots, setEquivSlots] = useState<Record<string, string>>({});
 
     useEffect(() => {
         if (!code) { setLoading(false); return; }
         (async () => {
             const upper = String(code).toUpperCase();
-            // RLS allows participant SELECT only after acceptance, so for the
-            // preview we rely on the public-side RPC pattern OR a generous
-            // creator-included view. For v1 we rely on the bill row being
-            // visible because the user will be added as a participant once
-            // they tap accept. Until then, show the code only.
-            const { data: billRow } = await supabase
-                .from('split_bills')
-                .select('id, creator_id, title, total_amount, currency, status, invite_code, payee_bank_account_id, created_at, completed_at')
-                .eq('invite_code', upper)
-                .maybeSingle();
+            // RLS on split_bills only lets the creator or already-joined
+            // participants SELECT — a brand-new invitee can't see the row.
+            // We route through SECURITY DEFINER RPCs (defined in
+            // supabase/migrations/20260518040000_split_bill_join_preview.sql)
+            // that gate on the invite code rather than auth.uid().
+            const { data: previewRows, error: previewErr } = await supabase
+                .rpc('get_split_bill_preview', { p_code: upper });
+            if (previewErr) {
+                console.error('[join-split] preview error', previewErr);
+            }
+            const billRow = Array.isArray(previewRows) ? previewRows[0] : null;
 
             if (billRow) {
                 setBill(billRow as SplitBill);
-                const { data: pRows } = await supabase
-                    .from('split_bill_participants')
-                    .select('id, split_bill_id, user_id, contact_name, amount_owed, amount_paid, status, payment_method, payment_reference, paid_at, created_at')
-                    .eq('split_bill_id', billRow.id)
-                    .is('user_id', null)
-                    .eq('status', 'pending')
-                    .order('created_at', { ascending: true });
-                setOpenSlots((pRows ?? []) as SplitBillParticipant[]);
-                if (pRows && pRows.length > 0) setPickedSlotId(pRows[0].id);
+                const { data: slotRows, error: slotsErr } = await supabase
+                    .rpc('get_split_bill_open_slots', { p_code: upper });
+                if (slotsErr) {
+                    console.error('[join-split] slots error', slotsErr);
+                }
+                const pRows = (slotRows ?? []) as SplitBillParticipant[];
+                setOpenSlots(pRows);
+                if (pRows.length > 0) setPickedSlotId(pRows[0].id);
             }
             setLoading(false);
         })();
     }, [code]);
+
+    /* Convert bill amounts into the viewer’s profile currency when it differs from the bill. */
+    useEffect(() => {
+        if (!bill) {
+            setEquivTotal(null);
+            setEquivSlots({});
+            return;
+        }
+        const billCur = (bill.currency || 'GBP').toUpperCase();
+        const viewerCur = currencyCode.toUpperCase();
+        let cancelled = false;
+        setEquivSlots({});
+
+        if (billCur === viewerCur) {
+            setEquivTotal(null);
+            return;
+        }
+
+        (async () => {
+            const t = await convertMajorDebt(Number(bill.total_amount), billCur, viewerCur);
+            if (!cancelled && t)
+                setEquivTotal(`≈ ${formatMoney(t.converted, currencyCode as CurrencyCode)}`);
+
+            const next: Record<string, string> = {};
+            for (const p of openSlots) {
+                const conv = await convertMajorDebt(Number(p.amount_owed), billCur, viewerCur);
+                if (conv && !cancelled)
+                    next[p.id] = `≈ ${formatMoney(conv.converted, currencyCode as CurrencyCode)}`;
+            }
+            if (!cancelled) setEquivSlots(next);
+        })();
+
+        return () => {
+            cancelled = true;
+        };
+    }, [bill, openSlots, currencyCode]);
 
     const respond = async (response: 'accept' | 'decline') => {
         if (!code || !pickedSlotId) {
@@ -120,6 +162,14 @@ export default function JoinSplitScreen() {
                         <View style={styles.summary}>
                             <Text style={styles.title}>{bill.title}</Text>
                             <Text style={styles.amount}>{formatSplitAmount(bill.total_amount, bill.currency)}</Text>
+                            {equivTotal ? (
+                                <>
+                                    <Text style={styles.equiv}>{equivTotal} in your currency</Text>
+                                    <Text style={styles.equivSmall}>
+                                        Rate locks in {currencyCode} when you accept.
+                                    </Text>
+                                </>
+                            ) : null}
                         </View>
 
                         <Text style={styles.label}>Pick your slot</Text>
@@ -132,7 +182,12 @@ export default function JoinSplitScreen() {
                                     style={[styles.slot, pickedSlotId === p.id && styles.slotSelected]}
                                     onPress={() => setPickedSlotId(p.id)}
                                 >
-                                    <Text style={styles.slotName}>{p.contact_name}</Text>
+                                    <View style={{ flex: 1 }}>
+                                        <Text style={styles.slotName}>{p.contact_name}</Text>
+                                        {equivSlots[p.id] ? (
+                                            <Text style={styles.equivSmall}>{equivSlots[p.id]} for you</Text>
+                                        ) : null}
+                                    </View>
                                     <Text style={styles.slotAmount}>{formatSplitAmount(p.amount_owed, bill.currency)}</Text>
                                 </Pressable>
                             ))
@@ -185,6 +240,8 @@ const styles = StyleSheet.create({
     code: { color: C.emerald, fontFamily: 'Courier', fontWeight: '700' },
     label: { color: C.text, fontSize: 13, fontWeight: '500', marginTop: 8 },
     subtitle: { color: C.muted, fontSize: 13, lineHeight: 18, textAlign: 'center' },
+    equiv: { color: C.muted, fontSize: 13, marginTop: 6, textAlign: 'center' },
+    equivSmall: { color: C.muted, fontSize: 11, marginTop: 4 },
     slot: {
         flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',
         backgroundColor: C.surface, borderRadius: 10, padding: 14,

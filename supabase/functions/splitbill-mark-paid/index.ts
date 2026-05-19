@@ -48,7 +48,7 @@ Deno.serve(async (req: Request) => {
 
         const { data: row, error: fetchErr } = await ctx.serviceClient
             .from('split_bill_participants')
-            .select('id, split_bill_id, user_id, amount_owed, status, split_bills!inner(creator_id, status)')
+            .select('id, split_bill_id, user_id, amount_owed, amount_owed_local, status, split_bills!inner(creator_id, status)')
             .eq('id', participantId)
             .maybeSingle();
 
@@ -70,11 +70,20 @@ Deno.serve(async (req: Request) => {
             });
         }
 
+        // Mirror the participant's local-currency total too — that's the
+        // amount they're effectively "charged" in their own currency at
+        // the rate locked when they accepted. We fall back to amount_owed
+        // for any pre-migration row that somehow lacks the local column.
+        const localOwed = Number(
+            (row as { amount_owed_local?: number | null }).amount_owed_local ?? row.amount_owed,
+        );
+
         const { error: updateErr } = await ctx.serviceClient
             .from('split_bill_participants')
             .update({
                 status: 'paid',
                 amount_paid: row.amount_owed,
+                amount_paid_local: localOwed,
                 payment_method: method,
                 payment_reference: paymentReference ?? null,
                 paid_at: new Date().toISOString(),
@@ -86,14 +95,18 @@ Deno.serve(async (req: Request) => {
             throw new AuthError(500, `Update failed: ${updateErr.message}`);
         }
 
-        // Auto-complete bill when every participant is paid or declined
-        const { data: remaining } = await ctx.serviceClient
+        // Auto-complete bill when every participant is paid or declined.
+        // With `head: true`, `data` is always null and the row count lives on
+        // the response's `count` field — the previous `data === null` check
+        // fired on every call and incorrectly completed bills with pending
+        // participants.
+        const { count: pendingCount } = await ctx.serviceClient
             .from('split_bill_participants')
             .select('id', { count: 'exact', head: true })
             .eq('split_bill_id', row.split_bill_id)
             .not('status', 'in', '("paid","declined")');
 
-        if ((remaining as any)?.count === 0 || remaining === null) {
+        if (pendingCount === 0) {
             await ctx.serviceClient
                 .from('split_bills')
                 .update({ status: 'completed', completed_at: new Date().toISOString() })

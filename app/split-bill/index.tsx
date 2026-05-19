@@ -2,9 +2,10 @@
 //
 // List view of split bills the user is creator of OR participant in.
 
-import { Stack, useRouter } from 'expo-router';
+import { Stack, useFocusEffect, useRouter } from 'expo-router';
 import {
     ArrowLeft,
+    ArrowRight,
     CheckCircle2,
     Clock,
     Plus,
@@ -13,18 +14,20 @@ import {
 } from 'lucide-react-native';
 import {
     ActivityIndicator,
+    Alert,
     FlatList,
     Pressable,
     RefreshControl,
     StyleSheet,
     Text,
+    TextInput,
     View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useSplitBills } from '../../hooks/useSplitBills';
 import { formatSplitAmount, SplitBill } from '../../lib/splitBill';
 import { supabase } from '../../lib/supabase';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 
 const C = {
     bg: '#111827', surface: '#1F2937', border: '#374151',
@@ -35,10 +38,28 @@ export default function SplitBillsListScreen() {
     const router = useRouter();
     const { bills, participantsByBill, loading, refreshing, refresh } = useSplitBills();
     const [viewerId, setViewerId] = useState<string | null>(null);
+    const [joinCode, setJoinCode] = useState('');
 
     useEffect(() => {
         supabase.auth.getUser().then(({ data: { user } }) => setViewerId(user?.id ?? null));
     }, []);
+
+    // Refetch whenever the list screen regains focus so a bill deleted from
+    // the detail screen doesn't linger after back-navigation.
+    useFocusEffect(
+        useCallback(() => {
+            refresh();
+        }, [refresh]),
+    );
+
+    const handleJoin = () => {
+        const code = joinCode.trim().toUpperCase();
+        if (code.length < 4) {
+            Alert.alert('Enter a code', 'Paste the invite code your friend sent.');
+            return;
+        }
+        router.push(`/join-split/${code}` as any);
+    };
 
     const renderBill = ({ item: bill }: { item: SplitBill }) => {
         const parts = participantsByBill[bill.id] ?? [];
@@ -80,7 +101,15 @@ export default function SplitBillsListScreen() {
         <SafeAreaView style={styles.container} edges={['top']}>
             <Stack.Screen options={{ headerShown: false }} />
             <View style={styles.header}>
-                <Pressable onPress={() => router.back()} hitSlop={12}>
+                <Pressable
+                    onPress={() => {
+                        if (router.canGoBack()) router.back();
+                        else router.replace('/');
+                    }}
+                    hitSlop={12}
+                    accessibilityRole="button"
+                    accessibilityLabel="Back"
+                >
                     <ArrowLeft size={24} color={C.text} />
                 </Pressable>
                 <Text style={styles.headerTitle}>Split Bills</Text>
@@ -98,6 +127,35 @@ export default function SplitBillsListScreen() {
                     renderItem={renderBill}
                     contentContainerStyle={styles.list}
                     refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={C.emerald} />}
+                    ListHeaderComponent={
+                        <View style={styles.joinCard}>
+                            <Text style={styles.joinLabel}>Have an invite code?</Text>
+                            <View style={styles.joinRow}>
+                                <TextInput
+                                    style={styles.joinInput}
+                                    value={joinCode}
+                                    onChangeText={(v) => setJoinCode(v.toUpperCase())}
+                                    placeholder="e.g. 8X57U7"
+                                    placeholderTextColor={C.muted}
+                                    autoCapitalize="characters"
+                                    autoCorrect={false}
+                                    maxLength={10}
+                                    returnKeyType="go"
+                                    onSubmitEditing={handleJoin}
+                                />
+                                <Pressable
+                                    style={[styles.joinBtn, joinCode.trim().length < 4 && { opacity: 0.5 }]}
+                                    onPress={handleJoin}
+                                    disabled={joinCode.trim().length < 4}
+                                    accessibilityRole="button"
+                                    accessibilityLabel="Join split bill with this code"
+                                >
+                                    <Text style={styles.joinBtnText}>Join</Text>
+                                    <ArrowRight size={14} color={C.bg} />
+                                </Pressable>
+                            </View>
+                        </View>
+                    }
                     ListEmptyComponent={
                         <View style={styles.emptyState}>
                             <Receipt size={48} color={C.muted} />
@@ -145,4 +203,37 @@ const styles = StyleSheet.create({
     emptyBody: { color: C.muted, fontSize: 14, textAlign: 'center', lineHeight: 20 },
     emptyBtn: { backgroundColor: C.emerald, paddingHorizontal: 20, paddingVertical: 12, borderRadius: 12, marginTop: 8 },
     emptyBtnText: { color: C.bg, fontSize: 14, fontWeight: '600' },
+    joinCard: {
+        backgroundColor: 'rgba(16, 185, 129, 0.07)',
+        borderRadius: 12,
+        borderWidth: 1,
+        borderColor: 'rgba(16, 185, 129, 0.22)',
+        padding: 14,
+        marginBottom: 16,
+    },
+    joinLabel: { color: C.muted, fontSize: 12, marginBottom: 8 },
+    joinRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+    joinInput: {
+        flex: 1,
+        backgroundColor: C.bg,
+        color: C.text,
+        borderRadius: 10,
+        paddingHorizontal: 12,
+        paddingVertical: 10,
+        fontSize: 16,
+        letterSpacing: 3,
+        fontWeight: '700',
+        borderWidth: 1,
+        borderColor: C.border,
+    },
+    joinBtn: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 6,
+        backgroundColor: C.emerald,
+        paddingHorizontal: 14,
+        paddingVertical: 11,
+        borderRadius: 10,
+    },
+    joinBtnText: { color: C.bg, fontSize: 14, fontWeight: '700' },
 });

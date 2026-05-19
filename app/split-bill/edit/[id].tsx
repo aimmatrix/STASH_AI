@@ -1,0 +1,501 @@
+// app/split-bill/edit/[id].tsx
+//
+// Edit an existing split bill: title, currency, total, and the participants
+// (add, rename, change amount, remove). Mutations run through RLS — the
+// creator policies live in 20260518010000_split_bill_participants_creator_mutations.sql.
+//
+// Constraints:
+//   * Only the creator can land here (the [id] detail screen hides the
+//     Pencil for non-creators). The screen re-checks on mount as a belt-
+//     and-braces guard.
+//   * If any participant has status='paid' we lock all amount edits — you
+//     can still rename people or remove unpaid rows, but the total can't
+//     shrink below the already-paid sum.
+
+import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
+import { ArrowLeft, Plus, Trash2, Users } from 'lucide-react-native';
+import { useEffect, useMemo, useState } from 'react';
+import {
+    ActivityIndicator,
+    Alert,
+    Keyboard,
+    KeyboardAvoidingView,
+    Platform,
+    Pressable,
+    ScrollView,
+    StyleSheet,
+    Switch,
+    Text,
+    TextInput,
+    View,
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { supabase } from '../../../lib/supabase';
+import { SplitBillParticipant } from '../../../lib/splitBill';
+
+const C = {
+    bg: '#111827', surface: '#1F2937', surfaceAlt: '#0B1220', border: '#374151',
+    text: '#F9FAFB', muted: '#9CA3AF', emerald: '#10B981', rose: '#EF4444', amber: '#F59E0B',
+};
+
+interface ParticipantDraft {
+    /** id when row already exists; undefined for newly added rows. */
+    id?: string;
+    contactName: string;
+    amount: string;
+    /** Mirror of the server status so we can lock rows that have paid. */
+    status: SplitBillParticipant['status'];
+    /** Marks the signed-in user's own row. Locks the name. */
+    isSelf?: boolean;
+    /** True when this amount was filled by the auto-balance helper, not the user. */
+    autoFilled?: boolean;
+    /** Stable input key — id when present, otherwise a counter. */
+    key: string;
+}
+
+export default function EditSplitBillScreen() {
+    const router = useRouter();
+    const { id } = useLocalSearchParams<{ id: string }>();
+
+    const [loading, setLoading] = useState(true);
+    const [saving, setSaving] = useState(false);
+    const [notFound, setNotFound] = useState(false);
+    const [title, setTitle] = useState('');
+    const [total, setTotal] = useState('');
+    const [currency, setCurrency] = useState('GBP');
+    const [direction, setDirection] = useState<'owed_to_me' | 'i_owe_them'>('owed_to_me');
+    const [payeeName, setPayeeName] = useState('');
+    const [evenSplit, setEvenSplit] = useState(false);
+    const [participants, setParticipants] = useState<ParticipantDraft[]>([]);
+    /** ids of rows that existed on load — used to compute deletes on save. */
+    const [originalIds, setOriginalIds] = useState<string[]>([]);
+    const [counter, setCounter] = useState(0);
+
+    useEffect(() => {
+        (async () => {
+            if (!id) { setNotFound(true); setLoading(false); return; }
+            const { data: { user } } = await supabase.auth.getUser();
+            if (!user) { setNotFound(true); setLoading(false); return; }
+            const { data: bill } = await supabase
+                .from('split_bills')
+                .select('id, creator_id, title, total_amount, currency, status, direction, payee_contact_name')
+                .eq('id', id)
+                .maybeSingle();
+            if (!bill || bill.creator_id !== user.id) {
+                setNotFound(true); setLoading(false); return;
+            }
+            const { data: parts } = await supabase
+                .from('split_bill_participants')
+                .select('id, contact_name, amount_owed, status, is_self')
+                .eq('split_bill_id', id)
+                .order('created_at', { ascending: true });
+            setTitle(bill.title);
+            setTotal(String(bill.total_amount));
+            setCurrency(bill.currency);
+            setDirection((bill.direction as 'owed_to_me' | 'i_owe_them') ?? 'owed_to_me');
+            setPayeeName(bill.payee_contact_name ?? '');
+            const partRows = (parts ?? []).map((p: any) => ({
+                id: p.id as string,
+                contactName: p.contact_name as string,
+                amount: String(p.amount_owed),
+                status: p.status as SplitBillParticipant['status'],
+                isSelf: p.is_self === true,
+                key: p.id as string,
+            }));
+            setParticipants(partRows);
+            setOriginalIds(partRows.map((p) => p.id!));
+            setLoading(false);
+        })();
+    }, [id]);
+
+    const totalNum = parseFloat(total) || 0;
+    const hasPaid = participants.some((p) => p.status === 'paid');
+    const paidSum = useMemo(() => participants
+        .filter((p) => p.status === 'paid')
+        .reduce((s, p) => s + (parseFloat(p.amount) || 0), 0),
+        [participants]);
+
+    const computed = useMemo(() => {
+        if (!evenSplit) return participants;
+        if (totalNum <= 0 || participants.length === 0) return participants;
+        // Even-split applies only to unpaid rows; paid rows keep what they paid.
+        const unpaid = participants.filter((p) => p.status !== 'paid');
+        const remainder = Math.max(0, totalNum - paidSum);
+        if (unpaid.length === 0) return participants;
+        const each = remainder / unpaid.length;
+        return participants.map((p) =>
+            p.status === 'paid' ? p : { ...p, amount: each.toFixed(2) },
+        );
+    }, [evenSplit, totalNum, participants, paidSum]);
+
+    const updateParticipant = (key: string, patch: Partial<ParticipantDraft>) => {
+        setParticipants((prev) => {
+            const userTyped = patch.amount !== undefined;
+            const editedIdx = prev.findIndex((p) => p.key === key);
+            let next = prev.map((p) =>
+                p.key === key
+                    ? { ...p, ...patch, autoFilled: userTyped ? false : p.autoFilled }
+                    : p,
+            );
+            if (evenSplit || totalNum <= 0 || !userTyped || editedIdx === -1) return next;
+
+            // Only touch autofilled rows AFTER the edited one. Values in rows
+            // above stay put — the user expects what they typed to stick.
+            next = next.map((p, idx) =>
+                idx > editedIdx && p.autoFilled && p.status !== 'paid'
+                    ? { ...p, amount: '', autoFilled: false }
+                    : p,
+            );
+
+            const sumManual = next.reduce(
+                (s, p) => s + (parseFloat(p.amount) || 0),
+                0,
+            );
+            const remaining = totalNum - sumManual;
+            if (remaining <= 0) return next;
+
+            const targetIdx = next.findIndex(
+                (p, idx) => idx > editedIdx && p.status !== 'paid' && !p.amount.trim(),
+            );
+            if (targetIdx === -1) return next;
+            next[targetIdx] = { ...next[targetIdx], amount: remaining.toFixed(2), autoFilled: true };
+            return next;
+        });
+    };
+
+    const addParticipant = () => {
+        setCounter((c) => c + 1);
+        setParticipants((prev) => [...prev, {
+            contactName: '',
+            amount: '',
+            status: 'pending',
+            key: `new-${counter}`,
+        }]);
+    };
+
+    const removeParticipant = (key: string) => {
+        const row = participants.find((p) => p.key === key);
+        if (row?.status === 'paid') {
+            Alert.alert('Can\'t remove', 'This person has already been marked paid — delete the bill if you need to start over.');
+            return;
+        }
+        if (row?.isSelf) {
+            Alert.alert('Can\'t remove', 'Your own row is locked. Change the amount instead.');
+            return;
+        }
+        if (participants.length <= 1) return;
+        setParticipants((prev) => prev.filter((p) => p.key !== key));
+    };
+
+    const handleSave = async () => {
+        if (!id) return;
+        if (!title.trim()) { Alert.alert('Missing title', 'Give the bill a name.'); return; }
+        if (totalNum <= 0) { Alert.alert('Invalid total', 'Total must be greater than 0.'); return; }
+        if (totalNum < paidSum - 0.01) {
+            Alert.alert('Total too low', `Already-paid participants total ${paidSum.toFixed(2)}. Total can't be lower than that.`);
+            return;
+        }
+        const clean = computed
+            .map((p) => ({ ...p, contactName: p.contactName.trim(), amountNum: parseFloat(p.amount) || 0 }))
+            .filter((p) => p.contactName || p.id); // keep server rows even if name temporarily empty
+        if (clean.length === 0) { Alert.alert('No participants', 'Add at least one person.'); return; }
+        if (clean.some((p) => !p.contactName)) { Alert.alert('Missing name', 'Every participant needs a name.'); return; }
+        if (clean.some((p) => p.amountNum <= 0)) { Alert.alert('Invalid amount', 'Each participant must owe more than 0.'); return; }
+        const sum = clean.reduce((s, p) => s + p.amountNum, 0);
+        if (Math.abs(sum - totalNum) > 0.01) {
+            Alert.alert('Amounts don\'t match', `Participants total ${sum.toFixed(2)} but the bill is ${totalNum.toFixed(2)}.`);
+            return;
+        }
+
+        if (direction === 'i_owe_them' && !payeeName.trim()) {
+            Alert.alert('Missing payee', 'Tell us who paid (the person you owe).');
+            return;
+        }
+        if (direction === 'i_owe_them' && clean.filter((p) => p.isSelf).length !== 1) {
+            Alert.alert('Your share missing', 'Keep one "You" row so we know what you personally owe.');
+            return;
+        }
+
+        setSaving(true);
+        Keyboard.dismiss();
+
+        // Hard 20s ceiling on the save chain so a stuck request can't strand
+        // the user on the spinning "Save changes" button forever.
+        const SAVE_TIMEOUT_MS = 20_000;
+        const timeout = new Promise<never>((_, reject) =>
+            setTimeout(() => reject(new Error('Save timed out — check your connection and try again.')), SAVE_TIMEOUT_MS),
+        );
+
+        const work = (async () => {
+            const { error: billErr } = await supabase
+                .from('split_bills')
+                .update({
+                    title: title.trim(),
+                    total_amount: totalNum,
+                    currency: currency.toUpperCase(),
+                    payee_contact_name: direction === 'i_owe_them' ? payeeName.trim() : null,
+                })
+                .eq('id', id);
+            if (billErr) throw billErr;
+
+            const keptIds = new Set(clean.filter((p) => p.id).map((p) => p.id!));
+            const toDelete = originalIds.filter((oid) => !keptIds.has(oid));
+
+            if (toDelete.length > 0) {
+                const { error: delErr } = await supabase
+                    .from('split_bill_participants')
+                    .delete()
+                    .in('id', toDelete);
+                if (delErr) throw delErr;
+            }
+
+            for (const p of clean) {
+                const isSelfFinal = direction === 'i_owe_them' && p.isSelf === true;
+                if (p.id) {
+                    if (p.status === 'paid') continue;
+                    const { error: upErr } = await supabase
+                        .from('split_bill_participants')
+                        .update({
+                            contact_name: p.contactName,
+                            amount_owed: p.amountNum,
+                            is_self: isSelfFinal,
+                        })
+                        .eq('id', p.id);
+                    if (upErr) throw upErr;
+                } else {
+                    const { error: insErr } = await supabase
+                        .from('split_bill_participants')
+                        .insert({
+                            split_bill_id: id,
+                            contact_name: p.contactName,
+                            amount_owed: p.amountNum,
+                            status: 'pending',
+                            is_self: isSelfFinal,
+                        });
+                    if (insErr) throw insErr;
+                }
+            }
+        })();
+
+        try {
+            await Promise.race([work, timeout]);
+            router.replace(`/split-bill/${id}`);
+        } catch (e: any) {
+            console.error('[split-bill] edit failed:', e);
+            Alert.alert('Could not save', e?.message ?? 'Try again in a moment.');
+        } finally {
+            setSaving(false);
+        }
+    };
+
+    if (loading) {
+        return (
+            <SafeAreaView style={styles.container} edges={['top']}>
+                <Stack.Screen options={{ headerShown: false }} />
+                <View style={styles.center}><ActivityIndicator color={C.emerald} size="large" /></View>
+            </SafeAreaView>
+        );
+    }
+    if (notFound) {
+        return (
+            <SafeAreaView style={styles.container} edges={['top']}>
+                <Stack.Screen options={{ headerShown: false }} />
+                <View style={styles.center}>
+                    <Text style={styles.notFound}>This bill can't be edited.</Text>
+                    <Pressable onPress={() => router.replace('/split-bill')} style={styles.notFoundBtn}>
+                        <Text style={styles.notFoundBtnText}>Back to bills</Text>
+                    </Pressable>
+                </View>
+            </SafeAreaView>
+        );
+    }
+
+    return (
+        <SafeAreaView style={styles.container} edges={['top']}>
+            <Stack.Screen options={{ headerShown: false }} />
+            <View style={styles.header}>
+                <Pressable
+                    onPress={() => {
+                        if (router.canGoBack()) router.back();
+                        else if (id) router.replace(`/split-bill/${id}`);
+                        else router.replace('/split-bill');
+                    }}
+                    hitSlop={12}
+                    accessibilityRole="button"
+                    accessibilityLabel="Back"
+                >
+                    <ArrowLeft size={24} color={C.text} />
+                </Pressable>
+                <Text style={styles.headerTitle}>Edit bill</Text>
+                <View style={{ width: 24 }} />
+            </View>
+
+            <KeyboardAvoidingView
+                style={{ flex: 1 }}
+                behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+            >
+                <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
+                    {hasPaid && (
+                        <View style={styles.notice}>
+                            <Text style={styles.noticeText}>
+                                Someone's already paid. You can rename anyone, add new participants, and remove unpaid rows — but paid rows are locked and the total can't go below {paidSum.toFixed(2)}.
+                            </Text>
+                        </View>
+                    )}
+
+                    {direction === 'i_owe_them' && (
+                        <>
+                            <Text style={styles.label}>Paid by</Text>
+                            <TextInput
+                                style={styles.input}
+                                value={payeeName}
+                                onChangeText={setPayeeName}
+                                placeholder="Who fronted the cost? e.g. Ammad"
+                                placeholderTextColor="#6B7280"
+                                maxLength={60}
+                            />
+                        </>
+                    )}
+
+                    <Text style={styles.label}>{direction === 'i_owe_them' ? 'What was it for?' : 'Bill name'}</Text>
+                    <TextInput
+                        style={styles.input}
+                        value={title}
+                        onChangeText={setTitle}
+                        placeholder={direction === 'i_owe_them' ? 'Flat iron dinner' : 'Dinner at Padella'}
+                        placeholderTextColor="#6B7280"
+                        maxLength={80}
+                    />
+
+                    <View style={styles.row}>
+                        <View style={{ flex: 2 }}>
+                            <Text style={styles.label}>Total</Text>
+                            <TextInput
+                                style={styles.input}
+                                value={total}
+                                onChangeText={setTotal}
+                                placeholder="0.00"
+                                placeholderTextColor="#6B7280"
+                                keyboardType="decimal-pad"
+                            />
+                        </View>
+                        <View style={{ flex: 1 }}>
+                            <Text style={styles.label}>Currency</Text>
+                            <TextInput
+                                style={styles.input}
+                                value={currency}
+                                onChangeText={(v) => setCurrency(v.toUpperCase().slice(0, 3))}
+                                placeholder="GBP"
+                                placeholderTextColor="#6B7280"
+                                autoCapitalize="characters"
+                                maxLength={3}
+                            />
+                        </View>
+                    </View>
+
+                    <View style={styles.evenRow}>
+                        <Text style={styles.label}>Re-split evenly among unpaid</Text>
+                        <Switch
+                            value={evenSplit}
+                            onValueChange={setEvenSplit}
+                            trackColor={{ true: C.emerald, false: C.border }}
+                            thumbColor={C.text}
+                        />
+                    </View>
+
+                    <View style={styles.sectionHeader}>
+                        <Users size={16} color={C.emerald} />
+                        <Text style={styles.sectionTitle}>
+                            {direction === 'i_owe_them' ? 'Who owes them' : 'Participants'}
+                        </Text>
+                    </View>
+                    {computed.map((p) => {
+                        const nameLocked = p.status === 'paid' || p.isSelf === true;
+                        const removeDisabled = p.status === 'paid' || p.isSelf === true;
+                        return (
+                            <View key={p.key} style={styles.partRow}>
+                                <TextInput
+                                    style={[styles.input, { flex: 2 }, nameLocked && styles.locked]}
+                                    value={p.contactName}
+                                    onChangeText={(v) => updateParticipant(p.key, { contactName: v })}
+                                    placeholder="Name"
+                                    placeholderTextColor="#6B7280"
+                                    editable={!nameLocked}
+                                />
+                                <TextInput
+                                    style={[styles.input, { flex: 1 }, (p.status === 'paid' || evenSplit) && styles.locked]}
+                                    value={p.amount}
+                                    onChangeText={(v) => updateParticipant(p.key, { amount: v })}
+                                    placeholder="0.00"
+                                    placeholderTextColor="#6B7280"
+                                    keyboardType="decimal-pad"
+                                    editable={p.status !== 'paid' && !evenSplit}
+                                />
+                                <Pressable onPress={() => removeParticipant(p.key)} hitSlop={8} disabled={removeDisabled}>
+                                    <Trash2 size={18} color={removeDisabled ? C.border : C.muted} />
+                                </Pressable>
+                            </View>
+                        );
+                    })}
+                    <Pressable style={styles.addBtn} onPress={addParticipant}>
+                        <Plus size={16} color={C.emerald} />
+                        <Text style={styles.addBtnText}>
+                            {direction === 'i_owe_them' ? 'Add another debtor' : 'Add participant'}
+                        </Text>
+                    </Pressable>
+
+                    <Pressable
+                        style={[styles.submitBtn, saving && { opacity: 0.6 }]}
+                        onPress={handleSave}
+                        disabled={saving}
+                    >
+                        {saving ? <ActivityIndicator color={C.bg} /> : <Text style={styles.submitBtnText}>Save changes</Text>}
+                    </Pressable>
+                </ScrollView>
+            </KeyboardAvoidingView>
+        </SafeAreaView>
+    );
+}
+
+const styles = StyleSheet.create({
+    container: { flex: 1, backgroundColor: C.bg },
+    center: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12 },
+    header: {
+        flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+        paddingHorizontal: 16, paddingVertical: 12,
+        borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.border,
+    },
+    headerTitle: { color: C.text, fontSize: 17, fontWeight: '600' },
+    body: { padding: 16, gap: 12, paddingBottom: 64 },
+    label: { color: C.text, fontSize: 13, fontWeight: '500', marginTop: 8 },
+    input: {
+        backgroundColor: C.surface, color: C.text, borderRadius: 10,
+        paddingHorizontal: 12, paddingVertical: 12, fontSize: 15,
+        borderWidth: 1, borderColor: C.border, marginTop: 4,
+    },
+    locked: { opacity: 0.55, backgroundColor: C.surfaceAlt },
+    row: { flexDirection: 'row', gap: 12 },
+    evenRow: {
+        flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',
+        marginTop: 8, paddingHorizontal: 4,
+    },
+    sectionHeader: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 16 },
+    sectionTitle: { color: C.text, fontSize: 14, fontWeight: '600' },
+    partRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+    addBtn: { flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start', paddingVertical: 8 },
+    addBtnText: { color: C.emerald, fontSize: 13, fontWeight: '500' },
+    submitBtn: {
+        backgroundColor: C.emerald, padding: 16, borderRadius: 12, alignItems: 'center',
+        marginTop: 24,
+    },
+    submitBtnText: { color: C.bg, fontSize: 15, fontWeight: '700' },
+    notice: {
+        backgroundColor: 'rgba(245, 158, 11, 0.10)',
+        borderColor: 'rgba(245, 158, 11, 0.35)',
+        borderWidth: 1, borderRadius: 12, padding: 12, marginBottom: 4,
+    },
+    noticeText: { color: '#FDE68A', fontSize: 13, lineHeight: 18 },
+    notFound: { color: C.text, fontSize: 16, fontWeight: '500' },
+    notFoundBtn: { backgroundColor: C.emerald, paddingHorizontal: 20, paddingVertical: 12, borderRadius: 10 },
+    notFoundBtnText: { color: C.bg, fontWeight: '700', fontSize: 14 },
+});

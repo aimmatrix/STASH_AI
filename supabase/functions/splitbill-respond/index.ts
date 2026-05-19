@@ -6,12 +6,57 @@
 // If participantId omitted, claims the first unclaimed slot. The client
 // usually shows the participant list pre-claim and lets the user pick which
 // slot is theirs (matching by contact_name).
+//
+// On accept, this function ALSO locks the participant's local-currency view
+// of the debt:
+//   • Reads profiles.currency_code for the accepting user.
+//   • If the bill's currency differs, fetches a live FX rate (open.er-api.com,
+//     8s timeout) and writes currency_code + amount_owed_local + fx_rate_locked.
+//   • If FX lookup fails, falls back to the bill currency (rate=1).
+// This is the rate the participant is "charged" in for the rest of the
+// bill's lifetime — display, mark-paid and PIS reconciliation all use the
+// locked figures.
 
 import {
     AuthError,
     authErrorResponse,
     requireAuthenticatedUser,
 } from '../_shared/auth.ts';
+
+interface ErApiResponse {
+    result?: string;
+    rates?: Record<string, number>;
+}
+
+/**
+ * Fetch FX rate `from -> to` with an 8s timeout. Returns null on any failure
+ * so the caller can fall back to the bill currency (rate=1) instead of
+ * blocking the accept.
+ */
+async function fetchFxRate(from: string, to: string): Promise<number | null> {
+    if (!from || !to) return null;
+    const f = from.trim().toUpperCase();
+    const t = to.trim().toUpperCase();
+    if (f === t) return 1;
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 8000);
+    try {
+        const res = await fetch(`https://open.er-api.com/v6/latest/${encodeURIComponent(f)}`, {
+            signal: controller.signal,
+        });
+        if (!res.ok) return null;
+        const json = (await res.json()) as ErApiResponse;
+        if (json.result && json.result !== 'success') return null;
+        const r = json.rates?.[t];
+        return typeof r === 'number' && Number.isFinite(r) && r > 0 ? r : null;
+    } catch {
+        return null;
+    } finally {
+        clearTimeout(timeoutId);
+    }
+}
+
+const round2 = (n: number) => Math.round(n * 100) / 100;
 
 const ALLOWED_ORIGINS = [
     'https://stashai.app',
@@ -47,7 +92,7 @@ Deno.serve(async (req: Request) => {
 
         const { data: bill, error: billErr } = await ctx.serviceClient
             .from('split_bills')
-            .select('id, status, creator_id')
+            .select('id, status, creator_id, currency')
             .eq('invite_code', inviteCode.toUpperCase())
             .maybeSingle();
 
@@ -57,12 +102,17 @@ Deno.serve(async (req: Request) => {
             throw new AuthError(400, 'Creators are not invitees on their own bill');
         }
 
-        // Find target participant slot
+        const billCurrency = String((bill as { currency?: string }).currency ?? 'GBP')
+            .trim()
+            .toUpperCase();
+
+        // Find target participant slot (we also need amount_owed for the FX lock)
         let targetId: string | null = null;
+        let amountOwed = 0;
         if (participantId) {
             const { data: p } = await ctx.serviceClient
                 .from('split_bill_participants')
-                .select('id, user_id, status')
+                .select('id, user_id, status, amount_owed')
                 .eq('id', participantId)
                 .eq('split_bill_id', bill.id)
                 .maybeSingle();
@@ -71,11 +121,12 @@ Deno.serve(async (req: Request) => {
                 throw new AuthError(409, 'That slot is already claimed');
             }
             targetId = p.id;
+            amountOwed = Number(p.amount_owed ?? 0);
         } else {
             // Claim the first unclaimed pending slot
             const { data: first } = await ctx.serviceClient
                 .from('split_bill_participants')
-                .select('id')
+                .select('id, amount_owed')
                 .eq('split_bill_id', bill.id)
                 .is('user_id', null)
                 .eq('status', 'pending')
@@ -84,15 +135,56 @@ Deno.serve(async (req: Request) => {
                 .maybeSingle();
             if (!first) throw new AuthError(409, 'No unclaimed slots remain');
             targetId = first.id;
+            amountOwed = Number(first.amount_owed ?? 0);
         }
 
         const newStatus = response === 'accept' ? 'accepted' : 'declined';
+
+        // Build the update. Decline path doesn't touch the currency snapshot.
+        const update: Record<string, unknown> = {
+            user_id: ctx.user.id,
+            status: newStatus,
+        };
+
+        if (newStatus === 'accepted') {
+            // Look up the accepting user's profile currency. If we can't read
+            // it (e.g. legacy account with no row), fall back to the bill
+            // currency so the participant just owes in bill currency at rate 1.
+            const { data: profile } = await ctx.serviceClient
+                .from('profiles')
+                .select('currency_code')
+                .eq('id', ctx.user.id)
+                .maybeSingle();
+
+            const userCurrency = String(profile?.currency_code ?? billCurrency)
+                .trim()
+                .toUpperCase() || billCurrency;
+
+            let lockedRate = 1;
+            let lockedCurrency = billCurrency;
+            let amountOwedLocal = amountOwed;
+
+            if (userCurrency && userCurrency !== billCurrency) {
+                const rate = await fetchFxRate(billCurrency, userCurrency);
+                if (rate && Number.isFinite(rate) && rate > 0) {
+                    lockedRate = rate;
+                    lockedCurrency = userCurrency;
+                    amountOwedLocal = round2(amountOwed * rate);
+                }
+                // If the rate fetch fails, stay on the bill currency with
+                // rate=1. The dashboard's live-FX display will still show an
+                // approximate value, and the bill stays settle-able.
+            }
+
+            update.currency_code = lockedCurrency;
+            update.amount_owed_local = amountOwedLocal;
+            update.fx_rate_locked = lockedRate;
+            // amount_paid_local stays at its column default of 0.
+        }
+
         const { error: updateErr } = await ctx.serviceClient
             .from('split_bill_participants')
-            .update({
-                user_id: ctx.user.id,
-                status: newStatus,
-            })
+            .update(update)
             .eq('id', targetId);
 
         if (updateErr) {
@@ -105,6 +197,10 @@ Deno.serve(async (req: Request) => {
             billId: bill.id,
             participantId: targetId,
             status: newStatus,
+            // Echo the lock so the client can update its cache without a roundtrip.
+            currencyCode: update.currency_code ?? null,
+            amountOwedLocal: update.amount_owed_local ?? null,
+            fxRateLocked: update.fx_rate_locked ?? null,
         }), { status: 200, headers: { ...cors, 'Content-Type': 'application/json' } });
     } catch (err) {
         console.error('[splitbill-respond] error:', err instanceof Error ? err.message : err);
