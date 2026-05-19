@@ -113,7 +113,7 @@ export default function SplitBillsListScreen() {
                     <ArrowLeft size={24} color={C.text} />
                 </Pressable>
                 <Text style={styles.headerTitle}>Split Bills</Text>
-                <Pressable onPress={() => router.push('/split-bill/create')} hitSlop={12}>
+                <Pressable onPress={() => router.push('/split-bill/create')} hitSlop={12} accessibilityRole="button" accessibilityLabel="Create split bill">
                     <Plus size={24} color={C.emerald} />
                 </Pressable>
             </View>

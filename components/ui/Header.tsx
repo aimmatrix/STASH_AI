@@ -55,7 +55,7 @@ export default function Header() {
                 style={({ pressed }) => ({
                     opacity: pressed ? 0.6 : 1,
                 })}
-            >
+             accessibilityRole="button" accessibilityLabel="Toggle calendar view">
                 <Calendar size={22} color={isOnCalendar ? '#FFFFFF' : '#10B981'} />
             </Pressable>
         </View>

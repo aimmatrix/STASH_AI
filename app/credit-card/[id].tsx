@@ -663,11 +663,11 @@ export default function CreditCardDetailScreen() {
                 keyboardShouldPersistTaps="handled"
             >
                 <View style={styles.stickyHeader}>
-                    <Pressable onPress={() => router.back()} hitSlop={12} style={styles.headerIcon}>
+                    <Pressable onPress={() => router.back()} hitSlop={12} style={styles.headerIcon} accessibilityRole="button" accessibilityLabel="Go back">
                         <ArrowLeft size={24} color={COLORS.text} />
                     </Pressable>
                     <Text style={styles.headerTitle}>Card Details</Text>
-                    <Pressable onPress={openHeaderMenu} hitSlop={12} style={styles.headerIcon}>
+                    <Pressable onPress={openHeaderMenu} hitSlop={12} style={styles.headerIcon} accessibilityRole="button" accessibilityLabel="Card options">
                         <MoreVertical size={22} color={COLORS.text} />
                     </Pressable>
                 </View>

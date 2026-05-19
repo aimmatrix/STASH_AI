@@ -140,7 +140,7 @@ export default function JoinSplitScreen() {
         <SafeAreaView style={styles.container} edges={['top']}>
             <Stack.Screen options={{ headerShown: false }} />
             <View style={styles.header}>
-                <Pressable onPress={() => router.back()} hitSlop={12}>
+                <Pressable onPress={() => router.back()} hitSlop={12} accessibilityRole="button" accessibilityLabel="Go back">
                     <ArrowLeft size={24} color={C.text} />
                 </Pressable>
                 <Text style={styles.headerTitle}>Join split bill</Text>

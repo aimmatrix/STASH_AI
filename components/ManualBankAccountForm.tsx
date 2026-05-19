@@ -179,7 +179,7 @@ export function ManualBankAccountForm({ mode }: ManualBankAccountFormProps) {
         <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
             <Stack.Screen options={{ headerShown: false }} />
             <View style={styles.header}>
-                <Pressable onPress={() => goBack()} hitSlop={12}>
+                <Pressable onPress={() => goBack()} hitSlop={12} accessibilityRole="button" accessibilityLabel="Go back">
                     <ArrowLeft size={24} color={COLORS.text} />
                 </Pressable>
                 <Text style={styles.headerTitle}>Track bank manually</Text>

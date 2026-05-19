@@ -244,7 +244,7 @@ export function SimulationScreen() {
                         ]}
                         onPress={handleSimulate}
                         disabled={!query.trim() || isSimulating}
-                    >
+                     accessibilityRole="button" accessibilityLabel="Run simulation">
                         <ArrowRight size={20} color={query.trim() && !isSimulating ? "#000000" : "#666666"} />
                     </Pressable>
                 </View>

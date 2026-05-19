@@ -197,7 +197,7 @@ export function BiometricVault({ children, splashFinished, onUnlock }: Biometric
                         <Text style={styles.headerTitle}>STASH AI</Text>
                     </View>
                     <View style={styles.content}>
-                        <Pressable onPress={authenticate} style={styles.iconContainer}>
+                        <Pressable onPress={authenticate} style={styles.iconContainer} accessibilityRole="button" accessibilityLabel="Unlock with biometrics">
                             <Fingerprint size={120} color="#10B981" strokeWidth={1} />
                         </Pressable>
                         <Text style={styles.lockedText}>Vault Locked</Text>

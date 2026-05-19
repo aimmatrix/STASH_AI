@@ -44,7 +44,7 @@ const TransactionRow = ({ item, isCompactMode, onUpdate }: TransactionRowProps) 
         <View style={[styles.rowContainer, isCompactMode ? styles.rowCompact : styles.rowNormal]}>
             <View style={styles.mainRow}>
                 {/* Verification Checkbox */}
-                <Pressable onPress={toggleVerify} style={styles.checkboxContainer} hitSlop={8}>
+                <Pressable onPress={toggleVerify} style={styles.checkboxContainer} hitSlop={8} accessibilityRole="button" accessibilityLabel="Toggle transaction verification">
                     {item.isVerified ? (
                         <CheckCircle size={isCompactMode ? 18 : 22} color="#10B981" />
                     ) : (
@@ -93,7 +93,7 @@ const TransactionRow = ({ item, isCompactMode, onUpdate }: TransactionRowProps) 
                         onPress={() => setIsAddingNote(!isAddingNote)}
                         style={styles.noteIconContainer}
                         hitSlop={8}
-                    >
+                     accessibilityRole="button" accessibilityLabel="Add note to transaction">
                         <MessageSquare
                             size={isCompactMode ? 16 : 20}
                             color={localNote || isAddingNote ? '#10B981' : '#444444'}

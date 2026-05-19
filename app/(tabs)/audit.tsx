@@ -227,7 +227,7 @@ Animated.loop(
                         style={styles.refreshBtn}
                         onPress={() => fetchReportData(true)}
                         hitSlop={10}
-                    >
+                     accessibilityRole="button" accessibilityLabel="Refresh monthly report">
                         <RefreshCw size={16} color="#666" />
                     </Pressable>
                 </View>

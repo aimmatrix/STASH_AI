@@ -209,7 +209,7 @@ function SmartImportStep({ files, analyzing, maxFiles, onAddFile, onRemoveFile, 
                         <View key={i} style={siStyles.fileRow}>
                             <FileText color="#10B981" size={18} />
                             <Text style={siStyles.fileName} numberOfLines={1}>{f.name}</Text>
-                            <Pressable onPress={() => onRemoveFile(i)} hitSlop={8}>
+                            <Pressable onPress={() => onRemoveFile(i)} hitSlop={8} accessibilityRole="button" accessibilityLabel="Remove file">
                                 <Trash2 color="#EF4444" size={16} />
                             </Pressable>
                         </View>
@@ -1876,7 +1876,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                             ]}
                             onPress={handleBack}
                             disabled={currentStepIndex === 0 && step === 'form'}
-                        >
+                         accessibilityRole="button" accessibilityLabel="Go back to previous step">
                             <ChevronLeft size={24} color="#666" />
                         </Pressable>
                     )}

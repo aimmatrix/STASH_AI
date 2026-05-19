@@ -200,7 +200,7 @@ export function ProPaywallModal({ visible, onClose, onSubscribe }: ProPaywallMod
                         style={[styles.closeBtn, { top: insets.top + 12 }]}
                         onPress={onClose}
                         hitSlop={16}
-                    >
+                     accessibilityRole="button" accessibilityLabel="Close paywall">
                         <View style={styles.closeBtnBg}>
                             <X color="#999" size={20} />
                         </View>

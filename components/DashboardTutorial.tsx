@@ -133,7 +133,7 @@ export function DashboardTutorial({ userId }: DashboardTutorialProps) {
     return (
         <Animated.View entering={FadeIn} exiting={FadeOut} style={styles.overlay}>
             {/* Backdrop tap skips */}
-            <Pressable style={StyleSheet.absoluteFill} onPress={dismiss} />
+            <Pressable style={StyleSheet.absoluteFill} onPress={dismiss}  accessibilityElementsHidden importantForAccessibility="no"/>
 
             <Animated.View
                 style={[styles.card, { paddingBottom: insets.bottom + 24 }]}
@@ -142,7 +142,13 @@ export function DashboardTutorial({ userId }: DashboardTutorialProps) {
                 {/* Step dots */}
                 <View style={styles.dots}>
                     {STEPS.map((_, i) => (
-                        <Pressable key={i} onPress={() => setStep(i)}>
+                        <Pressable
+                            key={i}
+                            onPress={() => setStep(i)}
+                            accessibilityRole="button"
+                            accessibilityLabel={`Go to step ${i + 1} of ${STEPS.length}`}
+                            accessibilityState={{ selected: i === step }}
+                        >
                             <View style={[styles.dot, i === step && styles.dotActive]} />
                         </Pressable>
                     ))}

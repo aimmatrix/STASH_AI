@@ -735,7 +735,7 @@ function SharedGoalDetailScreen() {
 
                 {/* ── Header ── */}
                 <View style={styles.header}>
-                    <Pressable style={styles.backBtn} onPress={() => router.back()}>
+                    <Pressable style={styles.backBtn} onPress={() => router.back()} accessibilityRole="button" accessibilityLabel="Go back">
                         <ChevronLeft color="#FFFFFF" size={28} />
                     </Pressable>
                     <View style={styles.headerCenter}>
@@ -751,7 +751,7 @@ function SharedGoalDetailScreen() {
                         >
                             <MessageSquare size={20} color="#F9FAFB" />
                         </Pressable>
-                        <Pressable style={styles.shareBtn} onPress={handleShareInvite}>
+                        <Pressable style={styles.shareBtn} onPress={handleShareInvite} accessibilityRole="button" accessibilityLabel="Share goal invite">
                             <Share2 color="#10B981" size={22} />
                         </Pressable>
                     </View>
@@ -925,7 +925,7 @@ function SharedGoalDetailScreen() {
                                             onPress={() => handleRemoveContributor(c)}
                                             style={styles.removeBtn}
                                             hitSlop={8}
-                                        >
+                                         accessibilityRole="button" accessibilityLabel="Remove contributor">
                                             <UserMinus color="#EF4444" size={14} />
                                         </Pressable>
                                     )}
@@ -1482,7 +1482,7 @@ function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: 
     return (
         <SafeAreaView style={styles.container} edges={[]}>
                 <View style={styles.header}>
-                    <Pressable style={styles.backBtn} onPress={onBack}>
+                    <Pressable style={styles.backBtn} onPress={onBack} accessibilityRole="button" accessibilityLabel="Go back">
                         <ChevronLeft color="#FFFFFF" size={28} />
                     </Pressable>
                     <View style={styles.headerCenter}>

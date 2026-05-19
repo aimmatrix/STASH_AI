@@ -442,7 +442,7 @@ export default function ConnectedAccountsScreen() {
                     {isManualConnection ? null : isSyncing ? (
                         <ActivityIndicator color={COLORS.emerald} size="small" />
                     ) : (
-                        <Pressable onPress={() => handleSync(conn.id)} hitSlop={10} style={styles.iconBtn}>
+                        <Pressable onPress={() => handleSync(conn.id)} hitSlop={10} style={styles.iconBtn} accessibilityRole="button" accessibilityLabel="Sync bank connection">
                             <RefreshCw size={18} color={COLORS.textMuted} />
                         </Pressable>
                     )}
@@ -512,7 +512,7 @@ export default function ConnectedAccountsScreen() {
         <SafeAreaView style={styles.container} edges={['top']}>
             <Stack.Screen options={{ headerShown: false }} />
             <View style={styles.header}>
-                <Pressable onPress={() => safeGoBack('/' as Href)} hitSlop={12}>
+                <Pressable onPress={() => safeGoBack('/' as Href)} hitSlop={12} accessibilityRole="button" accessibilityLabel="Go back">
                     <ArrowLeft size={24} color={COLORS.text} />
                 </Pressable>
                 <Text style={styles.headerTitle}>Connected Accounts</Text>

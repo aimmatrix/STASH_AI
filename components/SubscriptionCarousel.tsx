@@ -425,10 +425,10 @@ export function SubscriptionCarousel({ currencySymbol, currencyCode, onUpdate, c
                             <View style={styles.sheetHeader}>
                                 <Text style={styles.sheetTitle}>Subscriptions</Text>
                                 <View style={styles.sheetHeaderActions}>
-                                    <Pressable style={styles.sheetAddBtn} onPress={handleOpenAddModal} hitSlop={20}>
+                                    <Pressable style={styles.sheetAddBtn} onPress={handleOpenAddModal} hitSlop={20} accessibilityRole="button" accessibilityLabel="Add subscription">
                                         <Plus size={16} color="#10B981" />
                                     </Pressable>
-                                    <Pressable onPress={() => setModalVisible(false)} hitSlop={20}>
+                                    <Pressable onPress={() => setModalVisible(false)} hitSlop={20} accessibilityRole="button" accessibilityLabel="Close">
                                         <View style={styles.sheetCloseBtn}>
                                             <X size={16} color="#9CA3AF" />
                                         </View>
@@ -566,7 +566,7 @@ export function SubscriptionCarousel({ currencySymbol, currencyCode, onUpdate, c
                         <>
                             <View style={styles.sheetHeader}>
                                 <Text style={styles.sheetTitle}>Edit Subscription</Text>
-                                <Pressable onPress={() => setModalMode('list')} hitSlop={20}>
+                                <Pressable onPress={() => setModalMode('list')} hitSlop={20} accessibilityRole="button" accessibilityLabel="Back to subscription list">
                                     <View style={styles.sheetCloseBtn}>
                                         <X size={16} color="#9CA3AF" />
                                     </View>
@@ -749,7 +749,7 @@ export function SubscriptionCarousel({ currencySymbol, currencyCode, onUpdate, c
                         <>
                             <View style={styles.sheetHeader}>
                                 <Text style={styles.sheetTitle}>Add Subscription</Text>
-                                <Pressable onPress={() => setModalMode('list')} hitSlop={20}>
+                                <Pressable onPress={() => setModalMode('list')} hitSlop={20} accessibilityRole="button" accessibilityLabel="Back to subscription list">
                                     <View style={styles.sheetCloseBtn}>
                                         <X size={16} color="#9CA3AF" />
                                     </View>

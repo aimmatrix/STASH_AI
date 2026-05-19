@@ -278,7 +278,7 @@ export function SubscriptionAuditCard({ currencySymbol, currencyCode, refreshKey
                     style={styles.refreshBtn}
                     onPress={() => fetchAudit(true)}
                     hitSlop={10}
-                >
+                 accessibilityRole="button" accessibilityLabel="Refresh subscription audit">
                     <RefreshCw size={14} color="#666" />
                 </Pressable>
             </View>
@@ -339,7 +339,7 @@ export function SubscriptionAuditCard({ currencySymbol, currencyCode, refreshKey
                                         onPress={() => handleDeleteSubscription(item.merchant)}
                                         hitSlop={8}
                                         style={styles.deleteBtn}
-                                    >
+                                     accessibilityRole="button" accessibilityLabel="Delete subscription">
                                         <Trash2 size={14} color="#EF4444" />
                                     </Pressable>
                                 </View>

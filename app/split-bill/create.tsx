@@ -529,7 +529,7 @@ export default function CreateSplitBillScreen() {
                                 keyboardType="decimal-pad"
                                 editable={!evenSplit}
                             />
-                            <Pressable onPress={() => removeParticipant(i)} hitSlop={8} disabled={p.isSelf}>
+                            <Pressable onPress={() => removeParticipant(i)} hitSlop={8} disabled={p.isSelf} accessibilityRole="button" accessibilityLabel="Remove participant">
                                 <Trash2 size={18} color={p.isSelf ? C.border : C.muted} />
                             </Pressable>
                         </View>

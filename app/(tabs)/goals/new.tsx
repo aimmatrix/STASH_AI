@@ -240,7 +240,7 @@ export default function NewGoalScreen() {
             >
                 {/* Header */}
                 <View style={styles.header}>
-                    <Pressable style={styles.backButton} onPress={() => router.back()}>
+                    <Pressable style={styles.backButton} onPress={() => router.back()} accessibilityRole="button" accessibilityLabel="Go back">
                         <ChevronLeft color="#FFFFFF" size={28} />
                     </Pressable>
                     <Text style={styles.headerTitle}>New Goal</Text>

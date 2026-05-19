@@ -133,7 +133,7 @@ export function ProWaitlistModal({ visible, onClose, feature }: ProWaitlistModal
             onRequestClose={onClose}
         >
             <Animated.View style={[styles.overlay, { opacity: fadeAnim }]}>
-                <Pressable style={styles.backdrop} onPress={onClose} />
+                <Pressable style={styles.backdrop} onPress={onClose}  accessibilityElementsHidden importantForAccessibility="no"/>
 
                 <Animated.View style={[
                     styles.card,
