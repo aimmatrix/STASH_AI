@@ -1,0 +1,12 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.ammadd04.stashai",
+      "sha256_cert_fingerprints": [
+        "F2:5A:85:F5:65:2B:02:CD:9A:8C:D5:6F:79:D4:5E:F0:BC:7A:6E:9F:B1:47:54:6E:64:3D:60:37:D7:62:34:6C"
+      ]
+    }
+  }
+]

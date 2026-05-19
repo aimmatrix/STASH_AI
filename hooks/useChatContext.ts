@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { supabase } from '../lib/supabase';
+import { isInternalTransfer } from '../lib/transactionFilters';
 import type { CashflowSummary } from './useCashflowSummary';
 import type { NetWorthResponse } from './useNetWorth';
 import { getPayCycle } from '../utils/payCycle';
@@ -354,15 +355,20 @@ export function useChatContext(): ChatContext {
 
                 const { data: transactions } = await supabase
                     .from('transactions')
-                    .select('amount, created_at')
+                    .select('amount, category, created_at')
                     .eq('user_id', user.id)
                     .gte('created_at', fetchFrom.toISOString())
                     .lt('amount', 0); // Only spending (negative amounts)
 
-                const monthSpent = (transactions || [])
+                // Internal transfers (Manual Stash / Goal) already reduce
+                // safe-to-spend via totalLocked / goalContributions — counting
+                // them as spend would double-deduct the same move.
+                const realSpend = (transactions || [])
+                    .filter(t => !isInternalTransfer(t.category));
+                const monthSpent = realSpend
                     .filter(t => new Date(t.created_at) >= startOfMonth)
                     .reduce((sum, t) => sum + Math.abs(t.amount), 0);
-                const cycleSpent = (transactions || [])
+                const cycleSpent = realSpend
                     .filter(t => new Date(t.created_at) >= payCycle.cycleStart)
                     .reduce((sum, t) => sum + Math.abs(t.amount), 0);
                 setTotalSpentThisMonth(monthSpent);

@@ -7,6 +7,7 @@ import {
     ActivityIndicator,
     Alert,
     Keyboard,
+    Platform,
     Pressable,
     ScrollView,
     StyleSheet,
@@ -19,6 +20,7 @@ import { KeyboardDoneBar } from '../../components/KeyboardDoneBar';
 import { PotBottomSheet } from '../../components/PotBottomSheet';
 import { ProPaywallModal } from '../../components/ProPaywallModal';
 import { WithdrawConfirmSheet } from '../../components/WithdrawConfirmSheet';
+import SpendingSkeleton from '../../components/skeletons/SpendingSkeleton';
 import { formatMoney } from '../../constants/Currencies';
 import { useAuth } from '../../context/AuthContext';
 import { useCurrency } from '../../context/CurrencyContext';
@@ -118,6 +120,26 @@ export default function SpendingScreen() {
 
     // Rename handlers
     const handleStartRename = (pot: Pot) => {
+        if (Platform.OS === 'web') {
+            // eslint-disable-next-line no-alert
+            const newName = window.prompt('Rename pot', pot.name);
+            if (newName && newName.trim() && newName.trim() !== pot.name) {
+                supabase
+                    .from('pots')
+                    .update({ name: newName.trim() })
+                    .eq('id', pot.id)
+                    .then(({ error }) => {
+                        if (error) {
+                            // eslint-disable-next-line no-alert
+                            window.alert('Failed to rename pot');
+                        } else {
+                            void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+                            fetchPots();
+                        }
+                    });
+            }
+            return;
+        }
         setEditingPotId(pot.id);
         setEditingName(pot.name);
     };
@@ -325,11 +347,7 @@ export default function SpendingScreen() {
     const totalLocked = pots.reduce((sum, pot) => sum + pot.amount_locked, 0);
 
     if (loading) {
-        return (
-            <View style={styles.loadingContainer}>
-                <ActivityIndicator size="large" color="#10B981" />
-            </View>
-        );
+        return <SpendingSkeleton />;
     }
 
     return (

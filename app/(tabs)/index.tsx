@@ -30,8 +30,11 @@ import { SubscriptionToast } from '../../components/SubscriptionToast';
 import SwipeQueue from '../../components/SwipeQueue';
 import { DashboardTutorial } from '../../components/DashboardTutorial';
 import { CreditCardDashboardCard } from '../../components/CreditCardDashboardCard';
+import HomeSkeleton from '../../components/skeletons/HomeSkeleton';
 import { DebtBottomSheet } from '../../components/DebtBottomSheet';
 import { DebtSummaryCard } from '../../components/DebtSummaryCard';
+import { DebtPaidCelebration } from '../../components/DebtPaidCelebration';
+import { SplitBillCard } from '../../components/SplitBillCard';
 import { SolonImpulseModal } from '../../components/SolonImpulseModal';
 import { TransactionBottomSheet } from '../../components/TransactionBottomSheet';
 import { WeeklyRecapModal } from '../../components/WeeklyRecapModal';
@@ -61,7 +64,7 @@ import { useNetwork } from '../../context/NetworkContext';
 import { posthog } from '../../lib/posthog';
 import { supabase } from '../../lib/supabase';
 import { Analytics } from '../../lib/analytics';
-import { formatBalance } from '../../lib/banking/trueLayer';
+import { formatBalance, syncBankConnections } from '../../lib/banking/trueLayer';
 import { clearImportHistoryOpenRequest, subscribeToImportHistoryRequests } from '../../lib/dashboardEvents';
 
 interface CardAlert {
@@ -193,6 +196,9 @@ export default function DashboardScreen() {
   const [activityModalVisible, setActivityModalVisible] = useState(false);
   const [budgetModalVisible, setBudgetModalVisible] = useState(false);
   const [walletModalVisible, setWalletModalVisible] = useState(false);
+  // Debt-paid celebration — hoisted to the dashboard so the modal isn't
+  // unmounted when the paid-off debt is removed from DebtSummaryCard.
+  const [debtPaidName, setDebtPaidName] = useState<string | null>(null);
 
   // Subscription refresh key — increments to force SubscriptionCarousel re-fetch
   const [subRefreshKey, setSubRefreshKey] = useState(0);
@@ -340,11 +346,16 @@ export default function DashboardScreen() {
 
   const fetchPendingReviewCount = useCallback(async () => {
     if (!user) return;
+    // Mirror the ReviewQueue filter: only count rows that actually need
+    // attention (no category / Other). Bank-imported txns with a category
+    // are auto-verified at sync time so this no longer counts 200+ pot
+    // transfers after a Monzo link.
     const { count } = await supabase
       .from('transactions')
       .select('id', { count: 'exact', head: true })
       .eq('user_id', user.id)
-      .eq('is_verified', false);
+      .eq('is_verified', false)
+      .or('category.is.null,category.eq.Other');
     const pending = count ?? 0;
     setPendingReviewCount(pending);
     // Schedule or cancel the review queue reminder based on count
@@ -357,6 +368,18 @@ export default function DashboardScreen() {
 
   useFocusEffect(useCallback(() => { fetchPendingReviewCount(); }, [fetchPendingReviewCount]));
   useFocusEffect(useCallback(() => { Analytics.dashboardViewed(); }, []));
+  // Trigger a TL sync on dashboard focus, throttled to once per 5 minutes.
+  // The hourly cron is the safety net; this catches the "just opened the app
+  // after using my bank" case so newly-cleared txns appear within seconds.
+  // Fire-and-forget — the realtime listener on `transactions` refetches the
+  // dashboard automatically when new rows land.
+  const lastBankSyncRef = useRef<number>(0);
+  useFocusEffect(useCallback(() => {
+    const now = Date.now();
+    if (now - lastBankSyncRef.current < 5 * 60 * 1000) return;
+    lastBankSyncRef.current = now;
+    void syncBankConnections().catch(() => {});
+  }, []));
 
   const fetchCardAlerts = useCallback(async () => {
     if (!user?.id) {
@@ -797,11 +820,7 @@ export default function DashboardScreen() {
     if (!isOnline) {
       return renderOfflineFallback('Your dashboard will refresh when you\'re back online.');
     }
-    return (
-      <View style={styles.loadingContainer}>
-        <ActivityIndicator size="large" color="#10B981" />
-      </View>
-    );
+    return <HomeSkeleton />;
   }
 
   if (!loading && !data && !dashboardError) {
@@ -852,11 +871,7 @@ export default function DashboardScreen() {
     if (!isOnline) {
       return renderOfflineFallback('Your dashboard will refresh when you\'re back online.');
     }
-    return (
-      <View style={styles.loadingContainer}>
-        <ActivityIndicator size="large" color="#10B981" />
-      </View>
-    );
+    return <HomeSkeleton />;
   }
 
   const fallbackMonthDays = new Date(new Date().getFullYear(), new Date().getMonth() + 1, 0).getDate();
@@ -1008,6 +1023,13 @@ export default function DashboardScreen() {
               <RefreshControl
                 refreshing={refreshing}
                 onRefresh={() => {
+                  // Trigger a TL sync FIRST so newly-cleared bank transactions
+                  // (e.g. a Locked→Nafil App pot move that hasn't hit the
+                  // hourly cron yet) actually land before the dashboard
+                  // refetches. Fire-and-forget — the realtime listener on
+                  // `transactions` will refetch the dashboard automatically
+                  // when new rows arrive, so we don't need to await.
+                  void syncBankConnections().catch(() => {});
                   refetch();
                   void fetchCashflowSummary(true);
                   void fetchNetWorth(true);
@@ -1182,7 +1204,7 @@ export default function DashboardScreen() {
             {/* Solon impulse-guard flags — only renders if user has active flags */}
             <SolonFlagsCard
               currencySymbol={currencySymbol}
-              onFlagPress={(payload) => router.push(`/chat?solonFlag=${encodeURIComponent(JSON.stringify(payload))}` as Href)}
+              onFlagPress={(payload) => router.push(`/assistant/atlas?solonFlag=${encodeURIComponent(JSON.stringify(payload))}` as Href)}
             />
 
             {/* Region gate — see hooks/useUserRegion.ts. Currency is user-pickable and not a reliable proxy for residence. */}
@@ -1216,8 +1238,8 @@ export default function DashboardScreen() {
               </Pressable>
             </View>
 
-            {/* Cashflow card — moved out of the hero so the top of the
-                dashboard stays focused on Daily Safe to Spend. */}
+            {/* Cashflow card — pay-cycle spend vs income summary,
+                tucked under the Recent Activity heading. */}
             {cashflowTileEl}
 
             {/* Debt summary — auto-updates from useDashboardData. Only renders
@@ -1228,6 +1250,7 @@ export default function DashboardScreen() {
                 debtSummary={data.debtSummary}
                 currencyCode={currencyCode}
                 onUpdate={refetch}
+                onDebtPaidOff={(name) => setDebtPaidName(name)}
               />
             )}
 
@@ -1328,6 +1351,10 @@ export default function DashboardScreen() {
                   compact={true}
                 />
               </View>
+
+              {/* Split Bills Card — taps through to /split-bill where the user
+                  can create new bills or open one to mark paid. */}
+              <SplitBillCard userId={user?.id} currencyCode={currencyCode} />
             </View>
 
 
@@ -1553,6 +1580,14 @@ export default function DashboardScreen() {
 
           {/* First-time dashboard tutorial */}
           {user && <DashboardTutorial userId={user.id} />}
+
+          {/* Debt payoff celebration — hoisted here so it survives the
+              DebtSummaryCard unmounting once the paid-off debt is removed. */}
+          <DebtPaidCelebration
+            visible={debtPaidName != null}
+            debtName={debtPaidName ?? ''}
+            onClose={() => setDebtPaidName(null)}
+          />
       </View>
     </BottomSheetModalProvider>
   );
@@ -2474,7 +2509,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#1F2937',
     borderRadius: 16,
     padding: 16,
-    marginTop: 16,
+    marginBottom: 16,
     borderWidth: 1,
     borderColor: '#222222',
   },

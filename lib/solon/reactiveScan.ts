@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { calculateDailySafeToSpend, getPayCycle, type PaydayProfile } from '../../utils/payCycle';
 import { shouldUseStretchMode } from '../../utils/paydayLogic';
+import { isCountableSpend, isInternalTransfer } from '../transactionFilters';
 import { getManualWalletBalance } from '../wallet';
 import { evaluateReactiveTxn, type OutflowTxnLike } from './impulseRules';
 
@@ -29,8 +30,11 @@ function safeToSpendAtReference(
         const d = new Date(t.created_at);
         return d >= payCycle.cycleStart && d <= referenceAt;
     });
+    // Internal pot/goal transfers already affect totalLocked, so excluding
+    // them here keeps the safe-to-spend reference consistent with the
+    // dashboard math (see lib/transactionFilters.ts).
     const totalSpentThisPayCycle = cycleTx
-        .filter(t => Number(t.amount) < 0)
+        .filter(t => isCountableSpend({ amount: t.amount, category: t.category }))
         .reduce((sum, t) => sum + Math.abs(Number(t.amount)), 0);
 
     const refDay = new Date(referenceAt);
@@ -38,9 +42,9 @@ function safeToSpendAtReference(
     const todaySpending = allTxSinceCycleAnchor
         .filter(t => {
             const d = new Date(t.created_at);
-            return d >= refDay && d <= referenceAt;
+            return d >= refDay && d <= referenceAt
+                && isCountableSpend({ amount: t.amount, category: t.category });
         })
-        .filter(t => Number(t.amount) < 0)
         .reduce((s, t) => s + Math.abs(Number(t.amount)), 0);
 
     const monthlyBudget = Number(profile.monthly_budget) || 0;
@@ -119,7 +123,12 @@ export async function runSolonReactiveScan(client: SupabaseClient): Promise<void
     }
 
     const allForSafe = (longTx || []) as TxRow[];
-    const windowRows = (txs || []).filter(t => Number(t.amount) < 0) as TxRow[];
+    // Skip Manual Stash / Goal transfers — moving money between user-owned
+    // buckets isn't an impulse spend and must not trigger Solon flags
+    // (bug: pot deposits were being flagged as suspicious transactions).
+    const windowRows = (txs || []).filter(t =>
+        Number(t.amount) < 0 && !isInternalTransfer(t.category),
+    ) as TxRow[];
 
     const outflows7d: OutflowTxnLike[] = windowRows.map(t => ({
         createdAt: new Date(t.created_at),

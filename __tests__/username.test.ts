@@ -1,4 +1,4 @@
-import { validateUsernameFormat, suggestUsernames, checkUsernameAvailable, setUsername } from '../lib/username';
+import { validateUsernameFormat, suggestUsernames, checkUsernameAvailable, setUsername, __clearAvailabilityCacheForTests } from '../lib/username';
 import { supabase } from '../lib/supabase';
 
 jest.mock('../lib/supabase', () => ({
@@ -11,6 +11,7 @@ const rpc = supabase.rpc as jest.Mock;
 
 beforeEach(() => {
     rpc.mockReset();
+    __clearAvailabilityCacheForTests();
 });
 
 describe('validateUsernameFormat', () => {

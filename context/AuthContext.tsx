@@ -2,6 +2,7 @@ import * as AppleAuthentication from 'expo-apple-authentication';
 import * as AuthSession from 'expo-auth-session';
 import * as Notifications from 'expo-notifications';
 import * as WebBrowser from 'expo-web-browser';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Session, User } from '@supabase/supabase-js';
 import { useRootNavigationState, useRouter, useSegments } from 'expo-router';
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
@@ -10,6 +11,8 @@ import { initRevenueCat, logOutRevenueCat, resetProSyncState } from '../lib/subs
 import { registerPushToken } from '../lib/notificationService';
 import { posthog } from '../lib/posthog';
 import { invalidate as invalidateSWRCache } from '../lib/cache/persistentCache';
+
+const LAST_KNOWN_ONBOARDING_KEY = (userId: string) => `@stashai:last_known_onboarding:${userId}`;
 
 WebBrowser.maybeCompleteAuthSession();
 
@@ -29,6 +32,9 @@ type AuthContextType = {
     setHasCompletedOnboarding: (val: boolean) => void;
     username: string | null;
     usernameLastChangedAt: string | null;
+    nickname: string | null;
+    nicknameLastChangedAt: string | null;
+    avatarUrl: string | null;
     refreshProfile: () => Promise<void>;
     signIn: (email: string, password: string) => Promise<{ error: Error | null }>;
     signUp: (email: string, password: string) => Promise<{ error: Error | null }>;
@@ -115,6 +121,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const [hasCompletedOnboarding, setHasCompletedOnboarding] = useState<boolean | null>(null);
     const [username, setUsername] = useState<string | null>(null);
     const [usernameLastChangedAt, setUsernameLastChangedAt] = useState<string | null>(null);
+    const [nickname, setNickname] = useState<string | null>(null);
+    const [nicknameLastChangedAt, setNicknameLastChangedAt] = useState<string | null>(null);
+    const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
 
     const retrySessionCheck = () => {
         setSessionCheckTimedOut(false);
@@ -122,29 +131,53 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setRetryTick((n) => n + 1);
     };
 
-    const fetchProfileStatus = useCallback(async (userId: string): Promise<boolean> => {
+    // Returns boolean when known, null when unknown (timeout/network error with no
+    // cached fallback). The caller MUST NOT flip the state to false on null —
+    // otherwise a flaky-network user with completed onboarding gets looped back
+    // into the onboarding flow. Successful reads are cached so a future timeout
+    // can resolve against the last-known truth instead of defaulting to false.
+    const fetchProfileStatus = useCallback(async (userId: string): Promise<boolean | null> => {
+        const readCache = async (): Promise<boolean | null> => {
+            try {
+                const cached = await AsyncStorage.getItem(LAST_KNOWN_ONBOARDING_KEY(userId));
+                if (cached === '1') return true;
+                if (cached === '0') return false;
+                return null;
+            } catch {
+                return null;
+            }
+        };
+
         try {
             const result = await withTimeout(
-                supabase.from('profiles').select('has_completed_onboarding, username, username_last_changed_at').eq('id', userId).single(),
+                supabase.from('profiles').select('has_completed_onboarding, username, username_last_changed_at, nickname, nickname_last_changed_at, avatar_url').eq('id', userId).single(),
                 PROFILE_STATUS_TIMEOUT_MS
             );
 
             if (result === AUTH_BOOTSTRAP_TIMEOUT) {
-                console.warn(`[Auth] Profile status check timed out (${PROFILE_STATUS_TIMEOUT_MS} ms). Defaulting to onboarding incomplete.`);
-                return false;
+                const cached = await readCache();
+                console.warn(`[Auth] Profile status check timed out (${PROFILE_STATUS_TIMEOUT_MS} ms). Cache fallback: ${cached === null ? 'unknown' : cached}.`);
+                return cached;
             }
 
             if (result.error) {
-                console.warn('[Auth] Profile status check failed:', result.error.message);
-                return false;
+                const cached = await readCache();
+                console.warn('[Auth] Profile status check failed:', result.error.message, '— cache fallback:', cached === null ? 'unknown' : cached);
+                return cached;
             }
 
             setUsername(result.data?.username ?? null);
             setUsernameLastChangedAt(result.data?.username_last_changed_at ?? null);
-            return !!result.data?.has_completed_onboarding;
+            setNickname(result.data?.nickname ?? null);
+            setNicknameLastChangedAt(result.data?.nickname_last_changed_at ?? null);
+            setAvatarUrl(result.data?.avatar_url ?? null);
+            const completed = !!result.data?.has_completed_onboarding;
+            AsyncStorage.setItem(LAST_KNOWN_ONBOARDING_KEY(userId), completed ? '1' : '0').catch(() => {});
+            return completed;
         } catch (err) {
-            console.warn('[Auth] Profile status check threw:', err);
-            return false;
+            const cached = await readCache();
+            console.warn('[Auth] Profile status check threw:', err, '— cache fallback:', cached === null ? 'unknown' : cached);
+            return cached;
         }
     }, []);
 
@@ -200,6 +233,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                 setHasCompletedOnboarding(null);
                 setUsername(null);
                 setUsernameLastChangedAt(null);
+                setNickname(null);
+                setNicknameLastChangedAt(null);
+                setAvatarUrl(null);
                 setIsLoading(false);
                 return;
             }
@@ -214,7 +250,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             const completed = await fetchProfileStatus(nextUser.id);
             if (!active || version !== authApplyVersion) return;
 
-            setHasCompletedOnboarding(completed);
+            // null = unknown (timeout/network error with no cache). Leave the
+            // state at null so the protected-route hook waits instead of routing
+            // the user back through onboarding on a flaky network.
+            if (completed !== null) {
+                setHasCompletedOnboarding(completed);
+            }
             if (options.waitForProfile) {
                 setIsLoading(false);
             }
@@ -284,14 +325,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         try {
             const { data } = await supabase
                 .from('profiles')
-                .select('has_completed_onboarding, username, username_last_changed_at')
+                .select('has_completed_onboarding, username, username_last_changed_at, nickname, nickname_last_changed_at, avatar_url')
                 .eq('id', userId)
                 .single();
             // Bail if sign-out happened while we were waiting for the response.
             if (user?.id !== userId) return;
-            setHasCompletedOnboarding(!!data?.has_completed_onboarding);
+            const completed = !!data?.has_completed_onboarding;
+            setHasCompletedOnboarding(completed);
+            AsyncStorage.setItem(LAST_KNOWN_ONBOARDING_KEY(userId), completed ? '1' : '0').catch(() => {});
             setUsername(data?.username ?? null);
             setUsernameLastChangedAt(data?.username_last_changed_at ?? null);
+            setNickname(data?.nickname ?? null);
+            setNicknameLastChangedAt(data?.nickname_last_changed_at ?? null);
+            setAvatarUrl(data?.avatar_url ?? null);
         } catch (e) {
             console.error('[AuthContext] refreshProfile failed:', e);
         }
@@ -389,7 +435,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     };
 
     return (
-        <AuthContext.Provider value={{ user, session, isLoading, sessionCheckTimedOut, retrySessionCheck, hasCompletedOnboarding, setHasCompletedOnboarding, username, usernameLastChangedAt, refreshProfile, signIn, signUp, signInWithGoogle, signInWithApple, signOut }}>
+        <AuthContext.Provider value={{ user, session, isLoading, sessionCheckTimedOut, retrySessionCheck, hasCompletedOnboarding, setHasCompletedOnboarding, username, usernameLastChangedAt, nickname, nicknameLastChangedAt, avatarUrl, refreshProfile, signIn, signUp, signInWithGoogle, signInWithApple, signOut }}>
             {children}
         </AuthContext.Provider>
     );

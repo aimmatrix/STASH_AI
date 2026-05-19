@@ -56,10 +56,10 @@ const stripJsonEnvelope = (raw: string): string => {
         /^\s*['"]?type['"]?\s*:\s*['"]?(?:chat|simulation)['"]?\s*[,;]\s*['"]?text_reply['"]?\s*:\s*(.*)$/is,
     );
     if (fullEnvelope) {
-        s = fullEnvelope[1].trim();
+        s = fullEnvelope[1].trim().replace(/\\n/g, '\n').replace(/\\"/g, '"').replace(/\\t/g, '\t');
     } else {
         const bareReply = s.match(/^\s*['"]?text_reply['"]?\s*:\s*(.*)$/is);
-        if (bareReply) s = bareReply[1].trim();
+        if (bareReply) s = bareReply[1].trim().replace(/\\n/g, '\n').replace(/\\"/g, '"');
     }
 
     // Strip trailing `, simulation_data: ...` block if it leaked in.

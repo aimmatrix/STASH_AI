@@ -63,9 +63,15 @@ export function DebtPaidCelebration({ visible, debtName, onClose }: DebtPaidCele
                             payoff plan honest as you tackle the rest.
                         </Text>
 
-                        <Pressable onPress={onClose} style={styles.cta} accessibilityRole="button" accessibilityLabel="Continue">
-                            <Text style={styles.ctaText}>Continue</Text>
+                        <Pressable
+                            onPress={onClose}
+                            style={styles.cta}
+                            accessibilityRole="button"
+                            accessibilityLabel="Back to dashboard"
+                        >
+                            <Text style={styles.ctaText}>Back to dashboard</Text>
                         </Pressable>
+                        <Text style={styles.dismissHint}>Tap × in the top-right to keep celebrating a bit longer.</Text>
                     </View>
                 </SafeAreaView>
             </View>
@@ -145,5 +151,11 @@ const styles = StyleSheet.create({
         fontSize: 15,
         fontWeight: '800',
         fontFamily: 'Inter_700Bold',
+    },
+    dismissHint: {
+        color: '#6B7280',
+        fontSize: 12,
+        marginTop: 14,
+        textAlign: 'center',
     },
 });

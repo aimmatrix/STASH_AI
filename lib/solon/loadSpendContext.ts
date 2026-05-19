@@ -1,4 +1,5 @@
 import { supabase } from '../supabase';
+import { isCountableSpend, isInternalTransfer } from '../transactionFilters';
 import { getManualWalletBalance } from '../wallet';
 import { calculateDailySafeToSpend, getPayCycle, type PaydayProfile } from '../../utils/payCycle';
 import { shouldUseStretchMode } from '../../utils/paydayLogic';
@@ -61,14 +62,18 @@ export async function loadSolonSpendContext(userId: string): Promise<SolonSpendC
     const all = transactions || [];
     const cycleTx = all.filter(t => new Date(t.created_at as string) >= payCycle.cycleStart);
 
+    // Internal transfers (Manual Stash / Goal) are already accounted for via
+    // totalLocked / goal current_amount — never count them as cycle spend or
+    // outflows. See lib/transactionFilters.ts for the canonical list.
     const totalSpentThisPayCycle = cycleTx
-        .filter(t => Number(t.amount) < 0)
+        .filter(t => isCountableSpend({ amount: t.amount, category: t.category }))
         .reduce((sum, t) => sum + Math.abs(Number(t.amount)), 0);
 
     const today = new Date(now);
     today.setHours(0, 0, 0, 0);
     const todaySpending = all
-        .filter(t => new Date(t.created_at as string) >= today && Number(t.amount) < 0)
+        .filter(t => new Date(t.created_at as string) >= today
+            && isCountableSpend({ amount: t.amount, category: t.category }))
         .reduce((sum, t) => sum + Math.abs(Number(t.amount)), 0);
 
     const daysRemaining = payCycle.daysRemaining;
@@ -81,7 +86,11 @@ export async function loadSolonSpendContext(userId: string): Promise<SolonSpendC
 
     const weekAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
     const recentOutflows: OutflowTxnLike[] = all
-        .filter(t => Number(t.amount) < 0 && new Date(t.created_at as string) >= weekAgo)
+        .filter(t =>
+            Number(t.amount) < 0
+            && new Date(t.created_at as string) >= weekAgo
+            && !isInternalTransfer(t.category as string | null),
+        )
         .map(t => ({
             createdAt: new Date(t.created_at as string),
             category: (t.category as string) ?? 'Other',

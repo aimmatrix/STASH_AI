@@ -11,9 +11,13 @@
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAuth } from '../context/AuthContext';
+import { supabase } from '../lib/supabase';
 import {
     checkUsernameAvailable,
+    getCachedAvailability,
+    isReservedUsername,
     setUsername as setUsernameRpc,
     suggestUsernames,
     validateUsernameFormat,
@@ -46,12 +50,58 @@ interface Props {
 
 export function UsernameForm({ mode, onSuccess, onCancel, onSignOut }: Props) {
     const { user, refreshProfile } = useAuth();
+    const insets = useSafeAreaInsets();
     const [value, setValue] = useState('');
     const [status, setStatus] = useState<Status>({ kind: 'empty' });
     const [submitting, setSubmitting] = useState(false);
+    const [recovering, setRecovering] = useState(false);
     const requestToken = useRef(0);
 
-    // Live validate + debounce-check
+    // Direct self-heal: skip AuthContext entirely and query the profile row.
+    // If the server says we already have a username, dismiss the gate via the
+    // standard refreshProfile + onSuccess path. Runs on mount AND on demand
+    // from the "I already have a username" button below.
+    const attemptRecover = useCallback(async (): Promise<boolean> => {
+        if (mode !== 'onboarding' || !user?.id) return false;
+        try {
+            const { data } = await supabase
+                .from('profiles')
+                .select('username')
+                .eq('id', user.id)
+                .maybeSingle();
+            if (data?.username) {
+                await refreshProfile();
+                onSuccess?.();
+                return true;
+            }
+        } catch (err) {
+            console.warn('[UsernameGate] recover attempt failed:', err);
+        }
+        return false;
+    }, [mode, user?.id, refreshProfile, onSuccess]);
+
+    useEffect(() => {
+        void attemptRecover();
+    }, [attemptRecover]);
+
+    const handleManualRecover = useCallback(async () => {
+        setRecovering(true);
+        const ok = await attemptRecover();
+        setRecovering(false);
+        if (!ok) {
+            // Surface why nothing changed — keeps the user from tapping forever.
+            setStatus({ kind: 'cooldown', message: "We couldn't find a username on your account. Pick one above to continue." });
+        }
+    }, [attemptRecover]);
+
+    // Live validate + debounce-check.
+    //
+    // Fast paths (zero network, zero spinner):
+    //   1. empty / format-invalid — pure local validation
+    //   2. reserved name — matches the client-side mirror of username_reserved
+    //   3. cache hit — previously-checked input in this session
+    // Slow path: debounced RPC at 180ms (down from 400ms — still coalesces a
+    // typing burst but feels near-instant on the trailing keystroke).
     useEffect(() => {
         const trimmed = value.trim();
         if (!trimmed) {
@@ -63,11 +113,11 @@ export function UsernameForm({ mode, onSuccess, onCancel, onSignOut }: Props) {
             setStatus({ kind: 'invalid', reason: formatRes.reason });
             return;
         }
-        setStatus({ kind: 'checking' });
-        const token = ++requestToken.current;
-        const timer = setTimeout(async () => {
-            const res: AvailabilityResult = await checkUsernameAvailable(trimmed);
-            if (token !== requestToken.current) return; // stale
+        if (isReservedUsername(trimmed)) {
+            setStatus({ kind: 'reserved' });
+            return;
+        }
+        const applyResult = (res: AvailabilityResult) => {
             if (res.available) {
                 setStatus({ kind: 'available' });
             } else if (res.reason === 'taken') {
@@ -81,15 +131,52 @@ export function UsernameForm({ mode, onSuccess, onCancel, onSignOut }: Props) {
             } else {
                 setStatus({ kind: 'network_error' });
             }
-        }, 400);
+        };
+        const cached = getCachedAvailability(trimmed);
+        if (cached) {
+            applyResult(cached);
+            return;
+        }
+        setStatus({ kind: 'checking' });
+        const token = ++requestToken.current;
+        const timer = setTimeout(async () => {
+            const res: AvailabilityResult = await checkUsernameAvailable(trimmed);
+            if (token !== requestToken.current) return; // stale
+            applyResult(res);
+        }, 180);
         return () => clearTimeout(timer);
     }, [value, user?.id]);
 
     const canSubmit = (status.kind === 'available' || status.kind === 'network_error') && !submitting;
+    // In onboarding mode the Continue button is ALWAYS pressable. An empty
+    // input runs the recovery path (finds an existing username on the server
+    // and dismisses the gate). A non-empty input must wait for availability
+    // confirmation before the RPC fires.
+    const continuePressable = mode === 'onboarding'
+        ? !submitting && !recovering
+        : canSubmit;
 
     const handleSubmit = useCallback(async () => {
         const trimmed = value.trim();
-        if (!trimmed) return;
+        if (!trimmed) {
+            // Empty input in onboarding → attempt recovery instead of no-op.
+            if (mode === 'onboarding') {
+                setRecovering(true);
+                const ok = await attemptRecover();
+                setRecovering(false);
+                if (!ok) {
+                    setStatus({ kind: 'cooldown', message: 'Type a username (3–20 letters, numbers, or underscores) and tap Continue.' });
+                }
+            }
+            return;
+        }
+        // Non-empty but not yet validated as available → tell the user.
+        if (status.kind !== 'available' && status.kind !== 'network_error') {
+            // Wait for the debounced check; if it's idle, give a clear nudge.
+            if (status.kind === 'empty' || status.kind === 'checking') return;
+            // For taken/reserved/invalid, the StatusRow already tells the user.
+            return;
+        }
         setSubmitting(true);
         const res = await setUsernameRpc(trimmed);
         setSubmitting(false);
@@ -106,16 +193,25 @@ export function UsernameForm({ mode, onSuccess, onCancel, onSignOut }: Props) {
         } else if (res.code === 'invalid') {
             setStatus({ kind: 'invalid', reason: 'bad_chars' });
         } else if (res.code === 'cooldown') {
+            // A cooldown error PROVES the user has a username on the server.
+            // In onboarding mode, this means the gate is mounted by mistake
+            // (stale/missing client state). Refresh and dismiss so the user
+            // isn't trapped here.
+            if (mode === 'onboarding') {
+                await refreshProfile();
+                onSuccess?.();
+                return;
+            }
             setStatus({ kind: 'cooldown', message: res.message ?? 'You can change your username again in 7 days.' });
         } else {
             setStatus({ kind: 'network_error' });
         }
-    }, [value, refreshProfile, onSuccess, user?.id]);
+    }, [value, refreshProfile, onSuccess, user?.id, mode, status.kind, attemptRecover]);
 
     const handlePickSuggestion = useCallback((s: string) => setValue(s), []);
 
     return (
-        <View style={styles.container}>
+        <View style={[styles.container, { paddingTop: insets.top + 24 }]}>
             <Text style={styles.heading}>{mode === 'onboarding' ? 'Pick a username' : 'Change username'}</Text>
             <Text style={styles.subtext}>
                 This is how friends will find you on Stash AI. You can change it later, but only once every 7 days.
@@ -141,12 +237,12 @@ export function UsernameForm({ mode, onSuccess, onCancel, onSignOut }: Props) {
 
             <Pressable
                 onPress={handleSubmit}
-                disabled={!canSubmit}
-                style={[styles.continueBtn, !canSubmit && styles.continueBtnDisabled]}
+                disabled={!continuePressable}
+                style={[styles.continueBtn, !continuePressable && styles.continueBtnDisabled]}
                 accessibilityRole="button"
                 accessibilityLabel={mode === 'onboarding' ? 'Continue' : 'Save username'}
             >
-                {submitting ? <ActivityIndicator color="#000000" /> : (
+                {submitting || recovering ? <ActivityIndicator color="#000000" /> : (
                     <Text style={styles.continueText}>{mode === 'onboarding' ? 'Continue' : 'Save'}</Text>
                 )}
             </Pressable>
@@ -154,6 +250,22 @@ export function UsernameForm({ mode, onSuccess, onCancel, onSignOut }: Props) {
             {mode === 'change' && onCancel ? (
                 <Pressable onPress={onCancel} style={styles.cancelBtn} accessibilityRole="button" accessibilityLabel="Cancel">
                     <Text style={styles.cancelText}>Cancel</Text>
+                </Pressable>
+            ) : null}
+
+            {mode === 'onboarding' ? (
+                <Pressable
+                    onPress={handleManualRecover}
+                    disabled={recovering}
+                    style={styles.recoverBtn}
+                    accessibilityRole="button"
+                    accessibilityLabel="I already have a username — refresh"
+                >
+                    {recovering ? (
+                        <ActivityIndicator color="#9CA3AF" size="small" />
+                    ) : (
+                        <Text style={styles.recoverText}>I already have a username — refresh</Text>
+                    )}
                 </Pressable>
             ) : null}
 
@@ -318,6 +430,17 @@ const styles = StyleSheet.create({
         fontSize: 14,
         color: '#9CA3AF',
         fontFamily: 'Inter_500Medium',
+    },
+    recoverBtn: {
+        alignItems: 'center',
+        paddingVertical: 12,
+        marginTop: 8,
+    },
+    recoverText: {
+        fontSize: 13,
+        color: '#9CA3AF',
+        fontFamily: 'Inter_500Medium',
+        textDecorationLine: 'underline',
     },
     signOutBtn: {
         alignItems: 'center',

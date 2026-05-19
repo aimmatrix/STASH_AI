@@ -53,6 +53,11 @@ export async function detectRecurringPayments(): Promise<DetectedSubscription[]>
         .select('merchant, amount, category, created_at')
         .eq('user_id', user.id)
         .lt('amount', 0)
+        // Internal transfers (pot moves, goal contributions) must never count
+        // as recurring spend. See lib/transactionFilters.ts for the canonical
+        // categories — duplicated here as literals since this file isn't a
+        // Deno worker context.
+        .not('category', 'in', '("Manual Stash","Goal")')
         .gte('created_at', sixtyDaysAgo.toISOString())
         .order('created_at', { ascending: true });
 

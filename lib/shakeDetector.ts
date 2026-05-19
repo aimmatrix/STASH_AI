@@ -1,4 +1,4 @@
-import { AppState, AppStateStatus } from 'react-native';
+import { AppState, AppStateStatus, Platform } from 'react-native';
 import { Accelerometer } from 'expo-sensors';
 import * as Notifications from 'expo-notifications';
 
@@ -99,6 +99,7 @@ function handleAppStateChange(nextState: AppStateStatus) {
  * Start listening for shake gestures. Safe to call multiple times.
  */
 export function startShakeDetector(): void {
+    if (Platform.OS === 'web') return;
     if (subscription) return; // already running
     Accelerometer.setUpdateInterval(50); // 20 Hz — faster sampling catches short shake bursts
     subscription = Accelerometer.addListener(handleAcceleration);

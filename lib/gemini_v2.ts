@@ -455,10 +455,13 @@ function detectCurrencyQueryWithFallback(
     return null;
 }
 
+export type AssistantPersona = 'atlas' | 'solon';
+
 export const getAtlasResponse = async (
     history: { role: string; parts: { text: string }[] }[],
     context: AtlasFinancialContext,
     userMessage: string,
+    persona: AssistantPersona = 'atlas',
 ): Promise<AtlasResponse> => {
     const cs = context.currency_symbol;
     const now = new Date();
@@ -625,6 +628,7 @@ export const getAtlasResponse = async (
             userMessage,
             currencySymbol: cs,
             exchangeRateNote, // null when not a currency query
+            persona, // 'atlas' (default) | 'solon' — proxy swaps system prompt
         });
 
         // Robustly extract JSON — handles code fences, leading/trailing text, and nested braces

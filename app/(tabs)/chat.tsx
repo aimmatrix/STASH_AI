@@ -1,1792 +1,471 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
-import BottomSheet from '@gorhom/bottom-sheet';
-import { useFocusEffect } from '@react-navigation/native';
+import { router, useLocalSearchParams } from 'expo-router';
 import * as Haptics from 'expo-haptics';
-import { Menu, Plus, Send, Target, X } from 'lucide-react-native';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Check, CheckCheck, ChevronRight } from 'lucide-react-native';
+import { useEffect, useMemo } from 'react';
 import {
     ActivityIndicator,
-    Alert,
     FlatList,
-    Keyboard,
-    KeyboardAvoidingView,
-    Modal,
-    Platform,
-    Pressable,
     StyleSheet,
     Text,
-    TextInput,
     TouchableOpacity,
     View,
 } from 'react-native';
-import { CascadeCard } from '../../components/CascadeCard';
-import ConversationDrawer, { Conversation } from '../../components/ConversationDrawer';
-import { KeyboardDoneBar } from '../../components/KeyboardDoneBar';
-import { GoalBottomSheet } from '../../components/GoalBottomSheet';
-import { SimulationCard } from '../../components/SimulationCard';
-import { VoiceInputButton } from '../../components/VoiceInputButton';
-import { VoicePlaybackButton } from '../../components/VoicePlaybackButton';
+import { useGoals } from '../../hooks/useGoals';
+import type { Goal } from '../../hooks/useGoals';
+import {
+    useChatPreviews,
+    formatChatTime,
+    type ChatStatus,
+} from '../../hooks/useChatPreviews';
+import { useChatListTyping } from '../../hooks/useChatListTyping';
 import { useAuth } from '../../context/AuthContext';
-import { safeParseGeminiResponse, scrubAtlasReply } from '../../lib/api/geminiWrapper';
-import { AtlasResponse, getAtlasResponse } from '../../lib/gemini_v2';
-import { canCreateGoal, canCreatePot, canUseAtlas, incrementAtlasCount, getSubscriptionStatus, ensureStashProSync, canCreateNewConversation, formatTimeUntilReset } from '../../lib/subscription';
-import { Analytics } from '../../lib/analytics';
-import { PotBottomSheet } from '../../components/PotBottomSheet';
 import { supabase } from '../../lib/supabase';
-import { getPayCycle } from '../../utils/payCycle';
-import { hasIncomeEstimate, isIrregularFrequency, shouldUseStretchMode } from '../../utils/paydayLogic';
-import { ProPaywallModal } from '../../components/ProPaywallModal';
-import type { CashflowSummary } from '../../hooks/useCashflowSummary';
-import type { NetWorthResponse } from '../../hooks/useNetWorth';
+import TypingDots from '../../components/TypingDots';
 
-const INPUT_ACCESSORY_ID = 'chatInput';
-const ATLAS_INTRO_KEY = 'atlas_intro_shown';
-const FREE_ATLAS_LIMIT = 5;
+type Row =
+    | { kind: 'assistant'; key: 'atlas' | 'solon'; title: string; emoji: string; online: boolean }
+    | { kind: 'goal'; key: string; goal: Goal };
 
-/**
- * 60-second cache for the `cashflow-summary` edge function so re-opening
- * the chat (or any focus-triggered fetchContext rebuild) does not hammer
- * the endpoint. Keyed by userId. Mirrors the in-module cache inside
- * `hooks/useChatContext.ts` for parity across both Atlas context paths.
- */
-const CHAT_CASHFLOW_CACHE_TTL_MS = 60 * 1000;
-interface ChatCashflowCacheEntry { data: CashflowSummary; timestamp: number }
-const chatCashflowCache: Map<string, ChatCashflowCacheEntry> = new Map();
+const COLORS = {
+    bg: '#0B1220',
+    surface: '#111827',
+    surfaceAlt: '#0F1623',
+    border: '#1F2937',
+    text: '#F9FAFB',
+    textMuted: '#9CA3AF',
+    emerald: '#10B981',
+    amber: '#F59E0B',
+    sectionLabel: '#6B7280',
+};
 
-async function fetchCashflowForChatContext(userId: string): Promise<CashflowSummary | null> {
-    const cached = chatCashflowCache.get(userId);
-    if (cached && Date.now() - cached.timestamp < CHAT_CASHFLOW_CACHE_TTL_MS) {
-        return cached.data;
-    }
-    try {
-        const { data, error } = await supabase.functions.invoke<CashflowSummary>(
-            'cashflow-summary',
-            { body: { cycle: 'current' } },
-        );
-        if (error || !data) return cached?.data ?? null;
-        chatCashflowCache.set(userId, { data, timestamp: Date.now() });
-        return data;
-    } catch {
-        return cached?.data ?? null;
-    }
+const STATUS_LABELS: Record<ChatStatus, string> = {
+    new_chat: 'New Chat',
+    new_message: 'New message',
+    received: 'Received',
+    read: 'Read',
+    delivered: 'Delivered',
+};
+
+const ASSISTANT_ROWS: Row[] = [
+    { kind: 'assistant', key: 'atlas', title: 'Atlas', emoji: '🤖', online: true },
+    { kind: 'assistant', key: 'solon', title: 'Solon', emoji: '🦉', online: true },
+];
+
+interface StatusPreview {
+    status: ChatStatus;
+    lastActivityAt: string | null;
 }
 
-/**
- * 60-second cache for the `net-worth` edge function, same rationale as the
- * cashflow cache above. Keyed by userId; chat always uses the default '30d'
- * window so window is not part of the key. Mirrors the in-module cache
- * inside `hooks/useChatContext.ts`.
- */
-const CHAT_NET_WORTH_CACHE_TTL_MS = 60 * 1000;
-interface ChatNetWorthCacheEntry { data: NetWorthResponse; timestamp: number }
-const chatNetWorthCache: Map<string, ChatNetWorthCacheEntry> = new Map();
-
-async function fetchNetWorthForChatContext(userId: string): Promise<NetWorthResponse | null> {
-    const cached = chatNetWorthCache.get(userId);
-    if (cached && Date.now() - cached.timestamp < CHAT_NET_WORTH_CACHE_TTL_MS) {
-        return cached.data;
+function StatusIndicator({ status }: { status: ChatStatus }) {
+    if (status === 'new_chat') {
+        return <View style={[styles.statusGlyph, styles.statusGlyphNewChat]} />;
     }
-    try {
-        const { data, error } = await supabase.functions.invoke<NetWorthResponse>(
-            'net-worth',
-            { body: { window: '30d' } },
-        );
-        if (error || !data) return cached?.data ?? null;
-        chatNetWorthCache.set(userId, { data, timestamp: Date.now() });
-        return data;
-    } catch {
-        return cached?.data ?? null;
+    if (status === 'new_message') {
+        // Filled emerald dot to draw attention. No check — the badge does that.
+        return <View style={[styles.statusGlyph, styles.statusGlyphNewMessage]} />;
     }
+    if (status === 'received') {
+        return <Check size={14} color={COLORS.amber} strokeWidth={3} />;
+    }
+    if (status === 'read') {
+        return <CheckCheck size={14} color="#3B82F6" strokeWidth={2.5} />;
+    }
+    // delivered
+    return <Check size={14} color={COLORS.textMuted} strokeWidth={2.5} />;
 }
 
-interface Message {
-    id: string;
-    role: 'user' | 'assistant';
-    content: string;
-    created_at: string;
-    conversation_id?: string;
-    plannerIntent?: 'pot' | 'goal' | null;
-    plannerDismissed?: boolean;
-}
-
-function detectPlannerIntent(text: string): 'pot' | 'goal' | null {
-    const lower = text.toLowerCase();
-    if (/\b(create a pot|sinking fund|set aside|pot for|lock away|save up|savings pot)\b/.test(lower)) return 'pot';
-    if (/\b(savings goal|set a goal|save towards|target of|work towards|saving for|create a goal|set up a goal|goal for|set that up|set it up|tap.*button.*below|here.{0,10}goal|ready to set|let.{0,10}set.*up)\b/.test(lower)) return 'goal';
-    return null;
-}
-
-/**
- * Check if a user message is a short confirmation (e.g. "yes", "sure", "do it")
- * that should carry forward the planner intent from the previous Atlas message.
- */
-function isConfirmation(text: string): boolean {
-    const lower = text.trim().toLowerCase().replace(/[!.,]+$/, '');
-    const confirmations = [
-        'yes', 'yeah', 'yep', 'yea', 'ya', 'sure', 'ok', 'okay',
-        'do it', 'go ahead', 'please', 'yes please', 'go for it',
-        'lets do it', "let's do it", 'set it up', 'create it',
-        'sounds good', 'perfect', 'absolutely', 'definitely',
-        'yes do it', 'yes please do', 'make it', 'sure thing',
-    ];
-    return confirmations.includes(lower) || lower.length <= 12 && /^(y|yes|yep|yeah|sure|ok)\b/.test(lower);
-}
-
-function extractGoalDataFromText(text: string): { name: string; targetAmount: string; targetDate: Date | null } {
-    // Extract amount: £500, $1,000, €200.00, 500 GBP, also plain numbers like "2000"
-    const amountMatch = text.match(/[£$€]\s*(\d{1,3}(?:,\d{3})*(?:\.\d{1,2})?)/) ||
-        text.match(/(\d{1,3}(?:,\d{3})*(?:\.\d{1,2})?)\s*(?:GBP|USD|EUR|pounds?|dollars?|euros?)/i) ||
-        text.match(/(?:save|target|goal of|aim for|put aside|need|budget of)\s+(?:[£$€]?\s*)?(\d{1,3}(?:,\d{3})*(?:\.\d{1,2})?)/i);
-    const targetAmount = amountMatch ? amountMatch[1].replace(/,/g, '') : '';
-
-    // Extract target date from month names with optional day
-    const monthNames = ['january','february','march','april','may','june','july','august','september','october','november','december'];
-    const monthPattern = new RegExp(`\\b(\\d{1,2})?\\s*(?:st|nd|rd|th)?\\s*(?:of\\s+)?(${monthNames.join('|')})\\s*(\\d{1,2})?(?:st|nd|rd|th)?[\\s,]*(\\d{4})?\\b`, 'i');
-    const monthMatch = text.toLowerCase().match(monthPattern);
-    let targetDate: Date | null = null;
-    if (monthMatch) {
-        const monthIdx = monthNames.indexOf(monthMatch[2].toLowerCase());
-        const now = new Date();
-        const year = monthMatch[4]
-            ? parseInt(monthMatch[4])
-            : monthIdx <= now.getMonth() ? now.getFullYear() + 1 : now.getFullYear();
-        // Use extracted day if found, otherwise default to 15th (mid-month)
-        const day = monthMatch[1] ? parseInt(monthMatch[1]) : (monthMatch[3] ? parseInt(monthMatch[3]) : 15);
-        const clampedDay = Math.min(day, new Date(year, monthIdx + 1, 0).getDate());
-        targetDate = new Date(year, monthIdx, clampedDay);
-    }
-
-    // Also try "month day" pattern like "August 15" or "August 15th"
-    if (!targetDate) {
-        const monthDayPattern = new RegExp(`\\b(${monthNames.join('|')})\\s+(\\d{1,2})(?:st|nd|rd|th)?[\\s,]*(\\d{4})?\\b`, 'i');
-        const mdMatch = text.toLowerCase().match(monthDayPattern);
-        if (mdMatch) {
-            const monthIdx = monthNames.indexOf(mdMatch[1].toLowerCase());
-            const now = new Date();
-            const year = mdMatch[3]
-                ? parseInt(mdMatch[3])
-                : monthIdx <= now.getMonth() ? now.getFullYear() + 1 : now.getFullYear();
-            const day = parseInt(mdMatch[2]);
-            const clampedDay = Math.min(day, new Date(year, monthIdx + 1, 0).getDate());
-            targetDate = new Date(year, monthIdx, clampedDay);
-        }
-    }
-
-    // Relative months: "in 6 months", "over 3 months", "within 6 months"
-    if (!targetDate) {
-        const relMatch = text.match(/\b(?:in|over|within|next)\s+(\d+)\s*months?\b/i);
-        if (relMatch) {
-            const d = new Date();
-            d.setMonth(d.getMonth() + parseInt(relMatch[1]));
-            targetDate = d;
-        }
-    }
-
-    // Relative weeks: "in 12 weeks"
-    if (!targetDate) {
-        const weekMatch = text.match(/\b(?:in|over|within|next)\s+(\d+)\s*weeks?\b/i);
-        if (weekMatch) {
-            const d = new Date();
-            d.setDate(d.getDate() + parseInt(weekMatch[1]) * 7);
-            targetDate = d;
-        }
-    }
-
-    // Extract goal name — try quoted names first (e.g. "France Trip")
-    let name = '';
-    const quotedMatch = text.match(/[""]([A-Za-z][A-Za-z0-9\s''-]{1,39}?)[""]/) ||
-        text.match(/"([A-Za-z][A-Za-z0-9\s''-]{1,39})"/);
-    if (quotedMatch) {
-        name = quotedMatch[1].trim();
-    }
-
-    // Try structured patterns if no quoted name found
-    if (!name) {
-        const nameMatch = text.match(/(?:goal\s+(?:called|named)\s+)([A-Za-z][A-Za-z0-9\s''-]{2,29}?)(?:\s+(?:by|in|of|with|over|within|worth|costing|targeting|for)|[,\.!?]|$)/i) ||
-            text.match(/(?:saving for|save for|save towards|fund for|towards)\s+(?:a\s+|an\s+|the\s+|my\s+)?([A-Za-z][A-Za-z0-9\s''-]{2,29}?)(?:\s+(?:by|in|of|with|over|within|goal|worth|costing|targeting)|[,\.!?]|$)/i) ||
-            text.match(/(?:for (?:a|an|the|my))\s+([A-Za-z][A-Za-z0-9\s''-]{2,29}?)(?:\s+(?:by|in|of|with|over|within|goal|worth|costing|targeting|trip|fund)|[,\.!?]|$)/i);
-        if (nameMatch) {
-            name = nameMatch[1].trim();
-        }
-    }
-
-    // Clean up the name — remove trailing filler words and pronouns
-    const fillerWords = ['you', 'your', 'the', 'a', 'an', 'my', 'our', 'this', 'that', 'it', 'we', 'i'];
-    if (name && fillerWords.includes(name.toLowerCase())) {
-        name = '';
-    }
-    // Remove trailing filler from multi-word names
-    name = name.replace(/\s+(by|in|of|with|over|within|for)$/i, '').trim();
-
-    return { name, targetAmount, targetDate };
-}
-
-// Human-readable "Resets in 23h 45m" / "Resets in 5h" / "Resets in 12m".
-// Falls back to "soon" when no window is active yet (i.e. user has full quota).
-function getResetCountdown(resetAt: Date | null): string {
-    return formatTimeUntilReset(resetAt);
-}
-
-interface FinancialContext {
-    walletBalance: number;
-    safeToSpend: number;
-    trueSafeToSpend: number;
-    monthlyIncome: number;
-    totalSpentThisMonth: number;
-    totalLocked: number;
-    totalGoalContributions: number;
-    upcomingObligationsTotal: number;
-    pots: { name: string; amount_locked: number }[];
-    goals: { name: string; target_amount: number; current_amount: number; target_date?: string | null }[];
-    obligations: { name: string; total_amount: number; next_due_date: string; frequency: string }[];
-    upcomingObligations: { name: string; total_amount: number; next_due_date: string }[];
-    subscriptions: { merchant: string; amount: number; cycle: string }[];
-    currencySymbol: string;
-    currencyCode: string;
-    region: string;
-    firstName: string;
-    // Irregular-income flags surfaced to Atlas so it adjusts framing
-    isIrregularIncome: boolean;
-    hasIncomeEstimate: boolean;
-    stretchHorizonDays: number;
-    // Credit-card summary — derived from bank_accounts rows where
-    // account_type='CREDIT_CARD' and is_hidden=false. balance_minor for
-    // these rows is DEBT (positive = owed), NOT cash. Surface so Atlas
-    // can flag high utilization or imminent payments due.
-    totalCreditLimitMinor: number;
-    totalCreditUsedMinor: number;
-    cardsWithPaymentDueSoon: number;
-    nextCardPaymentDate: string | null;
-    nextCardPaymentMinor: number | null;
-    // 30-day card-spend aggregates — surfaces "where does my card money go"
-    // grounding fields to Atlas (see lib/gemini_v2.ts::AtlasFinancialContext).
-    cardSpend30dMinor: number;
-    topCardCategory30d: string | null;
-    // Active smart card alerts (undismissed, last 14d) — from `card_alerts`
-    // table populated by `notify-card-alerts`. Atlas leads with the most
-    // critical one and must never invent alerts outside this array.
-    activeCardAlerts: Array<{
-        alert_type: 'utilization' | 'sub_price_increase' | 'overdue_payment';
-        severity: 'info' | 'warning' | 'critical';
-        title: string;
-        body: string;
-    }>;
-    // Cashflow Hub rollup (from `cashflow-summary` edge function, 60s
-    // chat-context cache). Atlas grounds "where is my money going" and
-    // "how can I save more" answers in these. All amounts in minor units.
-    cycleExpensesMinor: number;
-    cycleIncomeMinor: number;
-    cycleDaysRemaining: number;
-    topGrowingCategory: string | null;
-    topGrowingCategoryDeltaPct: number | null;
-    // Net Worth Hub rollup (from `net-worth` edge function, 60s chat-context
-    // cache). Atlas uses these to ground "how am I doing financially" /
-    // "what's my net worth" answers. Null fields are surfaced as-is so
-    // Atlas honestly says data isn't available yet rather than inventing.
-    netWorthMinor: number | null;
-    netWorthLiquidMinor: number | null;
-    netWorthDebtMinor: number | null;
-    netWorthChange30dMinor: number | null;
-    netWorthChange30dPct: number | null;
-}
-
-export default function Chat() {
+export default function ChatList() {
+    const { goals, loading: goalsLoading } = useGoals();
+    const params = useLocalSearchParams<{ solonImpulse?: string; solonFlag?: string }>();
     const { user } = useAuth();
-    const [messages, setMessages] = useState<Message[]>([]);
-    const [inputText, setInputText] = useState('');
-    const [loading, setLoading] = useState(true);
-    const [sending, setSending] = useState(false);
-    const [context, setContext] = useState<FinancialContext | null>(null);
 
-    // Conversation management
-    const [currentConversationId, setCurrentConversationId] = useState<string | null>(null);
-    const [conversations, setConversations] = useState<Conversation[]>([]);
-    const [drawerVisible, setDrawerVisible] = useState(false);
-
-    // Modal state
-    const bottomSheetRef = useRef<BottomSheet>(null);
-    const [goalData, setGoalData] = useState<{ name: string; targetAmount: string; targetDate: Date | null }>({ name: '', targetAmount: '', targetDate: null });
-    const [paywallVisible, setPaywallVisible] = useState(false);
-    const [atlasUsageWarning, setAtlasUsageWarning] = useState<string | null>(null);
-
-    // Atlas free-tier UI state
-    const [atlasIntroVisible, setAtlasIntroVisible] = useState(false);
-    const [atlasRemaining, setAtlasRemaining] = useState(FREE_ATLAS_LIMIT);
-    const [atlasResetAt, setAtlasResetAt] = useState<Date | null>(null);
-    // null = not yet resolved; false = free user; true = Pro.
-    // The hard-block banner must NOT render until this is resolved (not null).
-    const [isPro, setIsPro] = useState<boolean | null>(null);
-    const [lastMessageConfirmVisible, setLastMessageConfirmVisible] = useState(false);
-    const pendingLastMessage = useRef('');
-    const bypassLastMsgCheck = useRef(false);
-
-    // Planner state
-    const potSheetRef = useRef<BottomSheet>(null);
-    const [plannerPaywallVisible, setPlannerPaywallVisible] = useState(false);
-    const hasFetchedOpener = useRef(false);
-
-    const handleCreateSinkingFund = (simData: NonNullable<AtlasResponse['simulation_data']>) => {
-        // Calculate a realistic target date from monthly_requirement and impact_amount
-        let targetDate: Date | null = null;
-        if (simData.monthly_requirement > 0 && simData.impact_amount > 0) {
-            const monthsNeeded = Math.ceil(simData.impact_amount / simData.monthly_requirement);
-            const date = new Date();
-            date.setMonth(date.getMonth() + monthsNeeded);
-            targetDate = date;
+    // Forward legacy deep-links that used to land on the Atlas chat directly.
+    useEffect(() => {
+        const qs: string[] = [];
+        if (params.solonImpulse) qs.push(`solonImpulse=${encodeURIComponent(params.solonImpulse)}`);
+        if (params.solonFlag) qs.push(`solonFlag=${encodeURIComponent(params.solonFlag)}`);
+        if (qs.length > 0) {
+            const url = `/assistant/atlas?${qs.join('&')}`;
+            router.replace(url as never);
         }
-        setGoalData({
-            name: simData.fund_name || 'AI Suggested Goal',
-            targetAmount: String(simData.impact_amount || simData.monthly_requirement || 0),
-            targetDate,
+    }, [params.solonImpulse, params.solonFlag]);
+
+    const sharedGoals: Goal[] = useMemo(
+        () => (goals ?? []).filter((g) => g.is_shared),
+        [goals],
+    );
+
+    const sharedGoalIds = useMemo(() => sharedGoals.map((g) => g.id), [sharedGoals]);
+    const { assistants, groups, loading: previewsLoading, markOpenedLocal } = useChatPreviews(sharedGoalIds);
+    const { isTyping } = useChatListTyping(sharedGoalIds, user?.id ?? null);
+
+    const rows: Row[] = useMemo(() => {
+        const list: Row[] = [...ASSISTANT_ROWS];
+        sharedGoals.forEach((g) => {
+            list.push({ kind: 'goal', key: `goal-${g.id}`, goal: g });
         });
-        bottomSheetRef.current?.expand();
-    };
+        return list;
+    }, [sharedGoals]);
 
-    // Fetch financial context — called on focus and after mutations (e.g. adding a pot)
-    const fetchContext = useCallback(async () => {
-                if (!user) return;
+    const firstGoalIndex = useMemo(
+        () => rows.findIndex((r) => r.kind === 'goal'),
+        [rows],
+    );
 
-                try {
-                    // Fetch all data in parallel
-                    const fourteenDaysAgo = new Date();
-                    fourteenDaysAgo.setDate(fourteenDaysAgo.getDate() - 14);
-                    const [profileRes, potsRes, goalsRes, obligationsRes, subsRes, cardsRes, alertsRes] = await Promise.all([
-                        supabase
-                            .from('profiles')
-                            .select('monthly_income, manual_wallet_balance, wallet_balance, currency_symbol, currency_code, region, full_name, pay_day, next_payday, working_days_only, pay_frequency, stretch_horizon_days')
-                            .eq('id', user.id)
-                            .single(),
-                        supabase
-                            .from('pots')
-                            .select('name, amount_locked')
-                            .eq('user_id', user.id)
-                            .neq('goal_type', 'debt_payoff'),
-                        supabase
-                            .from('goals')
-                            .select('name, target_amount, current_amount, target_date')
-                            .eq('user_id', user.id),
-                        supabase
-                            .from('obligations')
-                            .select('name, total_amount, next_due_date, frequency')
-                            .eq('user_id', user.id)
-                            .eq('is_active', true)
-                            .order('next_due_date', { ascending: true }),
-                        supabase
-                            .from('subscriptions')
-                            .select('merchant, amount, cycle')
-                            .eq('user_id', user.id)
-                            .eq('is_active', true),
-                        // Credit cards live in bank_accounts with account_type='CREDIT_CARD'.
-                        // We only want non-hidden cards. balance_minor here is DEBT, not cash.
-                        supabase
-                            .from('bank_accounts')
-                            .select('id, balance_minor, credit_limit_minor, payment_due_date, minimum_payment_minor')
-                            .eq('user_id', user.id)
-                            .eq('account_type', 'CREDIT_CARD')
-                            .eq('is_hidden', false),
-                        // Active smart card alerts — undismissed, last 14d.
-                        // Populated by `notify-card-alerts`. Atlas uses these
-                        // to open with the most critical one.
-                        supabase
-                            .from('card_alerts')
-                            .select('alert_type, severity, title, body')
-                            .eq('user_id', user.id)
-                            .is('dismissed_at', null)
-                            .gte('created_at', fourteenDaysAgo.toISOString())
-                            .order('created_at', { ascending: false }),
-                    ]);
-
-                    const profile = profileRes.data;
-                    const pots = potsRes.data;
-                    const goals = goalsRes.data;
-                    const obligations = obligationsRes.data;
-                    const subscriptions = subsRes.data ?? [];
-                    const cards = (cardsRes.data ?? []) as Array<{
-                        id: string;
-                        balance_minor: number | null;
-                        credit_limit_minor: number | null;
-                        payment_due_date: string | null;
-                        minimum_payment_minor: number | null;
-                    }>;
-
-                    // Filter + narrow card alerts to the discriminated-union type
-                    // we forward to Atlas. Defensive against unexpected DB values.
-                    const validAlertTypes: ReadonlyArray<FinancialContext['activeCardAlerts'][number]['alert_type']> = [
-                        'utilization',
-                        'sub_price_increase',
-                        'overdue_payment',
-                    ];
-                    const validSeverities: ReadonlyArray<FinancialContext['activeCardAlerts'][number]['severity']> = [
-                        'info',
-                        'warning',
-                        'critical',
-                    ];
-                    const rawAlerts = (alertsRes.data ?? []) as Array<{
-                        alert_type: string;
-                        severity: string;
-                        title: string;
-                        body: string;
-                    }>;
-                    const activeCardAlerts: FinancialContext['activeCardAlerts'] = rawAlerts
-                        .filter(a => validAlertTypes.includes(a.alert_type as FinancialContext['activeCardAlerts'][number]['alert_type']))
-                        .filter(a => validSeverities.includes(a.severity as FinancialContext['activeCardAlerts'][number]['severity']))
-                        .map(a => ({
-                            alert_type: a.alert_type as FinancialContext['activeCardAlerts'][number]['alert_type'],
-                            severity: a.severity as FinancialContext['activeCardAlerts'][number]['severity'],
-                            title: a.title,
-                            body: a.body,
-                        }));
-
-                    // Fetch spending. We need calendar-month spend for AI
-                    // context ("you've spent X this month") AND pay-cycle
-                    // spend for safe-to-spend math (which must spread the
-                    // remaining budget across days-until-the-user's-next-payday).
-                    const now = new Date();
-                    const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
-                    const payCycle = getPayCycle(profile, now);
-                    const fetchFrom = new Date(
-                        Math.min(startOfMonth.getTime(), payCycle.cycleStart.getTime())
-                    );
-
-                    const { data: transactions } = await supabase
-                        .from('transactions')
-                        .select('amount, created_at')
-                        .eq('user_id', user.id)
-                        .gte('created_at', fetchFrom.toISOString())
-                        .lt('amount', 0);
-
-                    const spent = (transactions ?? [])
-                        .filter(t => new Date(t.created_at) >= startOfMonth)
-                        .reduce((sum, t) => sum + Math.abs(t.amount), 0);
-                    const cycleSpent = (transactions ?? [])
-                        .filter(t => new Date(t.created_at) >= payCycle.cycleStart)
-                        .reduce((sum, t) => sum + Math.abs(t.amount), 0);
-                    const totalLocked = pots?.reduce((sum, p) => sum + p.amount_locked, 0) ?? 0;
-                    const goalContributions = goals?.reduce((sum, g) => sum + g.current_amount, 0) ?? 0;
-
-                    // Wallet balance (manual_wallet_balance with legacy fallback)
-                    const rawManual = Number(profile?.manual_wallet_balance);
-                    const walletBalance = (!isNaN(rawManual) && rawManual !== 0)
-                        ? rawManual
-                        : (Number(profile?.wallet_balance) ?? 0);
-
-                    // Income-based daily safe-to-spend, spread across the
-                    // user's actual pay cycle (not the calendar month).
-                    // Bug-fix: previously divided by `lastDayOfMonth - today + 1`
-                    // which collapsed to /1 on the last day of every month.
-                    //
-                    // Stretch mode (irregular-income users WITHOUT a monthly estimate)
-                    // bypasses cycle math: daily figure = (wallet - locked) ÷ stretch_horizon_days.
-                    const income = profile?.monthly_income ?? 0;
-                    const isIrregularIncome = isIrregularFrequency((profile as any)?.pay_frequency);
-                    const hasEstimate = hasIncomeEstimate(profile);
-                    const stretchHorizonDays = Number((profile as any)?.stretch_horizon_days) || 30;
-                    const stretch = shouldUseStretchMode(profile);
-
-                    const safeToSpend = stretch
-                        ? Math.max(0, (walletBalance - totalLocked) / Math.max(1, stretchHorizonDays))
-                        : Math.max(
-                            0,
-                            (income - totalLocked - goalContributions - cycleSpent) / Math.max(1, payCycle.daysRemaining),
-                        );
-
-                    // Upcoming obligations (due within 30 days)
-                    const todayMidnight = new Date(); todayMidnight.setHours(0, 0, 0, 0);
-                    const horizon = new Date(todayMidnight); horizon.setDate(horizon.getDate() + 30);
-
-                    const obligationsList = (obligations ?? []).map(o => ({
-                        name: o.name,
-                        total_amount: Number(o.total_amount),
-                        next_due_date: o.next_due_date,
-                        frequency: o.frequency,
-                    }));
-
-                    const upcomingObs = obligationsList.filter(o => {
-                        const due = new Date(o.next_due_date);
-                        return due >= todayMidnight && due <= horizon;
-                    });
-                    const upcomingObsTotal = upcomingObs.reduce((sum, o) => sum + o.total_amount, 0);
-
-                    // True safe-to-spend: what's left in the wallet after covering imminent bills
-                    const trueSafeToSpend = Math.max(0, walletBalance - upcomingObsTotal);
-
-                    // Credit-card aggregates. balance_minor here is DEBT, not cash.
-                    const totalCreditLimitMinor = cards.reduce(
-                        (sum, c) => sum + (Number(c.credit_limit_minor) || 0),
-                        0,
-                    );
-                    const totalCreditUsedMinor = cards.reduce(
-                        (sum, c) => sum + (Number(c.balance_minor) || 0),
-                        0,
-                    );
-
-                    const dueSoonCutoff = new Date(todayMidnight);
-                    dueSoonCutoff.setDate(dueSoonCutoff.getDate() + 14);
-                    const cardsWithPaymentDueSoon = cards.filter(c => {
-                        if (!c.payment_due_date) return false;
-                        const due = new Date(c.payment_due_date);
-                        return due >= todayMidnight && due <= dueSoonCutoff;
-                    }).length;
-
-                    const upcomingDueCards = cards
-                        .filter(c => c.payment_due_date && new Date(c.payment_due_date) >= todayMidnight)
-                        .sort((a, b) => new Date(a.payment_due_date as string).getTime() - new Date(b.payment_due_date as string).getTime());
-                    const nextDueCard = upcomingDueCards[0];
-                    const nextCardPaymentDate: string | null = nextDueCard?.payment_due_date ?? null;
-                    const nextCardPaymentMinor: number | null = nextDueCard?.minimum_payment_minor ?? null;
-
-                    // 30-day card-spend aggregates. Sum abs(amount) of negative
-                    // transactions tied to the non-hidden credit-card account IDs.
-                    const cardIds = cards.map(c => c.id).filter((id): id is string => !!id);
-                    let cardSpend30dMinor = 0;
-                    let topCardCategory30d: string | null = null;
-                    if (cardIds.length > 0) {
-                        const thirtyDaysAgo = new Date();
-                        thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
-                        const { data: cardTxData } = await supabase
-                            .from('transactions')
-                            .select('amount, category, bank_account_id')
-                            .eq('user_id', user.id)
-                            .in('bank_account_id', cardIds)
-                            .lt('amount', 0)
-                            .gte('created_at', thirtyDaysAgo.toISOString());
-                        const cardTx = (cardTxData ?? []) as Array<{
-                            amount: number;
-                            category: string | null;
-                        }>;
-                        const categoryTotals: Record<string, number> = {};
-                        for (const t of cardTx) {
-                            const minor = Math.round(Math.abs(Number(t.amount)) * 100);
-                            cardSpend30dMinor += minor;
-                            const cat = t.category || 'Other';
-                            categoryTotals[cat] = (categoryTotals[cat] || 0) + minor;
-                        }
-                        const sortedCats = Object.entries(categoryTotals).sort(([, a], [, b]) => b - a);
-                        topCardCategory30d = sortedCats[0]?.[0] ?? null;
-                    }
-
-                    // Cashflow Hub rollup — 60s cache. Atlas grounds
-                    // "where is my money going" / "save more" answers here.
-                    const cashflow = await fetchCashflowForChatContext(user.id);
-                    const cycleExpensesMinor = cashflow?.expenses.totalMinor ?? 0;
-                    const cycleIncomeMinor = cashflow?.income.actualMinor ?? 0;
-                    const cycleDaysRemaining = cashflow?.daysRemaining ?? 0;
-                    const topGrowingCategory = cashflow?.comparison?.topGrowingCategory?.category ?? null;
-                    const topGrowingCategoryDeltaPct = cashflow?.comparison?.topGrowingCategory?.deltaPct ?? null;
-
-                    // Net Worth Hub rollup — 60s cache. Atlas grounds
-                    // "how am I doing financially" / "what's my net worth"
-                    // answers and reinforces / diagnoses 30d direction.
-                    const netWorth = await fetchNetWorthForChatContext(user.id);
-                    const netWorthMinor = netWorth?.netWorthMinor ?? null;
-                    const netWorthLiquidMinor = netWorth?.liquidMinor ?? null;
-                    const netWorthDebtMinor = netWorth?.debtMinor ?? null;
-                    const netWorthChange30dMinor = netWorth?.change.change30d?.deltaMinor ?? null;
-                    const netWorthChange30dPct = netWorth?.change.change30d?.deltaPct ?? null;
-
-                    setContext({
-                        walletBalance,
-                        safeToSpend,
-                        trueSafeToSpend,
-                        monthlyIncome: income,
-                        totalSpentThisMonth: spent,
-                        totalLocked,
-                        totalGoalContributions: goalContributions,
-                        upcomingObligationsTotal: upcomingObsTotal,
-                        pots: pots ?? [],
-                        goals: goals ?? [],
-                        obligations: obligationsList,
-                        upcomingObligations: upcomingObs,
-                        subscriptions: subscriptions.map(s => ({
-                            merchant: s.merchant,
-                            amount: Number(s.amount),
-                            cycle: s.cycle || 'monthly',
-                        })),
-                        currencySymbol: profile?.currency_symbol ?? '$',
-                        currencyCode: profile?.currency_code ?? 'USD',
-                        region: profile?.region ?? 'Unknown',
-                        firstName: ((profile?.full_name ?? '') as string).trim().split(/\s+/)[0] ?? '',
-                        isIrregularIncome,
-                        hasIncomeEstimate: hasEstimate,
-                        stretchHorizonDays,
-                        totalCreditLimitMinor,
-                        totalCreditUsedMinor,
-                        cardsWithPaymentDueSoon,
-                        nextCardPaymentDate,
-                        nextCardPaymentMinor,
-                        cardSpend30dMinor,
-                        topCardCategory30d,
-                        activeCardAlerts,
-                        cycleExpensesMinor,
-                        cycleIncomeMinor,
-                        cycleDaysRemaining,
-                        topGrowingCategory,
-                        topGrowingCategoryDeltaPct,
-                        netWorthMinor,
-                        netWorthLiquidMinor,
-                        netWorthDebtMinor,
-                        netWorthChange30dMinor,
-                        netWorthChange30dPct,
-                    });
-                } catch (error) {
-                    if (__DEV__) console.error('Error fetching context:', error);
-                }
-
-                // Refresh Pro status and Atlas limit every time screen is focused
-                try {
-                    const { isPro: proStatus } = await getSubscriptionStatus({ forceSync: true });
-                    setIsPro(proStatus);
-                    const atlasStatus = await canUseAtlas();
-                    setAtlasResetAt(atlasStatus.resetAt);
-                    if (proStatus) {
-                        // Pro user — unlimited, clear any banners
-                        setAtlasRemaining(Infinity);
-                        setAtlasUsageWarning(null);
-                    } else {
-                        // Not Pro — enforce limits and reset UI
-                        const remaining = Math.max(0, atlasStatus.limit - atlasStatus.used);
-                        setAtlasRemaining(remaining);
-                        const introSeen = await AsyncStorage.getItem(`${ATLAS_INTRO_KEY}_${user.id}`);
-                        if (!introSeen) {
-                            setAtlasIntroVisible(true);
-                        }
-                    }
-                } catch { /* non-fatal */ }
-    }, [user]);
-
-    // Re-fetch whenever the screen gains focus
-    useFocusEffect(useCallback(() => { fetchContext(); }, [fetchContext]));
-
-
-    const dismissIntro = useCallback(async () => {
-        setAtlasIntroVisible(false);
-        await AsyncStorage.setItem(`${ATLAS_INTRO_KEY}_${user?.id}`, 'true');
-    }, [user?.id]);
-
-    // Load conversations list
-    const loadConversations = useCallback(async () => {
-        if (!user) return;
-
-        const { data, error } = await supabase
-            .from('conversations')
-            .select('*')
-            .eq('user_id', user.id)
-            .order('updated_at', { ascending: false })
-            .limit(5);
-
-        if (!error && data) {
-            setConversations(data);
-            // If no current conversation and we have conversations, load the latest
-            if (!currentConversationId && data.length > 0) {
-                setCurrentConversationId(data[0].id);
-            }
-        }
-    }, [user, currentConversationId]);
-
-    // Load chat history for current conversation
-    const loadMessages = useCallback(async () => {
-        if (!user) return;
-
-        setLoading(true);
-
-        if (currentConversationId) {
-            // Load messages for specific conversation
-            const { data, error } = await supabase
-                .from('chat_history')
-                .select('*')
-                .eq('user_id', user.id)
-                .eq('conversation_id', currentConversationId)
-                .order('created_at', { ascending: false });
-
-            if (!error && data) {
-                // Use DB as authoritative source; dedup by ID in case local state
-                // already has some of these messages from optimistic updates.
-                setMessages(prev => {
-                    const dbIds = new Set(data.map((m: Message) => m.id));
-                    // Keep any locally-added messages not yet in DB (shouldn't happen but safe)
-                    const localOnly = prev.filter(m => !dbIds.has(m.id));
-                    return [...data, ...localOnly].sort(
-                        (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
-                    );
-                });
-            }
+    const handlePress = (row: Row) => {
+        Haptics.selectionAsync();
+        if (row.kind === 'assistant') {
+            markOpenedLocal('assistant', row.key);
+            router.push(`/assistant/${row.key}` as never);
         } else {
-            // No conversation selected - show empty state
-            setMessages([]);
-        }
-
-        setLoading(false);
-    }, [user, currentConversationId]);
-
-    // Initial load
-    useEffect(() => {
-        loadConversations();
-    }, [loadConversations]);
-
-    // Load messages when conversation changes
-    useEffect(() => {
-        loadMessages();
-    }, [loadMessages]);
-
-    // Show Atlas opening suggestion when a new empty chat is opened
-    useEffect(() => {
-        if (!currentConversationId || !context || hasFetchedOpener.current) return;
-
-        // Only fire when messages list is empty after loading
-        if (loading || messages.length > 0) return;
-
-        hasFetchedOpener.current = true;
-
-        const sym = context.currencySymbol;
-        const income = context.monthlyIncome;
-        const safe = context.safeToSpend;
-        const name = context.firstName;
-        // Build a plain-text opener from context — no AI call to avoid simulation format errors
-        let opener = name
-            ? `👋 Hey ${name}! I'm Atlas, your AI financial coach.`
-            : `👋 Hi! I'm Atlas, your AI financial coach.`;
-        if (income > 0) {
-            opener += ` You're working with ${sym}${income.toFixed(0)}/month.`;
-        }
-        if (safe > 0) {
-            opener += ` Your safe-to-spend today is ${sym}${safe.toFixed(2)}.`;
-        }
-        opener += ` Ask me anything — budgeting, saving goals, subscriptions, or just "how am I doing?"`;
-
-        const openerMsg: Message = {
-            id: `opener-${currentConversationId}`,
-            role: 'assistant',
-            content: opener,
-            created_at: new Date().toISOString(),
-            conversation_id: currentConversationId,
-        };
-        setMessages(prev => prev.length === 0 ? [openerMsg] : prev);
-    }, [currentConversationId, loading, messages.length, context]);
-
-    // Create new conversation
-    const createNewConversation = useCallback(async (firstMessage?: string) => {
-        if (!user) return null;
-
-        const title = firstMessage
-            ? firstMessage.slice(0, 50) + (firstMessage.length > 50 ? '...' : '')
-            : 'New Chat';
-
-        const { data, error } = await supabase
-            .from('conversations')
-            .insert({
-                user_id: user.id,
-                title,
-            })
-            .select()
-            .single();
-
-        if (error) {
-            if (__DEV__) console.error('Error creating conversation:', error);
-            return null;
-        }
-
-        // Add to conversations list
-        setConversations(prev => [data, ...prev.slice(0, 4)]);
-        return data;
-    }, [user]);
-
-    // Start a new chat
-    const startNewChat = useCallback(async () => {
-        // Live Pro check before creating a new chat
-        const { isPro: liveIsPro } = await getSubscriptionStatus({ forceSync: true });
-        setIsPro(liveIsPro);
-
-        const atlasCheck = await canUseAtlas();
-        setAtlasResetAt(atlasCheck.resetAt);
-        if (!atlasCheck.allowed) {
-            setAtlasRemaining(0);
-            Analytics.paywallViewed({ trigger: 'atlas_limit' });
-            setPaywallVisible(true);
-            return;
-        }
-
-        // Enforce per-month new conversation limit for free users
-        const convCheck = await canCreateNewConversation();
-        if (!convCheck.allowed) {
-            Analytics.paywallViewed({ trigger: 'conversation_limit' });
-            setPaywallVisible(true);
-            return;
-        }
-
-        await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-        const newConv = await createNewConversation();
-        if (newConv) {
-            setCurrentConversationId(newConv.id);
-            setMessages([]);
-            hasFetchedOpener.current = false;
-        }
-    }, [createNewConversation]);
-
-    // Select a conversation
-    const selectConversation = useCallback((conversationId: string) => {
-        setCurrentConversationId(conversationId);
-    }, []);
-
-    const saveMessage = async (role: 'user' | 'assistant', content: string, conversationId: string) => {
-        if (!user) return null;
-
-        const { data, error } = await supabase
-            .from('chat_history')
-            .insert({
-                user_id: user.id,
-                role,
-                content,
-                conversation_id: conversationId,
-            })
-            .select()
-            .single();
-
-        if (error) {
-            if (__DEV__) console.error('Error saving message:', error);
-            return null;
-        }
-
-        // Update conversation's updated_at
-        await supabase
-            .from('conversations')
-            .update({ updated_at: new Date().toISOString() })
-            .eq('id', conversationId);
-
-        return data;
-    };
-
-    // Core send logic — called both by sendMessage and the last-message confirm modal
-    const executeSend = async (userMessage: string) => {
-        if (!context) return; // Guard against null context
-        setSending(true);
-        setInputText('');
-
-        await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-
-        let convId = currentConversationId;
-        let newlyCreatedConvId: string | null = null;
-
-        if (!convId) {
-            const newConv = await createNewConversation(userMessage);
-            if (!newConv) { setSending(false); return; }
-            convId = newConv.id;
-            newlyCreatedConvId = convId;
-        } else {
-            if (messages.length === 0) {
-                const title = userMessage.slice(0, 50) + (userMessage.length > 50 ? '...' : '');
-                await supabase.from('conversations').update({ title }).eq('id', convId);
-                setConversations(prev => prev.map(c => c.id === convId ? { ...c, title } : c));
+            markOpenedLocal('goal', row.goal.id);
+            // Fire an immediate upsert so the focus refetch on return cannot
+            // resurrect the badge if the chat screen's own upsert hasn't yet
+            // reached the DB. Fire-and-forget; the chat screen will also do
+            // its own upsert on mount + on every new realtime message.
+            if (user?.id) {
+                const goalId = row.goal.id;
+                void supabase
+                    .from('goal_chat_views')
+                    .upsert(
+                        { user_id: user.id, goal_id: goalId, last_viewed_at: new Date().toISOString() },
+                        { onConflict: 'user_id,goal_id' },
+                    );
             }
-        }
-
-        const savedUserMsg = await saveMessage('user', userMessage, convId!);
-        if (savedUserMsg) {
-            setMessages(prev => {
-                if (prev.some(m => m.id === savedUserMsg.id)) return prev;
-                return [savedUserMsg, ...prev];
-            });
-        }
-
-        try {
-            // Exclude local-only opener messages (id starts with "opener-") — they are
-            // never persisted to DB and Gemini requires history to start with a user turn.
-            const history = [...messages].reverse()
-                .filter(m => !m.id.startsWith('opener-'))
-                .map(msg => {
-                    let text = msg.content;
-                    if (msg.role === 'assistant') {
-                        try {
-                            const parsed = safeParseGeminiResponse(msg.content);
-                            if (parsed.text_reply) text = parsed.text_reply;
-                        } catch { /* plain-text message from before the upgrade */ }
-                    }
-                    return { role: msg.role === 'user' ? 'user' : 'model', parts: [{ text }] };
-                });
-
-            const atlasTimeoutPromise = new Promise<never>((_, reject) =>
-                setTimeout(() => reject(new Error('ATLAS_TIMEOUT')), 20000)
-            );
-            const atlasResponse = await Promise.race([
-                getAtlasResponse(
-                    history,
-                    {
-                        wallet_balance: context!.walletBalance,
-                        monthly_income: context!.monthlyIncome,
-                        currency_symbol: context!.currencySymbol,
-                        currency_code: context!.currencyCode,
-                        region: context!.region,
-                        safe_to_spend_today: context!.safeToSpend,
-                        true_safe_to_spend: context!.trueSafeToSpend,
-                        spent_this_month: context!.totalSpentThisMonth,
-                        total_locked_in_pots: context!.totalLocked,
-                        upcoming_obligations_total: context!.upcomingObligationsTotal,
-                        pots: context!.pots,
-                        goals: context!.goals,
-                        upcoming_obligations: context!.upcomingObligations,
-                        all_obligations: context!.obligations,
-                        subscriptions: context!.subscriptions,
-                        user_name: context!.firstName,
-                        is_irregular_income: context!.isIrregularIncome,
-                        has_income_estimate: context!.hasIncomeEstimate,
-                        stretch_horizon_days: context!.stretchHorizonDays,
-                        total_credit_limit_minor: context!.totalCreditLimitMinor,
-                        total_credit_used_minor: context!.totalCreditUsedMinor,
-                        cards_with_payment_due_soon: context!.cardsWithPaymentDueSoon,
-                        next_card_payment_date: context!.nextCardPaymentDate,
-                        next_card_payment_minor: context!.nextCardPaymentMinor,
-                        card_spend_30d_minor: context!.cardSpend30dMinor,
-                        top_card_category_30d: context!.topCardCategory30d,
-                        active_card_alerts: context!.activeCardAlerts,
-                        cycle_expenses_minor: context!.cycleExpensesMinor,
-                        cycle_income_minor: context!.cycleIncomeMinor,
-                        cycle_days_remaining: context!.cycleDaysRemaining,
-                        top_growing_category: context!.topGrowingCategory,
-                        top_growing_category_delta_pct: context!.topGrowingCategoryDeltaPct,
-                        net_worth_minor: context!.netWorthMinor ?? undefined,
-                        net_worth_liquid_minor: context!.netWorthLiquidMinor ?? undefined,
-                        net_worth_debt_minor: context!.netWorthDebtMinor ?? undefined,
-                        net_worth_change_30d_minor: context!.netWorthChange30dMinor,
-                        net_worth_change_30d_pct: context!.netWorthChange30dPct,
-                    },
-                    userMessage,
-                ),
-                atlasTimeoutPromise,
-            ]);
-
-            // Don't persist transient error fallbacks — they clutter conversation history
-            // and appear as stale "Something went wrong" messages on next reload.
-            const isErrorFallback = atlasResponse.text_reply.startsWith('Something went wrong') ||
-                atlasResponse.text_reply.startsWith("Can't reach Atlas") ||
-                atlasResponse.text_reply.startsWith('My circuits are running hot');
-            if (isErrorFallback) {
-                const localErrMsg: Message = {
-                    id: `err-${Date.now()}`,
-                    role: 'assistant',
-                    content: atlasResponse.text_reply,
-                    created_at: new Date().toISOString(),
-                    conversation_id: convId ?? undefined,
-                };
-                setMessages(prev => [localErrMsg, ...prev]);
-                setSending(false);
-                if (newlyCreatedConvId) setCurrentConversationId(newlyCreatedConvId);
-                return;
-            }
-
-            const savedAssistantMsg = await saveMessage('assistant', JSON.stringify(atlasResponse), convId!);
-            if (savedAssistantMsg) {
-                const responseText = atlasResponse?.text_reply ?? '';
-                let intent = detectPlannerIntent(responseText);
-
-                // If Atlas didn't explicitly mention a goal/pot but the user
-                // confirmed a previous planner suggestion, carry the intent forward.
-                if (!intent && isConfirmation(userMessage)) {
-                    const prevAtlasMsg = messages.find(m => m.role === 'assistant' && m.plannerIntent);
-                    if (prevAtlasMsg?.plannerIntent) {
-                        intent = prevAtlasMsg.plannerIntent as 'pot' | 'goal';
-                    }
-                }
-
-                // Also detect from the user's own message (e.g. "create a goal for my holiday")
-                if (!intent) {
-                    intent = detectPlannerIntent(userMessage);
-                }
-
-                setMessages(prev => {
-                    if (prev.some(m => m.id === savedAssistantMsg.id)) return prev;
-                    return [{ ...savedAssistantMsg, plannerIntent: intent }, ...prev];
-                });
-            }
-
-            await incrementAtlasCount();
-            setAtlasRemaining(prev => Math.max(0, prev - 1));
-            Analytics.atlasMessageSent({ isPro: isPro === true });
-
-            await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-
-        } catch (error: any) {
-            if (__DEV__) console.error('Atlas send error:', error);
-            const isTimeout = error?.message === 'ATLAS_TIMEOUT';
-            const isNetworkError = error?.message?.includes('network') || error?.message?.includes('fetch') || error?.message?.includes('Failed to fetch');
-            let errContent: string;
-            if (isTimeout) {
-                errContent = 'Atlas is taking too long to respond. Please check your connection and try again.';
-            } else if (isNetworkError) {
-                errContent = 'No internet connection. Please check your network and try again.';
-            } else {
-                errContent = 'Atlas couldn\'t process that right now. Please try again in a moment.';
-            }
-            const errorMsg = await saveMessage('assistant', errContent, convId!);
-            if (errorMsg) {
-                setMessages(prev => {
-                    if (prev.some(m => m.id === errorMsg.id)) return prev;
-                    return [errorMsg, ...prev];
-                });
-            }
-        } finally {
-            setSending(false);
-            if (newlyCreatedConvId) setCurrentConversationId(newlyCreatedConvId);
+            router.push(`/goal-chat/${row.goal.id}` as never);
         }
     };
 
-    const sendMessage = useCallback(async () => {
-        if (!inputText.trim() || sending) return;
-        if (!context) {
-            Alert.alert('Loading', 'Your financial data is still loading. Please wait a moment and try again.');
-            return;
-        }
+    const previewFor = (row: Row): StatusPreview & { unreadCount: number } => {
+        if (row.kind === 'assistant') return { ...assistants[row.key], unreadCount: 0 };
+        const g = groups[row.goal.id];
+        if (!g) return { status: 'new_chat', lastActivityAt: null, unreadCount: 0 };
+        return g;
+    };
 
-        const userMessage = inputText.trim();
-
-        // Live Pro check — always re-check RevenueCat on every send
-        const { isPro: liveIsPro } = await getSubscriptionStatus({ forceSync: true });
-        setIsPro(liveIsPro);
-
-        // Check Atlas message limit for free users
-        const atlasCheck = await canUseAtlas();
-        setAtlasResetAt(atlasCheck.resetAt);
-        if (!atlasCheck.allowed) {
-            setPaywallVisible(true);
-            setAtlasRemaining(0);
-            return;
-        }
-
-        if (atlasCheck.limit !== Infinity) {
-            const remaining = atlasCheck.limit - atlasCheck.used;
-
-            // Last message — show confirmation modal before sending
-            if (remaining === 1 && !bypassLastMsgCheck.current) {
-                pendingLastMessage.current = userMessage;
-                setLastMessageConfirmVisible(true);
-                return;
-            }
-            bypassLastMsgCheck.current = false;
-
-            // Near-limit warning banner. If a window is already active, project
-            // the countdown; otherwise this send is about to start the window,
-            // so the reset will land ~24h from now.
-            if (remaining === 2) {
-                const projectedReset = atlasCheck.resetAt ?? new Date(Date.now() + 24 * 60 * 60 * 1000);
-                setAtlasUsageWarning(
-                    `⚠️ After this message you have 1 Atlas message left. Resets in ${formatTimeUntilReset(projectedReset)}.`
-                );
-            } else if (remaining > 2) {
-                setAtlasUsageWarning(null);
-            }
-        }
-
-        await executeSend(userMessage);
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [inputText, sending, context, user, messages, currentConversationId, createNewConversation, saveMessage]);
-
-    const renderMessage = ({ item }: { item: Message }) => {
-        const isUser = item.role === 'user';
-
-        if (isUser) {
-            return (
-                <View style={[styles.bubbleWrapper, styles.userWrapper]}>
-                    <View style={[styles.bubble, styles.userBubble]}>
-                        <Text style={styles.userText}>{item.content}</Text>
-                    </View>
-                </View>
-            );
-        }
-
-        let parsed: any = null;
-        try {
-            parsed = safeParseGeminiResponse(item.content);
-        } catch (e) {
-            if (__DEV__) console.warn("Failed to parse atlas response:", e);
-        }
+    const renderRow = ({ item, index }: { item: Row; index: number }) => {
+        const showAssistantHeader = index === 0;
+        const showGroupsHeader = item.kind === 'goal' && index === firstGoalIndex;
+        const preview = previewFor(item);
+        const timeLabel = formatChatTime(preview.lastActivityAt);
+        const hasUnread = preview.status === 'new_message' && preview.unreadCount > 0;
+        const unreadDisplay = preview.unreadCount > 9 ? '9+' : String(preview.unreadCount);
+        const typingNow = item.kind === 'goal' && isTyping(item.goal.id);
 
         return (
-            <View style={[styles.bubbleWrapper, styles.atlasWrapper]}>
-                {parsed?.type === 'cascade' && parsed.cascade_data ? (
-                    <View style={{ width: '100%' }}>
-                        {parsed.text_reply ? (
-                            <View style={[styles.bubble, styles.atlasBubble, { marginBottom: 8 }]}>
-                                <Text style={styles.atlasText}>
-                                    {scrubAtlasReply(parsed.text_reply)}
+            <View>
+                {showAssistantHeader && (
+                    <Text style={styles.sectionLabel}>ASSISTANTS</Text>
+                )}
+                {showGroupsHeader && (
+                    <Text style={[styles.sectionLabel, styles.sectionLabelGroup]}>
+                        GROUP CHATS
+                    </Text>
+                )}
+                <TouchableOpacity
+                    activeOpacity={0.7}
+                    onPress={() => handlePress(item)}
+                    accessibilityRole="button"
+                    accessibilityLabel={
+                        item.kind === 'assistant'
+                            ? `Open ${item.title} chat — ${STATUS_LABELS[preview.status]}`
+                            : `Open ${item.goal.name ?? 'group goal'} chat — ${STATUS_LABELS[preview.status]}${
+                                  hasUnread ? `, ${preview.unreadCount} unread` : ''
+                              }`
+                    }
+                    style={styles.rowTouch}
+                >
+                    <View style={styles.row}>
+                        <View style={styles.avatarWrap}>
+                            <View style={styles.avatar}>
+                                <Text style={styles.avatarEmoji}>
+                                    {item.kind === 'assistant' ? item.emoji : item.goal.emoji || '🎯'}
+                                </Text>
+                            </View>
+                            {item.kind === 'assistant' && item.online && !hasUnread && (
+                                <View style={styles.onlineDot} />
+                            )}
+                        </View>
+                        <View style={styles.rowContent}>
+                            <Text
+                                style={[styles.rowTitle, hasUnread && styles.rowTitleUnread]}
+                                numberOfLines={1}
+                            >
+                                {item.kind === 'assistant'
+                                    ? item.title
+                                    : item.goal.name ?? 'Untitled goal'}
+                            </Text>
+                            <View style={styles.statusRow}>
+                                {typingNow ? (
+                                    <>
+                                        <TypingDots size={5} color={COLORS.emerald} />
+                                        <Text
+                                            style={[styles.statusLabel, styles.statusLabelRead]}
+                                            numberOfLines={1}
+                                        >
+                                            typing…
+                                        </Text>
+                                    </>
+                                ) : (
+                                    <>
+                                        <StatusIndicator status={preview.status} />
+                                        <Text
+                                            style={[
+                                                styles.statusLabel,
+                                                preview.status === 'new_chat' && styles.statusLabelNewChat,
+                                                preview.status === 'new_message' && styles.statusLabelNewMessage,
+                                                preview.status === 'received' && styles.statusLabelReceived,
+                                                preview.status === 'read' && styles.statusLabelRead,
+                                                preview.status === 'delivered' && styles.statusLabelDelivered,
+                                            ]}
+                                            numberOfLines={1}
+                                        >
+                                            {STATUS_LABELS[preview.status]}
+                                            {timeLabel ? (
+                                                <Text style={styles.statusTime}>{`  ·  ${timeLabel}`}</Text>
+                                            ) : null}
+                                        </Text>
+                                    </>
+                                )}
+                            </View>
+                        </View>
+                        {hasUnread ? (
+                            <View style={styles.unreadCountBadge}>
+                                <Text style={styles.unreadCountBadgeText} numberOfLines={1}>
+                                    {unreadDisplay}
                                 </Text>
                             </View>
                         ) : null}
-                        <CascadeCard data={parsed.cascade_data} currencySymbol={context?.currencySymbol} />
+                        <ChevronRight size={18} color={COLORS.textMuted} />
                     </View>
-                ) : parsed?.type === 'simulation' && parsed.simulation_data ? (
-                    <SimulationCard
-                        is_affordable={parsed.simulation_data.is_affordable}
-                        impact_summary={parsed.simulation_data.impact_summary}
-                        suggested_action={parsed.simulation_data.suggested_action}
-                        onActionPress={() => {
-                            if (parsed!.simulation_data!.suggested_action === 'Create Sinking Fund') {
-                                handleCreateSinkingFund(parsed!.simulation_data!);
-                            } else {
-                                Alert.alert('Action Triggered', parsed!.simulation_data!.suggested_action);
-                            }
-                        }}
-                    />
-                ) : (
-                    <View style={[styles.bubble, styles.atlasBubble]}>
-                        <Text style={styles.atlasText}>
-                            {scrubAtlasReply(parsed?.text_reply || item.content)}
-                        </Text>
-                        <View style={styles.atlasBubbleFooter}>
-                            <VoicePlaybackButton
-                                messageText={scrubAtlasReply(parsed?.text_reply || item.content)}
-                                onProRequired={() => setPaywallVisible(true)}
-                                onError={(msg) => Alert.alert('Voice Playback Failed', msg)}
-                            />
-                        </View>
-                    </View>
-                )}
-
-                {/* Inline planner action card */}
-                {item.plannerIntent && !item.plannerDismissed && (
-                    <View style={styles.plannerCard}>
-                        <Pressable
-                            style={styles.plannerDismiss}
-                            onPress={() => setMessages(prev =>
-                                prev.map(m => m.id === item.id ? { ...m, plannerDismissed: true } : m)
-                            )}
-                            hitSlop={8}
-                        >
-                            <X size={14} color="#6B7280" />
-                        </Pressable>
-                        <View style={styles.plannerCardInner}>
-                            {item.plannerIntent === 'pot'
-                                ? <Text style={{ fontSize: 22 }}>🏦</Text>
-                                : <Target size={22} color="#3B82F6" />
-                            }
-                            <View style={{ flex: 1, marginLeft: 10 }}>
-                                <Text style={styles.plannerCardTitle}>
-                                    {item.plannerIntent === 'pot' ? 'Create a Pot' : 'Set a Goal'}
-                                </Text>
-                                <Text style={styles.plannerCardSub}>Tap to set it up in seconds</Text>
-                            </View>
-                        </View>
-                        <Pressable
-                            style={styles.plannerCardBtn}
-                            onPress={async () => {
-                                if (!user) return;
-                                if (item.plannerIntent === 'pot') {
-                                    const allowed = await canCreatePot(user.id);
-                                    if (!allowed) { setPlannerPaywallVisible(true); return; }
-                                    potSheetRef.current?.expand();
-                                } else {
-                                    const allowed = await canCreateGoal(user.id);
-                                    if (!allowed) { setPlannerPaywallVisible(true); return; }
-                                    // Try to prefill goal data from the Atlas message
-                                    // and recent conversation messages for richer extraction
-                                    let messageText = item.content;
-                                    try {
-                                        const parsed = safeParseGeminiResponse(item.content);
-                                        if (parsed?.text_reply) messageText = parsed.text_reply;
-                                    } catch {}
-                                    let extracted = extractGoalDataFromText(messageText);
-
-                                    // If current message didn't yield enough data (e.g. it was
-                                    // a confirmation response), scan recent messages for details
-                                    if (!extracted.name || !extracted.targetAmount) {
-                                        const recentTexts = messages.slice(0, 6).map(m => {
-                                            try {
-                                                const p = safeParseGeminiResponse(m.content);
-                                                return p?.text_reply || m.content;
-                                            } catch { return m.content; }
-                                        }).join(' ');
-                                        const fallback = extractGoalDataFromText(recentTexts);
-                                        extracted = {
-                                            name: extracted.name || fallback.name,
-                                            targetAmount: extracted.targetAmount || fallback.targetAmount,
-                                            targetDate: extracted.targetDate || fallback.targetDate,
-                                        };
-                                    }
-
-                                    if (extracted.name || extracted.targetAmount || extracted.targetDate) {
-                                        setGoalData({
-                                            name: extracted.name,
-                                            targetAmount: extracted.targetAmount,
-                                            targetDate: extracted.targetDate,
-                                        });
-                                    }
-                                    bottomSheetRef.current?.expand();
-                                }
-                            }}
-                        >
-                            <Text style={styles.plannerCardBtnText}>
-                                {item.plannerIntent === 'pot' ? 'Create Pot' : 'Set Goal'}
-                            </Text>
-                        </Pressable>
-                    </View>
-                )}
+                </TouchableOpacity>
             </View>
         );
     };
 
-    if (loading && !currentConversationId) {
-        return (
-            <View style={styles.loadingContainer}>
-                <ActivityIndicator size="large" color="#10B981" />
-            </View>
-        );
-    }
+    const initialLoad = goalsLoading && previewsLoading && rows.length === ASSISTANT_ROWS.length;
 
     return (
-        <KeyboardAvoidingView
-            style={styles.container}
-            behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-            keyboardVerticalOffset={Platform.OS === 'ios' ? 90 : 0}
-        >
-            {/* Fixed Header */}
-            <View style={styles.header}>
-                <Pressable
-                    onPress={() => setDrawerVisible(true)}
-                    hitSlop={10}
-                    style={styles.headerButton}
-                    accessible={true}
-                    accessibilityRole="button"
-                    accessibilityLabel="Open conversations menu"
-                >
-                    <Menu size={24} color="#10B981" />
-                </Pressable>
-                <View style={styles.headerTitlePill}>
-                    <Text style={styles.headerTitle}>ATLAS</Text>
+        <View style={styles.container}>
+            {initialLoad ? (
+                <View style={styles.loadingWrap}>
+                    <ActivityIndicator color={COLORS.emerald} />
                 </View>
-                <Pressable
-                    onPress={startNewChat}
-                    hitSlop={10}
-                    style={styles.headerButton}
-                    accessible={true}
-                    accessibilityRole="button"
-                    accessibilityLabel="Start new chat"
-                >
-                    <Plus size={24} color="#10B981" />
-                </Pressable>
-            </View>
-
-            {/* Messages with inverted FlatList */}
-            <FlatList
-                data={messages}
-                keyExtractor={(item, index) => `${item.id}-${index}`}
-                renderItem={renderMessage}
-                contentContainerStyle={styles.messageList}
-                showsVerticalScrollIndicator={false}
-                inverted
-                ListEmptyComponent={
-                    !sending ? (
-                        <View style={styles.emptyState}>
-                            <Text style={styles.emptyEmoji}>👋</Text>
-                            <Text style={styles.emptyTitle}>Hi, I&apos;m Atlas</Text>
-                            <Text style={styles.emptySubtitle}>
-                                Your virtual finance coach. Ask me anything.
-                            </Text>
-                        </View>
-                    ) : null
-                }
-                ListHeaderComponent={
-                    sending ? (
-                        <View style={styles.typingIndicator}>
-                            <Text style={styles.typingText}>Atlas is thinking...</Text>
-                        </View>
-                    ) : null
-                }
-            />
-
-            {/* Hard-block banner when limit is reached (only for free users).
-                Guard: do not render until Pro status AND atlasCheck have both resolved —
-                prevents a "limit reached" flash for new accounts during auth transition
-                where canUseAtlas() may momentarily return allowed:false (user is null). */}
-            {isPro === false && atlasRemaining === 0 && (
-                <Pressable style={styles.usageBlockedBanner} onPress={() => setPaywallVisible(true)}>
-                    <Text style={styles.usageBlockedText}>
-                        You've used all 5 free Atlas messages. Resets in {getResetCountdown(atlasResetAt)}.{' '}
-                        <Text style={{ color: '#10B981', fontFamily: 'Inter_600SemiBold' }}>Upgrade to Pro →</Text>
-                    </Text>
-                </Pressable>
-            )}
-
-            {/* Near-limit warning banner */}
-            {atlasUsageWarning && atlasRemaining > 0 && (
-                <Pressable style={styles.usageWarningBanner} onPress={() => setPaywallVisible(true)}>
-                    <Text style={styles.usageWarningText}>{atlasUsageWarning}</Text>
-                </Pressable>
-            )}
-
-            {/* Input */}
-            <View style={styles.inputContainer}>
-                <TextInput
-                    style={[styles.input, (isPro === false && atlasRemaining === 0) && styles.inputLocked]}
-                    placeholder={isPro === false && atlasRemaining === 0 ? "Upgrade to Pro to keep chatting →" : "Ask Stash AI..."}
-                    placeholderTextColor={isPro === false && atlasRemaining === 0 ? "#EF4444" : "#666666"}
-                    value={inputText}
-                    onChangeText={setInputText}
-                    multiline
-                    maxLength={500}
-                    editable={!sending && (isPro === true || isPro === null || atlasRemaining > 0)}
-                    inputAccessoryViewID={INPUT_ACCESSORY_ID}
-                    accessible={true}
-                    accessibilityLabel="Type a message to Atlas"
-                    onFocus={async () => {
-                        // Live Pro check on input focus
-                        const { isPro: liveIsPro } = await getSubscriptionStatus({ forceSync: true });
-                        setIsPro(liveIsPro);
-                        if (!liveIsPro) {
-                            const check = await canUseAtlas();
-                            setAtlasResetAt(check.resetAt);
-                            if (!check.allowed) {
-                                setAtlasRemaining(0);
-                                Keyboard.dismiss();
-                                setPaywallVisible(true);
-                            }
-                        }
-                    }}
+            ) : (
+                <FlatList
+                    data={rows}
+                    keyExtractor={(r) => r.key}
+                    renderItem={renderRow}
+                    contentContainerStyle={styles.listContent}
+                    ItemSeparatorComponent={() => <View style={styles.divider} />}
+                    ListFooterComponent={
+                        sharedGoals.length === 0 ? (
+                            <View style={styles.emptyHint}>
+                                <Text style={styles.emptyHintText}>
+                                    No group chats yet. Convert a personal goal to a shared goal
+                                    from the Goals tab to start one with friends.
+                                </Text>
+                            </View>
+                        ) : null
+                    }
                 />
-                {!inputText.trim() && !sending ? (
-                    <VoiceInputButton
-                        onTranscriptReady={(text) => setInputText((prev) => prev ? `${prev} ${text}` : text)}
-                        onProRequired={() => setPaywallVisible(true)}
-                        onError={(msg) => Alert.alert('Voice Input Failed', msg)}
-                        disabled={isPro === false && atlasRemaining === 0}
-                    />
-                ) : (
-                    <Pressable
-                        style={[styles.sendButton, (!inputText.trim() || sending) && styles.sendButtonDisabled]}
-                        onPress={sendMessage}
-                        disabled={!inputText.trim() || sending}
-                        accessible={true}
-                        accessibilityRole="button"
-                        accessibilityLabel="Send message"
-                    >
-                        {sending ? (
-                            <ActivityIndicator size="small" color="#000000" />
-                        ) : (
-                            <Send size={20} color="#000000" strokeWidth={2.5} />
-                        )}
-                    </Pressable>
-                )}
-            </View>
-
-            <KeyboardDoneBar nativeID={INPUT_ACCESSORY_ID} />
-
-            {/* Conversation Drawer */}
-            <ConversationDrawer
-                visible={drawerVisible}
-                onClose={() => setDrawerVisible(false)}
-                conversations={conversations}
-                currentConversationId={currentConversationId}
-                onSelectConversation={selectConversation}
-                onNewChat={startNewChat}
-            />
-
-            <GoalBottomSheet
-                ref={bottomSheetRef}
-                onGoalAdded={() => {
-                    // Refresh context so Atlas knows about the new goal
-                    fetchContext();
-                }}
-                currencySymbol={context?.currencySymbol}
-                initialName={goalData.name}
-                initialTargetAmount={goalData.targetAmount}
-                initialTargetDate={goalData.targetDate}
-            />
-
-            <PotBottomSheet
-                ref={potSheetRef}
-                onPotAdded={() => { fetchContext(); }}
-                currencySymbol={context?.currencySymbol}
-            />
-
-            {/* Pro Paywall */}
-            <ProPaywallModal
-                visible={paywallVisible}
-                onClose={() => setPaywallVisible(false)}
-                onSubscribe={async () => {
-                    // User just subscribed — immediately unlock Atlas
-                    await ensureStashProSync();
-                    setIsPro(true);
-                    setAtlasRemaining(Infinity);
-                    setAtlasUsageWarning(null);
-                    fetchContext();
-                }}
-            />
-
-            {/* Planner feature paywall */}
-            <ProPaywallModal
-                visible={plannerPaywallVisible}
-                onClose={() => setPlannerPaywallVisible(false)}
-            />
-
-            {/* Atlas Intro — shown once on first visit for free users */}
-            <Modal visible={atlasIntroVisible} transparent animationType="fade">
-                <View style={styles.modalOverlay}>
-                    <View style={styles.modalCard}>
-                        <Text style={styles.modalEmoji}>🤖</Text>
-                        <Text style={styles.modalTitle}>Meet Atlas</Text>
-                        <Text style={styles.modalBody}>
-                            Every user gets <Text style={styles.modalHighlight}>{FREE_ATLAS_LIMIT} Atlas messages every 24 hours</Text> — free.
-                            {'\n\n'}Your count resets 24 hours after your first message. Make them count — Atlas can help you budget, plan, and understand your finances.
-                        </Text>
-                        <Text style={styles.modalSubtext}>
-                            {atlasRemaining < FREE_ATLAS_LIMIT
-                                ? `You have ${atlasRemaining} message${atlasRemaining === 1 ? '' : 's'} left. Resets in ${getResetCountdown(atlasResetAt)}.`
-                                : `You have all ${FREE_ATLAS_LIMIT} messages ready. The 24-hour window starts on your next message.`}
-                        </Text>
-                        <TouchableOpacity style={styles.modalPrimaryBtn} onPress={dismissIntro}>
-                            <Text style={styles.modalPrimaryBtnText}>Got it</Text>
-                        </TouchableOpacity>
-                        <TouchableOpacity style={styles.modalSecondaryBtn} onPress={() => {
-                            dismissIntro();
-                            setPaywallVisible(true);
-                        }}>
-                            <Text style={styles.modalSecondaryBtnText}>Upgrade to Pro for unlimited</Text>
-                        </TouchableOpacity>
-                    </View>
-                </View>
-            </Modal>
-
-            {/* Last message confirmation */}
-            <Modal visible={lastMessageConfirmVisible} transparent animationType="fade">
-                <View style={styles.modalOverlay}>
-                    <View style={styles.modalCard}>
-                        <Text style={styles.modalEmoji}>⚠️</Text>
-                        <Text style={styles.modalTitle}>Last Free Message</Text>
-                        <Text style={styles.modalBody}>
-                            This is your <Text style={styles.modalHighlight}>last free Atlas message</Text> in this 24-hour window.{'\n\n'}Your count resets in {getResetCountdown(atlasResetAt) === 'soon' ? 'about 24h' : getResetCountdown(atlasResetAt)} — or upgrade to Pro for unlimited chat.
-                        </Text>
-                        <TouchableOpacity
-                            style={styles.modalPrimaryBtn}
-                            onPress={() => {
-                                setLastMessageConfirmVisible(false);
-                                setPaywallVisible(true);
-                            }}
-                        >
-                            <Text style={styles.modalPrimaryBtnText}>Upgrade to Pro</Text>
-                        </TouchableOpacity>
-                        <TouchableOpacity
-                            style={styles.modalSecondaryBtn}
-                            onPress={() => {
-                                setLastMessageConfirmVisible(false);
-                                bypassLastMsgCheck.current = true;
-                                executeSend(pendingLastMessage.current);
-                            }}
-                        >
-                            <Text style={styles.modalSecondaryBtnText}>Send anyway</Text>
-                        </TouchableOpacity>
-                    </View>
-                </View>
-            </Modal>
-        </KeyboardAvoidingView>
+            )}
+        </View>
     );
 }
 
-
+const AVATAR_SIZE = 52;
+const ROW_HORIZONTAL_PADDING = 16;
+const AVATAR_GAP = 14;
 
 const styles = StyleSheet.create({
     container: {
         flex: 1,
-        backgroundColor: '#111827',
+        backgroundColor: COLORS.bg,
     },
-    usageWarningBanner: {
-        backgroundColor: 'rgba(251, 191, 36, 0.12)',
-        borderTopWidth: 1,
-        borderTopColor: 'rgba(251, 191, 36, 0.25)',
-        paddingHorizontal: 16,
-        paddingVertical: 10,
-    },
-    usageWarningText: {
-        fontSize: 13,
-        color: '#FBBF24',
-        fontFamily: 'Inter_400Regular',
-        textAlign: 'center',
-    },
-    loadingContainer: {
+    loadingWrap: {
         flex: 1,
-        backgroundColor: '#111827',
         alignItems: 'center',
         justifyContent: 'center',
     },
-    header: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        paddingHorizontal: 16,
-        paddingVertical: 12,
-        backgroundColor: '#1F2937',
-        borderBottomWidth: 1,
-        borderBottomColor: '#222222',
-        zIndex: 10,
+    listContent: {
+        paddingTop: 4,
+        paddingBottom: 32,
     },
-    headerButton: {
-        padding: 8,
-    },
-    headerTitlePill: {
-        backgroundColor: 'rgba(16,185,129,0.12)',
-        borderRadius: 20,
-        paddingHorizontal: 16,
-        paddingVertical: 6,
-        borderWidth: 1,
-        borderColor: 'rgba(16,185,129,0.25)',
-    },
-    headerTitle: {
-        fontSize: 14,
-        fontWeight: '700',
-        color: '#10B981',
+    sectionLabel: {
+        color: COLORS.sectionLabel,
+        fontSize: 11,
         fontFamily: 'Inter_700Bold',
-        letterSpacing: 1.5,
+        letterSpacing: 1.2,
+        paddingHorizontal: ROW_HORIZONTAL_PADDING,
+        paddingTop: 14,
+        paddingBottom: 6,
     },
-    messageList: {
-        paddingHorizontal: 16,
-        paddingBottom: 20,
-        flexGrow: 1,
-        justifyContent: 'flex-end',
+    sectionLabelGroup: {
+        paddingTop: 22,
     },
-    bubbleWrapper: {
+    rowTouch: {
         width: '100%',
-        marginVertical: 4
+        backgroundColor: COLORS.bg,
     },
-    userWrapper: {
-        alignItems: 'flex-end'
-    },
-    atlasWrapper: {
-        alignItems: 'flex-start'
-    },
-    bubble: {
-        padding: 12,
-        borderRadius: 16,
-        maxWidth: '80%'
-    },
-    userBubble: {
-        backgroundColor: '#10B981',
-        borderBottomRightRadius: 4
-    },
-    atlasBubble: {
-        backgroundColor: '#222222',
-        borderBottomLeftRadius: 4
-    },
-    userText: {
-        color: '#000000',
-        fontSize: 16,
-        lineHeight: 24,
-        fontFamily: 'Inter_400Regular',
-    },
-    atlasText: {
-        color: '#FFFFFF',
-        fontSize: 16,
-        lineHeight: 24,
-        fontFamily: 'Inter_400Regular',
-    },
-    atlasBubbleFooter: {
+    row: {
+        width: '100%',
         flexDirection: 'row',
-        justifyContent: 'flex-end',
-        marginTop: 6,
+        alignItems: 'center',
+        paddingHorizontal: ROW_HORIZONTAL_PADDING,
+        paddingVertical: 12,
     },
-    emptyState: {
-        flex: 1,
+    avatarWrap: {
+        width: AVATAR_SIZE,
+        height: AVATAR_SIZE,
+        marginRight: AVATAR_GAP,
+        position: 'relative',
+    },
+    avatar: {
+        width: AVATAR_SIZE,
+        height: AVATAR_SIZE,
+        borderRadius: AVATAR_SIZE / 2,
+        backgroundColor: 'rgba(16,185,129,0.10)',
         alignItems: 'center',
         justifyContent: 'center',
-        paddingVertical: 60,
-        transform: [{ scaleY: -1 }], // Counteract inverted FlatList
+        borderWidth: 1,
+        borderColor: 'rgba(16,185,129,0.22)',
     },
-    emptyEmoji: {
-        fontSize: 48,
-        marginBottom: 16,
+    avatarEmoji: {
+        fontSize: 26,
+        lineHeight: 30,
     },
-    emptyTitle: {
-        fontSize: 24,
-        fontWeight: '700',
-        color: '#FFFFFF',
-        marginBottom: 8,
+    onlineDot: {
+        position: 'absolute',
+        right: 0,
+        bottom: 2,
+        width: 12,
+        height: 12,
+        borderRadius: 6,
+        backgroundColor: COLORS.emerald,
+        borderWidth: 2,
+        borderColor: COLORS.bg,
+    },
+    unreadBadge: {
+        position: 'absolute',
+        top: -4,
+        right: -4,
+        minWidth: 22,
+        height: 22,
+        borderRadius: 11,
+        paddingHorizontal: 6,
+        backgroundColor: COLORS.amber,
+        alignItems: 'center',
+        justifyContent: 'center',
+        borderWidth: 2,
+        borderColor: COLORS.bg,
+    },
+    unreadBadgeText: {
+        color: '#0B1220',
+        fontSize: 11,
+        fontFamily: 'Inter_700Bold',
+        lineHeight: 13,
+    },
+    unreadLabel: {
+        color: COLORS.amber,
+        fontSize: 13,
+        fontFamily: 'Inter_700Bold',
+        flexShrink: 1,
+    },
+    rowTitleUnread: {
+        color: COLORS.text,
+    },
+    rowContent: {
+        flex: 1,
+        minWidth: 0,
+        justifyContent: 'center',
+    },
+    rowTitle: {
+        color: COLORS.text,
+        fontSize: 16,
+        fontFamily: 'Inter_700Bold',
+        marginBottom: 4,
+    },
+    statusRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 6,
+    },
+    statusGlyph: {
+        width: 12,
+        height: 12,
+        borderRadius: 2,
+    },
+    statusGlyphNewChat: {
+        backgroundColor: COLORS.emerald,
+    },
+    statusGlyphNewMessage: {
+        width: 8,
+        height: 8,
+        borderRadius: 4,
+        backgroundColor: COLORS.emerald,
+    },
+    statusLabel: {
+        color: COLORS.textMuted,
+        fontSize: 13,
+        fontFamily: 'Inter_600SemiBold',
+        flexShrink: 1,
+    },
+    statusLabelNewChat: {
+        color: COLORS.emerald,
+    },
+    statusLabelNewMessage: {
+        color: COLORS.emerald,
         fontFamily: 'Inter_700Bold',
     },
-    emptySubtitle: {
-        fontSize: 16,
-        color: '#666666',
-        textAlign: 'center',
-        fontFamily: 'Inter_400Regular',
+    statusLabelReceived: {
+        color: COLORS.amber,
     },
-    typingIndicator: {
-        padding: 16,
-        alignItems: 'flex-start',
+    statusLabelRead: {
+        color: '#3B82F6',
     },
-    typingText: {
-        fontSize: 14,
-        color: '#666666',
-        fontStyle: 'italic',
-        fontFamily: 'Inter_400Regular',
+    statusLabelDelivered: {
+        color: COLORS.textMuted,
     },
-    inputContainer: {
-        flexDirection: 'row',
-        alignItems: 'flex-end',
-        padding: 12,
-        backgroundColor: '#1F2937',
-        borderTopWidth: 1,
-        borderTopColor: '#222222',
-    },
-    input: {
-        flex: 1,
-        backgroundColor: '#111827',
-        borderRadius: 20,
-        paddingHorizontal: 16,
-        paddingTop: 10,
-        paddingBottom: 10,
-        maxHeight: 100,
-        color: '#FFFFFF',
-        fontSize: 16,
-        fontFamily: 'Inter_400Regular',
-        borderWidth: 1,
-        borderColor: '#333333',
+    unreadCountBadge: {
+        minWidth: 22,
+        height: 22,
+        borderRadius: 11,
+        paddingHorizontal: 7,
+        backgroundColor: '#3B82F6',
+        alignItems: 'center',
+        justifyContent: 'center',
         marginRight: 8,
     },
-    sendButton: {
-        width: 44,
-        height: 44,
-        borderRadius: 22,
-        backgroundColor: '#10B981',
-        alignItems: 'center',
-        justifyContent: 'center',
-    },
-    sendButtonDisabled: {
-        backgroundColor: '#222222',
-        opacity: 0.5,
-    },
-
-    usageBlockedBanner: {
-        backgroundColor: 'rgba(239, 68, 68, 0.10)',
-        borderTopWidth: 1,
-        borderTopColor: 'rgba(239, 68, 68, 0.25)',
-        paddingHorizontal: 16,
-        paddingVertical: 12,
-    },
-    usageBlockedText: {
-        fontSize: 13,
-        color: '#F87171',
-        fontFamily: 'Inter_400Regular',
-        textAlign: 'center',
-        lineHeight: 18,
-    },
-    inputLocked: {
-        backgroundColor: 'rgba(239, 68, 68, 0.05)',
-        borderWidth: 1,
-        borderColor: 'rgba(239, 68, 68, 0.20)',
-        color: '#EF4444',
-    },
-    plannerCard: {
-        backgroundColor: '#222222',
-        borderRadius: 16,
-        padding: 16,
-        marginTop: 8,
-        borderWidth: 1,
-        borderColor: 'rgba(16, 185, 129, 0.2)',
-        width: 280,
-    },
-    plannerDismiss: {
-        position: 'absolute',
-        top: 10,
-        right: 10,
-        padding: 6,
-        zIndex: 1,
-    },
-    plannerCardInner: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        marginBottom: 12,
-        paddingRight: 28,
-    },
-    plannerCardTitle: {
-        fontSize: 15,
-        fontWeight: '600',
-        color: '#FFFFFF',
-        fontFamily: 'Inter_600SemiBold',
-    },
-    plannerCardSub: {
-        fontSize: 13,
-        color: '#9CA3AF',
-        fontFamily: 'Inter_400Regular',
-        marginTop: 3,
-    },
-    plannerCardBtn: {
-        backgroundColor: 'rgba(16,185,129,0.15)',
-        borderRadius: 10,
-        paddingVertical: 10,
-        alignItems: 'center',
-        borderWidth: 1,
-        borderColor: 'rgba(16,185,129,0.3)',
-    },
-    plannerCardBtnText: {
-        color: '#10B981',
-        fontSize: 14,
-        fontWeight: '600',
-        fontFamily: 'Inter_600SemiBold',
-    },
-
-    // Atlas intro / last-message modals
-    modalOverlay: {
-        flex: 1,
-        backgroundColor: 'rgba(0,0,0,0.75)',
-        alignItems: 'center',
-        justifyContent: 'center',
-        paddingHorizontal: 24,
-    },
-    modalCard: {
-        backgroundColor: '#1F2937',
-        borderRadius: 20,
-        padding: 28,
-        width: '100%',
-        alignItems: 'center',
-        borderWidth: 1,
-        borderColor: '#374151',
-    },
-    modalEmoji: {
-        fontSize: 44,
-        marginBottom: 12,
-    },
-    modalTitle: {
-        fontSize: 20,
-        fontWeight: '700',
-        color: '#FFFFFF',
+    unreadCountBadgeText: {
+        color: '#fff',
+        fontSize: 12,
         fontFamily: 'Inter_700Bold',
-        marginBottom: 12,
-        textAlign: 'center',
+        lineHeight: 14,
     },
-    modalBody: {
-        fontSize: 15,
-        color: '#D1D5DB',
+    statusTime: {
+        color: COLORS.textMuted,
         fontFamily: 'Inter_400Regular',
-        textAlign: 'center',
-        lineHeight: 22,
-        marginBottom: 8,
     },
-    modalHighlight: {
-        color: '#10B981',
-        fontFamily: 'Inter_600SemiBold',
+    divider: {
+        height: StyleSheet.hairlineWidth,
+        backgroundColor: COLORS.border,
+        marginLeft: ROW_HORIZONTAL_PADDING + AVATAR_SIZE + AVATAR_GAP,
     },
-    modalSubtext: {
-        fontSize: 13,
-        color: '#6B7280',
-        fontFamily: 'Inter_400Regular',
-        textAlign: 'center',
-        marginBottom: 24,
-    },
-    modalPrimaryBtn: {
-        backgroundColor: '#10B981',
+    emptyHint: {
+        marginTop: 24,
+        marginHorizontal: ROW_HORIZONTAL_PADDING,
+        padding: 14,
         borderRadius: 12,
-        paddingVertical: 14,
-        width: '100%',
-        alignItems: 'center',
-        marginBottom: 10,
+        backgroundColor: COLORS.surface,
+        borderWidth: 1,
+        borderColor: COLORS.border,
     },
-    modalPrimaryBtnText: {
-        color: '#000000',
-        fontSize: 15,
-        fontWeight: '700',
-        fontFamily: 'Inter_700Bold',
-    },
-    modalSecondaryBtn: {
-        paddingVertical: 10,
-        width: '100%',
-        alignItems: 'center',
-    },
-    modalSecondaryBtnText: {
-        color: '#6B7280',
-        fontSize: 14,
+    emptyHintText: {
+        color: COLORS.textMuted,
+        fontSize: 13,
+        lineHeight: 19,
         fontFamily: 'Inter_400Regular',
+        textAlign: 'center',
     },
 });

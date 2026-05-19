@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+<title>You've been invited &mdash; Stash AI</title>
+<meta name="description" content="Open this invite in Stash AI." />
+<meta property="og:title" content="You've been invited to Stash AI" />
+<meta property="og:description" content="Tap to open this invite in the app." />
+<meta property="og:type" content="website" />
+<meta name="theme-color" content="#10B981" />
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%92%9A%3C/text%3E%3C/svg%3E" />
+<style>
+  :root { color-scheme: light dark; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, system-ui, sans-serif;
+    background: #0B1612;
+    color: #E5F2EC;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 32px 20px;
+    text-align: center;
+    line-height: 1.5;
+  }
+  .logo {
+    width: 64px; height: 64px;
+    background: #10B981;
+    border-radius: 16px;
+    display: grid; place-items: center;
+    font-size: 32px;
+    margin-bottom: 20px;
+    box-shadow: 0 12px 40px rgba(16, 185, 129, 0.35);
+  }
+  h1 {
+    font-size: clamp(22px, 4vw, 30px);
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    margin: 0 0 8px;
+  }
+  p.subtitle {
+    color: #9FB6AB;
+    margin: 0 0 28px;
+    font-size: 16px;
+    max-width: 420px;
+  }
+  .code-card {
+    background: #131F1A;
+    border: 1px solid #1F2D26;
+    border-radius: 16px;
+    padding: 20px 24px;
+    margin-bottom: 28px;
+    min-width: 260px;
+  }
+  .code-label {
+    font-size: 12px;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: #5F726A;
+    margin-bottom: 8px;
+  }
+  .code-value {
+    font-size: clamp(28px, 6vw, 36px);
+    font-weight: 700;
+    letter-spacing: 0.12em;
+    color: #10B981;
+    font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  }
+  .open-app {
+    display: inline-block;
+    background: #10B981;
+    color: #051310;
+    text-decoration: none;
+    padding: 14px 28px;
+    border-radius: 12px;
+    font-weight: 700;
+    font-size: 16px;
+    margin-bottom: 24px;
+    box-shadow: 0 8px 24px rgba(16, 185, 129, 0.3);
+  }
+  .open-app:hover { background: #0FA372; }
+  .stores {
+    display: flex;
+    gap: 12px;
+    flex-wrap: wrap;
+    justify-content: center;
+    margin-bottom: 24px;
+  }
+  .store {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 12px 20px;
+    border-radius: 12px;
+    background: #131F1A;
+    border: 1px solid #1F2D26;
+    color: #E5F2EC;
+    text-decoration: none;
+    font-weight: 600;
+    font-size: 14px;
+  }
+  a.store:hover { background: #1A2922; }
+  .store.coming-soon { opacity: 0.45; cursor: not-allowed; }
+  .help {
+    color: #5F726A;
+    font-size: 13px;
+    max-width: 360px;
+    margin: 0;
+  }
+  footer {
+    margin-top: 36px;
+    font-size: 12px;
+    color: #5F726A;
+  }
+  footer a { color: #9FB6AB; text-decoration: none; }
+</style>
+</head>
+<body>
+  <div class="logo">&#128154;</div>
+  <h1 id="title">You've been invited</h1>
+  <p class="subtitle" id="subtitle">Open Stash AI to join.</p>
+
+  <div class="code-card">
+    <div class="code-label">Invite code</div>
+    <div class="code-value" id="code">&mdash;</div>
+  </div>
+
+  <a class="open-app" id="openApp" href="#">Open in Stash AI</a>
+
+  <div class="stores">
+    <a class="store" href="https://apps.apple.com/app/id6760971684" rel="noopener">App Store</a>
+    <span class="store coming-soon" aria-disabled="true">Google Play &middot; soon</span>
+  </div>
+
+  <p class="help">Don't have the app yet? Install it, sign in, then enter the code above on the Join screen.</p>
+
+  <footer>
+    <a href="/">Stash AI</a> &middot; <a href="/privacy">Privacy</a> &middot; <a href="/terms">Terms</a>
+  </footer>
+
+<script>
+  (function () {
+    // Path patterns this page handles:
+    //   /join/<CODE>        (canonical Universal Link)
+    //   /join/<CODE>?k=split|goal
+    //
+    // Universal Link verification (iOS/Android) opens the installed app
+    // BEFORE this HTML loads. We only reach this page when the app is NOT
+    // installed (or the user opened the link in a desktop browser).
+
+    var path = window.location.pathname || '';
+    var match = path.match(/^\/join\/([A-Za-z0-9]{1,12})\/?$/);
+    var code = match ? match[1].toUpperCase() : null;
+
+    var qs = new URLSearchParams(window.location.search);
+    var kind = qs.get('k'); // 'split' or 'goal'
+
+    if (!code) {
+      document.getElementById('title').textContent = "Invite link not recognised";
+      document.getElementById('subtitle').textContent = "Ask the sender to share their invite again.";
+      document.querySelector('.code-card').style.display = 'none';
+      document.getElementById('openApp').style.display = 'none';
+      return;
+    }
+
+    document.getElementById('code').textContent = code;
+
+    if (kind === 'split') {
+      document.getElementById('title').textContent = "You've been invited to split a bill";
+      document.getElementById('subtitle').textContent = "Open Stash AI to view and settle.";
+    } else if (kind === 'goal') {
+      document.getElementById('title').textContent = "You've been invited to a savings goal";
+      document.getElementById('subtitle').textContent = "Open Stash AI to chip in.";
+    }
+
+    // Stash the code so a future "first-launch" page in the app can pick
+    // it up via clipboard or a back-end if you add one later.
+    try {
+      localStorage.setItem('stashai:pending_invite', JSON.stringify({
+        code: code,
+        kind: kind || 'split',
+        at: Date.now()
+      }));
+    } catch (e) { /* private mode, ignore */ }
+
+    // Build the legacy custom-scheme URL as a fallback "Open in Stash AI"
+    // button. If the universal link already opened the app, the user never
+    // sees this page. If they're on this page, the app isn't installed
+    // (most likely), so this button is a no-op for them but will work for
+    // anyone who installs and then taps it.
+    var legacyKind = (kind === 'goal') ? 'join-goal' : 'join-split';
+    var legacyScheme = 'stashai://' + legacyKind + '/' + code;
+    document.getElementById('openApp').setAttribute('href', legacyScheme);
+  })();
+</script>
+</body>
+</html>

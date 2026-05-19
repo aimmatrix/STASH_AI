@@ -19,6 +19,13 @@ const LOOKBACK_MINUTES = 7;
 const DEFAULT_THRESHOLD_MINOR = 10_000;
 const EXPO_PUSH_URL = 'https://exp.host/--/api/v2/push/send';
 
+// Mirror of lib/transactionFilters.ts::INTERNAL_TRANSFER_CATEGORIES (Deno
+// workers can't import from the RN tree). Pot moves and goal contributions
+// write audit-only rows whose destination is already deducted from spend
+// totals; if we don't exclude them here, a £500 pot deposit fires a "large
+// transaction" push.
+const INTERNAL_TRANSFER_CATEGORIES = new Set(['Manual Stash', 'Goal']);
+
 function getCorsHeaders(req?: Request) {
     const origin = req?.headers.get('Origin') ?? '';
     const allowedOrigin = ALLOWED_ORIGINS.includes(origin) ? origin : ALLOWED_ORIGINS[0];
@@ -41,6 +48,7 @@ interface TransactionRow {
     amount: number | string;
     merchant: string | null;
     description: string | null;
+    category: string | null;
     created_at: string;
 }
 
@@ -150,7 +158,7 @@ async function fetchRecentOutflows(serviceClient: SupabaseClient): Promise<Trans
     const sinceIso = new Date(Date.now() - LOOKBACK_MINUTES * 60_000).toISOString();
     const { data, error } = await serviceClient
         .from('transactions')
-        .select('id, user_id, amount, merchant, description, created_at')
+        .select('id, user_id, amount, merchant, description, category, created_at')
         .lt('amount', 0)
         .gte('created_at', sinceIso)
         .order('created_at', { ascending: true });
@@ -345,6 +353,10 @@ Deno.serve(async (req: Request) => {
         ]);
 
         const candidates = transactions.flatMap((txn): Candidate[] => {
+            // Skip pot moves / goal contributions — audit-only rows whose
+            // destination is already deducted from spend by the dashboard.
+            if (txn.category && INTERNAL_TRANSFER_CATEGORIES.has(txn.category)) return [];
+
             const pref = prefsByUser.get(txn.user_id);
             if (pref?.notify_large_txn === false) return [];
 

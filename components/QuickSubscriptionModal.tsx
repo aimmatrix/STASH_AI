@@ -25,6 +25,7 @@ import { useFeatureNudge } from '../hooks/useFeatureNudge';
 import { NUDGE_KEYS } from '../lib/featureNudges';
 import { confirmSubscription } from '../lib/subscriptionDetector';
 import { notifySubscriptionsChanged } from '../lib/subscriptionEvents';
+import { invalidate, buildKey } from '../lib/cache/persistentCache';
 import { FeatureNudgeCard } from './FeatureNudgeCard';
 import { SiriShortcutSetupSheet } from './SiriShortcutSetupSheet';
 
@@ -107,18 +108,24 @@ export function QuickSubscriptionModal({ visible, onClose }: QuickSubscriptionMo
         if (!user) return;
 
         Keyboard.dismiss();
-        setLoading(true);
+
+        // Optimistic: close modal immediately, run confirmSubscription in
+        // background, invalidate caches that show subscription/cashflow data
+        // so they refetch on next focus.
+        const snapshot = { merchant: merchant.trim(), amountValue };
+        const anchorDate = isFreeTrial ? trialEndDate : new Date();
+        const billingDay = anchorDate.getDate();
+        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+        handleClose();
+        notifySubscriptionsChanged();
+
+        void invalidate(buildKey(user.id, 'cashflow'));
+        void invalidate(buildKey(user.id, 'subscriptions'));
 
         try {
-            // Billing day is always derived from the chosen date — for trials
-            // that's the conversion day, otherwise today (the regular flow
-            // calculates next_billing_date from billingDay + cycle).
-            const anchorDate = isFreeTrial ? trialEndDate : new Date();
-            const billingDay = anchorDate.getDate();
-
             const ok = await confirmSubscription(
-                merchant.trim(),
-                amountValue,
+                snapshot.merchant,
+                snapshot.amountValue,
                 category,
                 billingDay,
                 cycle,
@@ -129,15 +136,19 @@ export function QuickSubscriptionModal({ visible, onClose }: QuickSubscriptionMo
             );
 
             if (!ok) {
-                Alert.alert('Error', 'Could not save subscription. Please try again.');
+                Alert.alert(
+                    "Couldn't save subscription",
+                    `${snapshot.merchant} (${currencySymbol}${snapshot.amountValue}) failed to save. Tap Quick Subscription to retry.`,
+                );
                 return;
             }
-
-            await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+            // Re-emit so any listeners that mounted after handleClose still get it.
             notifySubscriptionsChanged();
-            handleClose();
         } catch {
-            Alert.alert('Error', 'Something went wrong. Please try again.');
+            Alert.alert(
+                "Couldn't save subscription",
+                `${snapshot.merchant} (${currencySymbol}${snapshot.amountValue}) failed to save. Tap Quick Subscription to retry.`,
+            );
         } finally {
             setLoading(false);
         }

@@ -136,6 +136,9 @@ export default function ConversationDrawer({
                                     onSelectConversation(conv.id);
                                     onClose();
                                 }}
+                                accessible={true}
+                                accessibilityRole="button"
+                                accessibilityLabel={conv.title}
                             >
                                 <Text
                                     style={[

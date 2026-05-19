@@ -88,6 +88,24 @@ export function suggestUsernames(desired: string, userId: string): string[] {
 }
 
 // ---------------------------------------------------------------------------
+// Reserved-name fast path. Mirrors the username_reserved server table so we
+// can short-circuit obvious cases with zero network round-trip. Server stays
+// authoritative — if these lists drift, set_username rejects on write.
+// ---------------------------------------------------------------------------
+
+const RESERVED_USERNAMES = new Set([
+    'admin', 'administrator', 'support', 'help',
+    'stash', 'stashai', 'stash_ai', 'system',
+    'abuse', 'billing', 'root', 'null',
+    'undefined', 'anonymous', 'mod', 'moderator',
+    'api', 'www',
+]);
+
+export function isReservedUsername(input: string): boolean {
+    return RESERVED_USERNAMES.has(input.trim().toLowerCase());
+}
+
+// ---------------------------------------------------------------------------
 // Supabase RPC wrappers
 // ---------------------------------------------------------------------------
 
@@ -100,15 +118,55 @@ export type AvailabilityResult =
     | { available: true }
     | { available: false; reason: AvailabilityReason };
 
+// Session-scoped LRU cache. Keyed by lowercased trimmed input. Lets backspace/
+// retype and cycling through suggestions resolve instantly without re-hitting
+// the RPC. Network errors are intentionally NOT cached (transient).
+const AVAILABILITY_CACHE_MAX = 50;
+const availabilityCache = new Map<string, AvailabilityResult>();
+
+/** Test-only: drop all cached availability results. */
+export function __clearAvailabilityCacheForTests(): void {
+    availabilityCache.clear();
+}
+
+export function getCachedAvailability(input: string): AvailabilityResult | undefined {
+    const key = input.trim().toLowerCase();
+    const value = availabilityCache.get(key);
+    if (value === undefined) return undefined;
+    // Touch — move to most-recently-used.
+    availabilityCache.delete(key);
+    availabilityCache.set(key, value);
+    return value;
+}
+
+function cacheAvailability(input: string, value: AvailabilityResult): void {
+    const key = input.trim().toLowerCase();
+    if (availabilityCache.has(key)) {
+        availabilityCache.delete(key);
+    } else if (availabilityCache.size >= AVAILABILITY_CACHE_MAX) {
+        const oldest = availabilityCache.keys().next().value;
+        if (oldest !== undefined) availabilityCache.delete(oldest);
+    }
+    availabilityCache.set(key, value);
+}
+
 export async function checkUsernameAvailable(input: string): Promise<AvailabilityResult> {
     try {
         const { data, error } = await supabase.rpc('check_username_available', { p_username: input });
         if (error || !data) return { available: false, reason: 'network_error' };
-        if (data.available === true) return { available: true };
-        const reason = typeof data.reason === 'string' && (AVAILABILITY_REASONS as readonly string[]).includes(data.reason)
-            ? (data.reason as AvailabilityReason)
-            : 'network_error';
-        return { available: false, reason };
+        let result: AvailabilityResult;
+        if (data.available === true) {
+            result = { available: true };
+        } else {
+            const reason = typeof data.reason === 'string' && (AVAILABILITY_REASONS as readonly string[]).includes(data.reason)
+                ? (data.reason as AvailabilityReason)
+                : 'network_error';
+            result = { available: false, reason };
+        }
+        if (!(result.available === false && result.reason === 'network_error')) {
+            cacheAvailability(input, result);
+        }
+        return result;
     } catch {
         return { available: false, reason: 'network_error' };
     }

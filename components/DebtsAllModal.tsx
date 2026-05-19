@@ -24,6 +24,12 @@ interface DebtsAllModalProps {
     onClose: () => void;
     /** Refetch dashboard data after a payment or strategy change. */
     onUpdate: () => void;
+    /**
+     * If provided, the celebration is hoisted to the dashboard and we just
+     * notify upward. This avoids the celebration unmounting alongside us
+     * when the paid-off debt is auto-deleted and DebtSummaryCard hides.
+     */
+    onDebtPaidOff?: (debtName: string) => void;
 }
 
 /**
@@ -36,6 +42,7 @@ export function DebtsAllModal({
     currencyCode,
     onClose,
     onUpdate,
+    onDebtPaidOff,
 }: DebtsAllModalProps) {
     const [activePay, setActivePay] = useState<DebtRow | null>(null);
     const [editing, setEditing] = useState<DebtRow | null>(null);
@@ -49,14 +56,28 @@ export function DebtsAllModal({
     }, []);
 
     const handlePaid = useCallback((paidOff?: boolean, debtName?: string) => {
-        onUpdate();
         paySheetRef.current?.close();
         setActivePay(null);
         if (paidOff && debtName) {
-            // Small delay so the payment sheet's slide-out finishes first.
+            if (onDebtPaidOff) {
+                // Close ourselves first so the celebration shows on top of the
+                // dashboard cleanly, then escalate to the parent which owns
+                // the celebration. We delay onUpdate() so the dashboard
+                // doesn't re-render and unmount us mid-transition.
+                onClose();
+                setTimeout(() => {
+                    onDebtPaidOff(debtName);
+                    onUpdate();
+                }, 250);
+                return;
+            }
+            // Fallback: own the celebration locally (legacy callers).
+            onUpdate();
             setTimeout(() => setCelebratingName(debtName), 250);
+            return;
         }
-    }, [onUpdate]);
+        onUpdate();
+    }, [onUpdate, onDebtPaidOff, onClose]);
 
     const handleStrategyChange = useCallback(
         async (debtId: string, next: 'avalanche' | 'snowball') => {

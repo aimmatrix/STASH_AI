@@ -1,0 +1,5 @@
+# Netlify / Cloudflare Pages _redirects format
+# Rewrites /join/CODE -> /join.html so the page can read CODE from the URL.
+
+/join/*    /join.html    200
+/join      /join.html    200

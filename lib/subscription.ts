@@ -599,7 +599,41 @@ export async function syncStashProSubscription(
       if (isPro) {
         const isAnnual = cycle === 'yearly';
         const frequency = cycle;   // 'monthly' | 'yearly' — no 'annual' remap.
-        const amount = isAnnual ? 49.99 : 4.99;   // fallback prices; real price comes from RC
+
+        // Pull the user's actual paid price from RevenueCat offerings. Without
+        // this, every user gets the hardcoded GBP fallback even if they paid
+        // in Naira, USD, or any other local currency — and the carousel /
+        // recurring_payments end up wildly wrong (a ₦4,999/mo plan shows as
+        // £4.99 owed each cycle). RC's `product.price` is already in major
+        // units of the user's storefront currency, so we can store it
+        // directly without FX conversion.
+        let amount = isAnnual ? 49.99 : 4.99; // fallback if RC offerings unavailable
+        if (!isExpoGo) {
+          try {
+            const offerings = await Purchases.getOfferings();
+            const allPackages: PurchasesPackage[] = [];
+            if (offerings.current) allPackages.push(...offerings.current.availablePackages);
+            for (const o of Object.values(offerings.all || {})) {
+              allPackages.push(...(o as PurchasesOffering).availablePackages);
+            }
+            const matchById = allPackages.find((p) => p.product?.identifier === productId);
+            const matchByCycle = matchById ?? allPackages.find((p) => {
+              // Fall back to the first package whose detected cycle matches.
+              const pid = (p.product?.identifier as string) ?? '';
+              return detectCycle(pid) === cycle;
+            });
+            const livePrice = matchByCycle?.product?.price;
+            if (typeof livePrice === 'number' && Number.isFinite(livePrice) && livePrice > 0) {
+              // RC reports `price` as a plain number in the storefront's
+              // currency (e.g. 6.99 for GBP, 6990 for IDR — RC never uses
+              // minor units here, see RC SDK docs). Rounding to 2 decimals
+              // avoids ugly floating-point trailing digits.
+              amount = Math.round(livePrice * 100) / 100;
+            }
+          } catch (priceErr) {
+            console.warn('[subscription-sync] Could not read RC offering price:', priceErr);
+          }
+        }
 
         // Use expiration date as next_due_date if available
         const expiresAt = entitlement?.expirationDate;
@@ -741,4 +775,30 @@ export async function canCreateGoal(userId: string): Promise<boolean> {
     .eq('user_id', userId);
 
   return (count ?? 0) < FREE_LIMITS.goals;
+}
+
+// ─── Phase 02: Sub-goals + Group Chat Pro gates ──────────────────────────────
+
+/**
+ * Phase 02 D-12 — Pro gate for sub-goal creation.
+ *
+ * The server enforces the same check inside the create_sub_goal RPC (raises
+ * 'pro_required'). This client helper is for hiding the "+ Add sub-goal"
+ * affordance from non-Pro users; do NOT rely on it as the security boundary.
+ */
+export async function canCreateSubGoal(): Promise<boolean> {
+  const { isPro } = await getSubscriptionStatus();
+  return isPro;
+}
+
+/**
+ * Phase 02 D-13 — Pro gate for the chat scroll-back journal.
+ *
+ * Non-Pro members see only the most recent 50 messages, enforced server-side
+ * by goal_chat_fetch. This client helper is for hiding the "load older" CTA
+ * and showing the upsell card; do NOT rely on it as the security boundary.
+ */
+export async function canScrollFullChatHistory(): Promise<boolean> {
+  const { isPro } = await getSubscriptionStatus();
+  return isPro;
 }

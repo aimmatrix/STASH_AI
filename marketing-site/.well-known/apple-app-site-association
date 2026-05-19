@@ -1,0 +1,11 @@
+{
+  "applinks": {
+    "apps": [],
+    "details": [
+      {
+        "appID": "3SMVT3F46H.com.ammadd04.stashai",
+        "paths": ["/join/*", "/join"]
+      }
+    ]
+  }
+}

@@ -20,12 +20,19 @@ interface DebtSummaryCardProps {
     debtSummary: DebtSummary;
     currencyCode: string;
     onUpdate: () => void; // refetch dashboard after a payment / strategy change
+    /**
+     * Called when a debt is paid off in full. The dashboard owns the
+     * celebration overlay so it survives this card unmounting after the
+     * paid-off debt is auto-deleted (debts.length becomes 0).
+     */
+    onDebtPaidOff?: (debtName: string) => void;
 }
 
 export function DebtSummaryCard({
     debtSummary,
     currencyCode,
     onUpdate,
+    onDebtPaidOff,
 }: DebtSummaryCardProps) {
     const { totalDebt, totalMinimums, debts, weightedAvgApr } = debtSummary;
     const [modalOpen, setModalOpen] = useState(false);
@@ -82,6 +89,7 @@ export function DebtSummaryCard({
                 currencyCode={currencyCode}
                 onClose={() => setModalOpen(false)}
                 onUpdate={onUpdate}
+                onDebtPaidOff={onDebtPaidOff}
             />
         </>
     );

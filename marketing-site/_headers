@@ -1,0 +1,11 @@
+# Cloudflare Pages / Netlify _headers format
+# Ensures the AASA file is served as application/json (it has no extension,
+# so default MIME guessing falls back to application/octet-stream).
+
+/.well-known/apple-app-site-association
+  Content-Type: application/json
+  Cache-Control: public, max-age=3600
+
+/.well-known/assetlinks.json
+  Content-Type: application/json
+  Cache-Control: public, max-age=3600

@@ -1,8 +1,48 @@
 
 import React, { createContext, useContext, useEffect, useState } from 'react';
-import { Alert } from 'react-native';
+import { Alert, Platform } from 'react-native';
 import { CurrencyCode, SUPPORTED_CURRENCIES, formatMoney as formatMoneyHelper } from '../constants/Currencies';
+import { getExchangeRate } from '../lib/exchangeRates';
 import { supabase } from '../lib/supabase';
+
+/**
+ * Cross-platform Yes/No confirm that returns a Promise.
+ *
+ * Why this exists: `Alert.alert` button callbacks silently no-op on
+ * react-native-web. Anything that does
+ *   `await new Promise(r => Alert.alert(..., [{ onPress: () => r() }]))`
+ * therefore hangs forever on web (the calling Save/Submit button just spins).
+ * See the 2026-05-13 do-not-repeat note in `.wolf/cerebrum.md`.
+ */
+function confirmYesNo(title: string, message: string, okText = 'OK', cancelText = 'Cancel'): Promise<boolean> {
+    return new Promise<boolean>((resolve) => {
+        if (Platform.OS === 'web') {
+            try {
+                const ok = typeof window !== 'undefined' && typeof window.confirm === 'function'
+                    ? window.confirm(`${title}\n\n${message}`)
+                    : false;
+                resolve(ok);
+            } catch {
+                resolve(false);
+            }
+            return;
+        }
+        Alert.alert(
+            title,
+            message,
+            [
+                { text: cancelText, style: 'cancel', onPress: () => resolve(false) },
+                { text: okText, onPress: () => resolve(true) },
+            ],
+            { cancelable: false },
+        );
+    });
+}
+
+// Round a NUMERIC (major-unit) amount to 2dp.
+const round2 = (n: number) => Math.round(n * 100) / 100;
+// Round an integer minor-unit amount (BIGINT).
+const roundMinor = (n: number) => Math.round(n);
 
 interface CurrencyContextType {
     currencyCode: CurrencyCode;
@@ -70,175 +110,60 @@ export const CurrencyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             const { data: { user } } = await supabase.auth.getUser();
             if (!user) return;
 
-            // Fetch current currency and balances to offer conversion
+            // Read the *current* (old) currency before we change anything. This
+            // is the source of truth for the conversion offer — must run BEFORE
+            // any write that touches profiles.currency_code.
             const { data: profile } = await supabase
                 .from('profiles')
-                .select('currency_code, manual_wallet_balance')
+                .select('currency_code, manual_wallet_balance, monthly_income, monthly_budget, budget_limits')
                 .eq('id', user.id)
                 .single();
 
             const oldCode = profile?.currency_code as CurrencyCode | undefined;
-            const currentBalance = Number(profile?.manual_wallet_balance ?? 0);
 
-            // If currency actually changed and user has a balance, offer to convert
-            if (oldCode && oldCode !== code && currentBalance > 0) {
-                const rate = await fetchExchangeRate(oldCode, code);
+            // If currency actually changed, offer to convert every money-bearing
+            // record across the account. The previous implementation gated this
+            // on `manual_wallet_balance > 0`, which silently skipped anyone whose
+            // money was in pots / goals / bank cards / transactions.
+            if (oldCode && oldCode !== code) {
+                // Time-box the FX lookup so a slow / offline network can't strand
+                // the Save button. On timeout we just skip the conversion offer
+                // and fall through to changing the display currency.
+                const rate = await Promise.race<number | null>([
+                    getExchangeRate(oldCode, code),
+                    new Promise<null>((r) => setTimeout(() => r(null), 8000)),
+                ]);
                 if (rate && rate !== 1) {
-                    const convertedBalance = currentBalance * rate;
-                    await new Promise<void>((resolve) => {
-                        Alert.alert(
-                            'Convert Balance?',
-                            `Would you like to convert your balance from ${oldCode} to ${code}?\n\n${SUPPORTED_CURRENCIES[oldCode]?.symbol ?? ''}${currentBalance.toFixed(2)} → ${newSymbol}${convertedBalance.toFixed(2)}\n\nRate: 1 ${oldCode} = ${rate.toFixed(4)} ${code}`,
-                            [
-                                {
-                                    text: 'Keep Original',
-                                    onPress: () => resolve(),
-                                    style: 'cancel',
-                                },
-                                {
-                                    text: 'Convert',
-                                    onPress: async () => {
-                                        // Convert wallet balance
-                                        const profileUpdate: Record<string, any> = {
-                                            manual_wallet_balance: convertedBalance,
-                                            wallet_balance: convertedBalance,
-                                        };
+                    const walletBalance = Number(profile?.manual_wallet_balance ?? 0);
+                    const previewFrom = `${SUPPORTED_CURRENCIES[oldCode]?.symbol ?? ''}${walletBalance.toFixed(2)} ${oldCode}`;
+                    const previewTo = `${newSymbol}${(walletBalance * rate).toFixed(2)} ${code}`;
+                    const previewLine = walletBalance > 0
+                        ? `\n\nWallet: ${previewFrom} → ${previewTo}`
+                        : '';
 
-                                        // Convert monthly income & budget
-                                        const { data: fullProfile } = await supabase
-                                            .from('profiles')
-                                            .select('monthly_income, monthly_budget, budget_limits')
-                                            .eq('id', user.id)
-                                            .single();
+                    const wantsConvert = await confirmYesNo(
+                        `Convert balances from ${oldCode} to ${code}?`,
+                        `We can convert your wallet, pots, goals, budgets, bank cards, subscriptions, recurring payments, obligations and transactions at the current rate.${previewLine}\n\nRate: 1 ${oldCode} = ${rate.toFixed(4)} ${code}`,
+                        'Convert',
+                        'Keep Original',
+                    );
 
-                                        if (fullProfile?.monthly_income) {
-                                            profileUpdate.monthly_income = Math.round(Number(fullProfile.monthly_income) * rate * 100) / 100;
-                                        }
-                                        if (fullProfile?.monthly_budget) {
-                                            profileUpdate.monthly_budget = Math.round(Number(fullProfile.monthly_budget) * rate * 100) / 100;
-                                        }
-
-                                        // Convert budget_limits JSONB (needs/wants/savings amounts & breakdowns)
-                                        if (fullProfile?.budget_limits) {
-                                            const bl = fullProfile.budget_limits;
-                                            for (const bucket of ['needs', 'wants', 'savings'] as const) {
-                                                if (bl[bucket]) {
-                                                    bl[bucket].amount = Math.round(Number(bl[bucket].amount || 0) * rate * 100) / 100;
-                                                    if (bl[bucket].breakdown) {
-                                                        for (const item of bl[bucket].breakdown) {
-                                                            item.amount = Math.round(Number(item.amount || 0) * rate * 100) / 100;
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                            profileUpdate.budget_limits = bl;
-                                        }
-
-                                        await supabase
-                                            .from('profiles')
-                                            .update(profileUpdate)
-                                            .eq('id', user.id);
-
-                                        // Convert pot amounts
-                                        const { data: pots } = await supabase
-                                            .from('pots')
-                                            .select('id, amount_locked')
-                                            .eq('user_id', user.id);
-                                        if (pots) {
-                                            for (const pot of pots) {
-                                                await supabase
-                                                    .from('pots')
-                                                    .update({ amount_locked: Math.round(Number(pot.amount_locked) * rate * 100) / 100 })
-                                                    .eq('id', pot.id);
-                                            }
-                                        }
-
-                                        // Convert goal targets and current amounts
-                                        const { data: goals } = await supabase
-                                            .from('goals')
-                                            .select('id, target_amount, current_amount')
-                                            .eq('user_id', user.id);
-                                        if (goals) {
-                                            for (const goal of goals) {
-                                                await supabase
-                                                    .from('goals')
-                                                    .update({
-                                                        target_amount: Math.round(Number(goal.target_amount) * rate * 100) / 100,
-                                                        current_amount: Math.round(Number(goal.current_amount) * rate * 100) / 100,
-                                                    })
-                                                    .eq('id', goal.id);
-                                            }
-                                        }
-
-                                        // Convert category budget limits
-                                        const { data: catBudgets } = await supabase
-                                            .from('category_budgets')
-                                            .select('id, monthly_limit')
-                                            .eq('user_id', user.id);
-                                        if (catBudgets) {
-                                            for (const cb of catBudgets) {
-                                                await supabase
-                                                    .from('category_budgets')
-                                                    .update({ monthly_limit: Math.round(Number(cb.monthly_limit) * rate * 100) / 100 })
-                                                    .eq('id', cb.id);
-                                            }
-                                        }
-
-                                        // Convert obligations
-                                        const { data: obligations } = await supabase
-                                            .from('obligations')
-                                            .select('id, total_amount')
-                                            .eq('user_id', user.id);
-                                        if (obligations) {
-                                            for (const ob of obligations) {
-                                                await supabase
-                                                    .from('obligations')
-                                                    .update({ total_amount: Math.round(Number(ob.total_amount) * rate * 100) / 100 })
-                                                    .eq('id', ob.id);
-                                            }
-                                        }
-
-                                        // Convert subscription amounts
-                                        const { data: subs } = await supabase
-                                            .from('subscriptions')
-                                            .select('id, amount')
-                                            .eq('user_id', user.id);
-                                        if (subs) {
-                                            for (const sub of subs) {
-                                                await supabase
-                                                    .from('subscriptions')
-                                                    .update({ amount: Math.round(Number(sub.amount) * rate * 100) / 100 })
-                                                    .eq('id', sub.id);
-                                            }
-                                        }
-
-                                        // Convert transactions
-                                        const { data: transactions } = await supabase
-                                            .from('transactions')
-                                            .select('id, amount')
-                                            .eq('user_id', user.id);
-                                        if (transactions) {
-                                            for (const tx of transactions) {
-                                                await supabase
-                                                    .from('transactions')
-                                                    .update({ amount: Math.round(Number(tx.amount) * rate * 100) / 100 })
-                                                    .eq('id', tx.id);
-                                            }
-                                        }
-
-                                        // Signal consumers to re-fetch data
-                                        setConversionVersion(v => v + 1);
-                                        resolve();
-                                    },
-                                },
-                            ],
-                            { cancelable: false }
-                        );
-                    });
+                    if (wantsConvert) {
+                        try {
+                            await convertAllBalances(user.id, oldCode, code, rate, profile);
+                            setConversionVersion(v => v + 1);
+                        } catch (e) {
+                            console.error('Currency conversion failed:', e);
+                            Alert.alert(
+                                'Conversion incomplete',
+                                'Some balances could not be converted. Please check your data and try again from Profile → Region.',
+                            );
+                        }
+                    }
                 }
             }
 
-            // Optimistic update
+            // Optimistic local update
             setCurrencyCodeState(code);
             setCurrencySymbol(newSymbol);
 
@@ -255,30 +180,175 @@ export const CurrencyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             }
         } catch (error) {
             console.error('Error setting currency:', error);
-            // Still apply the display change even if DB update fails
             setCurrencyCodeState(code);
             setCurrencySymbol(newSymbol);
         }
     };
 
     /**
-     * Fetch exchange rate from oldCode to newCode using the free open.er-api.com API.
-     * Returns null if the fetch fails so we can degrade gracefully.
+     * Run the heavy conversion across every money-bearing table the user owns.
+     * Updates are issued in parallel within each table; tables run sequentially
+     * so a failure mid-way doesn't leave the wallet converted but pots untouched
+     * relative to each other.
+     *
+     * What's intentionally NOT converted:
+     *  - Linked bank_accounts (is_manual=false): re-synced from the provider in their own currency.
+     *  - Shared goals (goals.currency_code != oldCode): they carry their own snapshot currency.
+     *  - Split bills: each bill has its own per-bill `currency` field, settlement is currency-aware.
+     *  - goal_contributions / goal_withdrawals: exchange_rate is frozen at the time of the transfer.
      */
-    async function fetchExchangeRate(from: CurrencyCode, to: CurrencyCode): Promise<number | null> {
+    async function convertAllBalances(
+        userId: string,
+        oldCode: CurrencyCode,
+        newCode: CurrencyCode,
+        rate: number,
+        profile: { manual_wallet_balance?: number | null; monthly_income?: number | null; monthly_budget?: number | null; budget_limits?: any } | null,
+    ): Promise<void> {
+        // ── profiles ────────────────────────────────────────────────────────
+        const walletBalance = Number(profile?.manual_wallet_balance ?? 0);
+        const profileUpdate: Record<string, any> = {};
+        if (walletBalance) {
+            profileUpdate.manual_wallet_balance = round2(walletBalance * rate);
+            profileUpdate.wallet_balance = profileUpdate.manual_wallet_balance;
+        }
+        if (profile?.monthly_income) {
+            profileUpdate.monthly_income = round2(Number(profile.monthly_income) * rate);
+        }
+        if (profile?.monthly_budget) {
+            profileUpdate.monthly_budget = round2(Number(profile.monthly_budget) * rate);
+        }
+        if (profile?.budget_limits) {
+            const bl = JSON.parse(JSON.stringify(profile.budget_limits));
+            for (const bucket of ['needs', 'wants', 'savings'] as const) {
+                if (bl[bucket]) {
+                    bl[bucket].amount = round2(Number(bl[bucket].amount || 0) * rate);
+                    if (Array.isArray(bl[bucket].breakdown)) {
+                        for (const item of bl[bucket].breakdown) {
+                            item.amount = round2(Number(item.amount || 0) * rate);
+                        }
+                    }
+                }
+            }
+            profileUpdate.budget_limits = bl;
+        }
+        if (Object.keys(profileUpdate).length > 0) {
+            await supabase.from('profiles').update(profileUpdate).eq('id', userId);
+        }
+
+        // Helper to fan out updates for a simple `id + numeric column` table.
+        const convertSimple = async (
+            table: string,
+            column: string,
+            extraEq?: { col: string; val: any },
+        ) => {
+            let q = supabase.from(table).select(`id, ${column}`).eq('user_id', userId);
+            if (extraEq) q = q.eq(extraEq.col, extraEq.val);
+            const { data } = await q;
+            if (!data || data.length === 0) return;
+            await Promise.all(
+                data.map((row: any) => {
+                    const raw = Number(row[column]);
+                    if (!Number.isFinite(raw)) return Promise.resolve();
+                    return supabase
+                        .from(table)
+                        .update({ [column]: round2(raw * rate) })
+                        .eq('id', row.id);
+                }),
+            );
+        };
+
+        // ── pots ────────────────────────────────────────────────────────────
+        await convertSimple('pots', 'amount_locked');
+
+        // ── goals ── only convert goals whose currency_code matches oldCode
+        //           (shared goals in a different currency carry their own snapshot
+        //           and must not be re-denominated). Legacy goals with null/empty
+        //           currency_code are treated as having tracked the profile currency.
+        {
+            const { data: goals } = await supabase
+                .from('goals')
+                .select('id, target_amount, current_amount, currency_code')
+                .eq('user_id', userId);
+            if (goals && goals.length > 0) {
+                await Promise.all(
+                    goals
+                        .filter((g: any) => {
+                            const gc = String(g.currency_code || '').trim().toUpperCase();
+                            return !gc || gc === oldCode;
+                        })
+                        .map((g: any) =>
+                            supabase
+                                .from('goals')
+                                .update({
+                                    target_amount: round2(Number(g.target_amount || 0) * rate),
+                                    current_amount: round2(Number(g.current_amount || 0) * rate),
+                                    currency_code: newCode,
+                                })
+                                .eq('id', g.id),
+                        ),
+                );
+            }
+        }
+
+        // ── category_budgets ───────────────────────────────────────────────
+        await convertSimple('category_budgets', 'monthly_limit');
+
+        // ── obligations ────────────────────────────────────────────────────
+        await convertSimple('obligations', 'total_amount');
+
+        // ── subscriptions ──────────────────────────────────────────────────
+        await convertSimple('subscriptions', 'amount');
+
+        // ── recurring_payments (separate AI-detected/manual table) ─────────
         try {
-            const controller = new AbortController();
-            const timeoutId = setTimeout(() => controller.abort(), 10000);
-            const res = await fetch(`https://open.er-api.com/v6/latest/${from}`, {
-                signal: controller.signal,
-            });
-            clearTimeout(timeoutId);
-            if (!res.ok) return null;
-            const json = await res.json();
-            const rate = json?.rates?.[to];
-            return typeof rate === 'number' ? rate : null;
+            await convertSimple('recurring_payments', 'amount');
         } catch {
-            return null;
+            // Table may not exist on older deployments; ignore.
+        }
+
+        // ── transactions ───────────────────────────────────────────────────
+        // Historic transactions are intentionally re-denominated here so dashboard
+        // totals (spending, cashflow) stay consistent with the new currency.
+        {
+            const { data: txs } = await supabase
+                .from('transactions')
+                .select('id, amount')
+                .eq('user_id', userId);
+            if (txs && txs.length > 0) {
+                await Promise.all(
+                    txs.map((t: any) =>
+                        supabase
+                            .from('transactions')
+                            .update({ amount: round2(Number(t.amount || 0) * rate) })
+                            .eq('id', t.id),
+                    ),
+                );
+            }
+        }
+
+        // ── manual bank_accounts (cards + manual current accounts) ─────────
+        // Linked accounts (is_manual=false) are skipped — provider syncs their
+        // own balances in their own currency.
+        {
+            const { data: accts } = await supabase
+                .from('bank_accounts')
+                .select('id, balance_minor, available_balance_minor, overdraft_minor, currency')
+                .eq('user_id', userId)
+                .eq('is_manual', true);
+            if (accts && accts.length > 0) {
+                await Promise.all(
+                    accts.map((a: any) => {
+                        const update: Record<string, any> = {};
+                        if (a.balance_minor != null) update.balance_minor = roundMinor(Number(a.balance_minor) * rate);
+                        if (a.available_balance_minor != null) update.available_balance_minor = roundMinor(Number(a.available_balance_minor) * rate);
+                        if (a.overdraft_minor != null) update.overdraft_minor = roundMinor(Number(a.overdraft_minor) * rate);
+                        // Move the account's tracked currency to the new code so
+                        // it stays consistent with its now-converted balance.
+                        update.currency = newCode;
+                        return supabase.from('bank_accounts').update(update).eq('id', a.id);
+                    }),
+                );
+            }
         }
     }
 

@@ -75,12 +75,23 @@ export const ReviewQueue = () => {
         if (!user) return;
         setLoading(true);
         try {
+            // Only surface rows that genuinely need user attention:
+            //   - Statement-imported (AI-inferred) txns the user hasn't approved
+            //   - Manually-entered txns with no category set
+            //   - Bank-imported txns that came back without a category
+            //
+            // Bank-imported transactions that already have a category from
+            // TrueLayer / the bank are auto-verified at insert time (see
+            // truelayer-sync.ts + truelayer-cron-sync.ts) so a fresh Monzo link
+            // doesn't dump 200+ "Locked" pot transfers into the queue.
             const { data, error } = await supabase
                 .from('transactions')
                 .select('*')
                 .eq('user_id', user.id)
                 .eq('is_verified', false)
-                .order('date', { ascending: false });
+                .or('category.is.null,category.eq.Other')
+                .order('created_at', { ascending: false })
+                .limit(50);
 
             if (error) throw error;
 

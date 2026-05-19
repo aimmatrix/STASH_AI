@@ -52,7 +52,7 @@ Deno.serve(async (req: Request) => {
 
         const { data: contribution, error: contributionErr } = await serviceClient
             .from('goal_contributions')
-            .select('id, goal_id, contributor_id, amount')
+            .select('id, goal_id, contributor_id, amount, sub_goal_id')
             .eq('id', contributionId)
             .eq('contributor_id', user.id)
             .maybeSingle();
@@ -156,11 +156,27 @@ Deno.serve(async (req: Request) => {
             maximumFractionDigits: 2,
         })}`;
 
+        // Phase 02 D-21: when contribution is earmarked to a sub-goal,
+        // include the sub-goal name in the notification body.
+        let subGoalName: string | null = null;
+        if (contribution.sub_goal_id) {
+            const { data: subGoal } = await serviceClient
+                .from('goals')
+                .select('name')
+                .eq('id', contribution.sub_goal_id)
+                .maybeSingle();
+            if (subGoal?.name && typeof subGoal.name === 'string') {
+                subGoalName = subGoal.name.trim() || null;
+            }
+        }
+
         const messages = tokens.map((t: { token: string }) => ({
             to: t.token,
             sound: 'default',
             title: `${goalRow.emoji} ${goalRow.name}`,
-            body: `${contributorName} added ${formattedAmount} to the group goal!`,
+            body: subGoalName
+                ? `${contributorName} added ${formattedAmount} to ${subGoalName}`
+                : `${contributorName} added ${formattedAmount} to the group goal!`,
             data: { goal_id: contribution.goal_id, type: 'shared_goal_contribution' },
         }));
 

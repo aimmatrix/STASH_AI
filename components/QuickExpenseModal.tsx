@@ -24,6 +24,7 @@ import { supabase } from '../lib/supabase';
 import { cancelDailyCheckInReminder } from '../lib/notificationService';
 import { enqueue, OfflineTransaction } from '../lib/offlineQueue';
 import { evaluateTransactionForSolon } from '../lib/solonTrigger';
+import { invalidate, buildKey } from '../lib/cache/persistentCache';
 import 'react-native-get-random-values';
 import { v4 as uuidv4 } from 'uuid';
 
@@ -76,17 +77,18 @@ export function QuickExpenseModal({ visible, onClose }: QuickExpenseModalProps) 
         if (!user) return;
 
         Keyboard.dismiss();
-        setLoading(true);
 
-        try {
-            // ── Offline path: queue locally ──────────────────────────────
-            if (!isOnline) {
+        // ── Offline path: queue locally (keeps current await-then-close flow) ──
+        if (!isOnline) {
+            setLoading(true);
+            try {
                 const offlineTxn: OfflineTransaction = {
                     localId: uuidv4(),
                     user_id: user.id,
                     amount: -Math.abs(amountValue),
                     merchant: merchant.trim(),
                     category,
+                    type: 'expense',
                     created_at: new Date().toISOString(),
                     queued_at: new Date().toISOString(),
                 };
@@ -94,37 +96,54 @@ export function QuickExpenseModal({ visible, onClose }: QuickExpenseModalProps) 
                 await refreshPendingCount();
                 await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
                 handleClose();
-                return;
+            } catch {
+                Alert.alert('Error', 'Something went wrong. Please try again.');
+            } finally {
+                setLoading(false);
             }
+            return;
+        }
 
-            // ── Online path: insert directly ─────────────────────────────
+        // ── Online path: optimistic — close modal instantly, run insert in
+        // background, invalidate caches so the next focus refetches with
+        // the new expense included. Failure → alert + restore caches.
+        const expenseSnapshot = { merchant: merchant.trim(), amount, category };
+        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+        handleClose();
+
+        const expensePrefix = buildKey(user.id, 'cashflow');
+        const spendingPrefix = buildKey(user.id, 'spending');
+        // Invalidate eagerly so any visible screen that re-mounts refetches.
+        void invalidate(expensePrefix);
+        void invalidate(spendingPrefix);
+
+        try {
             const { data: inserted, error } = await supabase.from('transactions').insert({
                 user_id: user.id,
                 amount: -Math.abs(amountValue),
-                merchant: merchant.trim(),
-                category,
+                merchant: expenseSnapshot.merchant,
+                category: expenseSnapshot.category,
                 created_at: new Date().toISOString(),
             }).select('id').single();
 
             if (error || !inserted) {
-                Alert.alert('Error', 'Could not save expense. Please try again.');
+                Alert.alert(
+                    "Couldn't save expense",
+                    `${expenseSnapshot.merchant} (${currencySymbol}${expenseSnapshot.amount}) failed to save. Tap Quick Expense to retry.`,
+                );
                 return;
             }
 
-            // Solon impulse-guard: evaluate the new transaction asynchronously.
-            // Any flag fires its own push notification; UI surfaces flags via
-            // the dashboard SolonFlagsCard — no need to block save UX here.
+            // Solon evaluation is a side effect — fire-and-forget either way.
             evaluateTransactionForSolon(inserted.id).catch((e) => {
                 if (__DEV__) console.warn('[solon] post-quick-expense eval failed', e);
             });
-
-            await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
             cancelDailyCheckInReminder().catch(() => {});
-            handleClose();
         } catch {
-            Alert.alert('Error', 'Something went wrong. Please try again.');
-        } finally {
-            setLoading(false);
+            Alert.alert(
+                "Couldn't save expense",
+                `${expenseSnapshot.merchant} (${currencySymbol}${expenseSnapshot.amount}) failed to save. Tap Quick Expense to retry.`,
+            );
         }
     };
 

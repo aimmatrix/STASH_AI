@@ -10,12 +10,27 @@ import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Linking, Modal, View } from 'react-native';
 import { UsernameForm } from '../components/UsernameGate';
+import { InvitesBanner } from '../components/InvitesBanner';
 import { PENDING_INVITE_KEY } from './join-goal/[code]';
 import { parseInviteUrl } from '../lib/inviteLinks';
 
 // Storage key for a pending split-bill invite. Read by app/join-split/[code]
 // or the split-bill list screen after auth completes.
 export const PENDING_SPLIT_INVITE_KEY = 'pending_split_invite_code';
+
+// Show incoming push notifications as foreground banners (in-app toast)
+// so users see goal-chat messages, card alerts, etc. without having to
+// background the app. Without this handler, Expo silently drops the alert
+// when the app is in the foreground.
+Notifications.setNotificationHandler({
+  handleNotification: async () => ({
+    shouldShowBanner: true,
+    shouldShowList: true,
+    shouldPlaySound: true,
+    shouldSetBadge: true,
+    shouldShowAlert: true, // legacy SDK compatibility — superseded by Banner/List on SDK 51+
+  }),
+});
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import 'react-native-reanimated';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
@@ -44,6 +59,7 @@ import { OfflineBanner } from '../components/OfflineBanner';
 import { AuthTimeoutBanner } from '../components/AuthTimeoutBanner';
 import { AuthProvider, useAuth } from '../context/AuthContext';
 import { BiometricUnlockProvider, useBiometricUnlock } from '../context/BiometricUnlockContext';
+import { useInAppChatNotifier } from '../hooks/useInAppChatNotifier';
 import { CurrencyProvider } from '../context/CurrencyContext';
 import { NetworkProvider } from '../context/NetworkContext';
 import { RegionProvider } from '../context/RegionProvider';
@@ -84,7 +100,10 @@ type NotificationData =
   | { type: 'card_alert'; alertType: CardAlertType; accountId: string }
   | { type: 'large_transaction'; transaction_id: string }
   | { type: 'goal_payout'; request_id: string; goal_id: string }
-  | { type: 'goal_payout_cancelled'; request_id: string; goal_id: string };
+  | { type: 'goal_payout_cancelled'; request_id: string; goal_id: string }
+  | { type: 'friend_request'; request_id: string }
+  | { type: 'friend_accepted'; request_id: string }
+  | { type: 'goal_chat_message'; goal_id: string };
 
 function isNotificationData(value: unknown): value is NotificationData {
   if (!value || typeof value !== 'object') return false;
@@ -142,6 +161,23 @@ function handleTypedNotificationTap(data: unknown): void {
     navigateToCreditCard(data.accountId);
     return;
   }
+  if (data.type === 'friend_request' || data.type === 'friend_accepted') {
+    try {
+      router.push('/(tabs)/friends' as Href);
+    } catch {
+      try { Linking.openURL('stashai:///(tabs)/friends').catch(() => {}); } catch {}
+    }
+    return;
+  }
+  if (data.type === 'goal_chat_message' && typeof (data as { goal_id?: unknown }).goal_id === 'string') {
+    const goalId = (data as { goal_id: string }).goal_id;
+    try {
+      router.push(`/goal-chat/${goalId}` as Href);
+    } catch {
+      try { Linking.openURL(`stashai:///goal-chat/${goalId}`).catch(() => {}); } catch {}
+    }
+    return;
+  }
 }
 
 // Initialize Sentry for crash reporting (no-op if DSN is empty)
@@ -180,8 +216,19 @@ try {
 }
 
 function UsernameGateMount() {
-  const { user, isLoading, username, signOut } = useAuth();
+  const { user, isLoading, username, hasCompletedOnboarding, signOut } = useAuth();
   if (isLoading || !user) return null;
+  // Wait until the profile fetch completes before deciding to show the gate.
+  // Without this guard, every cold start flashes the modal for a beat because
+  // applySession() flips isLoading→false before fetchProfileStatus() has
+  // populated `username`. `hasCompletedOnboarding` is set in the same
+  // post-fetch step, so we use it as the "profile loaded" signal.
+  if (hasCompletedOnboarding === null) return null;
+  // Only gate the LEGACY cohort: users who completed onboarding before the
+  // username step existed (2026-05-18). Fresh signups now pick a username
+  // inside OnboardingFlow's identity step, so this gate must not fire for
+  // mid-onboarding users — they'd hit a duplicate prompt.
+  if (hasCompletedOnboarding !== true) return null;
   if (username) return null;
   return (
     <Modal
@@ -200,6 +247,7 @@ function UsernameGateMount() {
 function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
   const { isLoading, user } = useAuth();
   const { notifyUnlock } = useBiometricUnlock();
+  useInAppChatNotifier();
   const [quickExpenseVisible, setQuickExpenseVisible] = useState(false);
   const quickExpenseVisibleRef = useRef(false);
   const [quickSubscriptionVisible, setQuickSubscriptionVisible] = useState(false);
@@ -422,6 +470,10 @@ function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
       <Stack.Screen name="net-worth" />
       <Stack.Screen name="quick-expense" />
       <Stack.Screen name="quick-subscription" />
+      <Stack.Screen name="goal-chat/[id]" options={{ headerShown: false }} />
+      <Stack.Screen name="goal-journal/[id]" options={{ headerShown: false }} />
+      <Stack.Screen name="assistant/[id]" options={{ headerShown: false }} />
+      <Stack.Screen name="add-friend/[username]" options={{ headerShown: false }} />
       <Stack.Screen name="+not-found" />
     </Stack>
   );
@@ -602,7 +654,13 @@ export default function RootLayout() {
                     <NewBadgeModal />
                     <OfflineBanner />
                     <AuthTimeoutBanner />
+                    {/* Re-mounted 2026-05-19: ~102 of 107 onboarded users have
+                        username IS NULL (legacy cohort from before the username
+                        step was added to onboarding). Gate now strictly guards
+                        on hasCompletedOnboarding === true so fresh signups
+                        going through the new onboarding flow are unaffected. */}
                     <UsernameGateMount />
+                    <InvitesBanner />
                     <StatusBar style="light" />
                     {splashVisible && <AnimatedSplashScreen onFinish={handleSplashFinish} />}
                   </CurrencyProvider>

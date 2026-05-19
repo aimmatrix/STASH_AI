@@ -121,7 +121,7 @@ export async function checkAndProcessPayday(): Promise<PaydayResult> {
                 description: 'Monthly Income - Payday',
                 merchant: 'Income',
                 category: 'Income',
-                source: 'payday',
+                type: 'income',
                 is_one_off: false,
             });
 

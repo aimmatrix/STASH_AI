@@ -24,6 +24,14 @@ export interface OfflineTransaction {
     created_at: string;
     /** Timestamp when this was queued */
     queued_at: string;
+    /**
+     * Optional fields preserved through the flush so per-card spend totals
+     * and Atlas/Solon context stay correct. Older queued rows (pre-fix)
+     * default these on flush (type derives from amount sign).
+     */
+    bank_account_id?: string | null;
+    description?: string | null;
+    type?: 'income' | 'expense';
 }
 
 // ─── Constants ───────────────────────────────────────────────────────────────
@@ -106,13 +114,21 @@ export async function flushQueue(
         }
 
         try {
-            const { error } = await supabase.from('transactions').insert({
+            const derivedType: 'income' | 'expense' = txn.type
+                ?? (Number(txn.amount) < 0 ? 'expense' : 'income');
+
+            const insertPayload: Record<string, unknown> = {
                 user_id: txn.user_id,
                 amount: txn.amount,
                 merchant: txn.merchant,
                 category: txn.category,
                 created_at: txn.created_at,
-            });
+                type: derivedType,
+            };
+            if (txn.bank_account_id) insertPayload.bank_account_id = txn.bank_account_id;
+            if (txn.description) insertPayload.description = txn.description;
+
+            const { error } = await supabase.from('transactions').insert(insertPayload);
 
             if (error) {
                 console.warn('[OfflineQueue] Failed to sync transaction:', txn.localId, error.message);

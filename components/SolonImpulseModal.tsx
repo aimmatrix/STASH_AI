@@ -115,7 +115,7 @@ export function SolonImpulseModal({ visible, onClose, currencySymbol = '$' }: So
             seed,
         }));
         handleClose();
-        router.push(`/chat?solonImpulse=${payload}` as never);
+        router.push(`/assistant/atlas?solonImpulse=${payload}` as never);
     };
 
     return (

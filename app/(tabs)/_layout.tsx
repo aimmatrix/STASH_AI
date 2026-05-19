@@ -1,9 +1,13 @@
 import { Tabs } from 'expo-router';
-import { LayoutDashboard, Lock, MessageSquare, Target, User } from 'lucide-react-native';
+import { LayoutDashboard, MessageSquare, Target, User, Users } from 'lucide-react-native';
 import React from 'react';
 import Header from '../../components/ui/Header';
+import { usePendingFriendRequestCount } from '../../hooks/usePendingFriendRequestCount';
+import { useUnreadChatGroupCount } from '../../hooks/useUnreadChatGroupCount';
 
 export default function TabLayout() {
+  const { count: pendingFriendRequests } = usePendingFriendRequestCount();
+  const { count: unreadChatGroups } = useUnreadChatGroupCount();
   return (
     <Tabs
       screenOptions={{
@@ -41,13 +45,35 @@ export default function TabLayout() {
         options={{
           title: 'Chat',
           tabBarIcon: ({ color }) => <MessageSquare size={24} color={color} />,
+          tabBarBadge: unreadChatGroups > 0 ? unreadChatGroups : undefined,
+          tabBarBadgeStyle: {
+            backgroundColor: '#10B981',
+            color: '#0B0F19',
+            fontWeight: '700',
+            fontSize: 10,
+            minWidth: 16,
+            height: 16,
+            lineHeight: 16,
+            borderRadius: 8,
+            paddingHorizontal: 4,
+            // Sit on the top-right corner of the chat icon.
+            transform: [{ translateX: 6 }, { translateY: 2 }],
+          },
         }}
       />
       <Tabs.Screen
         name="spending"
         options={{
-          title: 'Pots',
-          tabBarIcon: ({ color }) => <Lock size={24} color={color} />,
+          href: null, // Pots moved out of the tab bar — accessible from Dashboard
+        }}
+      />
+      <Tabs.Screen
+        name="friends"
+        options={{
+          title: 'Friends',
+          tabBarIcon: ({ color }) => <Users size={24} color={color} />,
+          tabBarBadge: pendingFriendRequests > 0 ? pendingFriendRequests : undefined,
+          tabBarBadgeStyle: { backgroundColor: '#EF4444', color: '#FFFFFF', fontWeight: '700' },
         }}
       />
       <Tabs.Screen

@@ -20,6 +20,7 @@ import { formatMoney } from '../constants/Currencies';
 import { useAuth } from '../context/AuthContext';
 import { payDebt } from '../lib/debtPayments';
 import { supabase } from '../lib/supabase';
+import { invalidate, buildKey } from '../lib/cache/persistentCache';
 
 interface DebtPaymentSheetProps {
     debt: {
@@ -119,26 +120,40 @@ export const DebtPaymentSheet = forwardRef<DebtPaymentSheetRef, DebtPaymentSheet
             const n = parseFloat(amount);
             if (!Number.isFinite(n) || n <= 0) return;
 
+            // Optimistic: project the new balance, close sheet, fire onPaid
+            // (with confetti if balance hits zero), then run payDebt in
+            // background. On failure we alert the user — they can retry from
+            // the debt screen.
+            const projectedRemaining = (debt.balance ?? 0) - n;
+            const projectedPaidOff = projectedRemaining <= 0;
+            const debtName = debt.name;
+            const snapshot = { userId: user.id, potId: debt.potId, potName: debt.name, amount: n, source };
+
+            Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+            setVisible(false);
+            onPaid(projectedPaidOff, debtName);
+
+            void invalidate(buildKey(snapshot.userId, 'cashflow'));
+            void invalidate(buildKey(snapshot.userId, 'debts'));
+
             setSubmitting(true);
             const result = await payDebt({
-                userId: user.id,
-                potId: debt.potId,
-                potName: debt.name,
-                amount: n,
-                sourceAccountId: source === 'wallet' ? null : source,
+                userId: snapshot.userId,
+                potId: snapshot.potId,
+                potName: snapshot.potName,
+                amount: snapshot.amount,
+                sourceAccountId: snapshot.source === 'wallet' ? null : snapshot.source,
             });
             setSubmitting(false);
 
             if (!result.success) {
-                Alert.alert('Payment failed', result.error ?? 'Please try again.');
+                Alert.alert(
+                    'Payment failed',
+                    `Could not log a ${formatMoney(snapshot.amount, currencyCode)} payment to ${debtName}. ${result.error ?? 'Please try again.'}`,
+                );
                 return;
             }
-
-            await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-            const paidOff = result.paidOff === true;
-            setVisible(false);
-            onPaid(paidOff, debt.name);
-        }, [user?.id, debt, amount, source, onPaid]);
+        }, [user?.id, debt, amount, source, onPaid, currencyCode]);
 
         return (
             <Modal

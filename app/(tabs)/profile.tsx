@@ -14,6 +14,7 @@ import {
     ExternalLink,
     MessageCircle,
     Plus,
+    Share as ShareIcon,
     Shield,
     TrendingUp,
 } from 'lucide-react-native';
@@ -29,6 +30,7 @@ import {
     Platform,
     Pressable,
     ScrollView,
+    Share,
     StyleSheet, Switch, Text,
     TextInput,
     View
@@ -41,6 +43,8 @@ import { ProPaywallModal } from '../../components/ProPaywallModal';
 import { ProWaitlistModal, type ProFeature } from '../../components/ProWaitlistModal';
 import { SiriShortcutSetupSheet } from '../../components/SiriShortcutSetupSheet';
 import { ChangeUsernameSheet } from '../../components/ChangeUsernameSheet';
+import { ChangeNicknameSheet } from '../../components/ChangeNicknameSheet';
+import AvatarPicker from '../../components/AvatarPicker';
 import { resetAllNudges } from '../../lib/featureNudges';
 import { useAuth } from '../../context/AuthContext';
 import { useCurrency } from '../../context/CurrencyContext';
@@ -115,9 +119,12 @@ function normalizeCardLeadDays(raw: unknown): CardLeadChipValue[] {
 }
 
 export default function Profile() {
-    const { user, username, usernameLastChangedAt } = useAuth();
+    const { user, username, usernameLastChangedAt, nickname, nicknameLastChangedAt, avatarUrl } = useAuth();
     const cooldownUnlocksAt = usernameLastChangedAt
         ? new Date(new Date(usernameLastChangedAt).getTime() + 7 * 24 * 60 * 60 * 1000).toISOString()
+        : null;
+    const nicknameCooldownUnlocksAt = nicknameLastChangedAt
+        ? new Date(new Date(nicknameLastChangedAt).getTime() + 7 * 24 * 60 * 60 * 1000).toISOString()
         : null;
     const { setCurrency: setCurrencyContext } = useCurrency();
     const { isUk, regionResolved } = useUserRegion();
@@ -135,6 +142,8 @@ export default function Profile() {
 
     // Username sheet
     const [usernameSheetVisible, setUsernameSheetVisible] = useState(false);
+    // Nickname sheet
+    const [nicknameSheetVisible, setNicknameSheetVisible] = useState(false);
 
     // Regional settings state
     const [region, setRegion] = useState('');
@@ -502,7 +511,22 @@ export default function Profile() {
         setCurrencyModalVisible(false);
     };
 
-    const handleSignOut = async () => {
+    const handleSignOut = () => {
+        Alert.alert(
+            'Sign Out',
+            'Are you sure you want to sign out?',
+            [
+                { text: 'Cancel', style: 'cancel' },
+                {
+                    text: 'Sign Out',
+                    style: 'destructive',
+                    onPress: () => _doSignOut(),
+                },
+            ],
+        );
+    };
+
+    const _doSignOut = async () => {
         setLoggingOut(true);
         try {
             // Clear all local cache so the next user starts fresh
@@ -666,10 +690,44 @@ export default function Profile() {
             keyboardVerticalOffset={Platform.OS === 'ios' ? 0 : 0}
         >
             <ScrollView style={styles.scrollContainer} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-                {/* Header */}
-                <View style={styles.header}>
-                    <Text style={styles.title}>Profile</Text>
-                    <Text style={styles.subtitle}>Manage your account settings</Text>
+                {/* Header — "Profile" on the left, Share icon opposite on the right. */}
+                <View style={profileStyles.headerRow}>
+                    <View style={{ flex: 1 }}>
+                        <Text style={styles.title}>Profile</Text>
+                        <Text style={styles.subtitle}>Manage your account settings</Text>
+                    </View>
+                    <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel="Share my profile"
+                        onPress={async () => {
+                            if (!username) {
+                                Alert.alert('Set a username first', "You need a username so people know who they're adding.");
+                                return;
+                            }
+                            const displayName = nickname || username;
+                            const deepLink = `stashai://add-friend/${encodeURIComponent(username)}`;
+                            const webLink = `https://stashai.app/u/${encodeURIComponent(username)}`;
+                            const message = `Add me on Stash AI 🤝\n${displayName} · @${username}\n${webLink}`;
+                            try {
+                                await Share.share({ message, url: deepLink, title: 'Add me on Stash AI' });
+                            } catch {
+                                /* user cancelled — silent */
+                            }
+                        }}
+                        style={({ pressed }) => [profileStyles.shareIconBtn, pressed && { opacity: 0.7 }]}
+                        hitSlop={10}
+                    >
+                        <ShareIcon size={20} color="#10B981" />
+                    </Pressable>
+                </View>
+
+                {/* Avatar */}
+                <View style={profileStyles.avatarBlock}>
+                    <AvatarPicker
+                        size={96}
+                        currentUrl={avatarUrl}
+                        displayName={nickname ?? username ?? user?.email ?? ''}
+                    />
                 </View>
 
                 {/* Username Section */}
@@ -688,6 +746,27 @@ export default function Profile() {
                         </View>
                         <Text style={profileStyles.usernameChevron}>›</Text>
                     </Pressable>
+
+                    <Pressable
+                        onPress={() => setNicknameSheetVisible(true)}
+                        style={[profileStyles.usernameRow, profileStyles.usernameRowDivider]}
+                        accessibilityRole="button"
+                        accessibilityLabel="Change nickname"
+                    >
+                        <View style={{ flex: 1 }}>
+                            <Text style={styles.label}>Nickname</Text>
+                            <Text
+                                style={[
+                                    profileStyles.usernameValue,
+                                    !nickname && profileStyles.nicknamePlaceholder,
+                                ]}
+                            >
+                                {nickname ? nickname : 'Add a nickname'}
+                            </Text>
+                        </View>
+                        <Text style={profileStyles.usernameChevron}>›</Text>
+                    </Pressable>
+
                 </View>
 
                 {/* Achievements Section */}
@@ -1689,22 +1768,63 @@ export default function Profile() {
                 cooldownUnlocksAt={cooldownUnlocksAt}
             />
 
+            <ChangeNicknameSheet
+                visible={nicknameSheetVisible}
+                onClose={() => setNicknameSheetVisible(false)}
+                currentNickname={nickname}
+                cooldownUnlocksAt={nicknameCooldownUnlocksAt}
+            />
+
             <KeyboardDoneBar nativeID={inputAccessoryViewID} />
         </KeyboardAvoidingView>
     );
 }
 
 const profileStyles = StyleSheet.create({
+    avatarBlock: {
+        alignItems: 'center',
+        marginTop: 4,
+        marginBottom: 28,
+    },
+    headerRow: {
+        flexDirection: 'row',
+        alignItems: 'flex-start',
+        gap: 12,
+        marginTop: 20,
+        marginBottom: 28,
+    },
+    // 44x44 hits Apple HIG min touch target; marginTop:6 visually aligns the
+    // glyph with the 32pt title baseline (title cap-height starts ~6px down).
+    shareIconBtn: {
+        width: 44,
+        height: 44,
+        borderRadius: 22,
+        backgroundColor: '#1F2937',
+        borderWidth: 1,
+        borderColor: '#10B981',
+        alignItems: 'center',
+        justifyContent: 'center',
+        marginTop: 6,
+    },
     usernameRow: {
         flexDirection: 'row',
         alignItems: 'center',
         gap: 12,
-        paddingVertical: 12,
+        paddingVertical: 14,
+    },
+    // Hairline divider between sibling rows inside a section card.
+    usernameRowDivider: {
+        borderTopWidth: StyleSheet.hairlineWidth,
+        borderTopColor: 'rgba(255, 255, 255, 0.06)',
     },
     usernameValue: {
         fontSize: 16,
         color: '#10B981',
         fontFamily: 'Inter_600SemiBold',
+    },
+    nicknamePlaceholder: {
+        color: '#6B7280',
+        fontFamily: 'Inter_400Regular',
     },
     usernameChevron: {
         fontSize: 22,
