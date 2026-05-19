@@ -22,10 +22,15 @@ import {
     View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import * as Clipboard from 'expo-clipboard';
 import { useEdgeFunctionError } from '../../hooks/useEdgeFunctionError';
 import { buildShareMessage } from '../../lib/inviteLinks';
-import { createSplitBill } from '../../lib/splitBill';
+import { createSplitBill, type SplitBillDirection } from '../../lib/splitBill';
 import { supabase } from '../../lib/supabase';
+import { FriendPicker } from '../../components/FriendPicker';
+import { invokeAuthedFunction } from '../../lib/functionAuth';
+import { useFriends } from '../../hooks/useFriends';
+import { resolveDisplayName } from '../../lib/userDisplay';
 
 const C = {
     bg: '#111827', surface: '#1F2937', surfaceAlt: '#0B1220', border: '#374151',
@@ -54,6 +59,15 @@ const getCreateButtonLabel = (missing: string[]) => {
 interface ParticipantDraft {
     contactName: string;
     amount: string;
+    /** Marks the signed-in user's own row. Always present, always at index 0. */
+    isSelf?: boolean;
+    /** True when this amount was auto-filled (remaining balance). Cleared
+     *  when the user types directly into the field. */
+    autoFilled?: boolean;
+    /** Set when this row came from the FriendPicker. We pre-link the row to
+     *  the friend's profile so the notify-split-bill-invite edge function can
+     *  push a notification to them after the bill is created. */
+    friendUserId?: string;
 }
 
 interface BankAccountOption {
@@ -78,14 +92,30 @@ export default function CreateSplitBillScreen() {
         typeof amountParam === 'string' ? amountParam : '',
     );
     const [currency, setCurrency] = useState('GBP');
+    const [direction, setDirection] = useState<SplitBillDirection>('owed_to_me');
+    const [payeeName, setPayeeName] = useState('');
     const [evenSplit, setEvenSplit] = useState(true);
     const [participants, setParticipants] = useState<ParticipantDraft[]>([
-        { contactName: '', amount: '' },
+        { contactName: 'You', amount: '', isSelf: true },
         { contactName: '', amount: '' },
     ]);
+
+    // Direction toggles only affect the payee name; the locked "You" row at
+    // index 0 stays so the user never has to re-type their share.
+    useEffect(() => {
+        setParticipants((prev) => {
+            const hasSelf = prev.some((p) => p.isSelf);
+            if (hasSelf) return prev;
+            return [{ contactName: 'You', amount: '', isSelf: true }, ...prev];
+        });
+        if (direction === 'owed_to_me') {
+            setPayeeName('');
+        }
+    }, [direction]);
     const [accounts, setAccounts] = useState<BankAccountOption[]>([]);
     const [payeeId, setPayeeId] = useState<string | null>(null);
     const [submitting, setSubmitting] = useState(false);
+    const { data: friendsData } = useFriends();
 
     useEffect(() => {
         (async () => {
@@ -123,15 +153,72 @@ export default function CreateSplitBillScreen() {
         : null;
 
     const updateParticipant = (i: number, patch: Partial<ParticipantDraft>) => {
-        setParticipants((prev) => prev.map((p, idx) => idx === i ? { ...p, ...patch } : p));
+        setParticipants((prev) => {
+            // Apply the patch. When the user types into an amount field, mark
+            // that row as manually entered so subsequent autofill passes
+            // don't overwrite it.
+            const userTyped = patch.amount !== undefined;
+            let next = prev.map((p, idx) =>
+                idx === i
+                    ? { ...p, ...patch, autoFilled: userTyped ? false : p.autoFilled }
+                    : p,
+            );
+
+            if (evenSplit || totalNum <= 0 || !userTyped) return next;
+
+            // Clear any existing autofill *after* the edited row so we
+            // recompute fresh — we never touch rows before the edited row,
+            // because the user expects values they entered to stay put.
+            next = next.map((p, idx) =>
+                idx > i && p.autoFilled
+                    ? { ...p, amount: '', autoFilled: false }
+                    : p,
+            );
+
+            const sumManual = next.reduce(
+                (s, p) => s + (parseFloat(p.amount) || 0),
+                0,
+            );
+            const remaining = totalNum - sumManual;
+            if (remaining <= 0) return next;
+
+            // Drop the remaining into the next blank row strictly *after* the
+            // edited one. Backwards autofill would overwrite the locked "You"
+            // row when the user enters a debtor amount first.
+            const targetIdx = next.findIndex(
+                (p, idx) => idx > i && !p.amount.trim(),
+            );
+            if (targetIdx === -1) return next;
+            next[targetIdx] = { ...next[targetIdx], amount: remaining.toFixed(2), autoFilled: true };
+            return next;
+        });
     };
 
     const addParticipant = () => {
-        setParticipants((prev) => [...prev, { contactName: '', amount: '' }]);
+        setParticipants((prev) => {
+            const next: ParticipantDraft[] = [...prev, { contactName: '', amount: '' }];
+            // Adding a row must never touch the values that are already on
+            // screen — the user just wants more space. We only fill the new
+            // (last) row with whatever's left after the existing rows. If
+            // the existing rows already cover the total, the new row stays
+            // blank so the user can decide how to redistribute.
+            if (!evenSplit && totalNum > 0) {
+                const sumExisting = prev.reduce(
+                    (s, p) => s + (parseFloat(p.amount) || 0),
+                    0,
+                );
+                const remaining = totalNum - sumExisting;
+                if (remaining > 0) {
+                    next[next.length - 1] = { ...next[next.length - 1], amount: remaining.toFixed(2), autoFilled: true };
+                }
+            }
+            return next;
+        });
     };
 
     const removeParticipant = (i: number) => {
         if (participants.length <= 1) return;
+        if (participants[i]?.isSelf) return;
         setParticipants((prev) => prev.filter((_, idx) => idx !== i));
     };
 
@@ -150,17 +237,32 @@ export default function CreateSplitBillScreen() {
                 return;
             }
 
+            if (direction === 'i_owe_them' && !payeeName.trim()) {
+                console.warn('[split-bill] bailout:', 'missing_payee');
+                Keyboard.dismiss();
+                Alert.alert('Missing payee', 'Tell us who paid (the person you owe).');
+                return;
+            }
+
             const cleanParts = computedParticipants
                 .filter((p) => p.contactName.trim())
                 .map((p) => ({
                     contactName: p.contactName.trim(),
                     amountOwed: parseFloat(p.amount) || 0,
+                    isSelf: p.isSelf === true,
+                    userId: p.friendUserId ?? null,
                 }));
 
             if (cleanParts.length === 0) {
                 console.warn('[split-bill] bailout:', 'no_participants');
                 Keyboard.dismiss();
                 Alert.alert('No participants', 'Add at least one person.');
+                return;
+            }
+            if (cleanParts.filter((p) => p.isSelf).length !== 1) {
+                console.warn('[split-bill] bailout:', 'self_row_missing');
+                Keyboard.dismiss();
+                Alert.alert('Your share missing', 'Keep the "You" row so we know your share.');
                 return;
             }
             if (cleanParts.some((p) => p.amountOwed <= 0)) {
@@ -182,24 +284,55 @@ export default function CreateSplitBillScreen() {
             }
 
             setSubmitting(true);
+            if (__DEV__) console.log('[split-bill] create:start', { title: title.trim(), totalNum, participantCount: cleanParts.length });
             const result = await createSplitBill({
                 title: title.trim(),
                 totalAmount: totalNum,
                 currency: currency.toUpperCase(),
-                payeeBankAccountId: payeeId,
+                payeeBankAccountId: direction === 'i_owe_them' ? null : payeeId,
                 participants: cleanParts,
+                direction,
+                payeeContactName: direction === 'i_owe_them' ? payeeName.trim() : undefined,
+            });
+            if (__DEV__) console.log('[split-bill] create:success', { billId: result.billId, inviteCode: result.inviteCode });
+
+            // Fire push notifications to friend-participants (best-effort).
+            // Only fires if at least one friend was added via the picker.
+            if (cleanParts.some((p) => p.userId)) {
+                void invokeAuthedFunction('notify-split-bill-invite', {
+                    body: { bill_id: result.billId },
+                }).catch(() => {});
+            }
+
+            const shareMessage = buildShareMessage({
+                kind: 'split',
+                code: result.inviteCode,
+                title: title.trim(),
             });
 
-            try {
-                await Share.share({
-                    message: buildShareMessage({
-                        kind: 'split',
-                        code: result.inviteCode,
-                        title: title.trim(),
-                    }),
-                });
-            } catch (shareErr) {
-                console.error('[split-bill] share failed:', shareErr);
+            // React-Native-Web's Share is unreliable — on most desktop browsers
+            // it either throws or returns a promise that never resolves. We
+            // don't await Share at all on web; instead we copy the invite link
+            // to clipboard and let the user paste it. On native, we still
+            // race the share sheet against a 10s timeout so a wedged native
+            // share sheet can't strand us on this screen indefinitely.
+            if (Platform.OS === 'web') {
+                try {
+                    await Clipboard.setStringAsync(shareMessage);
+                    Alert.alert('Bill created', 'Invite link copied to clipboard — paste it to your group chat.');
+                } catch (clipErr) {
+                    console.error('[split-bill] clipboard fallback failed:', clipErr);
+                }
+            } else {
+                const shareRace = Promise.race([
+                    Share.share({ message: shareMessage }),
+                    new Promise<{ action: 'dismissedAction' }>((resolve) =>
+                        setTimeout(() => resolve({ action: 'dismissedAction' }), 10_000),
+                    ),
+                ]);
+                try { await shareRace; } catch (shareErr) {
+                    console.error('[split-bill] share failed:', shareErr);
+                }
             }
 
             router.replace(`/split-bill/${result.billId}`);
@@ -216,7 +349,15 @@ export default function CreateSplitBillScreen() {
         <SafeAreaView style={styles.container} edges={['top']}>
             <Stack.Screen options={{ headerShown: false }} />
             <View style={styles.header}>
-                <Pressable onPress={() => router.back()} hitSlop={12}>
+                <Pressable
+                    onPress={() => {
+                        if (router.canGoBack()) router.back();
+                        else router.replace('/split-bill');
+                    }}
+                    hitSlop={12}
+                    accessibilityRole="button"
+                    accessibilityLabel="Back"
+                >
                     <ArrowLeft size={24} color={C.text} />
                 </Pressable>
                 <Text style={styles.headerTitle}>New split bill</Text>
@@ -228,12 +369,48 @@ export default function CreateSplitBillScreen() {
                 behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
             >
                 <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
-                    <Text style={styles.label}>Bill name</Text>
+                    <Text style={styles.label}>Who owes who?</Text>
+                    <View style={styles.directionRow}>
+                        <Pressable
+                            style={[styles.directionBtn, direction === 'owed_to_me' && styles.directionBtnActive]}
+                            onPress={() => setDirection('owed_to_me')}
+                            accessibilityRole="button"
+                            accessibilityLabel="They owe me"
+                        >
+                            <Text style={[styles.directionBtnText, direction === 'owed_to_me' && styles.directionBtnTextActive]}>They owe me</Text>
+                            <Text style={[styles.directionBtnSub, direction === 'owed_to_me' && styles.directionBtnSubActive]}>I paid up-front</Text>
+                        </Pressable>
+                        <Pressable
+                            style={[styles.directionBtn, direction === 'i_owe_them' && styles.directionBtnActive]}
+                            onPress={() => setDirection('i_owe_them')}
+                            accessibilityRole="button"
+                            accessibilityLabel="I owe them"
+                        >
+                            <Text style={[styles.directionBtnText, direction === 'i_owe_them' && styles.directionBtnTextActive]}>I owe them</Text>
+                            <Text style={[styles.directionBtnSub, direction === 'i_owe_them' && styles.directionBtnSubActive]}>They aren't on the app</Text>
+                        </Pressable>
+                    </View>
+
+                    {direction === 'i_owe_them' && (
+                        <>
+                            <Text style={styles.label}>Paid by</Text>
+                            <TextInput
+                                style={styles.input}
+                                value={payeeName}
+                                onChangeText={setPayeeName}
+                                placeholder="Who fronted the cost? e.g. Ammad"
+                                placeholderTextColor="#6B7280"
+                                maxLength={60}
+                            />
+                        </>
+                    )}
+
+                    <Text style={styles.label}>{direction === 'i_owe_them' ? 'What was it for?' : 'Bill name'}</Text>
                     <TextInput
                         style={styles.input}
                         value={title}
                         onChangeText={setTitle}
-                        placeholder="Dinner at Padella"
+                        placeholder={direction === 'i_owe_them' ? 'Flat iron dinner' : 'Dinner at Padella'}
                         placeholderTextColor="#6B7280"
                         maxLength={80}
                     />
@@ -276,16 +453,72 @@ export default function CreateSplitBillScreen() {
 
                     <View style={styles.sectionHeader}>
                         <Users size={16} color={C.emerald} />
-                        <Text style={styles.sectionTitle}>Participants</Text>
+                        <Text style={styles.sectionTitle}>
+                            {direction === 'i_owe_them' ? 'Who owes them' : 'Participants'}
+                        </Text>
                     </View>
+                    <Text style={styles.sectionHint}>
+                        {direction === 'i_owe_them'
+                            ? `Your row is locked as "You" — add other friends who also owe ${payeeName.trim() || 'this person'}.`
+                            : 'Your row is locked as "You" — add the people who owe you their share.'}
+                    </Text>
+
+                    {/* Add friends with one tap. Toggled friends become participant rows
+                        (linked to their user_id so they get a push notification on create). */}
+                    <FriendPicker
+                        label="Add friends"
+                        selectedUserIds={participants.map((p) => p.friendUserId).filter((id): id is string => !!id)}
+                        onToggle={(uid) => {
+                            setParticipants((prev) => {
+                                const existingIdx = prev.findIndex((p) => p.friendUserId === uid);
+                                if (existingIdx >= 0) {
+                                    // Toggle off — remove the row.
+                                    return prev.filter((_, i) => i !== existingIdx);
+                                }
+                                // Toggle on — auto-populate contact_name from the friend's
+                                // best display name (nickname → full_name → username).
+                                // user_id remains the authoritative link for the notify
+                                // edge fn, so a future nickname change won't orphan the row.
+                                const friend = friendsData.friends.find((f) => f.user_id === uid);
+                                const resolved = friend ? resolveDisplayName(friend, '').trim() : '';
+                                const label = resolved
+                                    ? resolved
+                                    : friend?.username
+                                        ? `@${friend.username}`
+                                        : 'Friend';
+                                // Prefer reusing an empty manual row so the user doesn't
+                                // have to clean up a stray blank field after tapping a
+                                // friend. An "empty" row is one that isn't the locked
+                                // "You" row, isn't already linked to a friend, and has
+                                // no typed name.
+                                const emptyIdx = prev.findIndex(
+                                    (p) => !p.isSelf && !p.friendUserId && p.contactName.trim() === '',
+                                );
+                                if (emptyIdx >= 0) {
+                                    return prev.map((p, i) =>
+                                        i === emptyIdx
+                                            ? { ...p, contactName: label, friendUserId: uid }
+                                            : p,
+                                    );
+                                }
+                                return [...prev, {
+                                    contactName: label,
+                                    amount: '',
+                                    friendUserId: uid,
+                                }];
+                            });
+                        }}
+                        emptyHint="No friends yet — type names manually below or add friends from the Friends tab first."
+                    />
                     {computedParticipants.map((p, i) => (
                         <View key={i} style={styles.participantRow}>
                             <TextInput
-                                style={[styles.input, { flex: 2 }]}
+                                style={[styles.input, { flex: 2 }, p.isSelf && styles.lockedInput]}
                                 value={p.contactName}
                                 onChangeText={(v) => updateParticipant(i, { contactName: v })}
                                 placeholder="Name"
                                 placeholderTextColor="#6B7280"
+                                editable={!p.isSelf}
                             />
                             <TextInput
                                 style={[styles.input, { flex: 1 }]}
@@ -296,17 +529,19 @@ export default function CreateSplitBillScreen() {
                                 keyboardType="decimal-pad"
                                 editable={!evenSplit}
                             />
-                            <Pressable onPress={() => removeParticipant(i)} hitSlop={8}>
-                                <Trash2 size={18} color={C.muted} />
+                            <Pressable onPress={() => removeParticipant(i)} hitSlop={8} disabled={p.isSelf}>
+                                <Trash2 size={18} color={p.isSelf ? C.border : C.muted} />
                             </Pressable>
                         </View>
                     ))}
                     <Pressable style={styles.addBtn} onPress={addParticipant}>
                         <Plus size={16} color={C.emerald} />
-                        <Text style={styles.addBtnText}>Add participant</Text>
+                        <Text style={styles.addBtnText}>
+                            {direction === 'i_owe_them' ? 'Add another debtor' : 'Add participant'}
+                        </Text>
                     </Pressable>
 
-                    {accounts.length > 0 && (
+                    {accounts.length > 0 && direction === 'owed_to_me' && (
                         <>
                             <View style={styles.sectionHeader}>
                                 <Building2 size={16} color={C.emerald} />
@@ -388,4 +623,24 @@ const styles = StyleSheet.create({
     },
     submitBtnText: { color: C.bg, fontSize: 15, fontWeight: '700' },
     submitHelper: { color: C.muted, fontSize: 12, lineHeight: 18, textAlign: 'center', marginTop: -4 },
+    directionRow: { flexDirection: 'row', gap: 8, marginTop: 4 },
+    directionBtn: {
+        flex: 1,
+        backgroundColor: C.surface,
+        borderRadius: 12,
+        padding: 12,
+        borderWidth: 1,
+        borderColor: C.border,
+        gap: 2,
+    },
+    directionBtnActive: {
+        backgroundColor: '#10B98115',
+        borderColor: C.emerald,
+    },
+    directionBtnText: { color: C.text, fontSize: 14, fontWeight: '600' },
+    directionBtnTextActive: { color: C.emerald },
+    directionBtnSub: { color: C.muted, fontSize: 11 },
+    directionBtnSubActive: { color: '#6EE7B7' },
+    sectionHint: { color: C.muted, fontSize: 12, lineHeight: 16, marginTop: 4, marginBottom: 4 },
+    lockedInput: { opacity: 0.7, backgroundColor: C.surfaceAlt },
 });

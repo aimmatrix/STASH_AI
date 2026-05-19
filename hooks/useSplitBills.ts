@@ -3,7 +3,7 @@
 // Lists split bills the user is creator of OR participant in. Supabase
 // realtime keeps it fresh as participants accept/decline/pay.
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { supabase } from '../lib/supabase';
 import { SplitBill, SplitBillParticipant } from '../lib/splitBill';
 
@@ -42,7 +42,7 @@ export function useSplitBills() {
         // so a single SELECT * pulls both.
         const { data: bills, error: billsErr } = await supabase
             .from('split_bills')
-            .select('id, creator_id, title, total_amount, currency, status, invite_code, payee_bank_account_id, created_at, completed_at')
+            .select('id, creator_id, title, total_amount, currency, status, direction, payee_contact_name, invite_code, payee_bank_account_id, created_at, completed_at')
             .order('created_at', { ascending: false });
 
         if (billsErr) {
@@ -56,7 +56,7 @@ export function useSplitBills() {
         if (billIds.length > 0) {
             const { data: pData, error: pErr } = await supabase
                 .from('split_bill_participants')
-                .select('id, split_bill_id, user_id, contact_name, amount_owed, amount_paid, status, payment_method, payment_reference, paid_at, created_at')
+                .select('id, split_bill_id, user_id, contact_name, amount_owed, amount_paid, status, payment_method, payment_reference, paid_at, is_self, created_at, currency_code, amount_owed_local, amount_paid_local, fx_rate_locked')
                 .in('split_bill_id', billIds);
             if (pErr) {
                 console.error('[useSplitBills] participants fetch failed:', pErr);
@@ -81,7 +81,18 @@ export function useSplitBills() {
 
     useEffect(() => { fetchAll(); }, [fetchAll]);
 
-    // Realtime: refresh on any change to bills/participants
+    // Realtime: refresh on any change to bills/participants. Debounced so a
+    // bill create (1 split_bills INSERT + N split_bill_participants INSERTs in
+    // the same transaction) collapses into one refetch.
+    const refetchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const scheduleRefetch = useCallback(() => {
+        if (refetchTimerRef.current) clearTimeout(refetchTimerRef.current);
+        refetchTimerRef.current = setTimeout(() => {
+            refetchTimerRef.current = null;
+            fetchAll(true);
+        }, 400);
+    }, [fetchAll]);
+
     useEffect(() => {
         let cancelled = false;
         let channel: ReturnType<typeof supabase.channel> | null = null;
@@ -92,16 +103,21 @@ export function useSplitBills() {
 
             channel = supabase
                 .channel(`split_bills_${user.id}`)
-                .on('postgres_changes', { event: '*', schema: 'public', table: 'split_bills' }, () => fetchAll(true))
-                .on('postgres_changes', { event: '*', schema: 'public', table: 'split_bill_participants' }, () => fetchAll(true))
+                .on('postgres_changes', { event: '*', schema: 'public', table: 'split_bills' }, scheduleRefetch)
+                .on('postgres_changes', { event: '*', schema: 'public', table: 'split_bill_participants' }, scheduleRefetch)
                 .subscribe();
         })();
 
         return () => {
             cancelled = true;
+            if (refetchTimerRef.current) {
+                clearTimeout(refetchTimerRef.current);
+                refetchTimerRef.current = null;
+            }
             if (channel) supabase.removeChannel(channel);
         };
-    }, [fetchAll]);
+    }, [scheduleRefetch]);
 
-    return { ...state, refresh: () => fetchAll(true) };
+    const refresh = useCallback(() => fetchAll(true), [fetchAll]);
+    return { ...state, refresh };
 }

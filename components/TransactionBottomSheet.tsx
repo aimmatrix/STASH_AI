@@ -163,6 +163,7 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
                         amount: -amountValue,
                         merchant: merchant.trim(),
                         category: selectedCategory,
+                        type: 'expense',
                         created_at: new Date().toISOString(),
                         queued_at: new Date().toISOString(),
                     };
@@ -327,7 +328,7 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
 
                 // Auto-add to subscriptions if category is "Subscriptions"
                 if (selectedCategory === 'Subscriptions') {
-                    console.log('[TxnSheet] Category is Subscriptions — adding to subscriptions table...');
+                    if (__DEV__) console.log('[TxnSheet] Category is Subscriptions — adding to subscriptions table...');
                     try {
                         const today = new Date();
                         const added = await confirmSubscription(
@@ -337,7 +338,7 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
                             today.getDate(),
                             'monthly'
                         );
-                        console.log('[TxnSheet] confirmSubscription result:', added);
+                        if (__DEV__) console.log('[TxnSheet] confirmSubscription result:', added);
                     } catch (subErr) {
                         console.error('[TxnSheet] Failed to auto-add subscription:', subErr);
                         Alert.alert('Note', 'Transaction saved but we couldn\'t auto-detect it as a subscription. You can add it manually in the Subscriptions tab.');

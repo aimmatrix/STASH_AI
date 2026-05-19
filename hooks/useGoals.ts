@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { DeviceEventEmitter } from 'react-native';
 import { DEMO_GOALS, USE_DEMO_DATA } from '../lib/demoData';
-import { GOALS_CHANGED_EVENT } from '../lib/goals';
+import { GOALS_CHANGED_EVENT, type RetentionDays } from '../lib/goals';
 import { scheduleGoalReachedNotification } from '../lib/notificationService';
 import { supabase } from '../lib/supabase';
 
@@ -19,6 +19,10 @@ export interface Goal {
     is_shared: boolean;
     invite_code: string | null;
     currency_code?: string | null;
+    /** Days the goal lingers after completion (NULL = keep forever). Default 30. */
+    retention_after_completion_days?: RetentionDays;
+    /** ISO timestamp the goal was marked complete; null until target is hit. */
+    completed_at?: string | null;
 }
 
 const IS_DEMO = __DEV__ && USE_DEMO_DATA;
@@ -35,6 +39,8 @@ interface GoalRow {
     target_date?: string | null;
     is_shared?: boolean | null;
     invite_code?: string | null;
+    retention_after_completion_days?: number | null;
+    completed_at?: string | null;
 }
 
 interface GoalMembershipRow {
@@ -49,6 +55,7 @@ export function useGoals() {
     const [currencySymbol, setCurrencySymbol] = useState(IS_DEMO ? '£' : '$');
     const [currencyCode, setCurrencyCode] = useState(IS_DEMO ? 'GBP' : 'USD');
     const [viewerUserId, setViewerUserId] = useState<string | null>(null);
+    const [subGoalCounts, setSubGoalCounts] = useState<Record<string, number>>({});
 
     const calculatePercentage = (current: number | null | undefined, target: number | null | undefined): number => {
         const t = Number(target) || 0;
@@ -81,9 +88,11 @@ export function useGoals() {
 
             setViewerUserId(user.id);
 
+            // STEP 1: profile + owned goals + contributor memberships (in parallel).
+            // Owned-goals query filters out sub-goals via .is('parent_goal_id', null).
             const [
                 { data: profile },
-                { data: visibleGoals, error: goalsError },
+                { data: ownedGoals, error: ownedGoalsError },
                 { data: contributorRows, error: contributorError },
             ] = await Promise.all([
                 supabase
@@ -94,12 +103,43 @@ export function useGoals() {
                 supabase
                     .from('goals')
                     .select('*')
+                    .eq('user_id', user.id)
+                    .is('parent_goal_id', null)
                     .order('created_at', { ascending: false }),
                 supabase
                     .from('goal_contributors')
                     .select('goal_id, joined_at')
                     .eq('user_id', user.id),
             ]);
+
+            // STEP 2: joined-shared goals (goals viewer contributes to but does not own).
+            // Also filters out sub-goals via .is('parent_goal_id', null) so a sub-goal
+            // that happens to be visible through contributor membership never appears
+            // as a sibling of its parent in the top-level list.
+            const joinedSharedIds = ((contributorRows as GoalMembershipRow[] | null) || [])
+                .map((row) => row.goal_id);
+
+            let joinedSharedGoals: GoalRow[] = [];
+            if (joinedSharedIds.length > 0) {
+                const { data: sharedRows, error: sharedError } = await supabase
+                    .from('goals')
+                    .select('*')
+                    .in('id', joinedSharedIds)
+                    .neq('user_id', user.id)
+                    .is('parent_goal_id', null);
+
+                if (sharedError) {
+                    console.error('Error fetching joined shared goals:', sharedError);
+                } else {
+                    joinedSharedGoals = (sharedRows as GoalRow[] | null) || [];
+                }
+            }
+
+            const goalsError = ownedGoalsError;
+            const visibleGoals: GoalRow[] = [
+                ...((ownedGoals as GoalRow[] | null) || []),
+                ...joinedSharedGoals,
+            ];
 
             if (profile?.currency_symbol) {
                 setCurrencySymbol(profile.currency_symbol);
@@ -123,7 +163,7 @@ export function useGoals() {
                 ((contributorRows as GoalMembershipRow[] | null) || []).map((row) => [row.goal_id, row.joined_at])
             );
 
-            const allGoals = ((visibleGoals as GoalRow[] | null) || [])
+            const allGoals = (visibleGoals || [])
                 .slice()
                 .sort((a, b) => {
                     const aSortDate = a.user_id === user.id
@@ -152,9 +192,37 @@ export function useGoals() {
                 target_date: goal.target_date || null,
                 is_shared: goal.is_shared || false,
                 invite_code: goal.invite_code || null,
+                // Retention (auto-archive after completion). NULL = forever; default 30 server-side.
+                retention_after_completion_days:
+                    goal.retention_after_completion_days === undefined
+                        ? undefined
+                        : (goal.retention_after_completion_days as RetentionDays),
+                completed_at: goal.completed_at ?? null,
             }));
 
             setGoals(goalsWithPercentage);
+
+            // STEP 3: sub-goal counts per parent (single follow-up query).
+            // Small N, no need for a view/computed column.
+            const parentIds = goalsWithPercentage.map((g) => g.id);
+            const nextCounts: Record<string, number> = {};
+            if (parentIds.length > 0) {
+                const { data: subRows, error: subCountError } = await supabase
+                    .from('goals')
+                    .select('parent_goal_id')
+                    .in('parent_goal_id', parentIds);
+
+                if (subCountError) {
+                    console.error('Error fetching sub-goal counts:', subCountError);
+                } else {
+                    (subRows ?? []).forEach((r: { parent_goal_id: string | null }) => {
+                        if (r.parent_goal_id) {
+                            nextCounts[r.parent_goal_id] = (nextCounts[r.parent_goal_id] ?? 0) + 1;
+                        }
+                    });
+                }
+            }
+            setSubGoalCounts(nextCounts);
         } catch (error) {
             console.error('Error fetching goals:', error);
         } finally {
@@ -303,6 +371,18 @@ export function useGoals() {
     }, [fetchGoals]);
 
     // Realtime backstop: refetch whenever owned goals or shared-goal memberships change.
+    // Debounced so a single user action that touches multiple tables (e.g. a
+    // shared-goal join inserts into goals + goal_contributors + goal_contributions
+    // in one transaction) coalesces into one refetch.
+    const goalsRefetchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const scheduleGoalsRefetch = useCallback(() => {
+        if (goalsRefetchTimerRef.current) clearTimeout(goalsRefetchTimerRef.current);
+        goalsRefetchTimerRef.current = setTimeout(() => {
+            goalsRefetchTimerRef.current = null;
+            fetchGoals(true);
+        }, 400);
+    }, [fetchGoals]);
+
     useEffect(() => {
         if (IS_DEMO || !viewerUserId) return;
 
@@ -311,7 +391,7 @@ export function useGoals() {
             .on(
                 'postgres_changes',
                 { event: '*', schema: 'public', table: 'goals', filter: `user_id=eq.${viewerUserId}` },
-                () => fetchGoals(true),
+                scheduleGoalsRefetch,
             )
             .subscribe();
 
@@ -320,15 +400,19 @@ export function useGoals() {
             .on(
                 'postgres_changes',
                 { event: '*', schema: 'public', table: 'goal_contributors', filter: `user_id=eq.${viewerUserId}` },
-                () => fetchGoals(true),
+                scheduleGoalsRefetch,
             )
             .subscribe();
 
         return () => {
+            if (goalsRefetchTimerRef.current) {
+                clearTimeout(goalsRefetchTimerRef.current);
+                goalsRefetchTimerRef.current = null;
+            }
             supabase.removeChannel(goalsChannel);
             supabase.removeChannel(membershipsChannel);
         };
-    }, [fetchGoals, viewerUserId]);
+    }, [scheduleGoalsRefetch, viewerUserId]);
 
     // For shared goals you joined but do not own, other members update the
     // creator's goal row, so listen to per-goal contribution activity as well.
@@ -347,7 +431,7 @@ export function useGoals() {
                 .on(
                     'postgres_changes',
                     { event: '*', schema: 'public', table: 'goal_contributions', filter: `goal_id=eq.${goalId}` },
-                    () => fetchGoals(true),
+                    scheduleGoalsRefetch,
                 )
                 .subscribe()
         ));
@@ -357,9 +441,9 @@ export function useGoals() {
                 supabase.removeChannel(channel);
             });
         };
-    }, [fetchGoals, goals, viewerUserId]);
+    }, [scheduleGoalsRefetch, goals, viewerUserId]);
 
     const refetch = useCallback(() => fetchGoals(true), [fetchGoals]);
 
-    return { goals, loading, refreshing, currencySymbol, currencyCode, refetch, addSavings, deleteGoal, setTopGoal };
+    return { goals, loading, refreshing, currencySymbol, currencyCode, refetch, addSavings, deleteGoal, setTopGoal, subGoalCounts };
 }
