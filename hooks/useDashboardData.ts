@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { CATEGORY_EMOJIS } from '../constants/Categories';
 import { DEMO_DASHBOARD_DATA, USE_DEMO_DATA } from '../lib/demoData';
 import { scheduleBankTransactionNotification, scheduleBudgetWarning } from '../lib/notificationService';
 import { cacheDashboardData, getCachedDashboardData, getQueue } from '../lib/offlineQueue';
 import { getUpcomingSubscriptionTotal } from '../lib/subscriptionDetector';
 import { supabase } from '../lib/supabase';
+import { isCountableSpend } from '../lib/transactionFilters';
 import { getManualWalletBalance } from '../lib/wallet';
 import { calculateDailySafeToSpend, daysUntilPayday, getPayCycle } from '../utils/payCycle';
 import { shouldUseStretchMode } from '../utils/paydayLogic';
@@ -109,6 +110,10 @@ export function useDashboardData() {
     const [loading, setLoading] = useState(!IS_DEMO);
     const [refreshing, setRefreshing] = useState(false);
     const [error, setError] = useState<string | null>(null);
+    // Keep the user's current currency symbol available to the real-time
+    // transaction-notification listener, which fires outside fetchData scope.
+    // Default '$' is only used until the first successful profile fetch.
+    const currencySymbolRef = useRef<string>('$');
 
     const fetchData = useCallback(async (isRefreshing = false) => {
         if (IS_DEMO) return; // Demo mode — skip all network calls
@@ -191,6 +196,7 @@ export function useDashboardData() {
             // Default income to 0 if not set, with explicit Number() casting
             monthlyIncome = Number((profile as any)?.monthly_income) || 0;
             currencySymbol = (profile as any)?.currency_symbol || '$';
+            currencySymbolRef.current = currencySymbol;
             const currencyCode = (profile as any)?.currency_code || 'USD';
             if (__DEV__) console.log(`[DashboardData] Fetched currency: ${currencyCode} (${currencySymbol})`);
             monthlyBudget = Number((profile as any)?.monthly_budget) || 0;
@@ -270,7 +276,7 @@ export function useDashboardData() {
                 supabase
                     .from('bank_accounts')
                     .select(
-                        'id, account_type, balance_minor, available_credit_minor, credit_limit_minor, payment_due_date, minimum_payment_minor, account_name, is_manual, is_hidden',
+                        'id, account_type, balance_minor, available_credit_minor, credit_limit_minor, payment_due_date, minimum_payment_minor, account_name, card_name, is_manual, is_hidden',
                     )
                     .eq('user_id', user.id)
                     .eq('is_hidden', false),
@@ -293,6 +299,7 @@ export function useDashboardData() {
                 payment_due_date: string | null;
                 minimum_payment_minor: number | null;
                 account_name: string | null;
+                card_name: string | null;
                 is_manual: boolean | null;
                 is_hidden: boolean | null;
             };
@@ -358,14 +365,16 @@ export function useDashboardData() {
             const cycleTransactions = allTransactions.filter(t => new Date(t.created_at) >= payCycle.cycleStart);
             const monthTransactions = allTransactions.filter(t => new Date(t.created_at) >= startOfMonth);
 
-            // Calculate Total Spent This Month (sum of negative amounts)
-            // Note: Transactions are stored as negative for spending (e.g. -12.50)
+            // Calculate Total Spent This Month (sum of real outflows).
+            // Exclude internal pot/goal transfers — those are already accounted
+            // for via totalLocked / totalGoalContributions, so counting them as
+            // "spend" double-deducts the same move (bug: "money moved twice").
             const totalSpentThisMonth = monthTransactions
-                .filter(t => Number(t.amount) < 0)
+                .filter(isCountableSpend)
                 .reduce((sum, t) => sum + Math.abs(Number(t.amount)), 0);
 
             const totalSpentThisPayCycle = cycleTransactions
-                .filter(t => Number(t.amount) < 0)
+                .filter(isCountableSpend)
                 .reduce((sum, t) => sum + Math.abs(Number(t.amount)), 0);
 
             // Calculate Today's Spending
@@ -373,7 +382,7 @@ export function useDashboardData() {
             today.setHours(0, 0, 0, 0);
 
             const todaySpending = allTransactions
-                .filter(t => new Date(t.created_at) >= today && Number(t.amount) < 0)
+                .filter(t => new Date(t.created_at) >= today && isCountableSpend(t))
                 .reduce((sum, t) => sum + Math.abs(Number(t.amount)), 0);
 
             const acctNameById = new Map(bankRows.map(b => [b.id, b.account_name?.trim() || null]));
@@ -435,15 +444,26 @@ export function useDashboardData() {
                 : calculateDailySafeToSpend(monthlyBudget, totalSpentThisPayCycle, todaySpending, daysRemaining);
 
             const daysDivSts = isStretchMode ? Math.max(1, stretchHorizonDays) : Math.max(1, daysRemaining);
-            const pagerAccountTypes = new Set(['TRANSACTION', 'SAVINGS', 'CREDIT_CARD']);
-            const pagerAccountsSorted = bankRows
-                .filter(a => pagerAccountTypes.has(a.account_type))
+            // Show one page per credit card first, then linked cash accounts, then a final "Total"
+            // page that sums every per-account daily safe-to-spend. Credit cards lead so the user
+            // can swipe through their cards (the user-reported use case).
+            const cardsFirst = bankRows
+                .filter(a => a.account_type === 'CREDIT_CARD')
+                .sort((a, b) => {
+                    const ma = a.is_manual ? 1 : 0;
+                    const mb = b.is_manual ? 1 : 0;
+                    if (ma !== mb) return ma - mb;
+                    return (a.account_name || a.card_name || '').localeCompare(b.account_name || b.card_name || '');
+                });
+            const cashAccounts = bankRows
+                .filter(a => a.account_type === 'TRANSACTION' || a.account_type === 'SAVINGS')
                 .sort((a, b) => {
                     const ma = a.is_manual ? 1 : 0;
                     const mb = b.is_manual ? 1 : 0;
                     if (ma !== mb) return ma - mb;
                     return (a.account_name || '').localeCompare(b.account_name || '');
                 });
+            const pagerAccountsSorted = [...cardsFirst, ...cashAccounts];
             let accountsStsSum = 0;
             const accountPages: SafeToSpendPagerPage[] = [];
             for (const acc of pagerAccountsSorted) {
@@ -453,16 +473,22 @@ export function useDashboardData() {
                         : Number(acc.balance_minor ?? 0);
                 const sts = Math.max(0, minorBase / 100 / daysDivSts);
                 accountsStsSum += sts;
+                const fallbackName = acc.account_type === 'CREDIT_CARD'
+                    ? (acc.card_name?.trim() || 'Card')
+                    : 'Account';
                 accountPages.push({
                     id: acc.id,
-                    label: acc.account_name?.trim() || 'Account',
+                    label: acc.account_name?.trim() || fallbackName,
                     amount: sts,
                 });
             }
-            const safeToSpendDisplayTotal = safeToSpend + accountsStsSum;
+            // Total = sum of every per-account daily safe-to-spend. This replaces the prior
+            // `safeToSpend + accountsStsSum` total, which double-counted wallet cash that is
+            // already inside the per-account balances.
+            const safeToSpendDisplayTotal = accountsStsSum > 0 ? accountsStsSum : safeToSpend;
             const safeToSpendPages: SafeToSpendPagerPage[] | undefined =
                 accountPages.length > 0
-                    ? [{ id: 'total', label: 'Total', amount: safeToSpendDisplayTotal }, ...accountPages]
+                    ? [{ id: 'total', label: 'Total · all accounts', amount: safeToSpendDisplayTotal }, ...accountPages]
                     : undefined;
 
             // Yesterday's Safe to Spend — used to show a trend arrow on the dashboard
@@ -681,7 +707,20 @@ export function useDashboardData() {
 
     // Real-time listener: refetch whenever transactions change so safe-to-spend
     // updates immediately after logging or reviewing a transaction.
-    // User is fetched first so the channel is filtered to this user only.
+    //
+    // Debounced so a TrueLayer sync that lands 100+ transactions in a few
+    // seconds collapses into ONE dashboard refetch at the end of the burst.
+    // Without this, each INSERT scheduled its own fetchData(true) which
+    // visibly jittered the dashboard for ~5–10s after every bank link.
+    const refetchDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const scheduleDebouncedRefetch = useCallback(() => {
+        if (refetchDebounceRef.current) clearTimeout(refetchDebounceRef.current);
+        refetchDebounceRef.current = setTimeout(() => {
+            refetchDebounceRef.current = null;
+            fetchData(true);
+        }, 400);
+    }, [fetchData]);
+
     useEffect(() => {
         let channel: ReturnType<typeof supabase.channel> | null = null;
 
@@ -693,17 +732,26 @@ export function useDashboardData() {
                     'postgres_changes',
                     { event: '*', schema: 'public', table: 'transactions', filter: `user_id=eq.${user.id}` },
                     (payload: any) => {
-                        // Notify for bank-imported transactions (is_verified=false on INSERT)
+                        // Notify for ANY bank-imported transaction (has bank_account_id).
+                        // Previously gated on is_verified=false but bank-imported rows
+                        // now default to is_verified=true (M2 fix) so the old gate
+                        // stopped firing entirely. This includes internal pot
+                        // transfers (category='Manual Stash') so the user gets a
+                        // confirmation that "the move you just made in your bank
+                        // was picked up by Stash AI".
                         if (
                             payload.eventType === 'INSERT' &&
-                            payload.new?.is_verified === false &&
+                            payload.new?.bank_account_id != null &&
                             payload.new?.amount != null
                         ) {
-                            const { id, description, merchant, amount } = payload.new;
-                            const label = description || merchant || 'Unknown';
-                            scheduleBankTransactionNotification(id, label, Number(amount), '$').catch(() => {});
+                            const { id, description, merchant, amount, category } = payload.new;
+                            const isInternal = category === 'Manual Stash' || category === 'Goal';
+                            const label = isInternal
+                                ? `Transfer · ${(merchant?.trim() || description?.trim() || 'Pot')}`
+                                : (merchant?.trim() || description?.trim() || 'New transaction');
+                            scheduleBankTransactionNotification(id, label, Number(amount), currencySymbolRef.current).catch(() => {});
                         }
-                        fetchData(true);
+                        scheduleDebouncedRefetch();
                     }
                 )
                 .on(
@@ -715,14 +763,20 @@ export function useDashboardData() {
                         filter: `user_id=eq.${user.id}`,
                     },
                     () => {
-                        fetchData(true);
+                        scheduleDebouncedRefetch();
                     },
                 )
                 .subscribe();
         });
 
-        return () => { if (channel) supabase.removeChannel(channel); };
-    }, [fetchData]);
+        return () => {
+            if (refetchDebounceRef.current) {
+                clearTimeout(refetchDebounceRef.current);
+                refetchDebounceRef.current = null;
+            }
+            if (channel) supabase.removeChannel(channel);
+        };
+    }, [scheduleDebouncedRefetch]);
 
     const refetch = useCallback(() => fetchData(true), [fetchData]);
 

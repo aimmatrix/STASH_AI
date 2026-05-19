@@ -1,0 +1,351 @@
+/**
+ * Tests for app/goal-chat/[id].tsx (GoalChatScreen).
+ *
+ * Coverage:
+ *  - empty-state copy when messages=[] and not loading
+ *  - own (right, bubbleOwn) vs other (left, bubbleOther) bubble alignment
+ *  - deriveDisplayName: first-token only for non-own, "You" for own
+ *  - upsell visibility: capped=true + non-Pro → visible; capped=false → hidden;
+ *    capped=true + Pro (canScrollFullChatHistory true) → hidden
+ *  - send-error rollback: Alert.alert fires + input restored
+ */
+
+import React from 'react';
+import { Alert } from 'react-native';
+import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
+
+// ---------- Mock holders (mutable across tests) ----------
+const mockGoalChat: {
+    messages: any[];
+    loading: boolean;
+    loadingOlder: boolean;
+    sending: boolean;
+    hasMore: boolean;
+    capped: boolean;
+    error: any;
+    send: jest.Mock;
+    loadOlder: jest.Mock;
+    refetch: jest.Mock;
+} = {
+    messages: [],
+    loading: false,
+    loadingOlder: false,
+    sending: false,
+    hasMore: false,
+    capped: false,
+    error: null,
+    send: jest.fn().mockResolvedValue(undefined),
+    loadOlder: jest.fn().mockResolvedValue(undefined),
+    refetch: jest.fn().mockResolvedValue(undefined),
+};
+
+const mockAuth: { current: { id: string } | null } = { current: { id: 'me' } };
+
+let mockCanScrollFull = false;
+
+// ---------- expo-router ----------
+jest.mock('expo-router', () => ({
+    useLocalSearchParams: () => ({ id: 'goal-1' }),
+    useRouter: () => ({ back: jest.fn() }),
+}));
+
+// ---------- lucide-react-native ----------
+// Mirror every icon the screen imports — leaving one out makes the
+// css-interop wrapper crash with "Cannot read properties of undefined
+// (reading 'displayName')" before render even reaches our assertions.
+jest.mock('lucide-react-native', () => ({
+    BookOpen: () => null,
+    Bot: () => null,
+    ChevronLeft: () => null,
+    Crown: () => null,
+    Send: () => null,
+}));
+
+// ---------- safe-area-context ----------
+jest.mock('react-native-safe-area-context', () => {
+    const React = require('react');
+    const { View } = require('react-native');
+    return {
+        SafeAreaView: ({ children }: { children: React.ReactNode }) => <View>{children}</View>,
+        useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
+    };
+});
+
+// ---------- AuthContext ----------
+jest.mock('../context/AuthContext', () => ({
+    useAuth: () => ({ user: mockAuth.current }),
+}));
+
+// ---------- useGoalChat ----------
+jest.mock('../hooks/useGoalChat', () => ({
+    useGoalChat: () => mockGoalChat,
+}));
+
+// ---------- subscription ----------
+jest.mock('../lib/subscription', () => ({
+    canScrollFullChatHistory: jest.fn(() => Promise.resolve(mockCanScrollFull)),
+}));
+
+// ---------- supabase ----------
+jest.mock('../lib/supabase', () => {
+    const goalsQuery = {
+        select: jest.fn().mockReturnThis(),
+        eq: jest.fn().mockReturnThis(),
+        maybeSingle: jest.fn().mockResolvedValue({ data: { name: 'Trip to Tokyo' }, error: null }),
+        // goal_chat_views upsert path: screen now bumps last_viewed_at on
+        // mount + on every new message (chat-list unread counter accuracy).
+        upsert: jest.fn().mockReturnValue(Promise.resolve({ data: null, error: null })),
+    };
+    // Stub realtime channel — useGroupTyping subscribes to a broadcast channel
+    // on mount. Without this, the chat screen render crashes with
+    // "supabase.channel is not a function" before any assertion runs.
+    const channelStub = {
+        on: jest.fn().mockReturnThis(),
+        subscribe: jest.fn().mockReturnThis(),
+        unsubscribe: jest.fn().mockResolvedValue(undefined),
+        send: jest.fn().mockResolvedValue(undefined),
+    };
+    return {
+        supabase: {
+            from: jest.fn((_table: string) => goalsQuery),
+            // get_member_profiles RPC — chat screen calls this instead of querying
+            // the profiles table directly (profiles RLS is owner-only).
+            rpc: jest.fn((fn: string, _args: unknown) => {
+                if (fn === 'get_member_profiles') {
+                    return Promise.resolve({
+                        data: [
+                            { id: 'them', nickname: null, username: 'sarahj', avatar_url: null },
+                            { id: 'me', nickname: null, username: 'me42', avatar_url: null },
+                        ],
+                        error: null,
+                    });
+                }
+                return Promise.resolve({ data: null, error: null });
+            }),
+            channel: jest.fn(() => channelStub),
+            removeChannel: jest.fn().mockResolvedValue(undefined),
+        },
+    };
+});
+
+// ---------- IMPORT under test (after mocks!) ----------
+import GoalChatScreen, { deriveDisplayName, deriveInitials } from '../app/goal-chat/[id]';
+
+function resetMockGoalChat() {
+    mockGoalChat.messages = [];
+    mockGoalChat.loading = false;
+    mockGoalChat.loadingOlder = false;
+    mockGoalChat.sending = false;
+    mockGoalChat.hasMore = false;
+    mockGoalChat.capped = false;
+    mockGoalChat.error = null;
+    mockGoalChat.send = jest.fn().mockResolvedValue(undefined);
+    mockGoalChat.loadOlder = jest.fn().mockResolvedValue(undefined);
+    mockGoalChat.refetch = jest.fn().mockResolvedValue(undefined);
+}
+
+beforeEach(() => {
+    resetMockGoalChat();
+    mockAuth.current = { id: 'me' };
+    mockCanScrollFull = false;
+    jest.clearAllMocks();
+});
+
+describe('deriveDisplayName', () => {
+    it('returns the first token of full_name when no nickname/username', () => {
+        expect(deriveDisplayName({ id: 'x', nickname: null, username: null, full_name: 'Sarah Johnson', name: null, avatar_url: null })).toBe('Sarah');
+    });
+
+    it('falls back to name field when full_name + username are empty', () => {
+        expect(deriveDisplayName({ id: 'x', nickname: null, username: null, full_name: null, name: 'Alex Pope', avatar_url: null })).toBe('Alex');
+    });
+
+    it('returns "Member" when profile is null or all name fields blank', () => {
+        expect(deriveDisplayName(null)).toBe('Member');
+        expect(deriveDisplayName({ id: 'x', nickname: null, username: null, full_name: '   ', name: '   ', avatar_url: null })).toBe('Member');
+    });
+
+    it('collapses whitespace and uses first token only', () => {
+        expect(deriveDisplayName({ id: 'x', nickname: null, username: null, full_name: '  Maria   Anne   Lopez  ', name: null, avatar_url: null })).toBe('Maria');
+    });
+
+    it('prefers nickname over username and full_name', () => {
+        expect(deriveDisplayName({ id: 'x', nickname: 'Crash', username: 'crashb', full_name: 'Sarah Johnson', name: null, avatar_url: null })).toBe('Crash');
+    });
+
+    it('prefers username over full_name when nickname is missing', () => {
+        expect(deriveDisplayName({ id: 'x', nickname: null, username: 'sarahj', full_name: 'Sarah Johnson', name: null, avatar_url: null })).toBe('sarahj');
+    });
+});
+
+describe('deriveInitials', () => {
+    it('returns single uppercase letter for one-word names', () => {
+        expect(deriveInitials('Sarah')).toBe('S');
+    });
+    it('returns first+last initials for multi-word names', () => {
+        expect(deriveInitials('Sarah Johnson')).toBe('SJ');
+        expect(deriveInitials('Maria Anne Lopez')).toBe('ML');
+    });
+    it('returns ? when name is empty', () => {
+        expect(deriveInitials('')).toBe('?');
+        expect(deriveInitials('   ')).toBe('?');
+    });
+});
+
+describe('GoalChatScreen — empty state', () => {
+    it('renders "Be the first to say something about <goalName>" when messages=[] and loading=false', async () => {
+        mockGoalChat.messages = [];
+        mockGoalChat.loading = false;
+        const { findByText } = render(<GoalChatScreen />);
+        // Wait for goalName fetch to populate
+        await findByText(/Be the first to say something about Trip to Tokyo/);
+    });
+});
+
+describe('GoalChatScreen — bubble alignment', () => {
+    it('renders own bubble with own testID and other bubble with other testID', async () => {
+        mockGoalChat.messages = [
+            { id: 'm1', goal_id: 'goal-1', sender_id: 'me', body: 'hello from me', created_at: '2026-05-16T10:00:00Z' },
+            { id: 'm2', goal_id: 'goal-1', sender_id: 'them', body: 'hi back', created_at: '2026-05-16T09:00:00Z' },
+        ];
+        const { findByTestId } = render(<GoalChatScreen />);
+        await findByTestId('bubble-own');
+        await findByTestId('bubble-other');
+    });
+});
+
+describe('GoalChatScreen — sender avatar', () => {
+    it('renders an Image for non-own messages when senderProfile.avatar_url is set', async () => {
+        const { Image } = require('react-native');
+        const supabaseMock = require('../lib/supabase').supabase;
+        // Override the get_member_profiles mock for this single test so the
+        // "them" profile has an avatar URL.
+        (supabaseMock.rpc as jest.Mock).mockImplementation((fn: string) => {
+            if (fn === 'get_member_profiles') {
+                return Promise.resolve({
+                    data: [
+                        {
+                            id: 'them',
+                            nickname: null,
+                            username: 'sarahj',
+                            avatar_url:
+                                'https://inilmwnucqhxdnznlidt.supabase.co/storage/v1/object/public/avatars/them/avatar-1.jpg',
+                        },
+                    ],
+                    error: null,
+                });
+            }
+            return Promise.resolve({ data: null, error: null });
+        });
+        mockGoalChat.messages = [
+            { id: 'm1', goal_id: 'goal-1', sender_id: 'them', body: 'hi', created_at: '2026-05-16T09:00:00Z' },
+        ];
+        const screen = render(<GoalChatScreen />);
+        await screen.findByTestId('bubble-other');
+        await waitFor(() => {
+            const images = screen.UNSAFE_getAllByType(Image);
+            // At least one Image is rendered for the sender avatar.
+            expect(images.length).toBeGreaterThan(0);
+            expect(images[0].props.source).toEqual({
+                uri:
+                    'https://inilmwnucqhxdnznlidt.supabase.co/storage/v1/object/public/avatars/them/avatar-1.jpg',
+            });
+        });
+    });
+
+    it('falls back to initials when senderProfile.avatar_url is null', async () => {
+        const supabaseMock = require('../lib/supabase').supabase;
+        // Restore the default mock — the previous test in this describe
+        // overrode mockImplementation, and jest.clearAllMocks() in beforeEach
+        // only clears call history, not the implementation.
+        (supabaseMock.rpc as jest.Mock).mockImplementation((fn: string) => {
+            if (fn === 'get_member_profiles') {
+                return Promise.resolve({
+                    data: [
+                        { id: 'them', nickname: null, username: 'sarahj', avatar_url: null },
+                        { id: 'me', nickname: null, username: 'me42', avatar_url: null },
+                    ],
+                    error: null,
+                });
+            }
+            return Promise.resolve({ data: null, error: null });
+        });
+        mockGoalChat.messages = [
+            { id: 'm1', goal_id: 'goal-1', sender_id: 'them', body: 'hi', created_at: '2026-05-16T09:00:00Z' },
+        ];
+        const screen = render(<GoalChatScreen />);
+        await screen.findByTestId('bubble-other');
+        // Initials letter (first letter of "sarahj" → "S") should be present.
+        await screen.findByText('S');
+    });
+});
+
+describe('GoalChatScreen — Pro upsell visibility', () => {
+    it('renders upsell when capped=true and viewer is non-Pro (canScrollFullChatHistory=false)', async () => {
+        mockGoalChat.messages = [
+            { id: 'm1', goal_id: 'goal-1', sender_id: 'them', body: 'x', created_at: '2026-05-16T10:00:00Z' },
+        ];
+        mockGoalChat.capped = true;
+        mockCanScrollFull = false;
+        const { findByTestId } = render(<GoalChatScreen />);
+        await findByTestId('pro-upsell');
+    });
+
+    it('does NOT render upsell when capped=false (even when non-Pro)', async () => {
+        mockGoalChat.messages = [
+            { id: 'm1', goal_id: 'goal-1', sender_id: 'them', body: 'x', created_at: '2026-05-16T10:00:00Z' },
+        ];
+        mockGoalChat.capped = false;
+        mockCanScrollFull = false;
+        const { queryByTestId, findByTestId } = render(<GoalChatScreen />);
+        // Wait for a deterministic element to render so the async effects settle.
+        await findByTestId('bubble-other');
+        await waitFor(() => {
+            expect(queryByTestId('pro-upsell')).toBeNull();
+        });
+    });
+
+    it('does NOT render upsell when capped=true but viewer is Pro (canScrollFullChatHistory=true)', async () => {
+        mockGoalChat.messages = [
+            { id: 'm1', goal_id: 'goal-1', sender_id: 'them', body: 'x', created_at: '2026-05-16T10:00:00Z' },
+        ];
+        mockGoalChat.capped = true;
+        mockCanScrollFull = true;
+        const { queryByTestId, findByTestId } = render(<GoalChatScreen />);
+        await findByTestId('bubble-other');
+        await waitFor(() => {
+            expect(queryByTestId('pro-upsell')).toBeNull();
+        });
+    });
+});
+
+describe('GoalChatScreen — send-error rollback', () => {
+    it('restores input value and fires Alert.alert when send() rejects', async () => {
+        const alertSpy = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+        mockGoalChat.send = jest.fn().mockRejectedValue(new Error('network down'));
+        mockGoalChat.messages = [];
+
+        const { getByTestId, findByTestId } = render(<GoalChatScreen />);
+        const input = await findByTestId('chat-composer-input');
+        const sendBtn = getByTestId('chat-send-button');
+
+        await act(async () => {
+            fireEvent.changeText(input, 'hello world');
+        });
+
+        await act(async () => {
+            fireEvent.press(sendBtn);
+        });
+
+        await waitFor(() => {
+            expect(mockGoalChat.send).toHaveBeenCalledWith('hello world');
+            expect(alertSpy).toHaveBeenCalledWith('Could not send', 'network down');
+        });
+
+        // Input should be restored after rollback
+        const refreshedInput = getByTestId('chat-composer-input');
+        expect(refreshedInput.props.value).toBe('hello world');
+
+        alertSpy.mockRestore();
+    });
+});

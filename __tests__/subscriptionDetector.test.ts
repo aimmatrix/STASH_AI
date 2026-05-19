@@ -44,12 +44,16 @@ const { supabase } = require('../lib/supabase') as {
 // ---------------------------------------------------------------------------
 
 function makeTxChain(data: any[]) {
+  // Chain in detectRecurringPayments: .from('transactions').select(...).eq(...).lt(...).not(...).gte(...).order(...)
+  // .not() excludes internal pot/goal transfers from recurring detection.
   return {
     select: jest.fn().mockReturnValue({
       eq: jest.fn().mockReturnValue({
         lt: jest.fn().mockReturnValue({
-          gte: jest.fn().mockReturnValue({
-            order: jest.fn().mockResolvedValue({ data, error: null }),
+          not: jest.fn().mockReturnValue({
+            gte: jest.fn().mockReturnValue({
+              order: jest.fn().mockResolvedValue({ data, error: null }),
+            }),
           }),
         }),
       }),

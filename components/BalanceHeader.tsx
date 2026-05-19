@@ -1,11 +1,12 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Eye, EyeOff, Minus, Pencil, TrendingDown, TrendingUp } from 'lucide-react-native';
-import React, { useEffect, useState } from 'react';
+import React, { memo, useEffect, useRef, useState } from 'react';
 import {
     Animated,
     Dimensions,
     NativeScrollEvent,
     NativeSyntheticEvent,
+    Platform,
     Pressable,
     ScrollView,
     StyleSheet,
@@ -13,6 +14,7 @@ import {
     View,
 } from 'react-native';
 import { formatMoney, type CurrencyCode } from '../constants/Currencies';
+import { HiddenAmount } from './HiddenAmount';
 
 const BALANCE_HIDDEN_KEY = 'balance_hidden';
 
@@ -37,7 +39,7 @@ interface BalanceHeaderProps {
     safeToSpendPages?: SafeToSpendPage[];
 }
 
-export const BalanceHeader = ({
+const BalanceHeaderImpl = ({
     safeToSpend,
     walletBalance,
     heroBalanceAmount,
@@ -50,10 +52,11 @@ export const BalanceHeader = ({
     safeToSpendPages,
 }: BalanceHeaderProps) => {
     const [isBalanceHidden, setIsBalanceHidden] = useState(false);
-    const [slideWidth, setSlideWidth] = useState(0);
+    const [containerWidth, setContainerWidth] = useState(0);
     const [pageIdx, setPageIdx] = useState(0);
+    const scrollRef = useRef<ScrollView | null>(null);
 
-    const windowWidth = Dimensions.get('window').width - 48;
+    const fallbackWidth = Dimensions.get('window').width - 48;
     const pagerActive = safeToSpendPages != null && safeToSpendPages.length > 1;
     const pages = pagerActive ? safeToSpendPages : null;
 
@@ -87,17 +90,49 @@ export const BalanceHeader = ({
     const showTrend = !pagerActive && !isStretchMode && yesterdaySafeToSpend !== undefined;
 
     const heroDisplayed = heroBalanceAmount ?? walletBalance;
-    const pageWidth = slideWidth > 0 ? slideWidth : windowWidth;
+    const pageWidth = containerWidth > 0 ? containerWidth : fallbackWidth;
+
+    const updatePageFromOffset = (offsetX: number) => {
+        const lastIdx = (pages?.length ?? 1) - 1;
+        const idx = Math.min(Math.max(Math.round(offsetX / Math.max(pageWidth, 1)), 0), lastIdx);
+        setPageIdx((prev) => (prev === idx ? prev : idx));
+    };
 
     const onPagerScrollEnd = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
-        const idx = Math.round(e.nativeEvent.contentOffset.x / Math.max(pageWidth, 1));
-        setPageIdx(Math.min(Math.max(idx, 0), (pages?.length ?? 1) - 1));
+        updatePageFromOffset(e.nativeEvent.contentOffset.x);
+    };
+
+    // On web, mouse / trackpad scroll never fires onMomentumScrollEnd or
+    // onScrollEndDrag, so onScroll is the only signal we get for dot updates.
+    // On iOS/Android the momentum/drag-end events cover us — running setPageIdx
+    // on every onScroll frame (~60Hz) caused dashboard jitter during pager swipe
+    // because each call rolls a parent re-render through the nested ScrollView.
+    const onPagerScroll = Platform.OS === 'web'
+        ? (e: NativeSyntheticEvent<NativeScrollEvent>) => {
+            updatePageFromOffset(e.nativeEvent.contentOffset.x);
+        }
+        : undefined;
+
+    const goToPage = (idx: number) => {
+        const lastIdx = (pages?.length ?? 1) - 1;
+        const clamped = Math.min(Math.max(idx, 0), lastIdx);
+        setPageIdx(clamped);
+        scrollRef.current?.scrollTo({ x: clamped * pageWidth, animated: true });
     };
 
     const displayedAmount = pagerActive && pages ? pages[pageIdx]?.amount ?? safeToSpend : safeToSpend;
 
     return (
-        <View style={styles.container}>
+        <View
+            style={styles.container}
+            onLayout={(e) => {
+                const w = e.nativeEvent.layout.width;
+                // Guard against react-native-web's runaway-content-width measurement
+                // for horizontal ScrollView descendants: anything north of the device
+                // width is a feedback loop, not a real measurement.
+                if (w > 0 && w < fallbackWidth + 200) setContainerWidth(w);
+            }}
+        >
             <View style={styles.safeToSpendRow}>
                 <Text style={styles.safeToSpendLabel}>
                     {isStretchMode ? 'Stretch / day' : 'Daily Safe to Spend'}
@@ -125,42 +160,57 @@ export const BalanceHeader = ({
             {pagerActive && pages ? (
                 <>
                     <ScrollView
+                        ref={scrollRef}
                         horizontal
                         pagingEnabled
                         showsHorizontalScrollIndicator={false}
-                        onLayout={(e) => setSlideWidth(e.nativeEvent.layout.width)}
+                        onScroll={onPagerScroll}
                         onMomentumScrollEnd={onPagerScrollEnd}
-                        style={styles.pageScroll}
+                        onScrollEndDrag={onPagerScrollEnd}
+                        scrollEventThrottle={onPagerScroll ? 16 : 32}
+                        decelerationRate="fast"
+                        nestedScrollEnabled
+                        style={[styles.pageScroll, { width: pageWidth }]}
                         contentContainerStyle={styles.pageScrollInner}
                     >
                         {pages.map((p) => (
                             <View key={p.id} style={[styles.pageItem, { width: pageWidth }]}>
                                 <Text style={styles.pageCaption}>{p.label}</Text>
-                                <Animated.Text
-                                    style={[
-                                        styles.safeToSpendAmount,
-                                        { color: p.amount < 0 ? '#EF4444' : '#10B981' },
-                                    ]}
-                                    numberOfLines={1}
-                                    adjustsFontSizeToFit
-                                    minimumFontScale={0.35}
-                                >
-                                    {isBalanceHidden ? '••••••' : formatMoney(p.amount, currencyCode as CurrencyCode)}
-                                </Animated.Text>
+                                {isBalanceHidden ? (
+                                    <HiddenAmount currencyCode={currencyCode} variant="hero" />
+                                ) : (
+                                    <Animated.Text
+                                        style={[
+                                            styles.safeToSpendAmount,
+                                            { color: p.amount < 0 ? '#EF4444' : '#10B981' },
+                                        ]}
+                                        numberOfLines={1}
+                                        adjustsFontSizeToFit
+                                        minimumFontScale={0.35}
+                                    >
+                                        {formatMoney(p.amount, currencyCode as CurrencyCode)}
+                                    </Animated.Text>
+                                )}
                             </View>
                         ))}
                     </ScrollView>
                     {pages.length > 1 ? (
                         <View style={styles.dotsRow}>
                             {pages.map((p, idx) => (
-                                <View
+                                <Pressable
                                     key={p.id}
+                                    onPress={() => goToPage(idx)}
+                                    hitSlop={8}
+                                    accessibilityRole="button"
+                                    accessibilityLabel={`Show ${p.label}`}
                                     style={[styles.dot, idx === pageIdx ? styles.dotActive : null]}
                                 />
                             ))}
                         </View>
                     ) : null}
                 </>
+            ) : isBalanceHidden ? (
+                <HiddenAmount currencyCode={currencyCode} variant="hero" />
             ) : (
                 <Animated.Text
                     style={[
@@ -171,7 +221,7 @@ export const BalanceHeader = ({
                     adjustsFontSizeToFit
                     minimumFontScale={0.4}
                 >
-                    {isBalanceHidden ? '••••••' : formatMoney(displayedAmount, currencyCode as CurrencyCode)}
+                    {formatMoney(displayedAmount, currencyCode as CurrencyCode)}
                 </Animated.Text>
             )}
 
@@ -182,9 +232,16 @@ export const BalanceHeader = ({
             )}
 
             <View style={styles.rawBalanceRow}>
-                <Text style={styles.rawBalanceText}>
-                    Total Balance: {isBalanceHidden ? '••••••' : formatMoney(heroDisplayed, currencyCode as CurrencyCode)}
-                </Text>
+                {isBalanceHidden ? (
+                    <View style={styles.rawBalanceHiddenRow}>
+                        <Text style={styles.rawBalanceText}>Total Balance:</Text>
+                        <HiddenAmount currencyCode={currencyCode} variant="inline" />
+                    </View>
+                ) : (
+                    <Text style={styles.rawBalanceText}>
+                        Total Balance: {formatMoney(heroDisplayed, currencyCode as CurrencyCode)}
+                    </Text>
+                )}
                 <Pressable
                     hitSlop={12}
                     onPress={onEditWallet}
@@ -199,6 +256,12 @@ export const BalanceHeader = ({
         </View>
     );
 };
+
+// Memoize so dashboard re-renders (e.g. from unrelated state changes — modals,
+// realtime listeners, focus refetches) don't replay the BalanceHeader subtree.
+// Props are scalars + the safeToSpendPages array reference; the dashboard hook
+// already keeps pages stable across identical refetches.
+export const BalanceHeader = memo(BalanceHeaderImpl);
 
 const styles = StyleSheet.create({
     container: {
@@ -227,6 +290,11 @@ const styles = StyleSheet.create({
         width: '100%',
         maxWidth: '100%',
         alignSelf: 'stretch',
+        // ScrollView is greedy in RN new arch and ignores `height` style —
+        // use flexGrow/flexShrink: 0 + height to actually constrain it.
+        flexGrow: 0,
+        flexShrink: 0,
+        height: 100,
     },
     pageScrollInner: {
         alignItems: 'flex-start',
@@ -235,6 +303,7 @@ const styles = StyleSheet.create({
         alignItems: 'center',
         justifyContent: 'flex-start',
         paddingHorizontal: 8,
+        height: 100,
     },
     pageCaption: {
         fontSize: 13,
@@ -245,7 +314,8 @@ const styles = StyleSheet.create({
     dotsRow: {
         flexDirection: 'row',
         gap: 6,
-        marginTop: 8,
+        marginTop: -4,
+        marginBottom: 8,
         justifyContent: 'center',
     },
     dot: {
@@ -262,6 +332,9 @@ const styles = StyleSheet.create({
         fontSize: 64,
         fontWeight: '800',
         fontFamily: 'Inter_700Bold',
+        // Explicit lineHeight prevents adjustsFontSizeToFit from reserving
+        // outsized vertical space during the layout pass on iOS.
+        lineHeight: 72,
         marginBottom: 12,
     },
     stretchSubtitle: {
@@ -286,6 +359,11 @@ const styles = StyleSheet.create({
         color: '#888888',
         fontSize: 14,
         fontFamily: 'Inter_400Regular',
+    },
+    rawBalanceHiddenRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 6,
     },
     editBtn: {
         padding: 4,

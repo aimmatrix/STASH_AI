@@ -97,11 +97,25 @@ export const AIWhisper = forwardRef<AIWhisperRef, BudgetInsightCardProps>(({
         ).start();
     }, [pulseAnim]);
 
+    // Scalar-only deps: the recentTransactions / categoryBudgets / goals
+    // arrays come in as fresh references on every dashboard refetch (real-time
+    // listener fires dozens of times during a TrueLayer sync), so depending on
+    // them directly caused the whisper to re-fetch and the dashboard to jitter
+    // for several seconds after bank link. The actual content fetch reads the
+    // current props out of closure at call time, which is what we want.
     useFocusEffect(
         useCallback(() => {
             fetchInsight(false);
             // eslint-disable-next-line react-hooks/exhaustive-deps
-        }, [monthlyBudget, weeklySpending, recentTransactions, currencySymbol, startPulse, categoryBudgets, goals, primaryIntent])
+        }, [
+            monthlyBudget,
+            weeklySpending,
+            currencySymbol,
+            primaryIntent,
+            recentTransactions.length,
+            categoryBudgets.length,
+            goals.length,
+        ])
     );
 
     useImperativeHandle(ref, () => ({

@@ -3,6 +3,16 @@
 > Chronological action log. Hooks and AI append to this file automatically.
 > Old sessions are consolidated by the daemon weekly.
 
+| 2026-05-19 | v2 launch prep: dashboard jitter root-causes fixed — (1) BalanceHeader nested horizontal ScrollView now memoized and onScroll setPageIdx is web-only (native momentum handles it), eliminating 60Hz state updates inside the parent vertical ScrollView; (2) AIWhisper useFocusEffect deps reduced to scalars + array lengths so realtime transaction inserts during bank-sync no longer re-trigger Gemini call; (3) useDashboardData realtime listener now debounces fetchData(true) over a 400ms window so a TrueLayer sync burst collapses into ONE refetch. Pre-existing test failures repaired: subscriptionDetector chain mock missing `.not()`; goalChatScreen mock missing `BookOpen`/`Bot` icons, `supabase.channel`, and `from(...).upsert`. deriveDisplayName now first-token-only when falling back from full_name/name to match the chat-bubble contract. Verified via xcodebuild MCP: clean build on iPhone 17 sim (iOS 26.4), app launched, dashboard renders all sections (Safe-to-Spend pager with 7 dots, AI Whisper, Cards, UK Tax, May Review, Cashflow, grid, Subscriptions, Split bills). | components/BalanceHeader.tsx, components/AIWhisper.tsx, hooks/useDashboardData.ts, app/goal-chat/[id].tsx, __tests__/subscriptionDetector.test.ts, __tests__/goalChatScreen.test.tsx | TS clean, 331/331 tests pass, sim build SUCCEEDED in 92s | ~14000 |
+
+| 03:14 | Task 5: Extended AuthContext with username, usernameLastChangedAt, refreshProfile | context/AuthContext.tsx | TS clean, 282 tests pass, commit 7b3052f | ~800 |
+
+| --:-- | Plan 02-09: appended canCreateSubGoal (D-12) + canScrollFullChatHistory (D-13) Pro-gate helpers | lib/subscription.ts | grep verify pass, success criteria count=2, no existing code touched | ~400 |
+
+| 2026-05-14 | Created + applied username_foundation migration: citext extension, profiles.username→CITEXT, format CHECK, partial UNIQUE index, username_last_changed_at col, username_reserved table, check_username_available RPC, set_username RPC | supabase/migrations/20260525000000_username_foundation.sql | success — applied to inilmwnucqhxdnznlidt, committed 134c50a | ~3200 |
+
+| 2026-05-13 | Split bills: FX for join-split preview + dashboard SplitBillCard (aggregates bills in user's profile currency via open.er-api.com); SplitBillActivityCard dual settlement + viewer lines; inverse rate fallback in fetchRatesBillToUser | lib/splitBillConversion.ts, SplitBillCard.tsx, SplitBillActivityCard.tsx, app/join-split/[code].tsx | cross-currency split bills usable on dashboard/join | ~800 |
+
 | 2026-04-29 | Apple 3.1.2(c) fix: added Terms of Use + Privacy Policy links + subscription disclosure paragraph to App Store description in APP_STORE_LISTING.md | APP_STORE_LISTING.md | metadata-only fix, no code changes needed | ~200 |
 
 ## Session: 2026-05-07 — V2 milestone planning (gsd-new-milestone) + main→v2 merge
@@ -1741,3 +1751,2116 @@
 | 15:28 | Edited lib/solon/reactiveScan.ts | inline fix | ~6 |
 | 15:28 | Edited lib/solon/loadSpendContext.ts | inline fix | ~6 |
 | 15:28 | Edited __tests__/irregularIncome.test.ts | inline fix | ~6 |
+| 15:29 | Session end: 11 writes across 9 files (LEGAL_SUBPROCESSORS.md, PRIVACY_POLICY.md, paydayLogic.ts, chat.tsx, useChatContext.ts) | 11 reads | ~91108 tok |
+| 15:43 | Session end: 11 writes across 9 files (LEGAL_SUBPROCESSORS.md, PRIVACY_POLICY.md, paydayLogic.ts, chat.tsx, useChatContext.ts) | 16 reads | ~93868 tok |
+| 16:01 | Session end: 11 writes across 9 files (LEGAL_SUBPROCESSORS.md, PRIVACY_POLICY.md, paydayLogic.ts, chat.tsx, useChatContext.ts) | 18 reads | ~94582 tok |
+
+## Session: 2026-05-11 16:08
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+
+## Session: 2026-05-11 16:51
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+
+## Session: 2026-05-11 16:58
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+
+## Session: 2026-05-11 16:58
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+
+## Session: 2026-05-11 16:58
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+| 16:58 | Created lib/splitBill.ts | — | ~1029 |
+| 16:58 | Created lib/splitBill.ts | — | ~1796 |
+| 16:58 | Created lib/splitBill.ts | — | ~1727 |
+| 16:59 | Created lib/splitBill.ts | — | ~1867 |
+| 16:59 | Session end: 4 writes across 1 files (splitBill.ts) | 3 reads | ~7291 tok |
+| 17:00 | Created app/split-bill/create.tsx | — | ~4615 |
+| 17:05 | Fixed split-bill create/share UX failure visibility | app/split-bill/create.tsx, .wolf/buglog.json | Alerts/logging/share navigation hardened; tsc passed | ~12800 |
+| 17:00 | Created lib/inviteLinks.ts | — | ~1150 |
+| 17:01 | Created hooks/useEdgeFunctionError.ts | — | ~1365 |
+| 17:01 | Edited hooks/useEdgeFunctionError.ts | inline fix | ~26 |
+| 17:01 | Created app/join/[code].tsx | — | ~642 |
+| 17:01 | Edited app/_layout.tsx | 1→6 lines | ~90 |
+| 17:02 | Edited app/_layout.tsx | CSS: https, PENDING_SPLIT_INVITE_KEY | ~168 |
+| 17:02 | Edited app.json | 3→7 lines | ~54 |
+| 17:02 | Edited app.json | expanded (+17 lines) | ~187 |
+
+## Session: 2026-05-11 — Issue #1 Split Bill "Create & share" no-op (parallel work)
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+| — | Diagnosed root cause: supabase-js `functions.invoke` swallows JSON error body (generic "non-2xx" message) → 402 from `requireProUser` looks like silent failure to user. | (analysis) | Found 3 contributing causes: opaque error, Pro gate, keyboard-hidden alerts. | ~3000 |
+| — | Issued Cursor #1 (UX in create.tsx), Cursor #2 (invoke wrapper in lib/splitBill.ts), Codex (edge fn hardening + deploy). | (prompts) | Running in parallel. | — |
+| — | My scope: architectural — universal HTTPS invite links + Pro paywall auto-route + new error-handler hook. Zero file overlap with Cursor/Codex. | lib/inviteLinks.ts, hooks/useEdgeFunctionError.ts, app/join/[code].tsx, app/_layout.tsx, app.json | All NEW files + 2 additive edits. tsc passes. | ~4000 |
+| 17:03 | Session end: 13 writes across 7 files (splitBill.ts, create.tsx, inviteLinks.ts, useEdgeFunctionError.ts, [code].tsx) | 7 reads | ~23369 tok |
+| 17:03 | Session end: 13 writes across 7 files (splitBill.ts, create.tsx, inviteLinks.ts, useEdgeFunctionError.ts, [code].tsx) | 7 reads | ~23369 tok |
+| 17:11 | Created supabase/functions/splitbill-create/index.ts | — | ~2508 |
+| 17:12 | Session end: 14 writes across 8 files (splitBill.ts, create.tsx, inviteLinks.ts, useEdgeFunctionError.ts, [code].tsx) | 10 reads | ~25877 tok |
+| 17:14 | Edited lib/splitBill.ts | added 2 condition(s) | ~664 |
+| 17:14 | Edited lib/splitBill.ts | Error() → EdgeFunctionError() | ~569 |
+| 17:14 | Edited app/split-bill/create.tsx | added 2 import(s) | ~85 |
+| 17:14 | Edited app/split-bill/create.tsx | modified CreateSplitBillScreen() | ~51 |
+| 17:14 | Edited app/split-bill/create.tsx | modified catch() | ~191 |
+| 17:15 | Session end: 19 writes across 8 files (splitBill.ts, create.tsx, inviteLinks.ts, useEdgeFunctionError.ts, [code].tsx) | 10 reads | ~33972 tok |
+| 17:16 | Session end: 19 writes across 8 files (splitBill.ts, create.tsx, inviteLinks.ts, useEdgeFunctionError.ts, [code].tsx) | 10 reads | ~33972 tok |
+| 17:17 | Session end: 19 writes across 8 files (splitBill.ts, create.tsx, inviteLinks.ts, useEdgeFunctionError.ts, [code].tsx) | 10 reads | ~33972 tok |
+| 17:21 | Session end: 19 writes across 8 files (splitBill.ts, create.tsx, inviteLinks.ts, useEdgeFunctionError.ts, [code].tsx) | 10 reads | ~33972 tok |
+| 01:28 | Session end: 19 writes across 8 files (splitBill.ts, create.tsx, inviteLinks.ts, useEdgeFunctionError.ts, [code].tsx) | 13 reads | ~83457 tok |
+| 01:30 | Session end: 19 writes across 8 files (splitBill.ts, create.tsx, inviteLinks.ts, useEdgeFunctionError.ts, [code].tsx) | 13 reads | ~83457 tok |
+
+## Session: 2026-05-12 01:33
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+
+## Session: 2026-05-12 01:33
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+| 01:33 | Created lib/regionService.ts | — | ~1058 |
+| 01:33 | Created app/(tabs)/index.tsx | — | ~22529 |
+| 01:33 | Created context/RegionProvider.tsx | — | ~364 |
+| 01:33 | Created app/(tabs)/index.tsx | — | ~22542 |
+| 01:33 | Created app/(tabs)/index.tsx | — | ~22557 |
+| 01:33 | Created app/(tabs)/index.tsx | — | ~22679 |
+| 01:33 | Created app/(tabs)/index.tsx | — | ~22720 |
+| 01:34 | Created hooks/useUserRegion.ts | — | ~493 |
+| 01:34 | Created app/(tabs)/index.tsx | — | ~22715 |
+| 01:34 | Created app/(tabs)/profile.tsx | — | ~27034 |
+| 01:34 | Created app/(tabs)/profile.tsx | — | ~27049 |
+| 01:34 | Created app/(tabs)/profile.tsx | — | ~27070 |
+| 01:34 | Created components/UkTaxCard.tsx | — | ~1309 |
+| 01:34 | Created components/UkTaxCard.tsx | — | ~1320 |
+| 01:34 | Created components/UkTaxCard.tsx | — | ~1327 |
+| 01:34 | Created lib/tax/compliance.ts | — | ~911 |
+| 01:34 | Created app/_layout.tsx | — | ~6476 |
+| 01:34 | Created app/(tabs)/profile.tsx | — | ~27087 |
+| 01:34 | Session end: 18 writes across 8 files (regionService.ts, index.tsx, RegionProvider.tsx, useUserRegion.ts, profile.tsx) | 8 reads | ~313164 tok |
+| 01:34 | Session end: 18 writes across 8 files (regionService.ts, index.tsx, RegionProvider.tsx, useUserRegion.ts, profile.tsx) | 8 reads | ~313164 tok |
+| 01:35 | Edited app/uk-tax.tsx | added 2 condition(s) | ~437 |
+| 01:35 | Edited app/uk-tax.tsx | added optional chaining | ~393 |
+| 01:35 | Edited app/uk-tax.tsx | expanded (+32 lines) | ~489 |
+| 01:35 | Edited app/uk-tax.tsx | expanded (+26 lines) | ~547 |
+| 01:35 | Edited app/uk-tax.tsx | expanded (+15 lines) | ~378 |
+| 01:36 | Edited app/uk-tax.tsx | expanded (+34 lines) | ~722 |
+| 01:36 | Edited app/uk-tax.tsx | expanded (+26 lines) | ~467 |
+| 01:36 | Edited app/uk-tax.tsx | expanded (+121 lines) | ~731 |
+| 01:36 | Edited app/uk-tax.tsx | 2→2 lines | ~28 |
+
+## Session: 2026-05-12 — Issue #2 UK Tax compliance + region gating (parallel)
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+| — | Diagnosed: dashboard gate uses `currencyCode === 'GBP'` (currency ≠ region); profile entry has NO gate; /uk-tax route has NO gate; Atlas system prompt mentions UK tax helper unconditionally. Compliance gaps: no "not tax advice" disclaimer, Scotland silently falls back to E/W/NI bands, no tax-year-ending warning, marriage allowance eligibility not surfaced, pension treatment ambiguous. | (analysis) | Found 4 broken gates + 7 compliance gaps. | ~3500 |
+| — | Issued Cursor #1 (architectural: regionService + RegionProvider + useUserRegion hook + lib/tax/compliance.ts), Cursor #2 (gate at 3 entry points), Codex (profiles.region_code migration + gemini-proxy region-aware system prompt). | (prompts) | All shipped. | — |
+| — | My scope (tedious): compliance copy + disclaimers in app/uk-tax.tsx. Added sticky disclaimer banner, England/Wales/NI vs Scotland radio, Scotland-unsupported warning, tax-year-ending warning (March 1 → April 5), Marriage Allowance + Student Loan eligibility links, "Add to chat" disclaimer subtext, bottom Assumptions block. All copy sourced from lib/tax/compliance.ts (Cursor #1's registry) so future edits stay in one place. tsc clean. | app/uk-tax.tsx | ~250 lines of disclaimers + banners + 8 HMRC links. | ~5000 |
+| 01:37 | Session end: 27 writes across 9 files (regionService.ts, index.tsx, RegionProvider.tsx, useUserRegion.ts, profile.tsx) | 10 reads | ~318267 tok |
+| — | Deployed: applied 20260517000000_profiles_region.sql via Supabase MCP (db push blocked by 54 pre-existing migrations drift — flagged for separate cleanup). Verified region_code/region_source/region_updated_at columns live. Deployed gemini-proxy edge function via supabase CLI. | DB + edge fn | Issue #2 fully shipped to prod. | ~800 |
+| 01:48 | Session end: 27 writes across 9 files (regionService.ts, index.tsx, RegionProvider.tsx, useUserRegion.ts, profile.tsx) | 10 reads | ~318267 tok |
+| 01:55 | Created components/DebtBottomSheet.tsx | — | ~3631 |
+| 01:56 | Edited app/(tabs)/index.tsx | added 1 import(s) | ~43 |
+| 01:56 | Edited app/(tabs)/index.tsx | 2→3 lines | ~44 |
+| 01:56 | Edited app/(tabs)/index.tsx | expanded (+12 lines) | ~135 |
+| 01:56 | Edited app/(tabs)/index.tsx | expanded (+10 lines) | ~280 |
+| 01:56 | Edited app/(tabs)/index.tsx | expanded (+16 lines) | ~443 |
+| 01:56 | Edited app/(tabs)/index.tsx | expanded (+25 lines) | ~261 |
+| 01:58 | Created lib/edgeFunctions.ts | — | ~1513 |
+| 01:58 | Edited hooks/useCashflowSummary.ts | 3→3 lines | ~50 |
+| 01:58 | Edited hooks/useCashflowSummary.ts | modified catch() | ~217 |
+| 01:58 | Edited supabase/functions/cashflow-summary/index.ts | added 1 condition(s) | ~288 |
+| 01:59 | Edited app/cashflow.tsx | added 1 import(s) | ~84 |
+| 01:59 | Edited app/cashflow.tsx | 4→5 lines | ~58 |
+| 01:59 | Edited app/cashflow.tsx | Error() → handleEdgeError() | ~228 |
+| 01:59 | Edited app/cashflow.tsx | 2→2 lines | ~15 |
+| 02:00 | Edited components/TransactionBottomSheet.tsx | CSS: failed, message | ~289 |
+| 02:01 | Edited components/TransactionBottomSheet.tsx | CSS: style, style | ~395 |
+| 02:03 | Created components/SolonImpulseModal.tsx | — | ~3722 |
+| 02:03 | Edited app/(tabs)/index.tsx | added 1 import(s) | ~64 |
+| 02:03 | Edited app/(tabs)/index.tsx | 3→4 lines | ~65 |
+| 02:03 | Edited app/(tabs)/index.tsx | expanded (+12 lines) | ~225 |
+| 02:03 | Edited app/(tabs)/index.tsx | 1→6 lines | ~85 |
+| 02:04 | Edited app/(tabs)/index.tsx | expanded (+25 lines) | ~197 |
+| 02:05 | Edited app/split-bill/create.tsx | inline fix | ~20 |
+| 02:05 | Edited app/split-bill/create.tsx | modified CreateSplitBillScreen() | ~196 |
+| 02:05 | Edited components/ActivityModal.tsx | added 1 import(s) | ~132 |
+| 02:06 | Edited components/ActivityModal.tsx | modified ActivityModal() | ~763 |
+| 02:06 | Edited components/ActivityModal.tsx | expanded (+22 lines) | ~205 |
+| 02:06 | Edited components/TransactionBottomSheet.tsx | added 1 import(s) | ~80 |
+| 02:06 | Edited components/TransactionBottomSheet.tsx | 6→8 lines | ~127 |
+| 02:06 | Edited components/TransactionBottomSheet.tsx | added 1 condition(s) | ~391 |
+| 02:07 | Edited components/TransactionBottomSheet.tsx | CSS: checked, flex | ~592 |
+| 02:07 | Edited components/TransactionBottomSheet.tsx | expanded (+28 lines) | ~246 |
+| 02:09 | Created components/onboarding/OnboardingLinkCardStep.tsx | — | ~2126 |
+| 02:09 | Edited components/onboarding/OnboardingFlow.tsx | added 1 import(s) | ~35 |
+| 02:09 | Edited components/onboarding/OnboardingFlow.tsx | 1→2 lines | ~38 |
+| 02:09 | Edited components/onboarding/OnboardingFlow.tsx | modified if() | ~222 |
+| 02:09 | Edited components/onboarding/OnboardingFlow.tsx | added error handling | ~459 |
+| 02:11 | Created components/CreditCardDashboardCard.tsx | — | ~1885 |
+| 02:11 | Edited components/CreditCardDashboardCard.tsx | 2→2 lines | ~46 |
+| 02:11 | Edited app/(tabs)/index.tsx | added 1 import(s) | ~88 |
+| 02:12 | Edited app/(tabs)/index.tsx | 8→13 lines | ~178 |
+
+## Session: 2026-05-12 overnight — Issues #3–#9 autonomous fix run
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+| — | #3 Add Debt: new DebtBottomSheet (pots row goal_type='debt_payoff', balance/APR/min-payment), secondary "+ Debt" FAB pill above the primary "+" FAB. Refetches dashboard on save. | components/DebtBottomSheet.tsx, app/(tabs)/index.tsx | Commit 73e90aa | ~6000 |
+| — | #4 Cashflow: extracted invokeEdgeFunction + EdgeFunctionError to lib/edgeFunctions.ts. Edge fn now returns `{error,code:'pro_required'}` at 402 (was demoting to 401). useCashflowSummary + app/cashflow.tsx use the new wrapper and useEdgeFunctionError so 402 routes to /upgrade. Deployed to inilmwnucqhxdnznlidt. | lib/edgeFunctions.ts, hooks/useCashflowSummary.ts, app/cashflow.tsx, supabase/functions/cashflow-summary/index.ts | Commit dc9b9e8, deployed | ~5500 |
+| — | #5 Log expense: bare `catch {}` was swallowing every downstream throw → users saw "An unexpected error occurred". Now logs + surfaces err.message. Also converted Insufficient Funds from hard block to confirm-prompt ("Over your tracked balance, log it anyway?"). | components/TransactionBottomSheet.tsx | Commit f427e5a | ~2000 |
+| — | #6 Solon Impulsive: new SolonImpulseModal pre-spend prompt (item + amount + category). Reuses existing useSolonPreCheck + SolonVerdictCard. "Discuss" CTA pushes /chat?solonImpulse=... with seeded message. Tertiary "⚖ Impulse?" FAB pill above the Debt FAB. | components/SolonImpulseModal.tsx, app/(tabs)/index.tsx | Commit ec9f13b | ~5000 |
+| — | #7 Split bill UX: app/split-bill/create.tsx reads ?merchant=...&amount=... query params and pre-fills title + total. ActivityModal: each outflow row has a "Split" pill that routes there. TransactionBottomSheet: "Split this with others" toggle that saves the expense first, then hands off with prefilled values. | app/split-bill/create.tsx, components/ActivityModal.tsx, components/TransactionBottomSheet.tsx | Commit 435c0bb | ~5500 |
+| — | #8 Onboarding Link Card: new OnboardingLinkCardStep interstitial shown after plan-review save, before paywall. Two actions: "Connect a bank/card" (TrueLayer Open Banking via connectTrueLayer) or "Skip for now". Re-checks Pro after the step before showing paywall. | components/onboarding/OnboardingLinkCardStep.tsx, components/onboarding/OnboardingFlow.tsx | Commit 78ccedb | ~4500 |
+| — | #9 Credit card dashboard entry: new CreditCardDashboardCard. Empty state CTA "Add a credit card" routes to /connected-accounts. Connected state lists card accounts (filtered via isCreditCard) with per-row tap → /credit-card/<id> and an "Add card" pill. No manual PAN entry path — deliberate PCI scope decision. | components/CreditCardDashboardCard.tsx, app/(tabs)/index.tsx | Commit 0046eea | ~3500 |
+| — | All 9 issues from the user's list now shipped. tsc --noEmit clean. 7 atomic commits on v2-deploy branch. Cashflow edge fn deployed to prod. | (verification) | Ready for user review | — |
+| 02:13 | Session end: 69 writes across 21 files (regionService.ts, index.tsx, RegionProvider.tsx, useUserRegion.ts, profile.tsx) | 22 reads | ~403429 tok |
+| 11:11 | Session end: 69 writes across 21 files (regionService.ts, index.tsx, RegionProvider.tsx, useUserRegion.ts, profile.tsx) | 22 reads | ~403429 tok |
+| 11:12 | Session end: 69 writes across 21 files (regionService.ts, index.tsx, RegionProvider.tsx, useUserRegion.ts, profile.tsx) | 22 reads | ~403429 tok |
+
+## Session: 2026-05-12 12:31
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+| 12:35 | Edited app/(tabs)/two.tsx | inline fix | ~23 |
+| 12:35 | Edited app/(tabs)/two.tsx | 3→3 lines | ~30 |
+| 12:35 | Edited app/(tabs)/two.tsx | 7→7 lines | ~47 |
+| 12:35 | Edited app/(tabs)/index.tsx | modified NOTE() | ~109 |
+| 12:36 | Edited app/(tabs)/index.tsx | 4→3 lines | ~36 |
+| 12:36 | Edited app/(tabs)/index.tsx | modified if() | ~76 |
+| 12:36 | Edited app/(tabs)/index.tsx | 7→6 lines | ~53 |
+| 12:36 | Edited app/(tabs)/index.tsx | 7→6 lines | ~46 |
+| 12:37 | Edited app/(tabs)/spending.tsx | inline fix | ~23 |
+| 12:37 | Edited app/(tabs)/spending.tsx | 5→4 lines | ~64 |
+| 12:37 | Edited app/(tabs)/spending.tsx | 9→8 lines | ~88 |
+| 12:37 | Edited app/(tabs)/goals/index.tsx | inline fix | ~23 |
+| 12:37 | Edited app/(tabs)/goals/index.tsx | 4→3 lines | ~26 |
+| 12:37 | Edited app/(tabs)/goals/index.tsx | 5→4 lines | ~46 |
+| 12:38 | Edited app/(tabs)/goals/[id].tsx | inline fix | ~23 |
+| 12:38 | Edited app/(tabs)/goals/[id].tsx | 5→4 lines | ~33 |
+| 12:38 | Edited app/(tabs)/goals/[id].tsx | 5→4 lines | ~29 |
+| 12:38 | Edited app/(tabs)/goals/[id].tsx | 5→4 lines | ~56 |
+| 12:38 | Edited app/(tabs)/goals/[id].tsx | 7→6 lines | ~47 |
+| 12:39 | Edited app/_layout.tsx | 1→4 lines | ~70 |
+| 12:40 | Ported bug-244 v1 fix into v2-deploy | (tabs)/{index,two,spending,goals/index,goals/[id]}.tsx, _layout.tsx | tsc clean, 210/210 jest pass (1 pre-existing expo-modules-core setup failure) | ~1.2k |
+| 12:41 | Session end: 20 writes across 5 files (two.tsx, index.tsx, spending.tsx, [id].tsx, _layout.tsx) | 7 reads | ~65295 tok |
+
+## Session: 2026-05-12 14:33
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+| 14:43 | Created supabase/migrations/20260518000000_pots_debt_strategy.sql | — | ~411 |
+| 14:44 | Edited hooks/useDashboardData.ts | 7→9 lines | ~71 |
+| 14:44 | Edited hooks/useDashboardData.ts | expanded (+16 lines) | ~192 |
+| 14:44 | Edited hooks/useDashboardData.ts | inline fix | ~43 |
+| 14:44 | Edited hooks/useDashboardData.ts | added nullish coalescing | ~614 |
+| 14:44 | Edited hooks/useDashboardData.ts | pots() → totalLocked() | ~85 |
+| 14:44 | Edited hooks/useDashboardData.ts | 25→27 lines | ~249 |
+| 14:44 | Edited hooks/useDashboardData.ts | 5→9 lines | ~166 |
+| 14:45 | Edited lib/solon/reactiveScan.ts | inline fix | ~32 |
+| 14:45 | Edited lib/solon/loadSpendContext.ts | inline fix | ~32 |
+| 14:45 | Edited hooks/useChatContext.ts | 5→7 lines | ~116 |
+| 14:45 | Edited app/(tabs)/chat.tsx | 4→5 lines | ~71 |
+| 14:45 | Edited lib/simulator.ts | 6→8 lines | ~112 |
+| 14:45 | Edited app/(tabs)/spending.tsx | 5→9 lines | ~133 |
+| 14:46 | Edited hooks/useAchievements.ts | 5→6 lines | ~82 |
+| 14:46 | Edited lib/subscription.ts | 7→10 lines | ~97 |
+| 14:46 | Created components/DebtSummaryCard.tsx | — | ~2906 |
+| 14:47 | Edited components/DebtSummaryCard.tsx | 3→3 lines | ~54 |
+| 14:47 | Edited components/DebtSummaryCard.tsx | inline fix | ~15 |
+| 14:47 | Edited components/DebtSummaryCard.tsx | inline fix | ~16 |
+| 14:47 | Edited components/DebtSummaryCard.tsx | inline fix | ~56 |
+| 14:47 | Edited app/(tabs)/index.tsx | added 1 import(s) | ~39 |
+| 14:47 | Edited app/(tabs)/index.tsx | expanded (+11 lines) | ~316 |
+| 14:48 | Edited app/(tabs)/index.tsx | 4→6 lines | ~118 |
+| 14:48 | Edited components/DebtBottomSheet.tsx | CSS: strategy | ~148 |
+| 14:48 | Edited app/(tabs)/profile.tsx | — | ~0 |
+| 14:48 | Edited app/(tabs)/profile.tsx | removed 6 lines | ~11 |
+| 14:49 | Edited lib/demoData.ts | 8→10 lines | ~100 |
+| 14:52 | Created .v2-prompts/codex-cashflow.md | — | ~1847 |
+| 14:53 | Created .v2-prompts/cursor-1-web-stability.md | — | ~2354 |
+| 14:54 | Created .v2-prompts/cursor-2-credit-card-and-goals.md | — | ~3246 |
+
+## Session: 2026-05-12 — V2 debt rework + parallel-agent task split
+
+**Hardest task (me) shipped:** Debt pots no longer corrupt net worth. Schema gains `pots.strategy` (avalanche|snowball, NOT NULL for debt). `useDashboardData` filters debt out of `totalLocked` and subtracts `totalDebt` from `totalBalance`. Every other pot consumer (`spending.tsx`, `chat.tsx`, `useChatContext`, `useAchievements`, `lib/simulator`, `lib/solon/*`, `lib/subscription::canCreatePot`) now `.neq('goal_type','debt_payoff')`. New `DebtSummaryCard` on dashboard Recent Activity with per-debt avalanche/snowball toggle that persists to `pots.strategy`. Roadmap deleted: `app/roadmap.tsx`, `components/{RoadmapScreen,ComingSoonCarousel,EarlyAccessBanner,FeatureCard}.tsx` + the profile usage. `tsc --noEmit` clean.
+
+**Parallel work dispatched** (prompts in `.v2-prompts/`):
+- Codex: cashflow Pro-gate + edge function robustness
+- Cursor 1: bottom-sheet web shim (`currentlyFocusedInput`) + cross-platform delete confirm in pots/goals + pot withdraw reason step
+- Cursor 2: manual credit-card tracking + goal withdraw (personal + shared) + activity render
+
+File ownership boundaries explicit in each prompt to prevent overlap.
+| 14:57 | Session end: 31 writes across 18 files (20260518000000_pots_debt_strategy.sql, useDashboardData.ts, reactiveScan.ts, loadSpendContext.ts, useChatContext.ts) | 22 reads | ~187964 tok |
+
+## Session: 2026-05-12 14:59
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+
+## Session: 2026-05-12 15:00
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+| 15:00 | Created lib/web/bottomSheetShim.ts | — | ~133 |
+| 15:00 | Created lib/withdrawalReasons.ts | — | ~58 |
+| 15:00 | Created lib/webConfirm.ts | — | ~306 |
+| 15:00 | Created components/WithdrawConfirmSheet.tsx | — | ~1789 |
+| 15:00 | Created components/WithdrawConfirmSheet.tsx | — | ~1742 |
+| 15:00 | Created app/_layout.tsx | — | ~6547 |
+| 15:00 | Created lib/analytics.ts | — | ~944 |
+| 15:00 | Created components/WithdrawConfirmSheet.tsx | — | ~1743 |
+| 15:01 | Created app/(tabs)/spending.tsx | — | ~8335 |
+| 15:01 | Created app/(tabs)/spending.tsx | — | ~8356 |
+| 15:01 | Created app/(tabs)/spending.tsx | — | ~8373 |
+| 15:01 | Created app/(tabs)/spending.tsx | — | ~8399 |
+| 15:01 | Created app/(tabs)/spending.tsx | — | ~8832 |
+| 15:01 | Created app/(tabs)/spending.tsx | — | ~8833 |
+| 15:01 | Created app/(tabs)/spending.tsx | — | ~8917 |
+| 15:01 | Created app/(tabs)/spending.tsx | — | ~8858 |
+| 15:01 | Created app/(tabs)/goals/index.tsx | — | ~7530 |
+| 15:01 | Created app/(tabs)/goals/index.tsx | — | ~7558 |
+| 15:01 | Created app/(tabs)/goals/index.tsx | — | ~7559 |
+| 15:01 | Created __tests__/manualCreditCards.test.ts | — | ~770 |
+| 15:02 | Created __tests__/sharedGoalWithdraw.test.ts | — | ~232 |
+| 15:02 | Created app/(tabs)/spending.tsx | — | ~8878 |
+| 15:02 | Created app/(tabs)/spending.tsx | — | ~8899 |
+| 15:02 | Created app/(tabs)/spending.tsx | — | ~8912 |
+| 15:02 | Created app/(tabs)/spending.tsx | — | ~8920 |
+| 15:02 | Created lib/web/bottomSheetShim.ts | — | ~136 |
+| 15:02 | Created app/(tabs)/spending.tsx | — | ~8914 |
+| 15:03 | Created lib/manualCreditCards.ts | — | ~1137 |
+| 15:03 | Created lib/sharedGoalWithdraw.ts | — | ~218 |
+| 15:03 | Session end: 29 writes across 12 files (bottomSheetShim.ts, withdrawalReasons.ts, webConfirm.ts, WithdrawConfirmSheet.tsx, _layout.tsx) | 30 reads | ~244240 tok |
+| 15:04 | Created components/ManualCreditCardForm.tsx | — | ~5204 |
+| 15:04 | Created app/credit-card/manual/new.tsx | — | ~54 |
+| 15:05 | Created app/credit-card/manual/[id].tsx | — | ~107 |
+| 15:05 | Created supabase/migrations/20260518000001_manual_credit_cards.sql | — | ~806 |
+| 15:05 | Created lib/banking/trueLayer.ts | — | ~2129 |
+| 15:05 | Created hooks/useBankConnections.ts | — | ~1164 |
+| 15:06 | Created app/connected-accounts.tsx | — | ~9860 |
+| 15:06 | Created app/connected-accounts.tsx | — | ~10068 |
+| 15:06 | Created app/connected-accounts.tsx | — | ~10193 |
+| 15:06 | Created components/CreditCardDashboardCard.tsx | — | ~1867 |
+| 15:07 | Created app/credit-card/[id].tsx | — | ~16487 |
+| 15:07 | Created app/credit-card/[id].tsx | — | ~16664 |
+| 15:07 | Created app/credit-card/[id].tsx | — | ~16691 |
+| 15:08 | Created app/credit-card/[id].tsx | — | ~16772 |
+| 15:08 | Created hooks/useGoalWithdrawals.ts | — | ~5052 |
+| 15:09 | Created hooks/useGoalWithdrawals.ts | — | ~5071 |
+| 15:09 | Created components/GoalWithdrawModal.tsx | — | ~7067 |
+| 15:09 | Created app/(tabs)/goals/[id].tsx | — | ~22118 |
+| 15:09 | Created app/(tabs)/goals/[id].tsx | — | ~22177 |
+| 15:09 | Created app/(tabs)/goals/[id].tsx | — | ~22514 |
+| 15:10 | Created app/(tabs)/goals/[id].tsx | — | ~22557 |
+| 15:10 | Created app/(tabs)/goals/[id].tsx | — | ~22634 |
+| 15:10 | Created app/(tabs)/goals/[id].tsx | — | ~23021 |
+| 15:10 | Created app/(tabs)/goals/[id].tsx | — | ~23811 |
+| 15:11 | Created app/(tabs)/goals/[id].tsx | — | ~24002 |
+| 15:12 | Created supabase/migrations/20260518000002_shared_goal_withdraw.sql | — | ~2143 |
+| 15:12 | Created lib/goals.ts | — | ~220 |
+| 15:18 | Verified manual-card/shared-withdraw helper tests passed and `npx tsc --noEmit --skipLibCheck` clean; noted TrueLayer sync still needs a provider/manual guard before production manual-card cron safety is complete. | — | ~0 |
+| 15:15 | Created components/ManualCreditCardForm.tsx | — | ~5244 |
+| 15:17 | Session end: 57 writes across 24 files (bottomSheetShim.ts, withdrawalReasons.ts, webConfirm.ts, WithdrawConfirmSheet.tsx, _layout.tsx) | 37 reads | ~560148 tok |
+| 15:20 | Session end: 57 writes across 24 files (bottomSheetShim.ts, withdrawalReasons.ts, webConfirm.ts, WithdrawConfirmSheet.tsx, _layout.tsx) | 37 reads | ~560148 tok |
+| 15:26 | Session end: 57 writes across 24 files (bottomSheetShim.ts, withdrawalReasons.ts, webConfirm.ts, WithdrawConfirmSheet.tsx, _layout.tsx) | 37 reads | ~560148 tok |
+| 15:29 | Session end: 57 writes across 24 files (bottomSheetShim.ts, withdrawalReasons.ts, webConfirm.ts, WithdrawConfirmSheet.tsx, _layout.tsx) | 37 reads | ~560148 tok |
+| 15:30 | Session end: 57 writes across 24 files (bottomSheetShim.ts, withdrawalReasons.ts, webConfirm.ts, WithdrawConfirmSheet.tsx, _layout.tsx) | 37 reads | ~560148 tok |
+| 15:31 | Session end: 57 writes across 24 files (bottomSheetShim.ts, withdrawalReasons.ts, webConfirm.ts, WithdrawConfirmSheet.tsx, _layout.tsx) | 37 reads | ~560148 tok |
+| 15:44 | Session end: 57 writes across 24 files (bottomSheetShim.ts, withdrawalReasons.ts, webConfirm.ts, WithdrawConfirmSheet.tsx, _layout.tsx) | 37 reads | ~560148 tok |
+| 15:44 | Session end: 57 writes across 24 files (bottomSheetShim.ts, withdrawalReasons.ts, webConfirm.ts, WithdrawConfirmSheet.tsx, _layout.tsx) | 37 reads | ~560148 tok |
+| 15:45 | Session end: 57 writes across 24 files (bottomSheetShim.ts, withdrawalReasons.ts, webConfirm.ts, WithdrawConfirmSheet.tsx, _layout.tsx) | 37 reads | ~560148 tok |
+
+## Session: 2026-05-12 16:03
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+| 16:07 | Created lib/web/bottomSheetShim.ts | — | ~351 |
+| 16:07 | Edited components/ManualCreditCardForm.tsx | 3→4 lines | ~66 |
+| 16:07 | Edited components/ManualCreditCardForm.tsx | 5→6 lines | ~49 |
+| 16:07 | Edited components/ManualCreditCardForm.tsx | modified catch() | ~90 |
+| 16:07 | Edited components/ManualCreditCardForm.tsx | expanded (+6 lines) | ~196 |
+| 16:07 | Edited components/ManualCreditCardForm.tsx | expanded (+9 lines) | ~109 |
+| 16:09 | Created .v2-prompts/codex-debt-cashflow.md | — | ~2490 |
+| 16:10 | Created .v2-prompts/cursor-multi-bank-withdraw-math.md | — | ~2912 |
+
+## Session: 2026-05-12 16:30 — Issue #1 + parallel briefs
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+| 16:30 | Applied 3 pending Supabase migrations (pots_debt_strategy, manual_credit_cards, shared_goal_withdraw) — these were the root cause of "save card does nothing" on web | inilmwnucqhxdnznlidt | RPC + columns now exist | ~600 |
+| 16:30 | Re-bound react-native-web TextInputState methods so destructured callers stop crashing | lib/web/bottomSheetShim.ts | Fixes recurring this._currentlyFocusedNode error | ~250 |
+| 16:30 | Inline rose error banner on manual-card save — Alert.alert is silent on web | components/ManualCreditCardForm.tsx | Save failures now visible | ~200 |
+| 16:31 | Drafted Codex brief for issues #3 #5 #6 #7 (cashflow column, debt sheet strategy, debt-card audit, expense card picker) | .v2-prompts/codex-debt-cashflow.md | Dispatched | ~1200 |
+| 16:31 | Drafted Cursor brief for issues #2 #4 #8 (manual banks + per-account safe-to-spend, debit activity, withdraw math gate) | .v2-prompts/cursor-multi-bank-withdraw-math.md | Dispatched | ~1500 |
+| 16:11 | Session end: 8 writes across 4 files (bottomSheetShim.ts, ManualCreditCardForm.tsx, codex-debt-cashflow.md, cursor-multi-bank-withdraw-math.md) | 11 reads | ~24858 tok |
+
+## Session: 2026-05-12 16:17
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+| 16:18 | Created supabase/migrations/20260519000000_manual_bank_accounts.sql | — | ~627 |
+| 16:18 | Created lib/manualBankAccounts.ts | — | ~864 |
+| 16:18 | Created lib/devDebitDashboardSeed.ts | — | ~350 |
+| 16:18 | Created components/MathWithdrawChallenge.tsx | — | ~1272 |
+| 16:18 | Created lib/withdrawalReasons.ts | — | ~211 |
+| 16:19 | Created components/ManualBankAccountForm.tsx | — | ~3998 |
+| 16:19 | Created app/manual-bank/new.tsx | — | ~698 |
+| 16:19 | Created components/MathWithdrawChallenge.tsx | — | ~1306 |
+| 16:19 | Created components/WithdrawConfirmSheet.tsx | — | ~2296 |
+| 16:19 | Created components/WithdrawConfirmSheet.tsx | — | ~2299 |
+| 16:19 | Created components/WithdrawConfirmSheet.tsx | — | ~2349 |
+| 16:19 | Created app/(tabs)/spending.tsx | — | ~8936 |
+| 16:20 | Created hooks/useDashboardData.ts | — | ~8634 |
+| 16:20 | Created hooks/useDashboardData.ts | — | ~8719 |
+| 16:20 | Created hooks/useDashboardData.ts | — | ~8753 |
+| 16:20 | Created lib/demoData.ts | — | ~2453 |
+| 16:20 | Created hooks/useDashboardData.ts | — | ~8765 |
+| 16:20 | Created hooks/useDashboardData.ts | — | ~8943 |
+| 16:20 | Created hooks/useDashboardData.ts | — | ~9107 |
+| 16:20 | Created hooks/useDashboardData.ts | — | ~9402 |
+| 16:20 | Created hooks/useDashboardData.ts | — | ~9863 |
+| 16:20 | Created hooks/useDashboardData.ts | — | ~9994 |
+| 16:20 | Created hooks/useDashboardData.ts | — | ~9912 |
+| 16:20 | Created hooks/useDashboardData.ts | — | ~9933 |
+| 16:20 | Created hooks/useDashboardData.ts | — | ~9830 |
+| 16:20 | Created hooks/useDashboardData.ts | — | ~9850 |
+| 16:21 | Created components/BalanceHeader.tsx | — | ~2676 |
+| 16:21 | Created components/BalanceHeader.tsx | — | ~2707 |
+| 16:21 | Created components/BalanceHeader.tsx | — | ~2714 |
+| 16:21 | Created components/BalanceHeader.tsx | — | ~2709 |
+| 16:21 | Created components/BalanceHeader.tsx | — | ~2732 |
+| 16:21 | Created components/BalanceHeader.tsx | — | ~2732 |
+| 16:22 | Created components/BalanceHeader.tsx | — | ~2735 |
+| 16:22 | Created components/BalanceHeader.tsx | — | ~2728 |
+| 16:22 | Created app/(tabs)/index.tsx | — | ~24472 |
+| 16:22 | Created app/(tabs)/index.tsx | — | ~24509 |
+| 16:22 | Created hooks/useDashboardData.ts | — | ~9885 |
+| 16:22 | Created hooks/useDashboardData.ts | — | ~9999 |
+| 16:22 | Created components/GoalWithdrawModal.tsx | — | ~7086 |
+| 16:22 | Created components/GoalWithdrawModal.tsx | — | ~7222 |
+| 16:22 | Created components/GoalWithdrawModal.tsx | — | ~7530 |
+| 16:22 | Created components/GoalWithdrawModal.tsx | — | ~8452 |
+| 16:22 | Created components/GoalWithdrawModal.tsx | — | ~8469 |
+| 16:22 | Created components/GoalWithdrawModal.tsx | — | ~8565 |
+| 16:23 | Created app/connected-accounts.tsx | — | ~10359 |
+| 16:23 | Created hooks/useDashboardData.ts | — | ~10032 |
+| 16:24 | Created __tests__/featureNudges.test.ts | — | ~1146 |
+| 16:24 | Created __tests__/featureNudges.test.ts | — | ~1438 |
+| 16:24 | Created __tests__/featureNudges.test.ts | — | ~1450 |
+| 16:24 | Created __tests__/featureNudges.test.ts | — | ~1388 |
+| 16:24 | Created __tests__/featureNudges.test.ts | — | ~1340 |
+| 16:24 | Created __tests__/featureNudges.test.ts | — | ~1339 |
+| 16:24 | Created __tests__/featureNudges.test.ts | — | ~1340 |
+| 16:24 | Created __tests__/featureNudges.test.ts | — | ~1360 |
+| 16:25 | Created __tests__/featureNudges.test.ts | — | ~1364 |
+| 16:25 | Created __tests__/featureNudges.test.ts | — | ~1414 |
+| 16:25 | Created __tests__/featureNudges.test.ts | — | ~1377 |
+| 16:26 | Session end: 57 writes across 16 files (20260519000000_manual_bank_accounts.sql, manualBankAccounts.ts, devDebitDashboardSeed.ts, MathWithdrawChallenge.tsx, withdrawalReasons.ts) | 30 reads | ~450616 tok |
+| 16:37 | Session end: 57 writes across 16 files (20260519000000_manual_bank_accounts.sql, manualBankAccounts.ts, devDebitDashboardSeed.ts, MathWithdrawChallenge.tsx, withdrawalReasons.ts) | 30 reads | ~450616 tok |
+| 16:40 | Session end: 57 writes across 16 files (20260519000000_manual_bank_accounts.sql, manualBankAccounts.ts, devDebitDashboardSeed.ts, MathWithdrawChallenge.tsx, withdrawalReasons.ts) | 30 reads | ~450616 tok |
+| 16:41 | Session end: 57 writes across 16 files (20260519000000_manual_bank_accounts.sql, manualBankAccounts.ts, devDebitDashboardSeed.ts, MathWithdrawChallenge.tsx, withdrawalReasons.ts) | 30 reads | ~450616 tok |
+| 16:45 | Edited supabase/functions/cashflow-summary/index.ts | modified if() | ~202 |
+| 16:45 | Edited supabase/functions/cashflow-summary/index.ts | modified txEffectiveDate() | ~70 |
+| 16:46 | Edited supabase/functions/cashflow-summary/index.ts | 12→10 lines | ~73 |
+| 16:47 | Session end: 60 writes across 17 files (20260519000000_manual_bank_accounts.sql, manualBankAccounts.ts, devDebitDashboardSeed.ts, MathWithdrawChallenge.tsx, withdrawalReasons.ts) | 31 reads | ~458306 tok |
+| 16:54 | Session end: 60 writes across 17 files (20260519000000_manual_bank_accounts.sql, manualBankAccounts.ts, devDebitDashboardSeed.ts, MathWithdrawChallenge.tsx, withdrawalReasons.ts) | 31 reads | ~458306 tok |
+| 16:58 | Edited node_modules/@gorhom/bottom-sheet/lib/module/utilities/findNodeHandle.web.js | added 1 condition(s) | ~94 |
+| 16:59 | Edited node_modules/@gorhom/bottom-sheet/lib/commonjs/utilities/findNodeHandle.web.js | added 1 condition(s) | ~94 |
+| 16:59 | Edited package.json | 8→9 lines | ~63 |
+| 16:59 | Edited package.json | 2→3 lines | ~24 |
+| 17:01 | Session end: 64 writes across 19 files (20260519000000_manual_bank_accounts.sql, manualBankAccounts.ts, devDebitDashboardSeed.ts, MathWithdrawChallenge.tsx, withdrawalReasons.ts) | 33 reads | ~461387 tok |
+| 17:06 | Edited components/WithdrawConfirmSheet.tsx | modified WithdrawConfirmSheet() | ~247 |
+| 17:06 | Edited components/MathWithdrawChallenge.tsx | modified MathWithdrawChallenge() | ~209 |
+| 17:06 | Edited components/MathWithdrawChallenge.tsx | 3→2 lines | ~23 |
+| 17:06 | Edited components/MathWithdrawChallenge.tsx | 4→2 lines | ~14 |
+| 17:06 | Edited components/MathWithdrawChallenge.tsx | inline fix | ~16 |
+| 17:07 | Session end: 69 writes across 19 files (20260519000000_manual_bank_accounts.sql, manualBankAccounts.ts, devDebitDashboardSeed.ts, MathWithdrawChallenge.tsx, withdrawalReasons.ts) | 33 reads | ~461790 tok |
+| 17:10 | Edited components/MathWithdrawChallenge.tsx | added 1 condition(s) | ~1029 |
+| 17:10 | Edited components/MathWithdrawChallenge.tsx | expanded (+16 lines) | ~173 |
+| 17:10 | Edited app/(tabs)/goals/index.tsx | inline fix | ~22 |
+| 17:10 | Edited app/(tabs)/goals/index.tsx | added nullish coalescing | ~539 |
+| 17:11 | Edited app/(tabs)/goals/[id].tsx | CSS: withdraw | ~49 |
+| 17:11 | Edited app/(tabs)/goals/[id].tsx | added 3 condition(s) | ~197 |
+| 17:11 | Edited app/(tabs)/goals/[id].tsx | CSS: withdraw | ~98 |
+| 17:11 | Edited app/(tabs)/goals/[id].tsx | added optional chaining | ~220 |
+| 17:12 | Session end: 77 writes across 20 files (20260519000000_manual_bank_accounts.sql, manualBankAccounts.ts, devDebitDashboardSeed.ts, MathWithdrawChallenge.tsx, withdrawalReasons.ts) | 34 reads | ~473163 tok |
+| 17:17 | Edited components/ManualBankAccountForm.tsx | reduced (-16 lines) | ~23 |
+| 17:17 | Edited components/ManualBankAccountForm.tsx | 8→7 lines | ~104 |
+| 17:17 | Edited components/ManualBankAccountForm.tsx | reduced (-16 lines) | ~150 |
+| 17:18 | Edited components/ManualBankAccountForm.tsx | 6→6 lines | ~94 |
+| 17:20 | Session end: 81 writes across 20 files (20260519000000_manual_bank_accounts.sql, manualBankAccounts.ts, devDebitDashboardSeed.ts, MathWithdrawChallenge.tsx, withdrawalReasons.ts) | 35 reads | ~478159 tok |
+| 17:34 | Edited components/ManualBankAccountForm.tsx | added 1 condition(s) | ~90 |
+| 17:34 | Edited components/ManualBankAccountForm.tsx | inline fix | ~3 |
+| 17:34 | Edited components/ManualCreditCardForm.tsx | added 1 condition(s) | ~102 |
+| 17:35 | Edited components/ManualCreditCardForm.tsx | inline fix | ~3 |
+| 17:36 | Session end: 85 writes across 21 files (20260519000000_manual_bank_accounts.sql, manualBankAccounts.ts, devDebitDashboardSeed.ts, MathWithdrawChallenge.tsx, withdrawalReasons.ts) | 35 reads | ~478017 tok |
+| 17:38 | Created lib/navigation.ts | — | ~132 |
+| 17:38 | Edited app/connected-accounts.tsx | added 1 import(s) | ~31 |
+| 17:38 | Edited app/connected-accounts.tsx | back() → safeGoBack() | ~50 |
+| 17:39 | Session end: 88 writes across 22 files (20260519000000_manual_bank_accounts.sql, manualBankAccounts.ts, devDebitDashboardSeed.ts, MathWithdrawChallenge.tsx, withdrawalReasons.ts) | 35 reads | ~478396 tok |
+| 17:47 | Edited app/(tabs)/index.tsx | 4→2 lines | ~15 |
+| 17:47 | Edited app/(tabs)/index.tsx | 4→1 lines | ~11 |
+| 17:47 | Edited app/(tabs)/index.tsx | 4→8 lines | ~82 |
+| 17:48 | Edited app/(tabs)/index.tsx | inline fix | ~17 |
+| 17:48 | Edited app/(tabs)/index.tsx | added nullish coalescing | ~117 |
+| 17:48 | Edited app/(tabs)/index.tsx | removed 6 lines | ~19 |
+| 17:48 | Edited app/(tabs)/index.tsx | 10→14 lines | ~229 |
+| 17:49 | Session end: 95 writes across 22 files (20260519000000_manual_bank_accounts.sql, manualBankAccounts.ts, devDebitDashboardSeed.ts, MathWithdrawChallenge.tsx, withdrawalReasons.ts) | 36 reads | ~482219 tok |
+| 17:53 | Created supabase/migrations/20260520000000_bank_accounts_card_color.sql | — | ~211 |
+| 17:54 | Created components/BankCardArt.tsx | — | ~1555 |
+| 17:54 | Created components/CardColorPicker.tsx | — | ~674 |
+| 17:54 | Edited lib/manualCreditCards.ts | 14→15 lines | ~109 |
+| 17:54 | Edited lib/manualCreditCards.ts | added 1 condition(s) | ~87 |
+| 17:55 | Edited lib/manualCreditCards.ts | 5→6 lines | ~48 |
+| 17:55 | Edited lib/manualBankAccounts.ts | added 1 import(s) | ~34 |
+| 17:55 | Edited lib/manualBankAccounts.ts | 10→11 lines | ~103 |
+| 17:55 | Edited lib/manualBankAccounts.ts | 4→5 lines | ~30 |
+| 17:55 | Edited lib/manualBankAccounts.ts | 5→6 lines | ~48 |
+| 17:55 | Edited components/ManualBankAccountForm.tsx | added 2 import(s) | ~79 |
+| 17:55 | Edited components/ManualBankAccountForm.tsx | 5→6 lines | ~109 |
+| 17:56 | Edited components/ManualBankAccountForm.tsx | 9→10 lines | ~96 |
+| 17:56 | Edited components/ManualBankAccountForm.tsx | 10→11 lines | ~164 |
+| 17:56 | Edited components/ManualBankAccountForm.tsx | inline fix | ~16 |
+| 17:56 | Edited components/ManualBankAccountForm.tsx | 7→9 lines | ~118 |
+| 17:56 | Edited components/ManualBankAccountForm.tsx | CSS: previewWrap, marginBottom | ~28 |
+| 17:56 | Edited components/ManualCreditCardForm.tsx | added 2 import(s) | ~84 |
+| 17:56 | Edited components/ManualCreditCardForm.tsx | goBack() → back() | ~58 |
+| 17:57 | Edited components/ManualCreditCardForm.tsx | 10→11 lines | ~188 |
+| 17:57 | Edited components/ManualCreditCardForm.tsx | CSS: card_color | ~26 |
+| 17:57 | Edited components/ManualCreditCardForm.tsx | "id, user_id, connection_i" → "id, user_id, connection_i" | ~74 |
+| 17:57 | Edited components/ManualCreditCardForm.tsx | 3→4 lines | ~59 |
+| 17:57 | Edited components/ManualCreditCardForm.tsx | 14→15 lines | ~126 |
+| 17:57 | Edited components/ManualCreditCardForm.tsx | CSS: card_color | ~65 |
+| 17:58 | Edited components/ManualCreditCardForm.tsx | 12→11 lines | ~170 |
+| 17:58 | Edited components/ManualCreditCardForm.tsx | 9→11 lines | ~109 |
+| 17:58 | Created app/bank-account/[id].tsx | — | ~1707 |
+| 18:00 | Session end: 123 writes across 26 files (20260519000000_manual_bank_accounts.sql, manualBankAccounts.ts, devDebitDashboardSeed.ts, MathWithdrawChallenge.tsx, withdrawalReasons.ts) | 37 reads | ~506183 tok |
+| 18:01 | Edited app/credit-card/[id].tsx | 1→2 lines | ~29 |
+| 18:02 | Edited app/credit-card/[id].tsx | added 1 import(s) | ~55 |
+| 18:02 | Edited app/credit-card/[id].tsx | modified if() | ~668 |
+| 18:02 | Edited app/credit-card/[id].tsx | modified if() | ~548 |
+| 18:03 | Edited app/connected-accounts.tsx | modified if() | ~552 |
+| 18:03 | Edited app/connected-accounts.tsx | added 1 import(s) | ~27 |
+| 18:03 | Session end: 129 writes across 26 files (20260519000000_manual_bank_accounts.sql, manualBankAccounts.ts, devDebitDashboardSeed.ts, MathWithdrawChallenge.tsx, withdrawalReasons.ts) | 37 reads | ~508094 tok |
+| 18:14 | Edited components/CreditCardDashboardCard.tsx | 11→11 lines | ~159 |
+| 18:14 | Edited components/CreditCardDashboardCard.tsx | inline fix | ~19 |
+| 18:15 | Session end: 131 writes across 27 files (20260519000000_manual_bank_accounts.sql, manualBankAccounts.ts, devDebitDashboardSeed.ts, MathWithdrawChallenge.tsx, withdrawalReasons.ts) | 37 reads | ~508272 tok |
+| 18:18 | Edited hooks/useDashboardData.ts | — | ~0 |
+| 18:18 | Edited hooks/useDashboardData.ts | 5→1 lines | ~20 |
+| 18:19 | Session end: 133 writes across 27 files (20260519000000_manual_bank_accounts.sql, manualBankAccounts.ts, devDebitDashboardSeed.ts, MathWithdrawChallenge.tsx, withdrawalReasons.ts) | 37 reads | ~510064 tok |
+| 18:23 | Session end: 133 writes across 27 files (20260519000000_manual_bank_accounts.sql, manualBankAccounts.ts, devDebitDashboardSeed.ts, MathWithdrawChallenge.tsx, withdrawalReasons.ts) | 38 reads | ~510064 tok |
+| 18:25 | Session end: 133 writes across 27 files (20260519000000_manual_bank_accounts.sql, manualBankAccounts.ts, devDebitDashboardSeed.ts, MathWithdrawChallenge.tsx, withdrawalReasons.ts) | 38 reads | ~510064 tok |
+| 18:27 | Created supabase/migrations/20260521000000_pay_debt_rpc.sql | — | ~1123 |
+| 18:27 | Created lib/debtPayments.ts | — | ~911 |
+| 18:28 | Created components/DebtPaymentSheet.tsx | — | ~3588 |
+| 18:28 | Edited components/DebtSummaryCard.tsx | added 1 import(s) | ~48 |
+| 18:28 | Edited components/DebtSummaryCard.tsx | added 1 import(s) | ~70 |
+| 18:29 | Edited components/DebtSummaryCard.tsx | added optional chaining | ~193 |
+| 18:29 | Edited components/DebtSummaryCard.tsx | expanded (+18 lines) | ~335 |
+| 18:29 | Edited components/DebtSummaryCard.tsx | CSS: onPay | ~417 |
+| 18:29 | Edited components/DebtSummaryCard.tsx | expanded (+18 lines) | ~134 |
+| 18:30 | Session end: 142 writes across 31 files (20260519000000_manual_bank_accounts.sql, manualBankAccounts.ts, devDebitDashboardSeed.ts, MathWithdrawChallenge.tsx, withdrawalReasons.ts) | 41 reads | ~519895 tok |
+| 18:32 | Edited components/DebtPaymentSheet.tsx | 11→12 lines | ~125 |
+| 18:32 | Edited components/DebtPaymentSheet.tsx | inline fix | ~16 |
+| 18:32 | Edited components/DebtPaymentSheet.tsx | CSS: width | ~333 |
+| 18:32 | Edited components/DebtPaymentSheet.tsx | expanded (+21 lines) | ~196 |
+| 18:33 | Session end: 146 writes across 31 files (20260519000000_manual_bank_accounts.sql, manualBankAccounts.ts, devDebitDashboardSeed.ts, MathWithdrawChallenge.tsx, withdrawalReasons.ts) | 41 reads | ~520565 tok |
+| 18:36 | Created components/DebtPaymentSheet.tsx | — | ~3892 |
+| 18:36 | Edited components/DebtSummaryCard.tsx | 2→1 lines | ~18 |
+| 18:36 | Edited components/DebtSummaryCard.tsx | inline fix | ~23 |
+| 18:36 | Edited components/DebtSummaryCard.tsx | inline fix | ~17 |
+| 18:37 | Session end: 150 writes across 31 files (20260519000000_manual_bank_accounts.sql, manualBankAccounts.ts, devDebitDashboardSeed.ts, MathWithdrawChallenge.tsx, withdrawalReasons.ts) | 42 reads | ~528556 tok |
+| 18:39 | Edited lib/debtPayments.ts | added 2 condition(s) | ~325 |
+| 18:39 | Edited lib/debtPayments.ts | 8→10 lines | ~89 |
+| 18:39 | Edited components/DebtPaymentSheet.tsx | added 1 condition(s) | ~95 |
+| 18:40 | Created components/DebtsAllModal.tsx | — | ~3636 |
+| 18:40 | Edited components/DebtsAllModal.tsx | inline fix | ~19 |
+| 18:40 | Edited components/DebtsAllModal.tsx | 5→2 lines | ~14 |
+| 18:40 | Edited components/DebtSummaryCard.tsx | reduced (-6 lines) | ~105 |
+| 18:41 | Created components/DebtSummaryCard.tsx | — | ~1571 |
+| 18:42 | Session end: 158 writes across 32 files (20260519000000_manual_bank_accounts.sql, manualBankAccounts.ts, devDebitDashboardSeed.ts, MathWithdrawChallenge.tsx, withdrawalReasons.ts) | 42 reads | ~534998 tok |
+| 18:47 | Created components/ConfettiOverlay.tsx | — | ~982 |
+| 18:47 | Created components/DebtPaidCelebration.tsx | — | ~1308 |
+| 18:48 | Created components/EditDebtModal.tsx | — | ~3655 |
+| 18:48 | Edited components/DebtsAllModal.tsx | added 2 import(s) | ~199 |
+| 18:48 | Edited components/DebtsAllModal.tsx | added 1 condition(s) | ~242 |
+| 18:49 | Edited components/DebtPaymentSheet.tsx | 11→11 lines | ~80 |
+| 18:49 | Edited components/DebtPaymentSheet.tsx | 9→4 lines | ~60 |
+| 18:49 | Edited components/DebtsAllModal.tsx | expanded (+9 lines) | ~588 |
+| 18:49 | Edited components/DebtsAllModal.tsx | added nullish coalescing | ~404 |
+| 18:49 | Edited components/DebtsAllModal.tsx | expanded (+11 lines) | ~145 |
+| 18:51 | Session end: 168 writes across 35 files (20260519000000_manual_bank_accounts.sql, manualBankAccounts.ts, devDebitDashboardSeed.ts, MathWithdrawChallenge.tsx, withdrawalReasons.ts) | 42 reads | ~542661 tok |
+
+## Session: 2026-05-13 03:28
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+
+## Session: 2026-05-13 03:34
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+| 03:42 | Created docs/superpowers/specs/2026-05-13-snappy-ux-skeletons-cache-optimistic-design.md | — | ~2136 |
+| 03:43 | Created components/Skeleton.tsx | — | ~1180 |
+| 03:43 | Created lib/cache/persistentCache.ts | — | ~1510 |
+| 03:43 | Created hooks/useSWRQuery.ts | — | ~1311 |
+| 03:44 | Created lib/optimistic.ts | — | ~722 |
+| 03:44 | Created components/skeletons/HomeSkeleton.tsx | — | ~832 |
+| 03:44 | Created components/skeletons/CashflowSkeleton.tsx | — | ~465 |
+| 03:44 | Created components/skeletons/SpendingSkeleton.tsx | — | ~537 |
+| 03:44 | Created components/skeletons/ProfileSkeleton.tsx | — | ~568 |
+| 03:45 | Created components/skeletons/GoalsListSkeleton.tsx | — | ~541 |
+| 03:45 | Created components/skeletons/GoalDetailSkeleton.tsx | — | ~578 |
+| 03:46 | Edited app/(tabs)/index.tsx | modified if() | ~51 |
+| 03:46 | Edited app/(tabs)/index.tsx | added 1 import(s) | ~44 |
+| 03:46 | Edited app/(tabs)/index.tsx | modified if() | ~48 |
+| 03:46 | Edited app/cashflow.tsx | added 1 import(s) | ~40 |
+| 03:46 | Edited app/cashflow.tsx | 5→3 lines | ~34 |
+| 03:46 | Edited app/(tabs)/spending.tsx | added 1 import(s) | ~44 |
+| 03:47 | Edited app/(tabs)/spending.tsx | modified if() | ~18 |
+| 03:47 | Edited app/(tabs)/goals/index.tsx | added 1 import(s) | ~44 |
+| 03:47 | Edited app/(tabs)/goals/index.tsx | modified if() | ~18 |
+| 03:47 | Edited app/(tabs)/goals/[id].tsx | added 1 import(s) | ~53 |
+| 03:47 | Edited app/(tabs)/goals/[id].tsx | modified if() | ~22 |
+| 03:47 | Edited app/(tabs)/goals/[id].tsx | modified if() | ~50 |
+| 03:47 | Edited app/(tabs)/goals/[id].tsx | modified if() | ~22 |
+| 03:48 | Edited hooks/useCashflowSummary.ts | expanded (+7 lines) | ~98 |
+| 03:48 | Edited hooks/useCashflowSummary.ts | modified cacheKey() | ~100 |
+| 03:48 | Edited hooks/useCashflowSummary.ts | modified if() | ~120 |
+| 03:48 | Edited hooks/useCashflowSummary.ts | 3→3 lines | ~36 |
+| 03:48 | Edited hooks/useCashflowSummary.ts | added 2 condition(s) | ~221 |
+| 03:48 | Edited hooks/useCardInsights.ts | expanded (+7 lines) | ~80 |
+| 03:49 | Edited hooks/useCardInsights.ts | modified cacheKey() | ~129 |
+| 03:49 | Edited hooks/useCardInsights.ts | modified if() | ~119 |
+| 03:49 | Edited hooks/useCardInsights.ts | 3→3 lines | ~35 |
+| 03:49 | Edited hooks/useCardInsights.ts | added 2 condition(s) | ~166 |
+| 03:49 | Edited hooks/useNetWorth.ts | expanded (+7 lines) | ~94 |
+| 03:49 | Edited hooks/useNetWorth.ts | modified cacheKey() | ~99 |
+| 03:49 | Edited hooks/useNetWorth.ts | modified if() | ~120 |
+| 03:49 | Edited hooks/useNetWorth.ts | 3→3 lines | ~36 |
+| 03:49 | Edited hooks/useNetWorth.ts | added 2 condition(s) | ~165 |
+| 03:50 | Edited components/QuickExpenseModal.tsx | added 1 import(s) | ~92 |
+| 03:50 | Edited components/QuickExpenseModal.tsx | CSS: category | ~845 |
+| 03:51 | Edited components/QuickSubscriptionModal.tsx | added 1 import(s) | ~60 |
+| 03:51 | Edited components/QuickSubscriptionModal.tsx | CSS: Optimistic, merchant | ~523 |
+| 03:51 | Edited components/DebtPaymentSheet.tsx | added 1 import(s) | ~46 |
+| 03:51 | Edited components/DebtPaymentSheet.tsx | added error handling | ~514 |
+| 03:52 | Edited context/AuthContext.tsx | added 1 import(s) | ~54 |
+| 03:52 | Edited context/AuthContext.tsx | 6→11 lines | ~182 |
+| 03:53 | Created __tests__/persistentCache.test.ts | — | ~1360 |
+| 03:53 | Created __tests__/optimistic.test.ts | — | ~1367 |
+| 03:53 | Created __tests__/useSWRQuery.test.ts | — | ~1525 |
+| 03:54 | Edited __tests__/optimistic.test.ts | inline fix | ~15 |
+| 03:54 | Edited __tests__/optimistic.test.ts | inline fix | ~4 |
+| 03:54 | Edited __tests__/optimistic.test.ts | inline fix | ~3 |
+| 03:54 | Edited __tests__/useSWRQuery.test.ts | 20→18 lines | ~222 |
+| 03:55 | Edited __tests__/optimistic.test.ts | added 1 import(s) | ~48 |
+| 03:55 | Edited jest.setup.js | expanded (+10 lines) | ~187 |
+| 03:57 | Edited lib/cache/persistentCache.ts | modified __resetMemoryCacheForTests() | ~146 |
+| 03:57 | Edited __tests__/persistentCache.test.ts | 6→10 lines | ~93 |
+| 03:57 | Edited __tests__/optimistic.test.ts | 6→10 lines | ~96 |
+| 03:57 | Edited __tests__/useSWRQuery.test.ts | 6→10 lines | ~93 |
+| 03:58 | Edited __tests__/persistentCache.test.ts | 5→6 lines | ~116 |
+| 03:59 | Snappy UX phase 1 shipped: Skeleton primitive + 6 per-screen skeletons + persistentCache (memory+AsyncStorage, swr:v1 namespace) + useSWRQuery + optimisticMutate + 5 screens wired (Home, Cashflow, Spending, Goals list, Goals detail) + 3 optimistic mutations (QuickExpense, QuickSubscription, DebtPayment) + logout cache wipe + 21 new tests. 244/244 tests pass, tsc clean. | docs/superpowers/specs/2026-05-13-snappy-ux-*.md, components/Skeleton.tsx, components/skeletons/*, lib/cache/persistentCache.ts, lib/optimistic.ts, hooks/useSWRQuery.ts | shipped | ~12000 |
+| 04:00 | Session end: 61 writes across 26 files (2026-05-13-snappy-ux-skeletons-cache-optimistic-design.md, Skeleton.tsx, persistentCache.ts, useSWRQuery.ts, optimistic.ts) | 17 reads | ~149383 tok |
+
+## Session: 2026-05-13 04:46
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+| 04:30 | Fixed card-insights edge function: requireProUser → requireAuthenticatedUser; merchant_name → merchant; transaction_date → created_at; amount filter now `amount.lt.0 OR type='expense'`; YYYY-MM-DD bounds → full ISO timestamps. Re-deployed via supabase CLI. | supabase/functions/card-insights/index.ts | ✅ shipped | ~8k |
+| 04:45 | Safe-to-spend pager: cards lead, cash accounts follow, final "Total · all accounts" page = sum of per-account amounts (no longer double-counts budget). Added card_name to BankRowLite & SELECT. | hooks/useDashboardData.ts | ✅ shipped | ~3k |
+| 05:00 | New migration profiles_username: adds nullable unique username column (case-insensitive index, format check, lookup_user_by_username RPC). | supabase/migrations applied via MCP | ✅ live | ~1k |
+| 05:05 | Profile screen: Username section with input + validation + save. Pulls username on load. | app/(tabs)/profile.tsx | ✅ shipped | ~3k |
+| 05:20 | New SplitBillActivityCard: dashboard tile showing "you owe X" + "owes you X" totals, tap → modal with per-bill detail, mark-as-paid action with a best-effort transactions-match verification banner. | components/SplitBillActivityCard.tsx, app/(tabs)/index.tsx | ✅ shipped | ~6k |
+| 05:35 | Debt-paid celebration: hoisted DebtPaidCelebration to dashboard so it survives DebtSummaryCard unmounting (paid-off debt → debts.length===0 → tile unmounts). Added onDebtPaidOff prop chain (DebtSummaryCard → DebtsAllModal). CTA renamed "Continue" → "Back to dashboard"; added dismiss hint. | components/DebtPaidCelebration.tsx, DebtsAllModal.tsx, DebtSummaryCard.tsx, app/(tabs)/index.tsx | ✅ shipped | ~4k |
+| 05:50 | Stash Pro currency: syncStashProSubscription now reads the live local price from Purchases.getOfferings() (matches product by identifier, falls back by detected cycle). Stops writing hardcoded £4.99/£49.99 when user paid in NGN/USD/etc. | lib/subscription.ts | ✅ shipped | ~2k |
+| 05:55 | Session end: 5 user-reported issues, all fixed, all bundles clean, all logged. | many | shipped | ~30k |
+
+| 04:49 | Edited supabase/functions/card-insights/index.ts | 5→5 lines | ~30 |
+| 04:49 | Edited supabase/functions/card-insights/index.ts | 8→8 lines | ~55 |
+| 04:50 | Edited supabase/functions/card-insights/index.ts | inline fix | ~28 |
+| 04:50 | Edited supabase/functions/card-insights/index.ts | 3→3 lines | ~34 |
+| 04:50 | Edited supabase/functions/card-insights/index.ts | requireProUser() → requireAuthenticatedUser() | ~458 |
+| 04:53 | Edited hooks/useDashboardData.ts | added 1 condition(s) | ~789 |
+| 04:53 | Edited hooks/useDashboardData.ts | "id, account_type, balance" → "id, account_type, balance" | ~55 |
+| 04:53 | Edited hooks/useDashboardData.ts | 4→5 lines | ~54 |
+| 04:55 | Edited app/(tabs)/profile.tsx | expanded (+6 lines) | ~148 |
+| 04:55 | Edited app/(tabs)/profile.tsx | added nullish coalescing | ~330 |
+| 04:56 | Edited app/(tabs)/profile.tsx | added error handling | ~494 |
+| 04:56 | Edited app/(tabs)/profile.tsx | added nullish coalescing | ~876 |
+| 04:57 | Created components/SplitBillActivityCard.tsx | — | ~6376 |
+| 04:58 | Edited app/(tabs)/index.tsx | added optional chaining | ~116 |
+| 04:58 | Edited app/(tabs)/index.tsx | added 1 import(s) | ~62 |
+| 04:59 | Edited components/DebtSummaryCard.tsx | CSS: debtName | ~164 |
+| 04:59 | Edited components/DebtSummaryCard.tsx | 7→8 lines | ~84 |
+| 05:00 | Edited components/DebtsAllModal.tsx | CSS: debtName, Fallback | ~641 |
+| 05:00 | Edited app/(tabs)/index.tsx | 3→6 lines | ~124 |
+| 05:00 | Edited app/(tabs)/index.tsx | added 1 import(s) | ~84 |
+| 05:00 | Edited app/(tabs)/index.tsx | 7→8 lines | ~93 |
+| 05:01 | Edited app/(tabs)/index.tsx | added nullish coalescing | ~141 |
+| 05:01 | Edited components/DebtPaidCelebration.tsx | expanded (+6 lines) | ~156 |
+| 05:01 | Edited components/DebtPaidCelebration.tsx | CSS: dismissHint, marginTop, textAlign | ~76 |
+| 05:02 | Edited lib/subscription.ts | added error handling | ~655 |
+| 05:03 | Session end: 25 writes across 9 files (index.ts, useDashboardData.ts, profile.tsx, SplitBillActivityCard.tsx, index.tsx) | 16 reads | ~116256 tok |
+| 05:05 | Session end: 25 writes across 9 files (index.ts, useDashboardData.ts, profile.tsx, SplitBillActivityCard.tsx, index.tsx) | 16 reads | ~116256 tok |
+| 05:07 | Session end: 25 writes across 9 files (index.ts, useDashboardData.ts, profile.tsx, SplitBillActivityCard.tsx, index.tsx) | 16 reads | ~116256 tok |
+
+## Session: 2026-05-13 13:32
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+
+## Session: 2026-05-13 13:34
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+
+## Session: 2026-05-13 13:35
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+| 13:44 | Created components/SplitBillCard.tsx | — | ~1785 |
+| 13:44 | Edited app/(tabs)/index.tsx | "../../components/SplitBil" → "../../components/SplitBil" | ~18 |
+| 13:44 | Edited app/(tabs)/index.tsx | 5→1 lines | ~23 |
+| 13:44 | Edited app/(tabs)/index.tsx | added optional chaining | ~207 |
+| 04:50 | added SplitBillCard grid tile, removed wide SplitBillActivityCard from dashboard | components/SplitBillCard.tsx, app/(tabs)/index.tsx | split-bill summary now lives in the grid alongside Budget/NetWorth/InPots/Goals/Activity/Subs; taps -> /split-bill list | ~2k |
+| 13:48 | Edited lib/splitBill.ts | modified invoke() | ~226 |
+| 13:48 | Edited app/split-bill/create.tsx | added 1 import(s) | ~52 |
+| 13:49 | Edited app/split-bill/create.tsx | added 1 condition(s) | ~614 |
+| 13:53 | Created supabase/migrations/20260518000000_split_bills_rls_recursion_fix.sql | — | ~643 |
+| 05:25 | fixed split_bills RLS infinite recursion; bills now load on dashboard | supabase/migrations/20260518000000_split_bills_rls_recursion_fix.sql | applied via mcp; user sees Owed-to-you £870 across 3 bills | ~3k |
+| 05:30 | hardened split-bill create: web Share→Clipboard fallback, 20s invoke timeout | lib/splitBill.ts, app/split-bill/create.tsx | button can no longer hang forever; web users get an Alert + clipboard copy after create | ~2k |
+| 13:57 | Session end: 8 writes across 5 files (SplitBillCard.tsx, index.tsx, splitBill.ts, create.tsx, 20260518000000_split_bills_rls_recursion_fix.sql) | 11 reads | ~44682 tok |
+| 14:21 | Created supabase/migrations/20260518010000_split_bill_participants_creator_mutations.sql | — | ~284 |
+| 14:22 | Edited app/split-bill/[id].tsx | 20→23 lines | ~106 |
+| 14:22 | Edited app/split-bill/[id].tsx | added 4 condition(s) | ~626 |
+| 14:22 | Edited app/split-bill/[id].tsx | expanded (+29 lines) | ~515 |
+| 14:22 | Edited app/split-bill/[id].tsx | expanded (+12 lines) | ~493 |
+| 14:22 | Edited app/split-bill/[id].tsx | expanded (+31 lines) | ~508 |
+| 14:23 | Edited app/split-bill/[id].tsx | 4→4 lines | ~36 |
+| 14:24 | Created app/split-bill/edit/[id].tsx | — | ~5217 |
+| 14:24 | Edited app/split-bill/index.tsx | 23→26 lines | ~180 |
+| 14:24 | Edited app/split-bill/index.tsx | added 1 condition(s) | ~201 |
+| 14:24 | Edited app/split-bill/index.tsx | CSS: opacity | ~591 |
+| 14:24 | Edited app/split-bill/index.tsx | expanded (+33 lines) | ~328 |
+| 06:00 | added edit + delete + join-by-code for split bills | app/split-bill/[id].tsx, app/split-bill/edit/[id].tsx (new), app/split-bill/index.tsx, supabase migrations 20260518010000_split_bill_participants_creator_mutations.sql | creator can edit title/total/currency/participants and delete; non-creator gets a code input on the list screen | ~6k |
+| 14:26 | Session end: 20 writes across 7 files (SplitBillCard.tsx, index.tsx, splitBill.ts, create.tsx, 20260518000000_split_bills_rls_recursion_fix.sql) | 11 reads | ~53787 tok |
+| 14:32 | Edited app/split-bill/[id].tsx | added 1 import(s) | ~63 |
+| 14:32 | Edited app/split-bill/[id].tsx | modified if() | ~314 |
+| 06:30 | fixed split-bill delete no-op on web by routing through confirmAction | app/split-bill/[id].tsx | bill 'sda' deleted and CASCADE wiped its 2 participants; list now shows 2 bills | ~1k |
+| 14:34 | Session end: 22 writes across 7 files (SplitBillCard.tsx, index.tsx, splitBill.ts, create.tsx, 20260518000000_split_bills_rls_recursion_fix.sql) | 11 reads | ~58923 tok |
+| 14:36 | Edited app/split-bill/[id].tsx | modified catch() | ~271 |
+| 14:39 | Session end: 23 writes across 7 files (SplitBillCard.tsx, index.tsx, splitBill.ts, create.tsx, 20260518000000_split_bills_rls_recursion_fix.sql) | 11 reads | ~59179 tok |
+| 14:42 | Edited app/split-bill/[id].tsx | added 1 condition(s) | ~654 |
+| 14:43 | Edited app/split-bill/[id].tsx | expanded (+16 lines) | ~836 |
+| 14:43 | Edited app/split-bill/[id].tsx | CSS: actionBtnUndoText | ~87 |
+| 06:45 | added "Mark as unpaid" undo on paid participant rows (creator only) | app/split-bill/[id].tsx | direct RLS UPDATE clears status/amount_paid/paid_at/payment_method/payment_reference; verified flip from paid→pending via UI | ~1k |
+| 14:45 | Session end: 26 writes across 7 files (SplitBillCard.tsx, index.tsx, splitBill.ts, create.tsx, 20260518000000_split_bills_rls_recursion_fix.sql) | 11 reads | ~61421 tok |
+| 14:48 | Edited supabase/functions/splitbill-mark-paid/index.ts | modified if() | ~246 |
+| 14:48 | Edited app/split-bill/[id].tsx | added optional chaining | ~417 |
+| 14:51 | Created ../../../../../tmp/log_bug.py | — | ~404 |
+| 06:55 | fixed splitbill-mark-paid auto-completing after first paid; deployed v5; client Undo also reopens completed bills | supabase/functions/splitbill-mark-paid/index.ts, app/split-bill/[id].tsx | head:true count was misread as data===null; bill stayed completed and second Mark-paid 409'd | ~3k |
+| 14:51 | Session end: 29 writes across 9 files (SplitBillCard.tsx, index.tsx, splitBill.ts, create.tsx, 20260518000000_split_bills_rls_recursion_fix.sql) | 12 reads | ~62510 tok |
+| 14:55 | Created supabase/migrations/20260518020000_split_bills_direction.sql | — | ~230 |
+| 14:55 | Edited lib/splitBill.ts | expanded (+8 lines) | ~238 |
+| 14:56 | Edited lib/splitBill.ts | modified createSplitBill() | ~125 |
+| 14:56 | Edited hooks/useSplitBills.ts | "id, creator_id, title, to" → "id, creator_id, title, to" | ~43 |
+| 14:56 | Edited supabase/functions/splitbill-create/index.ts | expanded (+6 lines) | ~233 |
+| 14:56 | Edited supabase/functions/splitbill-create/index.ts | 14→15 lines | ~161 |
+| 14:56 | Created ../../../../../tmp/sb_create_deploy.json | — | ~48 |
+| 14:57 | Edited app/split-bill/create.tsx | inline fix | ~23 |
+| 14:58 | Edited app/split-bill/create.tsx | 2→3 lines | ~54 |
+| 14:58 | Edited app/split-bill/create.tsx | 7→8 lines | ~88 |
+| 14:58 | Edited app/split-bill/create.tsx | expanded (+22 lines) | ~491 |
+| 14:58 | Edited app/split-bill/create.tsx | expanded (+18 lines) | ~221 |
+| 14:58 | Edited components/SplitBillCard.tsx | CSS: side | ~622 |
+| 07:15 | added direction (owed_to_me | i_owe_them) toggle to split bills | migration 20260518020000_split_bills_direction.sql, lib/splitBill.ts, hooks/useSplitBills.ts, supabase/functions/splitbill-create (v7), app/split-bill/create.tsx, components/SplitBillCard.tsx | dashboard correctly buckets a new £30 i_owe_them bill into 'You owe', existing owed_to_me bills still bucket into 'Owed to you' | ~4k |
+| 15:01 | Session end: 42 writes across 12 files (SplitBillCard.tsx, index.tsx, splitBill.ts, create.tsx, 20260518000000_split_bills_rls_recursion_fix.sql) | 13 reads | ~67293 tok |
+| 15:15 | Created supabase/migrations/20260518030000_split_bills_payee_self.sql | — | ~168 |
+| 15:15 | Edited lib/splitBill.ts | 27→31 lines | ~255 |
+| 15:15 | Edited lib/splitBill.ts | modified createSplitBill() | ~163 |
+| 15:16 | Edited hooks/useSplitBills.ts | "id, creator_id, title, to" → "id, creator_id, title, to" | ~49 |
+| 15:16 | Edited hooks/useSplitBills.ts | "id, split_bill_id, user_i" → "id, split_bill_id, user_i" | ~48 |
+| 15:17 | Edited app/split-bill/create.tsx | 4→6 lines | ~47 |
+| 15:17 | Edited app/split-bill/create.tsx | CSS: isSelf | ~444 |
+| 15:17 | Edited app/split-bill/create.tsx | CSS: isSelf | ~355 |
+| 15:18 | Edited app/split-bill/create.tsx | CSS: null, payeeContactName | ~125 |
+| 15:18 | Edited app/split-bill/create.tsx | expanded (+14 lines) | ~322 |
+| 15:19 | Edited app/split-bill/create.tsx | CSS: border | ~685 |
+| 15:19 | Edited app/split-bill/create.tsx | 6→6 lines | ~106 |
+| 15:19 | Edited app/split-bill/create.tsx | 3→5 lines | ~78 |
+| 15:19 | Edited components/SplitBillCard.tsx | CSS: i_owe_them, owed_to_me | ~297 |
+| 15:20 | Edited app/split-bill/edit/[id].tsx | 8→10 lines | ~163 |
+| 15:20 | Edited app/split-bill/edit/[id].tsx | CSS: isSelf | ~373 |
+| 15:20 | Edited app/split-bill/edit/[id].tsx | 10→12 lines | ~133 |
+| 15:20 | Edited app/split-bill/edit/[id].tsx | CSS: payee_contact_name, is_self, is_self | ~936 |
+| 15:21 | Edited app/split-bill/edit/[id].tsx | expanded (+14 lines) | ~322 |
+| 15:21 | Edited app/split-bill/edit/[id].tsx | expanded (+8 lines) | ~717 |
+| 15:21 | Edited app/split-bill/[id].tsx | 8→13 lines | ~221 |
+| 15:22 | Edited app/split-bill/[id].tsx | 1→3 lines | ~57 |
+| 15:25 | Created ../../../../../tmp/log_bug2.py | — | ~318 |
+| 07:30 | redesigned i_owe_them: Paid-by field, locked "You" row, dashboard sums only is_self share; edit screen now has save timeout | migration 20260518030000_split_bills_payee_self.sql, lib/splitBill.ts, hooks/useSplitBills.ts, supabase/functions/splitbill-create (v8), app/split-bill/create.tsx, app/split-bill/edit/[id].tsx, app/split-bill/[id].tsx, components/SplitBillCard.tsx | Flat iron £75 paid by Ismo, You £25 / Juju £25 / someone £25 → dashboard shows You owe £25 only | ~6k |
+| 15:25 | Session end: 65 writes across 14 files (SplitBillCard.tsx, index.tsx, splitBill.ts, create.tsx, 20260518000000_split_bills_rls_recursion_fix.sql) | 14 reads | ~80986 tok |
+| 15:36 | Edited app/split-bill/create.tsx | 6→9 lines | ~96 |
+| 15:36 | Edited app/split-bill/create.tsx | modified if() | ~193 |
+| 15:36 | Edited app/split-bill/create.tsx | added 3 condition(s) | ~475 |
+| 15:37 | Edited app/split-bill/create.tsx | 9→9 lines | ~141 |
+| 15:37 | Edited app/split-bill/create.tsx | 5→5 lines | ~105 |
+| 15:37 | Edited app/split-bill/create.tsx | added optional chaining | ~461 |
+| 15:37 | Edited app/split-bill/create.tsx | 6→6 lines | ~89 |
+| 15:38 | Edited components/SplitBillCard.tsx | modified if() | ~348 |
+| 15:38 | Edited app/split-bill/[id].tsx | 3→7 lines | ~138 |
+| 15:38 | Edited app/split-bill/[id].tsx | 3→3 lines | ~75 |
+| 15:39 | Edited app/split-bill/[id].tsx | inline fix | ~24 |
+| 15:39 | Edited app/split-bill/edit/[id].tsx | added 4 condition(s) | ~574 |
+| 15:39 | Edited app/split-bill/edit/[id].tsx | 12→14 lines | ~162 |
+| 15:39 | Edited app/split-bill/edit/[id].tsx | 9→9 lines | ~141 |
+| 15:43 | Edited app/split-bill/create.tsx | modified if() | ~338 |
+| 07:55 | symmetric You row + auto-fill remaining + Ammad placeholder + dashboard is_self skip | app/split-bill/create.tsx, app/split-bill/edit/[id].tsx, app/split-bill/[id].tsx, components/SplitBillCard.tsx, supabase/functions/splitbill-create (v9) | £100 ÷ 1 friend = £50 each; manual entry autofills next row to remaining; dashboard excludes own share | ~4k |
+| 15:46 | Session end: 80 writes across 14 files (SplitBillCard.tsx, index.tsx, splitBill.ts, create.tsx, 20260518000000_split_bills_rls_recursion_fix.sql) | 14 reads | ~84946 tok |
+| 15:52 | Edited app/split-bill/create.tsx | added 1 condition(s) | ~147 |
+| 15:52 | Edited app/split-bill/edit/[id].tsx | added 2 condition(s) | ~166 |
+| 15:53 | Edited app/split-bill/create.tsx | 36→41 lines | ~515 |
+| 15:53 | Edited app/split-bill/edit/[id].tsx | expanded (+8 lines) | ~422 |
+| 08:10 | autofill now only flows forward + back button safe fallback | app/split-bill/create.tsx, app/split-bill/edit/[id].tsx | typing £25 in row 1 no longer auto-fills locked "You" row above; Add another debtor pushes remaining into the new row; back button uses canGoBack() → /split-bill | ~2k |
+| 15:55 | Session end: 84 writes across 14 files (SplitBillCard.tsx, index.tsx, splitBill.ts, create.tsx, 20260518000000_split_bills_rls_recursion_fix.sql) | 14 reads | ~86196 tok |
+| 15:59 | Edited app/split-bill/create.tsx | modified if() | ~292 |
+| 08:25 | add-row no longer hijacks the autofilled row above | app/split-bill/create.tsx | 123 total, You=50, Juju autofilled 73 → Add another debtor leaves Juju at 73 and new row blank | ~1k |
+| 16:01 | Session end: 85 writes across 14 files (SplitBillCard.tsx, index.tsx, splitBill.ts, create.tsx, 20260518000000_split_bills_rls_recursion_fix.sql) | 14 reads | ~86488 tok |
+| 16:05 | Edited app/split-bill/index.tsx | added 1 condition(s) | ~143 |
+| 16:05 | Edited app/split-bill/[id].tsx | added 1 condition(s) | ~151 |
+| 08:35 | back buttons on /split-bill and /split-bill/[id] also fall back via canGoBack | app/split-bill/index.tsx, app/split-bill/[id].tsx | list back goes home; detail back goes to list when no history | ~1k |
+| 16:07 | Session end: 87 writes across 14 files (SplitBillCard.tsx, index.tsx, splitBill.ts, create.tsx, 20260518000000_split_bills_rls_recursion_fix.sql) | 14 reads | ~89733 tok |
+| 16:14 | Edited components/onboarding/OnboardingFlow.tsx | CSS: baseBalance | ~460 |
+| 16:15 | Created ../../../../../tmp/log_onboarding.py | — | ~412 |
+| 08:55 | fixed onboarding save hang on web (payday-today Promise-wrapped Alert) | components/onboarding/OnboardingFlow.tsx, .wolf/cerebrum.md (Do-Not-Repeat) | web fork uses window.confirm; native unchanged; flagged 2 other offenders in cerebrum | ~2k |
+| 16:16 | Session end: 89 writes across 16 files (SplitBillCard.tsx, index.tsx, splitBill.ts, create.tsx, 20260518000000_split_bills_rls_recursion_fix.sql) | 15 reads | ~118087 tok |
+| 16:20 | Created supabase/migrations/20260518040000_split_bill_join_preview.sql | — | ~691 |
+| 16:20 | Edited app/join-split/[code].tsx | added 2 condition(s) | ~415 |
+| 16:21 | Created ../../../../../tmp/log_join.py | — | ~384 |
+| 09:15 | join-by-code bypasses RLS via SECURITY DEFINER RPCs | supabase/migrations/20260518040000_split_bill_join_preview.sql, app/join-split/[code].tsx | non-creator/non-participant joiners can finally see the bill + unclaimed slots; tested with code 7Y98WG | ~2k |
+| 16:21 | Session end: 92 writes across 19 files (SplitBillCard.tsx, index.tsx, splitBill.ts, create.tsx, 20260518000000_split_bills_rls_recursion_fix.sql) | 17 reads | ~119626 tok |
+| 16:28 | Edited app/split-bill/[id].tsx | CSS: split, split, split | ~602 |
+| 09:35 | mark-paid now logs activity-feed transactions for both sides; undo deletes them | supabase/functions/splitbill-mark-paid (v8), app/split-bill/[id].tsx | owed_to_me: creator +£X income, payer -£X expense; i_owe_them: payer -£X paid to <name>; hand-dedup via external_id | ~3k |
+| 16:34 | Session end: 93 writes across 19 files (SplitBillCard.tsx, index.tsx, splitBill.ts, create.tsx, 20260518000000_split_bills_rls_recursion_fix.sql) | 17 reads | ~120309 tok |
+| 16:38 | Edited app/split-bill/[id].tsx | modified if() | ~326 |
+| 09:50 | creator's own share logged as expense on owed_to_me create; delete cleans up all related txns | supabase/functions/splitbill-create (v10), app/split-bill/[id].tsx | £100 bill, You £50 / Friend £50 → -£50 'my share' expense lands immediately; +£50 'from Friend' arrives on mark-paid | ~2k |
+| 16:39 | Session end: 94 writes across 19 files (SplitBillCard.tsx, index.tsx, splitBill.ts, create.tsx, 20260518000000_split_bills_rls_recursion_fix.sql) | 17 reads | ~120820 tok |
+| 16:45 | Edited app/split-bill/[id].tsx | added optional chaining | ~747 |
+| 16:45 | Edited app/split-bill/[id].tsx | added optional chaining | ~687 |
+| 10:10 | split-bill flows now bump manual_wallet_balance for each side; undo/delete roll it back | supabase/functions/splitbill-create (v11), supabase/functions/splitbill-mark-paid (v9), app/split-bill/[id].tsx | tested £5111 → create -£40 own share → £5071 → mark Pal paid → £5111. dashboard auto-refreshes via existing transactions realtime subscription | ~3k |
+| 16:47 | Session end: 96 writes across 19 files (SplitBillCard.tsx, index.tsx, splitBill.ts, create.tsx, 20260518000000_split_bills_rls_recursion_fix.sql) | 18 reads | ~133669 tok |
+| 16:53 | Edited app/split-bill/[id].tsx | CSS: math | ~178 |
+| 16:53 | Edited app/split-bill/[id].tsx | 4→4 lines | ~74 |
+| 10:25 | "X of Y paid" excludes the user's own implicit share for owed_to_me; edge auto-complete matches | app/split-bill/[id].tsx, supabase/functions/splitbill-mark-paid (v10) | 1-friend £100 bill now shows '0 of 1 paid' then '1 of 1 paid' instead of '0 of 2 / 1 of 2' | ~1k |
+| 16:56 | Session end: 98 writes across 19 files (SplitBillCard.tsx, index.tsx, splitBill.ts, create.tsx, 20260518000000_split_bills_rls_recursion_fix.sql) | 18 reads | ~135040 tok |
+| 16:58 | Edited app/split-bill/[id].tsx | inline fix | ~26 |
+| 16:58 | Edited app/split-bill/[id].tsx | added 1 condition(s) | ~706 |
+| 16:59 | Edited app/split-bill/[id].tsx | 8→8 lines | ~132 |
+| 16:59 | Edited app/split-bill/[id].tsx | 1→6 lines | ~83 |
+| 10:45 | bill detail screen no longer spins forever for deleted bills; shows empty state w/ Back to bills | app/split-bill/[id].tsx | distinguishes loading vs fetched-but-missing using useSplitBills.loading | ~1k |
+| 17:00 | Session end: 102 writes across 19 files (SplitBillCard.tsx, index.tsx, splitBill.ts, create.tsx, 20260518000000_split_bills_rls_recursion_fix.sql) | 18 reads | ~136720 tok |
+
+## Session: 2026-05-13 17:14
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+| 17:15 | Created lib/splitBillConversion.ts | — | ~589 |
+| 17:15 | Created components/SplitBillCard.tsx | — | ~2185 |
+| 17:15 | Created components/SplitBillCard.tsx | — | ~2690 |
+| 17:15 | Created components/SplitBillCard.tsx | — | ~2654 |
+| 17:15 | Created components/SplitBillCard.tsx | — | ~2623 |
+| 17:15 | Created components/SplitBillCard.tsx | — | ~2594 |
+| 17:15 | Created components/SplitBillCard.tsx | — | ~2619 |
+| 17:15 | Created components/SplitBillCard.tsx | — | ~2780 |
+| 17:15 | Created lib/splitBillConversion.ts | — | ~640 |
+| 17:15 | Created components/SplitBillCard.tsx | — | ~2782 |
+| 17:15 | Created components/SplitBillCard.tsx | — | ~2860 |
+| 17:16 | Created components/SplitBillCard.tsx | — | ~2956 |
+| 17:16 | Created app/join-split/[code].tsx | — | ~2734 |
+| 17:16 | Created app/join-split/[code].tsx | — | ~2789 |
+| 17:16 | Created app/join-split/[code].tsx | — | ~3152 |
+| 17:16 | Created app/join-split/[code].tsx | — | ~3203 |
+| 17:16 | Created app/join-split/[code].tsx | — | ~3298 |
+| 17:16 | Created app/join-split/[code].tsx | — | ~3339 |
+| 17:16 | Created components/SplitBillActivityCard.tsx | — | ~6379 |
+| 17:16 | Created components/SplitBillActivityCard.tsx | — | ~6385 |
+| 17:16 | Created components/SplitBillActivityCard.tsx | — | ~6416 |
+| 17:16 | Created components/SplitBillActivityCard.tsx | — | ~6612 |
+| 17:16 | Created components/SplitBillActivityCard.tsx | — | ~7096 |
+| 17:17 | Created components/SplitBillActivityCard.tsx | — | ~7284 |
+| 17:17 | Created components/SplitBillActivityCard.tsx | — | ~7348 |
+| 17:17 | Created components/SplitBillActivityCard.tsx | — | ~7425 |
+| 17:17 | Created components/SplitBillActivityCard.tsx | — | ~7430 |
+| 17:17 | Created components/SplitBillActivityCard.tsx | — | ~8352 |
+| 17:17 | Created components/SplitBillActivityCard.tsx | — | ~8942 |
+| 17:17 | Created components/SplitBillActivityCard.tsx | — | ~9131 |
+| 17:17 | Created components/SplitBillActivityCard.tsx | — | ~9081 |
+| 17:17 | Created components/SplitBillActivityCard.tsx | — | ~9050 |
+| 17:17 | Created components/SplitBillActivityCard.tsx | — | ~9051 |
+| 17:17 | Created components/SplitBillActivityCard.tsx | — | ~9108 |
+| 17:17 | Created components/SplitBillActivityCard.tsx | — | ~9154 |
+| 17:18 | Created components/SplitBillCard.tsx | — | ~3000 |
+| 17:18 | Session end: 36 writes across 4 files (splitBillConversion.ts, SplitBillCard.tsx, [code].tsx, SplitBillActivityCard.tsx) | 10 reads | ~227396 tok |
+| 17:24 | Created app/(tabs)/profile.tsx | — | ~28470 |
+| 17:24 | Created context/CurrencyContext.tsx | — | ~4382 |
+| 17:25 | Created context/CurrencyContext.tsx | — | ~4711 |
+| 17:25 | Created context/CurrencyContext.tsx | — | ~4713 |
+| 17:26 | Created context/CurrencyContext.tsx | — | ~4722 |
+| 17:26 | Created context/CurrencyContext.tsx | — | ~4611 |
+| 17:26 | Created context/CurrencyContext.tsx | — | ~4606 |
+| 17:26 | Created context/CurrencyContext.tsx | — | ~4366 |
+| 17:27 | Session end: 44 writes across 6 files (splitBillConversion.ts, SplitBillCard.tsx, [code].tsx, SplitBillActivityCard.tsx, profile.tsx) | 11 reads | ~288783 tok |
+| 17:36 | Created context/CurrencyContext.tsx | — | ~4733 |
+| 17:36 | Created context/CurrencyContext.tsx | — | ~4512 |
+| 17:36 | Created context/CurrencyContext.tsx | — | ~4622 |
+| 17:37 | Session end: 47 writes across 6 files (splitBillConversion.ts, SplitBillCard.tsx, [code].tsx, SplitBillActivityCard.tsx, profile.tsx) | 12 reads | ~302956 tok |
+| 17:47 | Created supabase/migrations/20260522000000_split_bill_participant_local_currency.sql | — | ~988 |
+| 17:47 | Created supabase/functions/splitbill-respond/index.ts | — | ~1807 |
+| 17:47 | Created supabase/functions/splitbill-respond/index.ts | — | ~2479 |
+| 17:47 | Created supabase/functions/splitbill-mark-paid/index.ts | — | ~1381 |
+| 17:47 | Created supabase/functions/splitbill-mark-paid/index.ts | — | ~1520 |
+| 17:48 | Created lib/splitBill.ts | — | ~2864 |
+| 17:48 | Created hooks/useSplitBills.ts | — | ~1118 |
+| 17:48 | Created components/SplitBillActivityCard.tsx | — | ~9442 |
+| 17:49 | Created components/SplitBillActivityCard.tsx | — | ~9690 |
+| 17:49 | Created components/SplitBillActivityCard.tsx | — | ~9805 |
+| 17:49 | Created components/SplitBillActivityCard.tsx | — | ~9948 |
+| 17:49 | Created components/SplitBillActivityCard.tsx | — | ~10078 |
+| 17:50 | Created components/SplitBillActivityCard.tsx | — | ~10191 |
+| 17:50 | Created components/SplitBillActivityCard.tsx | — | ~10185 |
+| 17:50 | Created components/SplitBillActivityCard.tsx | — | ~10231 |
+| 17:50 | Created components/SplitBillCard.tsx | — | ~3276 |
+| 17:50 | Created components/SplitBillCard.tsx | — | ~3608 |
+| 17:51 | Created components/SplitBillCard.tsx | — | ~3658 |
+| 17:51 | Created app/join-split/[code].tsx | — | ~3417 |
+| 17:51 | Created components/SplitBillCard.tsx | — | ~3656 |
+| 17:51 | Created context/CurrencyContext.tsx | — | ~4606 |
+| 17:52 | Session end: 68 writes across 10 files (splitBillConversion.ts, SplitBillCard.tsx, [code].tsx, SplitBillActivityCard.tsx, profile.tsx) | 15 reads | ~418351 tok |
+
+## Session: 2026-05-13 00:09
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+
+## Session: 2026-05-13 00:10
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+| 00:32 | Edited supabase/functions/truelayer-cron-sync/index.ts | 7→8 lines | ~116 |
+| 00:32 | Edited supabase/functions/truelayer-sync/index.ts | 5→6 lines | ~96 |
+| 00:33 | gate truelayer sync against manual connections | supabase/functions/truelayer-{sync,cron-sync}/index.ts | TS clean, prevents sentinel row flipping to error | ~600 |
+| 00:33 | Session end: 2 writes across 1 files (index.ts) | 6 reads | ~13824 tok |
+| 00:34 | Created ../../../.claude/projects/-Users-ammad-Downloads-Projects-STASH-AI-main/memory/stash_ai_project.md | — | ~190 |
+| 00:34 | Created ../../../.claude/projects/-Users-ammad-Downloads-Projects-STASH-AI-main/memory/MEMORY.md | — | ~40 |
+| 00:38 | Session end: 4 writes across 3 files (index.ts, stash_ai_project.md, MEMORY.md) | 9 reads | ~21780 tok |
+| 00:45 | Session end: 4 writes across 3 files (index.ts, stash_ai_project.md, MEMORY.md) | 12 reads | ~59630 tok |
+| 00:48 | Edited components/BalanceHeader.tsx | 7→7 lines | ~108 |
+| 00:48 | Edited components/BalanceHeader.tsx | CSS: containerWidth | ~110 |
+| 00:48 | Edited components/BalanceHeader.tsx | CSS: descendants | ~155 |
+| 00:48 | Edited components/BalanceHeader.tsx | 13→14 lines | ~200 |
+| 00:50 | Edited components/BalanceHeader.tsx | inline fix | ~17 |
+| 00:50 | Edited components/BalanceHeader.tsx | 7→8 lines | ~124 |
+| 00:50 | Edited components/BalanceHeader.tsx | expanded (+18 lines) | ~282 |
+| 00:50 | Edited components/BalanceHeader.tsx | 10→12 lines | ~170 |
+| 00:50 | Edited components/BalanceHeader.tsx | 10→14 lines | ~206 |
+| 00:52 | fix safe-to-spend pager: 16M-px runaway width on web | components/BalanceHeader.tsx | dot click + onScroll work, TS clean, preview verified | ~1500 |
+| 00:52 | Session end: 13 writes across 4 files (index.ts, stash_ai_project.md, MEMORY.md, BalanceHeader.tsx) | 12 reads | ~61147 tok |
+| 00:56 | Created supabase/migrations/20260524000000_import_source_bank_account.sql | — | ~494 |
+| 00:58 | Created components/StatementAccountPicker.tsx | — | ~5787 |
+| 00:58 | Edited components/BankImportScreen.tsx | added 1 import(s) | ~208 |
+| 00:58 | Edited components/BankImportScreen.tsx | added optional chaining | ~478 |
+| 00:58 | Edited components/BankImportScreen.tsx | added 2 condition(s) | ~249 |
+| 00:58 | Edited components/BankImportScreen.tsx | added nullish coalescing | ~858 |
+| 00:59 | Edited components/BankImportScreen.tsx | expanded (+14 lines) | ~156 |
+| 00:59 | Edited components/BankImportScreen.tsx | added nullish coalescing | ~846 |
+| 00:59 | Edited components/BankImportScreen.tsx | 2→4 lines | ~66 |
+| 01:05 | Edited components/StatementAccountPicker.tsx | expanded (+7 lines) | ~999 |
+| 01:05 | Edited components/StatementAccountPicker.tsx | 9→14 lines | ~165 |
+| 01:06 | Edited components/StatementAccountPicker.tsx | 12→12 lines | ~113 |
+| 01:06 | Edited components/StatementAccountPicker.tsx | CSS: modalContainer | ~83 |
+| 01:11 | add account picker to bank-statement import + create-new + persist linkage | components/StatementAccountPicker.tsx,components/BankImportScreen.tsx,migration | TS clean, tests pass, preview verified | ~5500 |
+| 01:12 | Session end: 26 writes across 7 files (index.ts, stash_ai_project.md, MEMORY.md, BalanceHeader.tsx, 20260524000000_import_source_bank_account.sql) | 18 reads | ~95335 tok |
+| 02:02 | Session end: 26 writes across 7 files (index.ts, stash_ai_project.md, MEMORY.md, BalanceHeader.tsx, 20260524000000_import_source_bank_account.sql) | 18 reads | ~95335 tok |
+| 02:24 | Session end: 26 writes across 7 files (index.ts, stash_ai_project.md, MEMORY.md, BalanceHeader.tsx, 20260524000000_import_source_bank_account.sql) | 18 reads | ~95335 tok |
+| 02:28 | Session end: 26 writes across 7 files (index.ts, stash_ai_project.md, MEMORY.md, BalanceHeader.tsx, 20260524000000_import_source_bank_account.sql) | 18 reads | ~95335 tok |
+| 02:31 | Session end: 26 writes across 7 files (index.ts, stash_ai_project.md, MEMORY.md, BalanceHeader.tsx, 20260524000000_import_source_bank_account.sql) | 18 reads | ~95335 tok |
+| 02:35 | Created docs/superpowers/specs/2026-05-14-username-foundation-design.md | — | ~3382 |
+| 02:35 | Session end: 27 writes across 8 files (index.ts, stash_ai_project.md, MEMORY.md, BalanceHeader.tsx, 20260524000000_import_source_bank_account.sql) | 18 reads | ~98958 tok |
+| 02:41 | Created docs/superpowers/plans/2026-05-14-username-foundation.md | — | ~14306 |
+| 02:41 | Session end: 28 writes across 9 files (index.ts, stash_ai_project.md, MEMORY.md, BalanceHeader.tsx, 20260524000000_import_source_bank_account.sql) | 20 reads | ~147163 tok |
+| 02:45 | Created supabase/migrations/20260525000000_username_foundation.sql | — | ~1885 |
+| 02:46 | Edited supabase/migrations/20260525000000_username_foundation.sql | 5→10 lines | ~115 |
+| 02:55 | Edited supabase/migrations/20260525000000_username_foundation.sql | inline fix | ~25 |
+| 02:55 | Edited supabase/migrations/20260525000000_username_foundation.sql | 5→5 lines | ~96 |
+| 02:55 | Edited supabase/migrations/20260525000000_username_foundation.sql | 5→9 lines | ~122 |
+| 02:55 | Edited supabase/migrations/20260525000000_username_foundation.sql | name() → row() | ~354 |
+| 03:10 | Applied review fixes to username_foundation.sql: RLS on username_reserved, reorder set_username (same-name before cooldown), IF NOT FOUND guard, comment cleanup | supabase/migrations/20260525000000_username_foundation.sql | commit f89692e | ~800 |
+| 02:58 | Created __tests__/username.test.ts | — | ~548 |
+| 02:59 | Created lib/username.ts | — | ~256 |
+| 02:59 | Created validateUsernameFormat + types (FormatError, FormatResult); 13 unit tests all pass | lib/username.ts, __tests__/username.test.ts | DONE — commit 7b1ff5d | ~820 |
+| 03:02 | Created lib/username.ts | — | ~332 |
+| 03:02 | Created __tests__/username.test.ts | — | ~715 |
+| 03:03 | Applied code-review fixes to username validator (named constants, trimmed value return, 3 new tests) | lib/username.ts, __tests__/username.test.ts | 16/16 tests pass, tsc clean, committed 2e28a79 | ~1200 |
+| 03:04 | Edited __tests__/username.test.ts | modified for() | ~660 |
+| 03:04 | Edited lib/username.ts | added 2 condition(s) | ~602 |
+| 03:05 | Task 3: appended suggestUsernames + hashToTwoDigits to lib/username.ts; 9 new tests → 25 total passing | lib/username.ts, __tests__/username.test.ts | committed 1b29fdc | ~2k |
+| 03:08 | Edited lib/username.ts | added 1 condition(s) | ~204 |
+| 03:08 | Edited __tests__/username.test.ts | inline fix | ~22 |
+| 03:08 | Edited __tests__/username.test.ts | 3→1 lines | ~11 |
+| 03:08 | Edited __tests__/username.test.ts | modified for() | ~162 |
+| 03:08 | fix(usernames): removed redundant .slice(0,17), hoisted import, added empty-base guard + test | lib/username.ts, __tests__/username.test.ts | 26/26 tests pass, tsc clean, committed 333007a | ~800 |
+| 03:09 | Edited lib/username.ts | added 1 import(s) | ~105 |
+| 03:09 | Edited lib/username.ts | added error handling | ~575 |
+| 03:09 | Edited __tests__/username.test.ts | expanded (+13 lines) | ~95 |
+| 03:10 | Edited __tests__/username.test.ts | modified for() | ~990 |
+| 03:11 | Edited lib/username.ts | 5→8 lines | ~104 |
+| 03:11 | Edited lib/username.ts | 1→4 lines | ~76 |
+| 03:12 | Edited lib/username.ts | 1→4 lines | ~72 |
+| 03:12 | Edited lib/username.ts | 6→9 lines | ~102 |
+| 03:12 | Edited __tests__/username.test.ts | 5→9 lines | ~160 |
+| 03:12 | Edited __tests__/username.test.ts | 5→9 lines | ~159 |
+| 03:13 | Edited context/AuthContext.tsx | CSS: username, usernameLastChangedAt, refreshProfile | ~292 |
+| 03:13 | Edited context/AuthContext.tsx | 1→3 lines | ~73 |
+| 03:13 | Edited context/AuthContext.tsx | added nullish coalescing | ~314 |
+| 03:13 | Edited context/AuthContext.tsx | modified if() | ~68 |
+| 03:13 | Edited context/AuthContext.tsx | added error handling | ~204 |
+| 03:13 | Edited context/AuthContext.tsx | inline fix | ~77 |
+| 03:16 | Edited context/AuthContext.tsx | added 1 condition(s) | ~230 |
+| 03:17 | Created components/UsernameGate.tsx | — | ~3097 |
+| 03:19 | Edited components/UsernameGate.tsx | CSS: message | ~91 |
+| 03:19 | Edited components/UsernameGate.tsx | added nullish coalescing | ~116 |
+| 03:20 | Edited components/UsernameGate.tsx | added 1 condition(s) | ~85 |
+| 03:21 | Edited app/_layout.tsx | added 1 import(s) | ~38 |
+| 03:21 | Edited app/_layout.tsx | CSS: flex, backgroundColor | ~158 |
+| 03:21 | Edited app/_layout.tsx | 6→7 lines | ~106 |
+| 02:35 | Task 7: mounted UsernameGateMount in app/_layout.tsx inside AuthProvider; non-dismissable fullscreen Modal for users with username IS NULL | app/_layout.tsx | committed 97cf856; TS clean; 282 tests pass; preview shows gate active for null-username user | ~400 |
+| 03:24 | Created components/ChangeUsernameSheet.tsx | — | ~866 |
+| 03:24 | Edited app/(tabs)/profile.tsx | 7→4 lines | ~38 |
+| 03:24 | Edited app/(tabs)/profile.tsx | "region, currency_code, cu" → "region, currency_code, cu" | ~42 |
+| 03:24 | Edited app/(tabs)/profile.tsx | 6→3 lines | ~17 |
+| 03:24 | Edited app/(tabs)/profile.tsx | removed 42 lines | ~11 |
+| 03:24 | Edited app/(tabs)/profile.tsx | CSS: flex | ~242 |
+| 03:25 | Edited app/(tabs)/profile.tsx | expanded (+25 lines) | ~220 |
+| 03:25 | Edited app/(tabs)/profile.tsx | added 1 import(s) | ~45 |
+| 03:25 | Edited app/(tabs)/profile.tsx | modified toISOString() | ~67 |
+
+| 03:25 | Task 8: created ChangeUsernameSheet, replaced primitive username UI in profile.tsx with tap-row + half-sheet | components/ChangeUsernameSheet.tsx, app/(tabs)/profile.tsx | done – TS clean, 282 tests pass, committed 0cb9aef | ~3k |
+| 03:29 | username foundation shipped (9 tasks, sub-project 1 of 5) | many | E2E verified: gate, live check, suggestions, reserved rejection, cooldown UI all working | ~25000 |
+| 03:35 | Edited components/UsernameGate.tsx | inline fix | ~30 |
+| 03:35 | Edited components/UsernameGate.tsx | inline fix | ~33 |
+| 03:35 | Created supabase/migrations/20260525010000_lock_username_columns.sql | — | ~331 |
+| 03:36 | Edited supabase/migrations/20260525010000_lock_username_columns.sql | modified owner() | ~997 |
+
+| 03:36 | fix(usernames): revoke direct column UPDATE bypass + allow submit on network_error | supabase/migrations/20260525010000_lock_username_columns.sql, components/UsernameGate.tsx | committed 111c29e | ~1800 |
+| 03:39 | Session end: 81 writes across 18 files (index.ts, stash_ai_project.md, MEMORY.md, BalanceHeader.tsx, 20260524000000_import_source_bank_account.sql) | 30 reads | ~198337 tok |
+| 03:43 | Created ../../../.claude/projects/-Users-ammad-Downloads-Projects-STASH-AI-main/memory/feedback_skills_preference.md | — | ~388 |
+| 03:43 | Edited ../../../.claude/projects/-Users-ammad-Downloads-Projects-STASH-AI-main/memory/MEMORY.md | 1→2 lines | ~88 |
+| 03:43 | Session end: 83 writes across 19 files (index.ts, stash_ai_project.md, MEMORY.md, BalanceHeader.tsx, 20260524000000_import_source_bank_account.sql) | 31 reads | ~198847 tok |
+| 03:47 | Created supabase/migrations/20260525020000_friends.sql | — | ~3901 |
+| 03:48 | Created hooks/useFriends.ts | — | ~1433 |
+| 03:49 | Edited app/(tabs)/_layout.tsx | inline fix | ~26 |
+| 03:49 | Edited app/(tabs)/_layout.tsx | CSS: href | ~99 |
+| 03:50 | Created app/(tabs)/friends.tsx | — | ~5254 |
+| 03:51 | Session end: 88 writes across 22 files (index.ts, stash_ai_project.md, MEMORY.md, BalanceHeader.tsx, 20260524000000_import_source_bank_account.sql) | 32 reads | ~210533 tok |
+| 03:55 | friends tab live: schema + RPCs + hook + screen + tab swap | many | E2E verified search/send/accept/cancel/remove | ~7000 |
+| 03:56 | Session end: 88 writes across 22 files (index.ts, stash_ai_project.md, MEMORY.md, BalanceHeader.tsx, 20260524000000_import_source_bank_account.sql) | 32 reads | ~210533 tok |
+| 03:59 | Created app/(tabs)/friends.tsx | — | ~6220 |
+| 04:00 | Session end: 89 writes across 22 files (index.ts, stash_ai_project.md, MEMORY.md, BalanceHeader.tsx, 20260524000000_import_source_bank_account.sql) | 35 reads | ~238752 tok |
+| 04:05 | Created supabase/migrations/20260525030000_search_users_by_prefix.sql | — | ~1016 |
+| 04:06 | Edited hooks/useFriends.ts | added 2 condition(s) | ~293 |
+| 04:06 | Edited app/(tabs)/friends.tsx | 23→23 lines | ~169 |
+| 04:06 | Edited app/(tabs)/friends.tsx | modified if() | ~450 |
+| 04:07 | Edited app/(tabs)/friends.tsx | CSS: relationship | ~390 |
+| 04:07 | Edited app/(tabs)/friends.tsx | CSS: hit | ~350 |
+| 04:07 | Edited app/(tabs)/friends.tsx | CSS: flex | ~1147 |
+| 04:08 | Edited app/(tabs)/friends.tsx | expanded (+35 lines) | ~459 |
+| 04:10 | Session end: 97 writes across 23 files (index.ts, stash_ai_project.md, MEMORY.md, BalanceHeader.tsx, 20260524000000_import_source_bank_account.sql) | 37 reads | ~245851 tok |
+| 04:14 | Edited app/split-bill/[id].tsx | inline fix | ~25 |
+| 04:15 | Edited app/split-bill/[id].tsx | inline fix | ~17 |
+| 04:15 | Edited app/split-bill/[id].tsx | expanded (+9 lines) | ~146 |
+| 04:15 | Edited app/split-bill/index.tsx | inline fix | ~18 |
+| 04:15 | Edited app/split-bill/index.tsx | inline fix | ~17 |
+| 04:15 | Edited app/split-bill/index.tsx | expanded (+8 lines) | ~115 |
+| 04:16 | Session end: 103 writes across 25 files (index.ts, stash_ai_project.md, MEMORY.md, BalanceHeader.tsx, 20260524000000_import_source_bank_account.sql) | 39 reads | ~257007 tok |
+| 04:57 | Created supabase/migrations/20260525040000_goal_invites.sql | — | ~2943 |
+| 04:58 | Created supabase/functions/notify-goal-invite/deno.json | — | ~25 |
+| 04:59 | Created supabase/functions/notify-goal-invite/index.ts | — | ~1180 |
+| 04:59 | Created supabase/functions/notify-split-bill-invite/deno.json | — | ~25 |
+| 04:59 | Created supabase/functions/notify-split-bill-invite/index.ts | — | ~1210 |
+| 05:00 | Created hooks/useGoalInvites.ts | — | ~1213 |
+| 05:01 | Created components/FriendPicker.tsx | — | ~1907 |
+| 05:02 | Edited components/GoalBottomSheet.tsx | 3→4 lines | ~88 |
+| 05:02 | Edited components/GoalBottomSheet.tsx | added 2 import(s) | ~112 |
+| 05:02 | Edited components/GoalBottomSheet.tsx | added 1 condition(s) | ~272 |
+| 05:03 | Edited components/GoalBottomSheet.tsx | expanded (+15 lines) | ~631 |
+| 05:03 | Edited components/GoalBottomSheet.tsx | modified if() | ~99 |
+| 05:03 | Edited components/JoinGoalSheet.tsx | added 1 import(s) | ~192 |
+| 05:03 | Edited components/JoinGoalSheet.tsx | CSS: data, refresh | ~180 |
+| 05:04 | Edited components/JoinGoalSheet.tsx | added 2 condition(s) | ~260 |
+| 05:04 | Edited components/JoinGoalSheet.tsx | CSS: flex | ~1001 |
+| 05:04 | Edited components/JoinGoalSheet.tsx | expanded (+51 lines) | ~383 |
+| 05:05 | Edited supabase/functions/splitbill-create/index.ts | modified can() | ~78 |
+| 05:05 | Edited supabase/functions/splitbill-create/index.ts | 9→13 lines | ~215 |
+| 05:07 | Edited lib/splitBill.ts | modified createSplitBill() | ~245 |
+| 05:07 | Edited app/split-bill/create.tsx | modified can() | ~168 |
+| 05:07 | Edited app/split-bill/create.tsx | added 2 import(s) | ~110 |
+| 05:08 | Edited app/split-bill/create.tsx | added nullish coalescing | ~106 |
+| 05:08 | Edited app/split-bill/create.tsx | CSS: body, bill_id | ~266 |
+| 05:08 | Edited app/split-bill/create.tsx | CSS: contactName, amount, friendUserId | ~649 |
+| 05:09 | Edited app/split-bill/create.tsx | added 1 import(s) | ~51 |
+| 05:09 | Edited app/split-bill/create.tsx | CSS: data | ~69 |
+| 05:09 | Edited app/split-bill/create.tsx | added optional chaining | ~495 |
+| 05:10 | Created components/InvitesBanner.tsx | — | ~2504 |
+| 05:10 | Edited app/_layout.tsx | added 1 import(s) | ~34 |
+| 05:10 | Edited app/_layout.tsx | 2→3 lines | ~37 |
+| 05:11 | Edited components/InvitesBanner.tsx | CSS: bill_id, bill_id | ~517 |
+| 05:14 | Edited supabase/migrations/20260525040000_goal_invites.sql | inline fix | ~16 |
+| 05:17 | Edited components/InvitesBanner.tsx | CSS: error | ~136 |
+| 05:18 | Session end: 137 writes across 34 files (index.ts, stash_ai_project.md, MEMORY.md, BalanceHeader.tsx, 20260524000000_import_source_bank_account.sql) | 47 reads | ~309741 tok |
+| 05:25 | Session end: 137 writes across 34 files (index.ts, stash_ai_project.md, MEMORY.md, BalanceHeader.tsx, 20260524000000_import_source_bank_account.sql) | 47 reads | ~309584 tok |
+| 05:28 | Edited components/InvitesBanner.tsx | added optional chaining | ~64 |
+| 05:28 | Session end: 138 writes across 34 files (index.ts, stash_ai_project.md, MEMORY.md, BalanceHeader.tsx, 20260524000000_import_source_bank_account.sql) | 47 reads | ~309648 tok |
+| 05:32 | Edited components/InvitesBanner.tsx | 10→13 lines | ~208 |
+| 05:32 | Edited components/InvitesBanner.tsx | 6→6 lines | ~78 |
+| 05:34 | Session end: 140 writes across 34 files (index.ts, stash_ai_project.md, MEMORY.md, BalanceHeader.tsx, 20260524000000_import_source_bank_account.sql) | 47 reads | ~309934 tok |
+| 05:37 | Edited components/InvitesBanner.tsx | inline fix | ~26 |
+| 05:38 | Edited components/InvitesBanner.tsx | 9→6 lines | ~67 |
+| 05:38 | Edited components/InvitesBanner.tsx | 13→9 lines | ~113 |
+| 05:38 | Edited components/InvitesBanner.tsx | inline fix | ~17 |
+| 05:38 | Edited components/InvitesBanner.tsx | inline fix | ~5 |
+| 05:40 | Session end: 145 writes across 34 files (index.ts, stash_ai_project.md, MEMORY.md, BalanceHeader.tsx, 20260524000000_import_source_bank_account.sql) | 47 reads | ~310162 tok |
+| 05:43 | friend-driven invites for shared goals + split bills (schema, RPCs, two edge-fn pushes, FriendPicker, Join Goal sheet, InvitesBanner, dropdown) | many | TS + tests clean, banner verified visually | ~15000 |
+| 05:43 | Session end: 145 writes across 34 files (index.ts, stash_ai_project.md, MEMORY.md, BalanceHeader.tsx, 20260524000000_import_source_bank_account.sql) | 47 reads | ~310162 tok |
+| 14:04 | Edited app/(tabs)/goals/index.tsx | inline fix | ~18 |
+| 14:04 | Edited app/(tabs)/goals/index.tsx | CSS: openInvites | ~37 |
+| 14:04 | Edited app/(tabs)/goals/index.tsx | CSS: openInvites | ~315 |
+| 14:05 | Edited components/InvitesBanner.tsx | modified if() | ~118 |
+| 14:08 | Edited app/(tabs)/goals/index.tsx | modified if() | ~273 |
+
+## Session: 2026-05-14 14:11
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+| 14:11 | Edited components/JoinGoalSheet.tsx | 1→4 lines | ~86 |
+| 14:12 | Edited app/(tabs)/goals/index.tsx | modified if() | ~155 |
+| 14:12 | banner→sheet: snapToIndex + 350ms delay | JoinGoalSheet.tsx, goals/index.tsx | applied | ~300 |
+| 14:13 | Edited app/(tabs)/goals/index.tsx | modified if() | ~212 |
+| 14:14 | Edited app/(tabs)/goals/index.tsx | timer() → log() | ~185 |
+| 14:16 | Edited app/(tabs)/goals/index.tsx | added 2 condition(s) | ~304 |
+| 14:17 | banner→sheet verified: poll ref + snapToIndex | goals/index.tsx, JoinGoalSheet.tsx | sheet auto-opens with invite | ~600 |
+| 14:17 | Session end: 5 writes across 2 files (JoinGoalSheet.tsx, index.tsx) | 2 reads | ~17343 tok |
+| 15:35 | Edited components/JoinGoalSheet.tsx | added 1 import(s) | ~93 |
+| 15:35 | Edited components/JoinGoalSheet.tsx | modified JoinGoalSheet() | ~43 |
+| 15:35 | Edited components/JoinGoalSheet.tsx | CSS: pathname, params, id | ~359 |
+| 15:37 | View Goal button now nav to joined goal detail | JoinGoalSheet.tsx | verified | ~400 |
+| 15:37 | Session end: 8 writes across 2 files (JoinGoalSheet.tsx, index.tsx) | 2 reads | ~17838 tok |
+
+## Session: 2026-05-14 15:44
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+| 16:04 | Edited lib/username.ts | added 5 condition(s) | ~968 |
+| 16:04 | Edited components/UsernameGate.tsx | 8→10 lines | ~72 |
+| 16:04 | Edited components/UsernameGate.tsx | CSS: path | ~632 |
+| 16:05 | Edited lib/username.ts | modified __clearAvailabilityCacheForTests() | ~68 |
+| 16:05 | Edited __tests__/username.test.ts | 14→15 lines | ~116 |
+| 16:05 | username availability check sped up: 400→180ms debounce, client reserved short-circuit, LRU cache | lib/username.ts, components/UsernameGate.tsx, __tests__/username.test.ts | tests pass | ~1.5k |
+| 16:05 | Session end: 5 writes across 3 files (username.ts, UsernameGate.tsx, username.test.ts) | 5 reads | ~11370 tok |
+
+## Session: 2026-05-14 16:20
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+
+## Session: 2026-05-14 16:35
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+| 16:36 | Edited hooks/useSplitBills.ts | inline fix | ~19 |
+| 16:36 | Edited hooks/useSplitBills.ts | inline fix | ~17 |
+| 16:36 | Edited hooks/useSplitBills.ts | 1→2 lines | ~29 |
+| 16:47 | Edited components/ConversationDrawer.tsx | 13→16 lines | ~243 |
+| 17:00 | Fixed Split Bills crash: wrapped refresh in useCallback in useSplitBills.ts | hooks/useSplitBills.ts | bug-432 logged | ~120 |
+| 17:00 | Fixed ConversationDrawer web accessibility: added accessibilityRole="button" to conversation items | components/ConversationDrawer.tsx | done | ~50 |
+| 16:53 | Session end: 4 writes across 2 files (useSplitBills.ts, ConversationDrawer.tsx) | 3 reads | ~6539 tok |
+| 18:05 | Edited app/_layout.tsx | CSS: TEMP | ~62 |
+| 18:10 | Edited app/(tabs)/profile.tsx | expanded (+15 lines) | ~194 |
+
+## Session: 2026-05-14 18:12
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+| 18:22 | Edited lib/shakeDetector.ts | 2→2 lines | ~32 |
+| 18:22 | Edited lib/shakeDetector.ts | added 1 condition(s) | ~84 |
+
+## Session: 2026-05-14 18:27
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+| 18:36 | Edited app/(tabs)/goals/[id].tsx | 9→9 lines | ~133 |
+| 18:37 | Edited app/(tabs)/goals/[id].tsx | CSS: non-fatal | ~155 |
+| 18:45 | Edited lib/api/geminiWrapper.ts | modified if() | ~89 |
+| 18:46 | Edited supabase/functions/gemini-proxy/index.ts | 5→5 lines | ~61 |
+
+## Session: 2026-05-14 18:49
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+
+## Session: 2026-05-14 19:00
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+
+## Session: 2026-05-14 19:20
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+
+## Session: 2026-05-14 19:33
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+| 19:50 | Edited app/_layout.tsx | modified UsernameGateMount() | ~26 |
+
+## Session: 2026-05-14 (UI Testing Continuation)
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+| - | Tested Cashflow page | app/cashflow.tsx | Previous/Current toggle ✅, back nav ✅ | ~2k |
+| - | Tested Dashboard: Budget card | app/(tabs)/index.tsx | Opens Edit Monthly Budget sheet with 10 category rows ✅ | ~2k |
+| - | Tested Dashboard: Net Worth card | app/(tabs)/index.tsx | Opens Edit Wallet Balance sheet ✅ | ~1k |
+| - | Tested Dashboard: In Pots card | app/(tabs)/index.tsx | Navigates to /spending ✅ | ~500 |
+| - | Tested Dashboard: Goals card | app/(tabs)/index.tsx | Navigates to /goals ✅ | ~500 |
+| - | Tested Dashboard: Activity card | app/(tabs)/index.tsx | Opens Activity Feed sheet with tx history ✅ | ~1k |
+| - | Tested Dashboard: Import History | app/(tabs)/index.tsx | Opens Data Import sheet (CSV/PDF upload) ✅ | ~1k |
+| - | Tested Dashboard: Split Bills | app/(tabs)/index.tsx | Navigates to /split-bill ✅ | ~500 |
+| - | Tested Dashboard: Quick add +£10/£50 | app/(tabs)/index.tsx | Goal contributions recorded ✅ | ~500 |
+| - | Tested Dashboard: Hide/Show balance | app/(tabs)/index.tsx | Toggle works, button label swaps ✅ | ~500 |
+| - | Tested Dashboard: Weekly Recap | app/(tabs)/index.tsx | Opens Your Week in Money sheet ✅ | ~1k |
+| - | Tested Dashboard: View Reports | app/(tabs)/index.tsx | Navigates to /audit (Stash AI Strategic Audit) ✅ | ~500 |
+| - | Tested Dashboard: Subscribe to Pro | app/profile.tsx | Opens Unlock Stash Pro sheet; plans fail to load on web (StoreKit N/A) — expected ✅ | ~1k |
+| - | Tested Dashboard: Manage Subscription | app/profile.tsx | Navigates to /customer-center (RevenueCat) ✅ | ~500 |
+| - | Tested Goals tab | app/(tabs)/goals | Quick adds, join, custom, create, withdraw, invite code copy, delete confirmation ✅ | ~3k |
+| - | Tested Spending/Pots tab | app/(tabs)/spending.tsx | Deposit ✅, Withdraw ✅, Create New Pot ✅, Delete (Alert.alert) ✅ | ~2k |
+| - | Found bug-438 | app/(tabs)/spending.tsx | Rename Savings opens Create New Pot sheet instead of rename sheet | ~500 |
+| - | Reverted username gate temp disable | app/_layout.tsx | Removed return null TEMP line from UsernameGateMount() ✅ | ~500 |
+| 19:52 | Session end: 1 writes across 1 files (_layout.tsx) | 1 reads | ~6769 tok |
+| 20:51 | Session end: 1 writes across 1 files (_layout.tsx) | 1 reads | ~6769 tok |
+
+## Session: 2026-05-14 23:12
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+| 23:13 | Edited app/(tabs)/spending.tsx | 11→12 lines | ~50 |
+| 23:13 | Edited app/(tabs)/spending.tsx | CSS: name | ~287 |
+| 00:30 | Fixed bug-438: rename pot on web — window.prompt() instead of broken inline TextInput | app/(tabs)/spending.tsx | Platform.OS === 'web' branch in handleStartRename | ~200 |
+| 23:14 | Session end: 2 writes across 1 files (spending.tsx) | 1 reads | ~9257 tok |
+
+## Session: 2026-05-15 01:33
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+
+## Session: 2026-05-15 01:40
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+
+## Session: 2026-05-15 01:41
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+
+## Session: 2026-05-15 15:40
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+| 15:49 | Created marketing-site/.well-known/apple-app-site-association | — | ~47 |
+| 15:49 | Created marketing-site/.well-known/assetlinks.json | — | ~68 |
+| 15:49 | Created marketing-site/index.html | — | ~822 |
+| 15:50 | Created marketing-site/join.html | — | ~1721 |
+| 15:50 | Created marketing-site/vercel.json | — | ~204 |
+| 15:50 | Created marketing-site/netlify.toml | — | ~213 |
+| 15:50 | Created marketing-site/_headers | — | ~108 |
+| 15:50 | Created marketing-site/_redirects | — | ~49 |
+| 15:50 | Created marketing-site/README.md | — | ~1452 |
+| 15:51 | Edited LAUNCH_CHECKLIST.md | modified Status() | ~333 |
+
+| 2026-05-15 | Built marketing-site/ deployable bundle for stashai.app — .well-known/apple-app-site-association (placeholder Apple Team ID), .well-known/assetlinks.json (placeholder SHA-256), index.html root, join.html for /join/CODE deep-link landing, vercel.json + netlify.toml + _headers + _redirects for the three common static hosts, README with deploy + verify steps | marketing-site/* (9 new files) | universal-links work in-repo done; remaining = fill 2 placeholders + deploy + DNS | ~5500 |
+| 15:51 | Session end: 10 writes across 10 files (apple-app-site-association, assetlinks.json, index.html, join.html, vercel.json) | 6 reads | ~18232 tok |
+| 16:00 | Edited marketing-site/.well-known/apple-app-site-association | inline fix | ~12 |
+| 16:01 | Edited LAUNCH_CHECKLIST.md | 2→2 lines | ~53 |
+| 16:01 | Session end: 12 writes across 10 files (apple-app-site-association, assetlinks.json, index.html, join.html, vercel.json) | 6 reads | ~18302 tok |
+| 16:04 | Edited marketing-site/.well-known/assetlinks.json | 1→3 lines | ~43 |
+| 16:04 | Edited LAUNCH_CHECKLIST.md | inline fix | ~87 |
+| 16:04 | Session end: 14 writes across 10 files (apple-app-site-association, assetlinks.json, index.html, join.html, vercel.json) | 7 reads | ~18506 tok |
+| 16:07 | Edited marketing-site/vercel.json | 8→6 lines | ~55 |
+| 16:08 | Edited LAUNCH_CHECKLIST.md | 2→4 lines | ~156 |
+| 16:09 | Session end: 16 writes across 10 files (apple-app-site-association, assetlinks.json, index.html, join.html, vercel.json) | 8 reads | ~18932 tok |
+| 16:11 | Session end: 16 writes across 10 files (apple-app-site-association, assetlinks.json, index.html, join.html, vercel.json) | 8 reads | ~18932 tok |
+| 16:13 | Session end: 16 writes across 10 files (apple-app-site-association, assetlinks.json, index.html, join.html, vercel.json) | 8 reads | ~18932 tok |
+| 16:21 | Session end: 16 writes across 10 files (apple-app-site-association, assetlinks.json, index.html, join.html, vercel.json) | 8 reads | ~18932 tok |
+| 16:29 | Edited app.json | 4→3 lines | ~22 |
+| 16:29 | Edited app.json | 12→7 lines | ~50 |
+| 16:29 | Edited lib/inviteLinks.ts | 20→20 lines | ~252 |
+| 16:30 | Edited lib/inviteLinks.ts | 4→4 lines | ~58 |
+| 16:30 | Edited marketing-site/index.html | inline fix | ~18 |
+| 16:30 | Edited marketing-site/index.html | "mailto:support@stashai.ap" → "mailto:support@astraai.co" | ~10 |
+| 16:30 | Edited marketing-site/README.md | inline fix | ~6 |
+| 16:30 | Edited marketing-site/README.md | inline fix | ~7 |
+| 16:30 | Edited marketing-site/README.md | CNAME() → host() | ~34 |
+| 16:30 | Edited LAUNCH_CHECKLIST.md | 3→4 lines | ~174 |
+| 16:37 | Session end: 26 writes across 12 files (apple-app-site-association, assetlinks.json, index.html, join.html, vercel.json) | 12 reads | ~23214 tok |
+| 16:45 | Edited LAUNCH_CHECKLIST.md | 4→7 lines | ~322 |
+| 16:45 | Session end: 27 writes across 12 files (apple-app-site-association, assetlinks.json, index.html, join.html, vercel.json) | 12 reads | ~23559 tok |
+| 16:51 | Edited marketing-site/index.html | "https://apps.apple.com/ap" → "https://apps.apple.com/ap" | ~13 |
+| 16:51 | Edited marketing-site/join.html | "https://apps.apple.com/ap" → "https://apps.apple.com/ap" | ~13 |
+| 16:52 | Edited marketing-site/index.html | 15→16 lines | ~125 |
+| 16:52 | Edited marketing-site/index.html | "store" → "store coming-soon" | ~26 |
+| 16:53 | Edited marketing-site/join.html | 14→15 lines | ~101 |
+| 16:53 | Edited marketing-site/join.html | "store" → "store coming-soon" | ~24 |
+| 16:53 | Session end: 33 writes across 12 files (apple-app-site-association, assetlinks.json, index.html, join.html, vercel.json) | 13 reads | ~25605 tok |
+| 16:57 | Edited app/(tabs)/goals/[id].tsx | added 1 import(s) | ~52 |
+| 16:57 | Edited app/(tabs)/goals/[id].tsx | CSS: Link | ~178 |
+| 16:57 | Edited app/(tabs)/goals/new.tsx | added 1 import(s) | ~41 |
+| 16:57 | Edited app/(tabs)/goals/new.tsx | 6→6 lines | ~136 |
+| 16:57 | Edited components/GoalBottomSheet.tsx | added 1 import(s) | ~37 |
+| 16:57 | Edited components/GoalBottomSheet.tsx | 5→5 lines | ~120 |
+| 16:58 | Session end: 39 writes across 15 files (apple-app-site-association, assetlinks.json, index.html, join.html, vercel.json) | 16 reads | ~65306 tok |
+| 17:04 | Session end: 39 writes across 15 files (apple-app-site-association, assetlinks.json, index.html, join.html, vercel.json) | 16 reads | ~65306 tok |
+| 17:06 | Session end: 39 writes across 15 files (apple-app-site-association, assetlinks.json, index.html, join.html, vercel.json) | 16 reads | ~65306 tok |
+| 17:07 | Session end: 39 writes across 15 files (apple-app-site-association, assetlinks.json, index.html, join.html, vercel.json) | 16 reads | ~65306 tok |
+| 17:07 | Session end: 39 writes across 15 files (apple-app-site-association, assetlinks.json, index.html, join.html, vercel.json) | 16 reads | ~65306 tok |
+| 17:17 | Session end: 39 writes across 15 files (apple-app-site-association, assetlinks.json, index.html, join.html, vercel.json) | 23 reads | ~112801 tok |
+| 17:22 | Edited components/BalanceHeader.tsx | CSS: height, height | ~177 |
+| 17:26 | Edited components/BalanceHeader.tsx | CSS: lineHeight | ~113 |
+| 17:28 | Edited components/BalanceHeader.tsx | CSS: backgroundColor, DEBUG | ~44 |
+| 17:28 | Edited components/BalanceHeader.tsx | CSS: backgroundColor, DEBUG | ~135 |
+| 17:30 | Edited components/BalanceHeader.tsx | CSS: DEBUG | ~97 |
+| 17:31 | Session end: 44 writes across 16 files (apple-app-site-association, assetlinks.json, index.html, join.html, vercel.json) | 29 reads | ~113593 tok |
+| 17:33 | Edited components/BalanceHeader.tsx | added optional chaining | ~78 |
+| 17:34 | Edited components/BalanceHeader.tsx | height() → rgba() | ~58 |
+| 17:34 | Edited components/BalanceHeader.tsx | CSS: flexShrink, flexGrow, flexShrink | ~91 |
+| 17:34 | Edited components/BalanceHeader.tsx | 5→4 lines | ~23 |
+| 17:34 | Edited components/BalanceHeader.tsx | 11→9 lines | ~89 |
+| 17:34 | Edited components/BalanceHeader.tsx | 11→11 lines | ~80 |
+| 17:34 | Edited components/BalanceHeader.tsx | — | ~0 |
+| 17:35 | Session end: 51 writes across 16 files (apple-app-site-association, assetlinks.json, index.html, join.html, vercel.json) | 33 reads | ~114012 tok |
+| 17:38 | Edited hooks/useDashboardData.ts | 4→4 lines | ~76 |
+| 17:38 | Edited components/BalanceHeader.tsx | 6→6 lines | ~41 |
+| 17:38 | Edited components/BalanceHeader.tsx | 10→10 lines | ~91 |
+| 17:38 | Edited components/BalanceHeader.tsx | CSS: marginBottom | ~43 |
+| 17:38 | Session end: 55 writes across 17 files (apple-app-site-association, assetlinks.json, index.html, join.html, vercel.json) | 35 reads | ~124580 tok |
+| 17:50 | Created hooks/usePendingFriendRequestCount.ts | — | ~505 |
+| 17:50 | Edited app/(tabs)/_layout.tsx | added 1 import(s) | ~122 |
+| 17:50 | Edited app/(tabs)/_layout.tsx | 7→9 lines | ~104 |
+| 17:51 | Edited app/(tabs)/goals/index.tsx | inline fix | ~25 |
+| 17:51 | Edited app/(tabs)/goals/index.tsx | expanded (+13 lines) | ~407 |
+| 17:51 | Edited app/(tabs)/goals/index.tsx | expanded (+22 lines) | ~198 |
+| 17:51 | Edited app/_layout.tsx | 6→7 lines | ~117 |
+| 17:51 | Edited app/_layout.tsx | added error handling | ~200 |
+| 17:51 | Created supabase/functions/notify-friend-request/index.ts | — | ~1128 |
+| 17:51 | Edited hooks/useFriends.ts | added 1 condition(s) | ~286 |
+| 17:53 | Session end: 65 writes across 22 files (apple-app-site-association, assetlinks.json, index.html, join.html, vercel.json) | 42 reads | ~147398 tok |
+| 18:01 | Edited app/(tabs)/goals/index.tsx | inline fix | ~22 |
+| 18:01 | Edited app/(tabs)/goals/index.tsx | reduced (-13 lines) | ~157 |
+| 18:01 | Edited app/(tabs)/goals/index.tsx | reduced (-22 lines) | ~47 |
+| 18:02 | Created components/InviteFriendsToGoalSheet.tsx | — | ~2494 |
+| 18:03 | Edited app/(tabs)/goals/[id].tsx | added 1 import(s) | ~64 |
+| 18:03 | Edited app/(tabs)/goals/[id].tsx | added optional chaining | ~171 |
+| 18:03 | Edited app/(tabs)/goals/[id].tsx | expanded (+7 lines) | ~235 |
+| 18:03 | Edited app/(tabs)/goals/[id].tsx | 4→5 lines | ~77 |
+| 18:04 | Session end: 73 writes across 23 files (apple-app-site-association, assetlinks.json, index.html, join.html, vercel.json) | 42 reads | ~151321 tok |
+| 18:06 | Created components/InviteFriendsToGoalSheet.tsx | — | ~2559 |
+| 18:06 | Session end: 74 writes across 23 files (apple-app-site-association, assetlinks.json, index.html, join.html, vercel.json) | 43 reads | ~156374 tok |
+| 18:18 | Edited app/(tabs)/goals/[id].tsx | 10→8 lines | ~137 |
+| 18:19 | Session end: 75 writes across 23 files (apple-app-site-association, assetlinks.json, index.html, join.html, vercel.json) | 43 reads | ~156533 tok |
+| 18:21 | Edited components/InviteFriendsToGoalSheet.tsx | inline fix | ~35 |
+| 18:22 | Edited components/InviteFriendsToGoalSheet.tsx | expanded (+7 lines) | ~793 |
+| 18:22 | Edited components/InviteFriendsToGoalSheet.tsx | CSS: scrollContent, paddingBottom, flexGrow | ~22 |
+| 18:22 | Edited components/InviteFriendsToGoalSheet.tsx | expanded (+6 lines) | ~171 |
+| 18:23 | Session end: 79 writes across 23 files (apple-app-site-association, assetlinks.json, index.html, join.html, vercel.json) | 46 reads | ~167822 tok |
+| 18:25 | Session end: 79 writes across 23 files (apple-app-site-association, assetlinks.json, index.html, join.html, vercel.json) | 46 reads | ~167822 tok |
+| 21:41 | Session end: 79 writes across 23 files (apple-app-site-association, assetlinks.json, index.html, join.html, vercel.json) | 46 reads | ~167822 tok |
+| 21:45 | Created components/HiddenAmount.tsx | — | ~730 |
+| 21:46 | Edited components/BalanceHeader.tsx | 16→20 lines | ~337 |
+| 21:46 | Edited components/BalanceHeader.tsx | 13→15 lines | ~175 |
+| 21:46 | Edited components/BalanceHeader.tsx | expanded (+7 lines) | ~162 |
+| 21:46 | Edited components/BalanceHeader.tsx | 5→10 lines | ~65 |
+| 21:46 | Edited components/BalanceHeader.tsx | added 1 import(s) | ~35 |
+| 21:47 | Session end: 85 writes across 24 files (apple-app-site-association, assetlinks.json, index.html, join.html, vercel.json) | 47 reads | ~169436 tok |
+| 21:52 | Session end: 85 writes across 24 files (apple-app-site-association, assetlinks.json, index.html, join.html, vercel.json) | 48 reads | ~170424 tok |
+| 22:00 | Edited components/FriendPicker.tsx | added 1 condition(s) | ~338 |
+| 22:00 | Edited components/FriendPicker.tsx | added optional chaining | ~972 |
+| 22:00 | Edited components/FriendPicker.tsx | 52→53 lines | ~362 |
+| 22:01 | Edited components/InviteFriendsToGoalSheet.tsx | 6→6 lines | ~143 |
+| 22:01 | Edited components/InviteFriendsToGoalSheet.tsx | 13→15 lines | ~171 |
+| 22:01 | Edited components/InviteFriendsToGoalSheet.tsx | expanded (+27 lines) | ~1155 |
+| 22:01 | Edited components/InviteFriendsToGoalSheet.tsx | expanded (+32 lines) | ~328 |
+| 22:02 | Session end: 92 writes across 25 files (apple-app-site-association, assetlinks.json, index.html, join.html, vercel.json) | 48 reads | ~174056 tok |
+| 22:04 | Edited components/FriendPicker.tsx | 33→33 lines | ~614 |
+| 22:04 | Session end: 93 writes across 25 files (apple-app-site-association, assetlinks.json, index.html, join.html, vercel.json) | 50 reads | ~174670 tok |
+| 22:05 | Session end: 93 writes across 25 files (apple-app-site-association, assetlinks.json, index.html, join.html, vercel.json) | 50 reads | ~174670 tok |
+| 02:14 | Session end: 93 writes across 25 files (apple-app-site-association, assetlinks.json, index.html, join.html, vercel.json) | 50 reads | ~174670 tok |
+| 02:40 | Edited app/(tabs)/index.tsx | expanded (+6 lines) | ~200 |
+| 02:40 | Edited app/(tabs)/index.tsx | 5→1 lines | ~23 |
+| 02:41 | Session end: 95 writes across 25 files (apple-app-site-association, assetlinks.json, index.html, join.html, vercel.json) | 53 reads | ~174893 tok |
+| 02:43 | Edited app/(tabs)/index.tsx | reduced (-6 lines) | ~117 |
+| 02:43 | Edited app/(tabs)/index.tsx | 10→14 lines | ~226 |
+| 02:43 | Edited app/(tabs)/index.tsx | 10→9 lines | ~54 |
+| 02:43 | Session end: 98 writes across 25 files (apple-app-site-association, assetlinks.json, index.html, join.html, vercel.json) | 54 reads | ~175325 tok |
+| 02:45 | Edited app/(tabs)/index.tsx | CSS: marginBottom | ~60 |
+| 02:45 | Session end: 99 writes across 25 files (apple-app-site-association, assetlinks.json, index.html, join.html, vercel.json) | 54 reads | ~175385 tok |
+| 02:48 | Created components/UkTaxCard.tsx | — | ~1972 |
+| 02:49 | Session end: 100 writes across 26 files (apple-app-site-association, assetlinks.json, index.html, join.html, vercel.json) | 57 reads | ~178684 tok |
+| 02:56 | Edited components/UkTaxCard.tsx | 53→55 lines | ~683 |
+| 02:57 | Edited components/UkTaxCard.tsx | CSS: lineHeight, breakdown | ~710 |
+| 02:57 | Session end: 102 writes across 26 files (apple-app-site-association, assetlinks.json, index.html, join.html, vercel.json) | 58 reads | ~180722 tok |
+| 02:59 | Edited components/UkTaxCard.tsx | 122→126 lines | ~736 |
+| 02:59 | Edited components/UkTaxCard.tsx | 3→3 lines | ~36 |
+| 02:59 | Edited components/UkTaxCard.tsx | "#9CA3AF" → "#6B7280" | ~19 |
+| 02:59 | Session end: 105 writes across 26 files (apple-app-site-association, assetlinks.json, index.html, join.html, vercel.json) | 59 reads | ~181513 tok |
+
+## Session: 2026-05-16 03:01
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+| 03:01 | Created components/UkTaxCard.tsx | — | ~2172 |
+| 03:02 | redesign UkTaxCard: bordered frame, centered content, divider, raised hero | components/UkTaxCard.tsx | done | ~3500 |
+| 03:02 | Session end: 1 writes across 1 files (UkTaxCard.tsx) | 2 reads | ~29064 tok |
+| 03:06 | Edited components/UkTaxCard.tsx | CSS: padding | ~71 |
+| 03:06 | match UkTaxCard outer box to May Review tokens (bg #1F2937, border #222222, radius 16) | components/UkTaxCard.tsx | done | ~500 |
+| 03:07 | Session end: 2 writes across 1 files (UkTaxCard.tsx) | 2 reads | ~29135 tok |
+| 03:08 | Edited components/UkTaxCard.tsx | 10→11 lines | ~92 |
+| 03:08 | bump UkTaxCard outer box contrast (#28334A bg, #3B475C border) so frame is visible against page #111827 | components/UkTaxCard.tsx | done | ~400 |
+| 03:09 | Session end: 3 writes across 1 files (UkTaxCard.tsx) | 3 reads | ~34775 tok |
+| 03:12 | Edited components/UkTaxCard.tsx | 11→11 lines | ~86 |
+| 03:12 | revert UkTaxCard outer box to exact May Review tokens (#1F2937 / #222222) for visual sibling match | components/UkTaxCard.tsx | done | ~300 |
+| 03:13 | Session end: 4 writes across 1 files (UkTaxCard.tsx) | 3 reads | ~34861 tok |
+| 03:15 | Edited components/UkTaxCard.tsx | expanded (+6 lines) | ~154 |
+| 03:15 | pivot: keep UkTaxCard May-matched colors but add shadow+elevation so box lifts off page | components/UkTaxCard.tsx | done | ~400 |
+| 03:15 | Session end: 5 writes across 1 files (UkTaxCard.tsx) | 3 reads | ~35105 tok |
+| 03:16 | Edited components/UkTaxCard.tsx | 17→17 lines | ~148 |
+| 03:16 | pivot: brighter UkTaxCard box (#2D3A4E bg / #475569 border, 1.5px) to guarantee visible frame | components/UkTaxCard.tsx | done | ~300 |
+| 03:16 | Session end: 6 writes across 1 files (UkTaxCard.tsx) | 3 reads | ~35321 tok |
+| 03:18 | Session end: 6 writes across 1 files (UkTaxCard.tsx) | 3 reads | ~35321 tok |
+| 03:22 | Edited components/UkTaxCard.tsx | 17→18 lines | ~164 |
+| 03:22 | hard pivot: UkTaxCard high-contrast bg #374151 + brand green border #10B981 (2px) so box is unmistakable | components/UkTaxCard.tsx | done | ~300 |
+| 03:22 | Session end: 7 writes across 1 files (UkTaxCard.tsx) | 3 reads | ~35479 tok |
+| 03:24 | UkTaxCard outer box still not rendering on device after multiple style pivots — parked to revisit | components/UkTaxCard.tsx | parked | 0 |
+| 03:25 | Session end: 7 writes across 1 files (UkTaxCard.tsx) | 3 reads | ~35479 tok |
+| 03:34 | Session end: 7 writes across 1 files (UkTaxCard.tsx) | 4 reads | ~35479 tok |
+| 03:38 | Session end: 7 writes across 1 files (UkTaxCard.tsx) | 4 reads | ~35479 tok |
+| 03:40 | Session end: 7 writes across 1 files (UkTaxCard.tsx) | 4 reads | ~35479 tok |
+| 03:44 | Session end: 7 writes across 1 files (UkTaxCard.tsx) | 4 reads | ~35479 tok |
+| 03:47 | Session end: 7 writes across 1 files (UkTaxCard.tsx) | 4 reads | ~35479 tok |
+| 03:48 | Session end: 7 writes across 1 files (UkTaxCard.tsx) | 4 reads | ~35479 tok |
+| 03:49 | Created .planning/notes/goals-subgoals-and-chat-decisions.md | — | ~703 |
+| 03:49 | Created ROADMAP.md | — | ~748 |
+| 03:49 | Created .planning/research/questions.md | — | ~493 |
+| 03:50 | Created .planning/seeds/goal-chat-export-and-search.md | — | ~599 |
+| 03:50 | gsd-explore: crystallized sub-goals + group chat decisions into 4 planning artifacts | .planning/notes,.seeds,.research + ROADMAP.md | done | ~6000 |
+| 03:50 | Session end: 11 writes across 5 files (UkTaxCard.tsx, goals-subgoals-and-chat-decisions.md, ROADMAP.md, questions.md, goal-chat-export-and-search.md) | 4 reads | ~38204 tok |
+| 03:56 | Created graphify-out/.graphify_chunk_01.json | — | ~8676 |
+| 03:57 | Session end: 12 writes across 6 files (UkTaxCard.tsx, goals-subgoals-and-chat-decisions.md, ROADMAP.md, questions.md, goal-chat-export-and-search.md) | 15 reads | ~69339 tok |
+| 03:58 | Session end: 12 writes across 6 files (UkTaxCard.tsx, goals-subgoals-and-chat-decisions.md, ROADMAP.md, questions.md, goal-chat-export-and-search.md) | 15 reads | ~69339 tok |
+| 04:00 | Created .planning/ROADMAP.md | — | ~688 |
+| 04:01 | Created .planning/phases/02-sub-goals-group-chat-for-goals-pro/02-CONTEXT.md | — | ~2927 |
+| 04:04 | Created .planning/phases/02-sub-goals-group-chat-for-goals-pro/02-01-sub-goals-schema-PLAN.md | — | ~2042 |
+| 04:05 | Created .planning/phases/02-sub-goals-group-chat-for-goals-pro/02-02-earmark-schema-PLAN.md | — | ~2168 |
+| 04:06 | Created .planning/phases/02-sub-goals-group-chat-for-goals-pro/02-03-chat-schema-PLAN.md | — | ~2976 |
+| 04:07 | Created .planning/phases/02-sub-goals-group-chat-for-goals-pro/02-04-notify-goal-chat-edge-function-PLAN.md | — | ~5129 |
+| 04:08 | Created .planning/phases/02-sub-goals-group-chat-for-goals-pro/02-05-extend-notify-goal-contribution-PLAN.md | — | ~1402 |
+| 04:09 | Created .planning/phases/02-sub-goals-group-chat-for-goals-pro/02-06-sub-goal-rpcs-PLAN.md | — | ~3207 |
+| 04:10 | Created .planning/phases/02-sub-goals-group-chat-for-goals-pro/02-07-use-sub-goals-hook-PLAN.md | — | ~3120 |
+| 04:11 | Created .planning/phases/02-sub-goals-group-chat-for-goals-pro/02-08-use-goal-chat-hook-PLAN.md | — | ~3117 |
+| 04:11 | Created .planning/phases/02-sub-goals-group-chat-for-goals-pro/02-09-extend-subscription-PLAN.md | — | ~1121 |
+| 04:13 | Created .planning/phases/02-sub-goals-group-chat-for-goals-pro/02-10-sub-goal-bottom-sheet-PLAN.md | — | ~2928 |
+| 04:14 | Created .planning/phases/02-sub-goals-group-chat-for-goals-pro/02-11-goal-detail-integration-PLAN.md | — | ~3378 |
+| 04:15 | Created .planning/phases/02-sub-goals-group-chat-for-goals-pro/02-12-sub-goal-picker-in-contribution-PLAN.md | — | ~3232 |
+| 04:16 | Created .planning/phases/02-sub-goals-group-chat-for-goals-pro/02-13-goal-chat-screen-PLAN.md | — | ~4676 |
+| 04:17 | Created .planning/phases/02-sub-goals-group-chat-for-goals-pro/02-14-goals-list-sub-goal-indicator-PLAN.md | — | ~1636 |
+| 04:17 | Created .planning/phases/02-sub-goals-group-chat-for-goals-pro/02-15-chat-tap-deep-link-PLAN.md | — | ~1120 |
+| 04:19 | Created .planning/phases/02-sub-goals-group-chat-for-goals-pro/02-16-openwolf-docs-update-PLAN.md | — | ~3420 |
+
+## Session: 2026-05-16 04:24
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+| 04:25 | Edited app/split-bill/create.tsx | added 1 condition(s) | ~621 |
+
+| 04:25 | split-bill friend toggle fills empty row instead of appending | app/split-bill/create.tsx | typecheck pass | ~600 |
+| 04:26 | Session end: 1 writes across 1 files (create.tsx) | 11 reads | ~40689 tok |
+| 04:28 | Created .planning/phases/02-sub-goals-group-chat-for-goals-pro/02-12-sub-goal-picker-in-contribution-PLAN.md | — | ~5027 |
+| 04:29 | Created .planning/phases/02-sub-goals-group-chat-for-goals-pro/02-03-chat-schema-PLAN.md | — | ~3626 |
+| 04:30 | Created .planning/phases/02-sub-goals-group-chat-for-goals-pro/02-08-use-goal-chat-hook-PLAN.md | — | ~4021 |
+| 04:32 | Created .planning/phases/02-sub-goals-group-chat-for-goals-pro/02-04-notify-goal-chat-edge-function-PLAN.md | — | ~9507 |
+| 04:35 | Created .planning/phases/02-sub-goals-group-chat-for-goals-pro/02-13-goal-chat-screen-PLAN.md | — | ~7687 |
+| 04:36 | Created .planning/phases/02-sub-goals-group-chat-for-goals-pro/02-11-goal-detail-integration-PLAN.md | — | ~4191 |
+| 04:37 | Created .planning/phases/02-sub-goals-group-chat-for-goals-pro/02-07-use-sub-goals-hook-PLAN.md | — | ~3207 |
+| 04:38 | Created .planning/phases/02-sub-goals-group-chat-for-goals-pro/02-16-openwolf-docs-update-PLAN.md | — | ~4411 |
+| 04:39 | Edited app/_layout.tsx | added 1 condition(s) | ~173 |
+| 04:39 | Created .planning/phases/02-sub-goals-group-chat-for-goals-pro/02-14-goals-list-sub-goal-indicator-PLAN.md | — | ~1819 |
+| 04:40 | Created .planning/phases/02-sub-goals-group-chat-for-goals-pro/02-06-sub-goal-rpcs-PLAN.md | — | ~3811 |
+| 04:42 | Created supabase/functions/notify-friend-accepted/index.ts | — | ~1172 |
+| 04:42 | Edited hooks/useFriends.ts | added optional chaining | ~399 |
+| 04:42 | Edited hooks/useFriends.ts | added 1 condition(s) | ~284 |
+| 04:42 | Edited app/_layout.tsx | 1→2 lines | ~30 |
+| 04:42 | Edited app/_layout.tsx | modified if() | ~73 |
+| 04:44 | gsd-plan-phase 02: 16 PLANs across 6 waves, planner+checker verified (1 revision iter, zero residual issues) | .planning/phases/02-sub-goals-group-chat-for-goals-pro/ | done | ~25000 |
+| 04:44 | Session end: 17 writes across 14 files (create.tsx, 02-12-sub-goal-picker-in-contribution-PLAN.md, 02-03-chat-schema-PLAN.md, 02-08-use-goal-chat-hook-PLAN.md, 02-04-notify-goal-chat-edge-function-PLAN.md) | 33 reads | ~180232 tok |
+| 04:45 | Created supabase/migrations/20260516000000_realtime_publication_add_tables.sql | — | ~380 |
+
+| 04:45 | username gate: skip flash until profile loads | app/_layout.tsx | typecheck pass | ~300 |
+| 04:45 | friends realtime + accept push edge fn | useFriends.ts, notify-friend-accepted, _layout.tsx | deployed, typecheck pass | ~3000 |
+| 04:45 | realtime publication: 12 tables added | migration 20260516000000 | applied to prod | ~500 |
+| 04:46 | Session end: 18 writes across 15 files (create.tsx, 02-12-sub-goal-picker-in-contribution-PLAN.md, 02-03-chat-schema-PLAN.md, 02-08-use-goal-chat-hook-PLAN.md, 02-04-notify-goal-chat-edge-function-PLAN.md) | 33 reads | ~180640 tok |
+| 04:47 | Created supabase/migrations/20260516000000_sub_goals_schema.sql | — | ~919 |
+| 03:47 | Wrote sub-goals schema migration (parent_goal_id + single-level nesting trigger) | supabase/migrations/20260516000000_sub_goals_schema.sql | verified (4 guards present, no RLS changes) | ~919 |
+| 04:49 | Created supabase/migrations/20260516000001_goal_contribution_earmarks.sql | — | ~986 |
+| 04:49 | Plan 02-02: wrote earmark migration (sub_goal_id col + partial idx + get_sub_goal_progress RPC w/ owner-or-contributor auth gate) | supabase/migrations/20260516000001_goal_contribution_earmarks.sql | verified grep PASS, count=17 | ~986 |
+| 04:51 | Created supabase/migrations/20260516000002_goal_chat_messages.sql | — | ~2129 |
+| 04:52 | wrote 02-03 chat schema migration | supabase/migrations/20260516000002_goal_chat_messages.sql | created (not applied) | ~1100 |
+| 04:56 | Created supabase/migrations/20260516000003_chat_notification_dedup.sql | — | ~1205 |
+| 04:57 | Created supabase/functions/notify-goal-chat-message/index.ts | — | ~3704 |
+| 04:57 | Created supabase/migrations/20260516000006_chat_notification_trailing_summary.sql | — | ~1203 |
+| HH:MM | Plan 02-04: wrote chat dedup migration + AFTER INSERT trigger (pg_net to edge fn) | supabase/migrations/20260516000003_chat_notification_dedup.sql | created, verified greps PASS | ~1200 |
+| HH:MM | Plan 02-04: wrote notify-goal-chat-message edge fn (Branch A trailing-summary + Branch B per-message, 30s in-fn dedup, sender-exclusion D-22) | supabase/functions/notify-goal-chat-message/index.ts | created, verified all 6 greps PASS, goal_chat count=10 | ~3700 |
+| HH:MM | Plan 02-04: wrote trailing-summary pg_cron migration (every minute, fires "+N more" via edge fn Branch A) | supabase/migrations/20260516000006_chat_notification_trailing_summary.sql | created, verified greps PASS | ~1200 |
+| HH:MM | Plan 02-04: SKIPPED Task 0 (GUC checkpoint) per orchestrator — user asleep, app.settings.supabase_url + app.settings.service_role_key NOT provisioned. Trigger's defensive RAISE WARNING null-check is the contingency. Chat pushes will silently no-op until GUCs set. Logged bug-480. | .wolf/buglog.json | gap documented | ~50 |
+| 05:02 | Edited supabase/functions/notify-goal-contribution/index.ts | "id, goal_id, contributor_" → "id, goal_id, contributor_" | ~21 |
+| 05:02 | Edited supabase/functions/notify-goal-contribution/index.ts | added optional chaining | ~374 |
+| 05:03 | extend notify-goal-contribution with sub_goal_id branch (D-21) | supabase/functions/notify-goal-contribution/index.ts | edit-only, not deployed | ~2400 |
+| 05:04 | Created supabase/migrations/20260516000007_sub_goal_rpcs.sql | — | ~2250 |
+| 05:05 | Wrote sub-goal CRUD RPC migration (Phase 02-06) — is_member_of_goal helper + create/update/delete_sub_goal, server-side Pro gate via profiles.is_pro raising pro_required, REVOKE ALL FROM PUBLIC + GRANT TO authenticated on all four functions | supabase/migrations/20260516000007_sub_goal_rpcs.sql | created (4/4/4 success-criteria counts) | ~2300 |
+| 05:09 | Created supabase/functions/notify-goal-chat-message/index.ts | — | ~3182 |
+| 05:15 | Edited lib/goals.ts | 7→8 lines | ~51 |
+| 05:16 | Created __tests__/useSubGoals.test.ts | — | ~1574 |
+| 05:16 | Created hooks/useSubGoals.ts | — | ~1457 |
+| 05:17 | Plan 02-07 useSubGoals hook executed: exported GoalsChangedReason + added sub_goal_changed in lib/goals.ts, created hooks/useSubGoals.ts (4 rpc calls, 2 realtime channels) and __tests__/useSubGoals.test.ts (6/6 pass). Updated anatomy.md descriptions for hook + test. | hooks/useSubGoals.ts, __tests__/useSubGoals.test.ts, lib/goals.ts | success | ~3500 |
+| 05:18 | Created hooks/useGoalChat.ts | — | ~2320 |
+| 05:19 | Created __tests__/useGoalChat.test.ts | — | ~2990 |
+| 05:20 | Edited hooks/useGoalChat.ts | 3→3 lines | ~74 |
+| 05:20 | Edited hooks/useGoalChat.ts | 3→3 lines | ~68 |
+| 05:20 | Edited __tests__/useGoalChat.test.ts | 11→15 lines | ~180 |
+| 05:21 | Edited hooks/useGoalChat.ts | 2→2 lines | ~45 |
+| 05:25 | Plan 02-08 complete: useGoalChat hook + tests (7 passing). Realtime INSERT/DELETE on goal_chat_messages, optimistic-prepend-before-await send, capped flag plumbed from goal_chat_fetch RPC. | hooks/useGoalChat.ts, __tests__/useGoalChat.test.ts | success | ~4400 |
+| 05:22 | Edited lib/subscription.ts | modified canCreateGoal() | ~364 |
+| 05:24 | Created components/SubGoalBottomSheet.tsx | — | ~1922 |
+| 05:30 | Plan 02-10 complete: created components/SubGoalBottomSheet.tsx (forwardRef BottomSheet, name+target fields, wires useSubGoals().create with pro_required/forbidden/validation_failed alerts). Updated anatomy entry. | components/SubGoalBottomSheet.tsx | success | ~1200 |
+| 05:26 | Created components/SubGoalList.tsx | — | ~1254 |
+| 05:26 | Edited app/(tabs)/goals/[id].tsx | inline fix | ~37 |
+| 05:26 | Edited app/(tabs)/goals/[id].tsx | added 1 import(s) | ~62 |
+| 05:26 | Edited app/(tabs)/goals/[id].tsx | CSS: pathname, params, id | ~230 |
+| 05:27 | Edited app/(tabs)/goals/[id].tsx | added nullish coalescing | ~150 |
+| 05:27 | Edited app/(tabs)/goals/[id].tsx | 9→11 lines | ~147 |
+| 05:27 | Edited app/(tabs)/goals/[id].tsx | 6→8 lines | ~77 |
+| 05:27 | Edited app/(tabs)/goals/[id].tsx | "/goal-chat/[id]" → "/goal-chat/${goal.id}" | ~25 |
+
+| 05:28 | execute plan 02-11 wave-4 sub-goal+chat integration | components/SubGoalList.tsx, app/(tabs)/goals/[id].tsx | SubGoalList created; MessageSquare chat icon in shared header→/goal-chat/{id}; SubGoalList rendered in both renderers; headerRightRow+chatBtn styles added; type-error from typed-routes resolved with as-any cast (route file ships in 02-13) | ~6000 |
+| 05:29 | Edited app/_layout.tsx | CSS: headerShown | ~61 |
+| 05:30 | Created app/goal-chat/[id].tsx | — | ~1435 |
+| 05:30 | Created __tests__/goalChatScreen.test.tsx | — | ~2723 |
+| 05:31 | Created app/goal-chat/[id].tsx | — | ~3334 |
+| 05:33 | execute plan 02-13 wave-4 goal chat screen (Tasks 1+2a+2b TDD) | app/_layout.tsx, app/goal-chat/[id].tsx, __tests__/goalChatScreen.test.tsx | Stack.Screen goal-chat/[id] registered; full GoalChatScreen with inverted FlatList, iMessage bubbles, first-token sender names, capped-gated Pro upsell, send-error rollback; 13/13 jest tests pass (308/308 suite total, zero regressions) | ~5000 |
+| 05:34 | Edited hooks/useGoals.ts | modified useGoals() | ~152 |
+| 05:34 | Edited hooks/useGoals.ts | added 2 condition(s) | ~672 |
+| 05:34 | Edited hooks/useGoals.ts | 3→3 lines | ~31 |
+| 05:35 | Edited hooks/useGoals.ts | added nullish coalescing | ~360 |
+| 05:35 | Edited hooks/useGoals.ts | 2→2 lines | ~39 |
+| 05:35 | Edited app/(tabs)/goals/index.tsx | inline fix | ~42 |
+| 05:35 | Edited app/(tabs)/goals/index.tsx | added optional chaining | ~450 |
+| 05:35 | Edited app/(tabs)/goals/index.tsx | expanded (+14 lines) | ~140 |
+| 05:36 | Phase 02-14: filter sub-goals out of useGoals + sub-goal count badge | hooks/useGoals.ts, app/(tabs)/goals/index.tsx | tsc clean, grep count=4 (>=2) | ~1200 |
+| 05:39 | Created supabase/migrations/20260516000008_contribution_sub_goal_followup.sql | — | ~1332 |
+| 05:39 | Created components/SubGoalPicker.tsx | — | ~630 |
+| 05:39 | Edited app/(tabs)/goals/[id].tsx | added 2 import(s) | ~54 |
+| 05:40 | Edited app/(tabs)/goals/[id].tsx | added nullish coalescing | ~102 |
+| 05:40 | Edited app/(tabs)/goals/[id].tsx | added 2 condition(s) | ~383 |
+| 05:40 | Edited app/(tabs)/goals/[id].tsx | 7→8 lines | ~109 |
+| 05:40 | Edited app/(tabs)/goals/[id].tsx | expanded (+7 lines) | ~474 |
+| 05:40 | Edited hooks/useGoalWithdrawals.ts | 9→14 lines | ~123 |
+| 05:41 | Edited hooks/useGoalWithdrawals.ts | 5→8 lines | ~81 |
+| 05:41 | Edited app/(tabs)/goals/[id].tsx | added nullish coalescing | ~146 |
+| 05:41 | Edited app/(tabs)/goals/[id].tsx | CSS: error, sub_goal_id | ~311 |
+| 05:41 | Edited app/(tabs)/goals/[id].tsx | 2→3 lines | ~45 |
+| 05:41 | Edited app/(tabs)/goals/[id].tsx | expanded (+7 lines) | ~362 |
+| 06:10 | Phase 02-12 sub-goal picker + earmark trigger | supabase/migrations/20260516000008_contribution_sub_goal_followup.sql, components/SubGoalPicker.tsx, app/(tabs)/goals/[id].tsx, hooks/useGoalWithdrawals.ts | created trigger (contributor_id-based), wired picker into Shared+Personal sheets, exposed contribution_id from saveToGoal for follow-up UPDATE | ~3000 |
+| 05:44 | Edited app/_layout.tsx | CSS: goal_id | ~44 |
+| 05:44 | Edited app/_layout.tsx | added 1 condition(s) | ~180 |
+| 05:45 | Edited app/_layout.tsx | 10→10 lines | ~101 |
+| 05:45 | Created .planning/phases/02-sub-goals-group-chat-for-goals-pro/02-15-SUMMARY.md | — | ~1391 |
+| 05:46 | Plan 02-15 chat-tap deep-link complete | app/_layout.tsx, .wolf/anatomy.md, 02-15-SUMMARY.md | goal_chat_message branch wired (warm+cold) | ~200 |
+| 05:49 | Created .planning/phases/02-sub-goals-group-chat-for-goals-pro/MORNING-REPORT.md | — | ~3640 |
+| 05:49 | Phase 02 execution complete: 6 waves, 6 migrations + 1 edge fn deployed, 308/308 tests, 0 advisor warnings, morning report written | .planning/phases/02-sub-goals-group-chat-for-goals-pro/ | done | ~250000 |
+| 05:50 | Session end: 77 writes across 38 files (create.tsx, 02-12-sub-goal-picker-in-contribution-PLAN.md, 02-03-chat-schema-PLAN.md, 02-08-use-goal-chat-hook-PLAN.md, 02-04-notify-goal-chat-edge-function-PLAN.md) | 56 reads | ~286108 tok |
+| 13:12 | Session end: 77 writes across 38 files (create.tsx, 02-12-sub-goal-picker-in-contribution-PLAN.md, 02-03-chat-schema-PLAN.md, 02-08-use-goal-chat-hook-PLAN.md, 02-04-notify-goal-chat-edge-function-PLAN.md) | 56 reads | ~286108 tok |
+| 13:15 | Session end: 77 writes across 38 files (create.tsx, 02-12-sub-goal-picker-in-contribution-PLAN.md, 02-03-chat-schema-PLAN.md, 02-08-use-goal-chat-hook-PLAN.md, 02-04-notify-goal-chat-edge-function-PLAN.md) | 56 reads | ~286108 tok |
+| 13:18 | Created supabase/migrations/20260516000009_goal_retention.sql | — | ~1591 |
+| 13:21 | Created components/RetentionPicker.tsx | — | ~2106 |
+| 13:21 | Created lib/goals.ts | — | ~1138 |
+| 13:21 | Edited hooks/useGoals.ts | 22→26 lines | ~278 |
+| 13:22 | Edited hooks/useGoals.ts | 13→15 lines | ~126 |
+| 13:22 | Edited hooks/useGoals.ts | added nullish coalescing | ~348 |
+| 13:22 | Edited app/(tabs)/goals/[id].tsx | expanded (+7 lines) | ~72 |
+| 13:22 | Edited app/(tabs)/goals/[id].tsx | 14→18 lines | ~182 |
+| 13:22 | Edited app/(tabs)/goals/[id].tsx | 11→15 lines | ~141 |
+| 13:22 | Edited app/(tabs)/goals/[id].tsx | added nullish coalescing | ~397 |
+| 13:22 | Edited app/(tabs)/goals/[id].tsx | expanded (+7 lines) | ~191 |
+| 13:23 | Edited app/(tabs)/goals/[id].tsx | added optional chaining | ~459 |
+| 13:23 | Edited app/(tabs)/goals/[id].tsx | expanded (+12 lines) | ~291 |
+| 13:23 | Edited app/(tabs)/goals/[id].tsx | expanded (+8 lines) | ~158 |
+| 13:23 | Edited app/(tabs)/goals/[id].tsx | expanded (+10 lines) | ~238 |
+| 13:23 | Edited app/(tabs)/goals/[id].tsx | 4→8 lines | ~148 |
+| 13:23 | Edited app/(tabs)/goals/[id].tsx | added optional chaining | ~153 |
+| 13:24 | Edited app/(tabs)/goals/[id].tsx | CSS: 30 | ~370 |
+| 13:24 | Edited app/(tabs)/goals/[id].tsx | CSS: 30 | ~192 |
+| 13:24 | Edited app/(tabs)/goals/[id].tsx | CSS: 30 | ~338 |
+| 13:24 | Edited app/(tabs)/goals/[id].tsx | added 4 condition(s) | ~841 |
+| 13:25 | Added subtle "auto-archive when complete" retention picker to goal detail (banner + inline row, owner-only) | components/RetentionPicker.tsx, lib/goals.ts, hooks/useGoals.ts, app/(tabs)/goals/[id].tsx | Calls set_goal_retention RPC; values 7/30/90/365/null | ~3500 |
+| 13:27 | Session end: 98 writes across 40 files (create.tsx, 02-12-sub-goal-picker-in-contribution-PLAN.md, 02-03-chat-schema-PLAN.md, 02-08-use-goal-chat-hook-PLAN.md, 02-04-notify-goal-chat-edge-function-PLAN.md) | 57 reads | ~294790 tok |
+| 13:32 | Edited app/goal-chat/[id].tsx | 6→6 lines | ~90 |
+| 13:33 | fix React key warning: replace Fragment ListFooterComponent with View in goal-chat screen | app/goal-chat/[id].tsx | done | ~200 |
+| 13:33 | Session end: 99 writes across 40 files (create.tsx, 02-12-sub-goal-picker-in-contribution-PLAN.md, 02-03-chat-schema-PLAN.md, 02-08-use-goal-chat-hook-PLAN.md, 02-04-notify-goal-chat-edge-function-PLAN.md) | 63 reads | ~327318 tok |
+| 13:37 | Edited app/(tabs)/goals/[id].tsx | inline fix | ~17 |
+| 13:37 | fix double-header gap on goal detail: change SafeAreaView edges to [] (parent Tabs Header already pads safe area) | app/(tabs)/goals/[id].tsx | done | ~200 |
+| 13:37 | Session end: 100 writes across 40 files (create.tsx, 02-12-sub-goal-picker-in-contribution-PLAN.md, 02-03-chat-schema-PLAN.md, 02-08-use-goal-chat-hook-PLAN.md, 02-04-notify-goal-chat-edge-function-PLAN.md) | 66 reads | ~329861 tok |
+| 13:40 | Edited components/SubGoalList.tsx | modified SubGoalList() | ~238 |
+| 13:40 | Edited components/SubGoalList.tsx | 15→13 lines | ~120 |
+| 13:41 | Edited app/(tabs)/goals/[id].tsx | added 1 import(s) | ~47 |
+| 13:41 | Edited app/(tabs)/goals/[id].tsx | 2→3 lines | ~52 |
+| 13:41 | Edited app/(tabs)/goals/[id].tsx | 3→4 lines | ~56 |
+| 13:42 | Edited app/(tabs)/goals/[id].tsx | added optional chaining | ~42 |
+| 13:42 | Edited app/(tabs)/goals/[id].tsx | added optional chaining | ~38 |
+| 13:42 | Edited app/(tabs)/goals/[id].tsx | added nullish coalescing | ~190 |
+| 13:42 | Edited app/(tabs)/goals/[id].tsx | 7→10 lines | ~131 |
+| 13:43 | lift SubGoalBottomSheet out of SubGoalList; mount at screen root sibling of ScrollView (both renderers) so the sheet overlays instead of taking inline scroll space | components/SubGoalList.tsx, app/(tabs)/goals/[id].tsx | done | ~400 |
+| 13:43 | Session end: 109 writes across 40 files (create.tsx, 02-12-sub-goal-picker-in-contribution-PLAN.md, 02-03-chat-schema-PLAN.md, 02-08-use-goal-chat-hook-PLAN.md, 02-04-notify-goal-chat-edge-function-PLAN.md) | 66 reads | ~330949 tok |
+| 13:46 | Edited hooks/useSubGoals.ts | added 1 import(s) | ~66 |
+| 13:46 | Edited hooks/useSubGoals.ts | added 4 condition(s) | ~302 |
+| 13:46 | useSubGoals: listen to emitGoalsChanged so sibling hook instances refetch instantly when a sub-goal is created (fixes "needs refresh" UX) | hooks/useSubGoals.ts | done | ~250 |
+| 13:47 | Session end: 111 writes across 40 files (create.tsx, 02-12-sub-goal-picker-in-contribution-PLAN.md, 02-03-chat-schema-PLAN.md, 02-08-use-goal-chat-hook-PLAN.md, 02-04-notify-goal-chat-edge-function-PLAN.md) | 66 reads | ~332226 tok |
+| 13:57 | Created supabase/migrations/20260516000010_nickname.sql | — | ~1551 |
+| 14:01 | Created lib/userDisplay.ts | — | ~428 |
+| 14:02 | Created __tests__/userDisplay.test.ts | — | ~1232 |
+| 14:02 | Edited context/AuthContext.tsx | CSS: nickname, nicknameLastChangedAt | ~52 |
+| 14:02 | Edited context/AuthContext.tsx | 2→4 lines | ~92 |
+| 14:02 | Edited context/AuthContext.tsx | modified if() | ~295 |
+| 14:02 | Edited context/AuthContext.tsx | modified if() | ~91 |
+| 14:02 | Edited context/AuthContext.tsx | 10→12 lines | ~205 |
+| 14:02 | Edited context/AuthContext.tsx | inline fix | ~86 |
+| 14:03 | Created components/ChangeNicknameSheet.tsx | — | ~2991 |
+| 14:03 | Edited app/(tabs)/profile.tsx | added 1 import(s) | ~44 |
+| 14:03 | Edited app/(tabs)/profile.tsx | modified toISOString() | ~128 |
+| 14:03 | Edited app/(tabs)/profile.tsx | 2→4 lines | ~57 |
+| 14:03 | Edited app/(tabs)/profile.tsx | CSS: nickname | ~515 |
+| 14:03 | Edited app/(tabs)/profile.tsx | expanded (+7 lines) | ~148 |
+| 14:03 | Edited app/(tabs)/profile.tsx | CSS: nicknamePlaceholder | ~84 |
+| 14:03 | Edited app/goal-chat/[id].tsx | CSS: nickname | ~191 |
+| 14:03 | Edited app/goal-chat/[id].tsx | 5→5 lines | ~60 |
+| 14:04 | Edited components/FriendPicker.tsx | added 1 import(s) | ~31 |
+| 14:04 | Edited components/FriendPicker.tsx | 7→12 lines | ~247 |
+| 14:04 | Edited app/(tabs)/friends.tsx | added 1 import(s) | ~33 |
+| 14:04 | Edited app/(tabs)/friends.tsx | expanded (+6 lines) | ~491 |
+| 14:04 | Edited components/JoinGoalSheet.tsx | added 1 import(s) | ~39 |
+| 14:04 | Edited components/JoinGoalSheet.tsx | added nullish coalescing | ~359 |
+| 14:04 | Edited components/InvitesBanner.tsx | added 1 import(s) | ~48 |
+| 14:05 | Edited components/InvitesBanner.tsx | CSS: nickname, username, full_name | ~349 |
+| 14:05 | Edited components/InvitesBanner.tsx | added nullish coalescing | ~193 |
+| 14:05 | Edited app/split-bill/create.tsx | added 1 import(s) | ~68 |
+| 14:05 | Edited app/split-bill/create.tsx | CSS: resolved | ~239 |
+| 14:05 | Edited app/split-bill/[id].tsx | inline fix | ~19 |
+| 14:05 | Edited app/split-bill/[id].tsx | added 1 import(s) | ~31 |
+| 14:05 | Edited app/split-bill/[id].tsx | added 2 condition(s) | ~611 |
+| 14:05 | Edited app/split-bill/[id].tsx | 13→14 lines | ~243 |
+| 14:05 | Edited app/split-bill/[id].tsx | 2→2 lines | ~46 |
+| 14:06 | Edited __tests__/goalChatScreen.test.tsx | 18→22 lines | ~335 |
+| 14:06 | Edited __tests__/goalChatScreen.test.tsx | CSS: nickname, nickname | ~114 |
+
+| 2026-05-16 | Implemented nicknames end-to-end client side: AuthContext exposes nickname/nicknameLastChangedAt (mirrors username plumbing), new components/ChangeNicknameSheet.tsx (set_nickname RPC + cooldown + clear), profile.tsx adds Nickname row under Username, new lib/userDisplay.ts (resolveDisplayName/resolveFirstName with priority nickname>full_name>name>username>email-prefix>fallback), wired into goal-chat/[id], FriendPicker, friends.tsx, JoinGoalSheet, InvitesBanner, split-bill/create.tsx and split-bill/[id].tsx (fetches per-participant profiles for nickname). 27 new test cases all green; full suite 322/322 pass. | context/AuthContext.tsx, components/ChangeNicknameSheet.tsx, app/(tabs)/profile.tsx, lib/userDisplay.ts, app/goal-chat/[id].tsx, components/FriendPicker.tsx, app/(tabs)/friends.tsx, components/JoinGoalSheet.tsx, components/InvitesBanner.tsx, app/split-bill/create.tsx, app/split-bill/[id].tsx, __tests__/userDisplay.test.ts, __tests__/goalChatScreen.test.tsx | success | ~6500 |
+| 14:08 | Edited supabase/functions/notify-goal-chat-message/index.ts | modified deriveSenderFirstName() | ~220 |
+| 14:09 | nickname feature complete: migration + blocklist + RPC + AuthContext + ChangeNicknameSheet + profile UI + cross-app display name (lib/userDisplay.ts) + chat edge fn redeploy | profiles, set_nickname RPC, ChangeNicknameSheet, lib/userDisplay.ts, 8 client files, notify-goal-chat-message v2 | done | ~50000 |
+| 14:10 | Session end: 148 writes across 50 files (create.tsx, 02-12-sub-goal-picker-in-contribution-PLAN.md, 02-03-chat-schema-PLAN.md, 02-08-use-goal-chat-hook-PLAN.md, 02-04-notify-goal-chat-edge-function-PLAN.md) | 72 reads | ~398034 tok |
+| 14:14 | Edited lib/userDisplay.ts | modified resolveDisplayName() | ~254 |
+| 14:14 | Edited app/goal-chat/[id].tsx | CSS: username | ~149 |
+| 14:14 | Edited app/goal-chat/[id].tsx | 4→4 lines | ~44 |
+| 14:15 | Edited hooks/useFriends.ts | 6→7 lines | ~45 |
+| 14:16 | Edited app/(tabs)/friends.tsx | modified return() | ~390 |
+| 14:16 | Edited __tests__/userDisplay.test.ts | 5→5 lines | ~66 |
+| 14:17 | Edited __tests__/userDisplay.test.ts | expanded (+12 lines) | ~341 |
+| 14:17 | Edited __tests__/goalChatScreen.test.tsx | CSS: username, username | ~125 |
+| 14:17 | Edited __tests__/goalChatScreen.test.tsx | 22→26 lines | ~434 |
+| 14:18 | reorder display priority (nickname > username > full_name > name) so chat shows @handle and friends list shows nickname-on-top + @username-on-bottom; extend list_friends_overview RPC to return nickname | lib/userDisplay.ts, hooks/useFriends.ts, app/(tabs)/friends.tsx, app/goal-chat/[id].tsx, RPC, tests | done | ~1500 |
+| 14:18 | Session end: 157 writes across 50 files (create.tsx, 02-12-sub-goal-picker-in-contribution-PLAN.md, 02-03-chat-schema-PLAN.md, 02-08-use-goal-chat-hook-PLAN.md, 02-04-notify-goal-chat-edge-function-PLAN.md) | 75 reads | ~405683 tok |
+| 14:21 | Edited app/goal-chat/[id].tsx | 8→8 lines | ~53 |
+| 14:22 | Edited app/goal-chat/[id].tsx | CSS: p_user_ids | ~249 |
+| 14:22 | Edited __tests__/goalChatScreen.test.tsx | modified if() | ~322 |
+| 14:23 | fix chat showing "Member": profiles RLS is owner-only; added get_member_profiles RPC that returns safe public fields (id, nickname, username, avatar_url) for users sharing a goal/friendship/split; chat screen calls RPC instead of direct profiles SELECT | get_member_profiles RPC, app/goal-chat/[id].tsx, test mock | done | ~600 |
+| 14:23 | Session end: 160 writes across 50 files (create.tsx, 02-12-sub-goal-picker-in-contribution-PLAN.md, 02-03-chat-schema-PLAN.md, 02-08-use-goal-chat-hook-PLAN.md, 02-04-notify-goal-chat-edge-function-PLAN.md) | 75 reads | ~406417 tok |
+| 14:26 | Created supabase/functions/validate-avatar/index.ts | — | ~2264 |
+| 14:30 | Created lib/avatarColor.ts | — | ~295 |
+| 14:30 | Edited context/AuthContext.tsx | CSS: avatarUrl | ~41 |
+| 14:30 | Edited context/AuthContext.tsx | 2→3 lines | ~66 |
+| 14:30 | Edited context/AuthContext.tsx | 4→4 lines | ~83 |
+| 14:30 | Edited context/AuthContext.tsx | 5→6 lines | ~115 |
+| 14:30 | Edited context/AuthContext.tsx | 6→7 lines | ~75 |
+| 14:30 | Edited context/AuthContext.tsx | 12→13 lines | ~223 |
+| 14:30 | Edited context/AuthContext.tsx | inline fix | ~90 |
+| 14:31 | Created supabase/migrations/20260516000011_set_avatar_url.sql | — | ~1171 |
+| 14:31 | Created supabase/migrations/20260516000012_list_friends_overview_with_avatar.sql | — | ~865 |
+| 14:32 | Created components/AvatarPicker.tsx | — | ~3530 |
+| 14:32 | Edited app/(tabs)/profile.tsx | added 1 import(s) | ~60 |
+| 14:32 | Edited app/(tabs)/profile.tsx | inline fix | ~31 |
+| 14:32 | Edited app/(tabs)/profile.tsx | added optional chaining | ~178 |
+| 14:33 | Edited app/(tabs)/profile.tsx | CSS: avatarBlock, marginBottom | ~73 |
+| 14:33 | Edited app/goal-chat/[id].tsx | 12→13 lines | ~56 |
+| 14:33 | Edited app/goal-chat/[id].tsx | added optional chaining | ~173 |
+| 14:33 | Edited app/(tabs)/friends.tsx | 11→12 lines | ~51 |
+| 14:33 | Edited app/(tabs)/friends.tsx | added 1 import(s) | ~48 |
+| 14:33 | Edited app/(tabs)/friends.tsx | CSS: uri | ~157 |
+| 14:33 | Edited app/(tabs)/friends.tsx | 3→3 lines | ~70 |
+| 14:33 | Edited app/(tabs)/friends.tsx | 9→9 lines | ~199 |
+| 14:34 | Edited app/(tabs)/friends.tsx | 5→5 lines | ~95 |
+| 14:34 | Edited app/(tabs)/friends.tsx | 9→9 lines | ~201 |
+| 14:34 | Edited hooks/useFriends.ts | 7→8 lines | ~54 |
+| 14:34 | Edited hooks/useFriends.ts | 7→8 lines | ~60 |
+| 14:34 | Created __tests__/avatarPicker.test.tsx | — | ~1145 |
+| 14:35 | Edited __tests__/goalChatScreen.test.tsx | added 1 condition(s) | ~667 |
+| 14:35 | Edited __tests__/avatarPicker.test.tsx | inline fix | ~5 |
+| 14:35 | Edited __tests__/goalChatScreen.test.tsx | added 1 condition(s) | ~370 |
+
+| HH:MM | Avatar upload feature: AuthContext.avatarUrl + AvatarPicker component + Profile mount + goal-chat Image fallback + Friends Avatar avatarUrl prop + lib/avatarColor extraction + 2 migrations (set_avatar_url RPC, list_friends_overview w/ avatar_url) + tests | context/AuthContext.tsx, components/AvatarPicker.tsx, app/(tabs)/profile.tsx, app/goal-chat/[id].tsx, app/(tabs)/friends.tsx, hooks/useFriends.ts, lib/avatarColor.ts, supabase/migrations/20260516000011_set_avatar_url.sql, supabase/migrations/20260516000012_list_friends_overview_with_avatar.sql, __tests__/avatarPicker.test.tsx, __tests__/goalChatScreen.test.tsx | 331/331 tests pass, tsc clean | ~5200 |
+| 14:39 | avatar upload feature: storage bucket + validate-avatar edge fn (Gemini Vision) + set_avatar_url RPC + AvatarPicker component + list_friends_overview returns avatar_url + chat & friends list show photos | storage.buckets, validate-avatar fn, 2 migrations, AvatarPicker, AuthContext, profile/chat/friends UI | done | ~30000 |
+| 14:39 | Session end: 191 writes across 55 files (create.tsx, 02-12-sub-goal-picker-in-contribution-PLAN.md, 02-03-chat-schema-PLAN.md, 02-08-use-goal-chat-hook-PLAN.md, 02-04-notify-goal-chat-edge-function-PLAN.md) | 77 reads | ~437876 tok |
+| 15:07 | Edited components/UsernameGate.tsx | added 1 import(s) | ~82 |
+| 15:08 | Edited components/UsernameGate.tsx | CSS: self-heals | ~257 |
+| 15:08 | Edited components/UsernameGate.tsx | added optional chaining | ~171 |
+| 15:08 | Edited components/UsernameGate.tsx | CSS: paddingTop | ~57 |
+| 15:09 | UsernameGate self-heal: refreshProfile on mount + on cooldown-error in onboarding mode auto-dismiss; safe-area top padding to clear notch | components/UsernameGate.tsx | done | ~400 |
+| 15:09 | Session end: 195 writes across 56 files (create.tsx, 02-12-sub-goal-picker-in-contribution-PLAN.md, 02-03-chat-schema-PLAN.md, 02-08-use-goal-chat-hook-PLAN.md, 02-04-notify-goal-chat-edge-function-PLAN.md) | 77 reads | ~438679 tok |
+| 15:13 | Edited components/UsernameGate.tsx | added 1 import(s) | ~95 |
+| 15:13 | Edited components/UsernameGate.tsx | added error handling | ~540 |
+| 15:13 | Edited components/UsernameGate.tsx | expanded (+16 lines) | ~282 |
+| 15:14 | Edited components/UsernameGate.tsx | CSS: recoverBtn, recoverText, textDecorationLine | ~140 |
+| 15:14 | UsernameGate: direct profile fetch on mount bypasses AuthContext + visible Refresh button so user has manual recovery path | components/UsernameGate.tsx | done | ~600 |
+| 15:14 | Session end: 199 writes across 56 files (create.tsx, 02-12-sub-goal-picker-in-contribution-PLAN.md, 02-03-chat-schema-PLAN.md, 02-08-use-goal-chat-hook-PLAN.md, 02-04-notify-goal-chat-edge-function-PLAN.md) | 77 reads | ~440530 tok |
+| 15:19 | Edited components/UsernameGate.tsx | CSS: recovering, kind, message | ~458 |
+| 15:19 | Edited components/UsernameGate.tsx | inline fix | ~26 |
+| 15:19 | Edited components/UsernameGate.tsx | 11→11 lines | ~168 |
+| 15:20 | UsernameGate Continue button always pressable in onboarding mode — empty input runs recovery instead of no-op | components/UsernameGate.tsx | done | ~300 |
+| 15:20 | Session end: 202 writes across 56 files (create.tsx, 02-12-sub-goal-picker-in-contribution-PLAN.md, 02-03-chat-schema-PLAN.md, 02-08-use-goal-chat-hook-PLAN.md, 02-04-notify-goal-chat-edge-function-PLAN.md) | 77 reads | ~441619 tok |
+| 15:27 | Edited app/_layout.tsx | 3→8 lines | ~158 |
+| 15:27 | PIVOT: removed UsernameGateMount from app/_layout.tsx — username is now opt-in via Profile screen. Stops users getting stuck behind a forced gate. | app/_layout.tsx | done | ~200 |
+| 15:27 | Session end: 203 writes across 56 files (create.tsx, 02-12-sub-goal-picker-in-contribution-PLAN.md, 02-03-chat-schema-PLAN.md, 02-08-use-goal-chat-hook-PLAN.md, 02-04-notify-goal-chat-edge-function-PLAN.md) | 77 reads | ~441777 tok |
+| 15:31 | fix friends "column other.avatar_url does not exist" — added missing profiles.avatar_url column that list_friends_overview / get_member_profiles / set_avatar_url all depended on | profiles.avatar_url | done | ~100 |
+| 15:32 | Session end: 203 writes across 56 files (create.tsx, 02-12-sub-goal-picker-in-contribution-PLAN.md, 02-03-chat-schema-PLAN.md, 02-08-use-goal-chat-hook-PLAN.md, 02-04-notify-goal-chat-edge-function-PLAN.md) | 77 reads | ~441777 tok |
+| 15:34 | Edited components/AvatarPicker.tsx | 2→2 lines | ~30 |
+| 15:34 | Edited components/AvatarPicker.tsx | added 1 condition(s) | ~342 |
+| 15:34 | Edited app.json | expanded (+7 lines) | ~120 |
+| 15:35 | Edited __tests__/avatarPicker.test.tsx | 4→6 lines | ~72 |
+| 15:36 | swap expo-document-picker → expo-image-picker so AvatarPicker opens photo library not Files; added permissions plugin config to app.json | components/AvatarPicker.tsx, app.json, package.json, __tests__/avatarPicker.test.tsx | done | ~500 |
+| 15:36 | Session end: 207 writes across 57 files (create.tsx, 02-12-sub-goal-picker-in-contribution-PLAN.md, 02-03-chat-schema-PLAN.md, 02-08-use-goal-chat-hook-PLAN.md, 02-04-notify-goal-chat-edge-function-PLAN.md) | 80 reads | ~447159 tok |
+| 15:37 | Edited components/AvatarPicker.tsx | added 1 import(s) | ~46 |
+| 15:37 | Edited components/AvatarPicker.tsx | added error handling | ~210 |
+| 15:38 | Edited components/AvatarPicker.tsx | added error handling | ~767 |
+| 15:38 | Edited __tests__/avatarPicker.test.tsx | CSS: getDocumentAsync | ~96 |
+| 15:38 | AvatarPicker: lazy-require expo-image-picker so missing native bridge doesnt crash; falls back to expo-document-picker until dev client is rebuilt | components/AvatarPicker.tsx | done | ~400 |
+| 15:38 | Session end: 211 writes across 57 files (create.tsx, 02-12-sub-goal-picker-in-contribution-PLAN.md, 02-03-chat-schema-PLAN.md, 02-08-use-goal-chat-hook-PLAN.md, 02-04-notify-goal-chat-edge-function-PLAN.md) | 80 reads | ~449068 tok |
+| 15:44 | Edited components/VoiceInputButton.tsx | CSS: durationMs | ~292 |
+| 15:45 | hold-to-talk fix: removed 400ms duration guard (expo-av HIGH_QUALITY preset sometimes reports 0ms); always send to whisper if uri exists; show toast on empty transcript | components/VoiceInputButton.tsx | done | ~200 |
+| 15:45 | Session end: 212 writes across 58 files (create.tsx, 02-12-sub-goal-picker-in-contribution-PLAN.md, 02-03-chat-schema-PLAN.md, 02-08-use-goal-chat-hook-PLAN.md, 02-04-notify-goal-chat-edge-function-PLAN.md) | 83 reads | ~449360 tok |
+| 15:54 | Created app/add-friend/[username].tsx | — | ~2840 |
+| 15:54 | Edited app/_layout.tsx | 2→3 lines | ~58 |
+| 15:55 | Edited app/(tabs)/profile.tsx | 14→15 lines | ~70 |
+| 15:55 | Edited app/(tabs)/profile.tsx | added error handling | ~828 |
+| 15:56 | profile share: new app/add-friend/[username].tsx receiver screen + Share button on profile (RN Share API, stashai://add-friend deep link + https web fallback) | app/add-friend/[username].tsx, app/_layout.tsx, app/(tabs)/profile.tsx | done | ~800 |
+| 15:56 | Session end: 216 writes across 59 files (create.tsx, 02-12-sub-goal-picker-in-contribution-PLAN.md, 02-03-chat-schema-PLAN.md, 02-08-use-goal-chat-hook-PLAN.md, 02-04-notify-goal-chat-edge-function-PLAN.md) | 83 reads | ~453262 tok |
+| 16:24 | Edited app/(tabs)/profile.tsx | 15→16 lines | ~73 |
+| 16:24 | Edited app/(tabs)/profile.tsx | added error handling | ~491 |
+| 16:24 | Edited app/(tabs)/profile.tsx | removed 31 lines | ~7 |
+| 16:24 | Edited app/(tabs)/profile.tsx | expanded (+17 lines) | ~184 |
+| 16:25 | profile share: replaced full-row with a Share2 icon button positioned next to the avatar | app/(tabs)/profile.tsx | done | ~200 |
+| 16:25 | Session end: 220 writes across 59 files (create.tsx, 02-12-sub-goal-picker-in-contribution-PLAN.md, 02-03-chat-schema-PLAN.md, 02-08-use-goal-chat-hook-PLAN.md, 02-04-notify-goal-chat-edge-function-PLAN.md) | 83 reads | ~454568 tok |
+| 16:28 | Edited app/(tabs)/profile.tsx | 6→6 lines | ~32 |
+| 16:28 | Edited app/(tabs)/profile.tsx | CSS: flex | ~603 |
+| 16:28 | Edited app/(tabs)/profile.tsx | CSS: headerRow, flexDirection, gap | ~124 |
+| 16:29 | profile: moved Share icon from under avatar to header row (opposite Profile title) + swapped Share2 → Share (iOS-style box-with-arrow) | app/(tabs)/profile.tsx | done | ~250 |
+| 16:29 | Session end: 223 writes across 59 files (create.tsx, 02-12-sub-goal-picker-in-contribution-PLAN.md, 02-03-chat-schema-PLAN.md, 02-08-use-goal-chat-hook-PLAN.md, 02-04-notify-goal-chat-edge-function-PLAN.md) | 83 reads | ~455340 tok |
+| 16:34 | Edited app/(tabs)/profile.tsx | expanded (+11 lines) | ~292 |
+| 16:35 | Edited app/(tabs)/profile.tsx | 6→6 lines | ~94 |
+| 16:37 | profile spacing tidy: header row gets back its 20/28 vert margin; avatar 28 bottom; share btn bumped to 44px (HIG min) + 6top baseline align; hairline divider between Username/Nickname rows | app/(tabs)/profile.tsx | done | ~250 |
+| 16:37 | Session end: 225 writes across 59 files (create.tsx, 02-12-sub-goal-picker-in-contribution-PLAN.md, 02-03-chat-schema-PLAN.md, 02-08-use-goal-chat-hook-PLAN.md, 02-04-notify-goal-chat-edge-function-PLAN.md) | 83 reads | ~455710 tok |
+
+## Session: 2026-05-17 23:04
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+| 23:06 | Edited app/connected-accounts.tsx | CSS: merchant | ~26 |
+| 23:06 | Edited app/connected-accounts.tsx | inline fix | ~25 |
+| 23:06 | Edited app/connected-accounts.tsx | "amount, merchant_name, ca" → "amount, merchant, categor" | ~20 |
+| 23:06 | fix(connected-accounts): merchant_name → merchant (bug-547) | app/connected-accounts.tsx | PostgREST 42703 resolved; column verified via supabase MCP | ~6k |
+| 23:07 | Session end: 3 writes across 1 files (connected-accounts.tsx) | 1 reads | ~10462 tok |
+| 23:22 | Edited app/assistant/[id].tsx | added 1 import(s) | ~62 |
+| 23:23 | Edited app/assistant/[id].tsx | modified resolvePersona() | ~444 |
+| 23:23 | Edited app/assistant/[id].tsx | CSS: persona | ~91 |
+| 23:23 | Edited app/assistant/[id].tsx | modified if() | ~211 |
+| 23:23 | Edited app/assistant/[id].tsx | modified if() | ~218 |
+| 23:24 | Edited app/assistant/[id].tsx | modified if() | ~151 |
+| 23:24 | Edited app/assistant/[id].tsx | added 1 condition(s) | ~506 |
+| 23:24 | Edited app/assistant/[id].tsx | 16→16 lines | ~231 |
+| 23:24 | Edited app/assistant/[id].tsx | 7→8 lines | ~92 |
+| 23:25 | Edited app/assistant/[id].tsx | CSS: headerLeft, flexDirection, alignItems | ~38 |
+| 23:25 | Edited app/assistant/[id].tsx | expanded (+8 lines) | ~101 |
+| 23:25 | Edited lib/gemini_v2.ts | modified async() | ~81 |
+| 23:25 | Edited lib/gemini_v2.ts | 7→8 lines | ~91 |
+| 23:26 | Edited supabase/functions/gemini-proxy/index.ts | 2→3 lines | ~67 |
+| 23:26 | Edited supabase/functions/gemini-proxy/index.ts | inline fix | ~108 |
+| 23:26 | Edited supabase/functions/gemini-proxy/index.ts | modified OUTPUT() | ~1064 |
+| 23:27 | Created app/(tabs)/chat.tsx | — | ~2645 |
+| 23:28 | Edited app/(tabs)/index.tsx | "/chat?solonFlag=${encodeU" → "/assistant/atlas?solonFla" | ~40 |
+| 23:28 | Edited components/SolonImpulseModal.tsx | "/chat?solonImpulse=${payl" → "/assistant/atlas?solonImp" | ~21 |
+| 23:28 | Edited app/_layout.tsx | 2→3 lines | ~69 |
+| 23:29 | feat(chat): chat-list tab + Atlas/Solon assistant route + Solon persona in gemini-proxy | app/(tabs)/chat.tsx app/assistant/[id].tsx lib/gemini_v2.ts supabase/functions/gemini-proxy/index.ts app/_layout.tsx | Chat tab now lists Atlas+Solon+shared goals; tapping pushes to /assistant/[id] or /goal-chat/[id]; both 1:1 chats keep drawer-history + plus-new; back button returns to list; legacy /chat?solonImpulse forwarded; TS clean | ~120k |
+| 23:30 | Session end: 23 writes across 8 files (connected-accounts.tsx, [id].tsx, gemini_v2.ts, index.ts, chat.tsx) | 11 reads | ~130410 tok |
+| 00:05 | Session end: 23 writes across 8 files (connected-accounts.tsx, [id].tsx, gemini_v2.ts, index.ts, chat.tsx) | 13 reads | ~131371 tok |
+| 00:11 | Edited lib/paydayTrigger.ts | 9→9 lines | ~86 |
+| 00:12 | Session end: 24 writes across 9 files (connected-accounts.tsx, [id].tsx, gemini_v2.ts, index.ts, chat.tsx) | 14 reads | ~133465 tok |
+| 00:21 | Edited app/assistant/[id].tsx | added 1 import(s) | ~81 |
+| 00:22 | Edited app/assistant/[id].tsx | modified Chat() | ~85 |
+| 00:22 | Edited app/assistant/[id].tsx | CSS: paddingTop | ~45 |
+| 00:22 | Created app/(tabs)/chat.tsx | — | ~2532 |
+
+## Session: 2026-05-17 00:22
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+| 00:39 | Created supabase/migrations/20260518050000_chat_read_state.sql | — | ~583 |
+| 00:40 | Created hooks/useChatPreviews.ts | — | ~1811 |
+| 00:41 | Created app/(tabs)/chat.tsx | — | ~3186 |
+| 00:41 | Edited app/assistant/[id].tsx | CSS: last_opened_at | ~156 |
+| 00:41 | Edited app/goal-chat/[id].tsx | added 1 condition(s) | ~223 |
+| 00:42 | Session end: 5 writes across 4 files (20260518050000_chat_read_state.sql, useChatPreviews.ts, chat.tsx, [id].tsx) | 2 reads | ~33389 tok |
+| 00:48 | Edited app/(tabs)/chat.tsx | 8→8 lines | ~36 |
+| 00:48 | Edited app/(tabs)/chat.tsx | 46→48 lines | ~752 |
+| 00:49 | Edited app/(tabs)/chat.tsx | CSS: rowTouch, width, width | ~75 |
+| 00:49 | Session end: 8 writes across 4 files (20260518050000_chat_read_state.sql, useChatPreviews.ts, chat.tsx, [id].tsx) | 3 reads | ~37438 tok |
+| 00:54 | Edited hooks/useChatPreviews.ts | 19→22 lines | ~138 |
+| 00:54 | Edited hooks/useChatPreviews.ts | modified order() | ~98 |
+| 00:54 | Edited hooks/useChatPreviews.ts | modified getTime() | ~390 |
+| 00:55 | Edited app/(tabs)/chat.tsx | CSS: unreadCount, unreadCount, unreadCount | ~244 |
+| 00:55 | Edited app/(tabs)/chat.tsx | expanded (+21 lines) | ~802 |
+| 00:55 | Edited app/(tabs)/chat.tsx | expanded (+29 lines) | ~267 |
+| 00:56 | Created hooks/useGoalChatReceipts.ts | — | ~1409 |
+| 00:56 | Edited app/goal-chat/[id].tsx | added 1 import(s) | ~58 |
+| 00:56 | Edited app/goal-chat/[id].tsx | CSS: id, created_at, ownColumn | ~769 |
+| 00:57 | Edited app/goal-chat/[id].tsx | 1→3 lines | ~66 |
+| 00:57 | Edited app/_layout.tsx | expanded (+14 lines) | ~214 |
+| 00:58 | Edited hooks/useGoalChatReceipts.ts | 17→20 lines | ~238 |
+| 00:58 | Edited hooks/useGoalChatReceipts.ts | 6→6 lines | ~70 |
+| 00:58 | Session end: 21 writes across 6 files (20260518050000_chat_read_state.sql, useChatPreviews.ts, chat.tsx, [id].tsx, useGoalChatReceipts.ts) | 6 reads | ~54160 tok |
+| 01:08 | Edited app/goal-chat/[id].tsx | 13→13 lines | ~250 |
+| 01:08 | Edited app/goal-chat/[id].tsx | "78%" → "flex-start" | ~29 |
+| 01:08 | Edited app/goal-chat/[id].tsx | 2→3 lines | ~76 |
+| 01:09 | Edited hooks/useChatPreviews.ts | added 6 condition(s) | ~706 |
+| 01:09 | Created supabase/migrations/20260518060000_chat_read_state_realtime.sql | — | ~180 |
+| 01:10 | Edited app/(tabs)/chat.tsx | 2→2 lines | ~56 |
+| 01:10 | Edited app/(tabs)/chat.tsx | modified if() | ~106 |
+| 01:10 | Created hooks/useInAppChatNotifier.ts | — | ~933 |
+| 01:10 | Edited app/_layout.tsx | modified RootLayoutNav() | ~54 |
+| 01:11 | Edited app/_layout.tsx | added 1 import(s) | ~48 |
+| 01:11 | Session end: 31 writes across 8 files (20260518050000_chat_read_state.sql, useChatPreviews.ts, chat.tsx, [id].tsx, useGoalChatReceipts.ts) | 6 reads | ~56933 tok |
+| 01:16 | Created supabase/migrations/20260518070000_goal_chat_views_member_select.sql | — | ~229 |
+| 01:17 | Created hooks/useChatPreviews.ts | — | ~3021 |
+| 01:17 | Edited app/(tabs)/chat.tsx | inline fix | ~20 |
+| 01:17 | Edited app/(tabs)/chat.tsx | CSS: read, delivered | ~44 |
+| 01:17 | Edited app/(tabs)/chat.tsx | added 1 condition(s) | ~145 |
+| 01:18 | Edited app/(tabs)/chat.tsx | 83→78 lines | ~1211 |
+| 01:18 | Edited app/(tabs)/chat.tsx | 5→4 lines | ~53 |
+| 01:18 | Edited app/(tabs)/chat.tsx | CSS: statusLabelRead, statusLabelDelivered | ~73 |
+| 01:19 | Session end: 39 writes across 9 files (20260518050000_chat_read_state.sql, useChatPreviews.ts, chat.tsx, [id].tsx, useGoalChatReceipts.ts) | 6 reads | ~62288 tok |
+
+## Session: 2026-05-18 01:22
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+
+## Session: 2026-05-18 01:23
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+| 01:49 | Edited app/goal-chat/[id].tsx | added nullish coalescing | ~458 |
+| 01:49 | Edited app/goal-chat/[id].tsx | added optional chaining | ~168 |
+| 01:50 | Created components/TypingDots.tsx | — | ~630 |
+| 01:50 | Created hooks/useGroupTyping.ts | — | ~1025 |
+| 01:50 | Created hooks/useChatListTyping.ts | — | ~776 |
+| 01:50 | Edited hooks/useGoalChat.ts | 8→12 lines | ~120 |
+| 01:50 | Edited hooks/useGoalChat.ts | 12→15 lines | ~195 |
+| 01:51 | Edited hooks/useGoalChat.ts | added nullish coalescing | ~314 |
+| 01:51 | Edited hooks/useGoalChat.ts | removed 16 lines | ~13 |
+| 01:52 | Edited hooks/useGoalChat.ts | added nullish coalescing | ~619 |
+| 01:52 | Edited hooks/useGoalChat.ts | 16→17 lines | ~117 |
+| 01:54 | Created app/goal-chat/[id].tsx | — | ~8014 |
+| 01:54 | Edited app/goal-chat/[id].tsx | 3→2 lines | ~46 |
+| 01:54 | Edited app/goal-chat/[id].tsx | 3→2 lines | ~46 |
+| 01:55 | Edited app/goal-chat/[id].tsx | added optional chaining | ~646 |
+| 01:55 | Edited app/goal-chat/[id].tsx | expanded (+6 lines) | ~690 |
+| 01:55 | Edited app/goal-chat/[id].tsx | reduced (-9 lines) | ~29 |
+| 01:56 | Created app/goal-journal/[id].tsx | — | ~3835 |
+| 01:56 | Edited app/_layout.tsx | 2→3 lines | ~68 |
+| 01:56 | Edited app/(tabs)/chat.tsx | added 3 import(s) | ~109 |
+| 01:56 | Edited app/(tabs)/chat.tsx | modified ChatList() | ~62 |
+| 01:57 | Edited app/(tabs)/chat.tsx | added optional chaining | ~78 |
+| 01:57 | Edited app/(tabs)/chat.tsx | 3→4 lines | ~76 |
+| 01:57 | Edited app/(tabs)/chat.tsx | expanded (+14 lines) | ~584 |
+| 02:15 | Added 5 group-chat features: typing/journal/AI-mentions/receipt-bump/nickname | app/goal-chat, app/goal-journal, hooks/useGroupTyping, hooks/useChatListTyping, components/TypingDots, get_member_profiles RPC v2, goal_journals table, goal_chat_messages.ai_persona | iOS build SUCCEEDED; chat list verified; bubble names still showed Member (suspected PostgREST schema cache lag) | ~4800 |
+| 02:18 | Session end: 24 writes across 7 files ([id].tsx, TypingDots.tsx, useGroupTyping.ts, useChatListTyping.ts, useGoalChat.ts) | 13 reads | ~93947 tok |
+| 13:17 | Created hooks/useGroupTyping.ts | — | ~1180 |
+| 13:21 | Edited app/goal-chat/[id].tsx | inline fix | ~23 |
+| 13:21 | Edited app/goal-chat/[id].tsx | added 1 condition(s) | ~1750 |
+| 13:22 | Edited app/goal-chat/[id].tsx | added 1 condition(s) | ~148 |
+| 13:22 | Edited app/goal-chat/[id].tsx | added optional chaining | ~420 |
+| 13:32 | Fixed group-chat Member bug (citext cast), pivoted AI mention to /chat action, typing broadcast carries display name | get_member_profiles RPC v3, hooks/useGroupTyping, app/goal-chat/[id].tsx | Verified on simulator — bubble shows "dqwej", Atlas replied with real group-aware advice ("Hey Yirep and dqwej!..."), journal opens | ~3500 |
+| 13:35 | Session end: 29 writes across 7 files ([id].tsx, TypingDots.tsx, useGroupTyping.ts, useChatListTyping.ts, useGoalChat.ts) | 15 reads | ~116866 tok |
+| 13:40 | Edited app/goal-chat/[id].tsx | CSS: nickname, username | ~63 |
+| 13:40 | Edited app/goal-chat/[id].tsx | modified trim() | ~234 |
+| 13:41 | Created hooks/useGroupTyping.ts | — | ~1367 |
+| 13:42 | Created hooks/useChatListTyping.ts | — | ~724 |
+| 13:45 | Pivoted typing to global channel to fix one-way iOS list typing + auth-context name fallback | hooks/useGroupTyping, hooks/useChatListTyping, app/goal-chat/[id].tsx | Single channel 'group-chat-typing' with goal_id in payload eliminates per-goal subscription collision | ~1800 |
+| 13:44 | Session end: 33 writes across 7 files ([id].tsx, TypingDots.tsx, useGroupTyping.ts, useChatListTyping.ts, useGoalChat.ts) | 16 reads | ~120442 tok |
+| 14:03 | Edited hooks/useChatPreviews.ts | recipient() → last_opened_at() | ~265 |
+| 14:03 | Edited hooks/useChatPreviews.ts | inline fix | ~26 |
+| 14:04 | Edited hooks/useChatPreviews.ts | modified getTime() | ~140 |
+| 14:04 | Edited hooks/useChatPreviews.ts | modified if() | ~290 |
+| 14:04 | Edited hooks/useChatPreviews.ts | added 1 condition(s) | ~336 |
+| 14:05 | Edited app/(tabs)/chat.tsx | CSS: new_message | ~340 |
+| 14:05 | Edited app/(tabs)/chat.tsx | 98→96 lines | ~1529 |
+| 14:06 | Edited app/(tabs)/chat.tsx | expanded (+26 lines) | ~340 |
+| 14:06 | Edited app/(tabs)/chat.tsx | modified if() | ~58 |
+| 14:07 | Edited app/(tabs)/chat.tsx | added optional chaining | ~301 |
+| 14:07 | Edited app/(tabs)/chat.tsx | added 1 import(s) | ~63 |
+| 14:13 | Edited app/goal-chat/[id].tsx | CSS: error, message, failed | ~246 |
+| 14:18 | Split ChatStatus: new_message (peer-sent, unopened) vs received (peer-sent, I opened). Badge now a separate circle on right. Read=blue. Eager upsert on tap. | hooks/useChatPreviews.ts, app/(tabs)/chat.tsx, app/goal-chat/[id].tsx | Tokyo Trip flipped from 'New message · 9+' to 'Received · 39m' after open + return | ~2200 |
+| 14:19 | Session end: 45 writes across 8 files ([id].tsx, TypingDots.tsx, useGroupTyping.ts, useChatListTyping.ts, useGoalChat.ts) | 25 reads | ~125945 tok |
+| 14:32 | Edited app/(tabs)/chat.tsx | 6→6 lines | ~40 |
+| 14:32 | Edited app/(tabs)/chat.tsx | 3→3 lines | ~28 |
+| 14:33 | Session end: 47 writes across 8 files ([id].tsx, TypingDots.tsx, useGroupTyping.ts, useChatListTyping.ts, useGoalChat.ts) | 26 reads | ~126222 tok |
+| 14:50 | Created hooks/useUnreadChatGroupCount.ts | — | ~1577 |
+| 14:50 | Edited app/(tabs)/_layout.tsx | added 1 import(s) | ~157 |
+| 14:50 | Edited app/(tabs)/_layout.tsx | 7→9 lines | ~102 |
+| 14:51 | Session end: 50 writes across 9 files ([id].tsx, TypingDots.tsx, useGroupTyping.ts, useChatListTyping.ts, useGoalChat.ts) | 29 reads | ~128899 tok |
+| 14:54 | Created hooks/useUnreadChatGroupCount.ts | — | ~1111 |
+| 14:54 | Edited app/(tabs)/_layout.tsx | expanded (+12 lines) | ~198 |
+| 14:56 | Session end: 52 writes across 9 files ([id].tsx, TypingDots.tsx, useGroupTyping.ts, useChatListTyping.ts, useGoalChat.ts) | 35 reads | ~131785 tok |
+| 14:59 | Edited app/goal-journal/[id].tsx | 5→5 lines | ~89 |
+| 14:59 | Edited app/goal-journal/[id].tsx | added 4 condition(s) | ~1080 |
+| 15:01 | Session end: 54 writes across 9 files ([id].tsx, TypingDots.tsx, useGroupTyping.ts, useChatListTyping.ts, useGoalChat.ts) | 38 reads | ~136789 tok |
+| 15:13 | Edited components/UkTaxCard.tsx | 73→78 lines | ~971 |
+| 15:14 | Edited components/UkTaxCard.tsx | CSS: overflow, cardInner | ~262 |
+| 15:16 | Session end: 56 writes across 10 files ([id].tsx, TypingDots.tsx, useGroupTyping.ts, useChatListTyping.ts, useGoalChat.ts) | 47 reads | ~165085 tok |
+| 15:17 | Edited components/UkTaxCard.tsx | CSS: marginVertical, paddingVertical, paddingHorizontal | ~172 |
+| 15:20 | Session end: 57 writes across 10 files ([id].tsx, TypingDots.tsx, useGroupTyping.ts, useChatListTyping.ts, useGoalChat.ts) | 51 reads | ~165257 tok |
+| 15:23 | Created components/UkTaxCard.tsx | — | ~2195 |
+| 15:25 | Session end: 58 writes across 10 files ([id].tsx, TypingDots.tsx, useGroupTyping.ts, useChatListTyping.ts, useGoalChat.ts) | 53 reads | ~167565 tok |
+| 15:26 | Created components/UkTaxCard.tsx | — | ~2422 |
+| 15:28 | Session end: 59 writes across 10 files ([id].tsx, TypingDots.tsx, useGroupTyping.ts, useChatListTyping.ts, useGoalChat.ts) | 55 reads | ~169812 tok |
+| 15:30 | Created components/UkTaxCard.tsx | — | ~2192 |
+| 15:32 | Session end: 60 writes across 10 files ([id].tsx, TypingDots.tsx, useGroupTyping.ts, useChatListTyping.ts, useGoalChat.ts) | 57 reads | ~172231 tok |
+| 15:35 | Edited components/UkTaxCard.tsx | 95→97 lines | ~566 |
+| 15:36 | Edited components/UkTaxCard.tsx | 10→10 lines | ~66 |
+| 15:36 | Edited components/UkTaxCard.tsx | 17→17 lines | ~92 |
+| 15:38 | Session end: 63 writes across 10 files ([id].tsx, TypingDots.tsx, useGroupTyping.ts, useChatListTyping.ts, useGoalChat.ts) | 59 reads | ~172725 tok |
+| 15:43 | Edited components/UkTaxCard.tsx | CSS: padding | ~597 |
+| 15:46 | Session end: 64 writes across 10 files ([id].tsx, TypingDots.tsx, useGroupTyping.ts, useChatListTyping.ts, useGoalChat.ts) | 64 reads | ~178872 tok |
+
+## Session: 2026-05-18 15:56
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+| 16:03 | Created lib/transactionFilters.ts | — | ~435 |
+| 16:06 | Filter applied: useDashboardData/useChatContext/assistant[id]/loadSpendContext/reactiveScan/cashflow-summary | category-aware exclude | ~1400 |
+| 16:08 | Solon prompt: added FIELD DICTIONARY + NUMERIC INTEGRITY RULES; Atlas Rule 1 disambiguated | gemini-proxy/index.ts | ~620 |
+| 16:11 | OnboardingFlow: added 'identity' step 0 (nickname+username), live availability check, set_nickname/set_username RPC on finalize, bumped STATE_KEY to v2 | — | ~3100 |
+| 16:14 | tsc --noEmit → 0 errors | — | — |
+| 16:14 | jest username/wallet/payCycle/solonImpulseRules → all pass | — | — |
+| 16:16 | xcodebuild build_run_sim (iPhone 17 Pro) → SUCCEEDED, 0 errors, app launched clean (PID 61368) | — | ~80 |
+| 16:04 | Edited hooks/useDashboardData.ts | added 1 import(s) | ~90 |
+| 16:04 | Edited hooks/useDashboardData.ts | 17→19 lines | ~285 |
+| 16:04 | Edited hooks/useChatContext.ts | added 1 import(s) | ~134 |
+| 16:04 | Edited hooks/useChatContext.ts | 13→18 lines | ~307 |
+| 16:04 | Edited app/assistant/[id].tsx | added 1 import(s) | ~77 |
+| 16:05 | Edited app/assistant/[id].tsx | 13→17 lines | ~298 |
+| 16:05 | Edited lib/solon/loadSpendContext.ts | added 1 import(s) | ~111 |
+| 16:05 | Edited lib/solon/loadSpendContext.ts | 9→13 lines | ~206 |
+| 16:05 | Edited lib/solon/loadSpendContext.ts | 8→12 lines | ~141 |
+| 16:05 | Edited lib/solon/reactiveScan.ts | added 1 import(s) | ~123 |
+| 16:05 | Edited lib/solon/reactiveScan.ts | 18→21 lines | ~290 |
+| 16:06 | Edited lib/solon/reactiveScan.ts | 8→13 lines | ~170 |
+| 16:06 | Edited supabase/functions/cashflow-summary/index.ts | added 1 condition(s) | ~218 |
+| 16:06 | Edited supabase/functions/cashflow-summary/index.ts | 3→7 lines | ~108 |
+| 16:06 | Edited supabase/functions/cashflow-summary/index.ts | 6→6 lines | ~126 |
+| 16:06 | Edited supabase/functions/cashflow-summary/index.ts | 4→6 lines | ~104 |
+| 16:07 | Edited supabase/functions/gemini-proxy/index.ts | modified DICTIONARY() | ~777 |
+| 16:07 | Edited supabase/functions/gemini-proxy/index.ts | modified ADVICE() | ~188 |
+| 16:07 | Edited components/onboarding/OnboardingFlow.tsx | expanded (+10 lines) | ~196 |
+| 16:08 | Edited components/onboarding/OnboardingFlow.tsx | expanded (+6 lines) | ~119 |
+| 16:08 | Edited components/onboarding/OnboardingFlow.tsx | expanded (+16 lines) | ~339 |
+| 16:08 | Edited components/onboarding/OnboardingFlow.tsx | added optional chaining | ~649 |
+| 16:08 | Edited components/onboarding/OnboardingFlow.tsx | added nullish coalescing | ~212 |
+| 16:09 | Edited components/onboarding/OnboardingFlow.tsx | modified switch() | ~1371 |
+| 16:09 | Edited components/onboarding/OnboardingFlow.tsx | expanded (+28 lines) | ~228 |
+| 16:09 | Edited components/onboarding/OnboardingFlow.tsx | added nullish coalescing | ~707 |
+| 16:10 | Edited components/onboarding/OnboardingFlow.tsx | inline fix | ~14 |
+| 16:10 | Edited components/onboarding/OnboardingFlow.tsx | 5→10 lines | ~162 |
+| 16:11 | Edited components/onboarding/OnboardingFlow.tsx | CSS: 2026-05-18 | ~100 |
+| 16:18 | Session end: 30 writes across 8 files (transactionFilters.ts, useDashboardData.ts, useChatContext.ts, [id].tsx, loadSpendContext.ts) | 19 reads | ~174484 tok |
+| 16:34 | Edited lib/banking/trueLayer.ts | added error handling | ~687 |
+| 16:34 | Edited lib/banking/trueLayer.ts | added nullish coalescing | ~907 |
+| 16:34 | Edited app/connected-accounts.tsx | CSS: message, msg | ~489 |
+| 16:35 | Edited supabase/functions/truelayer-auth-url/index.ts | added 1 condition(s) | ~656 |
+| 16:35 | Edited supabase/functions/truelayer-callback/index.ts | added 1 condition(s) | ~295 |
+| 16:35 | Edited supabase/functions/truelayer-callback/index.ts | modified catch() | ~202 |
+| 16:47 | Created app/truelayer-callback.tsx | — | ~1766 |
+| 16:48 | Deployed truelayer-auth-url v5 + truelayer-callback v25 to supabase | — | ~80 |
+| 16:50 | Verified server env vars present (curl with empty body → 401 from auth check, NOT from env check) | — | — |
+| 16:50 | Verified deep-link fallback route: stashai://truelayer-callback?code=fake&state=fake → screen rendered, edge fn called, "State verification failed" alert shown ✓ | — | — |
+| 16:53 | Session end: 37 writes across 11 files (transactionFilters.ts, useDashboardData.ts, useChatContext.ts, [id].tsx, loadSpendContext.ts) | 30 reads | ~199629 tok |
+| 17:32 | Edited supabase/functions/_shared/trueLayerClient.ts | modified buildAuthUrl() | ~453 |
+| 17:36 | Redeployed truelayer-auth-url v6 + truelayer-callback v26 (new buildAuthUrl with enable_mock=true + uk-cs-mock + category toggles) | — | ~80 |
+| 17:38 | Live verify in sim: tapped Connect a bank → ASWebAuth consent → TrueLayer "Connect your account" consent screen renders cleanly ✓ (was Bad Request error before fix) | — | — |
+| 18:29 | Session end: 38 writes across 12 files (transactionFilters.ts, useDashboardData.ts, useChatContext.ts, [id].tsx, loadSpendContext.ts) | 36 reads | ~200082 tok |
+| 19:17 | Created ../../../../../tmp/v2_launch_readiness.md | — | ~6889 |
+| 19:22 | Created V2_LAUNCH_READINESS.md | — | ~2885 |
+| 19:23 | Session end: 40 writes across 14 files (transactionFilters.ts, useDashboardData.ts, useChatContext.ts, [id].tsx, loadSpendContext.ts) | 84 reads | ~340594 tok |
+
+## Session: 2026-05-18 00:05
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+
+## Session: 2026-05-18 00:08
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+| 01:21 | Edited supabase/functions/truelayer-sync/index.ts | upsert() → insertNewTransactions() | ~604 |
+| 01:22 | Edited supabase/functions/truelayer-sync/index.ts | upsert() → insertNewTransactions() | ~652 |
+| 01:22 | Edited supabase/functions/truelayer-sync/index.ts | added nullish coalescing | ~568 |
+| 01:22 | Edited supabase/functions/truelayer-cron-sync/index.ts | added nullish coalescing | ~459 |
+| 01:22 | Edited supabase/functions/truelayer-cron-sync/index.ts | upsert() → insertNewTransactions() | ~757 |
+| 01:22 | Edited supabase/functions/notify-card-alerts/index.ts | 11→9 lines | ~61 |
+| 01:23 | Edited supabase/functions/notify-card-alerts/index.ts | modified normalizeMerchant() | ~74 |
+| 01:23 | Edited supabase/functions/notify-card-alerts/index.ts | 8→7 lines | ~101 |
+| 01:23 | Edited supabase/functions/notify-card-alerts/index.ts | 5→5 lines | ~66 |
+| 01:24 | Edited supabase/functions/notify-large-transaction/index.ts | expanded (+7 lines) | ~150 |
+| 01:24 | Edited supabase/functions/notify-large-transaction/index.ts | 8→9 lines | ~60 |
+| 01:24 | Edited supabase/functions/notify-large-transaction/index.ts | 6→6 lines | ~79 |
+| 01:24 | Edited supabase/functions/notify-large-transaction/index.ts | added 1 condition(s) | ~246 |
+| 01:25 | Edited lib/offlineQueue.ts | expanded (+8 lines) | ~176 |
+| 01:25 | Edited lib/offlineQueue.ts | added nullish coalescing | ~317 |
+| 01:26 | Edited components/QuickExpenseModal.tsx | CSS: type | ~136 |
+| 01:26 | Edited components/TransactionBottomSheet.tsx | CSS: type | ~151 |
+| 01:27 | Edited context/AuthContext.tsx | CSS: userId, stashai, last_known_onboarding | ~267 |
+| 01:27 | Edited context/AuthContext.tsx | CSS: fallback, fallback, fallback | ~736 |
+| 01:27 | Edited context/AuthContext.tsx | added 1 condition(s) | ~164 |
+| 01:27 | Edited context/AuthContext.tsx | added error handling | ~229 |
+| 01:28 | Edited app/_layout.tsx | CSS: cohort | ~360 |
+| 01:29 | Edited app/_layout.tsx | CSS: 2026-05-19 | ~190 |
+| 01:30 | Created supabase/migrations/20260526000000_lockdown_system_dedup_tables_rls.sql | — | ~504 |
+| 01:36 | Session: 8 RED audit fixes (R1-R8) — bank link + smart-alerts + auth + RLS | edge fns + AuthContext + offline + _layout + migration | iOS build PASS, tsc clean, RLS live | ~1200 |
+| 01:39 | Session end: 24 writes across 7 files (index.ts, offlineQueue.ts, QuickExpenseModal.tsx, TransactionBottomSheet.tsx, AuthContext.tsx) | 13 reads | ~56488 tok |
+| 01:50 | Deployed 4 edge fns to live: truelayer-sync v24, truelayer-cron-sync v6, notify-large-transaction v5, notify-card-alerts v3 | supabase/functions/* | all ACTIVE, verify_jwt preserved | ~80 |
+| 02:37 | Session end: 24 writes across 7 files (index.ts, offlineQueue.ts, QuickExpenseModal.tsx, TransactionBottomSheet.tsx, AuthContext.tsx) | 16 reads | ~61880 tok |
+| 02:40 | Session end: 24 writes across 7 files (index.ts, offlineQueue.ts, QuickExpenseModal.tsx, TransactionBottomSheet.tsx, AuthContext.tsx) | 18 reads | ~61880 tok |
+| 02:53 | Edited app/connected-accounts.tsx | modified loadCardsAtGlance() | ~110 |
+| 02:53 | Edited app/credit-card/[id].tsx | CSS: merchant, created_at, currency_code | ~62 |
+| 02:53 | Edited app/credit-card/[id].tsx | 6→6 lines | ~71 |
+| 02:54 | Edited app/credit-card/[id].tsx | 18→18 lines | ~323 |
+| 03:00 | Edited components/BankImportScreen.tsx | expanded (+7 lines) | ~172 |
+| 03:01 | Edited components/BankImportScreen.tsx | expanded (+20 lines) | ~192 |
+| 03:01 | Edited app/connected-accounts.tsx | 12→17 lines | ~295 |
+| 03:02 | Edited app/connected-accounts.tsx | expanded (+10 lines) | ~102 |
+| 03:03 | Created TRUELAYER_LIVE_MIGRATION.md | — | ~2834 |
+| 03:05 | Found + fixed client-side same-bug: connected-accounts + credit-card/[id] queried `transaction_date` / `merchant_name` / `currency` | app/connected-accounts.tsx + app/credit-card/[id].tsx | tsc clean, UI populates "Cards at a glance" | ~120 |
+| 03:08 | Triggered manual truelayer-cron-sync via curl + Bearer secret from pg_cron config | n/a | synced 1 conn, 7 accounts, 0 txns (TL mock returns no txns — known) | ~40 |
+| 03:12 | Seeded 13 test txns matching the FIXED schema (merchant / currency_code / created_at / type) | DB | dashboard: cycle spend £86, SubDetector found 4, Cards at a Glance £80/3 | ~80 |
+| 03:18 | Added security callout to BankImportScreen + tokens-encrypted footer to connected-accounts | components/BankImportScreen.tsx + app/connected-accounts.tsx | tsc clean | ~140 |
+| 03:24 | Wrote sandbox→live migration runbook (10 sections, includes rollback) | TRUELAYER_LIVE_MIGRATION.md | n/a | ~50 |
+| 03:06 | Session end: 33 writes across 11 files (index.ts, offlineQueue.ts, QuickExpenseModal.tsx, TransactionBottomSheet.tsx, AuthContext.tsx) | 25 reads | ~110009 tok |
+| 03:08 | Verified all session changes via xcodebuild + tsc — BUILD SUCCEEDED (re-run after security/client fixes) | iOS/StashAI.xcworkspace | clean | ~30 |
+| 03:14 | TL Console: switched Stash AI app to Live (via Sandbox/Live toggle), added stashai://truelayer-callback to Live redirect URI allowlist | console.truelayer.com via Chrome MCP | confirmed Data API Active in Live | ~120 |
+| 03:14 | Rotated Live client_secret via Reset dialog; downloaded file captured the new 36-char secret | ~/Downloads/stashai-0ddf39-secret.txt (deleted after use) | secret captured + cleaned | ~40 |
+| 03:15 | Atomic supabase secrets set: TRUELAYER_CLIENT_ID=stashai-0ddf39, TRUELAYER_CLIENT_SECRET=<rotated>, TRUELAYER_ENV=live — all 3 digests changed | supabase project inilmwnucqhxdnznlidt | live env active | ~30 |
+| 03:15 | Redeployed all 5 TL edge functions to pick up new env (auth-url, callback, sync, cron-sync, disconnect) | supabase functions deploy | OK | ~50 |
+| 03:16 | Post-cutover cron-sync returns 401 invalid_token against live API — sandbox tokens correctly invalidated. Connection auto-marked status='expired' | bank_connections row c1c140f4-… | expected behavior | ~30 |
+| 03:17 | Deleted seeded test transactions; replaced expired error with user-friendly "reconnect" message; simulator shows "Consent expired — reconnect to keep syncing" | DB + simulator | live state ready for users | ~60 |
+| 03:17 | Edited TRUELAYER_LIVE_MIGRATION.md | modified Status() | ~139 |
+| 03:18 | Session end: 34 writes across 11 files (index.ts, offlineQueue.ts, QuickExpenseModal.tsx, TransactionBottomSheet.tsx, AuthContext.tsx) | 26 reads | ~110157 tok |
+| 11:22 | Edited hooks/useDashboardData.ts | inline fix | ~19 |
+| 11:23 | Edited hooks/useDashboardData.ts | 4→8 lines | ~157 |
+| 11:23 | Edited hooks/useDashboardData.ts | 3→4 lines | ~90 |
+| 11:23 | Edited hooks/useDashboardData.ts | inline fix | ~39 |
+| 11:27 | Edited supabase/functions/truelayer-sync/index.ts | added optional chaining | ~295 |
+| 11:27 | Edited supabase/functions/truelayer-sync/index.ts | added nullish coalescing | ~275 |
+| 11:27 | Edited supabase/functions/truelayer-sync/index.ts | modified if() | ~786 |
+| 11:28 | Edited supabase/functions/truelayer-sync/index.ts | modified if() | ~459 |
+| 11:28 | Edited supabase/functions/truelayer-cron-sync/index.ts | added optional chaining | ~273 |
+| 11:28 | Edited supabase/functions/truelayer-cron-sync/index.ts | added nullish coalescing | ~291 |
+| 11:28 | Edited supabase/functions/truelayer-cron-sync/index.ts | modified if() | ~525 |
+| 11:29 | Edited components/ReviewQueue.tsx | CSS: attention | ~313 |
+| 11:29 | Edited app/(tabs)/index.tsx | CSS: filter | ~182 |
+| 11:30 | Edited app/connected-accounts.tsx | added 3 condition(s) | ~454 |
+| 11:30 | Edited app/connected-accounts.tsx | 5→5 lines | ~80 |
+| 11:30 | Edited app/connected-accounts.tsx | 4→8 lines | ~146 |
+| 11:30 | M1 fix: hooks/useDashboardData.ts:725 was hardcoding '$' in bank-txn push; now reads currencySymbolRef populated from profile (£ for this user) | hooks/useDashboardData.ts | tsc clean | ~30 |
+| 11:31 | M2+M3 fix: TL sync auto-verifies bank-imported txns (is_verified=true) + detects pot transfers (description=other-account-name → category='Manual Stash'); ReviewQueue + dashboard badge filter by category null/Other only | supabase/functions/truelayer-*/index.ts + components/ReviewQueue.tsx + app/(tabs)/index.tsx | deployed | ~150 |
+| 11:31 | Backfilled 196 Monzo "Locked" pot transactions: category→'Manual Stash', is_verified→true. Review queue dropped 196→0 | DB UPDATE | clean | ~30 |
+| 11:32 | M4 fix: connected-accounts splits TRANSACTION vs SAVINGS account types into "X account · Y pots". Live verified: Monzo now shows "1 account · 3 pots" | app/connected-accounts.tsx | UI confirmed | ~40 |
+| 11:32 | Verified post-M-fixes: xcodebuild BUILD SUCCEEDED, tsc clean, cron-sync against live Monzo returned 0 new txns 0 errors (data already in DB, properly classified) | iOS build + Supabase | all green | ~50 |
+| 11:34 | Session end: 50 writes across 14 files (index.ts, offlineQueue.ts, QuickExpenseModal.tsx, TransactionBottomSheet.tsx, AuthContext.tsx) | 31 reads | ~157819 tok |
+| 11:42 | Edited app/(tabs)/index.tsx | inline fix | ~24 |
+| 11:43 | Edited app/(tabs)/index.tsx | modified FIX() | ~327 |
+| 11:43 | Edited app/(tabs)/index.tsx | added 1 condition(s) | ~227 |
+| 11:45 | Edited lib/subscriptionDetector.ts | 7→12 lines | ~183 |
+| 11:45 | Edited app/connected-accounts.tsx | expanded (+8 lines) | ~252 |
+| 11:42 | Cleanup: deleted revoked sandbox TL connection (c1c140f4-…) + its 7 orphaned mock bank_accounts (CREDIT CARD 1/2, SAVINGS ACCOUNT 1/2, TRANSACTION ACCOUNT 1/2/3) | DB cascade delete | dashboard balance £6100→£5880 | ~30 |
+| 11:43 | TL cron bumped from every 6h → every 1h (cron.alter_job jobid=1 schedule='0 * * * *'). Hourly fan-out across all active connections. | pg_cron.job | OK | ~20 |
+| 11:44 | Added syncBankConnections trigger on dashboard pull-to-refresh + on dashboard focus (throttled 5min via useRef). Realtime listener on transactions table then refetches dashboard automatically when new rows land. | app/(tabs)/index.tsx | tsc clean | ~50 |
+| 11:45 | subscriptionDetector now filters out 'Manual Stash'/'Goal' categories (defense-in-depth — pot moves won't false-positive as recurring) | lib/subscriptionDetector.ts | OK | ~25 |
+| 11:46 | Post-link Alert offers "See spending audit" button → /audit screen for AI overview of where money's going + leak detection | app/connected-accounts.tsx | OK | ~30 |
+| 11:48 | Session end: 55 writes across 15 files (index.ts, offlineQueue.ts, QuickExpenseModal.tsx, TransactionBottomSheet.tsx, AuthContext.tsx) | 34 reads | ~171774 tok |
+| 12:43 | Edited hooks/useDashboardData.ts | modified if() | ~487 |
+| 12:43 | Found regression: dashboard realtime listener gated on is_verified=false; after M2 made bank-imported txns is_verified=true the push never fired. Re-wired to fire for any bank_account_id IS NOT NULL insert. Internal transfers get a "Transfer · Pot" friendly prefix. | hooks/useDashboardData.ts | tsc clean | ~50 |
+| 12:44 | Session end: 56 writes across 15 files (index.ts, offlineQueue.ts, QuickExpenseModal.tsx, TransactionBottomSheet.tsx, AuthContext.tsx) | 36 reads | ~172365 tok |
+| 13:03 | Edited app/connected-accounts.tsx | expanded (+10 lines) | ~348 |
+| 13:03 | Edited app/connected-accounts.tsx | 10→11 lines | ~50 |
+| 13:03 | Edited app/connected-accounts.tsx | expanded (+18 lines) | ~200 |
+| 13:05 | Session end: 59 writes across 15 files (index.ts, offlineQueue.ts, QuickExpenseModal.tsx, TransactionBottomSheet.tsx, AuthContext.tsx) | 37 reads | ~173270 tok |
+
+## Session: 2026-05-19 13:36
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+| 13:55 | Edited components/BalanceHeader.tsx | 14→15 lines | ~120 |
+| 13:55 | Edited components/BalanceHeader.tsx | 12→12 lines | ~75 |
+| 13:55 | Edited components/BalanceHeader.tsx | 5→10 lines | ~172 |
+| 13:55 | Edited components/BalanceHeader.tsx | CSS: 16 | ~202 |
+| 13:56 | Edited components/BalanceHeader.tsx | expanded (+6 lines) | ~149 |
+| 13:56 | Edited components/AIWhisper.tsx | CSS: deps | ~245 |
+| 14:00 | Edited hooks/useDashboardData.ts | added 2 condition(s) | ~1024 |
+| 14:18 | Edited __tests__/subscriptionDetector.test.ts | modified makeTxChain() | ~168 |
+| 14:18 | Edited app/goal-chat/[id].tsx | added 1 condition(s) | ~302 |
+| 14:26 | Edited __tests__/goalChatScreen.test.tsx | CSS: BookOpen, Bot | ~121 |
+| 14:27 | Edited __tests__/goalChatScreen.test.tsx | modified if() | ~402 |
+| 14:28 | Edited __tests__/goalChatScreen.test.tsx | CSS: path, upsert | ~131 |
+| 14:31 | Session end: 12 writes across 6 files (BalanceHeader.tsx, AIWhisper.tsx, useDashboardData.ts, subscriptionDetector.test.ts, [id].tsx) | 12 reads | ~69420 tok |
