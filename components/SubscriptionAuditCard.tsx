@@ -133,7 +133,7 @@ export function SubscriptionAuditCard({ currencySymbol, currencyCode, refreshKey
                 await AsyncStorage.setItem(cacheKey, JSON.stringify(result));
             }
         } catch (error) {
-            console.log('[SubAudit] Error:', error);
+            if (__DEV__) console.log('[SubAudit] Error:', error);
         } finally {
             setLoading(false);
         }
@@ -184,7 +184,7 @@ export function SubscriptionAuditCard({ currencySymbol, currencyCode, refreshKey
                             if (auditKeys.length > 0) await AsyncStorage.multiRemove(auditKeys);
                             fetchAudit(true);
                         } catch (e) {
-                            console.log('[SubAudit] Delete error:', e);
+                            if (__DEV__) console.log('[SubAudit] Delete error:', e);
                         }
                     },
                 },

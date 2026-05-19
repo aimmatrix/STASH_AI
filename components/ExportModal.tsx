@@ -277,7 +277,7 @@ export function ExportModal({ visible, onClose, currencySymbol }: ExportModalPro
 
             onClose();
         } catch (err: any) {
-            console.log('[Export] Error:', err.message);
+            if (__DEV__) console.log('[Export] Error:', err.message);
             Alert.alert('Export Failed', 'Something went wrong. Please try again.');
         } finally {
             setExporting(false);

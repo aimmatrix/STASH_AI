@@ -42,7 +42,7 @@ export function BiometricVault({ children, splashFinished, onUnlock }: Biometric
             if (data?.error) throw new Error(data.error);
             return (data?.result ?? '').trim();
         } catch {
-            console.log('[PaydayWhisper] AI generation failed, using fallback');
+            if (__DEV__) console.log('[PaydayWhisper] AI generation failed, using fallback');
             return `New month, new goals. Your ${currencySymbol}${amount.toLocaleString()} is ready.`;
         }
     }, []);
@@ -53,11 +53,11 @@ export function BiometricVault({ children, splashFinished, onUnlock }: Biometric
         paydayChecked.current = true;
 
         try {
-            console.log('[PaydayTrigger] Checking payday...');
+            if (__DEV__) console.log('[PaydayTrigger] Checking payday...');
             const result: PaydayResult = await checkAndProcessPayday();
 
             if (result.status === 'success') {
-                console.log(`[PaydayTrigger] 🎉 Payday detected: ${result.currencySymbol}${result.amount}`);
+                if (__DEV__) console.log(`[PaydayTrigger] 🎉 Payday detected: ${result.currencySymbol}${result.amount}`);
                 setPaydayAmount(result.amount);
                 setPaydayCurrency(result.currencySymbol);
 
@@ -68,7 +68,7 @@ export function BiometricVault({ children, splashFinished, onUnlock }: Biometric
                 // Show the modal
                 setPaydayModalVisible(true);
             } else {
-                console.log(`[PaydayTrigger] Status: ${result.status}`);
+                if (__DEV__) console.log(`[PaydayTrigger] Status: ${result.status}`);
             }
         } catch (err) {
             console.error('[PaydayTrigger] Check failed:', err);

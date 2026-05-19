@@ -17,18 +17,20 @@ interface SecurityLogEntry {
 }
 
 // ---------------------------------------------------------------------------
-// Placeholder – Banking Provider (Modulr)
+// Banking-side lock — currently a no-op
 // ---------------------------------------------------------------------------
-
-/**
- * Placeholder for the Modulr API integration.
- * When connected, this will call the Modulr endpoint to freeze / block
- * the user's linked bank account so no further transactions can occur.
- */
-async function blockBankingAccount(userId: string): Promise<void> {
-    // TODO: Replace with real Modulr API call
-    // e.g. await modulrClient.accounts.block(userId);
-    if (__DEV__) console.log(`[Security] Banking account block requested for user ${userId}`);
+//
+// V2 uses TrueLayer for read-only AIS + PIS-initiated split-bill payments,
+// not custody. There's no linked banking account on our side to freeze; the
+// real "lock the user out" actions are the profile.is_frozen flag and the
+// global sign-out that follow this call.
+//
+// If a future milestone adds a custody provider (Griffin / Currencycloud /
+// other), wire its account-block endpoint here. The kill-switch flow is
+// already structured to await this call, so plugging in real provider logic
+// is a single-file change.
+async function blockBankingAccount(_userId: string): Promise<void> {
+    // No-op until a custody provider is wired up.
 }
 
 // ---------------------------------------------------------------------------

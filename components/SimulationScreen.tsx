@@ -93,7 +93,7 @@ export function SimulationScreen() {
 
     const handleCreateSinkingFund = () => {
         // Here you would trigger navigation to create a new Pot or open a modal
-        console.log('Open Pot Creation Modal for:', query);
+        if (__DEV__) console.log('Open Pot Creation Modal for:', query);
     };
 
     const resetSimulation = () => {

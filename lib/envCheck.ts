@@ -65,7 +65,7 @@ export function runEnvCheck(): void {
 
     if (missingOptional.length > 0 && __DEV__) {
         const lines = missingOptional.map((s) => `  • ${s.name} — ${s.reason}`).join('\n');
-        console.log(`[envCheck] Optional env vars not set (OK in dev):\n${lines}`);
+        if (__DEV__) console.log(`[envCheck] Optional env vars not set (OK in dev):\n${lines}`);
     }
 
     if (!__DEV__ && missingOptional.length > 0) {

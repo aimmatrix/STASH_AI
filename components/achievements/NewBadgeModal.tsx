@@ -40,7 +40,7 @@ export const NewBadgeModal = () => {
                     table: 'user_badges',
                 },
                 async (payload) => {
-                    console.log('New badge earned!', payload);
+                    if (__DEV__) console.log('New badge earned!', payload);
 
                     // Fetch badge details
                     const { data: badgeData, error } = await supabase

@@ -126,7 +126,6 @@ export function MonthlyReviewCardNew({
     }, [auditPoints.length, slideWidth, startAutoScroll, stopAutoScroll]);
 
     React.useEffect(() => {
-        console.log("MonthlyReviewCardNew v1 loaded"); // Verify new code running
         const fetchAudit = async () => {
             // Only fetch if we have data to avoid empty/weird prompts
             if (Object.keys(categorySpending).length > 0) {
