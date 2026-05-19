@@ -101,13 +101,20 @@ export function VoiceInputButton({
     setBusy(true);
     try {
       const { uri, durationMs } = await stopVoiceRecording();
-      if (durationMs < 400 || !uri) {
-        setBusy(false);
+      if (!uri) {
+        onError?.('No audio captured. Try again.');
         return;
       }
-      const text = await transcribeAudioWithWhisper(uri, durationMs);
+      // expo-av's HIGH_QUALITY preset sometimes reports durationMs=0 even when
+      // the file has real audio. Always send to Whisper if we have a URI;
+      // assume at least 600ms when the reported duration is missing so the
+      // server-side budget gate doesn't reject a real clip.
+      const effectiveDuration = durationMs > 0 ? durationMs : 600;
+      const text = await transcribeAudioWithWhisper(uri, effectiveDuration);
       if (text.length > 0) {
         onTranscriptReady(text);
+      } else {
+        onError?.("Didn't catch that. Try speaking a bit louder.");
       }
     } catch (err) {
       onError?.((err as Error).message ?? 'Transcription failed');

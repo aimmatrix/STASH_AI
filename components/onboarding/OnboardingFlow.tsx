@@ -44,6 +44,16 @@ import { parseFunctionInvokeError } from '../../lib/functionErrors';
 import { supabase } from '../../lib/supabase';
 import { invokeAuthedFunction } from '../../lib/functionAuth';
 import { isIrregularFrequency, toDbPayFrequency } from '../../utils/paydayLogic';
+import {
+    checkUsernameAvailable,
+    getCachedAvailability,
+    isReservedUsername,
+    setUsername as setUsernameRpc,
+    suggestUsernames,
+    validateUsernameFormat,
+    type AvailabilityResult,
+    type FormatResult,
+} from '../../lib/username';
 import { ProPaywallModal } from '../ProPaywallModal';
 import { OnboardingLinkCardStep } from './OnboardingLinkCardStep';
 
@@ -68,6 +78,12 @@ type Step = {
 };
 
 const STEPS: Step[] = [
+    {
+        id: 'identity',
+        title: 'How should we know you?',
+        subtitle: 'Pick a display name we can greet you with, and a username so friends can find you on Stash.',
+        type: 'identity',
+    },
     {
         id: 'age',
         title: 'How old are you?',
@@ -285,7 +301,11 @@ interface OnboardingFlowProps {
     initialData?: any;
 }
 
-const ONBOARDING_STATE_KEY = 'onboarding_saved_state';
+// v2 bumped 2026-05-18: the step order changed when we folded
+// username/nickname collection into onboarding as the new step 0. Old saved
+// state would restore users on the wrong step, so we invalidate by changing
+// the key. Anything saved under the old key is forgotten — no migration.
+const ONBOARDING_STATE_KEY = 'onboarding_saved_state_v2';
 
 const ANALYSIS_ERROR_MESSAGES = {
     401: 'Your session has expired. Please sign out and sign back in.',
@@ -296,7 +316,7 @@ const ANALYSIS_ERROR_MESSAGES = {
 };
 
 export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps) {
-    const { user } = useAuth();
+    const { user, refreshProfile } = useAuth();
     const { refreshCurrency } = useCurrency();
     const insets = useSafeAreaInsets();
     const [currentStepIndex, setCurrentStepIndex] = useState(0);
@@ -310,6 +330,8 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
     const [currencySymbol, setCurrencySymbol] = useState(defaultCurrency.symbol);
 
     const [formData, setFormData] = useState({
+        nickname: '',
+        username: '',
         age: '',
         living_situation: '',
         other_living_situation: '',
@@ -324,6 +346,20 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
         stretch_horizon_days: 30,
         ...initialData,
     });
+
+    // Username availability check state — drives the inline hint on the
+    // identity step and gates the Continue button. Cooldown / cache uses
+    // lib/username helpers, so this only tracks the live debounce result.
+    type UsernameStatus =
+        | { kind: 'empty' }
+        | { kind: 'invalid'; reason: 'too_short' | 'too_long' | 'bad_chars' }
+        | { kind: 'checking' }
+        | { kind: 'available' }
+        | { kind: 'taken'; suggestions: string[] }
+        | { kind: 'reserved' }
+        | { kind: 'network_error' };
+    const [usernameStatus, setUsernameStatus] = useState<UsernameStatus>({ kind: 'empty' });
+    const usernameReqToken = useRef(0);
 
     // Restore saved onboarding progress on mount (so phone timeout doesn't reset progress)
     useEffect(() => {
@@ -385,6 +421,50 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
         }
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [currentStepIndex, step]);
+
+    // Live username availability check (180ms debounce, cache hit short-
+    // circuits). Mirrors the rules in components/UsernameGate.tsx so users
+    // get the same fast-feedback UX during onboarding.
+    React.useEffect(() => {
+        const trimmed = (formData.username ?? '').trim();
+        if (!trimmed) {
+            setUsernameStatus({ kind: 'empty' });
+            return;
+        }
+        const fmt: FormatResult = validateUsernameFormat(trimmed);
+        if (!fmt.ok) {
+            setUsernameStatus({ kind: 'invalid', reason: fmt.reason });
+            return;
+        }
+        if (isReservedUsername(trimmed)) {
+            setUsernameStatus({ kind: 'reserved' });
+            return;
+        }
+        const apply = (res: AvailabilityResult) => {
+            if (res.available) {
+                setUsernameStatus({ kind: 'available' });
+            } else if (res.reason === 'taken') {
+                const ideas = suggestUsernames(trimmed, user?.id ?? 'anon');
+                setUsernameStatus({ kind: 'taken', suggestions: ideas });
+            } else if (res.reason === 'reserved') {
+                setUsernameStatus({ kind: 'reserved' });
+            } else if (res.reason === 'invalid') {
+                setUsernameStatus({ kind: 'invalid', reason: 'bad_chars' });
+            } else {
+                setUsernameStatus({ kind: 'network_error' });
+            }
+        };
+        const cached = getCachedAvailability(trimmed);
+        if (cached) { apply(cached); return; }
+        setUsernameStatus({ kind: 'checking' });
+        const token = ++usernameReqToken.current;
+        const timer = setTimeout(async () => {
+            const res = await checkUsernameAvailable(trimmed);
+            if (token !== usernameReqToken.current) return;
+            apply(res);
+        }, 180);
+        return () => clearTimeout(timer);
+    }, [formData.username, user?.id]);
 
     // Seed editable budget from AI result
     useEffect(() => {
@@ -703,23 +783,35 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
 
         let currentBalance = baseBalance;
         if (paydayIsToday) {
-            currentBalance = await new Promise<number>((resolve) => {
-                Alert.alert(
-                    "🎉 It's your payday!",
-                    "Have you already received your pay today?",
-                    [
-                        {
-                            text: "Yes, it's in my account",
-                            onPress: () => resolve(baseBalance),
-                        },
-                        {
-                            text: "Not yet, getting paid later",
-                            onPress: () => resolve(baseBalance + income),
-                        },
-                    ],
-                    { cancelable: false }
+            if (Platform.OS === 'web') {
+                // React-native-web's Alert.alert silently no-ops the button
+                // callbacks, so the await Promise below would hang on web —
+                // which is exactly what the user reported when "save plans"
+                // didn't work on a different browser. Use the browser's
+                // native confirm so the choice resolves synchronously.
+                const alreadyIn = window.confirm(
+                    "🎉 It's your payday!\n\nHave you already received your pay today?\n\nOK = Yes, it's in my account\nCancel = Not yet, getting paid later",
                 );
-            });
+                currentBalance = alreadyIn ? baseBalance : baseBalance + income;
+            } else {
+                currentBalance = await new Promise<number>((resolve) => {
+                    Alert.alert(
+                        "🎉 It's your payday!",
+                        "Have you already received your pay today?",
+                        [
+                            {
+                                text: "Yes, it's in my account",
+                                onPress: () => resolve(baseBalance),
+                            },
+                            {
+                                text: "Not yet, getting paid later",
+                                onPress: () => resolve(baseBalance + income),
+                            },
+                        ],
+                        { cancelable: false }
+                    );
+                });
+            }
         }
 
         setLoading(true);
@@ -757,6 +849,36 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                 .upsert({ id: activeUser.id }, { onConflict: 'id', ignoreDuplicates: true });
 
             if (ensureProfileError) throw ensureProfileError;
+
+            // ── Step 0a: Identity (nickname + username) ───────────────────────
+            // Both writes funnel through SECURITY DEFINER RPCs that own format
+            // validation, blocklists, and the 7-day cooldown. We call them
+            // BEFORE the profile UPDATE so the gate-style "pick a username"
+            // modal never has to fire after onboarding.
+            const trimmedNickname = (formData.nickname ?? '').trim();
+            if (trimmedNickname) {
+                const { data: nickRes, error: nickErr } = await supabase
+                    .rpc('set_nickname', { p_nickname: trimmedNickname });
+                if (nickErr) {
+                    console.warn('[onboarding] set_nickname rpc error', nickErr.message);
+                } else if (nickRes && nickRes.ok === false && nickRes.code !== 'cooldown') {
+                    // Cooldown is non-fatal — the user already had a nickname.
+                    // Other errors (invalid_length / inappropriate) deserve a heads-up
+                    // but shouldn't block onboarding completion.
+                    console.warn('[onboarding] set_nickname rejected', nickRes);
+                }
+            }
+
+            const trimmedUsername = (formData.username ?? '').trim();
+            if (trimmedUsername) {
+                const { data: uRes, error: uErr } = await supabase
+                    .rpc('set_username', { p_username: trimmedUsername });
+                if (uErr) {
+                    console.warn('[onboarding] set_username rpc error', uErr.message);
+                } else if (uRes && uRes.ok === false && uRes.code !== 'cooldown') {
+                    console.warn('[onboarding] set_username rejected', uRes);
+                }
+            }
 
             // ── Step 1: Insert starting balance transaction ───────────────────
             // Runs BEFORE the profile update so trg_on_transaction_insert sets
@@ -907,6 +1029,11 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
             // Clear saved onboarding progress on completion
             AsyncStorage.removeItem(ONBOARDING_STATE_KEY).catch(() => {});
 
+            // Pull the new username/nickname into AuthContext so screens that
+            // read useAuth().username (chat header, friend search) see the
+            // updated value without waiting for a cold-start refetch.
+            await refreshProfile().catch(() => {});
+
             // Refresh CurrencyContext so the app immediately reflects the user's chosen currency
             await refreshCurrency().catch(() => {});
 
@@ -970,6 +1097,15 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
         const val = formData[currentStep.id];
         if (currentStep.type === 'smart_import_upsell') return true;
 
+        if (currentStep.type === 'identity') {
+            const nickname = (formData.nickname ?? '').trim();
+            const nickOk = nickname.length >= 2 && nickname.length <= 30;
+            const usernameOk =
+                usernameStatus.kind === 'available'
+                || usernameStatus.kind === 'network_error';
+            return nickOk && usernameOk;
+        }
+
         if (currentStep.type === 'age_input') {
             const age = parseInt(formData.age);
             return !isNaN(age) && age >= 13 && age <= 120;
@@ -998,10 +1134,99 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
         width: `${progress.value * 100}%`,
     }));
 
+    const renderUsernameHint = () => {
+        switch (usernameStatus.kind) {
+            case 'empty':
+                return <Text style={styles.usernameMuted}>3–20 characters: letters, numbers, underscores</Text>;
+            case 'checking':
+                return (
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                        <ActivityIndicator size="small" color="#9CA3AF" />
+                        <Text style={styles.usernameMuted}>Checking…</Text>
+                    </View>
+                );
+            case 'invalid':
+                return (
+                    <Text style={styles.usernameError}>
+                        {usernameStatus.reason === 'too_short' ? 'Too short — needs 3+ characters'
+                            : usernameStatus.reason === 'too_long' ? 'Too long — keep it under 20'
+                            : 'Only letters, numbers, and underscores'}
+                    </Text>
+                );
+            case 'available':
+                return <Text style={styles.usernameOk}>✓ Available</Text>;
+            case 'reserved':
+                return <Text style={styles.usernameError}>That name is reserved — pick another</Text>;
+            case 'taken':
+                return (
+                    <View style={{ gap: 6 }}>
+                        <Text style={styles.usernameError}>Taken — try one of these:</Text>
+                        <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
+                            {usernameStatus.suggestions.map(s => (
+                                <Pressable
+                                    key={s}
+                                    onPress={() => updateField('username', s)}
+                                    style={styles.usernameChip}
+                                >
+                                    <Text style={styles.usernameChipText}>@{s}</Text>
+                                </Pressable>
+                            ))}
+                        </View>
+                    </View>
+                );
+            case 'network_error':
+                return <Text style={styles.usernameMuted}>Can't reach the server — you can still continue.</Text>;
+        }
+    };
+
     const renderInput = () => {
         const val = formData[currentStep.id];
 
         switch (currentStep.type) {
+            case 'identity':
+                return (
+                    <View style={{ gap: 28 }}>
+                        <View>
+                            <Text style={styles.fieldLabel}>Display name</Text>
+                            <TextInput
+                                style={styles.underlinedInput}
+                                value={formData.nickname}
+                                onChangeText={(text) => updateField('nickname', text)}
+                                placeholder="e.g. Alex"
+                                placeholderTextColor="#666"
+                                autoCapitalize="words"
+                                autoCorrect={false}
+                                maxLength={30}
+                                returnKeyType="next"
+                                inputAccessoryViewID="onboardingInput"
+                                accessibilityLabel="Display name"
+                            />
+                        </View>
+                        <View>
+                            <Text style={styles.fieldLabel}>Username</Text>
+                            <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                                <Text style={{ color: '#9CA3AF', fontSize: 18, marginRight: 4 }}>@</Text>
+                                <TextInput
+                                    style={[styles.underlinedInput, { flex: 1 }]}
+                                    value={formData.username}
+                                    onChangeText={(text) => updateField('username', text)}
+                                    placeholder="yourname"
+                                    placeholderTextColor="#666"
+                                    autoCapitalize="none"
+                                    autoCorrect={false}
+                                    maxLength={20}
+                                    returnKeyType="done"
+                                    inputAccessoryViewID="onboardingInput"
+                                    blurOnSubmit
+                                    onSubmitEditing={dismissKeyboard}
+                                    accessibilityLabel="Username"
+                                />
+                            </View>
+                            <View style={{ marginTop: 8 }}>{renderUsernameHint()}</View>
+                        </View>
+                    </View>
+                );
+
             case 'card_selection':
                 return (
                     <View style={styles.cardGrid}>
@@ -2209,6 +2434,34 @@ const styles = StyleSheet.create({
         color: '#888',
         fontFamily: 'Inter_400Regular',
         marginBottom: 12,
+    },
+    usernameMuted: {
+        fontSize: 13,
+        color: '#9CA3AF',
+        fontFamily: 'Inter_400Regular',
+    },
+    usernameOk: {
+        fontSize: 13,
+        color: '#10B981',
+        fontFamily: 'Inter_500Medium',
+    },
+    usernameError: {
+        fontSize: 13,
+        color: '#F87171',
+        fontFamily: 'Inter_500Medium',
+    },
+    usernameChip: {
+        backgroundColor: '#1A1A1A',
+        borderRadius: 14,
+        paddingHorizontal: 12,
+        paddingVertical: 6,
+        borderWidth: 1,
+        borderColor: '#222',
+    },
+    usernameChipText: {
+        color: '#FFF',
+        fontSize: 13,
+        fontFamily: 'Inter_500Medium',
     },
     segmentedControl: {
         flexDirection: 'row',

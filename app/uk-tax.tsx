@@ -1,8 +1,9 @@
 import { Stack, useRouter } from 'expo-router';
-import { ArrowLeft, Calculator, MessageCircle, ReceiptText } from 'lucide-react-native';
+import { AlertTriangle, ArrowLeft, Calculator, ExternalLink, Info, MessageCircle, ReceiptText } from 'lucide-react-native';
 import React, { useMemo, useState } from 'react';
 import {
   KeyboardAvoidingView,
+  Linking,
   Platform,
   Pressable,
   ScrollView,
@@ -13,12 +14,35 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { HMRC_LINKS, UK_TAX_DISCLAIMERS } from '../lib/tax/compliance';
 import {
   calculateUkTax,
   formatPenceAsPounds,
   poundsToPence,
 } from '../lib/tax/ukTaxCalculator';
-import type { EmploymentType, StudentLoanPlan } from '../lib/tax/types';
+import type { EmploymentType, StudentLoanPlan, TaxRegion } from '../lib/tax/types';
+
+const TAX_REGION_OPTIONS: { label: string; value: TaxRegion }[] = [
+  { label: 'England, Wales or NI', value: 'england_wales_ni' },
+  { label: 'Scotland', value: 'scotland' },
+];
+
+// UK tax year runs 6 April → 5 April. Warn the user when we're inside the
+// last ~5 weeks so they know 2025/26 figures won't apply to the new year.
+function isTaxYearEnding(now: Date = new Date()): boolean {
+  const month = now.getMonth(); // 0-indexed: 2 = March, 3 = April
+  const date = now.getDate();
+  if (month === 2 && date >= 1) return true;
+  if (month === 3 && date <= 5) return true;
+  return false;
+}
+
+function openHmrcLink(url: string) {
+  Linking.openURL(url).catch(() => {
+    // Surface nothing — the user can't recover from a broken Linking call,
+    // and the URL is documented in compliance.ts so they can copy it.
+  });
+}
 
 const STUDENT_LOAN_OPTIONS: { label: string; value: StudentLoanPlan }[] = [
   { label: 'None', value: 'none' },
@@ -43,6 +67,7 @@ export default function UkTaxScreen() {
   const router = useRouter();
   const [grossInput, setGrossInput] = useState('50000');
   const [employmentType, setEmploymentType] = useState<EmploymentType>('employed');
+  const [taxRegion, setTaxRegion] = useState<TaxRegion>('england_wales_ni');
   const [pensionInput, setPensionInput] = useState('0');
   const [studentLoanPlan, setStudentLoanPlan] = useState<StudentLoanPlan>('none');
   const [marriageAllowance, setMarriageAllowance] = useState(false);
@@ -54,6 +79,7 @@ export default function UkTaxScreen() {
       calculateUkTax({
         grossPence: poundsToPence(parsePositiveNumber(grossInput)),
         employmentType,
+        taxRegion,
         pensionContributionPercent: parsePositiveNumber(pensionInput),
         studentLoanPlan,
         marriageAllowance,
@@ -67,9 +93,14 @@ export default function UkTaxScreen() {
       marriageAllowance,
       pensionInput,
       studentLoanPlan,
+      taxRegion,
       useTradingAllowance,
     ],
   );
+
+  const showTaxYearWarning = useMemo(() => isTaxYearEnding(), []);
+  const scotlandUnsupported =
+    taxRegion === 'scotland' && Boolean(result.unsupportedReason);
 
   const taxPence = result.incomeTax?.totalPence ?? 0;
   const takeHomePence = result.takeHomePence ?? 0;
@@ -104,6 +135,38 @@ export default function UkTaxScreen() {
               <ReceiptText size={22} color="#10B981" strokeWidth={1.8} />
             </View>
           </View>
+
+          <View style={styles.disclaimerBanner}>
+            <View style={styles.disclaimerHeader}>
+              <Info size={14} color="#F9FAFB" />
+              <Text style={styles.disclaimerLead}>{UK_TAX_DISCLAIMERS.not_advice.text.split('.')[0]}.</Text>
+            </View>
+            <Text style={styles.disclaimerBody}>
+              {UK_TAX_DISCLAIMERS.not_advice.text.split('.').slice(1).join('.').trim()}
+            </Text>
+            <Text style={styles.disclaimerMeta}>
+              Last reviewed {UK_TAX_DISCLAIMERS.not_advice.lastReviewed} · tax year 2025/26
+            </Text>
+          </View>
+
+          {showTaxYearWarning ? (
+            <View style={styles.warnBanner}>
+              <View style={styles.warnHeader}>
+                <AlertTriangle size={14} color="#FBBF24" />
+                <Text style={styles.warnTitle}>Tax year ending soon</Text>
+              </View>
+              <Text style={styles.warnBody}>{UK_TAX_DISCLAIMERS.tax_year_ending.text}</Text>
+              <Pressable
+                onPress={() => openHmrcLink(HMRC_LINKS.income_tax_rates)}
+                style={({ pressed }) => [styles.linkRow, pressed && styles.pressed]}
+                accessibilityRole="link"
+                accessibilityLabel="Open Income Tax rates on gov.uk"
+              >
+                <Text style={styles.linkText}>Income Tax rates on gov.uk</Text>
+                <ExternalLink size={12} color="#10B981" />
+              </Pressable>
+            </View>
+          ) : null}
 
           <View style={styles.summaryBand}>
             <View>
@@ -153,6 +216,32 @@ export default function UkTaxScreen() {
                   </Pressable>
                 );
               })}
+            </View>
+
+            <View style={styles.inputRow}>
+              <Text style={styles.inputLabel}>Where do you live?</Text>
+              <View style={styles.segmented}>
+                {TAX_REGION_OPTIONS.map((option) => {
+                  const active = taxRegion === option.value;
+                  return (
+                    <Pressable
+                      key={option.value}
+                      onPress={() => setTaxRegion(option.value)}
+                      style={[styles.segment, active && styles.segmentActive]}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: active }}
+                    >
+                      <Text
+                        style={[styles.segmentText, active && styles.segmentTextActive]}
+                        numberOfLines={1}
+                        adjustsFontSizeToFit
+                      >
+                        {option.label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
             </View>
           </View>
 
@@ -222,6 +311,21 @@ export default function UkTaxScreen() {
                 thumbColor={marriageAllowance ? '#10B981' : '#CBD5E1'}
               />
             </View>
+
+            <Pressable
+              onPress={() => openHmrcLink(HMRC_LINKS.marriage_allowance)}
+              style={({ pressed }) => [styles.eligibilityRow, pressed && styles.pressed]}
+              accessibilityRole="link"
+              accessibilityLabel="Open Marriage Allowance eligibility on gov.uk"
+            >
+              <Text style={styles.eligibilityText}>
+                {UK_TAX_DISCLAIMERS.marriage_allowance_eligibility.text}
+              </Text>
+              <View style={styles.linkRow}>
+                <Text style={styles.linkText}>Am I eligible? — gov.uk</Text>
+                <ExternalLink size={12} color="#10B981" />
+              </View>
+            </Pressable>
           </View>
 
           <View style={styles.section}>
@@ -242,7 +346,41 @@ export default function UkTaxScreen() {
                 );
               })}
             </View>
+
+            <Pressable
+              onPress={() => openHmrcLink(HMRC_LINKS.student_loan_plans)}
+              style={({ pressed }) => [styles.eligibilityRow, pressed && styles.pressed]}
+              accessibilityRole="link"
+              accessibilityLabel="Open student loan plan eligibility on gov.uk"
+            >
+              <Text style={styles.eligibilityText}>
+                {UK_TAX_DISCLAIMERS.student_loan_plan_eligibility.text}
+              </Text>
+              <View style={styles.linkRow}>
+                <Text style={styles.linkText}>Which plan am I on? — gov.uk</Text>
+                <ExternalLink size={12} color="#10B981" />
+              </View>
+            </Pressable>
           </View>
+
+          {scotlandUnsupported ? (
+            <View style={styles.scotlandBanner}>
+              <View style={styles.warnHeader}>
+                <AlertTriangle size={14} color="#FBBF24" />
+                <Text style={styles.warnTitle}>Scottish bands not yet supported</Text>
+              </View>
+              <Text style={styles.warnBody}>{UK_TAX_DISCLAIMERS.scotland_unsupported.text}</Text>
+              <Pressable
+                onPress={() => openHmrcLink(HMRC_LINKS.scottish_rates)}
+                style={({ pressed }) => [styles.linkRow, pressed && styles.pressed]}
+                accessibilityRole="link"
+                accessibilityLabel="Open Scottish Income Tax rates on gov.scot"
+              >
+                <Text style={styles.linkText}>Scottish Income Tax — gov.scot</Text>
+                <ExternalLink size={12} color="#10B981" />
+              </Pressable>
+            </View>
+          ) : null}
 
           <View style={styles.breakdown}>
             <View style={styles.breakdownHeader}>
@@ -278,6 +416,32 @@ export default function UkTaxScreen() {
             <MessageCircle size={18} color="#0B1220" />
             <Text style={styles.chatButtonText}>Add to chat</Text>
           </Pressable>
+          <Text style={styles.chatHelper}>
+            Adds an estimate to the chat — does not replace professional tax advice.
+          </Text>
+
+          <View style={styles.assumptionsBlock}>
+            <Text style={styles.assumptionsTitle}>Assumptions</Text>
+            <Text style={styles.assumptionsBody}>
+              Calculations apply England, Wales and Northern Ireland bands for the
+              2025/26 tax year unless you select Scotland above.
+            </Text>
+            <Text style={styles.assumptionsBody}>
+              {UK_TAX_DISCLAIMERS.pension_treatment.text}
+            </Text>
+            <Text style={styles.assumptionsBody}>
+              {UK_TAX_DISCLAIMERS.ni_assumptions.text}
+            </Text>
+            <Pressable
+              onPress={() => openHmrcLink(HMRC_LINKS.self_assessment)}
+              style={({ pressed }) => [styles.linkRow, pressed && styles.pressed]}
+              accessibilityRole="link"
+              accessibilityLabel="Open Self Assessment guide on gov.uk"
+            >
+              <Text style={styles.linkText}>Self Assessment — gov.uk</Text>
+              <ExternalLink size={12} color="#10B981" />
+            </Pressable>
+          </View>
         </ScrollView>
       </KeyboardAvoidingView>
     </SafeAreaView>
@@ -612,5 +776,126 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontWeight: '700',
     fontFamily: 'Inter_700Bold',
+  },
+  chatHelper: {
+    color: '#64748B',
+    fontSize: 11,
+    fontFamily: 'Inter_400Regular',
+    textAlign: 'center',
+    lineHeight: 16,
+    marginTop: -8,
+    paddingHorizontal: 4,
+  },
+  disclaimerBanner: {
+    backgroundColor: '#1F2937',
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: '#374151',
+    padding: 12,
+    gap: 6,
+  },
+  disclaimerHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  disclaimerLead: {
+    color: '#F9FAFB',
+    fontSize: 12,
+    fontFamily: 'Inter_600SemiBold',
+    fontWeight: '600',
+    flex: 1,
+  },
+  disclaimerBody: {
+    color: '#9CA3AF',
+    fontSize: 12,
+    lineHeight: 18,
+    fontFamily: 'Inter_400Regular',
+  },
+  disclaimerMeta: {
+    color: '#64748B',
+    fontSize: 10,
+    fontFamily: 'Inter_400Regular',
+    marginTop: 2,
+  },
+  warnBanner: {
+    backgroundColor: 'rgba(251, 191, 36, 0.08)',
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: 'rgba(251, 191, 36, 0.35)',
+    padding: 12,
+    gap: 6,
+  },
+  scotlandBanner: {
+    backgroundColor: 'rgba(251, 191, 36, 0.08)',
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: 'rgba(251, 191, 36, 0.4)',
+    padding: 14,
+    gap: 8,
+  },
+  warnHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  warnTitle: {
+    color: '#FBBF24',
+    fontSize: 13,
+    fontFamily: 'Inter_700Bold',
+    fontWeight: '700',
+  },
+  warnBody: {
+    color: '#FDE68A',
+    fontSize: 12,
+    lineHeight: 18,
+    fontFamily: 'Inter_400Regular',
+  },
+  linkRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    alignSelf: 'flex-start',
+    paddingVertical: 4,
+  },
+  linkText: {
+    color: '#10B981',
+    fontSize: 12,
+    fontFamily: 'Inter_600SemiBold',
+    fontWeight: '600',
+  },
+  eligibilityRow: {
+    borderTopWidth: 1,
+    borderTopColor: '#263445',
+    paddingTop: 10,
+    gap: 4,
+  },
+  eligibilityText: {
+    color: '#94A3B8',
+    fontSize: 11,
+    lineHeight: 16,
+    fontFamily: 'Inter_400Regular',
+  },
+  assumptionsBlock: {
+    backgroundColor: '#0F172A',
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: '#1E293B',
+    padding: 14,
+    gap: 8,
+    marginTop: 4,
+  },
+  assumptionsTitle: {
+    color: '#CBD5E1',
+    fontSize: 13,
+    fontFamily: 'Inter_700Bold',
+    fontWeight: '700',
+    marginBottom: 2,
+  },
+  assumptionsBody: {
+    color: '#94A3B8',
+    fontSize: 11,
+    lineHeight: 16,
+    fontFamily: 'Inter_400Regular',
   },
 });

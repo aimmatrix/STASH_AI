@@ -2,6 +2,7 @@ import { useRouter } from 'expo-router';
 import { ChevronRight, ReceiptText } from 'lucide-react-native';
 import React, { useMemo } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { useUserRegion } from '../hooks/useUserRegion';
 import {
   calculateUkTax,
   formatPenceAsPounds,
@@ -14,8 +15,14 @@ type UkTaxCardProps = {
   employmentType: EmploymentType;
 };
 
+function formatRound(pencePence: number): string {
+  const formatted = formatPenceAsPounds(pencePence);
+  return formatted.replace(/\.00$/, '');
+}
+
 export function UkTaxCard({ gross, employmentType }: UkTaxCardProps) {
   const router = useRouter();
+  const { isUk } = useUserRegion();
   const result = useMemo(
     () =>
       calculateUkTax({
@@ -24,146 +31,233 @@ export function UkTaxCard({ gross, employmentType }: UkTaxCardProps) {
       }),
     [employmentType, gross],
   );
-  const taxPence = result.incomeTax?.totalPence ?? 0;
+  if (!isUk) return null;
+  const grossPence = result.grossPence ?? 0;
   const takeHomePence = result.takeHomePence ?? 0;
+  const taxPence = result.incomeTax?.totalPence ?? 0;
+  const niPence = result.nationalInsurance?.totalPence ?? 0;
   const effectiveRate = `${((result.effectiveRate ?? 0) * 100).toFixed(1)}%`;
 
-  return (
-    <Pressable
-      style={({ pressed }) => [styles.card, pressed && styles.cardPressed]}
-      onPress={() => router.push('/uk-tax')}
-      accessible={true}
-      accessibilityRole="button"
-      accessibilityLabel={`UK tax estimate. Gross ${formatPenceAsPounds(result.grossPence)}, take-home ${formatPenceAsPounds(takeHomePence)}. Tap to open calculator.`}
-    >
-      <View style={styles.header}>
-        <View style={styles.iconWrap}>
-          <ReceiptText size={20} color="#10B981" strokeWidth={1.8} />
-        </View>
-        <View style={styles.headerText}>
-          <Text style={styles.title}>UK Tax</Text>
-          <Text style={styles.subtitle}>2025/26 estimate</Text>
-        </View>
-        <ChevronRight size={18} color="#6B7280" strokeWidth={2} />
-      </View>
+  const safeGross = grossPence > 0 ? grossPence : 1;
+  const takeHomePct = Math.max(0, Math.min(100, (takeHomePence / safeGross) * 100));
+  const taxPct = Math.max(0, Math.min(100, (taxPence / safeGross) * 100));
+  const niPct = Math.max(0, 100 - takeHomePct - taxPct);
 
-      <View style={styles.primaryRow}>
-        <View style={styles.primaryItem}>
-          <Text style={styles.label}>Gross</Text>
-          <Text style={styles.amount} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7}>
-            {formatPenceAsPounds(result.grossPence)}
-          </Text>
+  return (
+    <View style={styles.card}>
+      <Pressable
+        style={({ pressed }) => [styles.cardInner, pressed && styles.cardPressed]}
+        onPress={() => router.push('/uk-tax')}
+        accessible={true}
+        accessibilityRole="button"
+        accessibilityLabel={`UK tax estimate. Take-home ${formatPenceAsPounds(
+          takeHomePence,
+        )} from ${formatPenceAsPounds(grossPence)} gross. Tap to open calculator.`}
+      >
+        {/* Header — icon on the left, title/subtitle stacked next to it, chevron on the right */}
+        <View style={styles.header}>
+          <View style={styles.iconWrap}>
+            <ReceiptText size={22} color="#94A3B8" strokeWidth={1.8} />
+          </View>
+          <View style={styles.headerText}>
+            <Text style={styles.title}>UK Tax</Text>
+            <Text style={styles.subtitle}>2025/26 ESTIMATE</Text>
+          </View>
+          <ChevronRight size={20} color="#9CA3AF" strokeWidth={2} />
         </View>
-        <View style={styles.primaryItem}>
-          <Text style={styles.label}>Take-home</Text>
-          <Text style={[styles.amount, styles.takeHome]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7}>
+
+        {/* Hero — left-aligned take-home is the focal point */}
+        <View style={styles.hero}>
+          <Text style={styles.heroLabel}>TAKE-HOME</Text>
+          <Text
+            style={styles.heroAmount}
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            minimumFontScale={0.6}
+          >
             {formatPenceAsPounds(takeHomePence)}
           </Text>
+          <Text style={styles.heroContext}>
+            from {formatRound(grossPence)} gross · {effectiveRate} to HMRC
+          </Text>
         </View>
-      </View>
 
-      <View style={styles.metrics}>
-        <View style={styles.metric}>
-          <Text style={styles.metricValue}>{formatPenceAsPounds(taxPence)}</Text>
-          <Text style={styles.metricLabel}>Tax</Text>
+        {/* Breakdown sub-card — proportion bar + legend */}
+        <View style={styles.breakdown}>
+          <View style={styles.bar} accessible={false}>
+            <View style={[styles.barSegment, { flex: takeHomePct, backgroundColor: '#10B981' }]} />
+            <View style={[styles.barSegment, { flex: taxPct, backgroundColor: '#F59E0B' }]} />
+            <View style={[styles.barSegment, { flex: niPct, backgroundColor: '#94A3B8' }]} />
+          </View>
+
+          <View style={styles.legend}>
+            <View style={styles.legendItem}>
+              <View style={styles.legendLeft}>
+                <View style={[styles.dot, { backgroundColor: '#10B981' }]} />
+                <Text style={styles.legendLabel}>Take-home</Text>
+              </View>
+              <Text style={styles.legendValue}>{formatRound(takeHomePence)}</Text>
+            </View>
+            <View style={styles.legendItem}>
+              <View style={styles.legendLeft}>
+                <View style={[styles.dot, { backgroundColor: '#F59E0B' }]} />
+                <Text style={styles.legendLabel}>Income tax</Text>
+              </View>
+              <Text style={styles.legendValue}>{formatRound(taxPence)}</Text>
+            </View>
+            <View style={styles.legendItem}>
+              <View style={styles.legendLeft}>
+                <View style={[styles.dot, { backgroundColor: '#94A3B8' }]} />
+                <Text style={styles.legendLabel}>National Insurance</Text>
+              </View>
+              <Text style={styles.legendValue}>{formatRound(niPence)}</Text>
+            </View>
+          </View>
         </View>
-        <View style={styles.metric}>
-          <Text style={styles.metricValue}>{formatPenceAsPounds(result.nationalInsurance.totalPence)}</Text>
-          <Text style={styles.metricLabel}>NI</Text>
-        </View>
-        <View style={styles.metric}>
-          <Text style={styles.metricValue}>{effectiveRate}</Text>
-          <Text style={styles.metricLabel}>Effective</Text>
-        </View>
-      </View>
-    </Pressable>
+      </Pressable>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
+  // Outer card — dark navy bg matching the dashboard, very subtle hairline
+  // border, no outer glow. Border + bg live on a plain `View` because iOS
+  // New Arch silently drops `borderWidth` when the same node is a Pressable
+  // with shadow.
+  // Outer card — matches the May 2026 Review card on the same dashboard so
+  // the eye reads it as part of the same card family. Slate `#1F2937` bg
+  // with a subtle dark border. Border + bg live on a plain `View` to dodge
+  // the iOS New Arch Pressable-drops-border quirk.
   card: {
     backgroundColor: '#1F2937',
     borderRadius: 16,
     borderWidth: 1,
-    borderColor: '#243244',
+    borderColor: '#222222',
+    overflow: 'hidden',
+    marginVertical: 8,
+  },
+  cardInner: {
     padding: 18,
-    gap: 16,
+    gap: 20,
+    borderRadius: 16,
   },
   cardPressed: {
-    opacity: 0.86,
+    opacity: 0.88,
   },
+
+  // ─── header ──────────────────────────────────────────────────────────────
   header: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
+    gap: 12,
   },
   iconWrap: {
-    width: 36,
-    height: 36,
-    borderRadius: 10,
-    backgroundColor: 'rgba(16, 185, 129, 0.12)',
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: '#111827',
     alignItems: 'center',
     justifyContent: 'center',
   },
   headerText: {
     flex: 1,
+    gap: 3,
   },
   title: {
     color: '#FFFFFF',
     fontSize: 16,
     fontWeight: '700',
     fontFamily: 'Inter_700Bold',
+    letterSpacing: -0.2,
+    includeFontPadding: false,
   },
   subtitle: {
+    color: '#9CA3AF',
+    fontSize: 10,
+    fontFamily: 'Inter_500Medium',
+    textTransform: 'uppercase',
+    letterSpacing: 1.4,
+  },
+
+  // ─── hero ────────────────────────────────────────────────────────────────
+  hero: {
+    gap: 6,
+  },
+  heroLabel: {
     color: '#94A3B8',
-    fontSize: 12,
-    marginTop: 2,
-    fontFamily: 'Inter_400Regular',
+    fontSize: 10,
+    fontFamily: 'Inter_500Medium',
+    textTransform: 'uppercase',
+    letterSpacing: 1.4,
   },
-  primaryRow: {
-    flexDirection: 'row',
-    gap: 12,
-  },
-  primaryItem: {
-    flex: 1,
-    minWidth: 0,
-  },
-  label: {
-    color: '#94A3B8',
-    fontSize: 12,
-    marginBottom: 4,
-    fontFamily: 'Inter_400Regular',
-  },
-  amount: {
-    color: '#FFFFFF',
-    fontSize: 22,
-    fontWeight: '700',
+  heroAmount: {
+    color: '#34D399',
+    fontSize: 32,
+    fontWeight: '800',
     fontFamily: 'Inter_700Bold',
+    letterSpacing: -0.6,
+    lineHeight: 38,
+    includeFontPadding: false,
+    marginTop: 4,
   },
-  takeHome: {
-    color: '#10B981',
+  heroContext: {
+    color: '#9CA3AF',
+    fontSize: 12,
+    fontFamily: 'Inter_400Regular',
+    marginTop: 4,
   },
-  metrics: {
+
+  // ─── breakdown sub-card — sits inside the outer card, slightly darker
+  breakdown: {
+    backgroundColor: '#111827',
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#222222',
+    paddingVertical: 14,
+    paddingHorizontal: 14,
+    gap: 14,
+  },
+  bar: {
     flexDirection: 'row',
-    borderTopWidth: 1,
-    borderTopColor: '#263445',
-    paddingTop: 14,
+    height: 6,
+    borderRadius: 3,
+    overflow: 'hidden',
+    backgroundColor: '#1F2937',
+  },
+  barSegment: {
+    height: '100%',
+  },
+
+  // ─── legend ──────────────────────────────────────────────────────────────
+  legend: {
     gap: 10,
   },
-  metric: {
-    flex: 1,
-    minWidth: 0,
+  legendItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
   },
-  metricValue: {
+  legendLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  dot: {
+    width: 7,
+    height: 7,
+    borderRadius: 3.5,
+  },
+  legendLabel: {
     color: '#E5E7EB',
-    fontSize: 14,
-    fontWeight: '700',
-    fontFamily: 'Inter_700Bold',
-  },
-  metricLabel: {
-    color: '#64748B',
-    fontSize: 11,
-    marginTop: 2,
+    fontSize: 13,
     fontFamily: 'Inter_400Regular',
+  },
+  legendValue: {
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontWeight: '600',
+    fontFamily: 'Inter_600SemiBold',
+    fontVariant: ['tabular-nums'],
   },
 });
