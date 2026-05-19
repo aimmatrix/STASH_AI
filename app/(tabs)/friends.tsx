@@ -1,0 +1,677 @@
+// app/(tabs)/friends.tsx
+//
+// Friends tab. Matches the Pots / Goals visual language: dark-blue surface
+// (#111827), card surface (#1F2937, radius 16, padding 20), title 28/700,
+// muted subtitle, and the same emerald primary actions.
+
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+    ActivityIndicator,
+    Alert,
+    Image,
+    Pressable,
+    RefreshControl,
+    ScrollView,
+    StyleSheet,
+    Text,
+    TextInput,
+    View,
+} from 'react-native';
+import { Check, ChevronDown, ChevronUp, Search, UserMinus, UserPlus, X } from 'lucide-react-native';
+import {
+    cancelFriendRequest,
+    removeFriend,
+    respondToFriendRequest,
+    searchUsersByPrefix,
+    sendFriendRequest,
+    useFriends,
+    type UserSearchHit,
+} from '../../hooks/useFriends';
+import { confirmAction } from '../../lib/webConfirm';
+import { resolveDisplayName } from '../../lib/userDisplay';
+import { avatarColor } from '../../lib/avatarColor';
+
+const ACCENT = '#10B981';
+const BG = '#111827';
+const SURFACE = '#1F2937';
+const INPUT_BG = '#111827';
+const INPUT_BORDER = '#222222';
+const TEXT_PRIMARY = '#FFFFFF';
+const TEXT_MUTED = '#666666';
+const TEXT_MUTED_LIGHT = '#9CA3AF';
+const DANGER = '#EF4444';
+
+function badge(n: number): string {
+    return n > 9 ? '9+' : String(n);
+}
+
+function Avatar({ username, avatarUrl }: { username: string; avatarUrl?: string | null }) {
+    if (avatarUrl) {
+        return (
+            <Image
+                source={{ uri: avatarUrl }}
+                style={styles.avatar}
+                accessibilityIgnoresInvertColors
+            />
+        );
+    }
+    const initial = username.charAt(0).toUpperCase();
+    return (
+        <View style={[styles.avatar, { backgroundColor: avatarColor(username) }]}>
+            <Text style={styles.avatarText}>{initial}</Text>
+        </View>
+    );
+}
+
+export default function FriendsScreen() {
+    const { data, loading, error, refresh } = useFriends();
+    const [query, setQuery] = useState('');
+    const [searching, setSearching] = useState(false);
+    const [searchHits, setSearchHits] = useState<UserSearchHit[]>([]);
+    const [busyId, setBusyId] = useState<string | null>(null);
+    const [requestsOpen, setRequestsOpen] = useState(false);
+    const [sendingFor, setSendingFor] = useState<string | null>(null);
+    const searchToken = useRef(0);
+
+    const incomingCount = data.incoming_pending.length;
+    const trimmedQuery = query.trim();
+    const dropdownOpen = trimmedQuery.length > 0;
+
+    // Debounced typeahead — every keystroke triggers a fresh prefix search
+    // 200 ms after the last change. A monotonically-increasing token guards
+    // against stale responses arriving after newer keystrokes.
+    useEffect(() => {
+        if (!trimmedQuery) {
+            setSearchHits([]);
+            setSearching(false);
+            return;
+        }
+        setSearching(true);
+        const token = ++searchToken.current;
+        const timer = setTimeout(async () => {
+            const hits = await searchUsersByPrefix(trimmedQuery, 8);
+            if (token !== searchToken.current) return;
+            setSearchHits(hits);
+            setSearching(false);
+        }, 200);
+        return () => clearTimeout(timer);
+    }, [trimmedQuery]);
+
+    const handleSearchChange = useCallback((text: string) => {
+        setQuery(text);
+    }, []);
+
+    const handleClearSearch = useCallback(() => {
+        setQuery('');
+        setSearchHits([]);
+    }, []);
+
+    const handleSendRequest = useCallback(async (username: string) => {
+        setSendingFor(username);
+        const res = await sendFriendRequest(username);
+        setSendingFor(null);
+        if (!res.ok) {
+            const msg = res.code === 'already_friends'
+                ? 'You are already friends.'
+                : res.code === 'already_pending'
+                    ? 'A request is already pending.'
+                    : res.code === 'not_found'
+                        ? 'No user with that username.'
+                        : res.code === 'self'
+                            ? "You can't add yourself."
+                            : 'Could not send the request.';
+            Alert.alert('Friend request', msg);
+            return;
+        }
+        if (res.result === 'accepted_reciprocal') {
+            Alert.alert('Friend added', "They had already requested you — now you're friends.");
+        }
+        // Optimistically update the row in the dropdown so the user sees the
+        // state change without waiting for the next debounced refetch.
+        setSearchHits((curr) => curr.map((h) =>
+            h.username.toLowerCase() === username.toLowerCase()
+                ? { ...h, relationship: res.result === 'accepted_reciprocal' ? 'friends' : 'pending_sent' }
+                : h,
+        ));
+        await refresh();
+    }, [refresh]);
+
+    const handleRespond = useCallback(async (requestId: string, accept: boolean) => {
+        setBusyId(requestId);
+        const res = await respondToFriendRequest(requestId, accept);
+        setBusyId(null);
+        if (!res.ok) Alert.alert('Action failed', 'Please try again.');
+        await refresh();
+    }, [refresh]);
+
+    const handleCancel = useCallback((requestId: string, recipientUsername: string) => {
+        confirmAction(
+            'Cancel friend request',
+            `Cancel the request to @${recipientUsername}?`,
+            [
+                { text: 'Keep', style: 'cancel' },
+                {
+                    text: 'Cancel request',
+                    style: 'destructive',
+                    onPress: async () => {
+                        setBusyId(requestId);
+                        await cancelFriendRequest(requestId);
+                        setBusyId(null);
+                        await refresh();
+                    },
+                },
+            ],
+        );
+    }, [refresh]);
+
+    const handleRemoveFriend = useCallback((friendUserId: string, username: string) => {
+        confirmAction(
+            'Remove friend',
+            `Remove @${username} from your friends?`,
+            [
+                { text: 'Keep', style: 'cancel' },
+                {
+                    text: 'Remove',
+                    style: 'destructive',
+                    onPress: async () => {
+                        setBusyId(friendUserId);
+                        await removeFriend(friendUserId);
+                        setBusyId(null);
+                        await refresh();
+                    },
+                },
+            ],
+        );
+    }, [refresh]);
+
+    const renderHitAction = (hit: UserSearchHit) => {
+        const sending = sendingFor === hit.username;
+        if (hit.relationship === 'friends') return <Text style={styles.tagMuted}>Friends</Text>;
+        if (hit.relationship === 'pending_sent') return <Text style={styles.tagMuted}>Pending</Text>;
+        if (hit.relationship === 'pending_received') return <Text style={styles.tagMuted}>Requested you</Text>;
+        return (
+            <Pressable
+                onPress={() => handleSendRequest(hit.username)}
+                disabled={sending}
+                style={({ pressed }) => [
+                    styles.primaryAction,
+                    sending && styles.actionDisabled,
+                    pressed && styles.pressed,
+                ]}
+                accessibilityRole="button"
+                accessibilityLabel={`Send friend request to ${hit.username}`}
+            >
+                {sending ? <ActivityIndicator color="#000000" size="small" /> : (
+                    <>
+                        <UserPlus size={14} color="#000000" />
+                        <Text style={styles.primaryActionText}>Add</Text>
+                    </>
+                )}
+            </Pressable>
+        );
+    };
+
+    return (
+        <ScrollView
+            style={styles.container}
+            contentContainerStyle={styles.content}
+            keyboardShouldPersistTaps="handled"
+            refreshControl={<RefreshControl refreshing={loading} onRefresh={refresh} tintColor={ACCENT} colors={[ACCENT]} />}
+        >
+            <View style={styles.header}>
+                <Text style={styles.title}>Friends</Text>
+                <Text style={styles.subtitle}>Add friends to share goals and split bills together.</Text>
+            </View>
+
+            {/* Search */}
+            <View style={[styles.searchRow, dropdownOpen && styles.searchRowAttached]}>
+                <Search size={18} color={TEXT_MUTED_LIGHT} />
+                <TextInput
+                    value={query}
+                    onChangeText={handleSearchChange}
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    placeholder="Start typing a username…"
+                    placeholderTextColor="#6B7280"
+                    style={styles.searchInput}
+                    accessibilityLabel="Search by username"
+                />
+                {searching ? (
+                    <ActivityIndicator size="small" color={TEXT_MUTED_LIGHT} />
+                ) : query ? (
+                    <Pressable
+                        onPress={handleClearSearch}
+                        hitSlop={10}
+                        accessibilityRole="button"
+                        accessibilityLabel="Clear search"
+                    >
+                        <X size={16} color={TEXT_MUTED_LIGHT} />
+                    </Pressable>
+                ) : null}
+            </View>
+
+            {/* Dropdown — attached visually to the search bar */}
+            {dropdownOpen ? (
+                <View style={styles.dropdown}>
+                    {searching && searchHits.length === 0 ? (
+                        <View style={styles.dropdownEmpty}>
+                            <ActivityIndicator color={TEXT_MUTED_LIGHT} size="small" />
+                            <Text style={styles.dropdownEmptyText}>Looking up…</Text>
+                        </View>
+                    ) : searchHits.length === 0 ? (
+                        <View style={styles.dropdownEmpty}>
+                            <Text style={styles.dropdownEmptyText}>
+                                No users matching @{trimmedQuery}.
+                            </Text>
+                        </View>
+                    ) : (
+                        searchHits.map((hit, idx) => (
+                            <View
+                                key={hit.user_id}
+                                style={[
+                                    styles.dropdownRow,
+                                    idx < searchHits.length - 1 && styles.dropdownRowDivider,
+                                ]}
+                            >
+                                <Avatar username={hit.username} avatarUrl={hit.avatar_url} />
+                                <View style={{ flex: 1 }}>
+                                    <Text style={styles.itemTitle}>@{hit.username}</Text>
+                                    {hit.full_name ? (
+                                        <Text style={styles.itemSubtle}>{hit.full_name}</Text>
+                                    ) : null}
+                                </View>
+                                {renderHitAction(hit)}
+                            </View>
+                        ))
+                    )}
+                </View>
+            ) : null}
+
+            {/* Requests link, right-aligned — hidden while searching */}
+            {!dropdownOpen ? (
+                <View style={styles.requestsRow}>
+                    <Pressable
+                        onPress={() => setRequestsOpen((v) => !v)}
+                        hitSlop={8}
+                        accessibilityRole="button"
+                        accessibilityLabel={`${requestsOpen ? 'Hide' : 'Show'} friend requests${incomingCount > 0 ? `, ${badge(incomingCount)} pending` : ''}`}
+                        style={styles.requestsLink}
+                    >
+                        <Text style={styles.requestsLinkText}>
+                            Requests{incomingCount > 0 ? ` (${badge(incomingCount)})` : ''}
+                        </Text>
+                        {requestsOpen
+                            ? <ChevronUp size={14} color={ACCENT} />
+                            : <ChevronDown size={14} color={ACCENT} />}
+                    </Pressable>
+                </View>
+            ) : null}
+
+            {/* Incoming requests (collapsible) */}
+            {requestsOpen ? (
+                incomingCount === 0 ? (
+                    <View style={styles.card}>
+                        <Text style={styles.mutedText}>No incoming requests right now.</Text>
+                    </View>
+                ) : (
+                    <View style={styles.cardList}>
+                        {data.incoming_pending.map((row) => (
+                            <View key={row.request_id} style={styles.card}>
+                                <View style={styles.cardRow}>
+                                    <Avatar username={row.username} avatarUrl={row.avatar_url} />
+                                    <View style={{ flex: 1 }}>
+                                        <Text style={styles.itemTitle}>@{row.username}</Text>
+                                        {row.full_name ? <Text style={styles.itemSubtle}>{row.full_name}</Text> : null}
+                                    </View>
+                                    <Pressable
+                                        onPress={() => handleRespond(row.request_id, true)}
+                                        disabled={busyId === row.request_id}
+                                        style={({ pressed }) => [styles.iconBtnAccept, pressed && styles.pressed]}
+                                        accessibilityRole="button"
+                                        accessibilityLabel={`Accept request from ${row.username}`}
+                                    >
+                                        <Check size={18} color="#000000" />
+                                    </Pressable>
+                                    <Pressable
+                                        onPress={() => handleRespond(row.request_id, false)}
+                                        disabled={busyId === row.request_id}
+                                        style={({ pressed }) => [styles.iconBtnReject, pressed && styles.pressed]}
+                                        accessibilityRole="button"
+                                        accessibilityLabel={`Reject request from ${row.username}`}
+                                    >
+                                        <X size={18} color={DANGER} />
+                                    </Pressable>
+                                </View>
+                            </View>
+                        ))}
+                    </View>
+                )
+            ) : null}
+
+            {/* Friends list */}
+            {data.friends.length === 0 ? (
+                <View style={styles.emptyState}>
+                    <Text style={styles.emptyEmoji}>👯</Text>
+                    <Text style={styles.emptyTitle}>No friends yet</Text>
+                    <Text style={styles.emptySubtitle}>
+                        Search a username above to send your first friend request.
+                    </Text>
+                </View>
+            ) : (
+                <View style={styles.cardList}>
+                    {data.friends.map((row) => {
+                        // Nickname (or best available display name) on top, @username on
+                        // the bottom. Skip the top line if it would just duplicate the
+                        // username (i.e. user has no nickname / full_name).
+                        const topName = resolveDisplayName(row, '').trim();
+                        const showTop = !!topName && topName.toLowerCase() !== row.username.toLowerCase();
+                        return (
+                        <View key={row.request_id} style={styles.card}>
+                            <View style={styles.cardRow}>
+                                <Avatar username={row.username} avatarUrl={row.avatar_url} />
+                                <View style={{ flex: 1 }}>
+                                    {showTop ? (
+                                        <>
+                                            <Text style={styles.itemTitle}>{topName}</Text>
+                                            <Text style={styles.itemSubtle}>@{row.username}</Text>
+                                        </>
+                                    ) : (
+                                        <Text style={styles.itemTitle}>@{row.username}</Text>
+                                    )}
+                                </View>
+                                <Pressable
+                                    onPress={() => handleRemoveFriend(row.user_id, row.username)}
+                                    disabled={busyId === row.user_id}
+                                    hitSlop={8}
+                                    style={({ pressed }) => [styles.iconBtnGhost, pressed && styles.pressed]}
+                                    accessibilityRole="button"
+                                    accessibilityLabel={`Remove ${row.username} from friends`}
+                                >
+                                    <UserMinus size={18} color={TEXT_MUTED_LIGHT} />
+                                </Pressable>
+                            </View>
+                        </View>
+                        );
+                    })}
+                </View>
+            )}
+
+            {/* Outgoing pending */}
+            {data.outgoing_pending.length > 0 ? (
+                <View style={styles.section}>
+                    <Text style={styles.sectionLabel}>Pending requests</Text>
+                    <View style={styles.cardList}>
+                        {data.outgoing_pending.map((row) => (
+                            <View key={row.request_id} style={styles.card}>
+                                <View style={styles.cardRow}>
+                                    <Avatar username={row.username} avatarUrl={row.avatar_url} />
+                                    <View style={{ flex: 1 }}>
+                                        <Text style={styles.itemTitle}>@{row.username}</Text>
+                                        {row.full_name ? <Text style={styles.itemSubtle}>{row.full_name}</Text> : null}
+                                    </View>
+                                    <Pressable
+                                        onPress={() => handleCancel(row.request_id, row.username)}
+                                        disabled={busyId === row.request_id}
+                                        style={({ pressed }) => [styles.cancelBtn, pressed && styles.pressed]}
+                                        accessibilityRole="button"
+                                        accessibilityLabel={`Cancel request to ${row.username}`}
+                                    >
+                                        <Text style={styles.cancelBtnText}>Cancel</Text>
+                                    </Pressable>
+                                </View>
+                            </View>
+                        ))}
+                    </View>
+                </View>
+            ) : null}
+
+            {error ? <Text style={styles.errorText}>{error}</Text> : null}
+        </ScrollView>
+    );
+}
+
+const styles = StyleSheet.create({
+    container: { flex: 1, backgroundColor: BG },
+    content: {
+        padding: 20,
+        paddingBottom: 100,
+        gap: 16,
+    },
+
+    header: {
+        marginBottom: 4,
+    },
+    title: {
+        fontSize: 28,
+        fontWeight: '700',
+        color: TEXT_PRIMARY,
+        fontFamily: 'Inter_700Bold',
+    },
+    subtitle: {
+        fontSize: 16,
+        color: TEXT_MUTED,
+        marginTop: 4,
+        fontFamily: 'Inter_400Regular',
+    },
+
+    searchRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        backgroundColor: INPUT_BG,
+        borderRadius: 12,
+        borderWidth: 1,
+        borderColor: INPUT_BORDER,
+        paddingHorizontal: 14,
+        paddingVertical: 12,
+        gap: 10,
+    },
+    // When the dropdown is open, squeeze the bottom corners flat so the
+    // input + dropdown read as a single attached element.
+    searchRowAttached: {
+        borderBottomLeftRadius: 0,
+        borderBottomRightRadius: 0,
+        borderBottomWidth: 0,
+    },
+    searchInput: {
+        flex: 1,
+        color: TEXT_PRIMARY,
+        fontSize: 16,
+        fontFamily: 'Inter_400Regular',
+    },
+
+    dropdown: {
+        marginTop: -16, // pull up to butt against searchRow's bottom edge (overrides the content gap)
+        backgroundColor: SURFACE,
+        borderBottomLeftRadius: 12,
+        borderBottomRightRadius: 12,
+        borderWidth: 1,
+        borderTopWidth: 0,
+        borderColor: INPUT_BORDER,
+        overflow: 'hidden',
+    },
+    dropdownRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 12,
+        paddingHorizontal: 14,
+        paddingVertical: 12,
+    },
+    dropdownRowDivider: {
+        borderBottomWidth: StyleSheet.hairlineWidth,
+        borderBottomColor: '#2D3748',
+    },
+    dropdownEmpty: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 10,
+        paddingHorizontal: 14,
+        paddingVertical: 14,
+    },
+    dropdownEmptyText: {
+        color: TEXT_MUTED_LIGHT,
+        fontSize: 14,
+        fontFamily: 'Inter_400Regular',
+    },
+
+    requestsRow: {
+        flexDirection: 'row',
+        justifyContent: 'flex-end',
+        marginTop: -8,
+    },
+    requestsLink: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 4,
+        paddingHorizontal: 4,
+        paddingVertical: 2,
+    },
+    requestsLinkText: {
+        color: ACCENT,
+        fontSize: 13,
+        fontFamily: 'Inter_600SemiBold',
+        fontWeight: '600',
+    },
+
+    section: {
+        gap: 12,
+    },
+    sectionLabel: {
+        color: TEXT_MUTED,
+        fontSize: 14,
+        fontFamily: 'Inter_600SemiBold',
+        fontWeight: '600',
+        marginTop: 8,
+    },
+
+    cardList: { gap: 12 },
+    card: {
+        backgroundColor: SURFACE,
+        borderRadius: 16,
+        padding: 16,
+    },
+    cardRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 12,
+    },
+
+    avatar: {
+        width: 40,
+        height: 40,
+        borderRadius: 20,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    avatarText: {
+        color: '#0A0A0A',
+        fontSize: 16,
+        fontWeight: '700',
+        fontFamily: 'Inter_700Bold',
+    },
+
+    itemTitle: {
+        color: TEXT_PRIMARY,
+        fontSize: 16,
+        fontFamily: 'Inter_600SemiBold',
+        fontWeight: '600',
+    },
+    itemSubtle: {
+        color: TEXT_MUTED_LIGHT,
+        fontSize: 13,
+        fontFamily: 'Inter_400Regular',
+        marginTop: 2,
+    },
+
+    mutedText: {
+        color: TEXT_MUTED,
+        fontSize: 14,
+        fontFamily: 'Inter_400Regular',
+    },
+    tagMuted: {
+        color: TEXT_MUTED_LIGHT,
+        fontSize: 13,
+        fontFamily: 'Inter_500Medium',
+    },
+
+    primaryAction: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 6,
+        backgroundColor: ACCENT,
+        borderRadius: 999,
+        paddingHorizontal: 14,
+        paddingVertical: 8,
+    },
+    primaryActionText: {
+        color: '#000000',
+        fontSize: 14,
+        fontWeight: '700',
+        fontFamily: 'Inter_700Bold',
+    },
+    actionDisabled: { opacity: 0.6 },
+    pressed: { opacity: 0.75 },
+
+    iconBtnAccept: {
+        backgroundColor: ACCENT,
+        borderRadius: 999,
+        width: 32,
+        height: 32,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    iconBtnReject: {
+        borderColor: DANGER,
+        borderWidth: 1,
+        borderRadius: 999,
+        width: 32,
+        height: 32,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    iconBtnGhost: { padding: 6 },
+
+    cancelBtn: {
+        borderRadius: 999,
+        paddingHorizontal: 14,
+        paddingVertical: 8,
+        borderWidth: 1,
+        borderColor: '#2D3748',
+    },
+    cancelBtnText: {
+        color: TEXT_MUTED_LIGHT,
+        fontSize: 13,
+        fontFamily: 'Inter_500Medium',
+    },
+
+    emptyState: {
+        alignItems: 'center',
+        justifyContent: 'center',
+        paddingVertical: 48,
+    },
+    emptyEmoji: {
+        fontSize: 56,
+        marginBottom: 12,
+    },
+    emptyTitle: {
+        fontSize: 20,
+        fontWeight: '600',
+        color: TEXT_PRIMARY,
+        marginBottom: 8,
+        fontFamily: 'Inter_600SemiBold',
+    },
+    emptySubtitle: {
+        fontSize: 14,
+        color: TEXT_MUTED,
+        textAlign: 'center',
+        paddingHorizontal: 24,
+        fontFamily: 'Inter_400Regular',
+        lineHeight: 20,
+    },
+
+    errorText: {
+        color: DANGER,
+        fontSize: 13,
+        fontFamily: 'Inter_400Regular',
+        textAlign: 'center',
+    },
+});
