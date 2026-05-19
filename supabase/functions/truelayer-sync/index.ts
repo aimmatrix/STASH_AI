@@ -61,6 +61,75 @@ function normaliseCardNetwork(cardNetwork: string): 'visa' | 'mastercard' | 'ame
     return 'other';
 }
 
+interface TransactionInsertRow {
+    user_id: string;
+    bank_account_id: string;
+    external_id: string;
+    amount: number;
+    type: 'income' | 'expense';
+    currency_code: string;
+    description: string;
+    merchant: string;
+    category: string | null;
+    created_at: string;
+    is_verified: boolean;
+}
+
+// Detects whether a TrueLayer transaction is an internal pot/account transfer
+// for the user (e.g., Monzo pot transactions where description is just the
+// other account's name). Returns the canonical 'Manual Stash' category so
+// downstream isCountableSpend / safe-to-spend math excludes it automatically.
+function classifyInternalTransfer(
+    description: string | null | undefined,
+    merchant: string | null | undefined,
+    userAccountNamesLower: ReadonlySet<string>,
+): boolean {
+    const d = description?.trim().toLowerCase();
+    const m = merchant?.trim().toLowerCase();
+    if (d && userAccountNamesLower.has(d)) return true;
+    if (m && userAccountNamesLower.has(m)) return true;
+    return false;
+}
+
+// SELECT-then-INSERT pattern: the unique index on transactions(user_id, external_id)
+// is PARTIAL (`WHERE external_id IS NOT NULL`), so supabase-js .upsert({ onConflict: ... })
+// cannot infer it and silently 400s with 42P10. Pre-filter against the existing keys instead.
+async function insertNewTransactions(
+    serviceClient: ReturnType<typeof import('https://esm.sh/@supabase/supabase-js@2').createClient>,
+    userId: string,
+    rows: TransactionInsertRow[],
+    logTag: string,
+): Promise<number> {
+    if (rows.length === 0) return 0;
+
+    const externalIds = rows.map(r => r.external_id);
+    const { data: existing, error: selErr } = await serviceClient
+        .from('transactions')
+        .select('external_id')
+        .eq('user_id', userId)
+        .in('external_id', externalIds);
+
+    if (selErr) {
+        console.error(`${logTag} existing-txn lookup failed:`, selErr);
+        return 0;
+    }
+
+    const seen = new Set((existing ?? []).map((r: { external_id: string | null }) => r.external_id));
+    const toInsert = rows.filter(r => !seen.has(r.external_id));
+    if (toInsert.length === 0) return 0;
+
+    const { error: insertErr } = await serviceClient
+        .from('transactions')
+        .insert(toInsert);
+
+    if (insertErr) {
+        console.error(`${logTag} txn insert failed:`, insertErr);
+        return 0;
+    }
+
+    return toInsert.length;
+}
+
 async function ensureFreshToken(
     serviceClient: ReturnType<typeof import('https://esm.sh/@supabase/supabase-js@2').createClient>,
     conn: ConnectionRow,
@@ -111,6 +180,22 @@ async function syncOne(
 
         // 2. Pull accounts
         const accounts = await listAccounts(accessToken);
+
+        // Build a set of the user's own bank/card account display names. Used
+        // to detect Monzo-style pot transfers (description = destination pot
+        // name, e.g. "Locked", "Savings") and auto-classify them as internal.
+        const { data: existingAccounts } = await serviceClient
+            .from('bank_accounts')
+            .select('account_name')
+            .eq('user_id', conn.user_id);
+        const userAccountNamesLower = new Set<string>(
+            [
+                ...accounts.map(a => a.display_name),
+                ...(existingAccounts ?? []).map((r: { account_name: string | null }) => r.account_name),
+            ]
+                .filter((n): n is string => !!n)
+                .map(n => n.trim().toLowerCase()),
+        );
 
         let txnTotal = 0;
 
@@ -175,32 +260,45 @@ async function syncOne(
                 const txns = await listTransactions(accessToken, a.account_id, fromIso);
 
                 if (txns.length > 0) {
-                    const formatted = txns.map(t => ({
-                        user_id: conn.user_id,
-                        bank_account_id: accountRow.id,
-                        external_id: `tl_${t.transaction_id}`,
-                        amount: t.transaction_type === 'DEBIT' ? -Math.abs(t.amount) : Math.abs(t.amount),
-                        currency: t.currency,
-                        description: t.description,
-                        merchant_name: t.merchant_name ?? null,
-                        category: t.transaction_classification?.[0] ?? t.transaction_category ?? null,
-                        transaction_date: t.timestamp,
-                        source: 'truelayer',
-                    }));
+                    const formatted: TransactionInsertRow[] = txns.map(t => {
+                        const signedAmount = t.transaction_type === 'DEBIT'
+                            ? -Math.abs(t.amount)
+                            : Math.abs(t.amount);
+                        const isInternal = classifyInternalTransfer(
+                            t.description, t.merchant_name, userAccountNamesLower,
+                        );
+                        return {
+                            user_id: conn.user_id,
+                            bank_account_id: accountRow.id,
+                            external_id: `tl_${t.transaction_id}`,
+                            amount: signedAmount,
+                            type: signedAmount < 0 ? 'expense' : 'income',
+                            currency_code: t.currency,
+                            description: t.description,
+                            merchant: t.merchant_name ?? t.description ?? 'Unknown',
+                            // Pot/account transfers between the user's own accounts use
+                            // the canonical 'Manual Stash' category (see
+                            // lib/transactionFilters.ts) so they're excluded from
+                            // spend totals + Atlas context everywhere downstream.
+                            category: isInternal
+                                ? 'Manual Stash'
+                                : (t.transaction_classification?.[0] ?? t.transaction_category ?? null),
+                            created_at: t.timestamp,
+                            // The bank already verified that this transaction exists —
+                            // the user does NOT need to manually approve every
+                            // bank-imported row. Review queue only shows things that
+                            // genuinely need attention (manual-entry / no-category).
+                            is_verified: true,
+                        };
+                    });
 
-                    const { error: upsertErr, count } = await serviceClient
-                        .from('transactions')
-                        .upsert(formatted, {
-                            onConflict: 'user_id,external_id',
-                            ignoreDuplicates: true,
-                            count: 'exact',
-                        });
-
-                    if (upsertErr) {
-                        console.error('[truelayer-sync] txn upsert failed:', upsertErr);
-                    } else {
-                        txnTotal += count ?? 0;
-                    }
+                    const inserted = await insertNewTransactions(
+                        serviceClient,
+                        conn.user_id,
+                        formatted,
+                        '[truelayer-sync]',
+                    );
+                    txnTotal += inserted;
 
                     // Track newest transaction date for incremental future syncs
                     const newest = txns.reduce((m, t) =>
@@ -293,32 +391,37 @@ async function syncOne(
                     const txns = await listCardTransactions(accessToken, c.account_id, fromIso);
 
                     if (txns.length > 0) {
-                        const formatted = txns.map(t => ({
-                            user_id: conn.user_id,
-                            bank_account_id: cardRow.id,
-                            external_id: `tl_${t.transaction_id}`,
-                            amount: t.transaction_type === 'DEBIT' ? -Math.abs(t.amount) : Math.abs(t.amount),
-                            currency: t.currency,
-                            description: t.description,
-                            merchant_name: t.merchant_name ?? null,
-                            category: t.transaction_classification?.[0] ?? t.transaction_category ?? null,
-                            transaction_date: t.timestamp,
-                            source: 'truelayer',
-                        }));
+                        const formatted: TransactionInsertRow[] = txns.map(t => {
+                            const signedAmount = t.transaction_type === 'DEBIT'
+                                ? -Math.abs(t.amount)
+                                : Math.abs(t.amount);
+                            const isInternal = classifyInternalTransfer(
+                                t.description, t.merchant_name, userAccountNamesLower,
+                            );
+                            return {
+                                user_id: conn.user_id,
+                                bank_account_id: cardRow.id,
+                                external_id: `tl_${t.transaction_id}`,
+                                amount: signedAmount,
+                                type: signedAmount < 0 ? 'expense' : 'income',
+                                currency_code: t.currency,
+                                description: t.description,
+                                merchant: t.merchant_name ?? t.description ?? 'Unknown',
+                                category: isInternal
+                                    ? 'Manual Stash'
+                                    : (t.transaction_classification?.[0] ?? t.transaction_category ?? null),
+                                created_at: t.timestamp,
+                                is_verified: true,
+                            };
+                        });
 
-                        const { error: upsertErr, count } = await serviceClient
-                            .from('transactions')
-                            .upsert(formatted, {
-                                onConflict: 'user_id,external_id',
-                                ignoreDuplicates: true,
-                                count: 'exact',
-                            });
-
-                        if (upsertErr) {
-                            console.error('[truelayer-sync] card txn upsert failed:', upsertErr);
-                        } else {
-                            txnTotal += count ?? 0;
-                        }
+                        const inserted = await insertNewTransactions(
+                            serviceClient,
+                            conn.user_id,
+                            formatted,
+                            '[truelayer-sync card]',
+                        );
+                        txnTotal += inserted;
 
                         // Track newest transaction date for incremental future syncs
                         const newest = txns.reduce((m, t) =>
@@ -393,7 +496,8 @@ Deno.serve(async (req: Request) => {
             .from('bank_connections')
             .select('id, user_id, access_token_ciphertext, refresh_token_ciphertext, token_expires_at, consent_expires_at, status')
             .eq('user_id', ctx.user.id)
-            .in('status', ['active', 'error']);
+            .in('status', ['active', 'error'])
+            .neq('provider', 'manual');
 
         if (connectionId) query = query.eq('id', connectionId);
 

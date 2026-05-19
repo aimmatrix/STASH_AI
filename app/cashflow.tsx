@@ -16,6 +16,7 @@ import {
 import { PieChart } from 'react-native-chart-kit';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { ProPaywallModal } from '../components/ProPaywallModal';
+import CashflowSkeleton from '../components/skeletons/CashflowSkeleton';
 import { CATEGORY_COLORS, CATEGORY_EMOJIS } from '../constants/Categories';
 import { useAuth } from '../context/AuthContext';
 import { useCurrency } from '../context/CurrencyContext';
@@ -246,9 +247,7 @@ export default function CashflowScreen() {
             </View>
 
             {loading && !summary ? (
-                <View style={styles.fullBleedCenter}>
-                    <ActivityIndicator color={COLORS.emerald} size="large" />
-                </View>
+                <CashflowSkeleton />
             ) : hasProAccess === false ? (
                 <View style={styles.proGate}>
                     <Text style={styles.proGateTitle}>Cashflow Prediction</Text>

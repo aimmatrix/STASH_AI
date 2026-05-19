@@ -51,11 +51,37 @@ async function signState(userId: string): Promise<string> {
     return `${payload}.${sigB64}`;
 }
 
+// List of env vars this function needs. Reporting WHICH one is missing is far
+// more useful than a generic "Internal error" — the function previously hid
+// config drift behind opaque 500s, which is what users (and we) were chasing
+// when bank link "just errored".
+const REQUIRED_ENV: ReadonlyArray<string> = [
+    'TRUELAYER_CLIENT_ID',
+    'TRUELAYER_CLIENT_SECRET',
+    'TRUELAYER_REDIRECT_URI',
+    'TRUELAYER_STATE_SIGNING_KEY',
+];
+
+function findMissingEnv(): string[] {
+    return REQUIRED_ENV.filter((name) => !Deno.env.get(name));
+}
+
 Deno.serve(async (req: Request) => {
     const cors = getCorsHeaders(req);
     if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
 
     try {
+        const missing = findMissingEnv();
+        if (missing.length > 0) {
+            console.error('[truelayer-auth-url] missing env:', missing);
+            return new Response(
+                JSON.stringify({
+                    error: `Bank linking is not configured on the server. Missing: ${missing.join(', ')}. Ask the admin to set these Supabase project secrets.`,
+                }),
+                { status: 500, headers: { ...cors, 'Content-Type': 'application/json' } },
+            );
+        }
+
         const { user } = await requireProUser(req);
 
         let providerFilter: string | undefined;
@@ -76,10 +102,11 @@ Deno.serve(async (req: Request) => {
             headers: { ...cors, 'Content-Type': 'application/json' },
         });
     } catch (err) {
-        console.error('[truelayer-auth-url] error:', err instanceof Error ? err.message : err);
+        const msg = err instanceof Error ? err.message : String(err);
+        console.error('[truelayer-auth-url] error:', msg);
         if (err instanceof AuthError) return authErrorResponse(err, cors);
         return new Response(
-            JSON.stringify({ error: err instanceof Error ? err.message : 'Internal error' }),
+            JSON.stringify({ error: `Bank link prep failed: ${msg}` }),
             { status: 500, headers: { ...cors, 'Content-Type': 'application/json' } },
         );
     }

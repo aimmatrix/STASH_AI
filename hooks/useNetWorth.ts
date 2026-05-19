@@ -25,6 +25,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { supabase } from '../lib/supabase';
+import {
+    buildKey,
+    getCache,
+    setCache,
+    hydrateCacheEntry,
+    __resetMemoryCacheForTests as resetPersistentCache,
+} from '../lib/cache/persistentCache';
 
 export type NetWorthWindow = '30d' | '90d' | '365d';
 
@@ -94,16 +101,8 @@ export interface UseNetWorthResult {
 /** 5-minute TTL on the in-memory cache. Mirrors useCardInsights / useCashflowSummary. */
 export const CACHE_TTL_MS = 5 * 60 * 1000;
 
-interface CacheEntry {
-    data: NetWorthResponse;
-    timestamp: number;
-}
-
-/** Module-level cache shared across all hook callers. */
-const cache: Map<string, CacheEntry> = new Map();
-
 function cacheKey(userId: string, window: NetWorthWindow): string {
-    return `${userId}::${window}`;
+    return buildKey(userId, 'net-worth', window);
 }
 
 /**
@@ -111,7 +110,7 @@ function cacheKey(userId: string, window: NetWorthWindow): string {
  * Not for app code — production callers should let TTL handle expiry.
  */
 export function __resetNetWorthCacheForTests(): void {
-    cache.clear();
+    resetPersistentCache();
 }
 
 export function useNetWorth(window: NetWorthWindow = '30d'): UseNetWorthResult {
@@ -142,8 +141,8 @@ export function useNetWorth(window: NetWorthWindow = '30d'): UseNetWorthResult {
 
             // Cache check (skipped on force=true so refetch() always hits the network).
             if (!force) {
-                const cached = cache.get(key);
-                if (cached && Date.now() - cached.timestamp < CACHE_TTL_MS) {
+                const cached = getCache<NetWorthResponse>(key, CACHE_TTL_MS);
+                if (cached && !cached.isStale) {
                     setData(cached.data);
                     setLoading(false);
                     setError(null);
@@ -176,7 +175,7 @@ export function useNetWorth(window: NetWorthWindow = '30d'): UseNetWorthResult {
                     return;
                 }
 
-                cache.set(key, { data: fnData, timestamp: Date.now() });
+                setCache<NetWorthResponse>(key, fnData);
                 setData(fnData);
                 setLoading(false);
             } catch (err) {
@@ -201,9 +200,13 @@ export function useNetWorth(window: NetWorthWindow = '30d'): UseNetWorthResult {
             return;
         }
         const key = cacheKey(userId, window);
-        const cached = cache.get(key);
-        if (cached && Date.now() - cached.timestamp < CACHE_TTL_MS) {
+        const cached = getCache<NetWorthResponse>(key, CACHE_TTL_MS);
+        if (cached && !cached.isStale) {
             setData(cached.data);
+        } else if (!cached) {
+            void hydrateCacheEntry<NetWorthResponse>(key, CACHE_TTL_MS).then((disk) => {
+                if (disk && activeKeyRef.current === key) setData(disk.data);
+            });
         }
         // Fire the fetch — fetchNetWorth itself short-circuits on a fresh cache hit.
         void fetchNetWorth(false);

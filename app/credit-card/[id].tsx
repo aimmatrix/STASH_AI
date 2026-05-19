@@ -135,10 +135,10 @@ type TransactionRow = {
     id: string;
     amount: number;
     description: string | null;
-    merchant_name: string | null;
+    merchant: string | null;
     category: string | null;
-    transaction_date: string | null;
-    currency: string | null;
+    created_at: string | null;
+    currency_code: string | null;
 };
 
 type CardNetwork = 'visa' | 'mastercard' | 'amex' | 'other';
@@ -283,7 +283,7 @@ export default function CreditCardDetailScreen() {
             .from('transactions')
             .select('*')
             .eq('bank_account_id', accountId)
-            .order('transaction_date', { ascending: false })
+            .order('created_at', { ascending: false })
             .limit(100);
 
         if (txnErr) {
@@ -1022,9 +1022,9 @@ export default function CreditCardDetailScreen() {
                     <Text style={styles.emptyTx}>No transactions yet.</Text>
                 ) : (
                     transactions.map(txn => {
-                        const title = txn.merchant_name?.trim() || txn.description?.trim() || 'Transaction';
+                        const title = txn.merchant?.trim() || txn.description?.trim() || 'Transaction';
                         const cat = txn.category?.trim() || 'Uncategorised';
-                        const cur = txn.currency || account.currency;
+                        const cur = txn.currency_code || account.currency;
                         const signed = txn.amount;
                         const isOut = signed < 0;
                         const colour = isOut ? COLORS.rose : COLORS.emerald;
@@ -1036,7 +1036,7 @@ export default function CreditCardDetailScreen() {
                                         {title}
                                     </Text>
                                     <Text style={styles.txnSub} numberOfLines={1}>
-                                        {cat} · {formatTxnDate(txn.transaction_date)}
+                                        {cat} · {formatTxnDate(txn.created_at)}
                                     </Text>
                                 </View>
                                 <Text style={[styles.txnAmount, { color: colour }]}>

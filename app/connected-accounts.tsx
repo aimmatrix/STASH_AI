@@ -11,6 +11,7 @@ import {
     ArrowLeft,
     Building2,
     CreditCard,
+    Info,
     Link as LinkIcon,
     Loader,
     RefreshCw,
@@ -97,7 +98,7 @@ function formatDuePhrase(iso: string | null | undefined): { dateLabel: string; r
 
 interface CardSpendRow {
     amount: number | string | null;
-    merchant_name: string | null;
+    merchant: string | null;
     category: string | null;
     bank_account_id: string;
 }
@@ -143,7 +144,7 @@ function aggregateCardSpend(rows: CardSpendRow[]): CardsAtGlanceStats {
         const spendMinor = amountToSpendMinor(row.amount);
         totalSpendMinor += spendMinor;
         addSpend(byCategory, row.category?.trim() || 'Other', spendMinor);
-        addSpend(byMerchant, row.merchant_name?.trim() || 'Unknown merchant', spendMinor);
+        addSpend(byMerchant, row.merchant?.trim() || 'Unknown merchant', spendMinor);
     });
 
     return {
@@ -202,10 +203,10 @@ export default function ConnectedAccountsScreen() {
         async function loadCardsAtGlance() {
             const { data, error } = await supabase
                 .from('transactions')
-                .select('amount, merchant_name, category, bank_account_id')
+                .select('amount, merchant, category, bank_account_id')
                 .in('bank_account_id', cardIds)
                 .lt('amount', 0)
-                .gte('transaction_date', from.toISOString().slice(0, 10))
+                .gte('created_at', from.toISOString())
                 .returns<CardSpendRow[]>();
 
             if (cancelled) return;
@@ -235,14 +236,36 @@ export default function ConnectedAccountsScreen() {
                 console.error('[connected-accounts] post-connect sync failed', err);
             });
             await refresh();
+            // Drop the raw account count — Monzo-style providers report each
+            // pot as a separate "account" which made copy like "linked with 4
+            // accounts" read wrong when the user only has 1 main account + 3
+            // pots. The detailed account/pot breakdown shows on the card below.
             Alert.alert(
                 'Bank Connected',
-                `${result.institutionName} linked with ${result.accountCount} account${result.accountCount === 1 ? '' : 's'}.`,
+                `${result.institutionName} successfully linked. Your balances and recent transactions are syncing now.\n\nWant Atlas to break down where your money's been going?`,
+                [
+                    { text: 'Not now', style: 'cancel' },
+                    {
+                        text: 'See spending audit',
+                        style: 'default',
+                        onPress: () => router.push('/(tabs)/audit' as Href),
+                    },
+                ],
             );
         } catch (err) {
+            // Always log the raw error first so dev-tool inspection (Sentry,
+            // device console) gets the full picture even if the Alert message
+            // is truncated.
+            console.error('[connected-accounts] connect failed', err);
+
             if (err instanceof BankConnectError) {
                 if (err.code === 'cancelled') {
-                    // User cancelled — silent.
+                    // Cancelled IS a quiet outcome (user backed out of the
+                    // hosted page) but we now surface the diagnostic hint so
+                    // a true config issue isn't silently masked as a cancel.
+                    if (/TRUELAYER_REDIRECT_URI|whitelist/i.test(err.message)) {
+                        Alert.alert('Connection Cancelled', err.message);
+                    }
                 } else if (err.code === 'pro_required') {
                     Alert.alert(
                         'Pro Required',
@@ -256,7 +279,11 @@ export default function ConnectedAccountsScreen() {
                     Alert.alert('Connection Failed', err.message);
                 }
             } else {
-                Alert.alert('Connection Failed', 'An unexpected error occurred.');
+                const msg = err instanceof Error ? err.message : String(err);
+                Alert.alert(
+                    'Connection Failed',
+                    msg && msg.length < 400 ? msg : 'An unexpected error occurred.',
+                );
             }
         } finally {
             setConnecting(false);
@@ -336,6 +363,20 @@ export default function ConnectedAccountsScreen() {
 
         const cashAccounts = connAccounts.filter(a => !isCreditCard(a));
         const cardAccounts = connAccounts.filter(a => isCreditCard(a));
+        // Monzo (and similar Open Banking providers) expose savings "pots" as
+        // separate SAVINGS-type accounts. Splitting the count makes the
+        // subtitle read "1 account · 3 pots" instead of the confusing
+        // "4 accounts" — see M4 of the 2026-05-19 audit.
+        const mainAccounts = cashAccounts.filter(a => a.account_type === 'TRANSACTION');
+        const potAccounts = cashAccounts.filter(a => a.account_type === 'SAVINGS');
+        const accountLabel = (() => {
+            const main = mainAccounts.length;
+            const pots = potAccounts.length;
+            if (main === 0 && pots === 0) return `${cashAccounts.length} account${cashAccounts.length === 1 ? '' : 's'}`;
+            if (pots === 0) return `${main} account${main === 1 ? '' : 's'}`;
+            if (main === 0) return `${pots} pot${pots === 1 ? '' : 's'}`;
+            return `${main} account${main === 1 ? '' : 's'} · ${pots} pot${pots === 1 ? '' : 's'}`;
+        })();
         const cashSumMinor = cashAccounts.reduce((sum, a) => sum + (a.balance_minor ?? 0), 0);
         const debtSumMinor = cardAccounts.reduce((sum, a) => sum + (a.balance_minor ?? 0), 0);
 
@@ -368,7 +409,7 @@ export default function ConnectedAccountsScreen() {
                                 <Text style={styles.cashChip}>
                                     Cash {formatBalance(cashSumMinor, currency)}
                                     {' · '}
-                                    {cashAccounts.length} account{cashAccounts.length === 1 ? '' : 's'}
+                                    {accountLabel}
                                 </Text>
                                 <Text style={styles.debtChip}>
                                     Debt {formatBalance(debtSumMinor, currency)}
@@ -381,7 +422,7 @@ export default function ConnectedAccountsScreen() {
                                 <Text style={styles.cashChip}>
                                     Cash {formatBalance(cashSumMinor, currency)}
                                     {' · '}
-                                    {cashAccounts.length} account{cashAccounts.length === 1 ? '' : 's'}
+                                    {accountLabel}
                                 </Text>
                             </View>
                         ) : cardAccounts.length > 0 ? (
@@ -506,6 +547,16 @@ export default function ConnectedAccountsScreen() {
                             tintColor={COLORS.emerald}
                         />
                     }
+                    ListHeaderComponent={
+                        connections.some(c => c.provider === 'truelayer' && c.status === 'active') ? (
+                            <View style={styles.syncCadenceBanner}>
+                                <Info size={14} color={COLORS.textMuted} />
+                                <Text style={styles.syncCadenceText}>
+                                    New transactions from your bank usually appear within 10–60 min. Open Banking refreshes on a polling cadence — pulling to refresh here doesn't force your bank to push fresh data.
+                                </Text>
+                            </View>
+                        ) : null
+                    }
                     ListEmptyComponent={
                         <View style={styles.emptyState}>
                             <Building2 size={48} color={COLORS.textMuted} />
@@ -549,6 +600,11 @@ export default function ConnectedAccountsScreen() {
                                 <Building2 size={18} color={COLORS.emerald} />
                                 <Text style={styles.manualCardBtnText}>Add bank account manually</Text>
                             </Pressable>
+                            <View style={styles.securityFooter}>
+                                <Text style={styles.securityFooterText}>
+                                    🔒 Bank linking goes through TrueLayer (FCA-authorised). Tokens are AES-256 encrypted at rest. We never see your bank password.
+                                </Text>
+                            </View>
                         </View>
                     }
                 />
@@ -790,6 +846,34 @@ const styles = StyleSheet.create({
         color: COLORS.emerald,
         fontSize: 15,
         fontWeight: '600',
+    },
+    securityFooter: {
+        marginTop: 12,
+        paddingHorizontal: 8,
+    },
+    securityFooterText: {
+        color: COLORS.textMuted,
+        fontSize: 11,
+        lineHeight: 16,
+        textAlign: 'center',
+    },
+    syncCadenceBanner: {
+        flexDirection: 'row',
+        alignItems: 'flex-start',
+        gap: 8,
+        backgroundColor: 'rgba(148, 163, 184, 0.08)',
+        borderColor: 'rgba(148, 163, 184, 0.2)',
+        borderWidth: 1,
+        borderRadius: 10,
+        paddingVertical: 10,
+        paddingHorizontal: 12,
+        marginBottom: 14,
+    },
+    syncCadenceText: {
+        flex: 1,
+        color: COLORS.textMuted,
+        fontSize: 12,
+        lineHeight: 17,
     },
 
     summaryChipRow: {

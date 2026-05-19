@@ -55,6 +55,17 @@ interface TransactionRow {
     currency?: string | null;
 }
 
+// Internal transfers (Manual Stash / Goal contributions) live in the
+// transactions table for audit but are already accounted for via
+// pots.amount_locked / goals.current_amount. Counting them as expenses here
+// double-deducts the same move from the cashflow view.
+const INTERNAL_TRANSFER_CATEGORIES = new Set(['Manual Stash', 'Goal']);
+
+function isInternalTransfer(category: string | null | undefined): boolean {
+    if (!category) return false;
+    return INTERNAL_TRANSFER_CATEGORIES.has(category);
+}
+
 interface SubscriptionRow {
     id: string;
     name: string | null;
@@ -574,8 +585,12 @@ Deno.serve(async (req: Request) => {
             fetchSubscriptionsSummary(ctx.serviceClient, ctx.user.id, windowStart, windowEnd),
         ]);
 
-        const incomeTxs = windowTxs.filter((tx) => asNumber(tx.amount) > 0);
-        const expenseTxs = windowTxs.filter((tx) => asNumber(tx.amount) < 0);
+        const incomeTxs = windowTxs.filter((tx) =>
+            asNumber(tx.amount) > 0 && !isInternalTransfer(tx.category),
+        );
+        const expenseTxs = windowTxs.filter((tx) =>
+            asNumber(tx.amount) < 0 && !isInternalTransfer(tx.category),
+        );
         const primaryCurrency = pickPrimaryCurrency(profile as ProfileRow, [...windowTxs, ...previousTxs]);
 
         const actualIncomeMinor = incomeTxs.reduce((sum, tx) => sum + Math.round(asNumber(tx.amount) * 100), 0);
@@ -593,10 +608,10 @@ Deno.serve(async (req: Request) => {
             : 0;
 
         const prevIncomeMinor = previousTxs
-            .filter((tx) => asNumber(tx.amount) > 0)
+            .filter((tx) => asNumber(tx.amount) > 0 && !isInternalTransfer(tx.category))
             .reduce((sum, tx) => sum + Math.round(asNumber(tx.amount) * 100), 0);
         const prevExpenseMinor = previousTxs
-            .filter((tx) => asNumber(tx.amount) < 0)
+            .filter((tx) => asNumber(tx.amount) < 0 && !isInternalTransfer(tx.category))
             .reduce((sum, tx) => sum + Math.round(Math.abs(asNumber(tx.amount)) * 100), 0);
 
         const comparison = cycle === 'previous' || previousTxs.length === 0
@@ -608,7 +623,9 @@ Deno.serve(async (req: Request) => {
                     const key = categoryLabel(tx.category);
                     currByCategory.set(key, (currByCategory.get(key) ?? 0) + Math.round(Math.abs(asNumber(tx.amount)) * 100));
                 }
-                for (const tx of previousTxs.filter((t) => asNumber(t.amount) < 0)) {
+                for (const tx of previousTxs.filter((t) =>
+                    asNumber(t.amount) < 0 && !isInternalTransfer(t.category),
+                )) {
                     const key = categoryLabel(tx.category);
                     prevByCategory.set(key, (prevByCategory.get(key) ?? 0) + Math.round(Math.abs(asNumber(tx.amount)) * 100));
                 }

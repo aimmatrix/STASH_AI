@@ -1,7 +1,7 @@
 import {
     AuthError,
     authErrorResponse,
-    requireProUser,
+    requireAuthenticatedUser,
 } from '../_shared/auth.ts';
 
 const ALLOWED_ORIGINS = [
@@ -47,9 +47,9 @@ interface AccountRow {
 interface SpendTransactionRow {
     id: string;
     amount: number | string;
-    merchant_name: string | null;
+    merchant: string | null;
     description: string | null;
-    transaction_date: string;
+    created_at: string;
     category: string | null;
 }
 
@@ -146,7 +146,7 @@ function buildCategoryBreakdown(
 function buildTopMerchants(rows: SpendTransactionRow[]) {
     const byMerchant = new Map<string, { spendMinor: number; count: number }>();
     for (const row of rows) {
-        const merchant = row.merchant_name?.trim() || row.description?.trim() || 'Unknown merchant';
+        const merchant = row.merchant?.trim() || row.description?.trim() || 'Unknown merchant';
         const spendMinor = Math.round(Math.abs(asNumber(row.amount)) * 100);
         const current = byMerchant.get(merchant) ?? { spendMinor: 0, count: 0 };
         current.spendMinor += spendMinor;
@@ -167,9 +167,9 @@ function buildLargestTransactions(rows: SpendTransactionRow[]) {
         .map((row) => ({
             id: row.id,
             amount: asNumber(row.amount),
-            merchant: row.merchant_name,
+            merchant: row.merchant,
             description: row.description ?? '',
-            date: row.transaction_date,
+            date: row.created_at,
             category: row.category,
         }));
 }
@@ -217,7 +217,7 @@ Deno.serve(async (req: Request) => {
     if (req.method !== 'POST') return json({ error: 'Method not allowed' }, 405, req);
 
     try {
-        const ctx = await requireProUser(req);
+        const ctx = await requireAuthenticatedUser(req);
 
         let rawBody: RequestBody | null = null;
         try {
@@ -247,13 +247,16 @@ Deno.serve(async (req: Request) => {
             return json({ error: 'Unauthorized account access' }, 401, req);
         }
 
+        const startIso = `${startDate}T00:00:00Z`;
+        const endIso = `${endDateExclusive}T00:00:00Z`;
+
         const { data: spendRows, error: spendErr } = await ctx.serviceClient
             .from('transactions')
-            .select('id, amount, merchant_name, description, transaction_date, category')
+            .select('id, amount, merchant, description, created_at, category, type')
             .eq('bank_account_id', bankAccountId)
-            .lt('amount', 0)
-            .gte('transaction_date', startDate)
-            .lt('transaction_date', endDateExclusive);
+            .or('amount.lt.0,type.eq.expense')
+            .gte('created_at', startIso)
+            .lt('created_at', endIso);
 
         if (spendErr) {
             throw new Error(`Failed to fetch transactions: ${spendErr.message}`);

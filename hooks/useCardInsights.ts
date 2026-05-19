@@ -15,6 +15,13 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { supabase } from '../lib/supabase';
+import {
+    buildKey,
+    getCache,
+    setCache,
+    hydrateCacheEntry,
+    __resetMemoryCacheForTests as resetPersistentCache,
+} from '../lib/cache/persistentCache';
 
 /** Canonical response shape returned by the `card-insights` edge function. */
 export interface CardInsights {
@@ -52,16 +59,9 @@ export interface UseCardInsightsResult {
 /** 5-minute TTL on the in-memory cache. */
 export const CACHE_TTL_MS = 5 * 60 * 1000;
 
-interface CacheEntry {
-    data: CardInsights;
-    timestamp: number;
-}
-
-/** Module-level cache shared across all hook callers. */
-const cache: Map<string, CacheEntry> = new Map();
-
 function cacheKey(bankAccountId: string, window: CardInsightsWindow): string {
-    return `${bankAccountId}::${window}`;
+    // bankAccountId is globally unique; no per-user prefix needed.
+    return buildKey('shared', 'card-insights', bankAccountId, window);
 }
 
 /**
@@ -69,7 +69,7 @@ function cacheKey(bankAccountId: string, window: CardInsightsWindow): string {
  * Not for app code — production callers should let TTL handle expiry.
  */
 export function __resetCardInsightsCacheForTests(): void {
-    cache.clear();
+    resetPersistentCache();
 }
 
 export function useCardInsights(
@@ -100,8 +100,8 @@ export function useCardInsights(
 
             // Cache check (skipped on force=true so refetch() always hits the network).
             if (!force) {
-                const cached = cache.get(key);
-                if (cached && Date.now() - cached.timestamp < CACHE_TTL_MS) {
+                const cached = getCache<CardInsights>(key, CACHE_TTL_MS);
+                if (cached && !cached.isStale) {
                     setData(cached.data);
                     setLoading(false);
                     setError(null);
@@ -134,7 +134,7 @@ export function useCardInsights(
                     return;
                 }
 
-                cache.set(key, { data: fnData, timestamp: Date.now() });
+                setCache<CardInsights>(key, fnData);
                 setData(fnData);
                 setLoading(false);
             } catch (err) {
@@ -159,9 +159,13 @@ export function useCardInsights(
             return;
         }
         const key = cacheKey(bankAccountId, window);
-        const cached = cache.get(key);
-        if (cached && Date.now() - cached.timestamp < CACHE_TTL_MS) {
+        const cached = getCache<CardInsights>(key, CACHE_TTL_MS);
+        if (cached && !cached.isStale) {
             setData(cached.data);
+        } else if (!cached) {
+            void hydrateCacheEntry<CardInsights>(key, CACHE_TTL_MS).then((disk) => {
+                if (disk && activeKeyRef.current === key) setData(disk.data);
+            });
         }
         // Fire the fetch — fetchInsights itself short-circuits on a fresh cache hit.
         void fetchInsights(false);

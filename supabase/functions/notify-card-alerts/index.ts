@@ -56,10 +56,8 @@ interface CardTransactionRow {
     user_id: string;
     bank_account_id: string;
     amount: number | string;
-    merchant_name: string | null;
     merchant: string | null;
     description: string | null;
-    transaction_date: string | null;
     created_at: string;
 }
 
@@ -223,7 +221,7 @@ function duePhrase(dueDateIso: string, now = new Date()): string {
 }
 
 function normalizeMerchant(txn: CardTransactionRow): { key: string; label: string } | null {
-    const raw = txn.merchant_name?.trim() || txn.merchant?.trim();
+    const raw = txn.merchant?.trim() || txn.description?.trim();
     if (!raw) return null;
     return {
         key: raw.toLowerCase(),
@@ -268,11 +266,10 @@ async function fetchCardTransactions(
 
     const { data, error } = await serviceClient
         .from('transactions')
-        .select('id, user_id, bank_account_id, amount, merchant_name, merchant, description, transaction_date, created_at')
+        .select('id, user_id, bank_account_id, amount, merchant, description, created_at')
         .in('bank_account_id', accountIds)
         .lt('amount', 0)
-        .gte('transaction_date', startDateIso(SUB_PRICE_LOOKBACK_DAYS))
-        .order('transaction_date', { ascending: true, nullsFirst: false })
+        .gte('created_at', startDateIso(SUB_PRICE_LOOKBACK_DAYS))
         .order('created_at', { ascending: true });
 
     if (error) throw new Error(`Failed to fetch card transactions: ${error.message}`);
@@ -403,8 +400,8 @@ function buildSubPriceIncreaseCandidates(
 
         for (const [merchantKey, merchantGroup] of byMerchant.entries()) {
             const txns = [...merchantGroup.txns].sort((a, b) => {
-                const aDate = Date.parse(a.transaction_date ?? a.created_at);
-                const bDate = Date.parse(b.transaction_date ?? b.created_at);
+                const aDate = Date.parse(a.created_at);
+                const bDate = Date.parse(b.created_at);
                 return aDate - bDate;
             });
             if (txns.length < 3) continue;

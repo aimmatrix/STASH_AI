@@ -79,12 +79,55 @@ export class BankConnectError extends Error {
     }
 }
 
+// supabase-js wraps non-2xx responses in FunctionsHttpError whose `context` is
+// the raw Response. Body the edge functions return looks like `{ error: "..." }`
+// — without reading that, the caller only sees a generic "non-2xx status code"
+// message, which is what was hiding the real failure cause from the user.
+async function readEdgeErrorMessage(err: unknown): Promise<string | null> {
+    if (!err || typeof err !== 'object') return null;
+    const ctx = (err as any).context;
+    if (!ctx) return null;
+    try {
+        // Some supabase-js paths give us a cloned Response; some give the body
+        // stream already drained. Use .json() if available, fall back to text.
+        if (typeof ctx.json === 'function') {
+            const body = await ctx.clone().json().catch(async () => {
+                const t = await ctx.clone().text().catch(() => null);
+                return t ? { error: t } : null;
+            });
+            if (body && typeof body === 'object' && typeof body.error === 'string') {
+                return body.error;
+            }
+            if (typeof body === 'string' && body.length) return body;
+        }
+        if (typeof ctx.text === 'function') {
+            const t = await ctx.text().catch(() => null);
+            if (t) return t.slice(0, 400);
+        }
+    } catch {
+        /* swallow — caller falls back to generic message */
+    }
+    return null;
+}
+
 async function invoke<T>(fn: string, body?: unknown): Promise<T> {
     const { data, error } = await supabase.functions.invoke<T>(fn, { body: body ?? {} });
     if (error) {
-        if ((error as any).status === 402) throw new BankConnectError('Pro required', 'pro_required');
-        if ((error as any).status === 401) throw new BankConnectError('Auth failed', 'auth');
-        throw new BankConnectError(error.message || `Edge fn ${fn} failed`, 'unknown');
+        const status = (error as any).status ?? (error as any).context?.status;
+        const serverMsg = await readEdgeErrorMessage(error);
+        if (status === 402) {
+            throw new BankConnectError(serverMsg || 'Pro required', 'pro_required');
+        }
+        if (status === 401) {
+            throw new BankConnectError(serverMsg || 'Auth failed', 'auth');
+        }
+        const headline = serverMsg
+            || error.message
+            || `Edge fn ${fn} failed${status ? ` (status ${status})` : ''}`;
+        if (__DEV__) {
+            console.warn(`[truelayer] ${fn} failed: status=${status ?? '?'} msg=${headline}`);
+        }
+        throw new BankConnectError(headline, 'unknown');
     }
     if (!data) throw new BankConnectError(`Edge fn ${fn} returned empty body`, 'unknown');
     return data;
@@ -102,27 +145,56 @@ export async function connectTrueLayer(opts?: {
         opts?.providerFilter ? { providerFilter: opts.providerFilter } : {},
     );
 
-    // Use the same scheme as TRUELAYER_REDIRECT_URI on the server.
-    // For Expo dev the scheme defaults to the value in app.json `scheme`.
+    // We rely on the bundle's `expo.scheme` ('stashai') matching the server's
+    // TRUELAYER_REDIRECT_URI (stashai://truelayer-callback). The auth-url's
+    // own redirect_uri is built server-side, so this returnUrl is only what
+    // expo-web-browser watches for as the auth-session terminator.
     const returnUrl = Linking.createURL('truelayer-callback');
+
+    if (__DEV__) {
+        console.log('[truelayer] opening auth flow', { authUrl, returnUrl });
+    }
 
     const result = await WebBrowser.openAuthSessionAsync(authUrl, returnUrl);
 
-    if (result.type === 'cancel' || result.type === 'dismiss') {
-        throw new BankConnectError('User cancelled bank link', 'cancelled');
-    }
-    if (result.type !== 'success' || !result.url) {
-        throw new BankConnectError('Auth session ended without a callback URL', 'invalid_callback');
+    if (__DEV__) {
+        console.log('[truelayer] auth session result', {
+            type: result.type,
+            url: result.type === 'success' ? result.url : undefined,
+        });
     }
 
+    if (result.type === 'cancel' || result.type === 'dismiss') {
+        throw new BankConnectError('Bank link cancelled before completion. If the TrueLayer page actually loaded and you finished signing in, double-check that the server-side TRUELAYER_REDIRECT_URI exactly matches what is whitelisted in the TrueLayer console (stashai://truelayer-callback).', 'cancelled');
+    }
+    if (result.type !== 'success' || !result.url) {
+        throw new BankConnectError(`Auth session ended without a callback URL (type=${result.type})`, 'invalid_callback');
+    }
+
+    // TrueLayer sometimes redirects with an error in the query string
+    // (e.g. ?error=access_denied&error_description=...). Surface that to the
+    // caller instead of silently treating it as a state mismatch.
     const parsed = Linking.parse(result.url);
-    const code = parsed.queryParams?.code;
-    const callbackState = parsed.queryParams?.state;
+    const params = parsed.queryParams ?? {};
+    const errCode = typeof params.error === 'string' ? params.error : null;
+    const errDesc = typeof params.error_description === 'string' ? params.error_description : null;
+    if (errCode || errDesc) {
+        throw new BankConnectError(
+            `TrueLayer returned an error: ${errCode ?? 'unknown'}${errDesc ? ` — ${errDesc}` : ''}`,
+            'invalid_callback',
+        );
+    }
+
+    const code = params.code;
+    const callbackState = params.state;
     if (typeof code !== 'string' || typeof callbackState !== 'string') {
-        throw new BankConnectError('Callback missing code/state', 'invalid_callback');
+        throw new BankConnectError(
+            `Callback missing code/state. URL: ${result.url.slice(0, 200)}`,
+            'invalid_callback',
+        );
     }
     if (callbackState !== state) {
-        throw new BankConnectError('Callback state mismatch', 'invalid_callback');
+        throw new BankConnectError('Callback state mismatch — your link request expired or was tampered with. Try again.', 'invalid_callback');
     }
 
     return invoke<{ connectionId: string; institutionName: string; accountCount: number }>(

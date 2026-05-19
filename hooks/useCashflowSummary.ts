@@ -19,6 +19,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { invokeEdgeFunction } from '../lib/edgeFunctions';
+import {
+    buildKey,
+    getCache,
+    setCache,
+    hydrateCacheEntry,
+    __resetMemoryCacheForTests as resetPersistentCache,
+} from '../lib/cache/persistentCache';
 
 /** Canonical response shape returned by the `cashflow-summary` edge function. */
 export interface CashflowSummary {
@@ -69,16 +76,8 @@ export interface UseCashflowSummaryResult {
 /** 5-minute TTL on the in-memory cache. Mirrors useCardInsights. */
 export const CACHE_TTL_MS = 5 * 60 * 1000;
 
-interface CacheEntry {
-    data: CashflowSummary;
-    timestamp: number;
-}
-
-/** Module-level cache shared across all hook callers. */
-const cache: Map<string, CacheEntry> = new Map();
-
 function cacheKey(userId: string, cycle: CashflowCycle): string {
-    return `${userId}::${cycle}`;
+    return buildKey(userId, 'cashflow', cycle);
 }
 
 /**
@@ -86,7 +85,7 @@ function cacheKey(userId: string, cycle: CashflowCycle): string {
  * Not for app code — production callers should let TTL handle expiry.
  */
 export function __resetCashflowSummaryCacheForTests(): void {
-    cache.clear();
+    resetPersistentCache();
 }
 
 export function useCashflowSummary(
@@ -119,8 +118,8 @@ export function useCashflowSummary(
 
             // Cache check (skipped on force=true so refetch() always hits the network).
             if (!force) {
-                const cached = cache.get(key);
-                if (cached && Date.now() - cached.timestamp < CACHE_TTL_MS) {
+                const cached = getCache<CashflowSummary>(key, CACHE_TTL_MS);
+                if (cached && !cached.isStale) {
                     setData(cached.data);
                     setLoading(false);
                     setError(null);
@@ -140,7 +139,7 @@ export function useCashflowSummary(
                 // Bail if the caller has moved on to a different (userId, cycle).
                 if (activeKeyRef.current !== key) return;
 
-                cache.set(key, { data: fnData, timestamp: Date.now() });
+                setCache<CashflowSummary>(key, fnData);
                 setData(fnData);
                 setLoading(false);
             } catch (err) {
@@ -165,9 +164,16 @@ export function useCashflowSummary(
             return;
         }
         const key = cacheKey(userId, cycle);
-        const cached = cache.get(key);
-        if (cached && Date.now() - cached.timestamp < CACHE_TTL_MS) {
+        const cached = getCache<CashflowSummary>(key, CACHE_TTL_MS);
+        if (cached && !cached.isStale) {
             setData(cached.data);
+        } else if (!cached) {
+            // No memory hit — try AsyncStorage in the background. If found,
+            // the next render will pick it up via the synchronous re-read in
+            // fetchSummary on its way through.
+            void hydrateCacheEntry<CashflowSummary>(key, CACHE_TTL_MS).then((disk) => {
+                if (disk && activeKeyRef.current === key) setData(disk.data);
+            });
         }
         // Fire the fetch — fetchSummary itself short-circuits on a fresh cache hit.
         void fetchSummary(false);

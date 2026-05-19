@@ -272,14 +272,34 @@ export async function listCardTransactions(
 }
 
 // ─── OAuth: build the authorisation URL ────────────────────────────────────
+// TrueLayer's hosted login UI is picky:
+//   - On SANDBOX the bank list is empty unless `enable_mock=true` AND
+//     the `uk-cs-mock` provider is in the `providers` filter — without these
+//     the login UI shows a generic "Bad Request error" and dead-ends.
+//   - On LIVE we don't want the mock bank or credential-sharing providers
+//     (those are sandbox-only test categories), so the toggles flip.
+//   - `enable_oauth_providers` + `enable_open_banking_providers` must be
+//     explicitly opted in; some client_ids ship with all categories disabled
+//     by default, which also produces "Bad Request" on the hosted UI.
+//
+// Reference: TrueLayer Data API quickstart auth URL fields.
 export function buildAuthUrl(state: string, providerFilter?: string): string {
+    const defaultProviders = IS_LIVE
+        ? 'uk-ob-all uk-oauth-all'
+        : 'uk-cs-mock uk-ob-all uk-oauth-all';
+
     const params = new URLSearchParams({
         response_type: 'code',
         client_id: requireEnv('TRUELAYER_CLIENT_ID'),
         scope: TL_SCOPES,
         redirect_uri: requireEnv('TRUELAYER_REDIRECT_URI'),
         state,
-        providers: providerFilter ?? 'uk-ob-all uk-oauth-all',
+        providers: providerFilter ?? defaultProviders,
+        // Sandbox needs the mock category visible AND the mock provider above.
+        enable_mock: IS_LIVE ? 'false' : 'true',
+        enable_oauth_providers: 'true',
+        enable_open_banking_providers: 'true',
+        enable_credentials_sharing_providers: 'false',
     });
     return `${TL_AUTH_BASE}/?${params.toString()}`;
 }

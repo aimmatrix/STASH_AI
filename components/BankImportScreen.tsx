@@ -26,6 +26,7 @@ import { notifySubscriptionsChanged } from '../lib/subscriptionEvents';
 import { supabase } from '../lib/supabase';
 import { invokeAuthedFunction } from '../lib/functionAuth';
 import { resolveBillingSchedule } from '../lib/importBillingSchedule';
+import { StatementAccountPicker, type ImportableBankAccount } from './StatementAccountPicker';
 
 interface SubscriptionMatch {
     name: string;
@@ -84,6 +85,39 @@ export function BankImportScreen() {
 
     // Multi-file state
     const [uploadedFiles, setUploadedFiles] = useState<{ name: string; uri: string }[]>([]);
+
+    // Account picker state — one account per uploaded statement. We use file
+    // name as the map key (uploadedFiles dedupes on name) so we don't have to
+    // track separate file ids. NULL means "not yet picked".
+    const [accounts, setAccounts] = useState<ImportableBankAccount[]>([]);
+    const [fileAccountMap, setFileAccountMap] = useState<Record<string, string>>({});
+    const [accountsLoading, setAccountsLoading] = useState(false);
+
+    const refreshAccounts = async () => {
+        if (!user) return [] as ImportableBankAccount[];
+        setAccountsLoading(true);
+        try {
+            const { data, error } = await supabase
+                .from('bank_accounts')
+                .select('id, account_name, account_type, card_name, is_manual, is_hidden')
+                .eq('user_id', user.id)
+                .order('created_at', { ascending: false });
+            if (error) {
+                console.error('[BankImportScreen] account fetch failed:', error);
+                return [] as ImportableBankAccount[];
+            }
+            const rows = (data ?? []).filter(a => !a.is_hidden) as ImportableBankAccount[];
+            setAccounts(rows);
+            return rows;
+        } finally {
+            setAccountsLoading(false);
+        }
+    };
+
+    useEffect(() => {
+        void refreshAccounts();
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [user?.id]);
 
     // Results state
     const [subscriptions, setSubscriptions] = useState<SubscriptionMatch[]>([]);
@@ -171,7 +205,28 @@ export function BankImportScreen() {
     };
 
     const handleRemoveFile = (index: number) => {
-        setUploadedFiles(prev => prev.filter((_, i) => i !== index));
+        setUploadedFiles(prev => {
+            const next = prev.filter((_, i) => i !== index);
+            const removed = prev[index];
+            if (removed) {
+                setFileAccountMap(curr => {
+                    if (!(removed.name in curr)) return curr;
+                    const copy = { ...curr };
+                    delete copy[removed.name];
+                    return copy;
+                });
+            }
+            return next;
+        });
+    };
+
+    const handlePickAccountForFile = (fileName: string, accountId: string) => {
+        setFileAccountMap(curr => ({ ...curr, [fileName]: accountId }));
+    };
+
+    const handleAccountCreatedForFile = async (fileName: string, accountId: string) => {
+        await refreshAccounts();
+        handlePickAccountForFile(fileName, accountId);
     };
 
     const handleAnalyse = async () => {
@@ -409,6 +464,13 @@ export function BankImportScreen() {
             // Keep only selected
             const selectedSubs = subscriptions.filter(s => s.keep);
 
+            // Determine which account this batch came from. If the user
+            // selected an account for any uploaded file, pick the first one
+            // as the source (typical case is a single statement → single
+            // account). NULL means "no account linkage", which is fine — the
+            // migration left the column nullable for legacy imports.
+            const sourceAccountId = Object.values(fileAccountMap).find(Boolean) ?? null;
+
             // 1. Upsert recurring payments — preserve each subscription's
             //    actual billing day, do NOT collapse every row onto the 1st
             //    of next month.
@@ -422,6 +484,7 @@ export function BankImportScreen() {
                         frequency: sub.frequency || 'monthly',
                         next_due_date: nextBillingDate,
                         source: 'ai_detected',
+                        ...(sourceAccountId ? { source_bank_account_id: sourceAccountId } : {}),
                     };
                 });
 
@@ -451,6 +514,7 @@ export function BankImportScreen() {
                         billing_day: billingDay,
                         next_billing_date: nextBillingDate,
                         is_active: true,
+                        ...(sourceAccountId ? { source_bank_account_id: sourceAccountId } : {}),
                     };
                 });
 
@@ -500,6 +564,8 @@ export function BankImportScreen() {
 
             Alert.alert('Success', 'Profile updated with your imported data!');
             reviewSheetRef.current?.close();
+            // Clear file → account linkage now that it's persisted.
+            setFileAccountMap({});
 
             // Importing a statement that found ≥3 subscriptions is a strong
             // "this app is useful" moment — ask for an App Store review.
@@ -616,6 +682,13 @@ export function BankImportScreen() {
                     <Text style={styles.subtitle}>Upload CSV or PDF statements for AI categorization</Text>
                 </View>
 
+                <View style={styles.securityCallout}>
+                    <Lock color="#10B981" size={16} />
+                    <Text style={styles.securityCalloutText}>
+                        End-to-end TLS encrypted in transit, parsed in-memory by Atlas, then discarded. We never store the source file.
+                    </Text>
+                </View>
+
                 {isPro ? (
                     /* ── Pro User: Multi-file upload UI ── */
                     <>
@@ -638,20 +711,40 @@ export function BankImportScreen() {
                                 {uploadedFiles.length > 0 && (
                                     <View style={styles.fileList}>
                                         {uploadedFiles.map((file, idx) => (
-                                            <View key={idx} style={styles.fileRow}>
-                                                <FileText color="#10B981" size={20} />
-                                                <Text style={styles.fileName} numberOfLines={1}>
-                                                    {file.name}
-                                                </Text>
-                                                <Pressable
-                                                    onPress={() => handleRemoveFile(idx)}
-                                                    hitSlop={8}
-                                                    style={styles.removeBtn}
-                                                >
-                                                    <Trash2 color="#EF4444" size={18} />
-                                                </Pressable>
+                                            <View key={file.name} style={styles.fileBlock}>
+                                                <View style={styles.fileRow}>
+                                                    <FileText color="#10B981" size={20} />
+                                                    <Text style={styles.fileName} numberOfLines={1}>
+                                                        {file.name}
+                                                    </Text>
+                                                    <Pressable
+                                                        onPress={() => handleRemoveFile(idx)}
+                                                        hitSlop={8}
+                                                        style={styles.removeBtn}
+                                                        accessibilityRole="button"
+                                                        accessibilityLabel={`Remove ${file.name}`}
+                                                    >
+                                                        <Trash2 color="#EF4444" size={18} />
+                                                    </Pressable>
+                                                </View>
+                                                {user ? (
+                                                    <View style={styles.filePickerRow}>
+                                                        <StatementAccountPicker
+                                                            accounts={accounts}
+                                                            selectedAccountId={fileAccountMap[file.name] ?? null}
+                                                            onSelect={(id) => handlePickAccountForFile(file.name, id)}
+                                                            onAccountCreated={(id) => { void handleAccountCreatedForFile(file.name, id); }}
+                                                            userId={user.id}
+                                                            defaultCurrency={currencyCode}
+                                                            label="Statement is from"
+                                                        />
+                                                    </View>
+                                                ) : null}
                                             </View>
                                         ))}
+                                        {accountsLoading ? (
+                                            <Text style={styles.accountsLoading}>Loading accounts…</Text>
+                                        ) : null}
                                     </View>
                                 )}
 
@@ -890,6 +983,26 @@ const styles = StyleSheet.create({
         color: '#666666',
         fontFamily: 'Inter_400Regular',
     },
+    securityCallout: {
+        flexDirection: 'row',
+        alignItems: 'flex-start',
+        gap: 10,
+        backgroundColor: 'rgba(16, 185, 129, 0.08)',
+        borderColor: 'rgba(16, 185, 129, 0.25)',
+        borderWidth: 1,
+        borderRadius: 12,
+        paddingVertical: 10,
+        paddingHorizontal: 12,
+        marginTop: 12,
+        marginBottom: 20,
+    },
+    securityCalloutText: {
+        flex: 1,
+        fontSize: 12,
+        lineHeight: 17,
+        color: '#A7F3D0',
+        fontFamily: 'Inter_400Regular',
+    },
     uploadAreaWrapper: {
         borderRadius: 24,
         overflow: 'hidden',
@@ -1101,13 +1214,27 @@ const styles = StyleSheet.create({
         borderWidth: 1,
         borderColor: '#2D3748',
     },
+    fileBlock: {
+        borderBottomWidth: 1,
+        borderBottomColor: '#2D3748',
+        paddingHorizontal: 14,
+        paddingVertical: 12,
+        gap: 8,
+    },
     fileRow: {
         flexDirection: 'row',
         alignItems: 'center',
-        padding: 14,
-        borderBottomWidth: 1,
-        borderBottomColor: '#2D3748',
         gap: 10,
+    },
+    filePickerRow: {
+        // wrapper to give the picker its own horizontal padding alignment
+    },
+    accountsLoading: {
+        textAlign: 'center',
+        paddingVertical: 8,
+        color: '#9CA3AF',
+        fontSize: 12,
+        fontFamily: 'Inter_400Regular',
     },
     fileName: {
         flex: 1,

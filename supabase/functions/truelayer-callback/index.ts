@@ -70,11 +70,34 @@ async function verifyState(state: string, userId: string): Promise<boolean> {
     );
 }
 
+const REQUIRED_ENV: ReadonlyArray<string> = [
+    'TRUELAYER_CLIENT_ID',
+    'TRUELAYER_CLIENT_SECRET',
+    'TRUELAYER_REDIRECT_URI',
+    'TRUELAYER_STATE_SIGNING_KEY',
+    'TRUELAYER_TOKEN_ENC_KEY',
+];
+
+function findMissingEnv(): string[] {
+    return REQUIRED_ENV.filter((name) => !Deno.env.get(name));
+}
+
 Deno.serve(async (req: Request) => {
     const cors = getCorsHeaders(req);
     if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
 
     try {
+        const missing = findMissingEnv();
+        if (missing.length > 0) {
+            console.error('[truelayer-callback] missing env:', missing);
+            return new Response(
+                JSON.stringify({
+                    error: `Bank linking is not configured on the server. Missing: ${missing.join(', ')}.`,
+                }),
+                { status: 500, headers: { ...cors, 'Content-Type': 'application/json' } },
+            );
+        }
+
         const ctx = await requireProUser(req);
         const { code, state } = await req.json();
 
@@ -182,10 +205,15 @@ Deno.serve(async (req: Request) => {
             { status: 200, headers: { ...cors, 'Content-Type': 'application/json' } },
         );
     } catch (err) {
-        console.error('[truelayer-callback] error:', err instanceof Error ? err.message : err);
+        const msg = err instanceof Error ? err.message : String(err);
+        console.error('[truelayer-callback] error:', msg);
         if (err instanceof AuthError) return authErrorResponse(err, cors);
+        // TrueLayer's API errors come back as
+        //   "TrueLayer token exchange failed: 400 {\"error\":\"invalid_grant\"}"
+        // — keep that detail in the response so the client can present a real
+        // root-cause instead of a generic "Internal error".
         return new Response(
-            JSON.stringify({ error: err instanceof Error ? err.message : 'Internal error' }),
+            JSON.stringify({ error: `Bank link callback failed: ${msg}` }),
             { status: 500, headers: { ...cors, 'Content-Type': 'application/json' } },
         );
     }
