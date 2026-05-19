@@ -1,0 +1,292 @@
+// supabase/functions/notify-goal-chat-message/index.ts
+// Supabase Edge Function — Deno Runtime
+//
+// Trigger-callable function (deployed with verify_jwt: false). Caller MUST pass
+// Authorization: Bearer ${SUPABASE_SERVICE_ROLE_KEY} or it's rejected as 401.
+// Direct user invocation is intentionally disallowed — this is a system-mode
+// fanout, not a user-facing endpoint.
+//
+// Two branches:
+//   Branch A (trailing_dedup_id present): pg_cron sends "+N more messages"
+//     follow-up after a burst that ended in silence.
+//   Branch B (message_id present): AFTER INSERT trigger on goal_chat_messages
+//     posts immediately; in-function dedup decides whether to fan out or just
+//     bump message_count.
+//
+// Phase 02 D-19/D-20/D-22.
+
+import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2';
+
+const ALLOWED_ORIGINS = [
+    'https://stashai.app',
+    'https://www.stashai.app',
+    'http://localhost:8081',
+    'http://localhost:19006',
+];
+
+const EXPO_PUSH_URL = 'https://exp.host/--/api/v2/push/send';
+const BATCH_WINDOW_SECONDS = 30;
+
+function getCorsHeaders(req?: Request) {
+    const origin = req?.headers.get('Origin') ?? '';
+    const allowedOrigin = ALLOWED_ORIGINS.includes(origin) ? origin : ALLOWED_ORIGINS[0];
+    return {
+        'Access-Control-Allow-Origin': allowedOrigin,
+        'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+        'Access-Control-Allow-Methods': 'POST, OPTIONS',
+    };
+}
+
+const json = (body: unknown, status = 200, req?: Request) =>
+    new Response(JSON.stringify(body), {
+        status,
+        headers: { ...getCorsHeaders(req), 'Content-Type': 'application/json' },
+    });
+
+function requireEnv(name: string): string {
+    const value = Deno.env.get(name);
+    if (!value) throw new Error(`${name} env var not set`);
+    return value;
+}
+
+function createServiceClient(): SupabaseClient {
+    return createClient(
+        requireEnv('SUPABASE_URL'),
+        requireEnv('SUPABASE_SERVICE_ROLE_KEY'),
+        { auth: { persistSession: false, autoRefreshToken: false } },
+    );
+}
+
+function assertSystemAuthorization(req: Request): Response | null {
+    const expectedSecret = requireEnv('SUPABASE_SERVICE_ROLE_KEY');
+    const authHeader = req.headers.get('Authorization') ?? '';
+    if (authHeader !== `Bearer ${expectedSecret}`) {
+        return json({ error: 'Unauthorized' }, 401, req);
+    }
+    return null;
+}
+
+interface NotifyPayload {
+    message_id?: string;
+    trailing_dedup_id?: string;
+    extra_count?: number;
+}
+
+function truncate(s: string, n: number): string {
+    if (!s) return '';
+    return s.length <= n ? s : s.slice(0, n - 1) + '…';
+}
+
+async function deriveSenderFirstName(
+    serviceClient: SupabaseClient,
+    senderId: string,
+): Promise<string> {
+    const { data: senderProfile } = await serviceClient
+        .from('profiles')
+        .select('nickname, full_name, name')
+        .eq('id', senderId)
+        .maybeSingle();
+    // Prefer the user-chosen nickname; fall back to full_name → name → "Someone".
+    // Phase 02 + nickname feature: nickname is the cross-app display preference.
+    const rawName: string =
+        (senderProfile?.nickname && String(senderProfile.nickname).trim()) ||
+        (senderProfile?.full_name && String(senderProfile.full_name).trim()) ||
+        (senderProfile?.name && String(senderProfile.name).trim()) ||
+        'Someone';
+    return rawName.split(' ')[0];
+}
+
+async function resolveOtherMembers(
+    serviceClient: SupabaseClient,
+    goalId: string,
+    senderId: string,
+): Promise<{ goalRow: { id: string; user_id: string; name: string; emoji: string | null } | null; userIds: string[] }> {
+    const { data: goalRow } = await serviceClient
+        .from('goals')
+        .select('id, user_id, name, emoji')
+        .eq('id', goalId)
+        .maybeSingle();
+    if (!goalRow) return { goalRow: null, userIds: [] };
+
+    const { data: contributors } = await serviceClient
+        .from('goal_contributors')
+        .select('user_id')
+        .eq('goal_id', goalId)
+        .neq('user_id', senderId);
+
+    const userIds = new Set<string>((contributors ?? []).map((c: { user_id: string }) => c.user_id));
+    if (goalRow.user_id && goalRow.user_id !== senderId) userIds.add(goalRow.user_id);
+    return { goalRow, userIds: Array.from(userIds) };
+}
+
+async function fanoutPush(
+    serviceClient: SupabaseClient,
+    userIds: string[],
+    payload: { title: string; body: string; data: Record<string, unknown> },
+): Promise<{ sent: number; reason?: string }> {
+    if (userIds.length === 0) return { sent: 0, reason: 'no_other_members' };
+
+    const { data: tokens } = await serviceClient
+        .from('push_tokens')
+        .select('token')
+        .in('user_id', userIds);
+    if (!tokens || tokens.length === 0) return { sent: 0, reason: 'no_tokens' };
+
+    const messages = tokens.map((t: { token: string }) => ({
+        to: t.token,
+        sound: 'default',
+        title: payload.title,
+        body: payload.body,
+        data: payload.data,
+    }));
+
+    const expoRes = await fetch(EXPO_PUSH_URL, {
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/json',
+            Accept: 'application/json',
+            'Accept-Encoding': 'gzip, deflate',
+        },
+        body: JSON.stringify(messages),
+    });
+    if (!expoRes.ok) {
+        const errText = await expoRes.text();
+        console.error('Expo push failed:', errText);
+        throw new Error(`Expo push API error: ${errText}`);
+    }
+    return { sent: messages.length };
+}
+
+Deno.serve(async (req: Request) => {
+    if (req.method === 'OPTIONS') return new Response('ok', { headers: getCorsHeaders(req) });
+
+    try {
+        const unauthorized = assertSystemAuthorization(req);
+        if (unauthorized) return unauthorized;
+
+        const serviceClient = createServiceClient();
+        const payload: NotifyPayload = await req.json();
+
+        // ── Branch A: trailing-summary call from pg_cron ─────────────────────
+        if (payload.trailing_dedup_id) {
+            const dedupId = payload.trailing_dedup_id;
+            const extra = Math.max(1, Number(payload.extra_count ?? 1));
+
+            const { data: dedupRow } = await serviceClient
+                .from('goal_chat_notification_dedup')
+                .select('goal_id, sender_id')
+                .eq('id', dedupId)
+                .maybeSingle();
+            if (!dedupRow) return json({ sent: 0, reason: 'dedup_not_found' }, 200, req);
+
+            const { goalRow, userIds } = await resolveOtherMembers(
+                serviceClient,
+                dedupRow.goal_id,
+                dedupRow.sender_id,
+            );
+            if (!goalRow) return json({ sent: 0, reason: 'goal_not_found' }, 200, req);
+
+            const senderName = await deriveSenderFirstName(serviceClient, dedupRow.sender_id);
+            const goalTitle = `${goalRow.emoji ?? ''} ${goalRow.name}`.trim();
+            const bodyText = `${senderName} sent ${extra} more message${extra === 1 ? '' : 's'} to ${goalRow.name}`;
+
+            const result = await fanoutPush(serviceClient, userIds, {
+                title: goalTitle,
+                body: bodyText,
+                data: { type: 'goal_chat_message', goal_id: goalRow.id },
+            });
+            return json({ ...result, reason: result.reason ?? 'trailing_summary', extra }, 200, req);
+        }
+
+        // ── Branch B: normal per-message call ────────────────────────────────
+        const messageId = payload.message_id?.trim();
+        if (!messageId) return json({ error: 'Missing message_id or trailing_dedup_id' }, 400, req);
+
+        const { data: message, error: msgErr } = await serviceClient
+            .from('goal_chat_messages')
+            .select('id, goal_id, sender_id, body, created_at')
+            .eq('id', messageId)
+            .maybeSingle();
+        if (msgErr) {
+            console.error('Failed to fetch message:', msgErr);
+            return json({ error: 'Failed to fetch message' }, 500, req);
+        }
+        if (!message) return json({ sent: 0, reason: 'message_not_found' }, 200, req);
+
+        const { goal_id: goalId, sender_id: senderId } = message;
+        const nowIso = new Date().toISOString();
+
+        const { data: existing } = await serviceClient
+            .from('goal_chat_notification_dedup')
+            .select('id, window_started_at, last_notified_at, message_count, previously_pushed_count')
+            .eq('goal_id', goalId)
+            .eq('sender_id', senderId)
+            .maybeSingle();
+
+        let shouldNotify = true;
+        let newMessageCount = 1;
+        let dedupId: string | null = existing?.id ?? null;
+
+        if (existing) {
+            const lastNotifiedMs = existing.last_notified_at
+                ? new Date(existing.last_notified_at).getTime()
+                : 0;
+            const ageSeconds = (Date.now() - lastNotifiedMs) / 1000;
+
+            if (existing.last_notified_at && ageSeconds < BATCH_WINDOW_SECONDS) {
+                shouldNotify = false;
+                newMessageCount = (existing.message_count ?? 0) + 1;
+                await serviceClient
+                    .from('goal_chat_notification_dedup')
+                    .update({ message_count: newMessageCount })
+                    .eq('id', existing.id);
+            } else {
+                newMessageCount = 1;
+                await serviceClient
+                    .from('goal_chat_notification_dedup')
+                    .update({
+                        window_started_at: nowIso,
+                        last_notified_at: nowIso,
+                        message_count: 1,
+                        previously_pushed_count: 1,
+                    })
+                    .eq('id', existing.id);
+            }
+        } else {
+            const { data: inserted } = await serviceClient
+                .from('goal_chat_notification_dedup')
+                .insert({
+                    goal_id: goalId,
+                    sender_id: senderId,
+                    window_started_at: nowIso,
+                    last_notified_at: nowIso,
+                    message_count: 1,
+                    previously_pushed_count: 1,
+                })
+                .select('id')
+                .single();
+            dedupId = inserted?.id ?? null;
+        }
+
+        if (!shouldNotify) {
+            return json({ sent: 0, reason: 'batched', dedup_id: dedupId, message_count: newMessageCount }, 200, req);
+        }
+
+        const { goalRow, userIds } = await resolveOtherMembers(serviceClient, goalId, senderId);
+        if (!goalRow) return json({ error: 'Failed to fetch goal' }, 500, req);
+
+        const senderName = await deriveSenderFirstName(serviceClient, senderId);
+        const goalTitle = `${goalRow.emoji ?? ''} ${goalRow.name}`.trim();
+        const bodyText = `${senderName}: ${truncate(message.body, 120)}`;
+
+        const result = await fanoutPush(serviceClient, userIds, {
+            title: goalTitle,
+            body: bodyText,
+            data: { type: 'goal_chat_message', goal_id: goalId },
+        });
+        return json({ ...result, reason: result.reason ?? 'leading' }, 200, req);
+    } catch (err) {
+        console.error('notify-goal-chat-message error:', err);
+        return json({ error: 'Internal server error', detail: err instanceof Error ? err.message : String(err) }, 500, req);
+    }
+});
