@@ -2,7 +2,7 @@ import BottomSheet, { BottomSheetScrollView, BottomSheetTextInput } from '@gorho
 import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { ArrowDownToLine, Check, ChevronLeft, Copy, Crown, Share2, UserMinus, Users } from 'lucide-react-native';
+import { ArrowDownToLine, Check, ChevronLeft, Copy, Crown, MessageSquare, Share2, UserMinus, Users } from 'lucide-react-native';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
     ActivityIndicator,
@@ -20,14 +20,28 @@ import {
 // NOTE (bug-244): no nested GestureHandlerRootView — see app/(tabs)/index.tsx.
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { GoalWithdrawModal, type GoalWithdrawModalRef } from '../../../components/GoalWithdrawModal';
+import { InviteFriendsToGoalSheet, type InviteFriendsToGoalSheetRef } from '../../../components/InviteFriendsToGoalSheet';
+import GoalDetailSkeleton from '../../../components/skeletons/GoalDetailSkeleton';
 import { KeyboardDoneBar } from '../../../components/KeyboardDoneBar';
+import { SubGoalList } from '../../../components/SubGoalList';
+import { SubGoalBottomSheet, SubGoalBottomSheetRef } from '../../../components/SubGoalBottomSheet';
+import { SubGoalPicker } from '../../../components/SubGoalPicker';
+import { useSubGoals } from '../../../hooks/useSubGoals';
 import { CurrencyCode, SUPPORTED_CURRENCIES, formatMoney } from '../../../constants/Currencies';
 import { useAuth } from '../../../context/AuthContext';
 import { useCurrency } from '../../../context/CurrencyContext';
 import { useGoalWithdrawals } from '../../../hooks/useGoalWithdrawals';
 import { convertAmount, getExchangeRate } from '../../../lib/exchangeRates';
 import { invokeAuthedFunction } from '../../../lib/functionAuth';
-import { emitGoalsChanged } from '../../../lib/goals';
+import {
+    daysUntilArchive,
+    emitGoalsChanged,
+    formatRetentionLabel,
+    setGoalRetention,
+    type RetentionDays,
+} from '../../../lib/goals';
+import { RetentionInlineRow, RetentionPickerModal } from '../../../components/RetentionPicker';
+import { buildInviteUrl } from '../../../lib/inviteLinks';
 import { maybeRequestReview } from '../../../lib/reviewPrompt';
 import { contributionAmountLabel, sharedWithdrawAvailable } from '../../../lib/sharedGoalWithdraw';
 import { supabase } from '../../../lib/supabase';
@@ -49,6 +63,10 @@ interface GoalDetail {
     target_date: string | null;
     created_at: string;
     share_history_start_at: string;
+    /** Days the goal lingers after completion. NULL = forever. */
+    retention_after_completion_days?: RetentionDays;
+    /** ISO timestamp the goal was first marked complete; null until target hit. */
+    completed_at?: string | null;
 }
 
 interface Contributor {
@@ -108,6 +126,93 @@ function timeAgo(dateStr: string): string {
     return new Date(dateStr).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
 }
 
+// ── Retention reminder banner ────────────────────────────────────────────────
+//
+// Renders ABOVE the progress card after a goal is completed. Reminds the
+// viewer how long until the daily sweep removes the goal (or that it's kept
+// forever) with a Change link that opens the picker. Non-owners do NOT see
+// the Change link — the server-side RPC enforces ownership too.
+
+interface RetentionReminderBannerProps {
+    completedAt: string;
+    retentionDays: RetentionDays;
+    canChange: boolean;
+    onChangePress: () => void;
+}
+
+function RetentionReminderBanner({
+    completedAt,
+    retentionDays,
+    canChange,
+    onChangePress,
+}: RetentionReminderBannerProps) {
+    const isForever = retentionDays === null;
+    const remaining = isForever ? null : daysUntilArchive(completedAt, retentionDays);
+
+    let message: string;
+    if (isForever) {
+        message = '🎉 Goal reached! Kept forever.';
+    } else if (remaining === null) {
+        // Defensive: daysUntilArchive returned null despite non-forever — fall back to a generic line.
+        message = '🎉 Goal reached!';
+    } else if (remaining === 0) {
+        message = '🎉 Goal reached! Auto-archive runs tonight.';
+    } else if (remaining === 1) {
+        message = '🎉 Goal reached! This will be archived in 1 day.';
+    } else {
+        message = `🎉 Goal reached! This will be archived in ${remaining} days.`;
+    }
+
+    return (
+        <View style={retentionStyles.banner} accessibilityRole="summary">
+            <Text style={retentionStyles.bannerText}>{message}</Text>
+            {canChange && (
+                <Pressable
+                    onPress={onChangePress}
+                    hitSlop={8}
+                    accessibilityRole="button"
+                    accessibilityLabel="Change auto-archive setting"
+                >
+                    {({ pressed }) => (
+                        <Text style={[retentionStyles.changeLink, pressed && retentionStyles.changeLinkPressed]}>
+                            Change
+                        </Text>
+                    )}
+                </Pressable>
+            )}
+        </View>
+    );
+}
+
+const retentionStyles = StyleSheet.create({
+    banner: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        gap: 10,
+        backgroundColor: '#10B98115',
+        borderRadius: 12,
+        borderWidth: 1,
+        borderColor: '#10B98140',
+        paddingHorizontal: 14,
+        paddingVertical: 10,
+    },
+    bannerText: {
+        flex: 1,
+        fontSize: 13,
+        color: '#6EE7B7',
+        fontFamily: 'Inter_500Medium',
+    },
+    changeLink: {
+        fontSize: 13,
+        color: '#10B981',
+        fontFamily: 'Inter_600SemiBold',
+    },
+    changeLinkPressed: {
+        opacity: 0.7,
+    },
+});
+
 // ── Screen ───────────────────────────────────────────────────────────────────
 
 /**
@@ -155,11 +260,7 @@ export default function GoalDetailDispatcher() {
     }, [id, user?.id]);
 
     if (variant === 'loading') {
-        return (
-            <View style={styles.loadingContainer}>
-                <ActivityIndicator size="large" color="#10B981" />
-            </View>
-        );
+        return <GoalDetailSkeleton />;
     }
 
     if (variant === 'personal') {
@@ -185,7 +286,9 @@ function SharedGoalDetailScreen() {
 
     // Add contribution sheet
     const addSheetRef = useRef<BottomSheet>(null);
+    const subGoalSheetRef = useRef<SubGoalBottomSheetRef>(null);
     const withdrawModalRef = useRef<GoalWithdrawModalRef>(null);
+    const inviteFriendsSheetRef = useRef<InviteFriendsToGoalSheetRef>(null);
     const [amount, setAmount] = useState('');
     const [note, setNote] = useState('');
     const [submitting, setSubmitting] = useState(false);
@@ -206,6 +309,17 @@ function SharedGoalDetailScreen() {
         withdrawShared,
         undoSharedContribution,
     } = useGoalWithdrawals(id);
+
+    // Sub-goal earmark (Phase 02 D-18) — non-Pro-gated picker for all members.
+    const { subGoals } = useSubGoals(id ?? null);
+    const [selectedSubGoalId, setSelectedSubGoalId] = useState<string | null>(null);
+
+    // Retention (auto-archive when complete). The `get_shared_goal_detail` RPC
+    // does not currently surface these columns, so we fetch them directly off
+    // the `goals` row. RLS lets any member read these scalar fields.
+    const [retentionDays, setRetentionDays] = useState<RetentionDays>(30);
+    const [completedAt, setCompletedAt] = useState<string | null>(null);
+    const [retentionPickerOpen, setRetentionPickerOpen] = useState(false);
 
     // Goal's denominated currency, with a safe fallback for stale rows.
     const goalCurrency: CurrencyCode = (goal?.currency_code as CurrencyCode) || viewerCurrency;
@@ -296,16 +410,49 @@ function SharedGoalDetailScreen() {
 
     useEffect(() => { loadDetail(); }, [loadDetail]);
 
+    // Retention metadata sidecar fetch — kept separate from the RPC so the
+    // banner updates without server changes. Refetched whenever the goal id
+    // changes or after a successful picker selection.
+    const loadRetention = useCallback(async () => {
+        if (!id) return;
+        const { data, error } = await supabase
+            .from('goals')
+            .select('retention_after_completion_days, completed_at')
+            .eq('id', id)
+            .maybeSingle();
+        if (error || !data) return;
+        const days = (data as { retention_after_completion_days?: number | null })
+            .retention_after_completion_days;
+        setRetentionDays(days === null ? null : ((days ?? 30) as RetentionDays));
+        setCompletedAt((data as { completed_at?: string | null }).completed_at ?? null);
+    }, [id]);
+    useEffect(() => { loadRetention(); }, [loadRetention]);
+
+    const handleRetentionSelect = useCallback(async (value: RetentionDays) => {
+        if (!goal?.id) return;
+        setRetentionPickerOpen(false);
+        const ok = await setGoalRetention(goal.id, value);
+        if (!ok) {
+            Alert.alert('Could not update', 'Failed to change auto-archive setting. Please try again.');
+            return;
+        }
+        // Optimistic update for snappy UI, then reconcile from the server.
+        setRetentionDays(value);
+        await loadRetention();
+    }, [goal?.id, loadRetention]);
+
     // ── Actions ────────────────────────────────────────────────────────────
 
     const handleShareInvite = () => {
         if (!goal) return;
-        const deepLink = `stashai://join-goal/${goal.invite_code}`;
+        const shareUrl = buildInviteUrl('goal', goal.invite_code);
         Share.share({
-            // message shown on all platforms; url is iOS-only tappable link
-            message: `Join my "${goal.name}" savings goal on Stash! 🎯\n\nUse invite code: ${goal.invite_code}\n\nOr tap to join directly: ${deepLink}`,
-            url: deepLink, // iOS: shown as a tappable link below the message
-        });
+            // message shown on all platforms; url is iOS-only tappable link.
+            // Universal Link: installed app opens directly; non-installed
+            // recipients land on the stash.astraai.co.uk/join landing page.
+            message: `Join my "${goal.name}" savings goal on Stash! 🎯\n\nUse invite code: ${goal.invite_code}\n\nOr tap to join directly: ${shareUrl}`,
+            ...(Platform.OS !== 'web' && { url: shareUrl }),
+        }).catch(() => {}); // non-fatal: web may reject if share is already in progress
     };
 
     const handleCopyInviteCode = async () => {
@@ -410,6 +557,25 @@ function SharedGoalDetailScreen() {
             if (rpcError || !data?.success) {
                 Alert.alert('Error', data?.message || 'Could not add contribution.');
                 return;
+            }
+
+            // 1b. Earmark follow-up (Phase 02 D-18). The RPC returns `contribution_id`;
+            //     we set sub_goal_id with a tiny UPDATE so we don't have to redefine
+            //     the RPC. The BEFORE UPDATE trigger added in
+            //     20260516000008_contribution_sub_goal_followup.sql ensures only the
+            //     contributor can do this and only within 60s of created_at.
+            const newContributionIdShared = typeof data?.contribution_id === 'string'
+                ? data.contribution_id
+                : null;
+            if (selectedSubGoalId && newContributionIdShared) {
+                const { error: followupErr } = await supabase
+                    .from('goal_contributions')
+                    .update({ sub_goal_id: selectedSubGoalId })
+                    .eq('id', newContributionIdShared);
+                if (followupErr) {
+                    // Non-fatal: contribution succeeded; the earmark just didn't stick.
+                    console.warn('Earmark follow-up failed:', followupErr.message);
+                }
             }
 
             // 2. Insert personal transaction in the contributor's WALLET currency
@@ -557,11 +723,7 @@ function SharedGoalDetailScreen() {
     // ── Loading state ──────────────────────────────────────────────────────
 
     if (loading) {
-        return (
-            <View style={styles.loadingContainer}>
-                <ActivityIndicator size="large" color="#10B981" />
-            </View>
-        );
+        return <GoalDetailSkeleton />;
     }
 
     if (!goal) return null;
@@ -569,7 +731,7 @@ function SharedGoalDetailScreen() {
     // ── Render ─────────────────────────────────────────────────────────────
 
     return (
-        <SafeAreaView style={styles.container} edges={['top']}>
+        <SafeAreaView style={styles.container} edges={[]}>
 
                 {/* ── Header ── */}
                 <View style={styles.header}>
@@ -580,9 +742,19 @@ function SharedGoalDetailScreen() {
                         <Text style={styles.headerEmoji}>{goal.emoji}</Text>
                         <Text style={styles.headerTitle} numberOfLines={1}>{goal.name}</Text>
                     </View>
-                    <Pressable style={styles.shareBtn} onPress={handleShareInvite}>
-                        <Share2 color="#10B981" size={22} />
-                    </Pressable>
+                    <View style={styles.headerRightRow}>
+                        <Pressable
+                            accessibilityRole="button"
+                            accessibilityLabel="Open goal chat"
+                            style={styles.chatBtn}
+                            onPress={() => router.push(`/goal-chat/${goal.id}` as any)}
+                        >
+                            <MessageSquare size={20} color="#F9FAFB" />
+                        </Pressable>
+                        <Pressable style={styles.shareBtn} onPress={handleShareInvite}>
+                            <Share2 color="#10B981" size={22} />
+                        </Pressable>
+                    </View>
                 </View>
 
                 {/* ── Scrollable content ── */}
@@ -598,6 +770,18 @@ function SharedGoalDetailScreen() {
                         />
                     }
                 >
+                    {/* Completion / retention reminder banner. Only renders once
+                        the goal has a completed_at and the owner can still act
+                        on it. Owners see a Change link that opens the picker. */}
+                    {completedAt && (
+                        <RetentionReminderBanner
+                            completedAt={completedAt}
+                            retentionDays={retentionDays}
+                            canChange={callerIsCreator}
+                            onChangePress={() => setRetentionPickerOpen(true)}
+                        />
+                    )}
+
                     {/* Progress card */}
                     <View style={styles.progressCard}>
                         <View style={styles.amountRow}>
@@ -646,6 +830,16 @@ function SharedGoalDetailScreen() {
                             </Text>
                         </View>
                     </View>
+
+                    <SubGoalList parentGoalId={goal.id} currencySymbol={goalCurrency ?? '£'} onAddPress={() => subGoalSheetRef.current?.open()} />
+
+                    {/* Subtle retention row — owner only. Server enforces ownership
+                        on `set_goal_retention` too. */}
+                    <RetentionInlineRow
+                        currentValue={retentionDays}
+                        onPress={() => setRetentionPickerOpen(true)}
+                        ownerOnly={callerIsCreator}
+                    />
 
                     {/* Invite Code (visible to all members for sharing) */}
                     {goal.invite_code && (
@@ -698,11 +892,14 @@ function SharedGoalDetailScreen() {
                                     Members ({contributors.length})
                                 </Text>
                             </View>
-                            {callerIsCreator && (
-                                <Pressable onPress={handleShareInvite} style={styles.inviteChip}>
-                                    <Text style={styles.inviteChipText}>+ Invite</Text>
-                                </Pressable>
-                            )}
+                            <Pressable
+                                onPress={() => inviteFriendsSheetRef.current?.open()}
+                                style={styles.inviteChip}
+                                accessibilityRole="button"
+                                accessibilityLabel="Add friends to this goal"
+                            >
+                                <Text style={styles.inviteChipText}>+ Add friends</Text>
+                            </Pressable>
                         </View>
 
                         <ScrollView
@@ -802,6 +999,7 @@ function SharedGoalDetailScreen() {
                         onPress={() => {
                             setAmount('');
                             setNote('');
+                            setSelectedSubGoalId(null);
                             addSheetRef.current?.expand();
                         }}
                     >
@@ -834,6 +1032,23 @@ function SharedGoalDetailScreen() {
                     contributions={myContributions}
                     onWithdrawFree={handleSharedWithdrawFree}
                     onUndoContribution={handleSharedUndoRow}
+                />
+
+                <InviteFriendsToGoalSheet
+                    ref={inviteFriendsSheetRef}
+                    goalId={goal.id}
+                    goalName={goal.name}
+                    existingMemberIds={contributors.map((c) => c.user_id)}
+                />
+
+                {/* Retention picker — owner only. Mounted unconditionally so
+                    visibility is toggled in-place, but the inline row hides
+                    itself for non-owners so they can never reach this UI. */}
+                <RetentionPickerModal
+                    visible={retentionPickerOpen}
+                    currentValue={retentionDays}
+                    onSelect={handleRetentionSelect}
+                    onClose={() => setRetentionPickerOpen(false)}
                 />
 
                 {/* ── Add Contribution Bottom Sheet ── */}
@@ -980,6 +1195,13 @@ function SharedGoalDetailScreen() {
                             </Text>
                         </View>
 
+                        {/* Sub-goal earmark picker (Phase 02 D-18) — shown when sub-goals exist. */}
+                        <SubGoalPicker
+                            subGoals={subGoals}
+                            value={selectedSubGoalId}
+                            onChange={setSelectedSubGoalId}
+                        />
+
                         <Pressable
                             style={[styles.submitBtn, (submitting || (isCrossCurrency && rateError)) && styles.submitBtnDisabled]}
                             onPress={handleAddContribution}
@@ -993,6 +1215,10 @@ function SharedGoalDetailScreen() {
                         </Pressable>
                     </BottomSheetScrollView>
                 </BottomSheet>
+
+                {/* Sub-goal create sheet — lifted to root so its absolute */}
+                {/* positioning overlays the screen, not the SubGoalList container. */}
+                <SubGoalBottomSheet ref={subGoalSheetRef} parentGoalId={goal.id} currencySymbol={goalCurrency ?? '£'} />
 
                 {/* Done bar lives outside <BottomSheet> so its absolute */}
                 {/* positioning pins to the screen root, not the sheet portal. */}
@@ -1024,6 +1250,10 @@ interface PersonalGoalRow {
     target_date: string | null;
     created_at: string;
     is_top_goal: boolean;
+    /** Days lingering after completion. NULL = forever. Default 30 server-side. */
+    retention_after_completion_days?: RetentionDays;
+    /** ISO timestamp when target was first reached; null while still saving. */
+    completed_at?: string | null;
 }
 
 function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: () => void }) {
@@ -1038,6 +1268,7 @@ function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: 
 
     // Save sheet state
     const addSheetRef = useRef<BottomSheet>(null);
+    const subGoalSheetRef = useRef<SubGoalBottomSheetRef>(null);
     const [saveAmount, setSaveAmount] = useState('');
     const [submitting, setSubmitting] = useState(false);
 
@@ -1053,6 +1284,15 @@ function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: 
         withdrawFree,
         undoContribution,
     } = useGoalWithdrawals(goalId);
+
+    // Sub-goal earmark (Phase 02 D-18) — applies to personal goals too if they
+    // have sub-goals. The hook returns an empty array if there are none.
+    const { subGoals: personalSubGoals } = useSubGoals(goalId ?? null);
+    const [selectedSubGoalId, setSelectedSubGoalId] = useState<string | null>(null);
+
+    // Retention picker state. Personal goals are always single-owner so the
+    // current user is always allowed to change this.
+    const [retentionPickerOpen, setRetentionPickerOpen] = useState(false);
 
     // Auto-open the withdraw modal when the goals list deep-links with ?withdraw=1
     useEffect(() => {
@@ -1072,7 +1312,7 @@ function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: 
         try {
             const { data, error } = await supabase
                 .from('goals')
-                .select('id, user_id, name, emoji, target_amount, current_amount, target_date, created_at, is_top_goal')
+                .select('id, user_id, name, emoji, target_amount, current_amount, target_date, created_at, is_top_goal, retention_after_completion_days, completed_at')
                 .eq('id', goalId)
                 .eq('user_id', user.id)
                 .maybeSingle();
@@ -1094,6 +1334,10 @@ function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: 
                 target_date: data.target_date,
                 created_at: data.created_at,
                 is_top_goal: !!data.is_top_goal,
+                retention_after_completion_days:
+                    (data as { retention_after_completion_days?: number | null }).retention_after_completion_days as RetentionDays | undefined,
+                completed_at:
+                    (data as { completed_at?: string | null }).completed_at ?? null,
             });
         } finally {
             setLoading(false);
@@ -1102,6 +1346,17 @@ function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: 
     }, [goalId, user?.id, onBack]);
 
     useEffect(() => { loadGoal(); }, [loadGoal]);
+
+    const handlePersonalRetentionSelect = useCallback(async (value: RetentionDays) => {
+        if (!goalRow?.id) return;
+        setRetentionPickerOpen(false);
+        const ok = await setGoalRetention(goalRow.id, value);
+        if (!ok) {
+            Alert.alert('Could not update', 'Failed to change auto-archive setting. Please try again.');
+            return;
+        }
+        await loadGoal(true);
+    }, [goalRow?.id, loadGoal]);
 
     const handleAddSavings = async () => {
         if (!goalRow) return;
@@ -1118,6 +1373,20 @@ function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: 
             if (!res.success) {
                 Alert.alert('Could not save', res.message || 'Please try again.');
                 return;
+            }
+
+            // Earmark follow-up (Phase 02 D-18). The add_personal_goal_savings
+            // RPC returns contribution_id; we update sub_goal_id directly,
+            // guarded by trg_goal_contributions_sub_goal_followup
+            // (60s window + contributor-only + same-parent check).
+            if (selectedSubGoalId && res.contribution_id) {
+                const { error: followupErr } = await supabase
+                    .from('goal_contributions')
+                    .update({ sub_goal_id: selectedSubGoalId })
+                    .eq('id', res.contribution_id);
+                if (followupErr) {
+                    console.warn('Earmark follow-up failed (personal):', followupErr.message);
+                }
             }
 
             await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
@@ -1207,15 +1476,11 @@ function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: 
     }, [contributions, withdrawals]);
 
     if (loading || !goalRow) {
-        return (
-            <View style={styles.loadingContainer}>
-                <ActivityIndicator size="large" color="#10B981" />
-            </View>
-        );
+        return <GoalDetailSkeleton />;
     }
 
     return (
-        <SafeAreaView style={styles.container} edges={['top']}>
+        <SafeAreaView style={styles.container} edges={[]}>
                 <View style={styles.header}>
                     <Pressable style={styles.backBtn} onPress={onBack}>
                         <ChevronLeft color="#FFFFFF" size={28} />
@@ -1241,6 +1506,21 @@ function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: 
                         />
                     }
                 >
+                    {/* Completion / retention reminder banner. Owner is always
+                        the current user on personal goals. */}
+                    {goalRow.completed_at && (
+                        <RetentionReminderBanner
+                            completedAt={goalRow.completed_at}
+                            retentionDays={
+                                goalRow.retention_after_completion_days === undefined
+                                    ? 30
+                                    : goalRow.retention_after_completion_days
+                            }
+                            canChange
+                            onChangePress={() => setRetentionPickerOpen(true)}
+                        />
+                    )}
+
                     <View style={styles.progressCard}>
                         <View style={styles.amountRow}>
                             <Text style={styles.currentAmount}>{fmt(goalRow.current_amount)}</Text>
@@ -1275,12 +1555,26 @@ function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: 
                         </View>
                     </View>
 
+                    <SubGoalList parentGoalId={goalRow.id} currencySymbol={'£'} onAddPress={() => subGoalSheetRef.current?.open()} />
+
+                    {/* Subtle retention row. Owner is implicit for personal goals. */}
+                    <RetentionInlineRow
+                        currentValue={
+                            goalRow.retention_after_completion_days === undefined
+                                ? 30
+                                : goalRow.retention_after_completion_days
+                        }
+                        onPress={() => setRetentionPickerOpen(true)}
+                        ownerOnly
+                    />
+
                     {/* Add Savings + Withdraw button row (spec 2.3) */}
                     <View style={personalStyles.actionRow}>
                         <Pressable
                             style={[personalStyles.primaryActionBtn, personalStyles.addBtn]}
                             onPress={() => {
                                 setSaveAmount('');
+                                setSelectedSubGoalId(null);
                                 addSheetRef.current?.expand();
                             }}
                             accessibilityRole="button"
@@ -1457,6 +1751,13 @@ function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: 
                             </Text>
                         </View>
 
+                        {/* Sub-goal earmark picker (Phase 02 D-18) — only renders when sub-goals exist. */}
+                        <SubGoalPicker
+                            subGoals={personalSubGoals}
+                            value={selectedSubGoalId}
+                            onChange={setSelectedSubGoalId}
+                        />
+
                         <Pressable
                             style={[styles.submitBtn, submitting && styles.submitBtnDisabled]}
                             onPress={handleAddSavings}
@@ -1471,6 +1772,9 @@ function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: 
                     </BottomSheetScrollView>
                 </BottomSheet>
 
+                {/* Sub-goal create sheet — lifted to root so it overlays the screen. */}
+                <SubGoalBottomSheet ref={subGoalSheetRef} parentGoalId={goalRow.id} currencySymbol={'£'} />
+
                 <KeyboardDoneBar nativeID={CONTRIBUTION_INPUT_ID} />
 
                 {/* ── Withdraw modal (free-amount + per-row undo) ── */}
@@ -1484,6 +1788,18 @@ function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: 
                     contributions={contributions}
                     onWithdrawFree={handleWithdrawFree}
                     onUndoContribution={handleUndoRow}
+                />
+
+                {/* Retention picker for personal goals. */}
+                <RetentionPickerModal
+                    visible={retentionPickerOpen}
+                    currentValue={
+                        goalRow.retention_after_completion_days === undefined
+                            ? 30
+                            : goalRow.retention_after_completion_days
+                    }
+                    onSelect={handlePersonalRetentionSelect}
+                    onClose={() => setRetentionPickerOpen(false)}
                 />
         </SafeAreaView>
     );
@@ -1572,6 +1888,8 @@ const styles = StyleSheet.create({
         alignItems: 'center',
         justifyContent: 'center',
     },
+    headerRightRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+    chatBtn: { padding: 8, borderRadius: 8 },
     headerCenter: {
         flex: 1,
         flexDirection: 'row',

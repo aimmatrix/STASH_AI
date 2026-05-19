@@ -1,6 +1,6 @@
 import BottomSheet, { BottomSheetScrollView, BottomSheetTextInput } from '@gorhom/bottom-sheet';
 import * as Haptics from 'expo-haptics';
-import { Users } from 'lucide-react-native';
+import { Check, Users, X } from 'lucide-react-native';
 import { forwardRef, useImperativeHandle, useRef, useState } from 'react';
 import {
     ActivityIndicator,
@@ -10,10 +10,13 @@ import {
     Text,
     View,
 } from 'react-native';
+import { useRouter } from 'expo-router';
 import { KeyboardDoneBar } from './KeyboardDoneBar';
 import { useCurrency } from '../context/CurrencyContext';
 import { emitGoalsChanged } from '../lib/goals';
 import { supabase } from '../lib/supabase';
+import { respondToGoalInvite, useGoalInvites } from '../hooks/useGoalInvites';
+import { resolveDisplayName } from '../lib/userDisplay';
 
 const JOIN_GOAL_INPUT_ACCESSORY_ID = 'joinGoalInput';
 
@@ -40,6 +43,7 @@ interface GoalPreview {
 
 export const JoinGoalSheet = forwardRef<JoinGoalSheetRef, JoinGoalSheetProps>(
     function JoinGoalSheet({ onJoined, onUpgradeNeeded }, ref) {
+        const router = useRouter();
         const { currencySymbol } = useCurrency();
         const [code, setCode] = useState('');
         const [loading, setLoading] = useState(false);
@@ -47,6 +51,8 @@ export const JoinGoalSheet = forwardRef<JoinGoalSheetRef, JoinGoalSheetProps>(
         const [joinedGoalName, setJoinedGoalName] = useState<string | null>(null);
         const [joinedGoalEmoji, setJoinedGoalEmoji] = useState<string>('🎯');
         const [joinedGoalId, setJoinedGoalId] = useState<string | null>(null);
+        const { data: invitesData, refresh: refreshInvites } = useGoalInvites();
+        const [respondingInviteId, setRespondingInviteId] = useState<string | null>(null);
 
         // FIX 3: goal preview state
         const [preview, setPreview] = useState<GoalPreview | null>(null);
@@ -88,7 +94,10 @@ export const JoinGoalSheet = forwardRef<JoinGoalSheetRef, JoinGoalSheetProps>(
                 setJoinedGoalId(null);
                 setPreview(null);
                 setPreviewLoading(false);
-                bottomSheetRef.current?.expand();
+                // snapToIndex(0) is more deterministic than expand() on RN-Web —
+                // expand() relies on internal animated-value state that can be
+                // half-initialized when this is called immediately after mount.
+                bottomSheetRef.current?.snapToIndex(0);
                 // If we have a full prefill code, immediately fetch the preview
                 if (initial.length === 6) {
                     fetchPreview(initial);
@@ -183,6 +192,22 @@ export const JoinGoalSheet = forwardRef<JoinGoalSheetRef, JoinGoalSheetProps>(
             }
         };
 
+        const handleInviteResponse = async (inviteId: string, accept: boolean, goalName: string, emoji?: string) => {
+            setRespondingInviteId(inviteId);
+            const res = await respondToGoalInvite(inviteId, accept);
+            setRespondingInviteId(null);
+            if (!res.ok) return;
+            await refreshInvites();
+            if (accept) {
+                await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+                setJoinedGoalEmoji(emoji || '🎯');
+                setJoinedGoalName(goalName);
+                setJoinedGoalId(res.goal_id || null);
+                emitGoalsChanged({ reason: 'joined', goalId: res.goal_id });
+                await Promise.resolve(onJoined(res.goal_id));
+            }
+        };
+
         // FIX 3: format a currency amount compactly using the app's currency symbol
         const formatAmount = (amount: number) => {
             if (amount >= 1000) {
@@ -223,9 +248,21 @@ export const JoinGoalSheet = forwardRef<JoinGoalSheetRef, JoinGoalSheetProps>(
                                 onPress={() => {
                                     Keyboard.dismiss();
                                     bottomSheetRef.current?.close();
+                                    // Navigate to the joined goal's detail page
+                                    // if we have an id; otherwise just close.
+                                    if (joinedGoalId) {
+                                        // Small delay so the close animation
+                                        // can start before the route changes.
+                                        setTimeout(() => {
+                                            router.push({
+                                                pathname: '/(tabs)/goals/[id]',
+                                                params: { id: joinedGoalId },
+                                            });
+                                        }, 150);
+                                    }
                                 }}
                             >
-                                <Text style={styles.viewGoalsButtonText}>View Goals</Text>
+                                <Text style={styles.viewGoalsButtonText}>View Goal</Text>
                             </Pressable>
                         </View>
                     ) : (
@@ -251,6 +288,64 @@ export const JoinGoalSheet = forwardRef<JoinGoalSheetRef, JoinGoalSheetProps>(
                             <Text style={styles.subtitle}>
                                 Enter the 6-character code your friend shared with you
                             </Text>
+
+                            {/* Pending invites (friend-to-friend) — listed above the code entry */}
+                            {invitesData.incoming.length > 0 ? (
+                                <View style={styles.invitesSection}>
+                                    <Text style={styles.invitesHeader}>
+                                        Your invites ({invitesData.incoming.length})
+                                    </Text>
+                                    {invitesData.incoming.map((inv) => {
+                                        // Prefer nickname (when the invites
+                                        // RPC eventually surfaces it) over
+                                        // @username over full_name. The helper
+                                        // degrades gracefully when nickname is
+                                        // absent from this fixed-shape RPC.
+                                        const resolved = resolveDisplayName(
+                                            {
+                                                nickname: (inv as { sender_nickname?: string | null }).sender_nickname ?? null,
+                                                username: inv.sender_username,
+                                                full_name: inv.sender_full_name,
+                                            },
+                                            '',
+                                        ).trim();
+                                        const senderLabel = resolved
+                                            ? (resolved === inv.sender_username ? `@${resolved}` : resolved)
+                                            : 'A friend';
+                                        const busy = respondingInviteId === inv.invite_id;
+                                        return (
+                                            <View key={inv.invite_id} style={styles.inviteRow}>
+                                                <View style={{ flex: 1 }}>
+                                                    <Text style={styles.inviteGoal} numberOfLines={1}>
+                                                        {inv.goal_name}
+                                                    </Text>
+                                                    <Text style={styles.inviteSender}>
+                                                        {senderLabel} invited you
+                                                    </Text>
+                                                </View>
+                                                <Pressable
+                                                    onPress={() => handleInviteResponse(inv.invite_id, true, inv.goal_name)}
+                                                    disabled={busy}
+                                                    style={styles.inviteAccept}
+                                                    accessibilityRole="button"
+                                                    accessibilityLabel={`Accept invite to ${inv.goal_name}`}
+                                                >
+                                                    <Check size={16} color="#000000" />
+                                                </Pressable>
+                                                <Pressable
+                                                    onPress={() => handleInviteResponse(inv.invite_id, false, inv.goal_name)}
+                                                    disabled={busy}
+                                                    style={styles.inviteDecline}
+                                                    accessibilityRole="button"
+                                                    accessibilityLabel={`Decline invite to ${inv.goal_name}`}
+                                                >
+                                                    <X size={16} color="#EF4444" />
+                                                </Pressable>
+                                            </View>
+                                        );
+                                    })}
+                                </View>
+                            ) : null}
 
                             {/* Code entry area — hidden input overlaid on visual boxes */}
                             <View style={styles.codeArea}>
@@ -481,6 +576,57 @@ const styles = StyleSheet.create({
         textAlign: 'center',
         fontFamily: 'Inter_400Regular',
         marginTop: -8,
+    },
+    // ── Friend-to-friend invites ────────────────────────────────────────────
+    invitesSection: {
+        gap: 8,
+        marginTop: -8,
+    },
+    invitesHeader: {
+        fontSize: 13,
+        color: '#9CA3AF',
+        fontFamily: 'Inter_600SemiBold',
+        fontWeight: '600',
+    },
+    inviteRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 10,
+        backgroundColor: '#111827',
+        borderRadius: 12,
+        borderWidth: 1,
+        borderColor: '#10B98140',
+        paddingHorizontal: 12,
+        paddingVertical: 10,
+    },
+    inviteGoal: {
+        fontSize: 14,
+        color: '#FFFFFF',
+        fontFamily: 'Inter_600SemiBold',
+        fontWeight: '600',
+    },
+    inviteSender: {
+        fontSize: 12,
+        color: '#9CA3AF',
+        fontFamily: 'Inter_400Regular',
+        marginTop: 2,
+    },
+    inviteAccept: {
+        backgroundColor: '#10B981',
+        borderRadius: 999,
+        width: 30,
+        height: 30,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    inviteDecline: {
+        borderWidth: 1,
+        borderColor: '#EF4444',
+        borderRadius: 999,
+        width: 30,
+        height: 30,
+        alignItems: 'center',
+        justifyContent: 'center',
     },
     // ── FIX 3: Goal preview card ─────────────────────────────────────────────
     previewCard: {

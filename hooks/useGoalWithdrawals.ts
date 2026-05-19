@@ -28,6 +28,11 @@ interface WithdrawResult {
     message?: string;
     refunded_source_amount?: number;
     refunded_source_currency?: string;
+    /**
+     * Newly created goal_contributions.id for save operations. Exposed so the
+     * caller can issue the sub_goal_id earmark follow-up UPDATE (Phase 02 D-18).
+     */
+    contribution_id?: string;
 }
 
 export interface GoalWithdrawal {
@@ -225,6 +230,9 @@ export function useGoalWithdrawals(goalId: string | null | undefined) {
             return {
                 success: true,
                 new_total: Number(data.new_total) || 0,
+                contribution_id: typeof data.contribution_id === 'string'
+                    ? data.contribution_id
+                    : undefined,
             };
         },
         [fetchContributions],

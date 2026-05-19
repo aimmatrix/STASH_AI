@@ -18,9 +18,12 @@ import {
 } from 'react-native';
 import { useAuth } from '../context/AuthContext';
 import { emitGoalsChanged, generateInviteCodeFallback } from '../lib/goals';
+import { buildInviteUrl } from '../lib/inviteLinks';
 import { getSubscriptionStatus } from '../lib/subscription';
 import { supabase } from '../lib/supabase';
 import { KeyboardDoneBar } from './KeyboardDoneBar';
+import { FriendPicker } from './FriendPicker';
+import { sendGoalInvite } from '../hooks/useGoalInvites';
 
 interface GoalBottomSheetProps {
     onGoalAdded: () => void;
@@ -46,6 +49,7 @@ export const GoalBottomSheet = forwardRef<BottomSheet, GoalBottomSheetProps>(
         const [isShared, setIsShared] = useState(false);
         const [createdInviteCode, setCreatedInviteCode] = useState<string | null>(null);
         const [createdGoalId, setCreatedGoalId] = useState<string | null>(null);
+        const [invitedFriendIds, setInvitedFriendIds] = useState<string[]>([]);
 
         useEffect(() => {
             if (initialName) setName(initialName);
@@ -111,6 +115,14 @@ export const GoalBottomSheet = forwardRef<BottomSheet, GoalBottomSheetProps>(
                 emitGoalsChanged({ reason: 'created', goalId: insertedGoal.id });
                 await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
 
+                // Fire friend invites (best-effort — each invite also kicks
+                // a push notification edge function from inside sendGoalInvite).
+                if (isShared && invitedFriendIds.length > 0) {
+                    await Promise.all(invitedFriendIds.map((uid) =>
+                        sendGoalInvite(insertedGoal.id, uid).catch(() => null),
+                    ));
+                }
+
                 if (isShared) {
                     // Show invite code instead of closing
                     setCreatedGoalId(insertedGoal.id);
@@ -124,6 +136,7 @@ export const GoalBottomSheet = forwardRef<BottomSheet, GoalBottomSheetProps>(
                 setTargetAmount('');
                 setSelectedEmoji('🎯');
                 setIsShared(false);
+                setInvitedFriendIds([]);
                 onGoalAdded();
 
                 if (ref && typeof ref !== 'function' && ref.current) {
@@ -165,10 +178,10 @@ export const GoalBottomSheet = forwardRef<BottomSheet, GoalBottomSheetProps>(
                             <Pressable
                                 style={styles.shareButton}
                                 onPress={() => {
-                                    const deepLink = `stashai://join-goal/${createdInviteCode}`;
+                                    const shareUrl = buildInviteUrl('goal', createdInviteCode);
                                     Share.share({
-                                        message: `Join my "${name}" savings goal on Stash! 🎯\n\nUse invite code: ${createdInviteCode}\n\nOr tap to join directly: ${deepLink}`,
-                                        url: deepLink,
+                                        message: `Join my "${name}" savings goal on Stash! 🎯\n\nUse invite code: ${createdInviteCode}\n\nOr tap to join directly: ${shareUrl}`,
+                                        url: shareUrl,
                                     });
                                 }}
                             >
@@ -327,6 +340,21 @@ export const GoalBottomSheet = forwardRef<BottomSheet, GoalBottomSheetProps>(
                             />
                         </View>
                     </View>
+
+                    {/* Friend picker — only relevant once Shared Goal is on. The host
+                        owns the selected ids; on submit we send goal_invites + push. */}
+                    {isShared ? (
+                        <View style={styles.inputGroup}>
+                            <FriendPicker
+                                label="Invite friends to this goal"
+                                selectedUserIds={invitedFriendIds}
+                                onToggle={(uid) => setInvitedFriendIds((curr) =>
+                                    curr.includes(uid) ? curr.filter((x) => x !== uid) : [...curr, uid],
+                                )}
+                                emptyHint="No friends yet. You can still create the goal and share the invite code, or add friends from the Friends tab first."
+                            />
+                        </View>
+                    ) : null}
 
                     {/* Create Button */}
                     <Pressable

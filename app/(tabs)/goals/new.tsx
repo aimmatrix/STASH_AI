@@ -27,6 +27,7 @@ import { canCreateGoal, getSubscriptionStatus } from '../../../lib/subscription'
 import { supabase } from '../../../lib/supabase';
 import { Analytics } from '../../../lib/analytics';
 import { emitGoalsChanged, generateInviteCodeFallback } from '../../../lib/goals';
+import { buildInviteUrl } from '../../../lib/inviteLinks';
 
 const INPUT_ACCESSORY_ID = 'newGoalInputs';
 
@@ -205,11 +206,11 @@ export default function NewGoalScreen() {
                     <Pressable
                         style={styles.shareCodeButton}
                         onPress={() => {
-                            const deepLink = `stashai://join-goal/${createdInviteCode}`;
+                            const shareUrl = buildInviteUrl('goal', createdInviteCode);
                             Analytics.goalInviteShared({ invite_code: createdInviteCode });
                             Share.share({
-                                message: `Join my "${goalName}" savings goal on Stash! 🎯\n\nUse invite code: ${createdInviteCode}\n\nOr tap to join directly: ${deepLink}`,
-                                url: deepLink,
+                                message: `Join my "${goalName}" savings goal on Stash! 🎯\n\nUse invite code: ${createdInviteCode}\n\nOr tap to join directly: ${shareUrl}`,
+                                url: shareUrl,
                             });
                         }}
                     >

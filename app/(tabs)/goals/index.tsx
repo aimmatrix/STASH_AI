@@ -3,7 +3,7 @@ import { BottomSheetModalProvider } from '@gorhom/bottom-sheet';
 import { useFocusEffect } from '@react-navigation/native';
 import { PENDING_INVITE_KEY } from '../../join-goal/[code]';
 import * as Haptics from 'expo-haptics';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Minus, Plus, Share2, Star, Trash2, Zap } from 'lucide-react-native';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { SUPPORTED_CURRENCIES, type CurrencyCode } from '../../../constants/Currencies';
@@ -23,6 +23,7 @@ import { AddSavingsBottomSheet, AddSavingsBottomSheetRef } from '../../../compon
 import { GoalProgressCard } from '../../../components/GoalProgressCard';
 import { JoinGoalSheet, JoinGoalSheetRef } from '../../../components/JoinGoalSheet';
 import { ProPaywallModal } from '../../../components/ProPaywallModal';
+import GoalsListSkeleton from '../../../components/skeletons/GoalsListSkeleton';
 import { Goal, useGoals } from '../../../hooks/useGoals';
 import { getManualWalletBalance } from '../../../lib/wallet';
 import { confirmAction } from '../../../lib/webConfirm';
@@ -33,11 +34,12 @@ import { useFeatureNudge } from '../../../hooks/useFeatureNudge';
 import { NUDGE_KEYS } from '../../../lib/featureNudges';
 
 export default function GoalsScreen() {
-    const { goals, loading, refreshing, currencySymbol, currencyCode, refetch, addSavings, deleteGoal, setTopGoal } = useGoals();
+    const { goals, loading, refreshing, currencySymbol, currencyCode, refetch, addSavings, deleteGoal, setTopGoal, subGoalCounts } = useGoals();
     const { user } = useAuth();
     const addSavingsRef = useRef<AddSavingsBottomSheetRef>(null);
     const joinGoalSheetRef = useRef<JoinGoalSheetRef>(null);
     const router = useRouter();
+    const { openInvites: openInvitesParam } = useLocalSearchParams<{ openInvites?: string }>();
     const [walletBalance, setWalletBalance] = useState<number | undefined>(undefined);
     const [paywallVisible, setPaywallVisible] = useState(false);
     const [firstName, setFirstName] = useState<string>('');
@@ -72,7 +74,35 @@ export default function GoalsScreen() {
                     joinGoalSheetRef.current?.open(pendingCode);
                 }
             });
-        }, [refetch, user?.id])
+
+            // Open the Join Goal sheet automatically when navigated here from the
+            // InvitesBanner (route param `openInvites=1`). The sheet has a
+            // "Your invites" section at the top so the user can accept right
+            // away without typing a code. Small delay so the bottom-sheet
+            // ref's expand() method is attached by the time we call it
+            // (focus fires slightly before the BottomSheet's internal animated
+            // values finish initializing on mount).
+            if (openInvitesParam) {
+                // Poll for the JoinGoalSheet's imperative-handle ref. On RN-Web
+                // the useFocusEffect callback fires before child component refs
+                // attach, so a single fixed setTimeout misses the window.
+                // Retry every 100 ms (up to 3 s) until ref.current.open exists.
+                let attempts = 0;
+                const interval = setInterval(() => {
+                    attempts += 1;
+                    const ref = joinGoalSheetRef.current;
+                    if (ref && typeof ref.open === 'function') {
+                        clearInterval(interval);
+                        ref.open();
+                        router.setParams({ openInvites: undefined } as never);
+                    } else if (attempts >= 30) {
+                        clearInterval(interval);
+                        // Give up — leave the param so a manual tab-switch can retry.
+                    }
+                }, 100);
+                return () => clearInterval(interval);
+            }
+        }, [refetch, user?.id, openInvitesParam, router])
     );
 
     const handleGoalPress = (goal: Goal) => {
@@ -184,11 +214,7 @@ export default function GoalsScreen() {
     };
 
     if (loading) {
-        return (
-            <View style={styles.loadingContainer}>
-                <ActivityIndicator size="large" color="#10B981" />
-            </View>
-        );
+        return <GoalsListSkeleton />;
     }
 
     return (
@@ -282,6 +308,18 @@ export default function GoalsScreen() {
                                             onPress={() => handleGoalPress(goal)}
                                             accessibilityLabel={`${goal.name}. ${goal.is_shared ? 'Tap to view group' : 'Tap to add a custom amount'}`}
                                         />
+
+                                        {/* Sub-goal count indicator (phase 02-14) — small pill shown
+                                            beneath the goal card when this top-level goal has any
+                                            sub-goals nested under it. Sub-goals themselves are filtered
+                                            out of the top-level list inside useGoals. */}
+                                        {(subGoalCounts?.[goal.id] ?? 0) > 0 ? (
+                                            <View style={styles.subGoalBadge}>
+                                                <Text style={styles.subGoalBadgeText}>
+                                                    {subGoalCounts[goal.id]} sub-goal{subGoalCounts[goal.id] === 1 ? '' : 's'}
+                                                </Text>
+                                            </View>
+                                        ) : null}
 
                                         {/* FIX (BUG-26-10): Quick Add row is shown for BOTH shared and
                                             personal goals. addSavings resolves to the correct RPC under
@@ -637,6 +675,20 @@ const styles = StyleSheet.create({
     sharedBadgeText: {
         fontSize: 12,
         color: '#10B981',
+        fontFamily: 'Inter_600SemiBold',
+    },
+    subGoalBadge: {
+        alignSelf: 'flex-start',
+        paddingHorizontal: 8,
+        paddingVertical: 2,
+        borderRadius: 6,
+        backgroundColor: 'rgba(16, 185, 129, 0.15)',
+        marginTop: 4,
+    },
+    subGoalBadgeText: {
+        color: '#10B981',
+        fontSize: 11,
+        fontWeight: '600',
         fontFamily: 'Inter_600SemiBold',
     },
 });
