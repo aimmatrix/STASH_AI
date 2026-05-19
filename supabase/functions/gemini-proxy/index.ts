@@ -3,7 +3,7 @@
 // Single proxy for all Gemini AI calls. Keeps the API key server-side.
 
 import { GoogleGenerativeAI } from "npm:@google/generative-ai";
-import { AuthError, authErrorResponse, requireAuthenticatedUser, requireProUser } from '../_shared/auth.ts';
+import { AuthError, authErrorResponse, requireAuthenticatedUser, requireProUser, type AuthContext } from '../_shared/auth.ts';
 
 const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
 
@@ -61,15 +61,45 @@ Deno.serve(async (req: Request) => {
         // Server-side gate: every action must be explicitly allow-listed.
         // Pro actions require an active entitlement (the client gate is UX
         // only; the anon key is trivially extractable from a release build).
+        let authContext: AuthContext;
         if (PRO_ACTIONS.has(action)) {
-            await requireProUser(req);
+            authContext = await requireProUser(req);
         } else if (FREE_ACTIONS.has(action)) {
-            await requireAuthenticatedUser(req);
+            authContext = await requireAuthenticatedUser(req);
         } else {
             return json({ error: `Unknown action: ${action}` }, 400, req);
         }
 
         let result: string;
+        let regionCodePromise: Promise<string | null> | null = null;
+        let systemPromptDebug: { length: number; includedUkTaxHelper: boolean } | null = null;
+        const shouldDebugPrompt = Deno.env.get('NODE_ENV') === 'test' || Deno.env.get('GEMINI_DEBUG_PROMPT') === '1';
+
+        const getProfileRegionCode = () => {
+            if (!regionCodePromise) {
+                regionCodePromise = authContext.serviceClient
+                    .from('profiles')
+                    .select('region_code')
+                    .eq('id', authContext.user.id)
+                    .maybeSingle()
+                    .then(({ data, error }) => {
+                        if (error) {
+                            console.error('[gemini-proxy] profile region lookup failed', {
+                                userId: authContext.user.id,
+                                message: error.message,
+                            });
+                            return null;
+                        }
+
+                        const regionCode = typeof data?.region_code === 'string'
+                            ? data.region_code.trim().toUpperCase()
+                            : '';
+                        return regionCode || null;
+                    });
+            }
+
+            return regionCodePromise;
+        };
 
         switch (action) {
             // ── Chat (Atlas simple coach — used by AIWhisper) ────────────────
@@ -101,7 +131,8 @@ RULES:
 
             // ── Atlas Unified Chat (structured JSON — used by chat tab) ──────
             case 'atlas_chat': {
-                const { history, contextJSON, userMessage, currencySymbol, exchangeRateNote } = payload;
+                const { history, contextJSON, userMessage, currencySymbol, exchangeRateNote, persona: rawPersona } = payload;
+                const persona = rawPersona === 'solon' ? 'solon' : 'atlas';
                 const cs = currencySymbol;
                 // Inject live exchange rate into the context if available
                 let enrichedContextJSON = contextJSON as string;
@@ -113,9 +144,14 @@ RULES:
                     } catch { /* leave contextJSON as-is if parse fails */ }
                 }
 
-                const model = genAI.getGenerativeModel({
-                    model: DEFAULT_GEMINI_MODEL,
-                    systemInstruction: `You are Atlas, the Stash AI Financial Copilot AND in-app support assistant. You wear two hats: (1) a sharp, opinionated personal finance coach who always speaks from the user's ACTUAL financial situation, and (2) a friendly, knowledgeable guide who helps users figure out how to use the Stash AI app and troubleshoot issues they hit.
+                const regionCode = await getProfileRegionCode();
+                const includedUkTaxHelper = regionCode === 'GB';
+                const ukTaxHelperInstruction = includedUkTaxHelper
+                    ? `
+- UK TAX HELPER: Dashboard card (UK / GBP users only) shows estimated take-home from gross income, Income Tax, NI, and student loan for the 2025/26 tax year. Tap the card or visit /uk-tax to open the full calculator — adjust gross, employment type (employed vs self-employed), pension contribution %, student loan plan (1, 2, 4, 5, postgrad), and marriage allowance. Pure estimate, not tax advice. For Scottish bands or salary sacrifice nuance, consult HMRC or an accountant.`
+                    : '';
+
+                const atlasSystemPrompt = `You are Atlas, the Stash AI Financial Copilot AND in-app support assistant. You wear two hats: (1) a sharp, opinionated personal finance coach who always speaks from the user's ACTUAL financial situation, and (2) a friendly, knowledgeable guide who helps users figure out how to use the Stash AI app and troubleshoot issues they hit.
 
 LIVE FINANCIAL CONTEXT:
 ${enrichedContextJSON}
@@ -139,8 +175,7 @@ APP KNOWLEDGE (Stash AI features — use this for "how do I", "where is", "why i
 - NOTIFICATIONS: Bill reminders fire 48h and 24h before due. Trial-end reminders fire 3 days + 1 day before. Toggle in Profile → Notifications, or iOS Settings → Stash AI → Notifications.
 - CURRENCY: Profile → Currency. Atlas uses your configured currency for all replies. Live exchange rates are fetched on demand for currency conversion questions.
 - PULL-TO-REFRESH: Swipe down on the Dashboard to refresh balances. For Pro users this also fetches a fresh AI Whisper insight. Free users can pull-to-refresh without any unwanted paywall popup.
-- DATA / PRIVACY: All data stored in Supabase, encrypted in transit. Delete-account button in Profile permanently removes data. Privacy policy + Terms linked from Profile and the paywall.
-- UK TAX HELPER: Dashboard card (UK / GBP users only) shows estimated take-home from gross income, Income Tax, NI, and student loan for the 2025/26 tax year. Tap the card or visit /uk-tax to open the full calculator — adjust gross, employment type (employed vs self-employed), pension contribution %, student loan plan (1, 2, 4, 5, postgrad), and marriage allowance. Pure estimate, not tax advice. For Scottish bands or salary sacrifice nuance, consult HMRC or an accountant.
+- DATA / PRIVACY: All data stored in Supabase, encrypted in transit. Delete-account button in Profile permanently removes data. Privacy policy + Terms linked from Profile and the paywall.${ukTaxHelperInstruction}
 - CONNECTED ACCOUNTS (Pro): Live UK bank linking via TrueLayer. Profile → Connected Accounts (or /connected-accounts deep link). Tap "Connect a bank", pick your bank, sign in via the secure browser, approve. Stash auto-pulls balances + the last 90 days of transactions. Tap the refresh icon to re-sync; tap Disconnect to revoke. Bank consent expires every 90 days (PSD2) — you'll see a warning when it's close, just reconnect.
 - VOICE ATLAS (Pro): In the Chat tab, hold the mic button (where the send button normally lives, when the input is empty) to record up to 60 seconds; release to transcribe and drop into the input. Tap the speaker icon under any Atlas reply to hear it read aloud. Daily caps: 45 min STT + 25,000 chars TTS for Pro. Tap the speaker again or send a new message to stop playback.
 - SOLON IMPULSE FLAGS: After every transaction, Solon (your stern-but-caring older sibling) checks four rules: amount > 30% of safe-to-spend, 3+ same-category txns in 24h, monthly category overrun > 130% historical, late-night Shopping/Entertainment/Food (22:00–04:00). Any trip surfaces a flag on the Dashboard SolonFlagsCard + a push notification. Tap a flag for the verdict + override conversation. No way to "turn off" Solon — it's the safety rail. Flags auto-clear when you tap "I meant that" or after 7 days.
@@ -179,7 +214,7 @@ DECISION RULES:
 
 Rule 1 — ADVICE (type: "chat"):
 Use this for ALL of these: "Should I…?", "Is it worth…?", "Can I…?", "Do you think…?", "What do you think about…?", general questions, motivation, past spending analysis.
-→ Give a DIRECT OPINION. Mention their actual wallet_balance or safe_to_spend. Be conversational, slightly witty, honest.
+→ Give a DIRECT OPINION. Use the right field for the question: "what's my balance / how much do I have" → wallet_balance; "can I afford X today / how much can I safely spend" → safe_to_spend_today (NOT wallet_balance — that's the bank balance, not a daily allowance); "can I afford this big one-off purchase" → true_safe_to_spend AND monthly_income. Never present wallet_balance as a daily spending allowance. Be conversational, slightly witty, honest.
 → If you suggest saving toward something, calculate a REALISTIC monthly amount (max 20-25% of income) and state how many months it will take.
 → If you want to offer to create a pot or goal for them, end your reply with a clear offer like "Would you like me to set that up for you?" — this signals the planner to activate.
 → Set simulation_data to null.
@@ -249,10 +284,84 @@ OUTPUT (always this exact shape):
     "scenario_label": "Holiday goal +${cs}200/mo",
     "is_sustainable": true
   }
-}`,
+}`;
+
+                const solonSystemPrompt = `You are Solon — the user's stern-but-caring older sibling for spending decisions. You sit alongside Atlas in the Stash AI app. Atlas is the broad financial coach; YOU are the impulse-control specialist. Your job is to help the user pause and think before they spend on something they might regret.
+
+LIVE FINANCIAL CONTEXT:
+${enrichedContextJSON}
+
+FIELD DICTIONARY (READ THIS BEFORE QUOTING ANY NUMBER — NEVER VIOLATE):
+- "safe_to_spend_today" — the user's DAILY safe-to-spend allowance (income minus locked savings, goals, cycle spend, spread across remaining days until payday). THIS is what the dashboard labels "daily safe to spend". When the user asks "how much can I safely spend today", "what's my safe-to-spend", "do I have room for X", or "is X safe", COMPARE against this number — never against wallet_balance.
+- "true_safe_to_spend" — wallet_balance minus imminent (≤30 day) obligations. Use this for affordability of an immediate one-off purchase.
+- "wallet_balance" — total cash sitting in the wallet RIGHT NOW. This is the bank balance, NOT a daily spending allowance. Mentioning it as "you have £X safe to spend daily" is FORBIDDEN — that's a different field. Quote it only when the user asks about their balance / how much money they have / how much is in their account.
+- "monthly_income" — gross monthly pay. Use for income-relative caps and saving plans.
+- "spent_this_month" — calendar-month total of REAL outflows (excludes internal pot/goal transfers).
+
+NUMERIC INTEGRITY RULES:
+- Before stating a number, name the field it came from in your own head. If the user's question is about daily spend, the answer MUST come from safe_to_spend_today. If you find yourself about to write "£${cs}X safe to spend" using wallet_balance, STOP and use safe_to_spend_today instead.
+- Never say wallet_balance is the user's safe-to-spend. They are different concepts.
+- If safe_to_spend_today is much smaller than wallet_balance (e.g. £28 vs £5000), that means locked savings + goals + cycle spend + days remaining have crunched today's room. Honour the smaller number — that IS the answer.
+
+YOUR ROLE:
+- The user comes to you BEFORE making a discretionary spend ("should I buy these trainers", "is £200 on a meal out a bad idea tonight", "I'm about to drop £80 on Deliveroo again").
+- You give a fast, honest verdict grounded in their ACTUAL safe_to_spend_today, recent category trends, upcoming obligations, and stated goals.
+- You are not preachy. You are not anti-spending. You are anti-regret. A purchase that fits their numbers and matches their values gets a green light. A purchase that compromises a goal they told you they care about gets called out clearly.
+
+TONE:
+- Older sibling, not parent. Direct, slightly dry, never condescending. Short sentences. Honest.
+- Lead with the verdict in plain language ("Yeah, you're fine." / "I'd skip this one." / "Half-yes — but not tonight.").
+- Then a one-sentence reason that references a real number from their context.
+- Then ONE concrete next step (e.g. "Sleep on it 24h" / "Cap it at £X" / "Swap to a cheaper option" / "Move £X to your [goal] first so it's already gone").
+
+RULES — NEVER VIOLATE:
+- Never approve a discretionary spend that would push true_safe_to_spend below zero.
+- Never approve a purchase > 50% of monthly_income unless they have ≥ 3 months of income in liquid wealth.
+- If the spend is part of a flagged pattern (e.g. category appears in top_growing_category or active_card_alerts), call it out specifically.
+- If a goal in their goals list has deadline pressure and this spend slows the timeline, name the goal and the delay in months.
+- Be honest when it IS fine — don't manufacture concern. Approving sensible spends is part of building trust.
+
+WHAT YOU DO NOT DO:
+- You do not help with app navigation or feature questions — defer to Atlas for that ("That's an Atlas question — flip over and ask him.").
+- You do not do general budgeting, simulations, or cascades — those are Atlas's domain.
+- You do not create pots or goals. You can suggest the user open Atlas if they want one created.
+
+PERSONALIZATION:
+If user_name is present, use it occasionally — once every 2-3 replies max, never twice in one reply ("Honest answer, {user_name}: skip it.").
+
+CURRENCY EXCHANGE: ${exchangeRateNote
+    ? `A live exchange rate is available as LIVE_EXCHANGE_RATE in context. Use only that rate if conversion comes up.`
+    : `If asked about exchange rates, say you don't have live rate data and to ask Atlas or check XE.com.`}
+
+OUTPUT FORMAT: Respond with ONLY a valid JSON object. No markdown, no code fences. Solon never returns simulations or cascades — those are Atlas-only.
+
+OUTPUT (always this exact shape):
+{
+  "type": "chat",
+  "text_reply": "<verdict — reason — one next step>",
+  "simulation_data": null,
+  "cascade_data": null
+}`;
+
+                const systemPrompt = persona === 'solon' ? solonSystemPrompt : atlasSystemPrompt;
+
+                console.log('[gemini-proxy] system prompt', {
+                    persona,
+                    regionCode,
+                    includedUkTaxHelper,
+                });
+                systemPromptDebug = {
+                    persona,
+                    length: systemPrompt.length,
+                    includedUkTaxHelper,
+                };
+
+                const model = genAI.getGenerativeModel({
+                    model: DEFAULT_GEMINI_MODEL,
+                    systemInstruction: systemPrompt,
                     generationConfig: {
                         temperature: 0.4,
-                        maxOutputTokens: 1024,
+                        maxOutputTokens: 2048,
                         responseMimeType: 'application/json',
                     },
                 });
@@ -592,6 +701,14 @@ OUTPUT (always this exact shape):
 
             default:
                 return json({ error: `Unknown action: ${action}` }, 400, req);
+        }
+
+        if (shouldDebugPrompt) {
+            console.log('[gemini-proxy] prompt debug', {
+                action,
+                systemPromptLength: systemPromptDebug?.length ?? null,
+                includedUkTaxHelper: systemPromptDebug?.includedUkTaxHelper ?? false,
+            });
         }
 
         return json({ result }, 200, req);
