@@ -1,201 +1,260 @@
 <!DOCTYPE html>
-<html lang="en">
+<html class="dark" lang="en">
 <head>
 <meta charset="utf-8" />
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
-<title>You've been invited &mdash; Stash AI</title>
-<meta name="description" content="Open this invite in Stash AI." />
-<meta property="og:title" content="You've been invited to Stash AI" />
-<meta property="og:description" content="Tap to open this invite in the app." />
+<meta content="width=device-width, initial-scale=1.0" name="viewport" />
+<title>You've been added to a bill — Stash AI</title>
+<meta name="description" content="Open Stash AI to view and settle this split bill. Read-only by default. Payment only when you tap Pay." />
+<link rel="canonical" href="https://stash.astraai.co.uk/join/" />
+<meta name="theme-color" content="#111827" />
+<meta name="robots" content="noindex" />
+
 <meta property="og:type" content="website" />
-<meta name="theme-color" content="#10B981" />
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%92%9A%3C/text%3E%3C/svg%3E" />
+<meta property="og:title" content="You've been added to a bill — Stash AI" />
+<meta property="og:description" content="Open Stash AI to view and settle." />
+<meta property="og:image" content="https://stash.astraai.co.uk/og-image.png" />
+<meta property="og:site_name" content="Stash AI" />
+<meta name="twitter:card" content="summary_large_image" />
+
+<meta name="apple-itunes-app" content="app-id=6760971684" />
+
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<link href="https://fonts.googleapis.com" rel="preconnect" />
+<link crossorigin="" href="https://fonts.gstatic.com" rel="preconnect" />
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;900&amp;display=swap" rel="stylesheet" />
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet" />
+
+<script id="tailwind-config">
+  tailwind.config = {
+    darkMode: "class",
+    theme: {
+      extend: {
+        colors: {
+          "surface-bg": "#111827",
+          "surface-container": "#1F2937",
+          "surface-container-high": "#232a3a",
+          "surface-container-highest": "#2e3545",
+          "surface-container-low": "#141b2b",
+          "surface-container-lowest": "#070e1d",
+          "surface-bright": "#323949",
+          "surface-dim": "#0c1322",
+          "background": "#0c1322",
+          "on-surface": "#dce2f7",
+          "on-surface-variant": "#bbcabf",
+          "text-primary": "#F9FAFB",
+          "text-secondary": "#9CA3AF",
+          "border-muted": "#374151",
+          "primary": "#4edea3",
+          "primary-container": "#10B981",
+          "on-primary": "#003824",
+          "on-primary-container": "#00422b",
+          "success": "#10B981",
+          "secondary": "#ffb95f",
+          "sunset-start": "#F59E0B",
+          "sunset-end": "#EF4444",
+          "error": "#ffb4ab"
+        },
+        borderRadius: { DEFAULT: "0.5rem", lg: "1rem", xl: "1.5rem", full: "9999px" },
+        spacing: { "stack-sm": "8px", "stack-md": "16px", "stack-lg": "32px", "gutter": "16px", "container-margin": "24px" },
+        fontFamily: {
+          "display-lg": ["Inter"], "headline-lg": ["Inter"], "headline-lg-mobile": ["Inter"],
+          "body-lg": ["Inter"], "body-md": ["Inter"], "label-sm": ["Inter"]
+        },
+        fontSize: {
+          "display-lg": ["48px", { lineHeight: "1.1", letterSpacing: "-0.02em", fontWeight: "700" }],
+          "headline-lg": ["32px", { lineHeight: "1.2", letterSpacing: "-0.01em", fontWeight: "600" }],
+          "headline-lg-mobile": ["24px", { lineHeight: "1.2", letterSpacing: "-0.01em", fontWeight: "600" }],
+          "body-lg": ["18px", { lineHeight: "1.6", fontWeight: "400" }],
+          "body-md": ["16px", { lineHeight: "1.5", fontWeight: "400" }],
+          "label-sm": ["12px", { lineHeight: "1", letterSpacing: "0.05em", fontWeight: "600" }]
+        }
+      }
+    }
+  };
+</script>
 <style>
-  :root { color-scheme: light dark; }
-  * { box-sizing: border-box; }
-  html, body { margin: 0; padding: 0; }
-  body {
-    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, system-ui, sans-serif;
-    background: #0B1612;
-    color: #E5F2EC;
-    min-height: 100vh;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    padding: 32px 20px;
-    text-align: center;
-    line-height: 1.5;
+  body { background-color: #111827; }
+  .material-symbols-outlined { font-variation-settings: 'FILL' 0, 'wght' 300, 'GRAD' 0, 'opsz' 24; }
+  .fill-icon { font-variation-settings: 'FILL' 1; }
+  .sunset-glow {
+    position: absolute;
+    width: 320px; height: 320px;
+    background: radial-gradient(circle, rgba(245,158,11,0.18) 0%, rgba(239,68,68,0) 70%);
+    border-radius: 50%;
+    z-index: 0;
+    pointer-events: none;
   }
-  .logo {
-    width: 64px; height: 64px;
-    background: #10B981;
-    border-radius: 16px;
-    display: grid; place-items: center;
-    font-size: 32px;
-    margin-bottom: 20px;
-    box-shadow: 0 12px 40px rgba(16, 185, 129, 0.35);
-  }
-  h1 {
-    font-size: clamp(22px, 4vw, 30px);
-    font-weight: 700;
-    letter-spacing: -0.02em;
-    margin: 0 0 8px;
-  }
-  p.subtitle {
-    color: #9FB6AB;
-    margin: 0 0 28px;
-    font-size: 16px;
-    max-width: 420px;
-  }
-  .code-card {
-    background: #131F1A;
-    border: 1px solid #1F2D26;
-    border-radius: 16px;
-    padding: 20px 24px;
-    margin-bottom: 28px;
-    min-width: 260px;
-  }
-  .code-label {
-    font-size: 12px;
-    text-transform: uppercase;
-    letter-spacing: 0.08em;
-    color: #5F726A;
-    margin-bottom: 8px;
-  }
-  .code-value {
-    font-size: clamp(28px, 6vw, 36px);
-    font-weight: 700;
-    letter-spacing: 0.12em;
-    color: #10B981;
-    font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
-  }
-  .open-app {
-    display: inline-block;
-    background: #10B981;
-    color: #051310;
-    text-decoration: none;
-    padding: 14px 28px;
-    border-radius: 12px;
-    font-weight: 700;
-    font-size: 16px;
-    margin-bottom: 24px;
-    box-shadow: 0 8px 24px rgba(16, 185, 129, 0.3);
-  }
-  .open-app:hover { background: #0FA372; }
-  .stores {
-    display: flex;
-    gap: 12px;
-    flex-wrap: wrap;
-    justify-content: center;
-    margin-bottom: 24px;
-  }
-  .store {
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
-    padding: 12px 20px;
-    border-radius: 12px;
-    background: #131F1A;
-    border: 1px solid #1F2D26;
-    color: #E5F2EC;
-    text-decoration: none;
-    font-weight: 600;
-    font-size: 14px;
-  }
-  a.store:hover { background: #1A2922; }
-  .store.coming-soon { opacity: 0.45; cursor: not-allowed; }
-  .help {
-    color: #5F726A;
-    font-size: 13px;
-    max-width: 360px;
-    margin: 0;
-  }
-  footer {
-    margin-top: 36px;
-    font-size: 12px;
-    color: #5F726A;
-  }
-  footer a { color: #9FB6AB; text-decoration: none; }
+  .focus-ring:focus-visible { outline: 2px solid #10B981; outline-offset: 2px; }
 </style>
 </head>
-<body>
-  <div class="logo">&#128154;</div>
-  <h1 id="title">You've been invited</h1>
-  <p class="subtitle" id="subtitle">Open Stash AI to join.</p>
+<body class="bg-surface-bg text-text-primary min-h-screen flex flex-col font-body-md antialiased selection:bg-success/30">
 
-  <div class="code-card">
-    <div class="code-label">Invite code</div>
-    <div class="code-value" id="code">&mdash;</div>
+<main class="flex-grow flex items-center justify-center p-container-margin relative overflow-hidden">
+  <div class="sunset-glow top-1/4 left-1/2 -translate-x-1/2 -translate-y-1/2"></div>
+
+  <div class="w-full max-w-md z-10 space-y-stack-lg">
+
+    <!-- Header -->
+    <div class="text-center space-y-stack-sm flex flex-col items-center">
+      <div class="relative w-24 h-24 mb-stack-md flex items-center justify-center rounded-full bg-surface-container border border-border-muted">
+        <span class="material-symbols-outlined text-primary text-[44px]" aria-hidden="true">receipt_long</span>
+      </div>
+      <h1 class="font-headline-lg-mobile md:font-headline-lg text-text-primary" id="headline">You've been added to a bill.</h1>
+      <p class="font-body-lg text-text-secondary" id="subhead">Open Stash AI to view and settle.</p>
+    </div>
+
+    <!-- Code Card -->
+    <div class="bg-surface-container rounded-xl p-stack-md border border-border-muted shadow-lg shadow-surface-bg/50">
+      <div class="flex items-center justify-between">
+        <div>
+          <p class="font-label-sm text-text-secondary uppercase mb-1">Invite Code</p>
+          <p class="font-mono text-2xl font-bold tracking-widest text-text-primary" id="invite-code-display">——————</p>
+        </div>
+        <button aria-label="Copy code" class="w-10 h-10 rounded-full flex items-center justify-center hover:bg-surface-container-highest transition-colors text-text-secondary hover:text-text-primary focus-ring" id="copy-btn">
+          <span class="material-symbols-outlined text-[20px]" aria-hidden="true">content_copy</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- Preview Card (hidden until a public preview endpoint exists; do NOT show placeholder data) -->
+    <div class="bg-surface-container-low rounded-xl p-stack-md border border-border-muted hidden" id="preview-card">
+      <p class="font-label-sm text-text-secondary uppercase mb-2">Preview</p>
+      <div class="flex items-start justify-between">
+        <div>
+          <p class="font-body-md text-text-primary font-medium" id="preview-title">—</p>
+          <p class="font-label-sm text-text-secondary mt-1" id="preview-host">—</p>
+        </div>
+        <div class="text-right">
+          <p class="font-body-md text-text-primary font-medium tabular-nums" id="preview-share">—</p>
+          <p class="font-label-sm text-text-secondary mt-1 tabular-nums" id="preview-total">—</p>
+        </div>
+      </div>
+    </div>
+
+    <!-- CTA -->
+    <div class="space-y-stack-sm text-center">
+      <button class="w-full bg-success hover:brightness-110 text-on-primary-container font-body-md font-semibold py-3 px-6 rounded-lg transition-all duration-150 active:scale-[0.98] flex items-center justify-center gap-2 shadow-sm shadow-success/20 focus-ring" id="open-app-btn">
+        Open in Stash AI
+        <span class="material-symbols-outlined text-[18px]" aria-hidden="true">open_in_new</span>
+      </button>
+      <div class="flex items-center justify-center gap-stack-sm mt-stack-md">
+        <a href="https://apps.apple.com/app/id6760971684" rel="noopener" class="bg-surface-container border border-border-muted rounded-lg py-2 px-4 flex items-center gap-2 hover:bg-surface-container-highest transition-colors focus-ring">
+          <span class="material-symbols-outlined text-text-primary text-[20px]" aria-hidden="true">apple</span>
+          <span class="text-left leading-none">
+            <span class="text-[10px] text-text-secondary block">Download on the</span>
+            <span class="font-label-sm text-text-primary">App Store</span>
+          </span>
+        </a>
+        <span class="bg-surface-container/50 border border-border-muted/50 rounded-lg py-2 px-4 flex items-center gap-2 opacity-60 cursor-not-allowed" aria-disabled="true">
+          <span class="material-symbols-outlined text-text-secondary text-[20px]" aria-hidden="true">android</span>
+          <span class="text-left leading-none">
+            <span class="text-[10px] text-text-secondary block">Coming Soon</span>
+            <span class="font-label-sm text-text-primary">Google Play</span>
+          </span>
+        </span>
+      </div>
+    </div>
+
+    <!-- Trust strip -->
+    <div class="flex flex-wrap justify-center gap-2 pt-stack-md">
+      <span class="inline-flex items-center px-2 py-1 rounded-full bg-surface-container-low border border-border-muted/50 font-label-sm text-text-secondary text-[10px]">
+        <span class="material-symbols-outlined text-[12px] mr-1" aria-hidden="true">visibility_off</span>
+        Read-only by default
+      </span>
+      <span class="inline-flex items-center px-2 py-1 rounded-full bg-surface-container-low border border-border-muted/50 font-label-sm text-text-secondary text-[10px]">
+        <span class="material-symbols-outlined text-[12px] mr-1" aria-hidden="true">touch_app</span>
+        Payment only when YOU tap Pay
+      </span>
+      <span class="inline-flex items-center px-2 py-1 rounded-full bg-surface-container-low border border-border-muted/50 font-label-sm text-text-secondary text-[10px]">
+        <span class="material-symbols-outlined text-[12px] mr-1" aria-hidden="true">account_balance</span>
+        UK Open Banking via TrueLayer
+      </span>
+    </div>
+
   </div>
+</main>
 
-  <a class="open-app" id="openApp" href="#">Open in Stash AI</a>
-
-  <div class="stores">
-    <a class="store" href="https://apps.apple.com/app/id6760971684" rel="noopener">App Store</a>
-    <span class="store coming-soon" aria-disabled="true">Google Play &middot; soon</span>
-  </div>
-
-  <p class="help">Don't have the app yet? Install it, sign in, then enter the code above on the Join screen.</p>
-
-  <footer>
-    <a href="/">Stash AI</a> &middot; <a href="/privacy">Privacy</a> &middot; <a href="/terms">Terms</a>
-  </footer>
+<footer class="w-full px-container-margin py-stack-lg max-w-[1200px] mx-auto flex flex-col md:flex-row justify-between items-start gap-stack-lg bg-surface-container-lowest border-t border-border-muted">
+  <div class="font-headline-lg text-headline-lg font-black text-on-surface">Stash AI</div>
+  <nav class="flex flex-wrap gap-4 font-label-sm text-label-sm">
+    <a class="text-on-surface-variant hover:text-primary transition-colors focus-ring rounded" href="/">Home</a>
+    <a class="text-on-surface-variant hover:text-primary transition-colors focus-ring rounded" href="https://diamond-canid-0ba.notion.site/Stash-AI-Privacy-Policy-31ede97f6717809591a6c8130deef04a?pvs=73" rel="noopener">Privacy</a>
+    <a class="text-on-surface-variant hover:text-primary transition-colors focus-ring rounded" href="https://diamond-canid-0ba.notion.site/Terms-of-Service-33dde97f67178083bb28cef2b2ae5446?pvs=73" rel="noopener">Terms</a>
+    <a class="text-on-surface-variant hover:text-primary transition-colors focus-ring rounded" href="mailto:support@astraai.co.uk">Support</a>
+  </nav>
+  <div class="font-label-sm text-label-sm text-text-secondary">© 2026 Stash AI. Made in the UK.</div>
+</footer>
 
 <script>
   (function () {
-    // Path patterns this page handles:
-    //   /join/<CODE>        (canonical Universal Link)
-    //   /join/<CODE>?k=split|goal
-    //
-    // Universal Link verification (iOS/Android) opens the installed app
-    // BEFORE this HTML loads. We only reach this page when the app is NOT
-    // installed (or the user opened the link in a desktop browser).
+    // Extract <CODE> from /join/<CODE> path. Allow both upper- and mixed-case.
+    var pathMatch = window.location.pathname.match(/\/join\/([A-Za-z0-9]+)/);
+    var code = pathMatch ? pathMatch[1].toUpperCase() : '';
 
-    var path = window.location.pathname || '';
-    var match = path.match(/^\/join\/([A-Za-z0-9]{1,12})\/?$/);
-    var code = match ? match[1].toUpperCase() : null;
-
+    // Variant param. Goal invites are served by invite-goal.html via Vercel/Netlify
+    // routing — if a goal invite lands here it means routing is broken. We log it
+    // and let the page render as a split-bill landing rather than half-swap the
+    // headline + keep split-specific icon/trust copy (which would be worse than failing loud).
     var qs = new URLSearchParams(window.location.search);
-    var kind = qs.get('k'); // 'split' or 'goal'
+    var kind = qs.get('k') || 'split';
+    if (kind === 'goal') {
+      console.warn('[join.html] received ?k=goal — expected invite-goal.html. Check vercel.json / _redirects routing.');
+    }
 
     if (!code) {
-      document.getElementById('title').textContent = "Invite link not recognised";
-      document.getElementById('subtitle').textContent = "Ask the sender to share their invite again.";
-      document.querySelector('.code-card').style.display = 'none';
-      document.getElementById('openApp').style.display = 'none';
-      return;
+      document.getElementById('headline').textContent = "Invite code missing.";
+      document.getElementById('subhead').textContent = "Ask the sender to share their invite again.";
+    } else {
+      document.getElementById('invite-code-display').textContent = code;
     }
 
-    document.getElementById('code').textContent = code;
-
-    if (kind === 'split') {
-      document.getElementById('title').textContent = "You've been invited to split a bill";
-      document.getElementById('subtitle').textContent = "Open Stash AI to view and settle.";
-    } else if (kind === 'goal') {
-      document.getElementById('title').textContent = "You've been invited to a savings goal";
-      document.getElementById('subtitle').textContent = "Open Stash AI to chip in.";
+    // Cache for the App Store round-trip so the app can pick up the code post-install
+    if (code) {
+      try {
+        localStorage.setItem('pendingInviteCode', JSON.stringify({
+          code: code,
+          kind: kind,
+          timestamp: Date.now()
+        }));
+      } catch (_) { /* private mode etc. */ }
     }
 
-    // Stash the code so a future "first-launch" page in the app can pick
-    // it up via clipboard or a back-end if you add one later.
-    try {
-      localStorage.setItem('stashai:pending_invite', JSON.stringify({
-        code: code,
-        kind: kind || 'split',
-        at: Date.now()
-      }));
-    } catch (e) { /* private mode, ignore */ }
+    // Deep-link CTA
+    var openBtn = document.getElementById('open-app-btn');
+    if (openBtn) {
+      openBtn.addEventListener('click', function () {
+        if (!code) return;
+        var deepLink = 'stashai://join/' + code;
+        var storeUrl = 'https://apps.apple.com/app/id6760971684';
+        var clickedAt = Date.now();
+        // If the app is installed, the page goes to background within ~1s.
+        // We can't reliably detect that; the heuristic is "if we're still here after 1500ms, go to the store."
+        setTimeout(function () {
+          if (Date.now() - clickedAt < 2000) window.location.href = storeUrl;
+        }, 1500);
+        window.location.href = deepLink;
+      });
+    }
 
-    // Build the legacy custom-scheme URL as a fallback "Open in Stash AI"
-    // button. If the universal link already opened the app, the user never
-    // sees this page. If they're on this page, the app isn't installed
-    // (most likely), so this button is a no-op for them but will work for
-    // anyone who installs and then taps it.
-    var legacyKind = (kind === 'goal') ? 'join-goal' : 'join-split';
-    var legacyScheme = 'stashai://' + legacyKind + '/' + code;
-    document.getElementById('openApp').setAttribute('href', legacyScheme);
+    // Copy-to-clipboard
+    var copyBtn = document.getElementById('copy-btn');
+    if (copyBtn && code) {
+      copyBtn.addEventListener('click', function () {
+        navigator.clipboard.writeText(code).then(function () {
+          var icon = copyBtn.querySelector('.material-symbols-outlined');
+          if (!icon) return;
+          var original = icon.textContent;
+          icon.textContent = 'check';
+          setTimeout(function () { icon.textContent = original; }, 1500);
+        }).catch(function () { /* swallow */ });
+      });
+    }
+
+    // TODO: when a public preview endpoint exists (e.g. Vercel Edge Function calling
+    // a service-role RPC for split-bill preview), fetch and populate #preview-card,
+    // then remove the `hidden` class. Until then we never show placeholder data.
   })();
 </script>
+
 </body>
 </html>

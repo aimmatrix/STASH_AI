@@ -1,9 +1,12 @@
 // supabase/functions/truelayer-disconnect/index.ts
 //
 // Revokes a TrueLayer connection at the provider, marks the row 'revoked',
-// and clears stored tokens. Bank_accounts + linked transactions are left in
-// place so historical data stays visible (transactions.bank_account_id has
-// ON DELETE SET NULL, so cascade-deleting later still keeps history).
+// clears stored tokens, AND hides the linked bank_accounts so the dashboard
+// account carousel + Net Worth + Total Balance stop counting balances that
+// are no longer being synced. Transaction history is preserved: transactions
+// keep their bank_account_id and the bank_accounts row itself is not deleted,
+// only flagged is_hidden=true. Users who later reconnect get fresh accounts;
+// the old hidden ones stay for referential integrity on past transactions.
 //
 // Body: { connectionId: string }
 
@@ -79,6 +82,24 @@ Deno.serve(async (req: Request) => {
         if (updateErr) {
             console.error('[truelayer-disconnect] update failed:', updateErr);
             throw new Error(`Failed to mark revoked: ${updateErr.message}`);
+        }
+
+        // Hide the linked bank_accounts so they drop out of the dashboard
+        // carousel + Net Worth + Total Balance. Reads in useDashboardData
+        // already filter on is_hidden=false; flipping the flag here is what
+        // makes revoked connections stop inflating the totals. Rows are kept
+        // (not deleted) so the linked transactions retain a valid FK.
+        const { error: hideErr } = await ctx.serviceClient
+            .from('bank_accounts')
+            .update({ is_hidden: true })
+            .eq('connection_id', connectionId)
+            .eq('user_id', ctx.user.id);
+
+        if (hideErr) {
+            // Non-fatal: the connection is already revoked at the provider and
+            // in our table; leaving the accounts visible is a UX issue, not a
+            // security one. Log loudly so we notice and can backfill later.
+            console.error('[truelayer-disconnect] hide linked accounts failed:', hideErr);
         }
 
         return new Response(JSON.stringify({ ok: true }), {

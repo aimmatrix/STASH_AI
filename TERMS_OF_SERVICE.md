@@ -1,6 +1,6 @@
 # TERMS OF SERVICE
 
-Last updated March 12, 2026
+Last updated May 20, 2026
 
 ## AGREEMENT TO THESE TERMS
 
@@ -14,7 +14,7 @@ By downloading and using the App, you confirm that you have read, understood, an
 
 We may update these Terms from time to time. We will notify you of significant changes by email or via an in-app notice. Continued use of the App after changes take effect means you accept the updated Terms.
 
-**Age requirement:** The App is intended for users aged 13 and over. If you are under 18, you must have your parent or guardian's permission to use the Services.
+**Age requirement:** The App is intended for users aged **13 and over**. If you are under **18**, you must have your parent or guardian's permission to use the Services. For users in the EU/EEA, the GDPR age of digital consent varies between 13 and 16 by country; if you are below the digital-consent age in your country, a parent or guardian must consent on your behalf. We do not knowingly process the personal information of children below the applicable age — see Section 9 of our Privacy Policy.
 
 ---
 
@@ -79,11 +79,11 @@ You may enable biometric login (Face ID / Touch ID) for added security. Biometri
 
 Stash AI offers a free tier and a paid Premium subscription. Premium features require an active subscription.
 
-**Billing:** Subscriptions are billed monthly. By subscribing, you authorise us to charge your payment method automatically on a recurring basis until you cancel.
+**Billing:** Subscriptions are billed monthly or annually depending on the plan you choose. By subscribing, you authorise us to charge your payment method automatically on a recurring basis until you cancel.
 
-**Payments are processed by Stripe.** We do not store your card details. All payment data is handled securely by Stripe in accordance with their terms: https://stripe.com/legal.
+**Payments are processed by Apple In-App Purchase** (via the App Store) and managed by **RevenueCat** for entitlement tracking. We do not see or store your card details — all payment information is handled by Apple in accordance with their privacy policy: https://www.apple.com/legal/privacy/.
 
-**Accepted payment methods:** Visa, Mastercard, American Express. All charges are in Great British Pounds (£).
+**Accepted payment methods:** Any payment method supported by your Apple ID for In-App Purchases. Prices are displayed in your local currency where supported by Apple.
 
 **Price changes:** We may change subscription prices from time to time. We will give you advance notice before any price change takes effect. Continued use after the effective date constitutes acceptance of the new price.
 
@@ -146,10 +146,15 @@ The App integrates with the following third-party services to function:
 
 | Service | Purpose |
 |---|---|
-| Supabase | Secure data storage and authentication |
-| Stripe | Payment processing |
-| Google Cloud AI (Gemini) | Atlas AI assistant |
+| Supabase | Secure data storage and authentication (EU — Stockholm) |
+| TrueLayer | UK FCA-regulated Open Banking — read-only bank/credit-card data + payment initiation for Split Bill / shared-goal payouts |
+| Apple In-App Purchase | Subscription payment processing |
+| RevenueCat | Subscription / entitlement management |
+| Google Cloud AI (Gemini) | Atlas AI assistant + bank-statement analysis |
+| OpenAI (Whisper API) | Optional speech-to-text for voice input |
 | Sentry | Crash reporting and error monitoring |
+| PostHog (EU) | Product analytics |
+| Expo / EAS | Push notifications and OTA updates |
 
 Your use of these services is also subject to their respective terms and privacy policies. We are not responsible for the practices of these third-party providers.
 

@@ -1,8 +1,9 @@
 import { useRouter } from 'expo-router';
-import { Users, X } from 'lucide-react-native';
-import React from 'react';
+import { Pin, Sparkles, Users, X } from 'lucide-react-native';
+import React, { useEffect, useState } from 'react';
 import {
     ActivityIndicator,
+    Alert,
     Dimensions,
     FlatList,
     Modal,
@@ -14,6 +15,8 @@ import {
 import { PieChart } from 'react-native-chart-kit';
 import { formatMoney, type CurrencyCode } from '../constants/Currencies';
 import { ActivityItem, CategorySpending } from '../hooks/useActivityFeed';
+import { useTransactionRules } from '../hooks/useTransactionRules';
+import { TidyUpSheet } from './TidyUpSheet';
 
 interface ActivityModalProps {
     visible: boolean;
@@ -37,6 +40,24 @@ export function ActivityModal({
     loading,
 }: ActivityModalProps) {
     const router = useRouter();
+    const { categories, createRule, applyRuleToHistory, getUncategorizedClusters } = useTransactionRules();
+    const [tidyOpen, setTidyOpen] = useState(false);
+    const [tidyCount, setTidyCount] = useState<number | null>(null);
+
+    // Probe how many merchant clusters are waiting to be categorised. We only
+    // surface the Tidy-Up CTA when there are ≥3 — the same threshold the hook
+    // uses for "worth a rule." Refreshes every time the modal opens.
+    useEffect(() => {
+        if (!visible) return;
+        let cancelled = false;
+        (async () => {
+            const cs = await getUncategorizedClusters();
+            if (cancelled) return;
+            const pending = cs.filter(c => !c.hasExistingRule).length;
+            setTidyCount(pending);
+        })();
+        return () => { cancelled = true; };
+    }, [visible, getUncategorizedClusters]);
 
     const formatDate = (dateString: string) => {
         const date = new Date(dateString);
@@ -44,6 +65,64 @@ export function ActivityModal({
             month: 'short',
             day: 'numeric',
         });
+    };
+
+    // Build a sensible auto-categorisation pattern from the item's description.
+    // Strategy: take the first significant word and append a wildcard. Falls
+    // back to the full string for one-word merchants.
+    const patternFromItem = (description: string): string => {
+        const first = description.trim().split(/\s+/)[0] ?? description;
+        if (!first || first.length < 3) return description.trim();
+        return `${first}*`;
+    };
+
+    const handlePin = (item: ActivityItem) => {
+        if (!item.category) {
+            Alert.alert('No category yet', 'Wait for this transaction to be categorised first, then try again.');
+            return;
+        }
+        const category = categories.find(c => c.name === item.category);
+        if (!category) {
+            Alert.alert('Cannot create rule', `"${item.category}" isn't in your available categories. Pick a different transaction or set this one's category manually first.`);
+            return;
+        }
+        const pattern = patternFromItem(item.description);
+
+        Alert.alert(
+            'Always categorise this?',
+            `Future transactions matching "${pattern}" will be categorised as ${item.emoji} ${item.category} automatically. We'll also update past matching transactions.`,
+            [
+                { text: 'Cancel', style: 'cancel' },
+                {
+                    text: 'Always',
+                    onPress: async () => {
+                        const rule = await createRule({
+                            match_pattern: pattern,
+                            target_category_id: category.id,
+                            priority: 10,
+                            is_active: true,
+                        });
+                        if (!rule) {
+                            // createRule already surfaced its own error via setError; show a
+                            // generic toast here so the user knows the tap didn't silently
+                            // do nothing.
+                            Alert.alert('Could not save rule', 'You may already have a rule for this pattern. Check Profile → Categorisation Rules.');
+                            return;
+                        }
+                        const updated = await applyRuleToHistory({
+                            ...rule,
+                            category_name: item.category!,
+                        });
+                        Alert.alert(
+                            'Rule saved',
+                            updated > 0
+                                ? `Updated ${updated} past transaction${updated === 1 ? '' : 's'}. Manage rules from Profile.`
+                                : 'New transactions matching this pattern will use the rule.',
+                        );
+                    },
+                },
+            ],
+        );
     };
 
     const handleSplit = (item: ActivityItem) => {
@@ -80,18 +159,32 @@ export function ActivityModal({
                     ]}>
                         {isOutflow ? '-' : '+'}{formatMoney(Math.abs(item.amount), currencyCode as CurrencyCode)}
                     </Text>
-                    {isOutflow ? (
-                        <Pressable
-                            onPress={() => handleSplit(item)}
-                            hitSlop={8}
-                            style={({ pressed }) => [styles.splitButton, pressed && styles.splitButtonPressed]}
-                            accessibilityRole="button"
-                            accessibilityLabel={`Split ${item.description}`}
-                        >
-                            <Users size={12} color="#10B981" />
-                            <Text style={styles.splitButtonText}>Split</Text>
-                        </Pressable>
-                    ) : null}
+                    <View style={styles.rowActions}>
+                        {item.type === 'transaction' && item.category ? (
+                            <Pressable
+                                onPress={() => handlePin(item)}
+                                hitSlop={8}
+                                style={({ pressed }) => [styles.pinButton, pressed && styles.splitButtonPressed]}
+                                accessibilityRole="button"
+                                accessibilityLabel={`Always categorise like ${item.description} as ${item.category}`}
+                            >
+                                <Pin size={12} color="#A78BFA" />
+                                <Text style={styles.pinButtonText}>Always</Text>
+                            </Pressable>
+                        ) : null}
+                        {isOutflow ? (
+                            <Pressable
+                                onPress={() => handleSplit(item)}
+                                hitSlop={8}
+                                style={({ pressed }) => [styles.splitButton, pressed && styles.splitButtonPressed]}
+                                accessibilityRole="button"
+                                accessibilityLabel={`Split ${item.description}`}
+                            >
+                                <Users size={12} color="#10B981" />
+                                <Text style={styles.splitButtonText}>Split</Text>
+                            </Pressable>
+                        ) : null}
+                    </View>
                 </View>
             </View>
         );
@@ -114,7 +207,12 @@ export function ActivityModal({
             <View style={styles.container}>
                 {/* Header */}
                 <View style={styles.header}>
-                    <Text style={styles.headerTitle}>Activity Feed</Text>
+                    <View style={styles.headerTitleBlock}>
+                        <Text style={styles.headerTitle}>Activity Feed</Text>
+                        <Text style={styles.headerSubtitle}>
+                            Bank purchases sync hourly. Pot moves and added expenses appear instantly.
+                        </Text>
+                    </View>
                     <Pressable onPress={onClose} style={styles.closeButton}>
                         <X color="#FFFFFF" size={24} />
                     </Pressable>
@@ -132,6 +230,26 @@ export function ActivityModal({
                         keyExtractor={(item) => item.id}
                         contentContainerStyle={styles.listContent}
                         showsVerticalScrollIndicator={false}
+                        ListHeaderComponent={
+                            tidyCount != null && tidyCount >= 3 ? (
+                                <Pressable
+                                    onPress={() => setTidyOpen(true)}
+                                    style={styles.tidyBanner}
+                                    accessibilityRole="button"
+                                    accessibilityLabel={`Open Tidy-Up sweep — ${tidyCount} merchants need a category`}
+                                >
+                                    <Sparkles size={16} color="#10B981" />
+                                    <View style={{ flex: 1 }}>
+                                        <Text style={styles.tidyBannerTitle}>
+                                            Tidy up {tidyCount} merchant{tidyCount === 1 ? '' : 's'}
+                                        </Text>
+                                        <Text style={styles.tidyBannerBody}>
+                                            Pick a category once → applies to all matching transactions.
+                                        </Text>
+                                    </View>
+                                </Pressable>
+                            ) : null
+                        }
                         ListEmptyComponent={
                             <View style={styles.emptyContainer}>
                                 <Text style={styles.emptyText}>No activity in the last 30 days</Text>
@@ -172,6 +290,12 @@ export function ActivityModal({
                     />
                 )}
             </View>
+
+            <TidyUpSheet
+                visible={tidyOpen}
+                onClose={() => setTidyOpen(false)}
+                onSaved={() => setTidyCount(0)}
+            />
         </Modal>
     );
 }
@@ -191,11 +315,22 @@ const styles = StyleSheet.create({
         borderBottomWidth: 1,
         borderBottomColor: '#1a1a1a',
     },
+    headerTitleBlock: {
+        flex: 1,
+        paddingRight: 12,
+    },
     headerTitle: {
         fontSize: 24,
         fontWeight: '700',
         color: '#FFFFFF',
         fontFamily: 'Inter_700Bold',
+    },
+    headerSubtitle: {
+        marginTop: 4,
+        fontSize: 12,
+        lineHeight: 16,
+        color: '#9CA3AF',
+        fontFamily: 'Inter_400Regular',
     },
     closeButton: {
         width: 40,
@@ -279,6 +414,52 @@ const styles = StyleSheet.create({
         fontSize: 11,
         fontWeight: '600',
         fontFamily: 'Inter_600SemiBold',
+    },
+    rowActions: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 6,
+    },
+    pinButton: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 4,
+        paddingHorizontal: 8,
+        paddingVertical: 4,
+        borderRadius: 12,
+        backgroundColor: 'rgba(167, 139, 250, 0.12)',
+        borderWidth: 1,
+        borderColor: 'rgba(167, 139, 250, 0.3)',
+    },
+    pinButtonText: {
+        color: '#A78BFA',
+        fontSize: 11,
+        fontWeight: '600',
+        fontFamily: 'Inter_600SemiBold',
+    },
+    tidyBanner: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 10,
+        padding: 12,
+        marginBottom: 16,
+        borderRadius: 10,
+        backgroundColor: 'rgba(16, 185, 129, 0.10)',
+        borderWidth: 1,
+        borderColor: 'rgba(16, 185, 129, 0.35)',
+    },
+    tidyBannerTitle: {
+        color: '#FFFFFF',
+        fontSize: 14,
+        fontWeight: '600',
+        marginBottom: 2,
+        fontFamily: 'Inter_600SemiBold',
+    },
+    tidyBannerBody: {
+        color: '#9CA3AF',
+        fontSize: 12,
+        lineHeight: 16,
+        fontFamily: 'Inter_400Regular',
     },
     amountPositive: {
         color: '#10B981',

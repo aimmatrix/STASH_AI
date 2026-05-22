@@ -3,6 +3,16 @@
 > Chronological action log. Hooks and AI append to this file automatically.
 > Old sessions are consolidated by the daemon weekly.
 
+| 23:31 | Investor first-pitch deck generated. Built `pitch-deck/build_deck.py` (~520 lines, python-pptx) producing `Stash_AI_Pitch_Deck.pptx` — 12 slides, 16:9, dark charcoal (#0A0E1A) + emerald accent (#10B981) matching the app brand. Slides: title / problem (3 pain points) / why-now (3 shifts) / 3-pillar product / live-demo path with phone placeholders / 5×7 competitive grid (vs Cleo/Monzo/Snoop/Plum) / GTM (4 quadrants) / Free vs Pro vs Future-revenue cards / pre-launch status / team + hiring plan / 3-quarter roadmap / £TBD ask with use-of-funds breakdown. Voice pulled from `DEMO_SCRIPT.md` and `APP_STORE_LISTING.md`. python-pptx installed via pip --user (lxml + XlsxWriter as deps). qlmanage rendered title slide for verification; LibreOffice not installed so other 11 slides verified by code review only. Placeholders flagged for user fill-in: founder name, contact, raise amount, traction numbers. | pitch-deck/build_deck.py, pitch-deck/Stash_AI_Pitch_Deck.pptx | 12 slides, 53kb pptx, structurally valid, title slide renders clean | ~12000 |
+
+| 01:28 | Play Store URL precondition check: `https://play.google.com/store/apps/details?id=com.ammadd04.stashai` returns HTTP 404 — Android submission has NOT yet gone live. `marketing-site/join.html:136` placeholder (`<span class="store coming-soon" aria-disabled="true">Google Play · soon</span>`) is correctly styled as deliberately disabled (not a broken anchor) — safe to leave. User chose to wait until live rather than pre-commit the canonical URL. Existing LAUNCH_CHECKLIST.md row line 93 is correctly worded; no file edit needed. Canonical replacement when live: `<a class="store" href="https://play.google.com/store/apps/details?id=com.ammadd04.stashai">Google Play</a>`. | (none — investigation only) | precondition not met; no changes made | ~600 |
+
+| 01:18 | Apple AASA validator run via Chrome MCP. **Apple's `appsearch-validation-tool` is retired** — URL 302s to developer.apple.com homepage even when signed in as `Muhammad Usman`. Pivoted to Branch's AASA Validator (https://branch.io/resources/aasa-validator/) with domain=`stash.astraai.co.uk`, Team prefix=`3SMVT3F46H`, bundle=`com.ammadd04.stashai`. All 6 checks green: valid DNS, HTTPS, no >400 errors, content-type=application/json, JSON valid, **bundle + prefix match**. Apple's swcd CDN (`app-site-association.cdn-apple.com`) was already serving byte-identical body — iOS devices already see the file. Updated LAUNCH_CHECKLIST.md to mark this row done with deprecation note on Apple's tool. | LAUNCH_CHECKLIST.md | 6/6 Branch checks green; final on-device long-press test still blocked on the EAS rebuild | ~3000 |
+
+| 01:02 | iOS Privacy alignment shipped: (1) `app.json` → `expo.ios.privacyManifests` populated with 12 collected data types (Email, Name, OtherFinancialInfo, Photos/Videos, AudioData, OtherUserContent, UserID, DeviceID, PurchaseHistory, ProductInteraction all Linked; CrashData, PerformanceData Not Linked) + `NSPrivacyTracking: false`; SDK 54's `withPrivacyInfo` plugin merges on prebuild so the config is durable. (2) `LEGAL_SUBPROCESSORS.md` adds OpenAI/Whisper row. (3) `PRIVACY_POLICY.md` adds microphone + photo-library permission disclosures, OpenAI Whisper subprocessor table row, and §5 voice-input paragraph. (4) `IOS_PRIVACY_QUESTIONNAIRE.md` §5 updated to reflect resolved state. Discovered `/ios` is gitignored so direct edits to `ios/StashAI/PrivacyInfo.xcprivacy` are wiped on prebuild — pivoted to `app.json` source-of-truth. Remaining action: re-edit App Store Connect → App Privacy to add the 7 types missing from the prior 5.1.2 response (Name, Photos/Videos, Audio Data, Other User Content, Device ID, Purchase History, Performance Data). | app.json, LEGAL_SUBPROCESSORS.md, PRIVACY_POLICY.md, IOS_PRIVACY_QUESTIONNAIRE.md, .wolf/cerebrum.md | app.json JSON valid, plutil -lint OK on local PrivacyInfo.xcprivacy, no code touched | ~6500 |
+
+| 00:49 | iOS Privacy questionnaire alignment doc: audited Sentry (no setUser → Not Linked), PostHog (identify by Supabase UUID + email, no autocapture of touch props beyond testID), TrueLayer (read-only AIS + PIS), Gemini (chat + bank-statement PDFs), RevenueCat (appUserID = user UUID), OpenAI Whisper (audio only on mic tap). Produced IOS_PRIVACY_QUESTIONNAIRE.md with 12 ASC data-type rows + tracking=NO + 4 known mismatches to fix before next submission (biggest: PrivacyInfo.xcprivacy NSPrivacyCollectedDataTypes is `<array/>` but APP_REVIEW_RESPONSE.md claims it lists 5 types — hard Apple-validator mismatch). Flagged missing subprocessor (OpenAI Whisper) and 7 ASC types not previously declared (Name, Photos/Videos, Audio Data, Other User Content, Device ID, Purchase History, Performance Data). | IOS_PRIVACY_QUESTIONNAIRE.md (new) | doc only — no code changes; no PrivacyInfo.xcprivacy or App Store Connect edits made yet | ~4500 |
+
 | 2026-05-19 | v2 launch prep: dashboard jitter root-causes fixed — (1) BalanceHeader nested horizontal ScrollView now memoized and onScroll setPageIdx is web-only (native momentum handles it), eliminating 60Hz state updates inside the parent vertical ScrollView; (2) AIWhisper useFocusEffect deps reduced to scalars + array lengths so realtime transaction inserts during bank-sync no longer re-trigger Gemini call; (3) useDashboardData realtime listener now debounces fetchData(true) over a 400ms window so a TrueLayer sync burst collapses into ONE refetch. Pre-existing test failures repaired: subscriptionDetector chain mock missing `.not()`; goalChatScreen mock missing `BookOpen`/`Bot` icons, `supabase.channel`, and `from(...).upsert`. deriveDisplayName now first-token-only when falling back from full_name/name to match the chat-bubble contract. Verified via xcodebuild MCP: clean build on iPhone 17 sim (iOS 26.4), app launched, dashboard renders all sections (Safe-to-Spend pager with 7 dots, AI Whisper, Cards, UK Tax, May Review, Cashflow, grid, Subscriptions, Split bills). | components/BalanceHeader.tsx, components/AIWhisper.tsx, hooks/useDashboardData.ts, app/goal-chat/[id].tsx, __tests__/subscriptionDetector.test.ts, __tests__/goalChatScreen.test.tsx | TS clean, 331/331 tests pass, sim build SUCCEEDED in 92s | ~14000 |
 
 | 03:14 | Task 5: Extended AuthContext with username, usernameLastChangedAt, refreshProfile | context/AuthContext.tsx | TS clean, 282 tests pass, commit 7b3052f | ~800 |
@@ -3881,3 +3891,242 @@ File ownership boundaries explicit in each prompt to prevent overlap.
 | 21:27 | Session end: 23 writes across 12 files (BalanceHeader.tsx, AIWhisper.tsx, useDashboardData.ts, subscriptionDetector.test.ts, [id].tsx) | 20 reads | ~91861 tok |
 | 22:16 | Session end: 23 writes across 12 files (BalanceHeader.tsx, AIWhisper.tsx, useDashboardData.ts, subscriptionDetector.test.ts, [id].tsx) | 20 reads | ~91861 tok |
 | 23:30 | Session end: 23 writes across 12 files (BalanceHeader.tsx, AIWhisper.tsx, useDashboardData.ts, subscriptionDetector.test.ts, [id].tsx) | 20 reads | ~91861 tok |
+| 23:42 | Session end: 23 writes across 12 files (BalanceHeader.tsx, AIWhisper.tsx, useDashboardData.ts, subscriptionDetector.test.ts, [id].tsx) | 20 reads | ~91861 tok |
+| 23:45 | Session end: 23 writes across 12 files (BalanceHeader.tsx, AIWhisper.tsx, useDashboardData.ts, subscriptionDetector.test.ts, [id].tsx) | 20 reads | ~91861 tok |
+| 23:50 | Session end: 23 writes across 12 files (BalanceHeader.tsx, AIWhisper.tsx, useDashboardData.ts, subscriptionDetector.test.ts, [id].tsx) | 20 reads | ~91861 tok |
+| 00:14 | Created APP_STORE_LISTING.md | — | ~3015 |
+| 00:15 | Edited APP_STORE_LISTING.md | 69→70 lines | ~849 |
+| 00:16 | Session end: 25 writes across 13 files (BalanceHeader.tsx, AIWhisper.tsx, useDashboardData.ts, subscriptionDetector.test.ts, [id].tsx) | 21 reads | ~98827 tok |
+| 00:20 | Edited components/DashboardTutorial.tsx | CSS: selected | ~162 |
+| 00:21 | Session end: 26 writes across 14 files (BalanceHeader.tsx, AIWhisper.tsx, useDashboardData.ts, subscriptionDetector.test.ts, [id].tsx) | 22 reads | ~101354 tok |
+| 00:25 | Session end: 26 writes across 14 files (BalanceHeader.tsx, AIWhisper.tsx, useDashboardData.ts, subscriptionDetector.test.ts, [id].tsx) | 22 reads | ~101354 tok |
+| 00:32 | Created supabase/migrations/20260519233142_wrap_auth_uid_in_select_for_perf.sql | — | ~577 |
+| 00:33 | Created supabase/migrations/20260519233334_drop_unused_transaction_search_indexes.sql | — | ~308 |
+| 00:34 | Session end: 28 writes across 16 files (BalanceHeader.tsx, AIWhisper.tsx, useDashboardData.ts, subscriptionDetector.test.ts, [id].tsx) | 22 reads | ~102302 tok |
+
+## Session: 2026-05-19 00:43
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+
+## Session: 2026-05-19 00:43
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+
+## Session: 2026-05-19 00:44
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+| 00:49 | Created IOS_PRIVACY_QUESTIONNAIRE.md | — | ~4730 |
+| 00:50 | Session end: 1 writes across 1 files (IOS_PRIVACY_QUESTIONNAIRE.md) | 13 reads | ~44785 tok |
+| 00:52 | Edited ios/StashAI/PrivacyInfo.xcprivacy | expanded (+152 lines) | ~1378 |
+| 00:52 | Edited LEGAL_SUBPROCESSORS.md | inline fix | ~7 |
+| 00:52 | Edited LEGAL_SUBPROCESSORS.md | 1→2 lines | ~212 |
+| 00:52 | Edited PRIVACY_POLICY.md | inline fix | ~7 |
+| 00:52 | Edited PRIVACY_POLICY.md | 5→7 lines | ~289 |
+| 00:52 | Edited PRIVACY_POLICY.md | 2→3 lines | ~115 |
+| 00:52 | Edited PRIVACY_POLICY.md | modified for() | ~242 |
+| 00:53 | Edited IOS_PRIVACY_QUESTIONNAIRE.md | input() → response() | ~332 |
+| 00:55 | Edited app.json | expanded (+109 lines) | ~1532 |
+| 00:55 | Edited IOS_PRIVACY_QUESTIONNAIRE.md | expanded (+6 lines) | ~155 |
+| 00:56 | Session end: 11 writes across 5 files (IOS_PRIVACY_QUESTIONNAIRE.md, PrivacyInfo.xcprivacy, LEGAL_SUBPROCESSORS.md, PRIVACY_POLICY.md, app.json) | 13 reads | ~49248 tok |
+| 01:01 | Session end: 11 writes across 5 files (IOS_PRIVACY_QUESTIONNAIRE.md, PrivacyInfo.xcprivacy, LEGAL_SUBPROCESSORS.md, PRIVACY_POLICY.md, app.json) | 13 reads | ~49248 tok |
+| 01:07 | Edited LAUNCH_CHECKLIST.md | "stash.astraai.co.uk" → "s " | ~190 |
+| 01:07 | Session end: 12 writes across 6 files (IOS_PRIVACY_QUESTIONNAIRE.md, PrivacyInfo.xcprivacy, LEGAL_SUBPROCESSORS.md, PRIVACY_POLICY.md, app.json) | 13 reads | ~49451 tok |
+| 01:13 | Session end: 12 writes across 6 files (IOS_PRIVACY_QUESTIONNAIRE.md, PrivacyInfo.xcprivacy, LEGAL_SUBPROCESSORS.md, PRIVACY_POLICY.md, app.json) | 13 reads | ~49451 tok |
+| 01:16 | Session end: 12 writes across 6 files (IOS_PRIVACY_QUESTIONNAIRE.md, PrivacyInfo.xcprivacy, LEGAL_SUBPROCESSORS.md, PRIVACY_POLICY.md, app.json) | 13 reads | ~49451 tok |
+| 01:20 | Edited LEGAL_SUBPROCESSORS.md | inline fix | ~82 |
+| 01:20 | Edited LEGAL_SUBPROCESSORS.md | inline fix | ~54 |
+| 01:20 | Edited PRIVACY_POLICY.md | 11→13 lines | ~331 |
+| 01:20 | Edited PRIVACY_POLICY.md | expanded (+12 lines) | ~374 |
+| 01:20 | Edited PRIVACY_POLICY.md | 3→3 lines | ~78 |
+| 01:20 | Edited PRIVACY_POLICY.md | 11→12 lines | ~121 |
+| 01:21 | Edited TERMS_OF_SERVICE.md | inline fix | ~7 |
+| 01:21 | Edited TERMS_OF_SERVICE.md | 5→5 lines | ~179 |
+| 01:21 | Edited TERMS_OF_SERVICE.md | 6→11 lines | ~170 |
+| 01:21 | Edited TERMS_OF_SERVICE.md | inline fix | ~134 |
+| 01:23 | Created LEGAL_REVIEW.md | — | ~3870 |
+| 01:23 | Session end: 23 writes across 8 files (IOS_PRIVACY_QUESTIONNAIRE.md, PrivacyInfo.xcprivacy, LEGAL_SUBPROCESSORS.md, PRIVACY_POLICY.md, app.json) | 14 reads | ~58678 tok |
+| 01:30 | Session end: 23 writes across 8 files (IOS_PRIVACY_QUESTIONNAIRE.md, PrivacyInfo.xcprivacy, LEGAL_SUBPROCESSORS.md, PRIVACY_POLICY.md, app.json) | 14 reads | ~58678 tok |
+| 01:31 | Created ../../../.claude/projects/-Users-ammad-Downloads-Projects-STASH-AI-main/memory/project_v2_focus.md | — | ~276 |
+| 01:31 | Edited ../../../.claude/projects/-Users-ammad-Downloads-Projects-STASH-AI-main/memory/MEMORY.md | 1→2 lines | ~83 |
+| 01:32 | Session end: 25 writes across 10 files (IOS_PRIVACY_QUESTIONNAIRE.md, PrivacyInfo.xcprivacy, LEGAL_SUBPROCESSORS.md, PRIVACY_POLICY.md, app.json) | 15 reads | ~59063 tok |
+| 01:34 | Edited LEGAL_REVIEW.md | 2→2 lines | ~181 |
+| 01:34 | Edited LEGAL_REVIEW.md | inline fix | ~90 |
+| 01:34 | Session end: 27 writes across 10 files (IOS_PRIVACY_QUESTIONNAIRE.md, PrivacyInfo.xcprivacy, LEGAL_SUBPROCESSORS.md, PRIVACY_POLICY.md, app.json) | 16 reads | ~62982 tok |
+| 01:36 | Edited marketing-site/index.html | "/privacy" → "https://diamond-canid-0ba" | ~91 |
+| 01:36 | Edited marketing-site/join.html | inline fix | ~84 |
+| 01:37 | Edited LEGAL_REVIEW.md | inline fix | ~124 |
+| 01:37 | Session end: 30 writes across 12 files (IOS_PRIVACY_QUESTIONNAIRE.md, PrivacyInfo.xcprivacy, LEGAL_SUBPROCESSORS.md, PRIVACY_POLICY.md, app.json) | 18 reads | ~65927 tok |
+| 01:41 | Session end: 30 writes across 12 files (IOS_PRIVACY_QUESTIONNAIRE.md, PrivacyInfo.xcprivacy, LEGAL_SUBPROCESSORS.md, PRIVACY_POLICY.md, app.json) | 18 reads | ~65927 tok |
+| 01:58 | Created marketing-site/DESIGN_SYSTEM.md | — | ~1236 |
+| 02:00 | Created marketing-site/index.html | — | ~4128 |
+| 02:00 | Edited marketing-site/index.html | inline fix | ~7 |
+| 02:00 | Edited marketing-site/index.html | inline fix | ~6 |
+| 02:01 | Session end: 34 writes across 13 files (IOS_PRIVACY_QUESTIONNAIRE.md, PrivacyInfo.xcprivacy, LEGAL_SUBPROCESSORS.md, PRIVACY_POLICY.md, app.json) | 20 reads | ~71688 tok |
+| 02:07 | Session end: 34 writes across 13 files (IOS_PRIVACY_QUESTIONNAIRE.md, PrivacyInfo.xcprivacy, LEGAL_SUBPROCESSORS.md, PRIVACY_POLICY.md, app.json) | 20 reads | ~71688 tok |
+| 02:25 | Created marketing-site/join.html | — | ~3605 |
+| 02:26 | Created marketing-site/invite-goal.html | — | ~3456 |
+| 02:28 | Created marketing-site/invite-friend.html | — | ~3600 |
+| 02:28 | Created marketing-site/vercel.json | — | ~291 |
+| 02:28 | Created marketing-site/_redirects | — | ~115 |
+| 02:28 | Created marketing-site/netlify.toml | — | ~337 |
+| 02:29 | Edited marketing-site/DESIGN_SYSTEM.md | expanded (+27 lines) | ~622 |
+| 02:29 | Session end: 41 writes across 18 files (IOS_PRIVACY_QUESTIONNAIRE.md, PrivacyInfo.xcprivacy, LEGAL_SUBPROCESSORS.md, PRIVACY_POLICY.md, app.json) | 26 reads | ~85004 tok |
+| 02:32 | Edited marketing-site/invite-goal.html | 9→10 lines | ~132 |
+| 02:32 | Edited marketing-site/join.html | modified if() | ~164 |
+| 02:32 | Edited marketing-site/invite-friend.html | 4→5 lines | ~154 |
+| 02:32 | Edited marketing-site/invite-friend.html | 5→3 lines | ~20 |
+| 02:32 | Session end: 45 writes across 18 files (IOS_PRIVACY_QUESTIONNAIRE.md, PrivacyInfo.xcprivacy, LEGAL_SUBPROCESSORS.md, PRIVACY_POLICY.md, app.json) | 26 reads | ~85507 tok |
+| 02:36 | Session end: 45 writes across 18 files (IOS_PRIVACY_QUESTIONNAIRE.md, PrivacyInfo.xcprivacy, LEGAL_SUBPROCESSORS.md, PRIVACY_POLICY.md, app.json) | 26 reads | ~85507 tok |
+
+## Session: 2026-05-20 02:40
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+
+## Session: 2026-05-20 02:40
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+
+## Session: 2026-05-20 13:49
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+
+## Session: 2026-05-20 13:51
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+| 14:00 | Launched iOS dev build on iPhone 17 sim (D127E655). Found 3 build blockers (CocoaPods locale, expo CLI UDID→devicectl, Sentry source-map upload). Worked around all three via `LANG=en_US.UTF-8` + Metro in BG + xcodebuildmcp `build_run_sim` with `SENTRY_DISABLE_AUTO_UPLOAD=true`. App launched at PID 5343, bundle `com.ammadd04.stashai`, home screen rendered (Daily Safe to Spend £30.36). | ios/sentry.properties, ios/StashAI.xcworkspace | success | ~6k |
+| 14:02 | Logged 3 bugs (bug-668 CocoaPods locale, bug-669 expo --device UDID, bug-670 Sentry upload). Added 2026-05-20 iOS dev-build playbook entry to cerebrum Do-Not-Repeat. | .wolf/buglog.json, .wolf/cerebrum.md | success | ~1k |
+| 14:14 | Edited components/ActivityModal.tsx | 7→12 lines | ~179 |
+| 14:14 | Edited components/ActivityModal.tsx | expanded (+11 lines) | ~107 |
+| 14:15 | Session end: 2 writes across 1 files (ActivityModal.tsx) | 8 reads | ~27117 tok |
+| 14:23 | Created lib/transactionEmoji.ts | — | ~1542 |
+| 14:23 | Edited hooks/useActivityFeed.ts | added 1 import(s) | ~55 |
+| 14:24 | Edited hooks/useActivityFeed.ts | 32→34 lines | ~546 |
+| 14:24 | Edited hooks/useActivityFeed.ts | reduced (-13 lines) | ~27 |
+| 14:26 | Edited supabase/functions/gemini-proxy/index.ts | added 2 condition(s) | ~748 |
+| 14:27 | Created lib/merchantCategoryCache.ts | — | ~637 |
+| 14:27 | Edited lib/gemini_v2.ts | added error handling | ~520 |
+| 14:27 | Edited hooks/useActivityFeed.ts | added 2 import(s) | ~107 |
+| 14:28 | Edited hooks/useActivityFeed.ts | added 1 condition(s) | ~185 |
+| 14:28 | Edited hooks/useActivityFeed.ts | added nullish coalescing | ~792 |
+| 14:29 | Edited supabase/functions/gemini-proxy/index.ts | 5→6 lines | ~103 |
+| 14:31 | Created lib/activityFeedEnrichment.ts | — | ~1007 |
+| 14:31 | Edited hooks/useActivityFeed.ts | 5→4 lines | ~78 |
+| 14:32 | Edited hooks/useActivityFeed.ts | removed 13 lines | ~10 |
+| 14:32 | Edited hooks/useActivityFeed.ts | removed 72 lines | ~27 |
+| 14:33 | Session end: 17 writes across 7 files (ActivityModal.tsx, transactionEmoji.ts, useActivityFeed.ts, index.ts, merchantCategoryCache.ts) | 15 reads | ~85783 tok |
+
+## Session: 2026-05-20 15:29
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+| 15:49 | Edited supabase/functions/truelayer-disconnect/index.ts | 8→11 lines | ~181 |
+| 15:49 | Edited supabase/functions/truelayer-disconnect/index.ts | added 1 condition(s) | ~374 |
+| 15:50 | Edited supabase/functions/_shared/trueLayerClient.ts | 2→6 lines | ~92 |
+| 15:50 | Edited supabase/functions/truelayer-auth-url/index.ts | inline fix | ~20 |
+| 15:50 | Edited supabase/functions/truelayer-auth-url/index.ts | added 2 condition(s) | ~552 |
+| 15:51 | Edited supabase/functions/truelayer-auth-url/index.ts | requireProUser() → NAME() | ~134 |
+| 15:53 | Session end: 6 writes across 2 files (index.ts, trueLayerClient.ts) | 3 reads | ~5594 tok |
+| 16:06 | Session end: 6 writes across 2 files (index.ts, trueLayerClient.ts) | 3 reads | ~5594 tok |
+| 16:24 | Edited app.config.js | expanded (+9 lines) | ~185 |
+| 16:24 | Created lib/featureFlags.ts | — | ~497 |
+| 16:24 | Edited app/connected-accounts.tsx | added 1 import(s) | ~44 |
+| 16:25 | Edited app/connected-accounts.tsx | CSS: flex | ~544 |
+| 16:25 | Edited app/connected-accounts.tsx | expanded (+11 lines) | ~161 |
+| 16:28 | Session end: 11 writes across 5 files (index.ts, trueLayerClient.ts, app.config.js, featureFlags.ts, connected-accounts.tsx) | 11 reads | ~24543 tok |
+| 16:57 | Created hooks/useTransactionRules.ts | — | ~3134 |
+| 16:58 | Created app/transaction-rules.tsx | — | ~5361 |
+| 16:59 | Edited app/(tabs)/profile.tsx | expanded (+16 lines) | ~482 |
+| 17:00 | Edited components/ActivityModal.tsx | added 1 import(s) | ~156 |
+| 17:00 | Edited components/ActivityModal.tsx | added nullish coalescing | ~968 |
+| 17:00 | Edited components/ActivityModal.tsx | expanded (+14 lines) | ~441 |
+| 17:01 | Edited components/ActivityModal.tsx | expanded (+22 lines) | ~213 |
+| 17:02 | Session end: 18 writes across 9 files (index.ts, trueLayerClient.ts, app.config.js, featureFlags.ts, connected-accounts.tsx) | 17 reads | ~71486 tok |
+| 17:24 | Edited hooks/useTransactionRules.ts | added 2 import(s) | ~230 |
+| 17:24 | Edited hooks/useTransactionRules.ts | expanded (+23 lines) | ~511 |
+| 17:25 | Edited hooks/useTransactionRules.ts | added error handling | ~1706 |
+| 17:26 | Created components/TidyUpSheet.tsx | — | ~4086 |
+| 17:26 | Edited app/transaction-rules.tsx | added 1 import(s) | ~78 |
+| 17:26 | Edited app/transaction-rules.tsx | 1→2 lines | ~32 |
+| 17:27 | Edited app/transaction-rules.tsx | CSS: flex | ~378 |
+| 17:27 | Edited app/transaction-rules.tsx | expanded (+6 lines) | ~144 |
+| 17:27 | Edited app/transaction-rules.tsx | expanded (+8 lines) | ~152 |
+| 17:27 | Edited components/ActivityModal.tsx | added 1 import(s) | ~179 |
+| 17:28 | Edited components/ActivityModal.tsx | added 2 condition(s) | ~257 |
+| 17:28 | Edited components/ActivityModal.tsx | CSS: flex | ~526 |
+| 17:29 | Edited components/ActivityModal.tsx | expanded (+6 lines) | ~75 |
+| 17:29 | Edited components/ActivityModal.tsx | expanded (+24 lines) | ~223 |
+| 17:30 | Session end: 32 writes across 10 files (index.ts, trueLayerClient.ts, app.config.js, featureFlags.ts, connected-accounts.tsx) | 20 reads | ~89772 tok |
+| 18:41 | Edited hooks/useTransactionRules.ts | expanded (+8 lines) | ~93 |
+| 18:41 | Edited hooks/useTransactionRules.ts | modified useTransactionRules() | ~326 |
+| 18:42 | Edited hooks/useTransactionRules.ts | added 1 condition(s) | ~618 |
+| 18:42 | Edited hooks/useTransactionRules.ts | 15→16 lines | ~82 |
+| 18:42 | Edited app/transaction-rules.tsx | CSS: potId, potId | ~111 |
+| 18:42 | Edited app/transaction-rules.tsx | 12→13 lines | ~71 |
+| 18:42 | Edited app/transaction-rules.tsx | added nullish coalescing | ~107 |
+| 18:43 | Edited app/transaction-rules.tsx | CSS: target_pot_id, target_pot_id | ~280 |
+| 18:43 | Edited app/transaction-rules.tsx | 9→10 lines | ~92 |
+| 18:43 | Edited app/transaction-rules.tsx | 5→6 lines | ~36 |
+| 18:43 | Edited app/transaction-rules.tsx | CSS: pots | ~117 |
+| 18:44 | Edited app/transaction-rules.tsx | CSS: marginTop, potId, potId | ~789 |
+| 18:44 | Edited app/transaction-rules.tsx | 15→16 lines | ~250 |
+| 18:44 | Edited app/transaction-rules.tsx | CSS: rulePotTag | ~56 |
+| 18:45 | Session end: 46 writes across 10 files (index.ts, trueLayerClient.ts, app.config.js, featureFlags.ts, connected-accounts.tsx) | 21 reads | ~95632 tok |
+| 18:47 | Created hooks/useObligations.ts | — | ~3180 |
+| 18:49 | Created app/obligations.tsx | — | ~6600 |
+| 18:49 | Edited app/(tabs)/profile.tsx | expanded (+16 lines) | ~494 |
+| 18:50 | Session end: 49 writes across 12 files (index.ts, trueLayerClient.ts, app.config.js, featureFlags.ts, connected-accounts.tsx) | 24 reads | ~112086 tok |
+| 19:02 | Created EMAIL_TO_TRUELAYER.md | — | ~879 |
+| 19:02 | Session end: 50 writes across 13 files (index.ts, trueLayerClient.ts, app.config.js, featureFlags.ts, connected-accounts.tsx) | 24 reads | ~113028 tok |
+| 19:09 | Edited supabase/functions/truelayer-auth-url/index.ts | added nullish coalescing | ~230 |
+| 19:10 | Edited EMAIL_TO_TRUELAYER.md | inline fix | ~4 |
+| 19:10 | Edited EMAIL_TO_TRUELAYER.md | inline fix | ~55 |
+| 19:10 | Edited EMAIL_TO_TRUELAYER.md | 5→4 lines | ~21 |
+| 19:10 | Edited EMAIL_TO_TRUELAYER.md | "[live client ID]" → "stashai-0ddf39" | ~15 |
+| 19:11 | Session end: 55 writes across 13 files (index.ts, trueLayerClient.ts, app.config.js, featureFlags.ts, connected-accounts.tsx) | 25 reads | ~114440 tok |
+| 19:26 | Created PLAY_STORE_STATUS.md | — | ~1430 |
+| 19:26 | Session end: 56 writes across 14 files (index.ts, trueLayerClient.ts, app.config.js, featureFlags.ts, connected-accounts.tsx) | 26 reads | ~118512 tok |
+| 02:30 | Session end: 56 writes across 14 files (index.ts, trueLayerClient.ts, app.config.js, featureFlags.ts, connected-accounts.tsx) | 26 reads | ~118512 tok |
+| 17:28 | Session end: 56 writes across 14 files (index.ts, trueLayerClient.ts, app.config.js, featureFlags.ts, connected-accounts.tsx) | 26 reads | ~118512 tok |
+| 17:47 | Created components/UpcomingBillsCard.tsx | — | ~1646 |
+| 17:48 | Edited app/(tabs)/index.tsx | added 1 import(s) | ~39 |
+| 17:48 | Edited app/(tabs)/index.tsx | 13→18 lines | ~251 |
+| 17:49 | Created SENTRY_SETUP.md | — | ~1099 |
+| 17:50 | Session end: 60 writes across 17 files (index.ts, trueLayerClient.ts, app.config.js, featureFlags.ts, connected-accounts.tsx) | 29 reads | ~154442 tok |
+| 17:58 | Created lib/sentryDebug.ts | — | ~1015 |
+| 17:59 | Edited app/(tabs)/profile.tsx | added nullish coalescing | ~692 |
+| 17:59 | Session end: 62 writes across 18 files (index.ts, trueLayerClient.ts, app.config.js, featureFlags.ts, connected-accounts.tsx) | 30 reads | ~156397 tok |
+| 18:05 | Session end: 62 writes across 18 files (index.ts, trueLayerClient.ts, app.config.js, featureFlags.ts, connected-accounts.tsx) | 31 reads | ~156397 tok |
+| 18:13 | Session end: 62 writes across 18 files (index.ts, trueLayerClient.ts, app.config.js, featureFlags.ts, connected-accounts.tsx) | 31 reads | ~156397 tok |
+| 18:21 | Session end: 62 writes across 18 files (index.ts, trueLayerClient.ts, app.config.js, featureFlags.ts, connected-accounts.tsx) | 31 reads | ~156397 tok |
+| 18:42 | Created DEMO_SCRIPT.md | — | ~2745 |
+| 18:43 | Session end: 63 writes across 19 files (index.ts, trueLayerClient.ts, app.config.js, featureFlags.ts, connected-accounts.tsx) | 33 reads | ~159338 tok |
+
+## Session: 2026-05-21 19:19
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+
+## Session: 2026-05-21 19:20
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+| 23:29 | Created pitch-deck/build_deck.py | — | ~8197 |
+| 23:30 | Edited pitch-deck/build_deck.py | modified slide_01_title() | ~478 |
+| 23:32 | Session end: 2 writes across 1 files (build_deck.py) | 7 reads | ~13789 tok |
+
+## Session: 2026-05-21 23:55
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+
+## Session: 2026-05-22 15:06
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|

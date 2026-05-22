@@ -167,6 +167,46 @@ export const generateMonthlyReport = async (transactions: any[], calendarEvents:
     }
 };
 
+// ── Transaction Categorization (merchant strings → canonical category) ──────
+
+const VALID_AI_CATEGORIES = new Set([
+    'Food','Transport','Housing','Bills','Shopping','Entertainment','Health','Subscriptions','Savings','Other',
+]);
+
+/**
+ * Asks Gemini to classify a batch of merchant strings into the canonical
+ * spending categories. Returns a { merchant: category } map for any merchant
+ * Gemini could classify; merchants not in the response (or with invalid
+ * categories) are simply omitted so the caller can keep its existing emoji
+ * fallback. Cheap to fail open — the rule-based path stays the default.
+ */
+export const categorizeMerchantsWithAI = async (
+    merchants: string[],
+): Promise<Record<string, string>> => {
+    try {
+        const unique = Array.from(new Set(merchants.filter(m => typeof m === 'string' && m.trim().length > 0)));
+        if (unique.length === 0) return {};
+
+        const raw = await invokeGeminiProxy('categorize_transactions', { merchants: unique });
+        const jsonStr = raw.replace(/```json?\s*/g, '').replace(/```/g, '').trim();
+        const arr = JSON.parse(jsonStr) as Array<{ merchant?: string; category?: string }>;
+        if (!Array.isArray(arr)) return {};
+
+        const out: Record<string, string> = {};
+        for (const row of arr) {
+            const m = typeof row?.merchant === 'string' ? row.merchant : null;
+            const c = typeof row?.category === 'string' ? row.category : null;
+            if (!m || !c) continue;
+            if (!VALID_AI_CATEGORIES.has(c)) continue;
+            out[m] = c;
+        }
+        return out;
+    } catch (error: any) {
+        if (__DEV__) console.log(`[categorize] Error: ${error?.message ?? error}`);
+        return {};
+    }
+};
+
 // ── AI Insights ─────────────────────────────────────────────────────────────
 
 export interface AIInsight {

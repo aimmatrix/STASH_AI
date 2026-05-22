@@ -1,5 +1,13 @@
 # Netlify / Cloudflare Pages _redirects format
-# Rewrites /join/CODE -> /join.html so the page can read CODE from the URL.
+# Order matters — first match wins.
 
+# Shared-goal invite (with ?k=goal query) → invite-goal.html
+/join/*    k=goal    /invite-goal.html    200!
+
+# Default /join/<CODE> (no ?k= or ?k=split) → join.html (split-bill landing)
 /join/*    /join.html    200
 /join      /join.html    200
+
+# Friend request landing
+/friend/*  /invite-friend.html    200
+/friend    /invite-friend.html    200

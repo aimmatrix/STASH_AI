@@ -94,7 +94,9 @@
       "Bash(ls -la /Users/ammad/Downloads/STASH_AI-main/app/\\\\\\(tabs\\\\\\)/)",
       "Bash(git remote:*)",
       "Bash(git push:*)",
-      "mcp__claude_ai_Supabase__apply_migration"
+      "mcp__claude_ai_Supabase__apply_migration",
+      "Skill(gsd-explore)",
+      "Skill(gsd-explore:*)"
     ]
   }
 }

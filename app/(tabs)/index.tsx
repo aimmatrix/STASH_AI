@@ -35,6 +35,7 @@ import { DebtBottomSheet } from '../../components/DebtBottomSheet';
 import { DebtSummaryCard } from '../../components/DebtSummaryCard';
 import { DebtPaidCelebration } from '../../components/DebtPaidCelebration';
 import { SplitBillCard } from '../../components/SplitBillCard';
+import { UpcomingBillsCard } from '../../components/UpcomingBillsCard';
 import { SolonImpulseModal } from '../../components/SolonImpulseModal';
 import { TransactionBottomSheet } from '../../components/TransactionBottomSheet';
 import { WeeklyRecapModal } from '../../components/WeeklyRecapModal';
@@ -1253,6 +1254,11 @@ export default function DashboardScreen() {
                 onDebtPaidOff={(name) => setDebtPaidName(name)}
               />
             )}
+
+            {/* Upcoming bills (Obligations Engine surface). Renders its own
+                empty-state nudge when the user has no obligations yet, so the
+                feature is discoverable without browsing Profile. */}
+            <UpcomingBillsCard />
 
             {/* Bottom Grid (Budget, Wallet, Locked, Goals, Activity) */}
             <View style={styles.grid}>

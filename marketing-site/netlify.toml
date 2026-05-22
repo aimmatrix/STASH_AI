@@ -1,4 +1,4 @@
-# Netlify deploy config for stashai.app
+# Netlify deploy config for the Stash AI marketing site
 #
 # Usage:
 #   1. `cd marketing-site`
@@ -8,7 +8,16 @@
 [build]
   publish = "."
 
-# /join/CODE  ->  join.html  (the page reads CODE from window.location.pathname)
+# Shared-goal invite (with ?k=goal query) → invite-goal.html
+# Must come BEFORE the generic /join/* rule so the query-conditioned match wins.
+[[redirects]]
+  from = "/join/*"
+  to = "/invite-goal.html"
+  status = 200
+  force = true
+  query = { k = "goal" }
+
+# Default /join/<CODE> → join.html (split-bill landing — also the fallback for ?k=split)
 [[redirects]]
   from = "/join/*"
   to = "/join.html"
@@ -17,6 +26,17 @@
 [[redirects]]
   from = "/join"
   to = "/join.html"
+  status = 200
+
+# Friend request landing
+[[redirects]]
+  from = "/friend/*"
+  to = "/invite-friend.html"
+  status = 200
+
+[[redirects]]
+  from = "/friend"
+  to = "/invite-friend.html"
   status = 200
 
 # Apple AASA must be served as application/json with no extension

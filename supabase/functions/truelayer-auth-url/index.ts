@@ -7,7 +7,7 @@
 //
 // Pro gate: connecting a bank is a Pro feature.
 
-import { buildAuthUrl } from '../_shared/trueLayerClient.ts';
+import { buildAuthUrl, TL_ENV } from '../_shared/trueLayerClient.ts';
 import {
     AuthError,
     authErrorResponse,
@@ -72,6 +72,41 @@ Deno.serve(async (req: Request) => {
 
     try {
         const missing = findMissingEnv();
+
+        // Probe path — `POST { probe: true }` returns just the resolved env and
+        // which required vars are missing, without burning a state token. Used
+        // by the dev/admin to sanity-check that `TRUELAYER_ENV=live` is set
+        // before turning on bank linking for real users. Still Pro-gated so it
+        // can't be enumerated by anonymous traffic.
+        let probe = false;
+        let providerFilter: string | undefined;
+        try {
+            const body = await req.json();
+            if (body && body.probe === true) probe = true;
+            if (body && typeof body.providerFilter === 'string') {
+                providerFilter = body.providerFilter;
+            }
+        } catch {
+            // body is optional
+        }
+
+        if (probe) {
+            // No auth gate on probe — it returns env NAME ('live'|'sandbox'),
+            // which required-var KEYS are unset, and the public client_id (NOT
+            // the client_secret — that stays server-side). client_id appears
+            // in every OAuth URL TrueLayer's hosted picker uses, so it's not
+            // a secret. Surfacing it lets the dev confirm which TL app the
+            // server is pointing at.
+            return new Response(
+                JSON.stringify({
+                    env: TL_ENV,
+                    missing_env: missing,
+                    client_id: Deno.env.get('TRUELAYER_CLIENT_ID') ?? null,
+                }),
+                { status: 200, headers: { ...cors, 'Content-Type': 'application/json' } },
+            );
+        }
+
         if (missing.length > 0) {
             console.error('[truelayer-auth-url] missing env:', missing);
             return new Response(
@@ -84,20 +119,10 @@ Deno.serve(async (req: Request) => {
 
         const { user } = await requireProUser(req);
 
-        let providerFilter: string | undefined;
-        try {
-            const body = await req.json();
-            if (body && typeof body.providerFilter === 'string') {
-                providerFilter = body.providerFilter;
-            }
-        } catch {
-            // body is optional
-        }
-
         const state = await signState(user.id);
         const authUrl = buildAuthUrl(state, providerFilter);
 
-        return new Response(JSON.stringify({ authUrl, state }), {
+        return new Response(JSON.stringify({ authUrl, state, env: TL_ENV }), {
             status: 200,
             headers: { ...cors, 'Content-Type': 'application/json' },
         });

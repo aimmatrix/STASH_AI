@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { supabase } from '../lib/supabase';
+import { emojiForTransaction, inferCategoryFromMerchant } from '../lib/transactionEmoji';
+import { computeCategoryPie, enrichWithAI } from '../lib/activityFeedEnrichment';
 
 export interface ActivityItem {
     id: string;
@@ -18,18 +20,6 @@ export interface CategorySpending {
     legendFontColor: string;
     legendFontSize: number;
 }
-
-// Emerald Green and Slate Gray color palette for pie chart
-const CHART_COLORS = [
-    '#10B981', // Emerald 500
-    '#059669', // Emerald 600
-    '#047857', // Emerald 700
-    '#64748B', // Slate 500
-    '#475569', // Slate 600
-    '#334155', // Slate 700
-    '#0D9488', // Teal 600
-    '#0F766E', // Teal 700
-];
 
 export function useActivityFeed() {
     const [activities, setActivities] = useState<ActivityItem[]>([]);
@@ -91,14 +81,15 @@ export function useActivityFeed() {
                 activityItems = (transactions || []).map(t => {
                     const isGoalTransaction = t.category === 'Goal';
                     const type = isGoalTransaction ? 'goal' : 'transaction';
+                    const resolvedCategory = t.category || inferCategoryFromMerchant(t.merchant || t.description) || 'Other';
 
                     return {
                         id: t.id,
                         type,
-                        emoji: isGoalTransaction ? '💰' : '🏷️',
+                        emoji: emojiForTransaction({ category: t.category, merchant: t.merchant, description: t.description, type }),
                         description: t.merchant || t.description || 'Transaction',
                         amount: Number(t.amount),
-                        category: t.category || 'Other',
+                        category: resolvedCategory,
                         created_at: t.created_at,
                     };
                 });
@@ -108,43 +99,32 @@ export function useActivityFeed() {
                     // Check if this is a goal transaction based on category
                     const isGoalTransaction = item.category === 'Goal' || (item.type === 'transaction' && item.category === 'Goal');
                     const type = isGoalTransaction ? 'goal' : (item.type || 'transaction');
+                    const resolvedCategory = item.category || inferCategoryFromMerchant(item.description) || 'Other';
 
                     return {
                         id: item.id,
                         type,
-                        emoji: item.emoji || getEmojiForType(type),
+                        emoji: emojiForTransaction({ category: item.category, merchant: null, description: item.description, type }),
                         description: item.description || 'Activity',
                         amount: Number(item.amount),
-                        category: item.category || 'Other',
+                        category: resolvedCategory,
                         created_at: item.created_at,
                     };
                 });
             }
 
             setActivities(activityItems);
+            setCategorySpending(computeCategoryPie(activityItems));
 
-            // Aggregate spending by category for pie chart (only negative amounts = spending)
-            const categoryTotals: Record<string, number> = {};
-            activityItems
-                .filter(item => item.amount < 0)
-                .forEach(item => {
-                    const category = item.category || 'Other';
-                    categoryTotals[category] = (categoryTotals[category] || 0) + Math.abs(item.amount);
-                });
-
-            // Convert to pie chart format
-            const pieData: CategorySpending[] = Object.entries(categoryTotals)
-                .sort((a, b) => b[1] - a[1]) // Sort by amount descending
-                .slice(0, 8) // Limit to 8 categories for readability
-                .map(([name, amount], index) => ({
-                    name,
-                    amount,
-                    color: CHART_COLORS[index % CHART_COLORS.length],
-                    legendFontColor: '#FFFFFF',
-                    legendFontSize: 12,
-                }));
-
-            setCategorySpending(pieData);
+            // Background AI enrichment for items still rule-unmatched. Fails open —
+            // the rule-based render above is the user-visible default; AI only
+            // upgrades rows where the rule path couldn't pick a category.
+            void enrichWithAI(activityItems).then((enriched) => {
+                if (enriched.changed) {
+                    setActivities(enriched.items);
+                    setCategorySpending(computeCategoryPie(enriched.items));
+                }
+            });
 
         } catch (error) {
             console.error('Error fetching activity feed:', error);
@@ -164,17 +144,4 @@ export function useActivityFeed() {
     const refetch = useCallback(() => fetchData(true), [fetchData]);
 
     return { activities, categorySpending, currencySymbol, loading, refreshing, refetch };
-}
-
-// Helper function to get emoji based on activity type
-function getEmojiForType(type: string): string {
-    switch (type) {
-        case 'goal':
-            return '💰';
-        case 'pot':
-            return '🏦';
-        case 'transaction':
-        default:
-            return '🏷️';
-    }
 }

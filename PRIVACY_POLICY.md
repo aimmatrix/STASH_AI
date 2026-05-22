@@ -1,6 +1,6 @@
 # PRIVACY POLICY
 
-Last updated March 12, 2026
+Last updated May 20, 2026
 
 This Privacy Notice for Stash AI ('we', 'us', or 'our') describes how and why we might access, collect, store, use, and/or share ('process') your personal information when you use our services ('Services'), including when you:
 
@@ -39,9 +39,10 @@ This Privacy Notice for Stash AI ('we', 'us', or 'our') describes how and why we
 6. How Long Do We Keep Your Information?
 7. How Do We Keep Your Information Safe?
 8. What Are Your Privacy Rights?
-9. Do We Make Updates to This Notice?
-10. How Can You Contact Us?
-11. How Can You Review, Update, or Delete Your Data?
+9. Children's Privacy
+10. Do We Make Updates to This Notice?
+11. How Can You Contact Us?
+12. How Can You Review, Update, or Delete Your Data?
 
 ---
 
@@ -76,6 +77,8 @@ If you subscribe to Stash AI Premium, payment is processed through Apple In-App 
 - **Calendar access** — used to track your payday cycle and upcoming bills. You can revoke this in your device settings at any time.
 - **Push notifications** — used to alert you about budget limits, upcoming bills, and payday reminders. You can turn these off in your device settings at any time.
 - **Face ID / Touch ID** — used for biometric login to keep your account secure. Biometric data is processed entirely on your device and never sent to our servers.
+- **Microphone (optional)** — used only when you tap the microphone button in the Atlas chat to dictate a message. Audio is streamed to OpenAI's Whisper speech-to-text API via our secure edge function, transcribed once, and discarded — it is not retained by us or by OpenAI for model training. You can revoke microphone access in your device settings at any time without losing any other functionality.
+- **Photo library (optional)** — used only if you choose to set a profile picture. The image you pick is uploaded to our Supabase storage; the rest of your photo library is never read.
 
 **Crash and Performance Data:**
 We use Sentry to automatically collect anonymised crash reports and error logs to help us fix bugs and improve app stability. This data does not include your financial information.
@@ -118,6 +121,7 @@ We do not sell your personal data. We share data only with the following essenti
 | RevenueCat | Subscription management and entitlement verification | https://www.revenuecat.com/privacy |
 | Apple | In-app purchase payment processing | https://www.apple.com/legal/privacy/ |
 | Google Cloud AI (Gemini) | Powers the Atlas AI assistant and spending insights | https://policies.google.com/privacy |
+| OpenAI (Whisper API) | Optional speech-to-text for the Atlas voice-input button (audio sent only when you tap the microphone, then discarded — never used for model training) | https://openai.com/policies/privacy-policy |
 | Sentry | Anonymised crash reporting and error tracking | https://sentry.io/privacy/ |
 | Expo / EAS | Push notification delivery and OTA update infrastructure | https://expo.dev/privacy |
 | PostHog | Product analytics and feature usage tracking | https://posthog.com/privacy |
@@ -130,7 +134,9 @@ We may also share your information if required by law or in connection with a bu
 
 Yes. Stash AI includes Atlas, an AI-powered financial assistant. Atlas uses Google Cloud AI (Gemini) to analyse your spending patterns and generate personalised insights and recommendations.
 
-When you use Atlas, your financial data (such as transaction history and budget information) is sent to Google Cloud AI for processing. This is done securely and in accordance with our agreement with Google. We do not use your data to train AI models. You must not input sensitive personal information unrelated to your finances (such as health or identity data) into the Atlas chat.
+When you use Atlas, your financial data (such as transaction history and budget information) is sent to Google Cloud AI for processing. This is done securely and in accordance with our agreement with Google. We do not use your data to train AI models, and per our agreements with Google (Gemini) and OpenAI (Whisper) neither provider uses API content to train their models. You must not input sensitive personal information unrelated to your finances (such as health or identity data) into the Atlas chat.
+
+If you choose to use the **voice input** button in the Atlas chat, the audio clip is streamed to OpenAI's Whisper speech-to-text API via our secure edge function for transcription only. We do not store the audio, and OpenAI does not retain it after transcription. You can use Atlas without voice input by simply typing your message — denying the microphone permission has no other effect on the app.
 
 ---
 
@@ -149,6 +155,8 @@ We protect your data using:
 - Biometric authentication (Face ID / Touch ID) on your device
 - Row-level security policies ensuring users can only access their own data
 - Automated crash monitoring via Sentry to quickly identify and resolve vulnerabilities
+
+**Where your data is stored.** Your account and financial data are stored on Supabase infrastructure in the **European Union — specifically the `eu-north-1` region (Stockholm, Sweden)**. Product analytics events are sent to PostHog's EU cloud (`eu.i.posthog.com`). TrueLayer processes Open Banking data in the UK / EU. A small number of subprocessors (Sentry crash reports, RevenueCat subscription metadata, Google Gemini, OpenAI Whisper) may process data in the United States; in each case the transfer is covered by the provider's Standard Contractual Clauses (SCCs) under UK GDPR Article 46, and we minimise what is sent to those US providers (no identifier sent to Gemini or Whisper; no user identifier set in Sentry).
 
 No system is 100% secure. While we take every reasonable precaution, we cannot guarantee absolute security against all threats.
 
@@ -174,13 +182,25 @@ If you believe we are processing your data unlawfully, you have the right to com
 
 ---
 
-## 9. DO WE MAKE UPDATES TO THIS NOTICE?
+## 9. CHILDREN'S PRIVACY
+
+The App is not directed at, and we do not knowingly collect personal information from, children. The minimum age to create an account is **13 years old**. If you are under **18**, you may only use Stash AI with the consent of a parent or guardian.
+
+For users in the EU/EEA, the GDPR age of digital consent varies by country (between 13 and 16). If you are below the digital-consent age in your country, a parent or guardian must consent on your behalf.
+
+If we become aware that we have inadvertently collected personal information from a child below the applicable minimum age, we will delete that data promptly. If you believe a child has provided us with personal information, please contact us at support@astraai.co.uk and we will take steps to remove the information from our systems.
+
+We do not knowingly process the sensitive personal information of any user, of any age, beyond the limited financial data described in this notice. Stash AI does not run advertising and does not share data with advertising networks or data brokers.
+
+---
+
+## 10. DO WE MAKE UPDATES TO THIS NOTICE?
 
 Yes. We may update this Privacy Notice from time to time to reflect changes in the law or our practices. The 'Last updated' date at the top will always reflect the most recent version. We will notify you of significant changes via the app or by email.
 
 ---
 
-## 10. HOW CAN YOU CONTACT US?
+## 11. HOW CAN YOU CONTACT US?
 
 **Stash AI**
 Email: support@astraai.co.uk
@@ -188,6 +208,6 @@ United Kingdom
 
 ---
 
-## 11. HOW CAN YOU REVIEW, UPDATE, OR DELETE YOUR DATA?
+## 12. HOW CAN YOU REVIEW, UPDATE, OR DELETE YOUR DATA?
 
 You can review and update your account information at any time from within the app. To request full data deletion or a copy of your data, email us at support@astraai.co.uk and we will respond within 30 days in accordance with UK GDPR.

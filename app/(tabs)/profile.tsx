@@ -1310,6 +1310,38 @@ export default function Profile() {
                         </View>
                     </Pressable>
 
+                    <Pressable
+                        style={styles.siriShortcutCard}
+                        onPress={() => router.push('/transaction-rules')}
+                        accessible={true}
+                        accessibilityRole="button"
+                        accessibilityLabel="Manage categorisation rules"
+                    >
+                        <Text style={styles.siriShortcutEmoji}>🏷️</Text>
+                        <View style={{ flex: 1 }}>
+                            <Text style={styles.siriShortcutTitle}>Categorisation Rules</Text>
+                            <Text style={styles.siriShortcutHint}>
+                                Auto-categorise new transactions by merchant. e.g. anything starting with "Starbucks" → Food.
+                            </Text>
+                        </View>
+                    </Pressable>
+
+                    <Pressable
+                        style={styles.siriShortcutCard}
+                        onPress={() => router.push('/obligations')}
+                        accessible={true}
+                        accessibilityRole="button"
+                        accessibilityLabel="Manage bills and obligations"
+                    >
+                        <Text style={styles.siriShortcutEmoji}>📅</Text>
+                        <View style={{ flex: 1 }}>
+                            <Text style={styles.siriShortcutTitle}>Bills & Obligations</Text>
+                            <Text style={styles.siriShortcutHint}>
+                                Track annual bills + auto-create sinking-fund pots so a £600 insurance hit never wrecks safe-to-spend.
+                            </Text>
+                        </View>
+                    </Pressable>
+
                     {regionResolved && isUk && (
                         <Pressable
                             style={styles.siriShortcutCard}
@@ -1718,6 +1750,28 @@ export default function Profile() {
                         )}
                     </Pressable>
                 </View>
+
+                {/* Dev-only diagnostics. Hidden in production builds entirely. */}
+                {__DEV__ && (
+                    <View style={{ marginTop: 24, marginHorizontal: 16, padding: 12, borderRadius: 10, borderWidth: 1, borderColor: '#334155', backgroundColor: '#1E293B' }}>
+                        <Text style={{ color: '#9CA3AF', fontSize: 11, marginBottom: 8, letterSpacing: 0.5 }}>DEV DIAGNOSTICS</Text>
+                        <Pressable
+                            onPress={async () => {
+                                const { verifySentryNow } = await import('../../lib/sentryDebug');
+                                const result = await verifySentryNow();
+                                Alert.alert(
+                                    result.sent ? 'Sentry event sent' : 'Sentry verification result',
+                                    `${result.detail}\n\nEvent ID: ${result.eventId ?? '—'}`,
+                                );
+                            }}
+                            style={{ paddingVertical: 10, paddingHorizontal: 14, borderRadius: 8, backgroundColor: '#10B98122', borderWidth: 1, borderColor: '#10B98166' }}
+                            accessibilityRole="button"
+                            accessibilityLabel="Send Sentry test event"
+                        >
+                            <Text style={{ color: '#10B981', fontSize: 13, fontWeight: '600', textAlign: 'center' }}>Send Sentry test event</Text>
+                        </Pressable>
+                    </View>
+                )}
             </ScrollView>
 
             {/* Pay Day Modal */}

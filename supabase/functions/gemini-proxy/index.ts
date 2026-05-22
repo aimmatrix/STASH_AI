@@ -10,9 +10,10 @@ const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
 // Actions available to any authenticated user (free tier).
 // Atlas chat is free with a 5/day limit enforced client-side via canUseAtlas().
 const FREE_ACTIONS = new Set<string>([
-    'chat',                // Basic Atlas coach (AIWhisper / home card)
-    'atlas_chat',          // Unified chat tab — 5 daily messages for free users
-    'fetch_exchange_rate', // Thin proxy over a free public API
+    'chat',                    // Basic Atlas coach (AIWhisper / home card)
+    'atlas_chat',              // Unified chat tab — 5 daily messages for free users
+    'fetch_exchange_rate',     // Thin proxy over a free public API
+    'categorize_transactions', // Activity feed auto-categorization (cached client-side)
 ]);
 // Actions restricted to active Pro subscribers.
 const PRO_ACTIONS = new Set<string>([
@@ -696,6 +697,60 @@ OUTPUT (always this exact shape):
                     converted: parseFloat((amount * rate).toFixed(2)),
                     date: rateData.date,
                 });
+                break;
+            }
+
+            // ── Categorize Transactions (merchant string → canonical category) ──
+            case 'categorize_transactions': {
+                const { merchants } = payload as { merchants: string[] };
+                if (!Array.isArray(merchants) || merchants.length === 0) {
+                    result = '[]';
+                    break;
+                }
+                const cleaned = merchants
+                    .filter((m): m is string => typeof m === 'string' && m.trim().length > 0)
+                    .slice(0, 50)
+                    .map(m => m.slice(0, 120));
+                if (cleaned.length === 0) {
+                    result = '[]';
+                    break;
+                }
+
+                const validCategories = ['Food','Transport','Housing','Bills','Shopping','Entertainment','Health','Subscriptions','Savings','Other'];
+                const merchantList = cleaned
+                    .map((m, i) => `  ${i + 1}. ${m}`)
+                    .join('\n');
+
+                const model = genAI.getGenerativeModel({
+                    model: DEFAULT_GEMINI_MODEL,
+                    generationConfig: {
+                        temperature: 0.1,
+                        // Suppress Gemini 2.5 default thinking budget — categorization is short JSON.
+                        ...({ thinkingConfig: { thinkingBudget: 0 } } as any),
+                    },
+                });
+
+                const prompt = `You are a transaction categorizer. For each merchant string, pick exactly ONE category from this list: ${validCategories.join(', ')}.
+
+Rules:
+- Respond with ONLY a JSON array. No prose. No markdown fences.
+- Each array item has shape: {"merchant": "<original string>", "category": "<one of the categories>"}.
+- Preserve merchant strings EXACTLY as given.
+- Use "Other" only when nothing else applies.
+- Coffee shops, restaurants, groceries, food delivery → Food.
+- Streaming, AI tools, cloud storage, VPN, productivity SaaS → Subscriptions.
+- Pharmacies, gyms, doctors, dental → Health.
+- Cinemas, ticketing, games, concerts → Entertainment.
+- Petrol, taxis, transit, ride-share, parking → Transport.
+- Rent, mortgage, hotels, holiday lets → Housing.
+- Utilities, telecoms, internet, council tax → Bills.
+- Salary, payroll, refunds → Other (income is handled separately, label as Other here).
+
+Merchants to categorize:
+${merchantList}`;
+
+                const res = await model.generateContent(prompt);
+                result = res.response.text();
                 break;
             }
 

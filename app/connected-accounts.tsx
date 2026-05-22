@@ -45,6 +45,7 @@ import {
 } from '../lib/banking/trueLayer';
 import { supabase } from '../lib/supabase';
 import { confirmAction } from '../lib/webConfirm';
+import { isBankLinkingEnabled } from '../lib/featureFlags';
 
 const CARD_SURFACE = '#23303F';
 
@@ -568,20 +569,34 @@ export default function ConnectedAccountsScreen() {
                     }
                     ListFooterComponent={
                         <View style={styles.footerActions}>
-                            <Pressable
-                                onPress={handleConnect}
-                                disabled={connecting}
-                                style={[styles.connectBtn, connecting && { opacity: 0.6 }]}
-                            >
-                                {connecting ? (
-                                    <Loader size={18} color={COLORS.bg} />
-                                ) : (
-                                    <LinkIcon size={18} color={COLORS.bg} />
-                                )}
-                                <Text style={styles.connectBtnText}>
-                                    {connecting ? 'Opening secure browser…' : 'Connect a bank'}
-                                </Text>
-                            </Pressable>
+                            {isBankLinkingEnabled() ? (
+                                <Pressable
+                                    onPress={handleConnect}
+                                    disabled={connecting}
+                                    style={[styles.connectBtn, connecting && { opacity: 0.6 }]}
+                                >
+                                    {connecting ? (
+                                        <Loader size={18} color={COLORS.bg} />
+                                    ) : (
+                                        <LinkIcon size={18} color={COLORS.bg} />
+                                    )}
+                                    <Text style={styles.connectBtnText}>
+                                        {connecting ? 'Opening secure browser…' : 'Connect a bank'}
+                                    </Text>
+                                </Pressable>
+                            ) : (
+                                <View style={styles.connectBtnDisabled} accessibilityRole="text">
+                                    <LinkIcon size={18} color={COLORS.textMuted} />
+                                    <View style={{ flex: 1 }}>
+                                        <Text style={styles.connectBtnDisabledTitle}>
+                                            Bank linking — coming soon
+                                        </Text>
+                                        <Text style={styles.connectBtnDisabledBody}>
+                                            We're finalising our Open Banking approval with TrueLayer. In the meantime, you can track cards + accounts manually below.
+                                        </Text>
+                                    </View>
+                                </View>
+                            )}
                             <Pressable
                                 onPress={() => router.push('/credit-card/manual/new' as Href)}
                                 style={styles.manualCardBtn}
@@ -828,6 +843,17 @@ const styles = StyleSheet.create({
         backgroundColor: COLORS.emerald, padding: 16, borderRadius: 12, marginTop: 8,
     },
     connectBtnText: { color: COLORS.bg, fontSize: 15, fontWeight: '600' },
+    connectBtnDisabled: {
+        flexDirection: 'row', alignItems: 'flex-start', gap: 12,
+        backgroundColor: '#1E293B', padding: 16, borderRadius: 12, marginTop: 8,
+        borderWidth: 1, borderColor: '#334155',
+    },
+    connectBtnDisabledTitle: {
+        color: COLORS.text, fontSize: 14, fontWeight: '600', marginBottom: 4,
+    },
+    connectBtnDisabledBody: {
+        color: COLORS.textMuted, fontSize: 12, lineHeight: 16,
+    },
     footerActions: {
         gap: 10,
     },

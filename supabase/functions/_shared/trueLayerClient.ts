@@ -18,6 +18,10 @@
 const ENV = (Deno.env.get('TRUELAYER_ENV') ?? 'sandbox').toLowerCase();
 const IS_LIVE = ENV === 'live';
 
+// Exported so other functions (e.g. truelayer-auth-url's probe path) can
+// surface the resolved env back to the client for ops sanity-checking.
+export const TL_ENV: 'live' | 'sandbox' = IS_LIVE ? 'live' : 'sandbox';
+
 export const TL_AUTH_BASE = IS_LIVE
     ? 'https://auth.truelayer.com'
     : 'https://auth.truelayer-sandbox.com';

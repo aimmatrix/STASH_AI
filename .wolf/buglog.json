@@ -10905,6 +10905,635 @@
       "related_bugs": [],
       "occurrences": 1,
       "last_seen": "2026-05-19T17:30:59.552Z"
+    },
+    {
+      "id": "bug-658",
+      "timestamp": "2026-05-19T23:53:22.160Z",
+      "error_message": "Significant refactor of ",
+      "file": "IOS_PRIVACY_QUESTIONNAIRE.md",
+      "root_cause": "40 lines replaced/restructured",
+      "fix": "Rewrote 52→26 lines (40 removed) | Also: ### 5.1 ✅ `ios/StashAI/PrivacyInfo.xcprivacy` now ; Fixed: the empty `<array/>` under `NSPrivacyCollec",
+      "tags": [
+        "auto-detected",
+        "refactor",
+        "md"
+      ],
+      "related_bugs": [],
+      "occurrences": 2,
+      "last_seen": "2026-05-19T23:55:29.694Z"
+    },
+    {
+      "id": "bug-659",
+      "timestamp": "2026-05-20T00:07:22.640Z",
+      "error_message": "Incorrect value in code",
+      "file": "LAUNCH_CHECKLIST.md",
+      "root_cause": "Had `stash.astraai.co.uk`",
+      "fix": "Changed to 's `",
+      "tags": [
+        "auto-detected",
+        "wrong-value",
+        "md"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-05-20T00:07:22.640Z"
+    },
+    {
+      "id": "bug-660",
+      "timestamp": "2026-05-20T00:20:35.787Z",
+      "error_message": "Significant refactor of ",
+      "file": "PRIVACY_POLICY.md",
+      "root_cause": "2 lines replaced/restructured",
+      "fix": "Rewrote 7→19 lines (2 removed)",
+      "tags": [
+        "auto-detected",
+        "refactor",
+        "md"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-05-20T00:20:35.787Z"
+    },
+    {
+      "id": "bug-661",
+      "timestamp": "2026-05-20T00:21:32.644Z",
+      "error_message": "Significant refactor of ",
+      "file": "TERMS_OF_SERVICE.md",
+      "root_cause": "3 lines replaced/restructured",
+      "fix": "Rewrote 5→5 lines (3 removed) | Also: | Supabase | Secure data storage and authenticatio; | Stripe | Payment processing |",
+      "tags": [
+        "auto-detected",
+        "refactor",
+        "md"
+      ],
+      "related_bugs": [],
+      "occurrences": 2,
+      "last_seen": "2026-05-20T00:21:38.076Z"
+    },
+    {
+      "id": "bug-662",
+      "timestamp": "2026-05-20T00:34:34.853Z",
+      "error_message": "Incorrect value in code",
+      "file": "LEGAL_REVIEW.md",
+      "root_cause": "Had 's \"",
+      "fix": "Changed to \"May 20, 2026\"",
+      "tags": [
+        "auto-detected",
+        "wrong-value",
+        "md"
+      ],
+      "related_bugs": [],
+      "occurrences": 2,
+      "last_seen": "2026-05-20T00:37:03.271Z"
+    },
+    {
+      "id": "bug-663",
+      "timestamp": "2026-05-20T00:36:26.015Z",
+      "error_message": "Incorrect value in code",
+      "file": "marketing-site/index.html",
+      "root_cause": "Had \"/privacy\"",
+      "fix": "Changed to \"https://diamond-canid-0ba.notion.site/Stash-AI-Pr",
+      "tags": [
+        "auto-detected",
+        "wrong-value",
+        "html"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-05-20T00:36:26.015Z"
+    },
+    {
+      "id": "bug-664",
+      "timestamp": "2026-05-20T00:36:28.677Z",
+      "error_message": "Incorrect value in code",
+      "file": "marketing-site/join.html",
+      "root_cause": "Had \">Privacy</a> &middot; <a href=\"",
+      "fix": "Changed to \" rel=\"",
+      "tags": [
+        "auto-detected",
+        "wrong-value",
+        "html"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-05-20T00:36:28.677Z"
+    },
+    {
+      "id": "bug-665",
+      "timestamp": "2026-05-20T01:29:08.434Z",
+      "error_message": "Missing error handling in unknown",
+      "file": "marketing-site/DESIGN_SYSTEM.md",
+      "root_cause": "Code path had no error handling — exceptions would propagate uncaught",
+      "fix": "Added try/catch block",
+      "tags": [
+        "auto-detected",
+        "error-handling",
+        "md"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-05-20T01:29:08.434Z"
+    },
+    {
+      "id": "bug-666",
+      "timestamp": "2026-05-20T01:32:04.373Z",
+      "error_message": "Significant refactor of ",
+      "file": "marketing-site/invite-goal.html",
+      "root_cause": "2 lines replaced/restructured",
+      "fix": "Rewrote 9→10 lines (2 removed)",
+      "tags": [
+        "auto-detected",
+        "refactor",
+        "html"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-05-20T01:32:04.373Z"
+    },
+    {
+      "id": "bug-667",
+      "timestamp": "2026-05-20T01:32:19.193Z",
+      "error_message": "Significant refactor of ",
+      "file": "marketing-site/invite-friend.html",
+      "root_cause": "2 lines replaced/restructured",
+      "fix": "Rewrote 5→3 lines (2 removed)",
+      "tags": [
+        "auto-detected",
+        "refactor",
+        "html"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-05-20T01:32:19.193Z"
+    },
+    {
+      "id": "bug-668",
+      "timestamp": "2026-05-20T13:00:00.000Z",
+      "error_message": "pod install: Unicode Normalization not appropriate for ASCII-8BIT (Encoding::CompatibilityError) at cocoapods/config.rb:167",
+      "file": "ios/Podfile (build env, not file content)",
+      "root_cause": "Shell locale was empty (LANG=\"\", LC_ALL=\"\", LC_CTYPE=C). CocoaPods on Ruby 4.0.2 calls String#unicode_normalize on the Podfile path, which fails when the default encoding is ASCII-8BIT.",
+      "fix": "Prefix any pod install / expo run:ios invocation with LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8. Permanent fix: add `export LANG=en_US.UTF-8` to ~/.zshrc (user-side, not committed).",
+      "tags": [
+        "ios",
+        "cocoapods",
+        "locale",
+        "ruby",
+        "expo",
+        "build"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-05-20T13:00:00.000Z"
+    },
+    {
+      "id": "bug-669",
+      "timestamp": "2026-05-20T13:00:00.000Z",
+      "error_message": "expo run:ios --device <UDID>: CommandError: No code signing certificates are available to use. (Treats booted iOS simulator UDID as a physical device.)",
+      "file": "package.json scripts / Expo CLI invocation",
+      "root_cause": "Expo CLI 54 dispatches via devicectl when the --device value looks like a CoreDevice UDID, even for simulators. devicectl path requires code signing.",
+      "fix": "Do not pass a UDID to --device. Either omit the flag (uses booted sim), pass simulator NAME (--device \"iPhone 17\"), or bypass Expo CLI and build with xcodebuildmcp build_run_sim while running `npx expo start --dev-client` separately for Metro.",
+      "tags": [
+        "ios",
+        "expo",
+        "simulator",
+        "devicectl",
+        "code-signing"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-05-20T13:00:00.000Z"
+    },
+    {
+      "id": "bug-670",
+      "timestamp": "2026-05-20T13:00:00.000Z",
+      "error_message": "xcodebuild StashAI build phase failed: sentry-cli `An organization ID or slug is required (provide with --org)`",
+      "file": "ios/sentry.properties + StashAI scheme Run Script phase \"Upload Debug Symbols to Sentry\"",
+      "root_cause": "Sentry source-map upload script runs on every build, reads SENTRY_ORG/SENTRY_PROJECT/SENTRY_AUTH_TOKEN from env, none are set locally — only EXPO_PUBLIC_SENTRY_DSN is in .env.",
+      "fix": "For local dev builds, pass SENTRY_DISABLE_AUTO_UPLOAD=true to xcodebuild (as an extraArg / user-defined build setting). For CI, set SENTRY_ORG, SENTRY_PROJECT, SENTRY_AUTH_TOKEN as secrets.",
+      "tags": [
+        "ios",
+        "sentry",
+        "xcodebuild",
+        "build",
+        "env"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-05-20T13:00:00.000Z"
+    },
+    {
+      "id": "bug-671",
+      "timestamp": "2026-05-20T13:14:45.816Z",
+      "error_message": "CSS fix: fontSize, color, fontFamily",
+      "file": "components/ActivityModal.tsx",
+      "root_cause": "fontSize: 24, → 12,; color: '#FFFFFF', → '#9CA3AF',; fontFamily: 'Inter_700Bold', → 'Inter_400Regular',",
+      "fix": "Changed fontSize: 24, → 12,; color: '#FFFFFF', → '#9CA3AF',; fontFamily: 'Inter_700Bold', → 'Inter_400Regular',",
+      "tags": [
+        "auto-detected",
+        "style-fix",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-05-20T13:14:45.816Z"
+    },
+    {
+      "id": "bug-672",
+      "timestamp": "2026-05-20T13:26:48.529Z",
+      "error_message": "Missing await",
+      "file": "supabase/functions/gemini-proxy/index.ts",
+      "root_cause": "Async call without await — returned Promise instead of value",
+      "fix": "Added await to async call",
+      "tags": [
+        "auto-detected",
+        "async-fix",
+        "ts"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-05-20T13:26:48.529Z"
+    },
+    {
+      "id": "bug-673",
+      "timestamp": "2026-05-20T13:27:22.032Z",
+      "error_message": "Missing error handling in unknown",
+      "file": "lib/gemini_v2.ts",
+      "root_cause": "Code path had no error handling — exceptions would propagate uncaught",
+      "fix": "Added try/catch block",
+      "tags": [
+        "auto-detected",
+        "error-handling",
+        "ts"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-05-20T13:27:22.032Z"
+    },
+    {
+      "id": "bug-674",
+      "timestamp": "2026-05-20T13:28:02.753Z",
+      "error_message": "Significant refactor of ",
+      "file": "hooks/useActivityFeed.ts",
+      "root_cause": "19 lines replaced/restructured",
+      "fix": "Rewrote 26→14 lines (19 removed)",
+      "tags": [
+        "auto-detected",
+        "refactor",
+        "ts"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-05-20T13:28:02.753Z"
+    },
+    {
+      "id": "bug-675",
+      "timestamp": "2026-05-20T13:28:19.029Z",
+      "error_message": "Null/undefined access in ",
+      "file": "hooks/useActivityFeed.ts",
+      "root_cause": "Property access on potentially null/undefined value",
+      "fix": "Added null safety (optional chaining or null check)",
+      "tags": [
+        "auto-detected",
+        "null-safety",
+        "ts"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-05-20T13:28:19.029Z"
+    },
+    {
+      "id": "bug-676",
+      "timestamp": "2026-05-20T13:29:16.359Z",
+      "error_message": "Significant refactor of ",
+      "file": "supabase/functions/gemini-proxy/index.ts",
+      "root_cause": "3 lines replaced/restructured",
+      "fix": "Rewrote 5→6 lines (3 removed)",
+      "tags": [
+        "auto-detected",
+        "refactor",
+        "ts"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-05-20T13:29:16.359Z"
+    },
+    {
+      "id": "bug-671",
+      "timestamp": "2026-05-20T14:35:00.000Z",
+      "error_message": "Property `computeCategoryPie` does not exist (ReferenceError)",
+      "file": "hooks/useActivityFeed.ts",
+      "root_cause": "Added module-level helper functions AFTER the exported React component during an HMR session. Metro Fast Refresh re-evaluated the exported function but did not re-bind references to the newly-added module-level declarations — they appeared undefined at runtime even though they exist in the source.",
+      "fix": "Moved the helpers (computeCategoryPie, enrichWithAI) into a separate module (lib/activityFeedEnrichment.ts) and imported them into the hook. Importing from a sibling file forces Fast Refresh to rebuild the dependency graph correctly.",
+      "tags": [
+        "react-native",
+        "metro",
+        "fast-refresh",
+        "hmr",
+        "module-scoping",
+        "activity-feed"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-05-20T14:35:00.000Z"
+    },
+    {
+      "id": "bug-678",
+      "timestamp": "2026-05-20T14:49:20.940Z",
+      "error_message": "Significant refactor of ",
+      "file": "supabase/functions/truelayer-disconnect/index.ts",
+      "root_cause": "3 lines replaced/restructured",
+      "fix": "Rewrote 8→11 lines (3 removed)",
+      "tags": [
+        "auto-detected",
+        "refactor",
+        "ts"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-05-20T14:49:20.940Z"
+    },
+    {
+      "id": "bug-679",
+      "timestamp": "2026-05-20T14:49:34.062Z",
+      "error_message": "Missing await",
+      "file": "supabase/functions/truelayer-disconnect/index.ts",
+      "root_cause": "Async call without await — returned Promise instead of value",
+      "fix": "Added await to async call",
+      "tags": [
+        "auto-detected",
+        "async-fix",
+        "ts"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-05-20T14:49:34.062Z"
+    },
+    {
+      "id": "bug-680",
+      "timestamp": "2026-05-20T14:50:08.825Z",
+      "error_message": "Type error",
+      "file": "supabase/functions/_shared/trueLayerClient.ts",
+      "root_cause": "Missing or incorrect type annotation",
+      "fix": "Added type assertion/annotation",
+      "tags": [
+        "auto-detected",
+        "type-fix",
+        "ts"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-05-20T14:50:08.825Z"
+    },
+    {
+      "id": "bug-672",
+      "timestamp": "2026-05-20T14:50:00.000Z",
+      "error_message": "Disconnected TrueLayer bank_accounts kept showing in dashboard carousel + inflating Net Worth / Total Balance",
+      "file": "supabase/functions/truelayer-disconnect/index.ts",
+      "root_cause": "truelayer-disconnect only flipped bank_connections.status to revoked and cleared tokens. It did not touch bank_accounts.is_hidden, so the dashboard queries (which already filter on is_hidden=false but not on the connection status) kept rendering them as live accounts.",
+      "fix": "After marking the connection revoked, truelayer-disconnect now sets bank_accounts.is_hidden=true for every account linked to that connection (scoped by user_id). Rows are kept (not deleted) so transaction history still has a valid FK. Reconnect creates fresh visible accounts; the old hidden ones stay for historical reference.",
+      "tags": [
+        "truelayer",
+        "edge-function",
+        "dashboard",
+        "net-worth",
+        "disconnect",
+        "launch-blocker"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-05-20T14:50:00.000Z"
+    },
+    {
+      "id": "bug-673",
+      "timestamp": "2026-05-20T15:05:00.000Z",
+      "error_message": "TrueLayer hosted bank picker shows: \"Testing mode active — This application has not been authorised for production use.\"",
+      "file": "(operational — TrueLayer developer console, not code)",
+      "root_cause": "TRUELAYER_ENV is set to live and TRUELAYER_CLIENT_ID points at the live TL app, but TrueLayer has not yet approved the AISP application for production use. Until they do, every real user who initiates Connect a bank sees a giant orange warning telling them NOT to enter their bank credentials.",
+      "fix": "Email sales@truelayer.com (per the banner) to request production approval. Typical process: brand/UX review, PSD2/FCA compliance check, legal entity verification, pricing-tier sign-off. Until approved, do NOT promote bank linking to the public store / TestFlight — keep it behind a feature flag or post-launch gate.",
+      "tags": [
+        "truelayer",
+        "operational-blocker",
+        "launch-blocker",
+        "aisp-approval"
+      ],
+      "related_bugs": [
+        "bug-672"
+      ],
+      "occurrences": 1,
+      "last_seen": "2026-05-20T15:05:00.000Z"
+    },
+    {
+      "id": "bug-674",
+      "timestamp": "2026-05-20T16:30:00.000Z",
+      "error_message": "(Feature, not bug — recording the rollout pattern for cerebrum lookup)",
+      "file": "app.config.js + lib/featureFlags.ts + app/connected-accounts.tsx",
+      "root_cause": "TrueLayer AISP production approval is the only remaining launch blocker for bank linking; the rest of v2 can ship today if the Connect-a-bank flow is hidden from end users.",
+      "fix": "Added a feature-flag system. app.config.js exposes featureFlags.bankLinking (currently false). lib/featureFlags.ts reads it via expo-constants with safe defaults. app/connected-accounts.tsx renders a `Bank linking — coming soon` placeholder when the flag is off, but keeps manual bank/card entry working. Flip the flag in app.config.js to true and ship via `eas update` once TL approves — no App Store resubmit needed.",
+      "tags": [
+        "truelayer",
+        "feature-flag",
+        "launch-readiness",
+        "ota-update",
+        "eas-update"
+      ],
+      "related_bugs": [
+        "bug-672",
+        "bug-673"
+      ],
+      "occurrences": 1,
+      "last_seen": "2026-05-20T16:30:00.000Z"
+    },
+    {
+      "id": "bug-684",
+      "timestamp": "2026-05-20T16:00:24.053Z",
+      "error_message": "Null/undefined access in ",
+      "file": "components/ActivityModal.tsx",
+      "root_cause": "Property access on potentially null/undefined value",
+      "fix": "Added null safety (optional chaining or null check)",
+      "tags": [
+        "auto-detected",
+        "null-safety",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-05-20T16:00:24.053Z"
+    },
+    {
+      "id": "bug-685",
+      "timestamp": "2026-05-20T16:00:42.215Z",
+      "error_message": "Type error",
+      "file": "components/ActivityModal.tsx",
+      "root_cause": "Missing or incorrect type annotation",
+      "fix": "Added type assertion/annotation",
+      "tags": [
+        "auto-detected",
+        "type-fix",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-05-20T16:00:42.215Z"
+    },
+    {
+      "id": "bug-686",
+      "timestamp": "2026-05-20T16:01:02.788Z",
+      "error_message": "CSS fix: color",
+      "file": "components/ActivityModal.tsx",
+      "root_cause": "color: '#10B981', → '#A78BFA',",
+      "fix": "Changed color: '#10B981', → '#A78BFA',",
+      "tags": [
+        "auto-detected",
+        "style-fix",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-05-20T16:01:02.788Z"
+    },
+    {
+      "id": "bug-687",
+      "timestamp": "2026-05-20T16:25:17.706Z",
+      "error_message": "Missing error handling in unknown",
+      "file": "hooks/useTransactionRules.ts",
+      "root_cause": "Code path had no error handling — exceptions would propagate uncaught",
+      "fix": "Added try/catch block",
+      "tags": [
+        "auto-detected",
+        "error-handling",
+        "ts"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-05-20T16:25:17.706Z"
+    },
+    {
+      "id": "bug-688",
+      "timestamp": "2026-05-20T16:28:10.236Z",
+      "error_message": "Missing guard clause",
+      "file": "components/ActivityModal.tsx",
+      "root_cause": "No early return/throw for edge case: !visible",
+      "fix": "Added guard clause: if (!visible)",
+      "tags": [
+        "auto-detected",
+        "guard-clause",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-05-20T16:28:10.236Z"
+    },
+    {
+      "id": "bug-689",
+      "timestamp": "2026-05-20T16:28:41.677Z",
+      "error_message": "Null/undefined access in ",
+      "file": "components/ActivityModal.tsx",
+      "root_cause": "Property access on potentially null/undefined value",
+      "fix": "Added null safety (optional chaining or null check)",
+      "tags": [
+        "auto-detected",
+        "null-safety",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-05-20T16:28:41.677Z"
+    },
+    {
+      "id": "bug-690",
+      "timestamp": "2026-05-20T16:29:19.216Z",
+      "error_message": "CSS fix: color, fontSize, fontFamily",
+      "file": "components/ActivityModal.tsx",
+      "root_cause": "color: '#A78BFA', → '#9CA3AF',; fontSize: 11, → 12,; fontFamily: 'Inter_600SemiBold', → 'Inter_400Regular',",
+      "fix": "Changed color: '#A78BFA', → '#9CA3AF',; fontSize: 11, → 12,; fontFamily: 'Inter_600SemiBold', → 'Inter_400Regular',",
+      "tags": [
+        "auto-detected",
+        "style-fix",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-05-20T16:29:19.216Z"
+    },
+    {
+      "id": "bug-691",
+      "timestamp": "2026-05-20T17:42:03.395Z",
+      "error_message": "Significant refactor of ",
+      "file": "hooks/useTransactionRules.ts",
+      "root_cause": "2 lines replaced/restructured",
+      "fix": "Rewrote 32→50 lines (2 removed)",
+      "tags": [
+        "auto-detected",
+        "refactor",
+        "ts"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-05-20T17:42:03.395Z"
+    },
+    {
+      "id": "bug-692",
+      "timestamp": "2026-05-20T17:42:56.901Z",
+      "error_message": "Null/undefined access in ",
+      "file": "app/transaction-rules.tsx",
+      "root_cause": "Property access on potentially null/undefined value",
+      "fix": "Added null safety (optional chaining or null check)",
+      "tags": [
+        "auto-detected",
+        "null-safety",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-05-20T17:42:56.901Z"
+    },
+    {
+      "id": "bug-693",
+      "timestamp": "2026-05-20T18:09:35.476Z",
+      "error_message": "Null/undefined access in ",
+      "file": "supabase/functions/truelayer-auth-url/index.ts",
+      "root_cause": "Property access on potentially null/undefined value",
+      "fix": "Added null safety (optional chaining or null check)",
+      "tags": [
+        "auto-detected",
+        "null-safety",
+        "ts"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-05-20T18:09:35.476Z"
+    },
+    {
+      "id": "bug-694",
+      "timestamp": "2026-05-20T18:10:42.712Z",
+      "error_message": "Incorrect value in code",
+      "file": "EMAIL_TO_TRUELAYER.md",
+      "root_cause": "Had `[live client ID]`",
+      "fix": "Changed to `stashai-0ddf39`",
+      "tags": [
+        "auto-detected",
+        "wrong-value",
+        "md"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-05-20T18:10:42.712Z"
+    },
+    {
+      "id": "bug-695",
+      "timestamp": "2026-05-21T16:59:13.279Z",
+      "error_message": "Null/undefined access in ",
+      "file": "app/(tabs)/profile.tsx",
+      "root_cause": "Property access on potentially null/undefined value",
+      "fix": "Added null safety (optional chaining or null check)",
+      "tags": [
+        "auto-detected",
+        "null-safety",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-05-21T16:59:13.279Z"
     }
   ]
 }

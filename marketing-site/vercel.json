@@ -1,8 +1,27 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "rewrites": [
-    { "source": "/join", "destination": "/join.html" },
-    { "source": "/join/(.*)", "destination": "/join.html" }
+    {
+      "source": "/join/:code",
+      "has": [{ "type": "query", "key": "k", "value": "goal" }],
+      "destination": "/invite-goal.html"
+    },
+    {
+      "source": "/join",
+      "destination": "/join.html"
+    },
+    {
+      "source": "/join/(.*)",
+      "destination": "/join.html"
+    },
+    {
+      "source": "/friend",
+      "destination": "/invite-friend.html"
+    },
+    {
+      "source": "/friend/(.*)",
+      "destination": "/invite-friend.html"
+    }
   ],
   "headers": [
     {

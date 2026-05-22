@@ -1,7 +1,7 @@
 # anatomy.md
 
-> Auto-maintained by OpenWolf. Last scanned: 2026-05-19T17:48:23.148Z
-> Files: 859 tracked | Anatomy hits: 0 | Misses: 0
+> Auto-maintained by OpenWolf. Last scanned: 2026-05-21T22:30:41.792Z
+> Files: 884 tracked | Anatomy hits: 0 | Misses: 0
 
 ## ../../../../../tmp/
 
@@ -15,7 +15,8 @@
 ## ../../../.claude/projects/-Users-ammad-Downloads-Projects-STASH-AI-main/memory/
 
 - `feedback_skills_preference.md` (~377 tok)
-- `MEMORY.md` (~83 tok)
+- `MEMORY.md` (~116 tok)
+- `project_v2_focus.md` (~279 tok)
 - `stash_ai_project.md` (~191 tok)
 
 ## ../../.claude/skills/impeccable/
@@ -84,44 +85,55 @@
 - `.gitignore` — Git ignore rules (~142 tok)
 - `@astraiai__stash-ai.bak.jks` (~558 tok)
 - `APP_REVIEW_RESPONSE.md` — App Review Response — Stash AI: Finance Tracker (~2002 tok)
-- `APP_STORE_LISTING.md` — Stash AI — App Store & Google Play Listing Copy (~1689 tok)
-- `app.config.js` — app.config.js — extends app.json with runtime environment variable support. (~135 tok)
-- `app.json` (~851 tok)
+- `APP_STORE_LISTING.md` — Stash AI — App Store & Google Play Listing Copy (~2540 tok)
+- `app.config.js` — app.config.js — extends app.json with runtime environment variable support. (~305 tok)
+- `app.json` (~2238 tok)
 - `babel.config.js` — Babel configuration (~50 tok)
 - `CLAUDE.md` — OpenWolf (~57 tok)
 - `CODE_REVIEW_REPORT.md` — Stash AI – Apple App Store Compliance Review (~4385 tok)
+- `DEMO_SCRIPT.md` — Stash AI v2 — Demo Script (10–15 min) (~2574 tok)
 - `DEPLOYMENT_ENV.md` — Deployment environment variables (~515 tok)
 - `eas.json` (~878 tok)
+- `EMAIL_TO_TRUELAYER.md` — Email to TrueLayer — Production AISP approval request (~810 tok)
 - `eslint.config.js` — ESLint flat configuration (~147 tok)
 - `expo-env.d.ts` — / <reference types="expo/types" /> (~32 tok)
 - `global.css` — Styles: 3 rules (~17 tok)
+- `IOS_PRIVACY_QUESTIONNAIRE.md` — iOS App Privacy Questionnaire — Source of Truth (~4074 tok)
 - `jest.config.js` — Jest test configuration (~130 tok)
 - `jest.expo.setup.js` — Local copy of the Expo Jest setup with a compatibility fix for newer (~1710 tok)
 - `jest.preset.js` — Declares preset (~94 tok)
 - `jest.setup.js` — Define React Native globals for the test environment (~188 tok)
 - `LAUNCH_ASSETS.md` — Stash AI — Launch Assets (~4513 tok)
-- `LAUNCH_CHECKLIST.md` — Launch checklist (~2678 tok)
+- `LAUNCH_CHECKLIST.md` — Launch checklist (~2789 tok)
 - `LAUNCH_ROADMAP.md` — Stash AI — Launch Roadmap (~1986 tok)
-- `LEGAL_SUBPROCESSORS.md` — Stash AI — Subprocessors (~739 tok)
+- `LEGAL_REVIEW.md` — Legal Review — Pre-launch audit (~3743 tok)
+- `LEGAL_SUBPROCESSORS.md` — Stash AI — Subprocessors (~844 tok)
 - `list_models.js` — fs: listModels (~393 tok)
 - `MARKETING_PLAN.md` — Stash AI — 30-Day User Acquisition Plan (~5459 tok)
 - `models_list.txt` (~606 tok)
 - `nativewind-env.d.ts` — / <reference types="nativewind/types" /> (~13 tok)
 - `package-lock.json` — npm lock file (~187872 tok)
 - `package.json` — Node.js package manifest (~918 tok)
+- `PLAY_STORE_STATUS.md` — Google Play — Launch Status (~1341 tok)
 - `posthog-setup-report.md` — PostHog post-wizard report (~1099 tok)
-- `PRIVACY_POLICY.md` — PRIVACY POLICY (~2799 tok)
+- `PRIVACY_POLICY.md` — PRIVACY POLICY (~3586 tok)
 - `ROADMAP_V2.md` — Stash AI — V2 Roadmap (~635 tok)
 - `ROADMAP.md` — STASH AI — Roadmap (~701 tok)
+- `SENTRY_SETUP.md` — Sentry — 10-minute setup (~1030 tok)
 - `stash-context.txt` (~118 tok)
 - `tailwind.config.js` — Tailwind CSS configuration (~92 tok)
-- `TERMS_OF_SERVICE.md` — TERMS OF SERVICE (~3109 tok)
+- `TERMS_OF_SERVICE.md` — TERMS OF SERVICE (~3353 tok)
 - `test-gemini.ts` — Manual .env parsing (~554 tok)
 - `TIKTOK_SCRIPTS.md` — Stash AI — TikTok Scripts (Batch 1) (~3302 tok)
 - `TRUELAYER_LIVE_MIGRATION.md` — TrueLayer Sandbox → Live Migration Runbook (~2692 tok)
 - `tsconfig.json` — TypeScript configuration (~83 tok)
 - `V2_LAUNCH_READINESS.md` — STASH AI v2 — Launch Readiness Report (~2705 tok)
 - `V2.0.md` — Stash AI — V2.0 Build Plan (~4844 tok)
+
+## pitch-deck/
+
+- `build_deck.py` — python-pptx generator for the 12-slide investor first-pitch deck (~6500 tok)
+- `Stash_AI_Pitch_Deck.pptx` — Generated output: 12-slide 16:9 PowerPoint, dark charcoal + emerald accent, [Founder Name] / contact / raise amount as placeholders (binary)
 
 ## .claude/
 
@@ -257,11 +269,13 @@
 - `+html.tsx` — This file is web-only and used to configure the root HTML for every (~397 tok)
 - `+not-found.tsx` — NotFoundScreen (~241 tok)
 - `cashflow.tsx` — Response shape from the `cashflow-summary` edge function. (~8148 tok)
-- `connected-accounts.tsx` — app/connected-accounts.tsx (~11560 tok)
+- `connected-accounts.tsx` — app/connected-accounts.tsx (~12028 tok)
 - `customer-center.tsx` — CustomerCenterScreen — uses useRouter, useEffect (~268 tok)
 - `modal.tsx` — ModalScreen (~264 tok)
 - `net-worth.tsx` — Approximate Y position (px from top) for net-worth = 0 inside chart-kit LineChart (~180px). (~7006 tok)
+- `obligations.tsx` — app/obligations.tsx (~6600 tok)
 - `quick-subscription.tsx` — Mirrors app/quick-expense.tsx — Siri Shortcut deep-link landing route. (~334 tok)
+- `transaction-rules.tsx` — app/transaction-rules.tsx (~6544 tok)
 - `truelayer-callback.tsx` — app/truelayer-callback.tsx (~1766 tok)
 - `uk-tax.tsx` — TAX_REGION_OPTIONS (~7958 tok)
 - `upgrade.tsx` — UpgradeScreen — uses useRouter, useState, useEffect (~774 tok)
@@ -284,8 +298,8 @@
 - `chat.tsx` — COLORS (~4706 tok)
 - `friends.tsx` — app/(tabs)/friends.tsx (~7135 tok)
 - `import.tsx` — ImportTab (~49 tok)
-- `index.tsx` — NOTE (bug-244): a single GestureHandlerRootView already wraps the whole app (~25223 tok)
-- `profile.tsx` — PAY_FREQUENCIES (~29110 tok)
+- `index.tsx` — NOTE (bug-244): a single GestureHandlerRootView already wraps the whole app (~25318 tok)
+- `profile.tsx` — PAY_FREQUENCIES (~30045 tok)
 - `simulator.tsx` — SimulatorTab (~50 tok)
 - `spending.tsx` — INPUT_ACCESSORY_ID (~9170 tok)
 - `two.tsx` — DEPRECATED: Atlas Planner functionality has been merged into chat.tsx (~2567 tok)
@@ -361,7 +375,7 @@
 
 ## components/
 
-- `ActivityModal.tsx` — screenWidth — renders modal (~3195 tok)
+- `ActivityModal.tsx` — screenWidth — renders modal (~5446 tok)
 - `AddCashModal.tsx` — AddCashModal — renders modal — uses useState, useEffect (~4318 tok)
 - `AddSavingsBottomSheet.tsx` — SAVINGS_INPUT_ACCESSORY_ID — renders modal (~4611 tok)
 - `AIAuditCarousel.tsx` — CARD_WIDTH — uses useState, useRef (~1175 tok)
@@ -387,7 +401,7 @@
 - `ConversationDrawer.tsx` — DRAWER_WIDTH (~2222 tok)
 - `CreditCardDashboardCard.tsx` — components/CreditCardDashboardCard.tsx (~1861 tok)
 - `CurrencyToggle.tsx` — CurrencyToggle (~539 tok)
-- `DashboardTutorial.tsx` — TUTORIAL_KEY — uses useState, useEffect, useRef (~2365 tok)
+- `DashboardTutorial.tsx` — TUTORIAL_KEY (~2467 tok)
 - `DebtBottomSheet.tsx` — components/DebtBottomSheet.tsx (~3659 tok)
 - `DebtPaidCelebration.tsx` — Full-screen celebration when a debt is fully paid off. Plays the (~1422 tok)
 - `DebtPaymentSheet.tsx` — DebtPaymentSheet — renders modal (~4185 tok)
@@ -453,10 +467,12 @@
 - `SuccessAnimation.tsx` — MESSAGES — uses useState, useRef, useEffect (~1330 tok)
 - `SwipeQueue.tsx` — SWIPE_THRESHOLD — uses useState, useRef, useEffect, useCallback (~6464 tok)
 - `Themed.tsx` — Learn more about Light and Dark modes: (~380 tok)
+- `TidyUpSheet.tsx` — Optional. Called after a successful batch save so the parent can refetch. (~4086 tok)
 - `TransactionBottomSheet.tsx` — TXN_INPUT_ACCESSORY_ID (~9954 tok)
 - `TransactionList.tsx` — TXN_LIST_ACCESSORY_ID — uses useState (~3037 tok)
 - `TypingDots.tsx` — components/TypingDots.tsx (~630 tok)
 - `UkTaxCard.tsx` — formatRound (~2262 tok)
+- `UpcomingBillsCard.tsx` — UpcomingBillsCard — dashboard surface for the Obligations Engine. (~1646 tok)
 - `useClientOnlyValue.ts` — This function is web-only as native doesn't currently support server (or build-time) rendering. (~55 tok)
 - `useClientOnlyValue.web.ts` — `useEffect` is not invoked during server rendering, meaning (~106 tok)
 - `useColorScheme.ts` (~14 tok)
@@ -538,7 +554,7 @@
 ## hooks/
 
 - `useAchievements.ts` — Evaluate which achievements should be unlocked based on real user data. (~2145 tok)
-- `useActivityFeed.ts` — Exports ActivityItem, CategorySpending, useActivityFeed (~1830 tok)
+- `useActivityFeed.ts` — Exports ActivityItem, CategorySpending, useActivityFeed (~1674 tok)
 - `useBankConnections.ts` — hooks/useBankConnections.ts (~1164 tok)
 - `useCardInsights.ts` — useCardInsights — shared hook backing both the credit-card detail screen (~1868 tok)
 - `useCashflowSummary.ts` — useCashflowSummary — shared hook backing the new "Cashflow Hub" screen (~1942 tok)
@@ -558,11 +574,13 @@
 - `useGroupTyping.ts` — hooks/useGroupTyping.ts (~1367 tok)
 - `useInAppChatNotifier.ts` — hooks/useInAppChatNotifier.ts (~933 tok)
 - `useNetWorth.ts` — useNetWorth — shared hook backing the new "Net Worth Hub" screen (~2198 tok)
+- `useObligations.ts` — useObligations — CRUD + monthly-contribution math for recurring bills. (~3180 tok)
 - `usePendingFriendRequestCount.ts` — hooks/usePendingFriendRequestCount.ts (~505 tok)
 - `useSplitBills.ts` — hooks/useSplitBills.ts (~1327 tok)
 - `useSubGoals.ts` — Exports SubGoal, useSubGoals (~1736 tok)
 - `useSubscription.ts` — Exports useSubscription (~321 tok)
 - `useSWRQuery.ts` — useSWRQuery — generic stale-while-revalidate hook. (~1311 tok)
+- `useTransactionRules.ts` — useTransactionRules — CRUD hook for the user's auto-categorisation rules. (~5475 tok)
 - `useUnreadChatGroupCount.ts` — hooks/useUnreadChatGroupCount.ts (~1111 tok)
 - `useUserRegion.ts` — Exports UseUserRegionResult, useUserRegion (~493 tok)
 - `useWaitlist.ts` — Whether the current user is already on the waitlist for this feature (~1449 tok)
@@ -1080,10 +1098,11 @@
 
 ## ios/StashAI/
 
-- `PrivacyInfo.xcprivacy` (~852 tok)
+- `PrivacyInfo.xcprivacy` (~1696 tok)
 
 ## lib/
 
+- `activityFeedEnrichment.ts` — Helpers for useActivityFeed kept in their own file so Metro Fast Refresh (~1007 tok)
 - `aiService.ts` — Deterministic 50/30/20 budget from profile fields. Used as a fallback when (~1593 tok)
 - `analytics.ts` — Stash AI Analytics — thin wrapper around posthog-react-native SDK. (~944 tok)
 - `avatarColor.ts` — Deterministic colour from a seed string. Same input → same output, so each (~295 tok)
@@ -1095,15 +1114,17 @@
 - `edgeFunctions.ts` — Invoke an edge function and unwrap the server response. Throws (~1513 tok)
 - `exchangeRates.ts` — Get the conversion rate from `from` to `to`. (~1538 tok)
 - `exchangeRates.ts` — Single source for fiat exchange-rate fetching/conversion. Wraps open.er-api.com with 12h AsyncStorage cache + in-memory mirror + in-flight dedupe. Exports `getExchangeRate(from, to)` and `convertAmount(amount, from, to)`. Used by `context/CurrencyContext` (wallet conversion on currency switch) and `app/(tabs)/goals/[id].tsx` (cross-region shared-goal contributions). Returns null on total failure — callers must treat as "no rate available" not "rate=1". (~1500 tok)
+- `featureFlags.ts` — TrueLayer "Connect a bank" flow. Must stay false until TL has approved (~497 tok)
 - `featureNudges.ts` — Exports NUDGE_KEYS, NudgeKey, hasSeenNudge, markNudgeSeen + 2 more (~493 tok)
 - `functionAuth.ts` — Exports getFunctionAuthHeaders, invokeAuthedFunction (~493 tok)
-- `gemini_v2.ts` — Strip any JSON structure from a model reply so raw JSON never leaks to the UI. (~10080 tok)
+- `gemini_v2.ts` — Strip any JSON structure from a model reply so raw JSON never leaks to the UI. (~10577 tok)
 - `goals.ts` — Exports GOALS_CHANGED_EVENT, GoalsChangedReason, emitGoalsChanged, generateInviteCodeFallback, Goal type, plus retention helpers: RetentionDays (7|30|90|365|null), RETENTION_OPTIONS, formatRetentionLabel(), daysUntilArchive(), setGoalRetention() RPC wrapper. Owner-only, server-validated. (~1138 tok)
 - `importBillingSchedule.ts` — lib/importBillingSchedule.ts (~1441 tok)
 - `inviteLinks.ts` — Build a shareable HTTPS invite URL. This is what we put in `Share.share`, (~1163 tok)
 - `inviteLinks.ts` — Build a shareable HTTPS invite URL. This is what we put in `Share.share`, (~1150 tok)
 - `manualBankAccounts.ts` — Halifax, Barclays, etc. — stored on bank_connections.institution_name via RPC (~914 tok)
 - `manualCreditCards.ts` — Exports ManualCardNetwork, ManualCreditCardInput, ManualCreditCardPayload, sanitizeCardColor + 5 mor (~1228 tok)
+- `merchantCategoryCache.ts` — Caches AI-derived merchant → category mappings in AsyncStorage so we don't (~637 tok)
 - `navigation.ts` — router.back() silently no-ops on web when the in-app navigation stack is (~132 tok)
 - `notificationService.ts` — Request notification permissions. Must only be called AFTER the user has (~5281 tok)
 - `offlineQueue.ts` — Offline Queue — stores transactions locally when the device is offline (~2112 tok)
@@ -1114,6 +1135,7 @@
 - `regionService.ts` — Exports RegionSource, ResolvedRegion, resolveRegion, setUserRegionOverride + 3 more (~1058 tok)
 - `reviewPrompt.ts` — Note this externally if a Sentry/Crashlytics error fires; reviewPrompt (~1295 tok)
 - `security.ts` — **activateKillSwitch** – The "nuclear" function. (~1518 tok)
+- `sentryDebug.ts` — Sends a synthetic exception + a synthetic message to Sentry. Returns details (~1015 tok)
 - `shakeDetector.ts` — Send a local notification when the user shakes the phone outside the app (~1372 tok)
 - `sharedGoalWithdraw.ts` — Exports SharedContributionLike, sharedWithdrawAvailable, contributionAmountLabel (~218 tok)
 - `simulator.ts` — The assembled financial picture passed to Gemini (~3009 tok)
@@ -1123,6 +1145,7 @@
 - `subscriptionBilling.ts` — Calculates the next billing date after a given date. (~2177 tok)
 - `subscriptionDetector.ts` — Scans the last 60 days of transactions for recurring payments. (~3094 tok)
 - `subscriptionNotifications.ts` — Request notification permissions. (~3146 tok)
+- `transactionEmoji.ts` — Maps a transaction's (category, merchant, type) to a meaningful emoji. (~1542 tok)
 - `transactionFilters.ts` — True when the row represents a real outflow (negative amount, not a transfer). (~435 tok)
 - `userDisplay.ts` — Resolve the best display name for a profile. (~488 tok)
 - `username.ts` — Generates 3 deterministic suggestion candidates for a desired username. (~2326 tok)
@@ -1161,12 +1184,15 @@
 ## marketing-site/
 
 - `_headers` — Cloudflare Pages / Netlify _headers format (~108 tok)
-- `_redirects` — Netlify / Cloudflare Pages _redirects format (~49 tok)
-- `index.html` — Stash AI &mdash; your AI money coach (~830 tok)
-- `join.html` — You've been invited &mdash; Stash AI (~1727 tok)
-- `netlify.toml` — Netlify deploy config for stashai.app (~213 tok)
+- `_redirects` — Netlify / Cloudflare Pages _redirects format (~115 tok)
+- `DESIGN_SYSTEM.md` — Stash AI Marketing Site — Design System (~1575 tok)
+- `index.html` — Stash AI — Your AI money coach (~4131 tok)
+- `invite-friend.html` — A friend request — Stash AI (~3583 tok)
+- `invite-goal.html` — Someone wants to save with you — Stash AI (~3488 tok)
+- `join.html` — You've been added to a bill — Stash AI (~3632 tok)
+- `netlify.toml` — Netlify deploy config for the Stash AI marketing site (~337 tok)
 - `README.md` — Project documentation (~1380 tok)
-- `vercel.json` (~190 tok)
+- `vercel.json` (~291 tok)
 
 ## marketing-site/.well-known/
 
@@ -1181,13 +1207,17 @@
 
 - `findNodeHandle.web.js` — Exports findNodeHandle (~230 tok)
 
+## pitch-deck/
+
+- `build_deck.py` — make_pres, blank_slide, add_text, add_rich_text (~8237 tok)
+
 ## plugins/
 
 - `withQuickExpenseAppIntent.js` — fs: withQuickExpenseSwiftFile, withQuickExpenseAppDelegate, withQuickExpenseXcodeProject, withQuickE (~1399 tok)
 
 ## supabase/functions/_shared/
 
-- `trueLayerClient.ts` — Shared TrueLayer API client for Stash edge functions. (~3003 tok)
+- `trueLayerClient.ts` — Shared TrueLayer API client for Stash edge functions. (~3066 tok)
 
 ## supabase/functions/analyze-bank-statement/
 
@@ -1207,7 +1237,7 @@
 
 ## supabase/functions/gemini-proxy/
 
-- `index.ts` — supabase/functions/gemini-proxy/index.ts (~15018 tok)
+- `index.ts` — supabase/functions/gemini-proxy/index.ts (~15766 tok)
 
 ## supabase/functions/net-worth/
 
@@ -1269,7 +1299,7 @@
 
 ## supabase/functions/truelayer-auth-url/
 
-- `index.ts` — supabase/functions/truelayer-auth-url/index.ts (~1238 tok)
+- `index.ts` — supabase/functions/truelayer-auth-url/index.ts (~1604 tok)
 
 ## supabase/functions/truelayer-callback/
 
@@ -1278,6 +1308,10 @@
 ## supabase/functions/truelayer-cron-sync/
 
 - `index.ts` — supabase/functions/truelayer-cron-sync/index.ts (~5437 tok)
+
+## supabase/functions/truelayer-disconnect/
+
+- `index.ts` — supabase/functions/truelayer-disconnect/index.ts (~1390 tok)
 
 ## supabase/functions/truelayer-sync/
 
@@ -1329,6 +1363,8 @@
 - `20260518060000_chat_read_state_realtime.sql` — Add chat read-state tables to the realtime publication so the chat list (~180 tok)
 - `20260518070000_goal_chat_views_member_select.sql` — Allow members of a goal to SELECT any goal_chat_views row for that goal. (~229 tok)
 - `20260519000000_manual_bank_accounts.sql` — ============================================================================ (~627 tok)
+- `20260519233142_wrap_auth_uid_in_select_for_perf.sql` — Performance: wrap bare auth.uid() inside RLS policies in (SELECT auth.uid()) (~577 tok)
+- `20260519233334_drop_unused_transaction_search_indexes.sql` — Drop two confirmed-stale transaction search indexes. (~308 tok)
 - `20260520000000_bank_accounts_card_color.sql` — ============================================================================ (~211 tok)
 - `20260521000000_pay_debt_rpc.sql` — ============================================================================ (~1123 tok)
 - `20260522000000_split_bill_participant_local_currency.sql` — ============================================================================ (~988 tok)
