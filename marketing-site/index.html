@@ -116,6 +116,14 @@
     transition: top 0.2s;
   }
   .skip-link:focus { top: 0; }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
 </style>
 </head>
 <body class="bg-surface-bg text-text-primary antialiased font-body-md">
@@ -152,12 +160,12 @@
         <a href="https://apps.apple.com/app/id6760971684" rel="noopener" class="bg-primary-container text-on-primary-container px-8 py-4 rounded-xl font-body-md text-body-md font-semibold hover:brightness-110 active:scale-95 transition-all duration-150 focus-ring w-full sm:w-auto shadow-lg shadow-primary-container/20 inline-block text-center">
           Download on App Store
         </a>
-        <span class="px-6 py-4 rounded-xl border border-border-muted text-text-secondary font-body-md text-body-md bg-surface-container-low w-full sm:w-auto text-center cursor-not-allowed">
+        <button type="button" disabled aria-disabled="true" class="px-6 py-4 rounded-xl border border-border-muted text-text-secondary font-body-md text-body-md bg-surface-container-low w-full sm:w-auto text-center cursor-not-allowed">
           Google Play (Coming Soon)
-        </span>
+        </button>
       </div>
     </div>
-    <div class="flex-1 relative z-0 w-full max-w-md mx-auto lg:max-w-none lg:mx-0 flex justify-center">
+    <div class="flex-1 relative z-0 w-full max-w-md mx-auto lg:max-w-none lg:mx-0 flex justify-center" role="img" aria-label="Stash AI dashboard preview" aria-hidden="true">
       <div class="absolute inset-0 bg-gradient-to-tr from-sunset-start/20 to-transparent blur-3xl rounded-full transform -translate-y-12"></div>
       <div class="relative bg-surface-container border border-border-muted rounded-[2rem] p-4 shadow-2xl overflow-hidden w-[300px] h-[600px]">
         <!-- Mockup placeholder -->
@@ -180,17 +188,17 @@
   <section class="py-24 px-container-margin bg-surface-container-lowest border-t border-border-muted/30">
     <div class="max-w-[1200px] mx-auto grid grid-cols-1 md:grid-cols-3 gap-8">
       <div class="bg-surface-container p-8 rounded-2xl border border-border-muted/50 hover:border-primary/30 transition-colors">
-        <span class="material-symbols-outlined text-primary text-4xl mb-4 block" style="font-variation-settings: 'FILL' 1;">psychology</span>
+        <span class="material-symbols-outlined text-primary text-4xl mb-4 block" style="font-variation-settings: 'FILL' 1;" aria-hidden="true">psychology</span>
         <h3 class="font-headline-lg-mobile text-headline-lg-mobile mb-2 text-on-surface">AI that gets your money</h3>
         <p class="font-body-md text-body-md text-text-secondary">Proactive insights tailored to your unique spending habits.</p>
       </div>
       <div class="bg-surface-container p-8 rounded-2xl border border-border-muted/50 hover:border-primary/30 transition-colors">
-        <span class="material-symbols-outlined text-primary text-4xl mb-4 block" style="font-variation-settings: 'FILL' 1;">spa</span>
+        <span class="material-symbols-outlined text-primary text-4xl mb-4 block" style="font-variation-settings: 'FILL' 1;" aria-hidden="true">spa</span>
         <h3 class="font-headline-lg-mobile text-headline-lg-mobile mb-2 text-on-surface">Calm UI</h3>
         <p class="font-body-md text-body-md text-text-secondary">Designed to reduce financial anxiety with deep, restful tones.</p>
       </div>
       <div class="bg-surface-container p-8 rounded-2xl border border-border-muted/50 hover:border-primary/30 transition-colors">
-        <span class="material-symbols-outlined text-primary text-4xl mb-4 block" style="font-variation-settings: 'FILL' 1;">security</span>
+        <span class="material-symbols-outlined text-primary text-4xl mb-4 block" style="font-variation-settings: 'FILL' 1;" aria-hidden="true">security</span>
         <h3 class="font-headline-lg-mobile text-headline-lg-mobile mb-2 text-on-surface">British-built, EU-hosted</h3>
         <p class="font-body-md text-body-md text-text-secondary">Engineered in the UK with strict GDPR compliance and robust security.</p>
       </div>
@@ -211,25 +219,25 @@
       </div>
       <!-- Smart Import -->
       <div class="bg-surface-container p-8 rounded-3xl border border-border-muted">
-        <span class="material-symbols-outlined text-secondary text-3xl mb-4" style="font-variation-settings: 'FILL' 1;">download</span>
+        <span class="material-symbols-outlined text-secondary text-3xl mb-4" style="font-variation-settings: 'FILL' 1;" aria-hidden="true">download</span>
         <h3 class="font-headline-lg-mobile text-headline-lg-mobile mb-2 text-on-surface">Smart Import</h3>
         <p class="font-body-md text-body-md text-text-secondary">Connect accounts instantly.</p>
       </div>
       <!-- Pots -->
       <div class="bg-surface-container p-8 rounded-3xl border border-border-muted">
-        <span class="material-symbols-outlined text-tertiary text-3xl mb-4" style="font-variation-settings: 'FILL' 1;">account_balance_wallet</span>
+        <span class="material-symbols-outlined text-tertiary text-3xl mb-4" style="font-variation-settings: 'FILL' 1;" aria-hidden="true">account_balance_wallet</span>
         <h3 class="font-headline-lg-mobile text-headline-lg-mobile mb-2 text-on-surface">Pots</h3>
         <p class="font-body-md text-body-md text-text-secondary">Organise funds simply.</p>
       </div>
       <!-- Shared Goals -->
       <div class="bg-surface-container p-8 rounded-3xl border border-border-muted">
-        <span class="material-symbols-outlined text-primary text-3xl mb-4" style="font-variation-settings: 'FILL' 1;">group</span>
+        <span class="material-symbols-outlined text-primary text-3xl mb-4" style="font-variation-settings: 'FILL' 1;" aria-hidden="true">group</span>
         <h3 class="font-headline-lg-mobile text-headline-lg-mobile mb-2 text-on-surface">Shared Goals</h3>
         <p class="font-body-md text-body-md text-text-secondary">Save together easily.</p>
       </div>
       <!-- Subscriptions -->
       <div class="bg-surface-container p-8 rounded-3xl border border-border-muted">
-        <span class="material-symbols-outlined text-error text-3xl mb-4" style="font-variation-settings: 'FILL' 1;">event_repeat</span>
+        <span class="material-symbols-outlined text-error text-3xl mb-4" style="font-variation-settings: 'FILL' 1;" aria-hidden="true">event_repeat</span>
         <h3 class="font-headline-lg-mobile text-headline-lg-mobile mb-2 text-on-surface">Subscriptions</h3>
         <p class="font-body-md text-body-md text-text-secondary">Track recurring costs.</p>
       </div>

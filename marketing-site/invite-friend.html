@@ -72,12 +72,29 @@
   body { background-color: #111827; }
   .material-symbols-outlined { font-variation-settings: 'FILL' 0, 'wght' 300, 'GRAD' 0, 'opsz' 24; }
   .focus-ring:focus-visible { outline: 2px solid #10B981; outline-offset: 2px; }
+  .skip-link {
+    position: absolute; top: -40px; left: 0;
+    background: #10B981; color: #003824;
+    padding: 8px; z-index: 100; transition: top 0.2s;
+  }
+  .skip-link:focus { top: 0; }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
 </style>
 </head>
 <body class="bg-surface-bg text-text-primary min-h-screen flex flex-col font-body-md antialiased selection:bg-primary-container selection:text-on-primary-container">
+<a class="skip-link" href="#main-content">Skip to content</a>
+
+<main id="main-content" class="flex-grow flex flex-col">
 
 <!-- Active state -->
-<main class="flex-grow flex flex-col items-center justify-center px-container-margin py-stack-lg relative overflow-hidden" id="active-state">
+<section class="flex-grow flex flex-col items-center justify-center px-container-margin py-stack-lg relative overflow-hidden" id="active-state">
 
   <!-- Emerald glow -->
   <div class="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[600px] h-[600px] bg-primary-container/10 rounded-full blur-[100px] pointer-events-none z-0"></div>
@@ -98,7 +115,7 @@
         </div>
       </div>
       <div class="flex flex-col items-center gap-1">
-        <h1 class="font-headline-lg text-headline-lg text-text-primary" id="sender-name">A Stash AI user</h1>
+        <p class="font-headline-lg text-headline-lg text-text-primary" id="sender-name">A Stash AI user</p>
         <p class="font-body-md text-body-md text-text-secondary hidden" id="sender-username">@—</p>
         <div class="mt-2 bg-surface-container-highest px-3 py-1 rounded-full border border-border-muted hidden items-center gap-2" id="mutual-chip">
           <span class="material-symbols-outlined text-text-secondary text-[14px]" aria-hidden="true">group</span>
@@ -109,7 +126,7 @@
 
     <!-- Headlines -->
     <div class="flex flex-col gap-2">
-      <h2 class="font-headline-lg text-headline-lg text-text-primary tracking-tight" id="headline">Someone wants to be friends on Stash AI.</h2>
+      <h1 class="font-headline-lg text-headline-lg text-text-primary tracking-tight" id="headline">Someone wants to be friends on Stash AI.</h1>
       <p class="font-body-lg text-body-lg text-text-secondary">Open Stash AI to accept.</p>
     </div>
 
@@ -119,7 +136,7 @@
         <span class="font-label-sm text-text-secondary uppercase tracking-wider">Invite code</span>
         <span class="font-mono text-2xl font-bold text-text-primary tracking-widest" id="invite-code">——————</span>
       </div>
-      <button aria-label="Copy code" class="w-10 h-10 rounded-full bg-surface-bright border border-border-muted flex items-center justify-center text-text-secondary hover:text-primary hover:border-primary/50 transition-colors active:scale-95 focus-ring" id="copy-btn">
+      <button aria-label="Copy code" class="w-11 h-11 rounded-full bg-surface-bright border border-border-muted flex items-center justify-center text-text-secondary hover:text-primary hover:border-primary/50 transition-colors active:scale-95 focus-ring" id="copy-btn">
         <span class="material-symbols-outlined text-[20px]" aria-hidden="true">content_copy</span>
       </button>
     </div>
@@ -135,10 +152,10 @@
           <span class="material-symbols-outlined text-text-primary" aria-hidden="true">apple</span>
           <span class="font-label-sm text-text-primary">App Store</span>
         </a>
-        <span class="bg-surface-container/50 border border-border-muted/50 rounded-lg px-4 py-2 flex items-center gap-2 opacity-50 cursor-not-allowed" aria-disabled="true">
+        <button type="button" disabled aria-disabled="true" class="bg-surface-container/50 border border-border-muted/50 rounded-lg px-4 py-2 flex items-center gap-2 opacity-50 cursor-not-allowed">
           <span class="material-symbols-outlined text-text-secondary" aria-hidden="true">android</span>
           <span class="font-label-sm text-text-secondary">Google Play (Coming Soon)</span>
-        </span>
+        </button>
       </div>
     </div>
 
@@ -151,16 +168,16 @@
     </div>
 
   </div>
-</main>
+</section>
 
 <!-- Expired state (hidden by default; revealed if code is malformed/expired) -->
-<main class="hidden flex-grow flex-col items-center justify-center px-container-margin py-stack-lg relative overflow-hidden" id="expired-state">
+<section class="hidden flex-grow flex-col items-center justify-center px-container-margin py-stack-lg relative overflow-hidden" id="expired-state">
   <div class="relative z-10 w-full max-w-md flex flex-col items-center text-center gap-stack-lg">
     <div class="w-24 h-24 rounded-full bg-surface-container border-2 border-border-muted flex items-center justify-center mb-4">
       <span class="material-symbols-outlined text-text-secondary text-[40px]" aria-hidden="true">link_off</span>
     </div>
     <div class="flex flex-col gap-2">
-      <h2 class="font-headline-lg text-headline-lg text-text-primary tracking-tight">This invite isn't active any more.</h2>
+      <h1 class="font-headline-lg text-headline-lg text-text-primary tracking-tight">This invite isn't active any more.</h1>
       <p class="font-body-lg text-body-lg text-text-secondary">Ask your friend to send a new one through the app.</p>
     </div>
     <a href="https://apps.apple.com/app/id6760971684" rel="noopener" class="mt-4 text-primary font-body-md flex items-center gap-2 hover:underline focus-ring rounded">
@@ -168,6 +185,8 @@
       <span class="material-symbols-outlined text-[18px]" aria-hidden="true">arrow_forward</span>
     </a>
   </div>
+</section>
+
 </main>
 
 <footer class="w-full px-container-margin py-stack-lg max-w-[1200px] mx-auto flex flex-col md:flex-row justify-between items-start gap-stack-lg bg-surface-container-lowest border-t border-border-muted">

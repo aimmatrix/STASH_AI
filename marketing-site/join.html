@@ -85,11 +85,26 @@
     pointer-events: none;
   }
   .focus-ring:focus-visible { outline: 2px solid #10B981; outline-offset: 2px; }
+  .skip-link {
+    position: absolute; top: -40px; left: 0;
+    background: #10B981; color: #003824;
+    padding: 8px; z-index: 100; transition: top 0.2s;
+  }
+  .skip-link:focus { top: 0; }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
 </style>
 </head>
 <body class="bg-surface-bg text-text-primary min-h-screen flex flex-col font-body-md antialiased selection:bg-success/30">
+<a class="skip-link" href="#main-content">Skip to content</a>
 
-<main class="flex-grow flex items-center justify-center p-container-margin relative overflow-hidden">
+<main id="main-content" class="flex-grow flex items-center justify-center p-container-margin relative overflow-hidden">
   <div class="sunset-glow top-1/4 left-1/2 -translate-x-1/2 -translate-y-1/2"></div>
 
   <div class="w-full max-w-md z-10 space-y-stack-lg">
@@ -110,7 +125,7 @@
           <p class="font-label-sm text-text-secondary uppercase mb-1">Invite Code</p>
           <p class="font-mono text-2xl font-bold tracking-widest text-text-primary" id="invite-code-display">——————</p>
         </div>
-        <button aria-label="Copy code" class="w-10 h-10 rounded-full flex items-center justify-center hover:bg-surface-container-highest transition-colors text-text-secondary hover:text-text-primary focus-ring" id="copy-btn">
+        <button aria-label="Copy code" class="w-11 h-11 rounded-full flex items-center justify-center hover:bg-surface-container-highest transition-colors text-text-secondary hover:text-text-primary focus-ring" id="copy-btn">
           <span class="material-symbols-outlined text-[20px]" aria-hidden="true">content_copy</span>
         </button>
       </div>
@@ -145,13 +160,13 @@
             <span class="font-label-sm text-text-primary">App Store</span>
           </span>
         </a>
-        <span class="bg-surface-container/50 border border-border-muted/50 rounded-lg py-2 px-4 flex items-center gap-2 opacity-60 cursor-not-allowed" aria-disabled="true">
+        <button type="button" disabled aria-disabled="true" class="bg-surface-container/50 border border-border-muted/50 rounded-lg py-2 px-4 flex items-center gap-2 opacity-60 cursor-not-allowed">
           <span class="material-symbols-outlined text-text-secondary text-[20px]" aria-hidden="true">android</span>
           <span class="text-left leading-none">
             <span class="text-[10px] text-text-secondary block">Coming Soon</span>
             <span class="font-label-sm text-text-primary">Google Play</span>
           </span>
-        </span>
+        </button>
       </div>
     </div>
 
