@@ -1,6 +1,7 @@
 import { useRouter } from 'expo-router';
-import { MessageCircle } from 'lucide-react-native';
+import { Crown, MessageCircle } from 'lucide-react-native';
 import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { useProStatus } from '../context/ProStatusContext';
 import { persistRegionTaxChatContext } from '../lib/tax/regions/chatContext';
 
 type RegionTaxAiButtonProps = {
@@ -17,12 +18,20 @@ export function RegionTaxAiButton({
     regionName,
 }: RegionTaxAiButtonProps) {
     const router = useRouter();
+    const { viewerIsPro, openPaywall } = useProStatus();
 
     const region = regionName?.trim() || '';
     const askLabel = `Ask ${region || 'Tax'} AI`;
     const subtitle = `Any ${region ? `${region} ` : ''}tax question · official government guidance`;
 
     const handlePress = () => {
+        // The AI tax assistant is a Stash Pro feature — the calculator above
+        // stays free. Non-Pro taps open the paywall instead of the chat.
+        if (!viewerIsPro) {
+            openPaywall('tax');
+            return;
+        }
+
         if (onPress) {
             onPress();
             return;
@@ -41,7 +50,13 @@ export function RegionTaxAiButton({
                 onPress={handlePress}
                 style={({ pressed }) => [styles.hitArea, pressed && styles.pressed]}
                 accessibilityRole="button"
-                accessibilityLabel={`Ask ${region || ''} tax AI assistant`.replace(/\s+/g, ' ').trim()}
+                accessibilityLabel={
+                    viewerIsPro
+                        ? `Ask ${region || ''} tax AI assistant`.replace(/\s+/g, ' ').trim()
+                        : `Ask ${region || ''} tax AI assistant — unlock with Stash Pro`
+                              .replace(/\s+/g, ' ')
+                              .trim()
+                }
             >
                 <View style={[styles.button, compact && styles.buttonCompact]} collapsable={false}>
                     <View style={styles.row} collapsable={false}>
@@ -63,6 +78,13 @@ export function RegionTaxAiButton({
                                 </Text>
                             </View>
                         )}
+
+                        {!viewerIsPro ? (
+                            <View style={styles.proLock} collapsable={false}>
+                                <Crown size={12} color="#FBBF24" fill="#FBBF24" />
+                                <Text style={styles.proLockLabel}>Pro</Text>
+                            </View>
+                        ) : null}
                     </View>
                 </View>
             </Pressable>
@@ -163,6 +185,24 @@ const styles = StyleSheet.create({
         lineHeight: 15,
         paddingHorizontal: 8,
         marginTop: 8,
+    },
+    proLock: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 4,
+        marginLeft: 8,
+        flexShrink: 0,
+        backgroundColor: 'rgba(11, 18, 32, 0.16)',
+        borderRadius: 999,
+        paddingHorizontal: 8,
+        paddingVertical: 3,
+    },
+    proLockLabel: {
+        color: '#0B1220',
+        fontSize: 11,
+        fontWeight: '700',
+        fontFamily: 'Inter_700Bold',
+        lineHeight: 14,
     },
     pressed: {
         opacity: 0.9,

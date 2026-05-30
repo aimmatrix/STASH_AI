@@ -1,6 +1,7 @@
-import { Plus } from 'lucide-react-native';
+import { Crown, Plus } from 'lucide-react-native';
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+import { useProStatus } from '../context/ProStatusContext';
 import { useSubGoals } from '../hooks/useSubGoals';
 import { canCreateSubGoal } from '../lib/subscription';
 
@@ -12,6 +13,7 @@ interface SubGoalListProps {
 
 export function SubGoalList({ parentGoalId, currencySymbol = '£', onAddPress }: SubGoalListProps) {
     const { subGoals, loading } = useSubGoals(parentGoalId);
+    const { openPaywall } = useProStatus();
     const [canCreate, setCanCreate] = useState(false);
 
     useEffect(() => {
@@ -73,7 +75,17 @@ export function SubGoalList({ parentGoalId, currencySymbol = '£', onAddPress }:
                     <Plus size={16} color="#10B981" />
                     <Text style={styles.addBtnText}>Add sub-goal</Text>
                 </Pressable>
-            ) : null}
+            ) : (
+                <Pressable
+                    accessibilityRole="button"
+                    onPress={() => openPaywall('subGoals')}
+                    style={[styles.addBtn, styles.addBtnLocked]}
+                >
+                    <Crown size={16} color="#FBBF24" />
+                    <Text style={styles.addBtnText}>Add sub-goal</Text>
+                    <Text style={styles.proLabel}>Pro</Text>
+                </Pressable>
+            )}
         </View>
     );
 }
@@ -102,4 +114,6 @@ const styles = StyleSheet.create({
         marginTop: 4,
     },
     addBtnText: { color: '#10B981', fontSize: 14, fontWeight: '600' },
+    addBtnLocked: { borderColor: '#FBBF24', opacity: 0.6 },
+    proLabel: { color: '#FBBF24', fontSize: 12, fontWeight: '700' },
 });

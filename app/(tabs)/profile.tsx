@@ -45,8 +45,11 @@ import { SiriShortcutSetupSheet } from '../../components/SiriShortcutSetupSheet'
 import { ChangeUsernameSheet } from '../../components/ChangeUsernameSheet';
 import { ChangeNicknameSheet } from '../../components/ChangeNicknameSheet';
 import AvatarPicker from '../../components/AvatarPicker';
+import { ProBadge } from '../../components/ProBadge';
 import { resetAllNudges } from '../../lib/featureNudges';
+import { PRO_FEATURES } from '../../lib/proFeatures';
 import { useAuth } from '../../context/AuthContext';
+import { useProStatus } from '../../context/ProStatusContext';
 import { useCurrency } from '../../context/CurrencyContext';
 import { useAchievements } from '../../hooks/useAchievements';
 import { useUserRegion } from '../../hooks/useUserRegion';
@@ -121,6 +124,7 @@ function normalizeCardLeadDays(raw: unknown): CardLeadChipValue[] {
 
 export default function Profile() {
     const { user, username, usernameLastChangedAt, nickname, nicknameLastChangedAt, avatarUrl } = useAuth();
+    const { viewerIsPro } = useProStatus();
     const cooldownUnlocksAt = usernameLastChangedAt
         ? new Date(new Date(usernameLastChangedAt).getTime() + 7 * 24 * 60 * 60 * 1000).toISOString()
         : null;
@@ -730,6 +734,12 @@ export default function Profile() {
                         currentUrl={avatarUrl}
                         displayName={nickname ?? username ?? user?.email ?? ''}
                     />
+                    <View style={profileStyles.displayNameRow}>
+                        <Text style={profileStyles.displayNameText} numberOfLines={1}>
+                            {nickname ?? username ?? user?.email ?? ''}
+                        </Text>
+                        <ProBadge isPro={viewerIsPro} size="md" interactive={false} style={{ marginLeft: 6 }} />
+                    </View>
                 </View>
 
                 {/* Username Section */}
@@ -869,7 +879,8 @@ export default function Profile() {
                     }}
                 />
 
-                {/* ── Stash Pro Upsell Card ──────────────────────────────── */}
+                {/* ── Stash Pro Upsell Card (hidden from existing Pro users) ── */}
+                {!viewerIsPro && (
                 <View style={styles.proCard}>
                     <LinearGradient
                         colors={['#111827', '#064E3B']}
@@ -884,21 +895,16 @@ export default function Profile() {
                     </View>
 
                     <Text style={styles.proCardBody}>
-                        Unlock the ultimate AI financial setup. Subscribe today to get early access to upcoming features:
+                        Unlock the ultimate AI financial setup. Subscribe today to get instant access to:
                     </Text>
 
                     <View style={styles.proFeatureList}>
-                        {[
-                            'AI Bill Negotiation',
-                            'Split Bills & Invoices',
-                            'Custom Virtual Pots',
-                            'Stash AI Yearly Wrapped',
-                        ].map((feature) => (
-                            <View key={feature} style={styles.proFeatureItem}>
+                        {PRO_FEATURES.slice(0, 5).map((feature) => (
+                            <View key={feature.key} style={styles.proFeatureItem}>
                                 <View style={styles.proCheckCircle}>
                                     <Check size={14} color="#10B981" strokeWidth={3} />
                                 </View>
-                                <Text style={styles.proFeatureText}>{feature}</Text>
+                                <Text style={styles.proFeatureText}>{feature.title}</Text>
                             </View>
                         ))}
                     </View>
@@ -929,6 +935,7 @@ export default function Profile() {
                         <Text style={styles.manageSubBtnText}>Manage Subscription</Text>
                     </Pressable>
                 </View>
+                )}
 
                 {/* Pro Waitlist Modal */}
                 {waitlistFeature && (
@@ -1861,6 +1868,19 @@ const profileStyles = StyleSheet.create({
         alignItems: 'center',
         marginTop: 4,
         marginBottom: 28,
+    },
+    displayNameRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        marginTop: 12,
+        maxWidth: '100%',
+    },
+    displayNameText: {
+        flexShrink: 1,
+        fontSize: 20,
+        color: '#FFFFFF',
+        fontFamily: 'Inter_700Bold',
     },
     headerRow: {
         flexDirection: 'row',

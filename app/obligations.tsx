@@ -16,7 +16,7 @@
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { Stack } from 'expo-router';
 import { HOME_ROUTE, safeGoBack } from '../lib/navigation';
-import { AlertTriangle, ArrowLeft, Bell, Calendar, Plus, Trash2, X } from 'lucide-react-native';
+import { AlertTriangle, ArrowLeft, Bell, Calendar, Crown, Plus, Trash2, X } from 'lucide-react-native';
 import { useMemo, useState } from 'react';
 import {
     Alert,
@@ -45,6 +45,7 @@ import {
     ObligationFrequency,
     useObligations,
 } from '../hooks/useObligations';
+import { useProStatus } from '../context/ProStatusContext';
 
 const COLORS = {
     bg: '#0F172A',
@@ -128,6 +129,8 @@ export default function ObligationsScreen() {
         remindersPersisted,
     } = useObligations();
 
+    const { viewerIsPro, openPaywall } = useProStatus();
+
     const [editorOpen, setEditorOpen] = useState(false);
     const [form, setForm] = useState<FormState>(EMPTY_FORM);
     const [submitting, setSubmitting] = useState(false);
@@ -150,6 +153,13 @@ export default function ObligationsScreen() {
     );
 
     const openCreate = () => {
+        // Creating a new obligation is Pro. Free users keep full read/edit access
+        // to bills they already have (server RLS also blocks free INSERT), so the
+        // "+ Add" door opens the shared paywall instead of the editor.
+        if (!viewerIsPro) {
+            openPaywall('obligations');
+            return;
+        }
         setForm(EMPTY_FORM);
         setEditorOpen(true);
     };
@@ -332,10 +342,28 @@ export default function ObligationsScreen() {
                 }
                 ListEmptyComponent={
                     !loading ? (
-                        <View style={styles.empty}>
-                            <Text style={styles.emptyTitle}>No bills tracked</Text>
-                            <Text style={styles.emptyBody}>Tap + to add a recurring bill — e.g. car insurance, MOT, council tax.</Text>
-                        </View>
+                        !viewerIsPro ? (
+                            <View style={styles.lockHintCard}>
+                                <View style={styles.lockHintIconRing}>
+                                    <Crown size={20} color="#FBBF24" fill="#FBBF24" />
+                                </View>
+                                <Text style={styles.lockHintTitle}>Track recurring bills, reminders &amp; sinking funds — Pro</Text>
+                                <Pressable
+                                    onPress={() => openPaywall('obligations')}
+                                    style={styles.lockHintBtn}
+                                    accessibilityRole="button"
+                                    accessibilityLabel="Upgrade to Stash Pro to track bills"
+                                >
+                                    <Crown size={14} color="#0F172A" fill="#0F172A" />
+                                    <Text style={styles.lockHintBtnText}>Upgrade</Text>
+                                </Pressable>
+                            </View>
+                        ) : (
+                            <View style={styles.empty}>
+                                <Text style={styles.emptyTitle}>No bills tracked</Text>
+                                <Text style={styles.emptyBody}>Tap + to add a recurring bill — e.g. car insurance, MOT, council tax.</Text>
+                            </View>
+                        )
                     ) : null
                 }
             />
@@ -344,9 +372,14 @@ export default function ObligationsScreen() {
                 onPress={openCreate}
                 style={styles.fab}
                 accessibilityRole="button"
-                accessibilityLabel="Add new bill"
+                accessibilityLabel={viewerIsPro ? 'Add new bill' : 'Add new bill (Stash Pro)'}
             >
                 <Plus size={24} color="#0F172A" />
+                {!viewerIsPro ? (
+                    <View style={styles.fabProBadge}>
+                        <Crown size={11} color="#0F172A" fill="#0F172A" />
+                    </View>
+                ) : null}
             </Pressable>
 
             <ObligationEditorModal
@@ -621,6 +654,31 @@ const styles = StyleSheet.create({
         shadowColor: '#000', shadowOpacity: 0.3, shadowOffset: { width: 0, height: 4 }, shadowRadius: 8,
         elevation: 6,
     },
+    fabProBadge: {
+        position: 'absolute', top: -2, right: -2,
+        width: 22, height: 22, borderRadius: 11,
+        backgroundColor: '#FBBF24',
+        alignItems: 'center', justifyContent: 'center',
+        borderWidth: 2, borderColor: COLORS.bg,
+    },
+    lockHintCard: {
+        alignItems: 'center', gap: 12,
+        marginTop: 24, padding: 24, borderRadius: 16,
+        backgroundColor: '#1F2937',
+        borderWidth: 1, borderColor: '#FBBF2440',
+    },
+    lockHintIconRing: {
+        width: 48, height: 48, borderRadius: 24,
+        alignItems: 'center', justifyContent: 'center',
+        backgroundColor: 'rgba(251,191,36,0.10)',
+        borderWidth: 1, borderColor: 'rgba(251,191,36,0.25)',
+    },
+    lockHintTitle: { color: COLORS.text, fontSize: 14, fontWeight: '600', textAlign: 'center', lineHeight: 20 },
+    lockHintBtn: {
+        flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 2,
+        backgroundColor: '#FBBF24', paddingHorizontal: 20, paddingVertical: 10, borderRadius: 12,
+    },
+    lockHintBtnText: { color: '#0F172A', fontSize: 14, fontWeight: '800' },
     formBody: { paddingHorizontal: 16, paddingTop: 16, flex: 1 },
     label: { color: COLORS.text, fontSize: 14, fontWeight: '600', marginBottom: 6 },
     labelMt: { marginTop: 18 },

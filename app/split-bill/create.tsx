@@ -23,6 +23,8 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as Clipboard from 'expo-clipboard';
+import { ProGate } from '../../components/ProGate';
+import { useProStatus } from '../../context/ProStatusContext';
 import { useEdgeFunctionError } from '../../hooks/useEdgeFunctionError';
 import { buildShareMessage } from '../../lib/inviteLinks';
 import { createSplitBill, type SplitBillDirection } from '../../lib/splitBill';
@@ -77,6 +79,7 @@ interface BankAccountOption {
 
 export default function CreateSplitBillScreen() {
     const router = useRouter();
+    const { viewerIsPro } = useProStatus();
     const handleEdgeError = useEdgeFunctionError();
     // Pre-fill from query params so callers (e.g. "Split this" buttons in
     // the activity feed or post-expense flow) can hand the user a started
@@ -118,6 +121,9 @@ export default function CreateSplitBillScreen() {
     const { data: friendsData } = useFriends();
 
     useEffect(() => {
+        // Free users see the ProGate, not the form — skip the fetch so a
+        // deep-linked non-Pro user never triggers any server call here.
+        if (!viewerIsPro) return;
         (async () => {
             const { data: { user } } = await supabase.auth.getUser();
             if (!user) return;
@@ -133,7 +139,7 @@ export default function CreateSplitBillScreen() {
             setAccounts(opts);
             if (opts.length > 0) setPayeeId(opts[0].id);
         })();
-    }, []);
+    }, [viewerIsPro]);
 
     const totalNum = parseFloat(total) || 0;
 
@@ -344,6 +350,33 @@ export default function CreateSplitBillScreen() {
             setSubmitting(false);
         }
     };
+
+    // Creating a split bill is Pro. Deep-link safety net: if a free user lands
+    // here directly, show the lock instead of the form (the server also 402s).
+    // Joining via invite stays free and lives on a different screen.
+    if (!viewerIsPro) {
+        return (
+            <SafeAreaView style={styles.container} edges={['top']}>
+                <Stack.Screen options={{ headerShown: false }} />
+                <View style={styles.header}>
+                    <Pressable
+                        onPress={() => {
+                            if (router.canGoBack()) router.back();
+                            else router.replace('/split-bill');
+                        }}
+                        hitSlop={12}
+                        accessibilityRole="button"
+                        accessibilityLabel="Back"
+                    >
+                        <ArrowLeft size={24} color={C.text} />
+                    </Pressable>
+                    <Text style={styles.headerTitle}>New split bill</Text>
+                    <View style={{ width: 24 }} />
+                </View>
+                <ProGate featureKey="splitBills" />
+            </SafeAreaView>
+        );
+    }
 
     return (
         <SafeAreaView style={styles.container} edges={['top']}>

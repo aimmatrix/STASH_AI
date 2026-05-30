@@ -15,6 +15,8 @@ import {
     View,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { ProGate } from '../components/ProGate';
+import { useProStatus } from '../context/ProStatusContext';
 import { useRegionTax } from '../hooks/useRegionTax';
 import { readRegionTaxChatContext } from '../lib/tax/regions/chatContext';
 import {
@@ -38,7 +40,16 @@ function openCitation(url: string) {
 
 export default function RegionTaxChatScreen() {
     const router = useRouter();
+    const { viewerIsPro } = useProStatus();
     const { jurisdiction } = useRegionTax();
+
+    // The AI tax assistant is a Stash Pro feature. This screen is reachable via
+    // deep link, so gate it here too (server enforces as well) — render the lock
+    // instead of the chat so RegionTaxChat (which fetches) never mounts and no
+    // message is ever sent for a free user.
+    if (!viewerIsPro) {
+        return <LockedState onBack={() => router.back()} />;
+    }
 
     // Only single-country and Europe jurisdictions carry a model. UK has its own
     // bespoke screen (app/uk-tax-chat.tsx); unsupported regions get nothing.
@@ -50,6 +61,29 @@ export default function RegionTaxChatScreen() {
     }
 
     return <RegionTaxChat model={model} onBack={() => router.back()} />;
+}
+
+function LockedState({ onBack }: { onBack: () => void }) {
+    return (
+        <SafeAreaView style={styles.safeArea} edges={['top']}>
+            <Stack.Screen options={{ headerShown: false }} />
+            <View style={styles.header}>
+                <Pressable
+                    onPress={onBack}
+                    style={({ pressed }) => [styles.backButton, pressed && styles.pressed]}
+                    accessibilityRole="button"
+                    accessibilityLabel="Go back"
+                >
+                    <ArrowLeft size={20} color="#E5E7EB" />
+                </Pressable>
+                <View style={styles.headerCopy}>
+                    <Text style={styles.eyebrow}>Tax guidance</Text>
+                    <Text style={styles.title}>Tax AI Assistant</Text>
+                </View>
+            </View>
+            <ProGate featureKey="tax" />
+        </SafeAreaView>
+    );
 }
 
 function UnavailableState({ onBack }: { onBack: () => void }) {

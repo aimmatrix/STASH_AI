@@ -1,8 +1,9 @@
 import { Flame, Snowflake } from 'lucide-react-native';
 import React, { useEffect, useState } from 'react';
 import { ActivityIndicator, LayoutAnimation, Platform, Pressable, ScrollView, StyleSheet, Text, UIManager, View } from 'react-native';
-import { supabase } from '../lib/supabase';
 import { invokeAuthedFunction } from '../lib/functionAuth';
+import { useProStatus } from '../context/ProStatusContext';
+import { ProGate } from './ProGate';
 
 // Enable LayoutAnimation on Android
 if (Platform.OS === 'android' && UIManager.setLayoutAnimationEnabledExperimental) {
@@ -21,6 +22,7 @@ export interface DebtItem {
 }
 
 export const DebtPlanner = () => {
+    const { viewerIsPro } = useProStatus();
     const [strategy, setStrategy] = useState<DebtStrategy>('snowball');
     const [debts, setDebts] = useState<DebtItem[]>([]);
     const [loading, setLoading] = useState(true);
@@ -84,15 +86,32 @@ export const DebtPlanner = () => {
     };
 
     useEffect(() => {
+        // Pro gate: the calculate-debt-payoff edge function 402s for free users.
+        // Never call it for non-Pro viewers — the AI strategy section is gated below.
+        if (!viewerIsPro) {
+            setLoading(false);
+            return;
+        }
         fetchDebtStrategy(strategy);
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [strategy]);
+    }, [strategy, viewerIsPro]);
 
     const toggleStrategy = (newStrategy: DebtStrategy) => {
         if (newStrategy !== strategy) {
             setStrategy(newStrategy);
         }
     };
+
+    // Free users: the AI strategy optimizer (strategy toggle, projected
+    // debt-free date, AI-reordered payoff cards) is Stash Pro. Basic debt
+    // tracking (add / edit / view debts) stays free elsewhere.
+    if (!viewerIsPro) {
+        return (
+            <View style={styles.container}>
+                <ProGate featureKey="debtPlanner" />
+            </View>
+        );
+    }
 
     return (
         <View style={styles.container}>

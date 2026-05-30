@@ -16,6 +16,8 @@ import {
 import { LineChart } from 'react-native-chart-kit';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useAuth } from '../context/AuthContext';
+import { useProStatus } from '../context/ProStatusContext';
+import { ProGate } from '../components/ProGate';
 import { formatBalance } from '../lib/banking/trueLayer';
 import { supabase } from '../lib/supabase';
 
@@ -154,6 +156,7 @@ function ChangeChip(props: {
 export default function NetWorthScreen() {
     const router = useRouter();
     const { user } = useAuth();
+    const { viewerIsPro } = useProStatus();
 
     const [windowSel, setWindowSel] = useState<NetWorthWindow>('30d');
     const [data, setData] = useState<NetWorthResponse | null>(null);
@@ -196,8 +199,9 @@ export default function NetWorthScreen() {
     );
 
     useEffect(() => {
+        if (!viewerIsPro) return;
         void fetchNetWorth(false);
-    }, [fetchNetWorth]);
+    }, [fetchNetWorth, viewerIsPro]);
 
     const currency = data?.currency ?? 'GBP';
 
@@ -226,6 +230,24 @@ export default function NetWorthScreen() {
     );
 
     const heroTone = data ? (data.netWorthMinor >= 0 ? COLORS.emerald : COLORS.rose) : COLORS.text;
+
+    if (!viewerIsPro) {
+        return (
+            <SafeAreaView style={styles.container} edges={['top']}>
+                <Stack.Screen options={{ headerShown: false }} />
+
+                <View style={styles.header}>
+                    <Pressable onPress={() => router.back()} hitSlop={12} accessibilityRole="button" style={styles.headerSide}>
+                        <ArrowLeft size={24} color={COLORS.text} />
+                    </Pressable>
+                    <Text style={styles.headerTitleCenter}>Net Worth</Text>
+                    <View style={styles.headerSide} />
+                </View>
+
+                <ProGate featureKey="netWorth" />
+            </SafeAreaView>
+        );
+    }
 
     return (
         <SafeAreaView style={styles.container} edges={['top']}>

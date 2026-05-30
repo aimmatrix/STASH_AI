@@ -14,6 +14,8 @@ import {
     View,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { ProGate } from '../components/ProGate';
+import { useProStatus } from '../context/ProStatusContext';
 import { UK_TAX_DISCLAIMERS } from '../lib/tax/compliance';
 import { readUkTaxChatContext } from '../lib/tax/ukTaxChatContext';
 import { getUkTaxChatResponse, type UkTaxChatCitation, type UkTaxChatTurn } from '../lib/tax/ukTaxChat';
@@ -31,6 +33,44 @@ function openGovUk(url: string) {
 }
 
 export default function UkTaxChatScreen() {
+    const router = useRouter();
+    const { viewerIsPro } = useProStatus();
+
+    // The AI tax assistant is a Stash Pro feature. This screen is reachable via
+    // deep link, so gate it here too (server enforces as well). Rendering the
+    // lock instead of <UkTaxChat /> means the fetching effect/handler never
+    // mounts and no message is ever sent for a free user.
+    if (!viewerIsPro) {
+        return <LockedState onBack={() => router.back()} />;
+    }
+
+    return <UkTaxChat />;
+}
+
+function LockedState({ onBack }: { onBack: () => void }) {
+    return (
+        <SafeAreaView style={styles.safeArea} edges={['top']}>
+            <Stack.Screen options={{ headerShown: false }} />
+            <View style={styles.header}>
+                <Pressable
+                    onPress={onBack}
+                    style={({ pressed }) => [styles.backButton, pressed && styles.pressed]}
+                    accessibilityRole="button"
+                    accessibilityLabel="Go back"
+                >
+                    <ArrowLeft size={20} color="#E5E7EB" />
+                </Pressable>
+                <View style={styles.headerCopy}>
+                    <Text style={styles.eyebrow}>HMRC guidance</Text>
+                    <Text style={styles.title}>Tax AI Assistant</Text>
+                </View>
+            </View>
+            <ProGate featureKey="tax" />
+        </SafeAreaView>
+    );
+}
+
+function UkTaxChat() {
     const router = useRouter();
     const insets = useSafeAreaInsets();
     const params = useLocalSearchParams<{ context?: string }>();

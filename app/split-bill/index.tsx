@@ -8,6 +8,7 @@ import {
     ArrowRight,
     CheckCircle2,
     Clock,
+    Crown,
     Plus,
     Receipt,
     Users,
@@ -24,6 +25,7 @@ import {
     View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { useProStatus } from '../../context/ProStatusContext';
 import { useSplitBills } from '../../hooks/useSplitBills';
 import { formatSplitAmount, SplitBill } from '../../lib/splitBill';
 import { supabase } from '../../lib/supabase';
@@ -36,9 +38,20 @@ const C = {
 
 export default function SplitBillsListScreen() {
     const router = useRouter();
+    const { viewerIsPro, openPaywall } = useProStatus();
     const { bills, participantsByBill, loading, refreshing, refresh } = useSplitBills();
     const [viewerId, setViewerId] = useState<string | null>(null);
     const [joinCode, setJoinCode] = useState('');
+
+    // Creating a split bill is Pro. Free users can still view bills they're in
+    // and join via invite code; the create entry points route to the paywall.
+    const handleCreatePress = () => {
+        if (!viewerIsPro) {
+            openPaywall('splitBills');
+            return;
+        }
+        router.push('/split-bill/create');
+    };
 
     useEffect(() => {
         supabase.auth.getUser().then(({ data: { user } }) => setViewerId(user?.id ?? null));
@@ -113,8 +126,15 @@ export default function SplitBillsListScreen() {
                     <ArrowLeft size={24} color={C.text} />
                 </Pressable>
                 <Text style={styles.headerTitle}>Split Bills</Text>
-                <Pressable onPress={() => router.push('/split-bill/create')} hitSlop={12} accessibilityRole="button" accessibilityLabel="Create split bill">
+                <Pressable
+                    onPress={handleCreatePress}
+                    hitSlop={12}
+                    accessibilityRole="button"
+                    accessibilityLabel={viewerIsPro ? 'Create split bill' : 'Create split bill (Stash Pro)'}
+                    style={styles.headerCreate}
+                >
                     <Plus size={24} color={C.emerald} />
+                    {!viewerIsPro && <Crown size={13} color="#FBBF24" fill="#FBBF24" />}
                 </Pressable>
             </View>
 
@@ -164,10 +184,14 @@ export default function SplitBillsListScreen() {
                                 Split a dinner, rent, or trip cost across friends. Each person pays their share via bank transfer or marks paid in cash.
                             </Text>
                             <Pressable
-                                onPress={() => router.push('/split-bill/create')}
+                                onPress={handleCreatePress}
                                 style={styles.emptyBtn}
+                                accessibilityRole="button"
+                                accessibilityLabel={viewerIsPro ? 'Create your first split bill' : 'Create your first split bill (Stash Pro)'}
                             >
+                                {!viewerIsPro && <Crown size={15} color={C.bg} fill={C.bg} />}
                                 <Text style={styles.emptyBtnText}>Create your first split bill</Text>
+                                {!viewerIsPro && <Text style={styles.emptyBtnPro}>Pro</Text>}
                             </Pressable>
                         </View>
                     }
@@ -201,8 +225,16 @@ const styles = StyleSheet.create({
     emptyState: { alignItems: 'center', paddingVertical: 64, gap: 12, paddingHorizontal: 32 },
     emptyTitle: { color: C.text, fontSize: 17, fontWeight: '600' },
     emptyBody: { color: C.muted, fontSize: 14, textAlign: 'center', lineHeight: 20 },
-    emptyBtn: { backgroundColor: C.emerald, paddingHorizontal: 20, paddingVertical: 12, borderRadius: 12, marginTop: 8 },
+    emptyBtn: {
+        flexDirection: 'row', alignItems: 'center', gap: 8,
+        backgroundColor: C.emerald, paddingHorizontal: 20, paddingVertical: 12, borderRadius: 12, marginTop: 8,
+    },
     emptyBtnText: { color: C.bg, fontSize: 14, fontWeight: '600' },
+    emptyBtnPro: {
+        color: C.bg, fontSize: 11, fontWeight: '800', letterSpacing: 0.5,
+        backgroundColor: 'rgba(0,0,0,0.12)', paddingHorizontal: 6, paddingVertical: 2, borderRadius: 6, overflow: 'hidden',
+    },
+    headerCreate: { flexDirection: 'row', alignItems: 'center', gap: 2 },
     joinCard: {
         backgroundColor: 'rgba(16, 185, 129, 0.07)',
         borderRadius: 12,

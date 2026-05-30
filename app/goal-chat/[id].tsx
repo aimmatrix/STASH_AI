@@ -18,6 +18,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useAuth } from '../../context/AuthContext';
+import { useProStatus } from '../../context/ProStatusContext';
 import type { ChatMessage, ReplySnapshot, SendReplyContext } from '../../hooks/useGoalChat';
 import { useGoalChat } from '../../hooks/useGoalChat';
 import { useGoalChatReceipts, formatReceipt } from '../../hooks/useGoalChatReceipts';
@@ -36,6 +37,7 @@ import {
 import { getGroupChatAdvice, type AssistantPersona } from '../../lib/gemini_v2';
 import { GroupTypingIndicator } from '../../components/GroupTypingIndicator';
 import { SwipeToReply } from '../../components/SwipeToReply';
+import { ProBadge } from '../../components/ProBadge';
 
 type ProfileLite = {
     id: string;
@@ -45,6 +47,7 @@ type ProfileLite = {
     email_prefix?: string | null;
     name?: string | null;
     avatar_url: string | null;
+    is_pro?: boolean | null;
 };
 
 // Resolve the display name for a bubble. Uses the shared resolver so the
@@ -92,6 +95,7 @@ export default function GoalChatScreen() {
     const goalId = (params?.id as string) || '';
     const router = useRouter();
     const { user, nickname: authNickname, username: authUsername } = useAuth();
+    const { openPaywall } = useProStatus();
 
     const {
         messages,
@@ -614,10 +618,13 @@ export default function GoalChatScreen() {
                             {!isOwn ? (
                                 <View style={styles.nameRow}>
                                     {isAi ? <Bot size={11} color="#A78BFA" /> : null}
-                                    <Text style={styles.bubbleName} numberOfLines={1}>
+                                    <Text style={[styles.bubbleName, { flexShrink: 1 }]} numberOfLines={1}>
                                         {displayName}
                                         {isAi ? ' • AI' : ''}
                                     </Text>
+                                    {!isAi ? (
+                                        <ProBadge isPro={senderProfile?.is_pro} size="sm" />
+                                    ) : null}
                                 </View>
                             ) : null}
                             {item.reply_to_snapshot ? (
@@ -691,11 +698,18 @@ export default function GoalChatScreen() {
 
     const upsellFooter =
         !canScrollFull && capped ? (
-            <View style={styles.upsell} testID="pro-upsell">
-                <Crown size={18} color="#10B981" />
-                <Text style={styles.upsellTitle}>Upgrade to Pro</Text>
+            <Pressable
+                onPress={() => openPaywall('chatHistory')}
+                accessibilityRole="button"
+                accessibilityLabel="Load older messages — unlock with Stash Pro"
+                accessibilityHint="Read your group goal chat beyond the last 50 messages"
+                style={({ pressed }) => [styles.upsell, pressed && { opacity: 0.85 }]}
+                testID="pro-upsell"
+            >
+                <Crown size={18} color="#FBBF24" />
+                <Text style={styles.upsellTitle}>📜 Load older messages — Pro</Text>
                 <Text style={styles.upsellBody}>Read the full chat history for this goal.</Text>
-            </View>
+            </Pressable>
         ) : null;
 
     const empty =
@@ -985,11 +999,11 @@ const styles = StyleSheet.create({
         backgroundColor: '#1F2937',
         borderRadius: 12,
         borderWidth: 1,
-        borderColor: '#10B981',
+        borderColor: '#FBBF24',
         alignItems: 'center',
         gap: 4,
     },
-    upsellTitle: { color: '#F9FAFB', fontSize: 14, fontWeight: '700' },
+    upsellTitle: { color: '#FBBF24', fontSize: 14, fontWeight: '700' },
     upsellBody: { color: '#9CA3AF', fontSize: 13, textAlign: 'center' },
 
     empty: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24, gap: 12 },

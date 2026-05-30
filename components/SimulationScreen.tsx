@@ -18,6 +18,8 @@ import { KeyboardDoneBar } from './KeyboardDoneBar';
 const SIMULATION_INPUT_ACCESSORY_ID = 'simulationInput';
 import Animated, { FadeIn, FadeInDown, FadeOut } from 'react-native-reanimated';
 import { useAuth } from '../context/AuthContext';
+import { useProStatus } from '../context/ProStatusContext';
+import { ProGate } from './ProGate';
 import { simulatePurchase } from '../lib/simulator';
 
 // Types for the simulation result
@@ -30,6 +32,7 @@ interface SimulationResult {
 
 export function SimulationScreen() {
     const { user } = useAuth();
+    const { viewerIsPro } = useProStatus();
     const [query, setQuery] = useState('');
     const [isSimulating, setIsSimulating] = useState(false);
     const [loadingText, setLoadingText] = useState('Checking obligations...');
@@ -57,6 +60,7 @@ export function SimulationScreen() {
     }, [isSimulating]);
 
     const handleSimulate = async () => {
+        if (!viewerIsPro) return;
         if (!query.trim() || !user) return;
 
         Keyboard.dismiss();
@@ -135,8 +139,11 @@ export function SimulationScreen() {
                     <Text style={styles.subtitle}>Ask Stash AI how future purchases impact your budget</Text>
                 </View>
 
+                {/* Whole feature is Pro-only */}
+                {!viewerIsPro && <ProGate featureKey="simulator" />}
+
                 {/* Loading State */}
-                {isSimulating && (
+                {viewerIsPro && isSimulating && (
                     <Animated.View
                         entering={FadeIn}
                         exiting={FadeOut}
@@ -156,7 +163,7 @@ export function SimulationScreen() {
                 )}
 
                 {/* Results Card */}
-                {result && !isSimulating && (
+                {viewerIsPro && result && !isSimulating && (
                     <Animated.View entering={FadeInDown.springify()} style={styles.resultsContainer}>
                         {/* Status Header */}
                         <View style={[
@@ -220,7 +227,7 @@ export function SimulationScreen() {
             </ScrollView>
 
             {/* Input Area anchored to bottom */}
-            {!result && (
+            {viewerIsPro && !result && (
                 <View style={[
                     styles.inputContainer,
                     isSimulating && styles.inputContainerDisabled
