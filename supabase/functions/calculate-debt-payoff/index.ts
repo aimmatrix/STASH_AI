@@ -214,6 +214,24 @@ Deno.serve(async (req: Request) => {
             );
         }
 
+        // ── 1b. Require Pro ──────────────────────────────────────────────
+        // The AI debt planner (snowball/avalanche optimization + payoff
+        // projections) is a Stash Pro feature. Basic debt tracking (add/view/
+        // edit debts) stays free and does not call this function. profiles.is_pro
+        // is the canonical entitlement flag, kept current by the RevenueCat/
+        // Stripe webhooks. RLS lets the user read their own row.
+        const { data: profileRow } = await userClient
+            .from('profiles')
+            .select('is_pro')
+            .eq('id', user.id)
+            .maybeSingle();
+        if (!profileRow?.is_pro) {
+            return new Response(
+                JSON.stringify({ error: 'pro_required', message: 'The AI debt planner is a Stash Pro feature.' }),
+                { status: 402, headers: { ...getCorsHeaders(req), 'Content-Type': 'application/json' } },
+            );
+        }
+
         // ── 2. Parse and validate request body ───────────────────────────
         const body = await req.json();
         const strategy: string = body.strategy ?? 'avalanche';

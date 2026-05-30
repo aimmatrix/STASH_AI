@@ -40,13 +40,13 @@ const FREE_ACTIONS = new Set<string>([
     'chat',                    // Basic Atlas coach (AIWhisper / home card)
     'atlas_chat',              // Unified chat tab — 5 daily messages for free users
     'group_chat',              // @atlas / @solon in shared goal group chats
-    'uk_tax_chat',             // HMRC-only tax assistant on /uk-tax-chat
-    'tax_chat',                // Region-generic, govt-grounded tax assistant (US/CA/DE/FR/IE/ES/NL/IT/NG/AE/TR)
     'fetch_exchange_rate',     // Thin proxy over a free public API
     'categorize_transactions', // Activity feed auto-categorization (cached client-side)
 ]);
 // Actions restricted to active Pro subscribers.
 const PRO_ACTIONS = new Set<string>([
+    'uk_tax_chat',             // HMRC tax assistant — Pro (the tax calculator itself stays free)
+    'tax_chat',                // Multi-region tax assistant — Pro (the tax calculator itself stays free)
     'monthly_audit',
     'monthly_report',
     'ai_insights',
