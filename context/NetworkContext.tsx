@@ -5,7 +5,7 @@
  *   const { isOnline, pendingCount } = useNetwork();
  */
 import NetInfo, { NetInfoState } from '@react-native-community/netinfo';
-import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState, AppStateStatus } from 'react-native';
 import { getPendingCount } from '../lib/offlineQueue';
 
@@ -139,8 +139,15 @@ export function NetworkProvider({ children }: { children: React.ReactNode }) {
         refreshPendingCount();
     }, [isOnline, refreshPendingCount]);
 
+    // Stable value identity — only changes when connectivity / pending count
+    // actually change, so consumers don't re-render when an ancestor does.
+    const value = useMemo(
+        () => ({ isOnline, pendingCount, refreshPendingCount }),
+        [isOnline, pendingCount, refreshPendingCount],
+    );
+
     return (
-        <NetworkContext.Provider value={{ isOnline, pendingCount, refreshPendingCount }}>
+        <NetworkContext.Provider value={value}>
             {children}
         </NetworkContext.Provider>
     );

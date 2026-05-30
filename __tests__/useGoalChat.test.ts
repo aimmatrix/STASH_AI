@@ -136,7 +136,12 @@ describe('useGoalChat', () => {
         await waitFor(() => expect(result.current.loading).toBe(false));
 
         await act(async () => {
-            await result.current.send('nope');
+            try {
+                await result.current.send('nope');
+            } catch (e) {
+                // send() re-throws after setError so screens can Alert — same as goal-chat screen.
+                expect(e).toMatchObject({ message: 'rls denied' });
+            }
         });
 
         expect(result.current.messages).toEqual([]);

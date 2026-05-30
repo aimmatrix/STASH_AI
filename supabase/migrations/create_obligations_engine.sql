@@ -19,6 +19,17 @@ CREATE TABLE IF NOT EXISTS obligations (
                                   CHECK (frequency IN ('weekly','monthly','quarterly','semi_annual','yearly')),
     next_due_date     DATE        NOT NULL,
     is_active         BOOLEAN     NOT NULL DEFAULT TRUE,
+    reminders_enabled BOOLEAN     NOT NULL DEFAULT TRUE,
+    reminder_lead_days INTEGER[]  NOT NULL DEFAULT ARRAY[7, 3, 1, 0]
+                                  CHECK (
+                                      COALESCE(array_length(reminder_lead_days, 1), 0) BETWEEN 1 AND 5
+                                      AND array_position(reminder_lead_days, NULL) IS NULL
+                                      AND reminder_lead_days <@ ARRAY[
+                                          0, 1, 2, 3, 4, 5, 6, 7, 8, 9,
+                                          10, 11, 12, 13, 14, 15, 16, 17, 18, 19,
+                                          20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30
+                                      ]::INTEGER[]
+                                  ),
     -- Nullable FK: the Sinking Fund pot auto-created (or manually linked) for this bill.
     -- ON DELETE SET NULL ensures the obligation survives pot deletion.
     associated_pot_id UUID        REFERENCES pots(id) ON DELETE SET NULL,
@@ -76,14 +87,59 @@ CREATE POLICY "Users can delete their own obligations"
 -- For every active obligation, answers: "How much must the user stash THIS
 -- month to be fully funded by the due date?"
 --
--- Core formula: monthly_needed = total_amount / months_until_due
---   where months_until_due = GREATEST(1, full months between today & due date)
---   (edge case: due this month or overdue → months_until_due = 1, pay it all now)
+-- Core formula (see obligation_monthly_needed):
+--   • weekly / monthly / quarterly / semi_annual → per-cycle amount as a monthly budget
+--   • yearly → sinking fund: total_amount / months_until_due
+--   • short runway uses GREATEST(per-cycle monthly, sinking) for recurring cycles
 --
 -- Security: SECURITY INVOKER → runs as the calling user, so RLS on obligations
 -- filters rows to p_user_id automatically. A caller cannot query another user's
 -- data even if they supply a foreign user_id.
 -- ============================================================================
+
+CREATE OR REPLACE FUNCTION obligation_monthly_needed(
+    p_total_amount  NUMERIC,
+    p_frequency     TEXT,
+    p_next_due_date DATE
+)
+RETURNS NUMERIC
+LANGUAGE sql
+STABLE
+SET search_path = public
+AS $$
+    WITH months AS (
+        SELECT GREATEST(
+            0,
+            (
+                EXTRACT(YEAR  FROM AGE(p_next_due_date, CURRENT_DATE))::INTEGER * 12
+              + EXTRACT(MONTH FROM AGE(p_next_due_date, CURRENT_DATE))::INTEGER
+            )
+        )::NUMERIC AS m
+    ),
+    sinking AS (
+        SELECT ROUND(
+            p_total_amount / GREATEST(1, (SELECT m FROM months)),
+            2
+        ) AS v
+    ),
+    freq AS (
+        SELECT ROUND(
+            CASE p_frequency
+                WHEN 'weekly'      THEN p_total_amount * 52.0 / 12.0
+                WHEN 'monthly'     THEN p_total_amount
+                WHEN 'quarterly'   THEN p_total_amount / 3.0
+                WHEN 'semi_annual' THEN p_total_amount / 6.0
+                ELSE NULL
+            END,
+            2
+        ) AS v
+    )
+    SELECT CASE
+        WHEN p_frequency = 'yearly' THEN (SELECT v FROM sinking)
+        WHEN (SELECT v FROM freq) IS NULL THEN (SELECT v FROM sinking)
+        ELSE GREATEST((SELECT v FROM freq), (SELECT v FROM sinking))
+    END;
+$$;
 
 CREATE OR REPLACE FUNCTION calculate_monthly_obligation_need(p_user_id UUID)
 RETURNS JSONB
@@ -122,13 +178,7 @@ BEGIN
 
                     -- The amount to stash this month toward this obligation
                     'monthly_needed',
-                        ROUND(
-                            o.total_amount
-                            / GREATEST(1,
-                                EXTRACT(YEAR  FROM AGE(o.next_due_date, CURRENT_DATE)) * 12
-                              + EXTRACT(MONTH FROM AGE(o.next_due_date, CURRENT_DATE))
-                              )::NUMERIC,
-                        2),
+                        obligation_monthly_needed(o.total_amount, o.frequency, o.next_due_date),
 
                     -- Flag anything due within the next 30 days as urgent
                     'is_urgent',
@@ -141,15 +191,7 @@ BEGIN
 
         -- Sum of all individual monthly_needed values
         COALESCE(
-            SUM(
-                ROUND(
-                    o.total_amount
-                    / GREATEST(1,
-                        EXTRACT(YEAR  FROM AGE(o.next_due_date, CURRENT_DATE)) * 12
-                      + EXTRACT(MONTH FROM AGE(o.next_due_date, CURRENT_DATE))
-                      )::NUMERIC,
-                2)
-            ),
+            SUM(obligation_monthly_needed(o.total_amount, o.frequency, o.next_due_date)),
             0
         ),
 
@@ -180,6 +222,7 @@ END;
 $$;
 
 -- Grant RPC access to authenticated app users
+GRANT EXECUTE ON FUNCTION obligation_monthly_needed(NUMERIC, TEXT, DATE) TO authenticated;
 GRANT EXECUTE ON FUNCTION calculate_monthly_obligation_need(UUID) TO authenticated;
 
 COMMENT ON FUNCTION calculate_monthly_obligation_need(UUID) IS

@@ -2,6 +2,7 @@ import { useRouter } from 'expo-router';
 import { ChevronRight, ReceiptText } from 'lucide-react-native';
 import React, { useMemo } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { UkTaxAiButton } from './UkTaxAiButton';
 import { useUserRegion } from '../hooks/useUserRegion';
 import {
   calculateUkTax,
@@ -31,11 +32,27 @@ export function UkTaxCard({ gross, employmentType }: UkTaxCardProps) {
       }),
     [employmentType, gross],
   );
-  if (!isUk) return null;
+
   const grossPence = result.grossPence ?? 0;
   const takeHomePence = result.takeHomePence ?? 0;
   const taxPence = result.incomeTax?.totalPence ?? 0;
   const niPence = result.nationalInsurance?.totalPence ?? 0;
+
+  const chatContext = useMemo(
+    () =>
+      [
+        'Tax year 2025/26',
+        `Gross income: ${formatPenceAsPounds(grossPence)}`,
+        `Employment: ${employmentType === 'employed' ? 'Employed' : 'Self-employed'}`,
+        `Estimated take-home: ${formatPenceAsPounds(takeHomePence)}`,
+        `Income Tax: ${formatPenceAsPounds(taxPence)}`,
+        `National Insurance: ${formatPenceAsPounds(niPence)}`,
+      ].join('\n'),
+    [employmentType, grossPence, niPence, takeHomePence, taxPence],
+  );
+
+  if (!isUk) return null;
+
   const effectiveRate = `${((result.effectiveRate ?? 0) * 100).toFixed(1)}%`;
 
   const safeGross = grossPence > 0 ? grossPence : 1;
@@ -44,7 +61,8 @@ export function UkTaxCard({ gross, employmentType }: UkTaxCardProps) {
   const niPct = Math.max(0, 100 - takeHomePct - taxPct);
 
   return (
-    <View style={styles.card}>
+    <View style={styles.cardStack}>
+      <View style={styles.card}>
       <Pressable
         style={({ pressed }) => [styles.cardInner, pressed && styles.cardPressed]}
         onPress={() => router.push('/uk-tax')}
@@ -66,17 +84,19 @@ export function UkTaxCard({ gross, employmentType }: UkTaxCardProps) {
           <ChevronRight size={20} color="#9CA3AF" strokeWidth={2} />
         </View>
 
-        {/* Hero — left-aligned take-home is the focal point */}
+        {/* Hero — centred take-home focal point */}
         <View style={styles.hero}>
           <Text style={styles.heroLabel}>TAKE-HOME</Text>
-          <Text
-            style={styles.heroAmount}
-            numberOfLines={1}
-            adjustsFontSizeToFit
-            minimumFontScale={0.6}
-          >
-            {formatPenceAsPounds(takeHomePence)}
-          </Text>
+          <View style={styles.heroAmountWrap}>
+            <Text
+              style={styles.heroAmount}
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              minimumFontScale={0.65}
+            >
+              {formatPenceAsPounds(takeHomePence)}
+            </Text>
+          </View>
           <Text style={styles.heroContext}>
             from {formatRound(grossPence)} gross · {effectiveRate} to HMRC
           </Text>
@@ -105,7 +125,7 @@ export function UkTaxCard({ gross, employmentType }: UkTaxCardProps) {
               </View>
               <Text style={styles.legendValue}>{formatRound(taxPence)}</Text>
             </View>
-            <View style={styles.legendItem}>
+            <View style={[styles.legendItem, styles.legendItemLast]}>
               <View style={styles.legendLeft}>
                 <View style={[styles.dot, { backgroundColor: '#94A3B8' }]} />
                 <Text style={styles.legendLabel}>National Insurance</Text>
@@ -115,15 +135,18 @@ export function UkTaxCard({ gross, employmentType }: UkTaxCardProps) {
           </View>
         </View>
       </Pressable>
+      </View>
+      <UkTaxAiButton calculatorContext={chatContext} compact />
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  // Outer card — dark navy bg matching the dashboard, very subtle hairline
-  // border, no outer glow. Border + bg live on a plain `View` because iOS
-  // New Arch silently drops `borderWidth` when the same node is a Pressable
-  // with shadow.
+  cardStack: {
+    alignSelf: 'stretch',
+    marginTop: 4,
+    marginBottom: 20,
+  },
   // Outer card — matches the May 2026 Review card on the same dashboard so
   // the eye reads it as part of the same card family. Slate `#1F2937` bg
   // with a subtle dark border. Border + bg live on a plain `View` to dodge
@@ -134,11 +157,10 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: '#222222',
     overflow: 'hidden',
-    marginVertical: 8,
   },
   cardInner: {
-    padding: 18,
-    gap: 20,
+    paddingHorizontal: 20,
+    paddingVertical: 18,
     borderRadius: 16,
   },
   cardPressed: {
@@ -149,7 +171,7 @@ const styles = StyleSheet.create({
   header: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
+    marginBottom: 18,
   },
   iconWrap: {
     width: 40,
@@ -158,10 +180,11 @@ const styles = StyleSheet.create({
     backgroundColor: '#111827',
     alignItems: 'center',
     justifyContent: 'center',
+    marginRight: 12,
   },
   headerText: {
     flex: 1,
-    gap: 3,
+    marginRight: 8,
   },
   title: {
     color: '#FFFFFF',
@@ -177,11 +200,13 @@ const styles = StyleSheet.create({
     fontFamily: 'Inter_500Medium',
     textTransform: 'uppercase',
     letterSpacing: 1.4,
+    marginTop: 3,
   },
 
   // ─── hero ────────────────────────────────────────────────────────────────
   hero: {
-    gap: 6,
+    alignItems: 'center',
+    marginBottom: 18,
   },
   heroLabel: {
     color: '#94A3B8',
@@ -189,22 +214,32 @@ const styles = StyleSheet.create({
     fontFamily: 'Inter_500Medium',
     textTransform: 'uppercase',
     letterSpacing: 1.4,
+    textAlign: 'center',
+  },
+  heroAmountWrap: {
+    alignSelf: 'stretch',
+    alignItems: 'center',
+    marginTop: 6,
+    marginBottom: 2,
+    paddingHorizontal: 4,
   },
   heroAmount: {
     color: '#34D399',
-    fontSize: 32,
+    fontSize: 30,
     fontWeight: '800',
     fontFamily: 'Inter_700Bold',
-    letterSpacing: -0.6,
-    lineHeight: 38,
+    letterSpacing: -0.4,
+    lineHeight: 36,
     includeFontPadding: false,
-    marginTop: 4,
+    textAlign: 'center',
   },
   heroContext: {
     color: '#9CA3AF',
     fontSize: 12,
     fontFamily: 'Inter_400Regular',
-    marginTop: 4,
+    marginTop: 6,
+    lineHeight: 17,
+    textAlign: 'center',
   },
 
   // ─── breakdown sub-card — sits inside the outer card, slightly darker
@@ -213,9 +248,8 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     borderWidth: 1,
     borderColor: '#222222',
-    paddingVertical: 14,
-    paddingHorizontal: 14,
-    gap: 14,
+    paddingVertical: 16,
+    paddingHorizontal: 16,
   },
   bar: {
     flexDirection: 'row',
@@ -223,32 +257,38 @@ const styles = StyleSheet.create({
     borderRadius: 3,
     overflow: 'hidden',
     backgroundColor: '#1F2937',
+    marginBottom: 14,
   },
   barSegment: {
     height: '100%',
   },
 
   // ─── legend ──────────────────────────────────────────────────────────────
-  legend: {
-    gap: 10,
-  },
+  legend: {},
   legendItem: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: 10,
+    marginBottom: 10,
+  },
+  legendItemLast: {
+    marginBottom: 0,
   },
   legendLeft: {
+    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
+    marginRight: 12,
+    minWidth: 0,
   },
   dot: {
     width: 7,
     height: 7,
     borderRadius: 3.5,
+    marginRight: 10,
   },
   legendLabel: {
+    flex: 1,
     color: '#E5E7EB',
     fontSize: 13,
     fontFamily: 'Inter_400Regular',
@@ -259,5 +299,8 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     fontFamily: 'Inter_600SemiBold',
     fontVariant: ['tabular-nums'],
+    flexShrink: 0,
+    paddingLeft: 8,
+    textAlign: 'right',
   },
 });

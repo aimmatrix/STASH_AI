@@ -1,0 +1,148 @@
+{
+  "code": "IE",
+  "name": "Ireland",
+  "currency": "EUR",
+  "flag": "ok",
+  "taxYearLabel": "2026",
+  "taxYearStatus": "current_in_effect",
+  "taxYearNote": "Ireland's income tax year is the calendar year. As of 2026-05-30, the tax year in effect is 2026 (1 Jan–31 Dec 2026), legislated by Budget 2026. Income tax bands and the main personal/PAYE tax credits are unchanged from 2025; the USC band 2 upper threshold rose from €27,382 (2025) to €28,700 (2026). All figures below independently verified against revenue.ie and gov.ie on 2026-05-30.",
+  "incomeTax": {
+    "type": "progressive",
+    "basis": "gross_taxable",
+    "personalAllowanceMajor": null,
+    "allowanceNote": "Ireland has NO tax-free personal allowance. Instead it uses TAX CREDITS that reduce the tax bill (see taxCredits). The 20% standard rate applies to all taxable income up to the standard-rate cut-off point; income above it is taxed at 40%. Effectively, a single PAYE employee pays no income tax until their tax liability exceeds their combined tax credits (Single Person €2,000 + Employee/PAYE €2,000 = €4,000), which at 20% corresponds to roughly the first €20,000 of income being covered by credits.",
+    "bands": [
+      {
+        "label": "Standard rate (single/widowed)",
+        "fromMajor": 0,
+        "toMajor": 44000,
+        "ratePct": 20
+      },
+      {
+        "label": "Higher rate (single/widowed)",
+        "fromMajor": 44000,
+        "toMajor": null,
+        "ratePct": 40
+      }
+    ],
+    "taxCredits": [
+      {
+        "name": "Single Person Tax Credit",
+        "amountMajor": 2000,
+        "ratePct": null,
+        "note": "Per individual; married/civil-partner couple credit is €4,000 (jointly assessed)."
+      },
+      {
+        "name": "Employee (PAYE) Tax Credit",
+        "amountMajor": 2000,
+        "ratePct": null,
+        "note": "For employees/pensioners with PAYE income. Maximum €2,000, available in full where PAYE income is €10,000 or more; below that it is capped at 20% of PAYE income."
+      },
+      {
+        "name": "Earned Income Tax Credit",
+        "amountMajor": 2000,
+        "ratePct": null,
+        "note": "For self-employed / earned income not covered by the PAYE credit; max €2,000. Cannot exceed the PAYE credit in aggregate."
+      }
+    ],
+    "taperThresholdMajor": null,
+    "taperNote": null,
+    "notes": "Standard-rate cut-off point varies by status (2026): single/widowed €44,000; married/civil partner one income €53,000; married/civil partner two incomes €53,000 + up to €35,000 (i.e. max €88,000, non-transferable, capped at the lower earner's income); single person child carer €48,000. Tax credits are deducted from the gross tax computed on the bands; they reduce TAX, not taxable income, so band thresholds apply to gross taxable income directly."
+  },
+  "socialSecurity": [
+    {
+      "name": "PRSI (Pay Related Social Insurance) – Class A employee",
+      "ratePct": 4.2,
+      "ceilingMajor": null,
+      "floorMajor": 18304,
+      "note": "Most private-sector employees are Class A. Rate is 4.2% on all reckonable pay from 1 Oct 2025 until 30 Sep 2026; it rises to 4.35% from 1 Oct 2026 (annual ~0.15% step-increases). Uncapped (no ceiling). No employee PRSI is due where weekly earnings are €352 or less (≈€18,304/yr — the floorMajor figure). A tapered PRSI Credit of up to €12/week reduces the charge on weekly earnings between €352.01 and €424. The 4.1% rate noted in the original brief applied only up to 30 Sep 2025 and is now superseded."
+    },
+    {
+      "name": "USC (Universal Social Charge)",
+      "ratePct": 8,
+      "ceilingMajor": null,
+      "floorMajor": 13000,
+      "note": "USC is a separate income levy with its own progressive bands (2026): 0.5% on income up to €12,012; 2% from €12,012 to €28,700; 3% from €28,700 to €70,044; 8% above €70,044. Self-employed income over €100,000 carries an extra 3% surcharge (11% top). Fully EXEMPT if total annual income is €13,000 or less (the floorMajor); once income exceeds €13,000, USC applies to all income. Reduced max rate of 2% applies to over-70s and full medical-card holders with income ≤ €60,000. The 8% figure shown here is the top band; lower bands are listed in this note. The 2% band upper bound rose from €27,382 (2025) to €28,700 (2026)."
+    }
+  ],
+  "citations": [
+    {
+      "id": "revenue_tax_relief_charts",
+      "title": "Tax rates, bands and reliefs (Revenue Tax Relief Charts)",
+      "url": "https://www.revenue.ie/en/personal-tax-credits-reliefs-and-exemptions/tax-relief-charts/index.aspx",
+      "section": "Tax rate bands and personal tax credits, 2026 / 2025",
+      "summary": "2026 standard-rate cut-off: single/widowed €44,000 @ 20%, balance @ 40%; married one income €53,000; married two incomes €53,000 + up to €35,000; single person child carer €48,000. Personal tax credits 2026: Single Person €2,000, Married/Civil Partner €4,000, Employee (PAYE) €2,000, Earned Income €2,000 (unchanged from 2025). Verified 2026-05-30."
+    },
+    {
+      "id": "revenue_usc_standard_rates",
+      "title": "Standard rates and thresholds of USC",
+      "url": "https://www.revenue.ie/en/jobs-and-pensions/usc/standard-rates-thresholds.aspx",
+      "section": "USC standard rates and thresholds 2026",
+      "summary": "2026 USC bands: 0.5% on the first €12,012; 2% from €12,012 to €28,700; 3% from €28,700 to €70,044; 8% on the balance above €70,044. (2025 used a €27,382 upper bound on the 2% band.) Verified 2026-05-30."
+    },
+    {
+      "id": "revenue_usc_index",
+      "title": "Universal Social Charge (USC) – overview",
+      "url": "https://www.revenue.ie/en/jobs-and-pensions/usc/index.aspx",
+      "section": "Who pays USC / exemption threshold",
+      "summary": "USC is payable on gross income. If total income is €13,000 or less in the year, no USC is payable; once income exceeds €13,000, USC applies to all income. Verified 2026-05-30."
+    },
+    {
+      "id": "revenue_employee_tax_credit",
+      "title": "Employee Tax Credit",
+      "url": "https://www.revenue.ie/en/personal-tax-credits-reliefs-and-exemptions/income-and-employment/employee-tax-credit/index.aspx",
+      "section": "Employee (PAYE) Tax Credit",
+      "summary": "Maximum Employee (PAYE) Tax Credit for 2026 is €2,000. Full amount available where PAYE income is €10,000 or more; below that it is capped at 20% of PAYE income (e.g. €5,000 income → €1,000 credit). It reduces tax owed, not taxable income. Verified 2026-05-30."
+    },
+    {
+      "id": "gov_prsi_class_a",
+      "title": "PRSI Class A Rates (Department of Social Protection)",
+      "url": "https://www.gov.ie/en/publication/ffa563-prsi-class-a-rates/",
+      "section": "Class A employee contribution rates 2026",
+      "summary": "Class A employee PRSI rate is 4.2% of reckonable pay (1 Oct 2025–30 Sep 2026), rising to 4.35% from 1 Oct 2026. No employee PRSI on weekly earnings of €352 or less; a tapered PRSI Credit of up to €12/week applies on weekly earnings of €352.01–€424. No earnings ceiling. Page last updated 20 Jan 2026; verified 2026-05-30."
+    },
+    {
+      "id": "citizensinfo_prsi_paying",
+      "title": "Paying social insurance (PRSI) – Citizens Information",
+      "url": "https://www.citizensinformation.ie/en/social-welfare/irish-social-welfare-system/social-insurance-prsi/paying-social-insurance/",
+      "section": "PRSI rate changes",
+      "summary": "Confirms PRSI Class A rates increased to 4.1% (Oct 2024), 4.2% (1 Oct 2025) and will rise ~0.15% annually to 4.35% (1 Oct 2026), with further step-increases legislated to 2028. (Page bot-blocks automated fetch; figures cross-confirmed via revenue.ie/gov.ie.)"
+    },
+    {
+      "id": "revenue_budget_2026_summary",
+      "title": "Budget 2026 Summary (Revenue)",
+      "url": "https://www.revenue.ie/en/corporate/press-office/budget-information/current-year/budget-summary.pdf",
+      "section": "Budget 2026 income tax, USC and PRSI measures",
+      "summary": "Official Budget 2026 summary confirming income tax bands and main credits held at 2025 levels for 2026, USC 2% band ceiling widened to €28,700, USC exemption at €13,000, and scheduled PRSI rate increase to 4.35% from 1 Oct 2026. Verified live 2026-05-30."
+    }
+  ],
+  "disclaimers": [
+    {
+      "id": "not_advice",
+      "text": "This is a simplified model of Irish personal tax for the 2026 tax year and is not tax advice. Confirm individual circumstances with Revenue (revenue.ie) or a qualified adviser."
+    },
+    {
+      "id": "prsi_mid_year_change",
+      "text": "PRSI Class A employee rate is 4.2% until 30 Sep 2026 and 4.35% from 1 Oct 2026; an annual salary spanning both periods has a blended effective rate. The 4.1% rate in the original brief ended on 30 Sep 2025."
+    },
+    {
+      "id": "status_based_bands",
+      "text": "Income tax standard-rate cut-off points and the value of credits depend on marital/civil-partnership status and assessment basis; the bands modelled here are for a single individual."
+    }
+  ],
+  "simplifications": [
+    "Models a single individual on the PAYE Class A basis only; does not handle married/jointly-assessed couples, the increased married/two-income band (€53,000 + up to €35,000), or the single-person-child-carer band (€48,000).",
+    "Does not model the full set of USC sub-bands within socialSecurity beyond listing them in notes (the schema's single rate field shows the top 8% band).",
+    "Excludes reduced USC rates for over-70s and full medical-card holders (max 2% where income ≤ €60,000) and the self-employed 3% USC surcharge on income over €100,000.",
+    "Excludes PRSI classes other than Class A (e.g. Class S self-employed 4.2%, Class K, public-sector Classes B/C/D) and the weekly PRSI tapered credit nuance.",
+    "Excludes additional tax credits/reliefs (Home Carer, Rent, Age, Incapacitated Child, medical expenses, pension relief, etc.) and the Domicile Levy / high-earner restriction.",
+    "Ireland has no regional/provincial/state income tax and no church tax, so none are modelled; local property tax (LPT) and capital taxes (CGT/CAT) are outside scope.",
+    "Treats PRSI floor as an annualised figure (€352/week ≈ €18,304/yr); PRSI is actually assessed on a per-pay-period basis, so the annual floor is approximate."
+  ],
+  "sourcesVerifiedAgainst": [
+    "revenue.ie",
+    "gov.ie",
+    "citizensinformation.ie"
+  ],
+  "confidence": "high"
+}

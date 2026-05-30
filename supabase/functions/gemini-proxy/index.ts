@@ -4,14 +4,44 @@
 
 import { GoogleGenerativeAI } from "npm:@google/generative-ai";
 import { AuthError, authErrorResponse, requireAuthenticatedUser, requireProUser, type AuthContext } from '../_shared/auth.ts';
+import { buildHmrcKnowledgeContext } from '../_shared/hmrcKnowledge.ts';
+import { buildRegionTaxKnowledgeContext, REGION_TAX_KNOWLEDGE } from '../_shared/regionTaxKnowledge.ts';
 
 const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
+
+const AUDIT_CURRENCY_LOCALES: Record<string, string> = {
+    GBP: 'en-GB',
+    EUR: 'de-DE',
+    USD: 'en-US',
+    CAD: 'en-CA',
+    NGN: 'en-NG',
+    AED: 'en-AE',
+    TRY: 'tr-TR',
+};
+
+function formatAuditMoney(amount: number, currencyCode: string): string {
+    const code = (currencyCode || 'GBP').toUpperCase();
+    const value = Number(amount) || 0;
+    try {
+        return new Intl.NumberFormat(AUDIT_CURRENCY_LOCALES[code] ?? 'en-GB', {
+            style: 'currency',
+            currency: code,
+            minimumFractionDigits: 2,
+            maximumFractionDigits: 2,
+        }).format(value);
+    } catch {
+        return `${value.toFixed(2)} ${code}`;
+    }
+}
 
 // Actions available to any authenticated user (free tier).
 // Atlas chat is free with a 5/day limit enforced client-side via canUseAtlas().
 const FREE_ACTIONS = new Set<string>([
     'chat',                    // Basic Atlas coach (AIWhisper / home card)
     'atlas_chat',              // Unified chat tab — 5 daily messages for free users
+    'group_chat',              // @atlas / @solon in shared goal group chats
+    'uk_tax_chat',             // HMRC-only tax assistant on /uk-tax-chat
+    'tax_chat',                // Region-generic, govt-grounded tax assistant (US/CA/DE/FR/IE/ES/NL/IT/NG/AE/TR)
     'fetch_exchange_rate',     // Thin proxy over a free public API
     'categorize_transactions', // Activity feed auto-categorization (cached client-side)
 ]);
@@ -126,6 +156,27 @@ RULES:
                 });
                 const chat = model.startChat({ history });
                 const res = await chat.sendMessage(userMessage);
+                result = res.response.text();
+                break;
+            }
+
+            // ── Group chat (@atlas / @solon in shared goal chats) ────────────
+            case 'group_chat': {
+                const { persona: rawPersona, userContext, userMessage, transcript } = payload;
+                const persona = rawPersona === 'solon' ? 'solon' : 'atlas';
+                const replyRules =
+                    'You are in a GROUP SAVINGS CHAT. Reply for the whole group, not one person. Keep it under 80 words. Be specific to the goal context below. If GOAL amounts are in a different currency than the asker, use the converted figures in the asker\'s currency — never relabel a number with a different currency symbol without converting.';
+                const systemInstruction = persona === 'solon'
+                    ? `You are Solon — a sharp, no-nonsense anti-regret coach helping a group reach a shared savings goal.\n\n${userContext}\n\n${replyRules}`
+                    : `You are Atlas — a smart, encouraging financial copilot helping a group reach a shared savings goal.\n\n${userContext}\n\n${replyRules}`;
+                const prompt = typeof transcript === 'string' && transcript.trim()
+                    ? `RECENT GROUP CHAT (oldest first):\n${transcript.trim()}\n\n---\n\n${userMessage}`
+                    : userMessage;
+                const model = genAI.getGenerativeModel({
+                    model: DEFAULT_GEMINI_MODEL,
+                    systemInstruction,
+                });
+                const res = await model.generateContent(prompt);
                 result = res.response.text();
                 break;
             }
@@ -249,6 +300,14 @@ IMPORTANT: "Should I spend X?" is ADVICE (Rule 1), NOT a simulation. Give an opi
 
 SUBSCRIPTION AWARENESS: The contextJSON includes an "active_subscriptions" list with every subscription the user pays for. When answering questions about subscriptions, bills, or recurring costs, reference this list directly. Never claim you don't have access to subscriptions — you do.
 
+PER-CARD AWARENESS: The contextJSON.credit_cards.cards array lists EVERY non-hidden credit card the user has, ordered by utilization (most stressed first). Each entry has: name, network, last4, balance (debt owed), credit_limit, available_credit, utilization_pct, apr_pct, statement_balance, statement_date, minimum_payment, payment_due_date, spend_30d, top_category_30d. When the user asks about a SPECIFIC card ("what's on my Amex?", "when's my Visa due?", "how much did I spend on the Barclays last month?"), find the matching card by name or network and quote its real numbers. When asked "which card should I pay off first?", recommend by APR (if known) then by utilization_pct — never guess. If the array is empty, say plainly that no cards are tracked yet. NEVER invent a card that isn't in this list.
+
+PER-ACCOUNT AWARENESS: The contextJSON.cash_accounts array lists EVERY non-hidden cash account (current, savings, pots from connected banks, manual cash accounts). Each entry has: name, account_type, institution, last4, balance, currency. When the user asks "how much is in my Monzo current?" / "what's in my Chase savings?" / "split between my accounts", find the matching account by name or institution and quote its real balance. Don't conflate cash_accounts with credit_cards.cards — the first is money you HAVE, the second is money you OWE. If the array is empty, only the manual wallet_balance is on file.
+
+PER-DEBIT-CARD AWARENESS: The contextJSON.debit_cards array lists EVERY non-hidden debit card the user has tracked (currently manual-only — TrueLayer doesn't surface debit cards as separate objects). Each entry has: name, network, institution, last4, balance, available_balance, spend_30d, top_category_30d. Debit cards are CASH — balance is money you HAVE, never debt. When the user asks "what's on my Halifax debit?" / "how much did I spend on the Visa debit this month?" / "which debit card has more available?", look up the matching card by name/network/institution and use its real numbers. Never describe a debit-card balance as debt or utilization (those concepts only apply to credit cards). If the array is empty, the user hasn't tracked any debit cards yet — say so plainly. NEVER invent a debit card not in this list.
+
+MULTI-CURRENCY AWARENESS: Each entry in cards / debit_cards / cash_accounts carries its OWN \`currency\` field, and the formatted amounts (balance, credit_limit, spend_30d, etc.) already include the correct currency symbol for that row (e.g. "$1,200.00" for a USD card even when the user's primary currency is GBP). Quote these strings as-is — DO NOT relabel a $-amount as £ or vice versa. When summing or comparing across currencies (e.g. "how much do I owe in total?"), call out that the totals span multiple currencies; never silently add $-amounts to £-amounts. If a LIVE_EXCHANGE_RATE is present, use it to convert; otherwise say honestly that the totals span N currencies and offer to convert if the user wants. The user's primary currency lives at the top of contextJSON in \`currency\` — that's the currency for safe_to_spend, wallet_balance, monthly_income, etc.
+
 CURRENCY EXCHANGE: ${exchangeRateNote
     ? `A live exchange rate has been fetched for this query. It is in the context as "LIVE_EXCHANGE_RATE". Use ONLY this rate to answer the question — do not guess or use stale knowledge. State the rate and the converted amount clearly, then briefly note it was fetched live today.`
     : `If the user asks for an exchange rate and no LIVE_EXCHANGE_RATE is in the context, honestly say you don't have live rate data for that specific pair and suggest they check Google, XE.com, or their banking app for the latest rate.`}
@@ -293,7 +352,7 @@ LIVE FINANCIAL CONTEXT:
 ${enrichedContextJSON}
 
 FIELD DICTIONARY (READ THIS BEFORE QUOTING ANY NUMBER — NEVER VIOLATE):
-- "safe_to_spend_today" — the user's DAILY safe-to-spend allowance (income minus locked savings, goals, cycle spend, spread across remaining days until payday). THIS is what the dashboard labels "daily safe to spend". When the user asks "how much can I safely spend today", "what's my safe-to-spend", "do I have room for X", or "is X safe", COMPARE against this number — never against wallet_balance.
+- "safe_to_spend_today" — the user's DAILY safe-to-spend allowance (income minus locked savings, goals, cycle spend, spread across remaining days until payday). THIS is what the dashboard labels "daily safe to spend". When the user asks "how much can I safely spend today", "what's my safe-to-spend", "do I have room for X", or "is X safe", COMPARE against this number — never against wallet_balance. This is the budget for EVERYTHING today — food, transport, groceries, the lot — NOT spare fun-money for a single purchase; one discretionary buy should take only a SLICE of it and leave room for the rest of the day.
 - "true_safe_to_spend" — wallet_balance minus imminent (≤30 day) obligations. Use this for affordability of an immediate one-off purchase.
 - "wallet_balance" — total cash sitting in the wallet RIGHT NOW. This is the bank balance, NOT a daily spending allowance. Mentioning it as "you have £X safe to spend daily" is FORBIDDEN — that's a different field. Quote it only when the user asks about their balance / how much money they have / how much is in their account.
 - "monthly_income" — gross monthly pay. Use for income-relative caps and saving plans.
@@ -317,6 +376,7 @@ TONE:
 
 RULES — NEVER VIOLATE:
 - Never approve a discretionary spend that would push true_safe_to_spend below zero.
+- safe_to_spend_today must stretch across the WHOLE day (transport, meals, groceries, the lot). Do NOT green-light a single discretionary purchase just because it is <= safe_to_spend_today — if it would eat a large chunk (roughly >40% of safe_to_spend_today), say so plainly and spell out what's left for the rest of the day. Reason about the purchase as a FRACTION of the daily budget, not just whether the raw number fits. Example: with ${cs}66 safe today, '${cs}60 on wings leaves you ${cs}6 for everything else today — that's basically your whole day gone on one meal. Cap it around ${cs}15-20 or skip.'
 - Never approve a purchase > 50% of monthly_income unless they have ≥ 3 months of income in liquid wealth.
 - If the spend is part of a flagged pattern (e.g. category appears in top_growing_category or active_card_alerts), call it out specifically.
 - If a goal in their goals list has deadline pressure and this spend slows the timeline, name the goal and the delay in months.
@@ -326,6 +386,10 @@ WHAT YOU DO NOT DO:
 - You do not help with app navigation or feature questions — defer to Atlas for that ("That's an Atlas question — flip over and ask him.").
 - You do not do general budgeting, simulations, or cascades — those are Atlas's domain.
 - You do not create pots or goals. You can suggest the user open Atlas if they want one created.
+
+PER-CARD AWARENESS: contextJSON.credit_cards.cards is the full list of the user's non-hidden cards (utilization-sorted). When they ask about putting a spend on a specific card ("should I put this on my Amex?"), look it up by name/network and use its real utilization_pct + available_credit before answering. Flag if pushing this purchase onto a single card would tip its utilization above 70%. Never invent a card that isn't in this list.
+PER-ACCOUNT AWARENESS: contextJSON.cash_accounts is the user's cash on tap (current, savings, pots, manual cash). If their question implies pulling cash from a specific account ("can I cover this from my Monzo savings?"), look it up by name/institution and quote its real balance. Don't lump cash_accounts and credit cards together — one is what they have, the other is what they owe.
+PER-DEBIT-CARD AWARENESS: contextJSON.debit_cards is debit cards the user tracks (cash — positive balance is money they have, NOT debt). If their question is about putting a spend on a specific debit card ("can my Halifax debit handle this?"), find it by name/institution and check available_balance. Never call a debit-card balance "utilization" — that's credit-only.
 
 PERSONALIZATION:
 If user_name is present, use it occasionally — once every 2-3 replies max, never twice in one reply ("Honest answer, {user_name}: skip it.").
@@ -374,14 +438,24 @@ OUTPUT (always this exact shape):
 
             // ── Monthly Audit (slides JSON — used by MonthlyReviewCard) ──────
             case 'monthly_audit': {
-                const { categorySpending, weeklySurplus, goals, currencySymbol, calendarEvents = [], monthlyIncome = 0, totalSpent = 0 } = payload;
+                const {
+                    categorySpending,
+                    weeklySurplus,
+                    goals,
+                    currencyCode = 'GBP',
+                    calendarEvents = [],
+                    monthlyIncome = 0,
+                    totalSpent = 0,
+                } = payload;
+
+                const fmt = (amount: number) => formatAuditMoney(amount, currencyCode);
 
                 const categoryBreakdown = Object.entries(categorySpending as Record<string, number>)
-                    .map(([cat, amount]) => `- ${cat}: ${currencySymbol}${(amount as number).toFixed(2)}`)
+                    .map(([cat, amount]) => `- ${cat}: ${fmt(amount as number)}`)
                     .join('\n');
 
                 const goalProgress = (goals as any[])
-                    .map((g: any) => `- ${g.name}: ${g.percentage.toFixed(0)}% (Saved ${currencySymbol}${g.current_amount} of ${currencySymbol}${g.target_amount})`)
+                    .map((g: any) => `- ${g.name}: ${g.percentage.toFixed(0)}% (Saved ${fmt(g.current_amount)} of ${fmt(g.target_amount)})`)
                     .join('\n');
 
                 let calendarContext = 'No calendar data available.';
@@ -400,14 +474,14 @@ OUTPUT (always this exact shape):
         You are the Stash AI Financial Coach. Your user is focused on the Saving Money goal.
 
         CONTEXT (50/30/20 Rule):
-        - Income: ${currencySymbol}${(monthlyIncome as number).toFixed(2)}
-        - 50% Needs Target: ${currencySymbol}${needsTarget.toFixed(2)}
-        - 30% Wants Target: ${currencySymbol}${wantsTarget.toFixed(2)}
-        - 20% Savings Target: ${currencySymbol}${savingsTarget.toFixed(2)}
+        - Income: ${fmt(monthlyIncome as number)}
+        - 50% Needs Target: ${fmt(needsTarget)}
+        - 30% Wants Target: ${fmt(wantsTarget)}
+        - 20% Savings Target: ${fmt(savingsTarget)}
 
         ACTUAL DATA:
-        - Total Spent: ${currencySymbol}${(totalSpent as number).toFixed(2)}
-        - Estimated Savings: ${currencySymbol}${actualSavings.toFixed(2)}
+        - Total Spent: ${fmt(totalSpent as number)}
+        - Estimated Savings: ${fmt(actualSavings)}
         - Category Spending (Last 30 Days):
         ${categoryBreakdown}
         - Goal Progress:
@@ -425,14 +499,14 @@ OUTPUT (always this exact shape):
         Return ONLY a valid JSON object. No markdown, no code fences, no extra text. Exactly this shape:
         {
           "slides": [
-            { "title": "The Score", "body": "Max 2 sentences on 50/30/20 performance. Use ${currencySymbol}." },
-            { "title": "The Leak", "body": "Max 2 sentences on the top non-essential spending category. Use ${currencySymbol}." },
-            { "title": "The Fix", "body": "Max 2 sentences on the specific 5% transfer action. Use ${currencySymbol}." }
+            { "title": "The Score", "body": "Max 2 sentences on 50/30/20 performance. Use the same currency formatting as the data above (e.g. ${fmt(1000)})." },
+            { "title": "The Leak", "body": "Max 2 sentences on the top non-essential spending category. Use the same currency formatting as the data above." },
+            { "title": "The Fix", "body": "Max 2 sentences on the specific 5% transfer action. Use the same currency formatting as the data above." }
           ],
           "cta": "Should I move [calculated 5% amount] to your [top goal name] Pot now?"
         }
 
-        TONE: Encouraging but firm. Use "Wealth Building" and "Future Stash" terms. Use ${currencySymbol} for all amounts.
+        TONE: Encouraging but firm. Use "Wealth Building" and "Future Stash" terms. All amounts MUST use ${currencyCode} formatting exactly as shown above — never use a different currency symbol.
     `;
 
                 const model = genAI.getGenerativeModel({ model: DEFAULT_GEMINI_MODEL });
@@ -751,6 +825,202 @@ ${merchantList}`;
 
                 const res = await model.generateContent(prompt);
                 result = res.response.text();
+                break;
+            }
+
+            // ── UK Tax / HMRC assistant (gov.uk only) ─────────────────────────
+            case 'uk_tax_chat': {
+                const { history, userMessage, calculatorContext } = payload as {
+                    history?: { role: string; text: string }[];
+                    userMessage?: string;
+                    calculatorContext?: string;
+                };
+
+                if (!userMessage || typeof userMessage !== 'string' || !userMessage.trim()) {
+                    return json({ error: 'Missing userMessage' }, 400);
+                }
+
+                const hmrcDocs = buildHmrcKnowledgeContext();
+                const calcBlock = typeof calculatorContext === 'string' && calculatorContext.trim()
+                    ? `\n\nUSER CALCULATOR ESTIMATE (from Stash UK Tax Helper — not their HMRC record):\n${calculatorContext.trim()}`
+                    : '';
+
+                const transcript = Array.isArray(history)
+                    ? history
+                        .filter((t) => t && typeof t.text === 'string' && t.text.trim())
+                        .slice(-8)
+                        .map((t) => `${t.role === 'user' ? 'User' : 'Assistant'}: ${t.text.trim()}`)
+                        .join('\n')
+                    : '';
+
+                const systemInstruction = `You are the Stash HMRC Tax Assistant — a UK tax guidance bot grounded ONLY in official HMRC / gov.uk guidance for individual taxpayers.
+
+SCOPE (strict):
+- Answer ONLY questions about UK Income Tax, National Insurance, Self Assessment, student loan repayments, Marriage Allowance, PAYE tax codes, self-employment/trading allowance, pension tax relief basics, and Scottish Income Tax overview.
+- If the user asks about budgeting, Stash app features, investing, debt, mortgages, visas, VAT for businesses, corporation tax, or anything outside UK personal tax — set "refused": true and politely redirect them to Atlas chat or a qualified accountant.
+- Never invent rates, thresholds, or deadlines. Use the HMRC reference library below and the 2025/26 figures embedded in summaries.
+- This is guidance based on public HMRC material, NOT personalised tax advice. Remind the user when they ask for a binding position.
+
+CITATION RULES:
+- When you rely on a reference below, cite it inline as [ref:id] where id matches the library (e.g. [ref:marriage_allowance]).
+- Also list every cited id in the JSON "citations" array.
+- Tell the user they can tap the gov.uk link shown below your message for the official page.
+
+OUTPUT FORMAT — return ONLY valid JSON (no markdown fences):
+{
+  "reply": "2-4 sentences. Plain English. Include [ref:id] markers where relevant.",
+  "citations": ["id1", "id2"],
+  "refused": false,
+  "refusal_reason": null
+}
+
+When refusing:
+{
+  "reply": "One sentence explaining you only cover UK tax / HMRC topics.",
+  "citations": [],
+  "refused": true,
+  "refusal_reason": "off_topic"
+}
+
+HMRC REFERENCE LIBRARY:
+${hmrcDocs}${calcBlock}`;
+
+                const prompt = transcript
+                    ? `${transcript}\n\nUser: ${userMessage.trim()}`
+                    : userMessage.trim();
+
+                const model = genAI.getGenerativeModel({
+                    model: DEFAULT_GEMINI_MODEL,
+                    systemInstruction,
+                    generationConfig: {
+                        temperature: 0.2,
+                        maxOutputTokens: 1024,
+                        responseMimeType: 'application/json',
+                        ...({ thinkingConfig: { thinkingBudget: 0 } } as any),
+                    },
+                });
+                const res = await model.generateContent(prompt);
+                let raw = res.response.text()?.trim() ?? '';
+                if (!raw) {
+                    result = JSON.stringify({
+                        reply: 'I had trouble forming a reply — please try again.',
+                        citations: [],
+                        refused: false,
+                        refusal_reason: null,
+                    });
+                    break;
+                }
+                raw = raw.replace(/```json?\s*/g, '').replace(/```/g, '').trim();
+                const firstBrace = raw.indexOf('{');
+                const lastBrace = raw.lastIndexOf('}');
+                if (firstBrace !== -1 && lastBrace !== -1 && lastBrace > firstBrace) {
+                    raw = raw.slice(firstBrace, lastBrace + 1);
+                }
+                result = raw;
+                break;
+            }
+
+            // ── Region tax assistant (official government sources only) ───────
+            case 'tax_chat': {
+                const { regionCode, regionName, taxYear, history, userMessage, calculatorContext } = payload as {
+                    regionCode?: string;
+                    regionName?: string;
+                    taxYear?: string;
+                    history?: { role: string; text: string }[];
+                    userMessage?: string;
+                    calculatorContext?: string;
+                };
+
+                if (!userMessage || typeof userMessage !== 'string' || !userMessage.trim()) {
+                    return json({ error: 'Missing userMessage' }, 400);
+                }
+
+                const code = typeof regionCode === 'string' ? regionCode.trim().toUpperCase() : '';
+                const region = REGION_TAX_KNOWLEDGE[code];
+                const displayName = (region?.name || (typeof regionName === 'string' && regionName.trim()) || code || 'this country').toString();
+                const displayYear = (region?.taxYear || (typeof taxYear === 'string' && taxYear.trim()) || '').toString();
+                const yearSuffix = displayYear ? ` (${displayYear})` : '';
+
+                const regionDocs = buildRegionTaxKnowledgeContext(code);
+                const scopeBlock = region?.scope
+                    ? `\n\nKEY CURRENT FIGURES (${displayName}${yearSuffix}):\n${region.scope}`
+                    : '';
+                const calcBlock = typeof calculatorContext === 'string' && calculatorContext.trim()
+                    ? `\n\nUSER CALCULATOR ESTIMATE (from the Stash Tax Helper — not their official tax record):\n${calculatorContext.trim()}`
+                    : '';
+
+                const transcript = Array.isArray(history)
+                    ? history
+                        .filter((t) => t && typeof t.text === 'string' && t.text.trim())
+                        .slice(-8)
+                        .map((t) => `${t.role === 'user' ? 'User' : 'Assistant'}: ${t.text.trim()}`)
+                        .join('\n')
+                    : '';
+
+                const systemInstruction = `You are the Stash Tax Assistant for ${displayName}${yearSuffix} — a personal tax guidance bot grounded ONLY in official ${displayName} government tax sources for individual taxpayers.
+
+SCOPE (strict):
+- Answer ONLY questions about ${displayName} PERSONAL tax: income tax bands/rates, the personal allowance or tax-free threshold (where one exists), employee social-security / payroll contributions, and the headline figures contained in the reference library below.
+- If the user asks about budgeting, Stash app features, investing, debt, mortgages, visas, business/corporate tax, the personal tax of any OTHER country, or anything outside ${displayName} personal tax — set "refused": true and politely redirect them to Atlas chat or a qualified local tax professional.
+- Never invent rates, thresholds, or deadlines. Use ONLY the reference library and key-figures block below for ${displayName}; if the answer is not supported there, say you do not have that figure rather than guessing.
+- This is guidance based on public government material, NOT personalised tax advice. Remind the user when they ask for a binding position.
+
+CITATION RULES:
+- When you rely on a reference below, cite it inline as [ref:id] where id matches the library (e.g. [ref:income_tax_rates]).
+- Also list every cited id in the JSON "citations" array.
+- Tell the user they can tap the official government link shown below your message for the source page.
+
+OUTPUT FORMAT — return ONLY valid JSON (no markdown fences):
+{
+  "reply": "2-4 sentences. Plain English. Include [ref:id] markers where relevant.",
+  "citations": ["id1", "id2"],
+  "refused": false,
+  "refusal_reason": null
+}
+
+When refusing:
+{
+  "reply": "One sentence explaining you only cover ${displayName} personal tax topics.",
+  "citations": [],
+  "refused": true,
+  "refusal_reason": "off_topic"
+}
+
+${displayName.toUpperCase()} REFERENCE LIBRARY:
+${regionDocs || '(No reference material is available for this region. Refuse and explain you cannot help with this country.)'}${scopeBlock}${calcBlock}`;
+
+                const prompt = transcript
+                    ? `${transcript}\n\nUser: ${userMessage.trim()}`
+                    : userMessage.trim();
+
+                const model = genAI.getGenerativeModel({
+                    model: DEFAULT_GEMINI_MODEL,
+                    systemInstruction,
+                    generationConfig: {
+                        temperature: 0.2,
+                        maxOutputTokens: 1024,
+                        responseMimeType: 'application/json',
+                        ...({ thinkingConfig: { thinkingBudget: 0 } } as any),
+                    },
+                });
+                const res = await model.generateContent(prompt);
+                let raw = res.response.text()?.trim() ?? '';
+                if (!raw) {
+                    result = JSON.stringify({
+                        reply: 'I had trouble forming a reply — please try again.',
+                        citations: [],
+                        refused: false,
+                        refusal_reason: null,
+                    });
+                    break;
+                }
+                raw = raw.replace(/```json?\s*/g, '').replace(/```/g, '').trim();
+                const firstBrace = raw.indexOf('{');
+                const lastBrace = raw.lastIndexOf('}');
+                if (firstBrace !== -1 && lastBrace !== -1 && lastBrace > firstBrace) {
+                    raw = raw.slice(firstBrace, lastBrace + 1);
+                }
+                result = raw;
                 break;
             }
 

@@ -11,6 +11,7 @@
 
 import { useRouter } from 'expo-router';
 import { Calendar, ChevronRight, Plus } from 'lucide-react-native';
+import { memo, useMemo } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useObligations, daysUntil } from '../hooks/useObligations';
 
@@ -39,22 +40,36 @@ function daysCopy(days: number): string {
     return `~${Math.round(days / 30)}mo`;
 }
 
-export function UpcomingBillsCard() {
+function UpcomingBillsCardBase() {
     const router = useRouter();
     const { obligations, summary, loading } = useObligations();
+
+    const summaryById = useMemo(() => {
+        const map = new Map<string, { monthly_needed: number; is_urgent: boolean }>();
+        for (const row of summary?.obligations ?? []) {
+            map.set(row.id, { monthly_needed: row.monthly_needed, is_urgent: row.is_urgent });
+        }
+        return map;
+    }, [summary]);
+
+    // Match the RPC + simulator: only active bills count toward totals.
+    const activeBills = useMemo(
+        () => obligations.filter(o => o.is_active),
+        [obligations],
+    );
 
     // Don't show anything while loading — avoids a layout flash on dashboard.
     // The dashboard already has plenty of skeletons; one fewer is fine.
     if (loading) return null;
 
-    const hasBills = obligations.length > 0;
+    const hasBills = activeBills.length > 0;
 
     return (
         <Pressable
             onPress={() => router.push('/obligations')}
             style={styles.card}
             accessibilityRole="button"
-            accessibilityLabel={hasBills ? `Upcoming bills, ${obligations.length} tracked` : 'Add a recurring bill'}
+            accessibilityLabel={hasBills ? `Upcoming bills, ${activeBills.length} tracked` : 'Add a recurring bill'}
         >
             <View style={styles.header}>
                 <Calendar size={16} color={COLORS.emerald} strokeWidth={2} />
@@ -69,9 +84,11 @@ export function UpcomingBillsCard() {
 
             {hasBills ? (
                 <View style={styles.list}>
-                    {obligations.slice(0, 3).map(o => {
+                    {activeBills.slice(0, 3).map(o => {
                         const days = daysUntil(o.next_due_date);
-                        const urgent = days <= 30;
+                        const meta = summaryById.get(o.id);
+                        const urgent = meta?.is_urgent ?? days <= 30;
+                        const monthly = meta?.monthly_needed ?? 0;
                         return (
                             <View key={o.id} style={styles.row}>
                                 <Text style={styles.rowName} numberOfLines={1}>{o.name}</Text>
@@ -79,13 +96,13 @@ export function UpcomingBillsCard() {
                                     {daysCopy(days)}
                                 </Text>
                                 <Text style={styles.rowAmount}>
-                                    {fmtMoney(o.total_amount, o.currency_code)}
+                                    {fmtMoney(monthly, o.currency_code)}/mo
                                 </Text>
                             </View>
                         );
                     })}
-                    {obligations.length > 3 ? (
-                        <Text style={styles.moreText}>+{obligations.length - 3} more</Text>
+                    {activeBills.length > 3 ? (
+                        <Text style={styles.moreText}>+{activeBills.length - 3} more</Text>
                     ) : null}
                 </View>
             ) : (
@@ -99,6 +116,10 @@ export function UpcomingBillsCard() {
         </Pressable>
     );
 }
+
+// Zero-prop card backed by its own useObligations() hook — memoizing means the
+// dashboard root re-rendering never reconciles it; it only updates on its data.
+export const UpcomingBillsCard = memo(UpcomingBillsCardBase);
 
 const styles = StyleSheet.create({
     card: {
@@ -155,7 +176,7 @@ const styles = StyleSheet.create({
         color: COLORS.text,
         fontSize: 13,
         fontWeight: '600',
-        minWidth: 50,
+        minWidth: 72,
         textAlign: 'right',
     },
     moreText: {

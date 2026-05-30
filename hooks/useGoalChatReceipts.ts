@@ -1,46 +1,60 @@
 // hooks/useGoalChatReceipts.ts
-// Powers iMessage-style "Delivered / Read by N / Read" indicators on the
-// sender's most-recent message inside a group goal chat.
-//
-// Members of a goal = owner (from `goals.user_id`) + everyone in
-// `goal_contributors`, deduplicated, MINUS the viewer themselves.
-//
-// For the viewer's latest message in this goal, we compute:
-//   readByCount = members where goal_chat_views.last_viewed_at >= message.created_at
-//   totalOthers  = members.length
+// iMessage-style "Delivered / Read by N / Read" on the sender's latest bubble.
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
+import {
+    buildAllGoalMemberIds,
+    computeMessageReceipt,
+    extractUniqueMemberIdsFromGoalDetail,
+    formatReceipt,
+    type MessageReceipt,
+    type OwnMessageForReceipt,
+} from '../lib/goalChatReceipts';
 import { supabase } from '../lib/supabase';
 
-export interface MessageReceipt {
-    messageId: string;
-    readByCount: number;
-    totalOthers: number;
-    /** 'delivered' (none read), 'partial' (some), 'read' (all). */
-    state: 'delivered' | 'partial' | 'read';
-}
+export type { MessageReceipt, OwnMessageForReceipt };
+export { formatReceipt };
 
 interface GoalRow { user_id: string }
 interface ContribRow { user_id: string }
 interface ViewRow { user_id: string; last_viewed_at: string }
 
-export function useGoalChatReceipts(goalId: string | null | undefined, latestOwnMessage: { id: string; created_at: string } | null) {
+export function useGoalChatReceipts(
+    goalId: string | null | undefined,
+    latestOwnMessage: OwnMessageForReceipt | null,
+    chatParticipantIds: string[],
+) {
     const { user } = useAuth();
-    const [memberIds, setMemberIds] = useState<string[] | null>(null);
+    const [dbMemberIds, setDbMemberIds] = useState<string[] | null>(null);
     const [views, setViews] = useState<ViewRow[]>([]);
     const [loading, setLoading] = useState(false);
 
-    // Load member ids once per goal — they rarely change during a session.
     useEffect(() => {
         let cancelled = false;
         if (!goalId || !user) {
-            setMemberIds(null);
+            setDbMemberIds(null);
             return;
         }
 
         (async () => {
             setLoading(true);
+            const { data: detailData, error: detailError } = await supabase.rpc('get_shared_goal_detail', {
+                p_goal_id: goalId,
+            });
+
+            if (cancelled) return;
+
+            const detail = detailData as { error?: string; contributors?: Array<{ user_id?: string | null }> } | null;
+            if (!detailError && detail && !detail.error) {
+                const rpcMembers = extractUniqueMemberIdsFromGoalDetail(detail);
+                if (rpcMembers.length > 0) {
+                    setDbMemberIds(rpcMembers);
+                    setLoading(false);
+                    return;
+                }
+            }
+
             const [goalRes, contribRes] = await Promise.all([
                 supabase.from('goals').select('user_id').eq('id', goalId).maybeSingle(),
                 supabase.from('goal_contributors').select('user_id').eq('goal_id', goalId),
@@ -50,13 +64,10 @@ export function useGoalChatReceipts(goalId: string | null | undefined, latestOwn
 
             const goalRow = goalRes.data as GoalRow | null;
             const contribs = (contribRes.data ?? []) as ContribRow[];
-
-            const set = new Set<string>();
-            if (goalRow?.user_id && goalRow.user_id !== user.id) set.add(goalRow.user_id);
-            contribs.forEach((c) => {
-                if (c.user_id && c.user_id !== user.id) set.add(c.user_id);
-            });
-            setMemberIds(Array.from(set));
+            setDbMemberIds(buildAllGoalMemberIds(
+                goalRow?.user_id,
+                contribs.map((c) => c.user_id),
+            ));
             setLoading(false);
         })();
 
@@ -64,27 +75,23 @@ export function useGoalChatReceipts(goalId: string | null | undefined, latestOwn
     }, [goalId, user]);
 
     const refresh = useCallback(async () => {
-        if (!goalId || !user || !memberIds || memberIds.length === 0) {
+        if (!goalId || !user) {
             setViews([]);
             return;
         }
         const res = await supabase
             .from('goal_chat_views')
             .select('user_id, last_viewed_at')
-            .eq('goal_id', goalId)
-            .in('user_id', memberIds);
+            .eq('goal_id', goalId);
         setViews(((res.data ?? []) as ViewRow[]));
-    }, [goalId, user, memberIds]);
+    }, [goalId, user]);
 
-    // Refetch views whenever the latest own message changes (i.e. user just sent).
     useEffect(() => {
         void refresh();
     }, [refresh, latestOwnMessage?.id]);
 
-    // Realtime: refresh receipts when any member opens the chat (their
-    // last_viewed_at upserts into goal_chat_views).
     useEffect(() => {
-        if (!goalId || !memberIds || memberIds.length === 0) return;
+        if (!goalId) return;
         const channel = supabase
             .channel(`goal-chat-views-${goalId}`)
             .on(
@@ -94,33 +101,18 @@ export function useGoalChatReceipts(goalId: string | null | undefined, latestOwn
             )
             .subscribe();
         return () => { supabase.removeChannel(channel); };
-    }, [goalId, memberIds, refresh]);
+    }, [goalId, refresh]);
 
     const receipt: MessageReceipt | null = useMemo(() => {
-        if (!latestOwnMessage || !memberIds) return null;
-        const totalOthers = memberIds.length;
-        const messageTime = new Date(latestOwnMessage.created_at).getTime();
-        const readByCount = views.filter(
-            (v) => new Date(v.last_viewed_at).getTime() >= messageTime,
-        ).length;
-        let state: MessageReceipt['state'] = 'delivered';
-        if (totalOthers === 0) state = 'delivered';
-        else if (readByCount >= totalOthers) state = 'read';
-        else if (readByCount > 0) state = 'partial';
-        return { messageId: latestOwnMessage.id, readByCount, totalOthers, state };
-    }, [latestOwnMessage, memberIds, views]);
+        if (!latestOwnMessage || !dbMemberIds) return null;
+        return computeMessageReceipt(
+            latestOwnMessage,
+            dbMemberIds,
+            chatParticipantIds,
+            views,
+            user?.id,
+        );
+    }, [latestOwnMessage, dbMemberIds, chatParticipantIds, views, user?.id]);
 
     return { receipt, loading };
-}
-
-export function formatReceipt(receipt: MessageReceipt | null): string {
-    if (!receipt) return '';
-    if (receipt.totalOthers === 0) return 'Delivered';
-    if (receipt.state === 'read') {
-        return receipt.totalOthers === 1 ? 'Read' : `Read by ${receipt.totalOthers}`;
-    }
-    if (receipt.state === 'partial') {
-        return `Read by ${receipt.readByCount} of ${receipt.totalOthers}`;
-    }
-    return 'Delivered';
 }

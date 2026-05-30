@@ -3,9 +3,9 @@ import BottomSheet, { BottomSheetModalProvider } from '@gorhom/bottom-sheet';
 import { useFocusEffect } from '@react-navigation/native';
 import * as Haptics from 'expo-haptics';
 import { useRouter, type Href } from 'expo-router';
-import { AlertCircle, AlertTriangle, ChevronRight, Coins, CreditCard, FileText, Info, Lock, Pencil, Plus, Target, TrendingUp, Upload, Wallet, X, Zap } from 'lucide-react-native';
+import { AlertCircle, AlertTriangle, ChevronDown, ChevronRight, ChevronUp, Coins, CreditCard, FileText, Info, Lock, Pencil, Plus, Target, TrendingUp, Upload, Wallet, X, Zap } from 'lucide-react-native';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, Animated, Modal, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View, type GestureResponderEvent } from 'react-native';
+import { ActivityIndicator, Alert, Animated, InteractionManager, Modal, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View, type GestureResponderEvent } from 'react-native';
 // NOTE (bug-244): a single GestureHandlerRootView already wraps the whole app
 // in app/_layout.tsx. Nesting another one inside a tab screen on RN new arch
 // (0.81 + gesture-handler 2.28 + reanimated 4) silently swallows ScrollView
@@ -23,6 +23,7 @@ import ReviewTransactionsBtn from '../../components/ReviewTransactionsBtn';
 import { SolonFlagsCard } from '../../components/SolonFlagsCard';
 import { SubscriptionCarousel } from '../../components/SubscriptionCarousel';
 import { UkTaxCard } from '../../components/UkTaxCard';
+import { RegionTaxCard } from '../../components/RegionTaxCard';
 import { SubscriptionConfirmModal } from '../../components/SubscriptionConfirmModal';
 import { ProPaywallModal } from '../../components/ProPaywallModal';
 import { SubscriptionBilledModal } from '../../components/SubscriptionBilledModal';
@@ -41,7 +42,7 @@ import { TransactionBottomSheet } from '../../components/TransactionBottomSheet'
 import { WeeklyRecapModal } from '../../components/WeeklyRecapModal';
 import { NotificationPrePrompt } from '../../components/NotificationPrePrompt';
 import { CATEGORY_EMOJIS } from '../../constants/Categories';
-import { formatMoney } from '../../constants/Currencies';
+import { formatMoney, getReviewCurrencyCode, SUPPORTED_CURRENCIES } from '../../constants/Currencies';
 import { useAuth } from '../../context/AuthContext';
 import { useCurrency } from '../../context/CurrencyContext';
 import { useActivityFeed } from '../../hooks/useActivityFeed';
@@ -59,6 +60,7 @@ import {
   scheduleReviewQueueReminder,
 } from '../../lib/notificationService';
 import { scheduleAllSubscriptionReminders } from '../../lib/subscriptionNotifications';
+import { scheduleAllObligationReminders } from '../../lib/obligationNotifications';
 import { getSubscriptionStatus, ensureStashProSync } from '../../lib/subscription';
 import { getShakeEnabled, setShakeEnabled, hasShownShakePrompt, markShakePromptShown } from '../../lib/shakePrefs';
 import { useNetwork } from '../../context/NetworkContext';
@@ -182,6 +184,8 @@ export default function DashboardScreen() {
   const { activities, categorySpending, loading: feedLoading, refetch: refetchFeed } = useActivityFeed();
   const { currencyCode, currencySymbol, conversionVersion } = useCurrency();
   const { isUk, regionResolved } = useUserRegion();
+  const reviewCurrencyCode = getReviewCurrencyCode(currencyCode, isUk);
+  const reviewCurrencySymbol = SUPPORTED_CURRENCIES[reviewCurrencyCode]?.symbol ?? currencySymbol;
   const { isOnline } = useNetwork();
   const bottomSheetRef = useRef<BottomSheet>(null);
   const debtSheetRef = useRef<BottomSheet>(null);
@@ -210,6 +214,8 @@ export default function DashboardScreen() {
   const [subModalVisible, setSubModalVisible] = useState(false);
   const subChecked = useRef(false);
   const subBillingChecked = useRef(false);
+  // Throttle the per-focus RevenueCat force-sync to at most once every 2 minutes.
+  const lastProSyncRef = useRef(0);
   // Ref so the useFocusEffect can read the latest data without adding it to deps
   const dataRef = useRef(data);
   dataRef.current = data;
@@ -221,6 +227,24 @@ export default function DashboardScreen() {
   const [cardAlerts, setCardAlerts] = useState<CardAlert[]>([]);
   const [cashflowSummary, setCashflowSummary] = useState<CashflowSummary | null>(null);
   const [netWorth, setNetWorth] = useState<NetWorthResponse | null>(null);
+  // Collapse-by-default control for info-dense secondary sections so the
+  // dashboard reads cleaner on open. Persisted so the user's pick sticks.
+  const [showMoreDetails, setShowMoreDetails] = useState(false);
+
+  useEffect(() => {
+    AsyncStorage.getItem('dashboard_show_more_details').then(v => {
+      if (v === '1') setShowMoreDetails(true);
+    }).catch(() => {});
+  }, []);
+
+  const toggleShowMoreDetails = useCallback(() => {
+    setShowMoreDetails(prev => {
+      const next = !prev;
+      AsyncStorage.setItem('dashboard_show_more_details', next ? '1' : '0').catch(() => {});
+      Haptics.selectionAsync().catch(() => {});
+      return next;
+    });
+  }, []);
 
   // Pulse animation for windfall
   const pulseAnim = useRef(new Animated.Value(1)).current;
@@ -508,7 +532,10 @@ export default function DashboardScreen() {
   }, [user?.id]);
 
   useEffect(() => {
-    void fetchCashflowSummary(false);
+    // Defer the cashflow-summary edge function (cold-start prone) until after the
+    // first paint/interaction so it doesn't compete with the dashboard's initial render.
+    const task = InteractionManager.runAfterInteractions(() => { void fetchCashflowSummary(false); });
+    return () => task.cancel();
   }, [fetchCashflowSummary]);
 
   const fetchNetWorth = useCallback(async (force = false) => {
@@ -540,7 +567,9 @@ export default function DashboardScreen() {
   }, [user?.id]);
 
   useEffect(() => {
-    void fetchNetWorth(false);
+    // Defer the net-worth edge function until after first paint/interaction (see above).
+    const task = InteractionManager.runAfterInteractions(() => { void fetchNetWorth(false); });
+    return () => task.cancel();
   }, [fetchNetWorth]);
 
   // Overspend Notification — at most once per calendar day
@@ -620,47 +649,58 @@ export default function DashboardScreen() {
       refetchGoals();
       refetchFeed();
 
-      // Process any subscriptions due today (once per session)
-      if (!subBillingChecked.current) {
-        subBillingChecked.current = true;
-        processSubscriptionBilling().then(result => {
-          if (result && result.billed.length > 0) {
-            setBillingResult(result);
-            setBilledModalVisible(true);
-            refetch(); // Update safe-to-spend and balance immediately
-          }
-        }).catch(err => { if (__DEV__) console.log('[SubBilling] Startup billing skipped:', err); });
-      }
-
-      // Run subscription scanner + schedule reminders once per session
-      if (!subChecked.current) {
-        subChecked.current = true;
-        detectRecurringPayments().then(detected => {
-          if (detected.length > 0) {
-            setDetectedSub(detected[0]);
-            setSubToastVisible(true);
-          }
-        }).catch(err => { if (__DEV__) console.log('[SubDetector] Scan skipped:', err); });
-
-        // Schedule reminders for all active subscriptions
-        scheduleAllSubscriptionReminders(currencySymbol || '$')
-          .catch(err => { if (__DEV__) console.log('[SubNotify] Startup schedule skipped:', err); });
-      }
-
-      // Daily check-in reminder: schedule for 8:30pm if no expenses logged today.
-      // Read via ref so data never enters the dependency array (avoids infinite refetch loop).
-      const currentData = dataRef.current;
-      if (currentData) {
-        const todayStr = new Date().toISOString().split('T')[0];
-        const hasLoggedToday = currentData.recentTransactions.some(
-          (t: any) => t.created_at?.startsWith(todayStr) && t.amount < 0
-        );
-        if (hasLoggedToday) {
-          cancelDailyCheckInReminder().catch(() => {});
-        } else {
-          scheduleDailyCheckInReminder().catch(() => {});
+      // Defer the heavy once-per-session work (billing scan, recurring-payment
+      // detection, reminder scheduling, daily check-in) until AFTER the tab /
+      // navigation transition finishes, so returning to Home animates at 60fps
+      // first instead of competing with this work on the JS thread.
+      const task = InteractionManager.runAfterInteractions(() => {
+        // Process any subscriptions due today (once per session)
+        if (!subBillingChecked.current) {
+          subBillingChecked.current = true;
+          processSubscriptionBilling().then(result => {
+            if (result && result.billed.length > 0) {
+              setBillingResult(result);
+              setBilledModalVisible(true);
+              refetch(); // Update safe-to-spend and balance immediately
+            }
+          }).catch(err => { if (__DEV__) console.log('[SubBilling] Startup billing skipped:', err); });
         }
-      }
+
+        // Run subscription scanner + schedule reminders once per session
+        if (!subChecked.current) {
+          subChecked.current = true;
+          detectRecurringPayments().then(detected => {
+            if (detected.length > 0) {
+              setDetectedSub(detected[0]);
+              setSubToastVisible(true);
+            }
+          }).catch(err => { if (__DEV__) console.log('[SubDetector] Scan skipped:', err); });
+
+          // Schedule reminders for all active subscriptions
+          scheduleAllSubscriptionReminders(currencySymbol || '$')
+            .catch(err => { if (__DEV__) console.log('[SubNotify] Startup schedule skipped:', err); });
+
+          scheduleAllObligationReminders()
+            .catch(err => { if (__DEV__) console.log('[ObligationNotify] Startup schedule skipped:', err); });
+        }
+
+        // Daily check-in reminder: schedule for 8:30pm if no expenses logged today.
+        // Read via ref so data never enters the dependency array (avoids infinite refetch loop).
+        const currentData = dataRef.current;
+        if (currentData) {
+          const todayStr = new Date().toISOString().split('T')[0];
+          const hasLoggedToday = currentData.recentTransactions.some(
+            (t: any) => t.created_at?.startsWith(todayStr) && t.amount < 0
+          );
+          if (hasLoggedToday) {
+            cancelDailyCheckInReminder().catch(() => {});
+          } else {
+            scheduleDailyCheckInReminder().catch(() => {});
+          }
+        }
+      });
+
+      return () => task.cancel();
     }, [refetch, refetchGoals, refetchFeed, currencySymbol])
   );
 
@@ -668,6 +708,11 @@ export default function DashboardScreen() {
   useFocusEffect(
     useCallback(() => {
       if (!user?.id) return;
+      // Throttle: only force a RevenueCat→Supabase sync at most once every 2
+      // minutes on focus (was firing a forced write-through on EVERY tab focus).
+      const now = Date.now();
+      if (now - lastProSyncRef.current < 120000) return;
+      lastProSyncRef.current = now;
       getSubscriptionStatus({ forceSync: true }).catch(() => {});
     }, [user?.id])
   );
@@ -1194,13 +1239,15 @@ export default function DashboardScreen() {
               </Pressable>
             )}
 
-            {/* Category Budgets */}
-            <CategoryBudgetProgress
-              budgets={data.categoryBudgets || []}
-              currencySymbol={currencySymbol}
-              currencyCode={currencyCode}
-              onEditPress={() => setBudgetModalVisible(true)}
-            />
+            {/* Category Budgets — hidden by default behind Show more toggle */}
+            {showMoreDetails && (
+              <CategoryBudgetProgress
+                budgets={data.categoryBudgets || []}
+                currencySymbol={currencySymbol}
+                currencyCode={currencyCode}
+                onEditPress={() => setBudgetModalVisible(true)}
+              />
+            )}
 
             {/* Solon impulse-guard flags — only renders if user has active flags */}
             <SolonFlagsCard
@@ -1217,17 +1264,55 @@ export default function DashboardScreen() {
               />
             )}
 
-            {/* Monthly Review Card - UPDATED TO NEW COMPONENT */}
-            <MonthlyReviewCardNew
-              monthlyIncome={data.monthlyIncome}
-              totalSpentThisMonth={data.totalSpentThisMonth}
-              netSavings={data.netSavings}
-              categorySpending={data.categorySpending}
-              currencySymbol={currencySymbol}
-              currencyCode={currencyCode}
-              weeklySurplus={data.netSavings > 0 ? data.netSavings * 0.2 : 0}
-              goals={goals}
-            />
+            {/* Regional tax estimate — non-UK supported regions (US, Canada, Nigeria,
+                UAE, Turkey, and EU countries). RegionTaxCard renders null for UK and
+                unsupported regions, so this guard only needs the non-UK + income check. */}
+            {regionResolved && !isUk && data.monthlyIncome > 0 && (
+              <RegionTaxCard gross={data.monthlyIncome * 12} />
+            )}
+
+            {/* Monthly Review Card — hidden by default behind Show more toggle.
+                Uses real cross-account income (monthlyIncomeFromAccounts) so
+                the report reflects deposits across every linked + manual
+                account, with the profile estimate as a fallback when no
+                income transactions exist this month. */}
+            {showMoreDetails && (
+              <MonthlyReviewCardNew
+                monthlyIncome={
+                  data.monthlyIncomeFromAccounts > 0
+                    ? data.monthlyIncomeFromAccounts
+                    : data.monthlyIncome
+                }
+                totalSpentThisMonth={data.totalSpentThisMonth}
+                netSavings={data.netSavings}
+                categorySpending={data.categorySpending}
+                currencySymbol={reviewCurrencySymbol}
+                currencyCode={reviewCurrencyCode}
+                weeklySurplus={data.netSavings > 0 ? data.netSavings * 0.2 : 0}
+                goals={goals}
+                conversionVersion={conversionVersion}
+              />
+            )}
+
+            {/* Show more / less toggle — collapses three info-dense secondary
+                sections (Category Budgets, Monthly Review, Cashflow) so the
+                dashboard reads cleaner on open. */}
+            <Pressable
+              style={styles.showMoreBtn}
+              onPress={toggleShowMoreDetails}
+              accessible
+              accessibilityRole="button"
+              accessibilityLabel={showMoreDetails ? 'Show less detail' : 'Show more detail'}
+            >
+              <Text style={styles.showMoreText}>
+                {showMoreDetails ? 'Show less' : 'Show more details'}
+              </Text>
+              {showMoreDetails ? (
+                <ChevronUp color="#10B981" size={16} strokeWidth={2.4} />
+              ) : (
+                <ChevronDown color="#10B981" size={16} strokeWidth={2.4} />
+              )}
+            </Pressable>
 
 
             {/* Recent Activity header with Import History button */}
@@ -1240,8 +1325,9 @@ export default function DashboardScreen() {
             </View>
 
             {/* Cashflow card — pay-cycle spend vs income summary,
-                tucked under the Recent Activity heading. */}
-            {cashflowTileEl}
+                tucked under the Recent Activity heading. Gated by the
+                Show more details toggle. */}
+            {showMoreDetails && cashflowTileEl}
 
             {/* Debt summary — auto-updates from useDashboardData. Only renders
                 when the user is tracking at least one debt. Lets the user
@@ -1970,8 +2056,8 @@ const styles = StyleSheet.create({
   },
   hero: {
     alignItems: 'center',
-    paddingVertical: 40,
-    marginBottom: 32,
+    paddingVertical: 28,
+    marginBottom: 20,
     position: 'relative',
   },
   reportsButton: {
@@ -2645,5 +2731,25 @@ const styles = StyleSheet.create({
     fontSize: 14,
     color: '#6B7280',
     fontFamily: 'Inter_400Regular',
+  },
+  showMoreBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    alignSelf: 'center',
+    paddingVertical: 10,
+    paddingHorizontal: 18,
+    borderRadius: 999,
+    backgroundColor: '#1F2937',
+    borderWidth: 1,
+    borderColor: '#222222',
+    marginBottom: 20,
+  },
+  showMoreText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: '#10B981',
+    fontFamily: 'Inter_600SemiBold',
   },
 });

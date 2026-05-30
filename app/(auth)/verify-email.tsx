@@ -55,7 +55,7 @@ export default function VerifyEmailScreen() {
             <View style={styles.inner}>
                 <View style={styles.logoContainer}>
                     <Image
-                        source={require('../../pictures/Icon.png')}
+                        source={require('../../assets/images/logo-mark.png')}
                         style={styles.logo}
                     />
                 </View>

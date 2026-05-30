@@ -5,7 +5,7 @@ import * as WebBrowser from 'expo-web-browser';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Session, User } from '@supabase/supabase-js';
 import { useRootNavigationState, useRouter, useSegments } from 'expo-router';
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { supabase } from '../lib/supabase';
 import { initRevenueCat, logOutRevenueCat, resetProSyncState } from '../lib/subscription';
 import { registerPushToken } from '../lib/notificationService';
@@ -125,11 +125,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const [nicknameLastChangedAt, setNicknameLastChangedAt] = useState<string | null>(null);
     const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
 
-    const retrySessionCheck = () => {
+    const retrySessionCheck = useCallback(() => {
         setSessionCheckTimedOut(false);
         setIsLoading(true);
         setRetryTick((n) => n + 1);
-    };
+    }, []);
 
     // Returns boolean when known, null when unknown (timeout/network error with no
     // cached fallback). The caller MUST NOT flip the state to false on null —
@@ -343,12 +343,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         }
     }, [user?.id]);
 
-    const signIn = async (email: string, password: string) => {
+    const signIn = useCallback(async (email: string, password: string) => {
         const { error } = await supabase.auth.signInWithPassword({ email, password });
         return { error: error as Error | null };
-    };
+    }, []);
 
-    const signUp = async (email: string, password: string) => {
+    const signUp = useCallback(async (email: string, password: string) => {
         if (__DEV__) console.log('Attempting verify signUp for:', email);
         try {
             const { data, error } = await supabase.auth.signUp({ email, password });
@@ -364,9 +364,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             console.error('SignUp Exception:', err);
             return { error: err as Error };
         }
-    };
+    }, []);
 
-    const signInWithGoogle = async () => {
+    const signInWithGoogle = useCallback(async () => {
         try {
             const redirectUrl = AuthSession.makeRedirectUri({ scheme: 'stashai', path: 'auth-callback' });
             const { data, error } = await supabase.auth.signInWithOAuth({
@@ -394,9 +394,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             console.error('Google Sign-In Error:', err);
             return { error: err as Error };
         }
-    };
+    }, []);
 
-    const signInWithApple = async () => {
+    const signInWithApple = useCallback(async () => {
         try {
             const credential = await AppleAuthentication.signInAsync({
                 requestedScopes: [
@@ -420,9 +420,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             console.error('Apple Sign-In Error:', err);
             return { error: err as Error };
         }
-    };
+    }, []);
 
-    const signOut = async () => {
+    const signOut = useCallback(async () => {
         // Cancel all scheduled notifications so old-account reminders don't fire for new users
         await Notifications.cancelAllScheduledNotificationsAsync().catch(() => {});
         // Wipe SWR caches for this user (both memory and AsyncStorage) so the
@@ -432,10 +432,24 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         invalidateSWRCache('swr:v1:').catch(() => {});
         await logOutRevenueCat();
         await supabase.auth.signOut();
-    };
+    }, []);
+
+    // Memoize the context value so an auth-state change (login, hourly token refresh,
+    // profile update) only re-renders the ~56 useAuth() consumers when a value they
+    // read actually changes — not on every provider render. All methods above are
+    // stable (useCallback), so this recomputes only when the listed state changes.
+    const value = useMemo(() => ({
+        user, session, isLoading, sessionCheckTimedOut, retrySessionCheck, hasCompletedOnboarding,
+        setHasCompletedOnboarding, username, usernameLastChangedAt, nickname, nicknameLastChangedAt,
+        avatarUrl, refreshProfile, signIn, signUp, signInWithGoogle, signInWithApple, signOut,
+    }), [
+        user, session, isLoading, sessionCheckTimedOut, hasCompletedOnboarding, setHasCompletedOnboarding,
+        username, usernameLastChangedAt, nickname, nicknameLastChangedAt, avatarUrl, retrySessionCheck,
+        refreshProfile, signIn, signUp, signInWithGoogle, signInWithApple, signOut,
+    ]);
 
     return (
-        <AuthContext.Provider value={{ user, session, isLoading, sessionCheckTimedOut, retrySessionCheck, hasCompletedOnboarding, setHasCompletedOnboarding, username, usernameLastChangedAt, nickname, nicknameLastChangedAt, avatarUrl, refreshProfile, signIn, signUp, signInWithGoogle, signInWithApple, signOut }}>
+        <AuthContext.Provider value={value}>
             {children}
         </AuthContext.Provider>
     );

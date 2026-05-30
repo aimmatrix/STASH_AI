@@ -49,6 +49,22 @@ async function markFreeWhisperFetched(userId: string): Promise<void> {
     await AsyncStorage.setItem(key, '1');
 }
 
+/** Profile default is "General" — treat that as unset so we don't skip spending insights. */
+function isMeaningfulPrimaryIntent(intent?: string): boolean {
+    const trimmed = intent?.trim();
+    return !!trimmed && trimmed !== 'General';
+}
+
+function hasSpendingData(
+    weeklySpending: number,
+    recentTransactions: { description: string; amount: number }[],
+    categoryBudgets: CategoryBudgetStatus[],
+): boolean {
+    if (weeklySpending > 0) return true;
+    if (categoryBudgets.some(c => c.spent > 0)) return true;
+    return recentTransactions.some(t => t.description !== 'Starting Balance');
+}
+
 export interface AIWhisperRef {
     /**
      * Force-refresh the whisper. Pass `silent: true` for pull-to-refresh
@@ -248,17 +264,19 @@ export const AIWhisper = forwardRef<AIWhisperRef, BudgetInsightCardProps>(({
                 goalsContext = `Savings Goals:\n${goalLines}`;
             }
 
-            // Zero-data guard: if user has no transactions at all, show a welcome message.
-            // For Pro users or users with a primaryIntent (new users), still attempt Gemini
-            // so they get a personalised first whisper.
+            // Zero-data guard: if user has no transactions at all, show a welcome message
+            // for free users without a real onboarding goal.
             const hasOnlyStartingBalance =
                 recentTransactions.length === 1 &&
                 recentTransactions[0].description === 'Starting Balance';
 
             const hasNoTransactions = recentTransactions.length === 0;
 
+            const meaningfulIntent = isMeaningfulPrimaryIntent(primaryIntent);
+            const spendingData = hasSpendingData(weeklySpending, recentTransactions, categoryBudgets);
+
             // Only short-circuit with static welcome for free users with no real data
-            if ((hasOnlyStartingBalance || hasNoTransactions) && !isPro && !primaryIntent) {
+            if ((hasOnlyStartingBalance || hasNoTransactions) && !isPro && !meaningfulIntent) {
                 const welcome =
                     'Welcome to Stash AI. Start logging your expenses or import your bank statement to get your first personalized audit.';
                 setInsight(welcome);
@@ -271,8 +289,9 @@ export const AIWhisper = forwardRef<AIWhisperRef, BudgetInsightCardProps>(({
             let prompt = '';
             let contextToUse = '';
 
-            if (primaryIntent) {
-                // FIRST WHISPER LOGIC (real transactions exist but no spending data yet)
+            // First-impression whisper only for brand-new users with a real onboarding goal
+            // and no spending yet. Pro users (and anyone with transactions) get spending insights.
+            if (meaningfulIntent && !spendingData && !isPro) {
                 contextToUse = `User joined with the goal "${primaryIntent}" and a weekly allowance of ${formatMoney(weeklyAllowance, currencyCode as CurrencyCode)}.`;
                 prompt = `
                             Act as a minimalist financial coach.
@@ -305,15 +324,26 @@ export const AIWhisper = forwardRef<AIWhisperRef, BudgetInsightCardProps>(({
 
                 contextToUse = context;
 
+                const recentSpendLines = recentTransactions
+                    .filter(t => t.description !== 'Starting Balance')
+                    .slice(0, 5)
+                    .map(t => `- ${t.description}: ${formatMoney(Math.abs(t.amount), currencyCode as CurrencyCode)}`)
+                    .join('\n');
+
+                if (recentSpendLines) {
+                    contextToUse += `\n\nRecent transactions:\n${recentSpendLines}`;
+                }
+
                 prompt = `
-                            Act as a minimalist auditor and goal coach. You have the user's weekly spending and savings goals above.
+                            Act as a minimalist spending analyst and goal coach. You have the user's weekly spending and savings goals above.
                             
                             Instructions:
-                            1. If a specific category is >80% spent and it is mid-week (Wed-Fri), call it out specifically.
-                            2. If they are well under budget, suggest moving the surplus to a "Pot" or towards their top goal.
-                            3. If the user has savings goals with deadlines, occasionally give a practical tip on how much to save per week to hit their target on time.
-                            4. Keep it to exactly ONE witty sentence.
-                            5. Use the user's currency symbol (${currencySymbol}).
+                            1. Lead with a concrete insight about THIS user's spending — category pace, recent purchases, or budget headroom. Do not give generic onboarding advice.
+                            2. If a specific category is >80% spent and it is mid-week (Wed-Fri), call it out specifically.
+                            3. If they are well under budget, suggest moving the surplus to a "Pot" or towards their top goal.
+                            4. If the user has savings goals with deadlines, occasionally give a practical tip on how much to save per week to hit their target on time.
+                            5. Keep it to exactly ONE witty sentence.
+                            6. Use the user's currency symbol (${currencySymbol}).
                         `;
             }
 

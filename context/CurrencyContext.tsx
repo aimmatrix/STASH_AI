@@ -1,8 +1,9 @@
 
-import React, { createContext, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { Alert, Platform } from 'react-native';
-import { CurrencyCode, SUPPORTED_CURRENCIES, formatMoney as formatMoneyHelper } from '../constants/Currencies';
+import { CurrencyCode, SUPPORTED_CURRENCIES, formatMoney as formatMoneyHelper, regionCodeForCurrency } from '../constants/Currencies';
 import { getExchangeRate } from '../lib/exchangeRates';
+import { resolveRegion } from '../lib/regionService';
 import { supabase } from '../lib/supabase';
 
 /**
@@ -103,7 +104,11 @@ export const CurrencyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         fetchCurrency();
     }, [fetchCurrency]);
 
-    const setCurrency = async (code: CurrencyCode) => {
+    // Stable identity: reads only its `code` argument, module-level helpers, and
+    // the (stable) state setters — never the currency state — so it never needs
+    // to change. Keeping it stable lets the provider value memo below hold.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    const setCurrency = useCallback(async (code: CurrencyCode) => {
         const newSymbol = SUPPORTED_CURRENCIES[code].symbol;
 
         try {
@@ -167,23 +172,36 @@ export const CurrencyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             setCurrencyCodeState(code);
             setCurrencySymbol(newSymbol);
 
+            // Each supported currency maps to a unique tax jurisdiction, so we also
+            // persist region_code here. This is what makes the tax card follow the
+            // user's region/currency selection (and hide when the region has no tax
+            // model) — see hooks/useRegionTax.ts + components/RegionTaxCard.tsx.
+            const newRegionCode = regionCodeForCurrency(code);
             const { error } = await supabase
                 .from('profiles')
                 .update({
                     currency_code: code,
                     currency_symbol: newSymbol,
+                    region_code: newRegionCode,
+                    region_source: 'user_selected',
+                    region_updated_at: new Date().toISOString(),
                 })
                 .eq('id', user.id);
 
             if (error) {
                 console.error('Error updating currency in Supabase:', error);
             }
+
+            // Re-resolve the region so RegionProvider → useUserRegion → useRegionTax
+            // recompute and the tax card switches to the new region (or unmounts if
+            // the region has no tax data). Best-effort; never block currency change.
+            resolveRegion().catch(() => { /* region refresh is best-effort */ });
         } catch (error) {
             console.error('Error setting currency:', error);
             setCurrencyCodeState(code);
             setCurrencySymbol(newSymbol);
         }
-    };
+    }, []);
 
     /**
      * Run the heavy conversion across every money-bearing table the user owns.
@@ -352,12 +370,21 @@ export const CurrencyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         }
     }
 
-    const formatMoney = (amount: number) => {
+    const formatMoney = useCallback((amount: number) => {
         return formatMoneyHelper(amount, currencyCode);
-    };
+    }, [currencyCode]);
+
+    // Memoize the context value so consumers only re-render when the currency
+    // (or loading / conversion version) actually changes — not every time an
+    // ancestor of the provider re-renders. setCurrency/fetchCurrency/formatMoney
+    // are all stable above, so this object changes only on real state changes.
+    const value = useMemo(
+        () => ({ currencyCode, currencySymbol, setCurrency, refreshCurrency: fetchCurrency, formatMoney, loading, conversionVersion }),
+        [currencyCode, currencySymbol, setCurrency, fetchCurrency, formatMoney, loading, conversionVersion],
+    );
 
     return (
-        <CurrencyContext.Provider value={{ currencyCode, currencySymbol, setCurrency, refreshCurrency: fetchCurrency, formatMoney, loading, conversionVersion }}>
+        <CurrencyContext.Provider value={value}>
             {children}
         </CurrencyContext.Provider>
     );

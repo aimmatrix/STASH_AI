@@ -10,19 +10,79 @@
 
 import { useRouter, type Href } from 'expo-router';
 import { ChevronRight, CreditCard, Plus } from 'lucide-react-native';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { memo } from 'react';
+import {
+    Platform,
+    Pressable,
+    StyleSheet,
+    Text,
+    View,
+    type ViewStyle,
+} from 'react-native';
 import { useBankConnections } from '../hooks/useBankConnections';
-import { isCreditCard, formatBalance } from '../lib/banking/trueLayer';
+import { isAnyCard, isCreditCard, isDebitCard, formatBalance } from '../lib/banking/trueLayer';
 
 interface CreditCardDashboardCardProps {
     currencyCode?: string;
 }
 
-export function CreditCardDashboardCard({ currencyCode }: CreditCardDashboardCardProps) {
+const C = {
+    tileBg: '#1F2937',
+    tileBorder: '#222222',
+    tileBorderAccent: 'rgba(16, 185, 129, 0.28)',
+    tileBorderHover: 'rgba(16, 185, 129, 0.45)',
+    rowBg: '#111827',
+    rowBorder: '#374151',
+    emerald: '#10B981',
+    emeraldSoft: 'rgba(16, 185, 129, 0.12)',
+    text: '#F9FAFB',
+    textMuted: '#9CA3AF',
+    textDim: '#6B7280',
+    radius: 16,
+} as const;
+
+const WEB_INTERACTIVE: ViewStyle =
+    Platform.OS === 'web'
+        ? ({
+              cursor: 'pointer',
+              outlineStyle: 'none',
+          } as unknown as ViewStyle)
+        : {};
+
+const WEB_TILE_PRESSABLE: ViewStyle =
+    Platform.OS === 'web'
+        ? ({
+              ...WEB_INTERACTIVE,
+              width: '100%',
+              alignSelf: 'stretch',
+          } as ViewStyle)
+        : {};
+
+const EMPTY_TILE_GLOW: ViewStyle =
+    Platform.OS === 'web'
+        ? ({
+              boxShadow: '0 0 14px rgba(16, 185, 129, 0.14)',
+          } as ViewStyle)
+        : {
+              shadowColor: C.emerald,
+              shadowOffset: { width: 0, height: 0 },
+              shadowOpacity: 0.08,
+              shadowRadius: 10,
+              elevation: 2,
+          };
+
+function tileShell(extra?: ViewStyle) {
+    return [styles.tile, extra, EMPTY_TILE_GLOW] as ViewStyle[];
+}
+
+function CreditCardDashboardCardBase({ currencyCode }: CreditCardDashboardCardProps) {
     const router = useRouter();
     const { accounts, loading } = useBankConnections();
 
-    const cardAccounts = (accounts ?? []).filter(isCreditCard);
+    // Surface both credit and debit cards in the dashboard CARDS tile. Both
+    // are "things on a card" from the user's POV; the detail screen handles
+    // the credit-vs-debit distinction.
+    const cardAccounts = (accounts ?? []).filter(isAnyCard);
 
     if (loading) return null;
 
@@ -31,62 +91,95 @@ export function CreditCardDashboardCard({ currencyCode }: CreditCardDashboardCar
         return (
             <Pressable
                 onPress={() => router.push('/connected-accounts' as Href)}
-                style={({ pressed }) => [styles.card, pressed && styles.cardPressed]}
+                style={({ pressed, hovered }) => [
+                    WEB_TILE_PRESSABLE,
+                    pressed && styles.pressed,
+                    Platform.OS === 'web' && hovered && styles.tileHovered,
+                ]}
                 accessibilityRole="button"
                 accessibilityLabel="Add a card to track"
             >
-                <View style={styles.iconWrap}>
-                    <CreditCard size={20} color="#10B981" strokeWidth={1.7} />
+                <View style={tileShell(styles.tileEmpty)}>
+                    <View style={styles.header}>
+                        <View style={styles.iconWrap}>
+                            <CreditCard size={18} color={C.emerald} strokeWidth={2} />
+                        </View>
+                        <Text style={styles.sectionLabel}>CARDS</Text>
+                        <ChevronRight size={18} color={C.textDim} strokeWidth={2} />
+                    </View>
+
+                    <View style={styles.emptyBody}>
+                        <Text style={styles.emptyTitle}>Add a card</Text>
+                        <Text style={styles.emptySubtitle}>
+                            Track balances, utilization, and payment dates. Link your bank or enter details manually.
+                        </Text>
+                    </View>
+
+                    <View style={styles.emptyCtaRow}>
+                        <View style={styles.emptyCtaPill}>
+                            <Plus size={14} color={C.emerald} strokeWidth={2.5} />
+                            <Text style={styles.emptyCtaText}>Get started</Text>
+                        </View>
+                    </View>
                 </View>
-                <View style={styles.body}>
-                    <Text style={styles.title}>Add a card</Text>
-                    <Text style={styles.subtitle}>
-                        Track balances, utilization, and payment dates. Link your bank or enter the card details manually.
-                    </Text>
-                </View>
-                <ChevronRight size={16} color="#6B7280" />
             </Pressable>
         );
     }
 
     // ── Connected state: list cards + "Add another" CTA ─────────────────
     return (
-        <View style={styles.cardConnected}>
-            <View style={styles.connectedHeader}>
+        <View style={tileShell(styles.tileConnected)}>
+            <View style={styles.header}>
                 <View style={styles.iconWrap}>
-                    <CreditCard size={18} color="#10B981" strokeWidth={1.7} />
+                    <CreditCard size={18} color={C.emerald} strokeWidth={2} />
                 </View>
-                <Text style={styles.connectedTitle}>Cards</Text>
+                <Text style={styles.sectionLabel}>CARDS</Text>
                 <Pressable
                     onPress={() => router.push('/connected-accounts' as Href)}
                     hitSlop={8}
+                    style={({ pressed, hovered }) => [
+                        WEB_INTERACTIVE,
+                        pressed && styles.pressed,
+                        Platform.OS === 'web' && hovered && styles.addBtnHovered,
+                    ]}
                     accessibilityRole="button"
                     accessibilityLabel="Add another card"
                 >
                     <View style={styles.addBtn}>
-                        <Plus size={12} color="#10B981" />
+                        <Plus size={12} color={C.emerald} strokeWidth={2.5} />
                         <Text style={styles.addBtnText}>Add card</Text>
                     </View>
                 </Pressable>
             </View>
 
             <View style={styles.cardList}>
-                {cardAccounts.map((a) => {
+                {cardAccounts.map((a, index) => {
                     const balanceMinor = a.balance_minor;
                     const display = formatBalance(balanceMinor, a.currency || currencyCode || 'GBP');
+                    const isDebit = isDebitCard(a);
+                    const route = isDebit
+                        ? `/debit-card/${a.id}`
+                        : `/credit-card/${a.id}`;
+                    const cardKindLabel = isDebit ? 'debit card' : 'credit card';
                     return (
                         <Pressable
                             key={a.id}
-                            onPress={() => router.push(`/credit-card/${a.id}` as Href)}
-                            style={({ pressed }) => [styles.cardRow, pressed && styles.cardPressed]}
+                            onPress={() => router.push(route as Href)}
+                            style={({ pressed, hovered }) => [
+                                WEB_TILE_PRESSABLE,
+                                styles.cardRow,
+                                index > 0 && styles.cardRowSpaced,
+                                pressed && styles.pressed,
+                                Platform.OS === 'web' && hovered && styles.cardRowHovered,
+                            ]}
                             accessibilityRole="button"
-                            accessibilityLabel={`View ${a.account_name ?? 'credit card'}`}
+                            accessibilityLabel={`View ${a.account_name ?? cardKindLabel}`}
                         >
                             <Text style={styles.cardName} numberOfLines={1}>
-                                {a.account_name ?? 'Credit card'}
+                                {a.account_name ?? (isDebit ? 'Debit card' : 'Credit card')}
                             </Text>
                             <Text style={styles.cardBalance}>{display}</Text>
-                            <ChevronRight size={14} color="#6B7280" />
+                            <ChevronRight size={14} color={C.textDim} />
                         </Pressable>
                     );
                 })}
@@ -95,97 +188,154 @@ export function CreditCardDashboardCard({ currencyCode }: CreditCardDashboardCar
     );
 }
 
+// Memoized: receives only a primitive `currencyCode` (stable from context), so
+// it no longer re-renders when the dashboard root reconciles on every tick.
+export const CreditCardDashboardCard = memo(CreditCardDashboardCardBase);
+
 const styles = StyleSheet.create({
-    card: {
+    tile: {
+        alignSelf: 'stretch',
+        width: '100%',
+        backgroundColor: C.tileBg,
+        borderRadius: C.radius,
+        borderWidth: 1,
+        borderStyle: 'solid',
+        borderColor: C.tileBorder,
+        padding: 16,
+        marginTop: 20,
+        marginBottom: 20,
+        overflow: 'hidden',
+        ...(Platform.OS === 'web'
+            ? ({ boxSizing: 'border-box' } as ViewStyle)
+            : null),
+    },
+    tileEmpty: {
+        borderColor: C.tileBorderAccent,
+    },
+    tileHovered: {
+        borderColor: C.tileBorderHover,
+    },
+    tileConnected: {
+        paddingBottom: 14,
+    },
+    pressed: {
+        opacity: 0.88,
+    },
+    header: {
         flexDirection: 'row',
         alignItems: 'center',
-        gap: 12,
-        backgroundColor: '#1F2937',
-        borderRadius: 14,
-        borderWidth: 1,
-        borderColor: '#263445',
-        padding: 14,
+        marginBottom: 12,
     },
-    cardPressed: { opacity: 0.85 },
     iconWrap: {
-        width: 36, height: 36, borderRadius: 18,
-        backgroundColor: 'rgba(16, 185, 129, 0.12)',
-        alignItems: 'center', justifyContent: 'center',
+        width: 34,
+        height: 34,
+        borderRadius: 17,
+        backgroundColor: C.emeraldSoft,
+        borderWidth: 1,
+        borderStyle: 'solid',
+        borderColor: C.tileBorderAccent,
+        alignItems: 'center',
+        justifyContent: 'center',
+        marginRight: 10,
     },
-    body: { flex: 1 },
-    title: {
-        color: '#F9FAFB',
-        fontSize: 14,
+    sectionLabel: {
+        flex: 1,
+        fontSize: 12,
+        fontWeight: '700',
+        color: C.text,
+        letterSpacing: 0.6,
+        fontFamily: 'Inter_700Bold',
+    },
+    emptyBody: {
+        marginBottom: 14,
+    },
+    emptyTitle: {
+        color: C.text,
+        fontSize: 16,
         fontWeight: '700',
         fontFamily: 'Inter_700Bold',
     },
-    subtitle: {
-        color: '#9CA3AF',
-        fontSize: 12,
-        lineHeight: 16,
-        marginTop: 2,
+    emptySubtitle: {
+        color: C.textMuted,
+        fontSize: 13,
+        lineHeight: 18,
+        marginTop: 6,
         fontFamily: 'Inter_400Regular',
     },
-    cardConnected: {
-        backgroundColor: '#1F2937',
-        borderRadius: 14,
-        borderWidth: 1,
-        borderColor: '#263445',
-        padding: 14,
-        gap: 12,
+    emptyCtaRow: {
+        flexDirection: 'row',
     },
-    connectedHeader: {
+    emptyCtaPill: {
         flexDirection: 'row',
         alignItems: 'center',
-        gap: 10,
+        paddingHorizontal: 14,
+        paddingVertical: 8,
+        borderRadius: 999,
+        backgroundColor: C.emeraldSoft,
+        borderWidth: 1,
+        borderStyle: 'solid',
+        borderColor: C.tileBorderAccent,
     },
-    connectedTitle: {
-        flex: 1,
-        color: '#F9FAFB',
-        fontSize: 14,
-        fontWeight: '700',
-        fontFamily: 'Inter_700Bold',
+    emptyCtaText: {
+        color: C.emerald,
+        fontSize: 13,
+        fontWeight: '600',
+        fontFamily: 'Inter_600SemiBold',
+        marginLeft: 6,
     },
     addBtn: {
         flexDirection: 'row',
         alignItems: 'center',
-        gap: 4,
         paddingHorizontal: 10,
-        paddingVertical: 5,
-        borderRadius: 12,
-        backgroundColor: 'rgba(16, 185, 129, 0.12)',
+        paddingVertical: 6,
+        borderRadius: 999,
+        backgroundColor: C.emeraldSoft,
         borderWidth: 1,
-        borderColor: 'rgba(16, 185, 129, 0.3)',
+        borderStyle: 'solid',
+        borderColor: C.tileBorderAccent,
+    },
+    addBtnHovered: {
+        borderColor: C.tileBorderHover,
     },
     addBtnText: {
-        color: '#10B981',
+        color: C.emerald,
         fontSize: 11,
         fontWeight: '600',
         fontFamily: 'Inter_600SemiBold',
+        marginLeft: 4,
     },
-    cardList: { gap: 8 },
+    cardList: {},
     cardRow: {
         flexDirection: 'row',
         alignItems: 'center',
-        gap: 12,
         paddingHorizontal: 12,
-        paddingVertical: 10,
-        backgroundColor: '#111827',
-        borderRadius: 10,
+        paddingVertical: 11,
+        backgroundColor: C.rowBg,
+        borderRadius: 12,
         borderWidth: 1,
-        borderColor: '#1F2937',
+        borderStyle: 'solid',
+        borderColor: C.rowBorder,
+    },
+    cardRowSpaced: {
+        marginTop: 8,
+    },
+    cardRowHovered: {
+        borderColor: C.tileBorderAccent,
+        backgroundColor: '#151c27',
     },
     cardName: {
         flex: 1,
-        color: '#F9FAFB',
+        color: C.text,
         fontSize: 13,
         fontWeight: '500',
         fontFamily: 'Inter_500Medium',
+        marginRight: 12,
     },
     cardBalance: {
         color: '#E5E7EB',
         fontSize: 13,
         fontWeight: '600',
         fontFamily: 'Inter_600SemiBold',
+        marginRight: 8,
     },
 });

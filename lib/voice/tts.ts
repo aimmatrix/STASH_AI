@@ -80,6 +80,16 @@ export async function stopVoicePlayback(): Promise<void> {
 export type PlayVoiceTtsOptions = {
   voice?: string;
   model?: string;
+  /**
+   * When true, do NOT switch the iOS audio session to playback-only
+   * (allowsRecordingIOS:false). The caller has set a record-capable
+   * (PlayAndRecord) session it needs to keep — e.g. the Solon voice call, which
+   * runs a barge-in mic detector WHILE Solon speaks. Leaving the session alone
+   * lets playback + recording coexist AND avoids a mid-stream category switch
+   * that would interrupt playback (so it never "finishes" and never re-listens).
+   * Default false: read-aloud flips to loud playback-only as before.
+   */
+  keepRecordingMode?: boolean;
 };
 
 /**
@@ -101,12 +111,18 @@ export async function playVoiceTts(text: string, options: PlayVoiceTtsOptions = 
 
   await stopVoicePlayback();
 
-  await Audio.setAudioModeAsync({
-    allowsRecordingIOS: false,
-    playsInSilentModeIOS: true,
-    playThroughEarpieceAndroid: false,
-    shouldDuckAndroid: true,
-  });
+  // The Solon voice call passes keepRecordingMode so we DON'T flip to
+  // playback-only: it has set a PlayAndRecord session for its barge-in mic, and a
+  // mid-stream category switch here would kill that recorder AND interrupt
+  // playback (so the clip never "finishes" → the call never re-listens).
+  if (!options.keepRecordingMode) {
+    await Audio.setAudioModeAsync({
+      allowsRecordingIOS: false,
+      playsInSilentModeIOS: true,
+      playThroughEarpieceAndroid: false,
+      shouldDuckAndroid: true,
+    });
+  }
 
   const auth = await getFunctionAuthHeaders();
 

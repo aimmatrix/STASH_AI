@@ -96,7 +96,10 @@
       "Bash(git push:*)",
       "mcp__claude_ai_Supabase__apply_migration",
       "Skill(gsd-explore)",
-      "Skill(gsd-explore:*)"
+      "Skill(gsd-explore:*)",
+      "Bash(claude update:*)",
+      "Bash(sudo npm:*)",
+      "Bash(claude mcp *)"
     ]
   }
 }

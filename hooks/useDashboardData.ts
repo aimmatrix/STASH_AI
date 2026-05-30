@@ -5,8 +5,7 @@ import { scheduleBankTransactionNotification, scheduleBudgetWarning } from '../l
 import { cacheDashboardData, getCachedDashboardData, getQueue } from '../lib/offlineQueue';
 import { getUpcomingSubscriptionTotal } from '../lib/subscriptionDetector';
 import { supabase } from '../lib/supabase';
-import { isCountableSpend } from '../lib/transactionFilters';
-import { getManualWalletBalance } from '../lib/wallet';
+import { isCountableIncome, isCountableSpend } from '../lib/transactionFilters';
 import { calculateDailySafeToSpend, daysUntilPayday, getPayCycle } from '../utils/payCycle';
 import { shouldUseStretchMode } from '../utils/paydayLogic';
 
@@ -23,6 +22,15 @@ export interface DashboardData {
     // Monthly Review data
     netSavings: number;
     totalSpentThisMonth: number;
+    /**
+     * Actual income for the current calendar month, summed from positive
+     * transactions across ALL connected accounts (bank-imported + manual),
+     * excluding internal pot/goal transfers and wallet adjustments.
+     * Used by Monthly Review so the report reflects real cross-account
+     * income instead of the static profile.monthly_income estimate.
+     * Zero when no income transactions exist this month.
+     */
+    monthlyIncomeFromAccounts: number;
     categorySpending: Record<string, number>;
     // Currency
     currencySymbol: string;
@@ -154,7 +162,11 @@ export function useDashboardData() {
         }, 15000);
 
         try {
-            const { data: { user } } = await supabase.auth.getUser();
+            // getSession() reads the cached session (no network round-trip), unlike
+            // getUser() which validates the token against the auth server. We only need
+            // user.id to scope queries; auth is already validated app-wide by AuthContext.
+            const { data: { session } } = await supabase.auth.getSession();
+            const user = session?.user;
 
             if (!user) {
                 setLoading(false);
@@ -191,7 +203,7 @@ export function useDashboardData() {
                 profile = fallbackData;
             }
 
-            if (__DEV__) console.log('DEBUG: Dashboard Profile:', profile);
+            if (__DEV__) console.log('DEBUG: Dashboard profile loaded:', !!profile);
 
             // Default income to 0 if not set, with explicit Number() casting
             monthlyIncome = Number((profile as any)?.monthly_income) || 0;
@@ -202,8 +214,17 @@ export function useDashboardData() {
             monthlyBudget = Number((profile as any)?.monthly_budget) || 0;
             primaryIntent = (profile as any)?.primary_intent || 'General';
 
-            // Use manual_wallet_balance as the source of truth (via the wallet helper)
-            walletBalance = await getManualWalletBalance(user.id);
+            // Derive the wallet balance from the profile row we already fetched
+            // above — avoids a second identical profiles round-trip per refresh.
+            // Mirrors getManualWalletBalance(): manual_wallet_balance is the
+            // source of truth when set (including an explicit 0); fall back to the
+            // legacy wallet_balance column only when manual is null/undefined.
+            const rawManualWallet = (profile as any)?.manual_wallet_balance;
+            if (rawManualWallet !== null && rawManualWallet !== undefined && !isNaN(Number(rawManualWallet))) {
+                walletBalance = Number(rawManualWallet);
+            } else {
+                walletBalance = Number((profile as any)?.wallet_balance) || 0;
+            }
 
             // ── One-time manual_wallet_balance sync ───────────────────
             // If manual_wallet_balance is 0 but transactions exist,
@@ -510,10 +531,25 @@ export function useDashboardData() {
                     ? calculateDailySafeToSpend(monthlyBudget, spentBeforeYesterday + yesterdaySpending, yesterdaySpending, daysRemainingYesterday)
                     : undefined;
 
-            // Net worth = wallet + linked liquid accounts + savings pots − tracked
-            // debts − credit-card debt (balance_minor on cards is owed).
+            // Net worth = wallet + linked liquid accounts + savings pots
+            //             + debit cards − tracked debts − credit-card debt
+            // (balance_minor on credit-card rows is owed; on debit-card rows
+            // it's cash you have).
+            //
+            // CAVEAT: Right now we sum balance_minor across accounts
+            // regardless of currency — this is correct only when every
+            // account is in the same currency. Multi-currency users will
+            // see a number that mathematically blends currencies. The fix
+            // is to bucket by currency and convert via lib/exchangeRates.ts
+            // (already used by the Connected Accounts screen). Flagged as
+            // a follow-up because this hook is sync and the dashboard
+            // renders before FX rates can resolve — proper fix needs a
+            // small state machine here. For now we surface the dominant
+            // currency assumption explicitly so it's auditable.
             const liquidMinorSum = bankRows
-                .filter(a => a.account_type === 'TRANSACTION' || a.account_type === 'SAVINGS')
+                .filter(a => a.account_type === 'TRANSACTION'
+                    || a.account_type === 'SAVINGS'
+                    || a.account_type === 'DEBIT_CARD')
                 .reduce((s, a) => s + Number(a.balance_minor || 0), 0);
             const creditDebtMinorSum = bankRows
                 .filter(a => a.account_type === 'CREDIT_CARD')
@@ -525,8 +561,18 @@ export function useDashboardData() {
                 totalDebt -
                 creditDebtMinorSum / 100;
 
-            // Monthly Review: Net Savings
-            const netSavings = monthlyIncome - totalSpentThisMonth;
+            // Monthly Review: actual income aggregated across ALL accounts
+            // (bank-imported deposits + manual income entries), so the report
+            // reflects what really landed this month rather than the static
+            // profile.monthly_income estimate. Falls back to the profile value
+            // only when no income transactions exist (e.g. brand-new user).
+            const monthlyIncomeFromAccounts = monthTransactions
+                .filter(isCountableIncome)
+                .reduce((sum, t) => sum + Number(t.amount), 0);
+            const reviewIncome = monthlyIncomeFromAccounts > 0
+                ? monthlyIncomeFromAccounts
+                : monthlyIncome;
+            const netSavings = reviewIncome - totalSpentThisMonth;
 
             // Monthly Review: Category Spending Aggregation
             const categorySpending: Record<string, number> = {};
@@ -657,6 +703,7 @@ export function useDashboardData() {
                 debtSummary,
                 netSavings,
                 totalSpentThisMonth,
+                monthlyIncomeFromAccounts,
                 categorySpending,
                 currencySymbol,
                 currencyCode,
@@ -795,20 +842,18 @@ export function useDashboardData() {
                 return false;
             }
 
-            // Update local state immediately for responsiveness
-            if (data) {
-                setData({
-                    ...data,
-                    monthlyBudget: newBudget,
-                });
-            }
+            // Update local state immediately for responsiveness. Functional
+            // updater so this callback doesn't close over `data` — that keeps its
+            // identity stable across refetches, so memoized cards that receive it
+            // as a prop don't re-render on every dashboard tick.
+            setData(prev => (prev ? { ...prev, monthlyBudget: newBudget } : prev));
 
             return true;
         } catch (error) {
             console.error('Error updating budget:', error);
             return false;
         }
-    }, [data]);
+    }, []);
 
     return { data, loading, refreshing, error, refetch, updateBudget };
 }

@@ -80,9 +80,30 @@ const stripJsonEnvelope = (raw: string): string => {
  * still looks like an envelope after upstream sanitisation, strip it
  * one more time. Exported so the chat UI can hard-clamp every bubble.
  */
-export const scrubAtlasReply = (text: string): string => stripJsonEnvelope(text);
+// Bounded memo caches: both exports are pure functions of their string input,
+// and the chat re-runs them for every visible bubble on every render (each
+// keystroke, each streaming tick). Caching keeps the JSON.parse + multi-regex
+// scrub to once per unique content string. Capped so a long session can't grow
+// memory unbounded (clears wholesale at the cap — cheap and rare).
+const MEMO_CACHE_MAX = 500;
+function memoByString<T>(cache: Map<string, T>, key: string, compute: () => T): T {
+    const hit = cache.get(key);
+    if (hit !== undefined) return hit;
+    const value = compute();
+    if (cache.size >= MEMO_CACHE_MAX) cache.clear();
+    cache.set(key, value);
+    return value;
+}
 
-export const safeParseGeminiResponse = (rawResponse: string): AtlasResponse => {
+const _scrubCache = new Map<string, string>();
+export const scrubAtlasReply = (text: string): string =>
+    memoByString(_scrubCache, text, () => stripJsonEnvelope(text));
+
+const _parseCache = new Map<string, AtlasResponse>();
+export const safeParseGeminiResponse = (rawResponse: string): AtlasResponse =>
+    memoByString(_parseCache, rawResponse, () => computeSafeParse(rawResponse));
+
+const computeSafeParse = (rawResponse: string): AtlasResponse => {
     // If it's not JSON-shaped at all, still scrub it — the model sometimes
     // emits an unquoted/YAML-like envelope (`type: chat, text_reply: ...`)
     // which is NOT valid JSON but still leaks the envelope keys to the UI.

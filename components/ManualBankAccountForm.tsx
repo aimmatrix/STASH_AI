@@ -55,8 +55,13 @@ export function ManualBankAccountForm({ mode }: ManualBankAccountFormProps) {
     const router = useRouter();
 
     const goBack = useCallback(() => {
+        // Previously called `goBack()` here which caused infinite recursion
+        // → "Maximum call stack size exceeded" the moment the screen mounted
+        // when the navigation stack was empty (e.g. opened via deep-link).
+        // Use router.back() when there's history; otherwise fall back to a
+        // hard replace so the user always lands somewhere safe.
         if (router.canGoBack()) {
-            goBack();
+            router.back();
         } else {
             router.replace('/connected-accounts' as Href);
         }

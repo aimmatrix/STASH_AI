@@ -31,7 +31,11 @@ export default function AuditScreen() {
     const pulseAnim = useRef(new Animated.Value(0.3)).current;
 
     useEffect(() => {
-Animated.loop(
+        // Only run the skeleton pulse while the screen is actually loading, and
+        // stop the loop on unmount so it doesn't animate an offscreen view (and
+        // burn frames/battery) for the rest of the session.
+        if (!loading) return;
+        const loop = Animated.loop(
             Animated.sequence([
                 Animated.timing(pulseAnim, {
                     toValue: 0.6,
@@ -44,8 +48,10 @@ Animated.loop(
                     useNativeDriver: true,
                 }),
             ])
-        ).start();
-    }, [pulseAnim]);
+        );
+        loop.start();
+        return () => loop.stop();
+    }, [pulseAnim, loading]);
 
     const fetchReportData = async (forceRefresh = false) => {
         setLoading(true);

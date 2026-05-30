@@ -2,14 +2,14 @@ import BottomSheet, { BottomSheetModalProvider, BottomSheetScrollView, BottomShe
 import * as Haptics from 'expo-haptics';
 import * as LocalAuthentication from 'expo-local-authentication';
 import { Lock, Minus, Plus, Trash2 } from 'lucide-react-native';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import {
     ActivityIndicator,
     Alert,
+    FlatList,
     Keyboard,
     Platform,
     Pressable,
-    ScrollView,
     StyleSheet,
     Text,
     TextInput,
@@ -21,7 +21,7 @@ import { PotBottomSheet } from '../../components/PotBottomSheet';
 import { ProPaywallModal } from '../../components/ProPaywallModal';
 import { WithdrawConfirmSheet } from '../../components/WithdrawConfirmSheet';
 import SpendingSkeleton from '../../components/skeletons/SpendingSkeleton';
-import { formatMoney } from '../../constants/Currencies';
+import { formatMoney, type CurrencyCode } from '../../constants/Currencies';
 import { useAuth } from '../../context/AuthContext';
 import { useCurrency } from '../../context/CurrencyContext';
 import { Analytics } from '../../lib/analytics';
@@ -39,6 +39,105 @@ interface Pot {
 }
 
 type PendingWithdraw = { amount: number; potId: string; potName: string };
+
+type PotCardProps = {
+    pot: Pot;
+    currencyCode: CurrencyCode;
+    isEditing: boolean;
+    editingName: string;
+    onChangeEditingName: (text: string) => void;
+    onSaveRename?: () => void;
+    onStartRename: (pot: Pot) => void;
+    onDelete: (potId: string) => void;
+    onDeposit: (potId: string) => void;
+    onWithdraw: (potId: string) => void;
+};
+
+// Memoized pot card so the pots FlatList virtualizes off-screen cards and a
+// rename keystroke (editingName) only re-renders the pot being edited — other
+// rows receive editingName='' and stable handlers, so React.memo short-circuits.
+const PotCard = memo(function PotCard({
+    pot,
+    currencyCode,
+    isEditing,
+    editingName,
+    onChangeEditingName,
+    onSaveRename,
+    onStartRename,
+    onDelete,
+    onDeposit,
+    onWithdraw,
+}: PotCardProps) {
+    return (
+        <View style={styles.potCard}>
+            <View style={styles.potHeader}>
+                <Lock color="#10B981" size={20} strokeWidth={1.5} />
+                {isEditing ? (
+                    <TextInput
+                        style={styles.potTitleInput}
+                        value={editingName}
+                        onChangeText={onChangeEditingName}
+                        onBlur={onSaveRename}
+                        onSubmitEditing={onSaveRename}
+                        returnKeyType="done"
+                        autoFocus
+                        selectTextOnFocus
+                        inputAccessoryViewID={INPUT_ACCESSORY_ID}
+                        accessible={true}
+                        accessibilityLabel="New pot name"
+                    />
+                ) : (
+                    <Pressable
+                        onPress={() => onStartRename(pot)}
+                        accessible={true}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Rename ${pot.name}`}
+                    >
+                        <Text style={styles.potTitle}>{pot.name}</Text>
+                    </Pressable>
+                )}
+                {/* Delete Button */}
+                <Pressable
+                    style={styles.deleteButton}
+                    onPress={() => onDelete(pot.id)}
+                    accessible={true}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Delete ${pot.name}`}
+                >
+                    <Trash2 color="#666666" size={18} strokeWidth={1.5} />
+                </Pressable>
+            </View>
+            <Text style={styles.potAmount}>{formatMoney(pot.amount_locked, currencyCode)}</Text>
+            <Text style={styles.potLabel}>Locked</Text>
+
+            {/* Action Buttons */}
+            <View style={styles.actionRow}>
+                <Pressable
+                    style={styles.depositButton}
+                    onPress={() => onDeposit(pot.id)}
+                    accessible={true}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Deposit to ${pot.name}`}
+                >
+                    <Plus color="#000000" size={18} strokeWidth={2.5} />
+                    <Text style={styles.depositButtonText}>Deposit</Text>
+                </Pressable>
+                <Pressable
+                    style={styles.withdrawButton}
+                    onPress={() => onWithdraw(pot.id)}
+                    accessible={true}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Withdraw from ${pot.name}`}
+                >
+                    <Minus color="#FFFFFF" size={18} strokeWidth={2.5} />
+                    <Text style={styles.withdrawButtonText}>Withdraw</Text>
+                </Pressable>
+            </View>
+        </View>
+    );
+});
+
+const PotSeparator = () => <View style={{ height: 16 }} />;
 
 export default function SpendingScreen() {
     const [pots, setPots] = useState<Pot[]>([]);
@@ -64,7 +163,7 @@ export default function SpendingScreen() {
 
     // ...
 
-    const fetchPots = async () => {
+    const fetchPots = useCallback(async () => {
         if (!user) return;
 
         setLoading(true);
@@ -88,12 +187,11 @@ export default function SpendingScreen() {
         } finally {
             setLoading(false);
         }
-    };
+    }, [user]);
 
     useEffect(() => {
         fetchPots();
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [user]);
+    }, [fetchPots]);
 
     const [paywallVisible, setPaywallVisible] = useState(false);
 
@@ -119,7 +217,7 @@ export default function SpendingScreen() {
     };
 
     // Rename handlers
-    const handleStartRename = (pot: Pot) => {
+    const handleStartRename = useCallback((pot: Pot) => {
         if (Platform.OS === 'web') {
             // eslint-disable-next-line no-alert
             const newName = window.prompt('Rename pot', pot.name);
@@ -142,9 +240,9 @@ export default function SpendingScreen() {
         }
         setEditingPotId(pot.id);
         setEditingName(pot.name);
-    };
+    }, [fetchPots]);
 
-    const handleSaveRename = async () => {
+    const handleSaveRename = useCallback(async () => {
         if (!editingPotId || !editingName.trim()) {
             setEditingPotId(null);
             return;
@@ -162,7 +260,7 @@ export default function SpendingScreen() {
             fetchPots();
         }
         setEditingPotId(null);
-    };
+    }, [editingPotId, editingName, fetchPots]);
 
     // Biometric/PIN authentication helper
     const authenticateUser = async (reason: string): Promise<boolean> => {
@@ -179,7 +277,7 @@ export default function SpendingScreen() {
     };
 
     // Amount bottom sheet handlers
-    const openAmountModal = (potId: string, mode: 'deposit' | 'withdraw') => {
+    const openAmountModal = useCallback((potId: string, mode: 'deposit' | 'withdraw') => {
         setAmountModalPotId(potId);
         setAmountModalMode(mode);
         // Default withdraw to full pot amount; deposit starts empty
@@ -190,7 +288,10 @@ export default function SpendingScreen() {
             setAmountInput('');
         }
         amountSheetRef.current?.expand();
-    };
+    }, [pots]);
+
+    const handleDepositPress = useCallback((potId: string) => openAmountModal(potId, 'deposit'), [openAmountModal]);
+    const handleWithdrawPress = useCallback((potId: string) => openAmountModal(potId, 'withdraw'), [openAmountModal]);
 
     const dismissWithdrawConfirm = useCallback(() => {
         pendingWithdrawRef.current = null;
@@ -299,7 +400,7 @@ export default function SpendingScreen() {
     };
 
     // Delete handler — returns pot funds to manual_wallet_balance
-    const handleDeletePot = (potId: string) => {
+    const handleDeletePot = useCallback((potId: string) => {
         const pot = pots.find(p => p.id === potId);
         const potAmount = pot?.amount_locked || 0;
         const potName = pot?.name || 'Pot';
@@ -342,9 +443,27 @@ export default function SpendingScreen() {
                 },
             ]
         );
-    };
+    }, [pots, currencyCode, user, fetchPots]);
 
     const totalLocked = pots.reduce((sum, pot) => sum + pot.amount_locked, 0);
+
+    const renderPot = useCallback(({ item: pot }: { item: Pot }) => {
+        const isEditing = editingPotId === pot.id;
+        return (
+            <PotCard
+                pot={pot}
+                currencyCode={currencyCode}
+                isEditing={isEditing}
+                editingName={isEditing ? editingName : ''}
+                onChangeEditingName={setEditingName}
+                onSaveRename={isEditing ? handleSaveRename : undefined}
+                onStartRename={handleStartRename}
+                onDelete={handleDeletePot}
+                onDeposit={handleDepositPress}
+                onWithdraw={handleWithdrawPress}
+            />
+        );
+    }, [editingPotId, editingName, currencyCode, handleSaveRename, handleStartRename, handleDeletePot, handleDepositPress, handleWithdrawPress]);
 
     if (loading) {
         return <SpendingSkeleton />;
@@ -353,8 +472,19 @@ export default function SpendingScreen() {
     return (
         <BottomSheetModalProvider>
             <View style={styles.container}>
-                <ScrollView style={styles.scrollView} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-                        {/* Header */}
+                <FlatList
+                    data={pots}
+                    keyExtractor={(p) => p.id}
+                    renderItem={renderPot}
+                    style={styles.scrollView}
+                    contentContainerStyle={styles.content}
+                    keyboardShouldPersistTaps="handled"
+                    ItemSeparatorComponent={PotSeparator}
+                    removeClippedSubviews
+                    initialNumToRender={6}
+                    maxToRenderPerBatch={6}
+                    windowSize={11}
+                    ListHeaderComponent={
                         <View style={styles.header}>
                             <View>
                                 <Text style={styles.headerTitle}>Pots</Text>
@@ -363,88 +493,17 @@ export default function SpendingScreen() {
                                 </Text>
                             </View>
                         </View>
-
-                        {/* Pots List */}
-                        {pots.length === 0 ? (
-                            <View style={styles.emptyState}>
-                                <Lock color="#666666" size={48} strokeWidth={1.5} />
-                                <Text style={styles.emptyStateTitle}>No Pots Yet</Text>
-                                <Text style={styles.emptyStateText}>
-                                    Create a pot to lock money away for specific goals
-                                </Text>
-                            </View>
-                        ) : (
-                            <View style={styles.potsList}>
-                                {pots.map((pot) => (
-                                    <View key={pot.id} style={styles.potCard}>
-                                        <View style={styles.potHeader}>
-                                            <Lock color="#10B981" size={20} strokeWidth={1.5} />
-                                            {editingPotId === pot.id ? (
-                                                <TextInput
-                                                    style={styles.potTitleInput}
-                                                    value={editingName}
-                                                    onChangeText={setEditingName}
-                                                    onBlur={handleSaveRename}
-                                                    onSubmitEditing={handleSaveRename}
-                                                    returnKeyType="done"
-                                                    autoFocus
-                                                    selectTextOnFocus
-                                                    inputAccessoryViewID={INPUT_ACCESSORY_ID}
-                                                    accessible={true}
-                                                    accessibilityLabel="New pot name"
-                                                />
-                                            ) : (
-                                                <Pressable
-                                                    onPress={() => handleStartRename(pot)}
-                                                    accessible={true}
-                                                    accessibilityRole="button"
-                                                    accessibilityLabel={`Rename ${pot.name}`}
-                                                >
-                                                    <Text style={styles.potTitle}>{pot.name}</Text>
-                                                </Pressable>
-                                            )}
-                                            {/* Delete Button */}
-                                            <Pressable
-                                                style={styles.deleteButton}
-                                                onPress={() => handleDeletePot(pot.id)}
-                                                accessible={true}
-                                                accessibilityRole="button"
-                                                accessibilityLabel={`Delete ${pot.name}`}
-                                            >
-                                                <Trash2 color="#666666" size={18} strokeWidth={1.5} />
-                                            </Pressable>
-                                        </View>
-                                        <Text style={styles.potAmount}>{formatMoney(pot.amount_locked, currencyCode)}</Text>
-                                        <Text style={styles.potLabel}>Locked</Text>
-
-                                        {/* Action Buttons */}
-                                        <View style={styles.actionRow}>
-                                            <Pressable
-                                                style={styles.depositButton}
-                                                onPress={() => openAmountModal(pot.id, 'deposit')}
-                                                accessible={true}
-                                                accessibilityRole="button"
-                                                accessibilityLabel={`Deposit to ${pot.name}`}
-                                            >
-                                                <Plus color="#000000" size={18} strokeWidth={2.5} />
-                                                <Text style={styles.depositButtonText}>Deposit</Text>
-                                            </Pressable>
-                                            <Pressable
-                                                style={styles.withdrawButton}
-                                                onPress={() => openAmountModal(pot.id, 'withdraw')}
-                                                accessible={true}
-                                                accessibilityRole="button"
-                                                accessibilityLabel={`Withdraw from ${pot.name}`}
-                                            >
-                                                <Minus color="#FFFFFF" size={18} strokeWidth={2.5} />
-                                                <Text style={styles.withdrawButtonText}>Withdraw</Text>
-                                            </Pressable>
-                                        </View>
-                                    </View>
-                                ))}
-                            </View>
-                        )}
-                    </ScrollView>
+                    }
+                    ListEmptyComponent={
+                        <View style={styles.emptyState}>
+                            <Lock color="#666666" size={48} strokeWidth={1.5} />
+                            <Text style={styles.emptyStateTitle}>No Pots Yet</Text>
+                            <Text style={styles.emptyStateText}>
+                                Create a pot to lock money away for specific goals
+                            </Text>
+                        </View>
+                    }
+                />
 
                     {/* Create Pot Button */}
                     <Pressable

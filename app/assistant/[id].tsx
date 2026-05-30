@@ -2,8 +2,8 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import BottomSheet from '@gorhom/bottom-sheet';
 import { useFocusEffect } from '@react-navigation/native';
 import * as Haptics from 'expo-haptics';
-import { ChevronLeft, Menu, Plus, Send, Target, X } from 'lucide-react-native';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ChevronLeft, Menu, Phone, Plus, Send, Target, X } from 'lucide-react-native';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
@@ -26,10 +26,12 @@ import ConversationDrawer, { Conversation } from '../../components/ConversationD
 import { KeyboardDoneBar } from '../../components/KeyboardDoneBar';
 import { GoalBottomSheet } from '../../components/GoalBottomSheet';
 import { SimulationCard } from '../../components/SimulationCard';
+import TypingDots from '../../components/TypingDots';
 import { VoiceInputButton } from '../../components/VoiceInputButton';
 import { VoicePlaybackButton } from '../../components/VoicePlaybackButton';
 import { useAuth } from '../../context/AuthContext';
 import { safeParseGeminiResponse, scrubAtlasReply } from '../../lib/api/geminiWrapper';
+import { NEW_CONVERSATION_INACTIVITY_MS, shouldResumeConversation } from '../../lib/chatSession';
 import { AtlasResponse, getAtlasResponse } from '../../lib/gemini_v2';
 import { canCreateGoal, canCreatePot, canUseAtlas, incrementAtlasCount, getSubscriptionStatus, ensureStashProSync, canCreateNewConversation, formatTimeUntilReset } from '../../lib/subscription';
 import { Analytics } from '../../lib/analytics';
@@ -53,7 +55,7 @@ interface PersonaMeta {
     introTitle: string;
     introEmoji: string;
     introSubtitle: string;
-    thinkingLabel: string;
+    thinkingLabels: readonly string[];
     introOpener: (firstName: string | null) => string;
 }
 
@@ -63,7 +65,24 @@ const PERSONA_META: Record<Persona, PersonaMeta> = {
         introTitle: "Hi, I'm Atlas",
         introEmoji: '👋',
         introSubtitle: 'Your virtual finance coach. Ask me anything.',
-        thinkingLabel: 'Atlas is thinking...',
+        thinkingLabels: [
+            'Atlas is thinking…',
+            'Atlas is auditing your books…',
+            'Atlas is crunching the numbers…',
+            'Atlas is consulting the ledger…',
+            'Atlas is balancing the spreadsheet…',
+            'Atlas is decoding your latte habit…',
+            'Atlas is sharpening the pencil…',
+            'Atlas is summoning a forecast…',
+            'Atlas is reading the receipts…',
+            'Atlas is recalibrating the abacus…',
+            'Atlas is discombobulating your data…',
+            'Atlas is interrogating your transactions…',
+            'Atlas is wrangling decimals…',
+            'Atlas is fact-checking your budget…',
+            'Atlas is double-checking the maths…',
+            'Atlas is plotting your net worth…',
+        ],
         introOpener: (firstName) =>
             firstName
                 ? `👋 Hey ${firstName}! I'm Atlas, your AI financial coach.`
@@ -74,7 +93,24 @@ const PERSONA_META: Record<Persona, PersonaMeta> = {
         introTitle: "I'm Solon",
         introEmoji: '🦉',
         introSubtitle: 'Your impulse-control coach. Want a sanity check before you spend?',
-        thinkingLabel: 'Solon is thinking...',
+        thinkingLabels: [
+            'Solon is thinking…',
+            'Solon is side-eyeing your cart…',
+            'Solon is judging that impulse…',
+            'Solon is preparing a stern look…',
+            'Solon is calculating regret…',
+            'Solon is raising an eyebrow…',
+            'Solon is loading the lecture…',
+            'Solon is consulting your future self…',
+            'Solon is fact-checking your wants…',
+            'Solon is reviewing the evidence…',
+            'Solon is pouring a disappointed tea…',
+            'Solon is summoning the regret oracle…',
+            'Solon is sighing audibly…',
+            'Solon is filing your impulse under "no"…',
+            'Solon is weighing buyer\'s remorse…',
+            'Solon is whispering to your wallet…',
+        ],
         introOpener: (firstName) =>
             firstName
                 ? `🦉 Hey ${firstName} — Solon here, your no-nonsense spending coach. Run anything past me before you tap that card.`
@@ -332,7 +368,77 @@ interface FinancialContext {
     netWorthDebtMinor: number | null;
     netWorthChange30dMinor: number | null;
     netWorthChange30dPct: number | null;
+    // Per-card breakdown so Atlas can answer single-card questions
+    // ("what's on my Amex?", "which card to pay first?"). Empty array means
+    // no non-hidden credit cards on file.
+    cards: Array<{
+        id: string;
+        name: string;
+        network: 'visa' | 'mastercard' | 'amex' | 'other' | null;
+        is_manual: boolean;
+        last4: string | null;
+        // Per-card currency. Forwarded to Atlas so each card's amounts are
+        // formatted in their own symbol — mixed-currency portfolios stay
+        // readable instead of being collapsed onto the user's primary £/$/€.
+        currency: string;
+        balance_minor: number | null;
+        credit_limit_minor: number | null;
+        available_credit_minor: number | null;
+        utilization_pct: number | null;
+        apr: number | null;
+        last_statement_balance_minor: number | null;
+        last_statement_date: string | null;
+        minimum_payment_minor: number | null;
+        payment_due_date: string | null;
+        spend_30d_minor: number;
+        top_category_30d: string | null;
+    }>;
+    // Per-cash-account breakdown for questions like "what's in my Monzo
+    // current?". Excludes credit cards, debit cards, and hidden accounts.
+    // balance_minor here is CASH (positive = available).
+    cashAccounts: Array<{
+        id: string;
+        name: string;
+        account_type: string | null;
+        institution: string | null;
+        is_manual: boolean;
+        last4: string | null;
+        balance_minor: number | null;
+        currency: string;
+    }>;
+    // Per-debit-card breakdown for questions like "how much is on my
+    // Halifax debit card?" / "what did I spend on the Visa debit this month?".
+    // balance_minor is CASH (positive = available — not debt).
+    debitCards: Array<{
+        id: string;
+        name: string;
+        network: 'visa' | 'mastercard' | 'amex' | 'other' | null;
+        institution: string | null;
+        is_manual: boolean;
+        last4: string | null;
+        balance_minor: number | null;
+        available_balance_minor: number | null;
+        currency: string;
+        spend_30d_minor: number;
+        top_category_30d: string | null;
+    }>;
 }
+
+/**
+ * Rotating "Atlas is …" / "Solon is …" ticker shown next to the typing dots.
+ * Owns its own interval + state so the 2.5s tick re-renders ONLY this label,
+ * not the ~2000-line Chat tree. Mounted only while a reply is in flight.
+ */
+const ThinkingLabel = memo(function ThinkingLabel({ labels }: { labels: readonly string[] }) {
+    const [phrase, setPhrase] = useState(() => labels[0]);
+    useEffect(() => {
+        const pick = () => labels[Math.floor(Math.random() * labels.length)];
+        setPhrase(pick());
+        const interval = setInterval(() => setPhrase(pick()), 2500);
+        return () => clearInterval(interval);
+    }, [labels]);
+    return <Text style={styles.typingText}>{phrase}</Text>;
+});
 
 export default function Chat() {
     const { user } = useAuth();
@@ -372,6 +478,11 @@ export default function Chat() {
     const potSheetRef = useRef<BottomSheet>(null);
     const [plannerPaywallVisible, setPlannerPaywallVisible] = useState(false);
     const hasFetchedOpener = useRef(false);
+    // When the user explicitly opens a specific conversation (drawer pick, or a
+    // future conversation deep-link), set this so the "new chat if stale" logic
+    // in loadConversations never overrides their choice. Reset per persona.
+    const explicitConversationRef = useRef(false);
+
 
     const handleCreateSinkingFund = (simData: NonNullable<AtlasResponse['simulation_data']>) => {
         // Calculate a realistic target date from monthly_requirement and impact_amount
@@ -398,7 +509,7 @@ export default function Chat() {
                     // Fetch all data in parallel
                     const fourteenDaysAgo = new Date();
                     fourteenDaysAgo.setDate(fourteenDaysAgo.getDate() - 14);
-                    const [profileRes, potsRes, goalsRes, obligationsRes, subsRes, cardsRes, alertsRes] = await Promise.all([
+                    const [profileRes, potsRes, goalsRes, obligationsRes, subsRes, cardsRes, alertsRes, cashAccountsRes, debitCardsRes] = await Promise.all([
                         supabase
                             .from('profiles')
                             .select('monthly_income, manual_wallet_balance, wallet_balance, currency_symbol, currency_code, region, full_name, pay_day, next_payday, working_days_only, pay_frequency, stretch_horizon_days')
@@ -426,9 +537,12 @@ export default function Chat() {
                             .eq('is_active', true),
                         // Credit cards live in bank_accounts with account_type='CREDIT_CARD'.
                         // We only want non-hidden cards. balance_minor here is DEBT, not cash.
+                        // Full per-card detail is forwarded to Atlas so it can answer
+                        // single-card questions ("what's on my Amex?", "due date on
+                        // my Visa?") rather than only see aggregates.
                         supabase
                             .from('bank_accounts')
-                            .select('id, balance_minor, credit_limit_minor, payment_due_date, minimum_payment_minor')
+                            .select('id, account_name, card_name, card_network, account_number_last4, is_manual, currency, balance_minor, credit_limit_minor, available_credit_minor, payment_due_date, minimum_payment_minor, last_statement_balance_minor, last_statement_date, apr')
                             .eq('user_id', user.id)
                             .eq('account_type', 'CREDIT_CARD')
                             .eq('is_hidden', false),
@@ -442,6 +556,31 @@ export default function Chat() {
                             .is('dismissed_at', null)
                             .gte('created_at', fourteenDaysAgo.toISOString())
                             .order('created_at', { ascending: false }),
+                        // Non-card cash accounts (current, savings, manual cash).
+                        // balance_minor is CASH (positive = available). Hidden
+                        // accounts are excluded so they don't bias Atlas's
+                        // per-account answers. institution_name joins through
+                        // bank_connections so Atlas can refer to "Monzo current
+                        // account", "Chase savings", etc.
+                        supabase
+                            .from('bank_accounts')
+                            .select('id, account_name, account_type, account_number_last4, is_manual, currency, balance_minor, bank_connections(institution_name)')
+                            .eq('user_id', user.id)
+                            .neq('account_type', 'CREDIT_CARD')
+                            .neq('account_type', 'DEBIT_CARD')
+                            .eq('is_hidden', false),
+                        // Debit cards live in bank_accounts with account_type='DEBIT_CARD'.
+                        // Currently only manual; TrueLayer Open Banking surfaces the
+                        // underlying account, not a debit-card row. balance_minor here
+                        // is CASH (positive = available). Atlas treats this list
+                        // separately from cash_accounts so it can answer
+                        // "how much is on my Halifax debit?" precisely.
+                        supabase
+                            .from('bank_accounts')
+                            .select('id, account_name, card_name, card_network, account_number_last4, is_manual, currency, balance_minor, available_balance_minor, bank_connections(institution_name)')
+                            .eq('user_id', user.id)
+                            .eq('account_type', 'DEBIT_CARD')
+                            .eq('is_hidden', false),
                     ]);
 
                     const profile = profileRes.data;
@@ -451,10 +590,50 @@ export default function Chat() {
                     const subscriptions = subsRes.data ?? [];
                     const cards = (cardsRes.data ?? []) as Array<{
                         id: string;
+                        account_name: string | null;
+                        card_name: string | null;
+                        card_network: 'visa' | 'mastercard' | 'amex' | 'other' | null;
+                        account_number_last4: string | null;
+                        is_manual: boolean | null;
+                        currency: string;
                         balance_minor: number | null;
                         credit_limit_minor: number | null;
+                        available_credit_minor: number | null;
                         payment_due_date: string | null;
                         minimum_payment_minor: number | null;
+                        last_statement_balance_minor: number | null;
+                        last_statement_date: string | null;
+                        apr: number | null;
+                    }>;
+                    // Supabase types this join as an array even when the FK is
+                    // 1:1, so accept both shapes and normalise to one object.
+                    const cashAccountRows = (cashAccountsRes.data ?? []) as unknown as Array<{
+                        id: string;
+                        account_name: string | null;
+                        account_type: string | null;
+                        account_number_last4: string | null;
+                        is_manual: boolean | null;
+                        currency: string;
+                        balance_minor: number | null;
+                        bank_connections:
+                            | { institution_name: string | null }
+                            | { institution_name: string | null }[]
+                            | null;
+                    }>;
+                    const debitCardRows = (debitCardsRes.data ?? []) as unknown as Array<{
+                        id: string;
+                        account_name: string | null;
+                        card_name: string | null;
+                        card_network: 'visa' | 'mastercard' | 'amex' | 'other' | null;
+                        account_number_last4: string | null;
+                        is_manual: boolean | null;
+                        currency: string;
+                        balance_minor: number | null;
+                        available_balance_minor: number | null;
+                        bank_connections:
+                            | { institution_name: string | null }
+                            | { institution_name: string | null }[]
+                            | null;
                     }>;
 
                     // Filter + narrow card alerts to the discriminated-union type
@@ -587,35 +766,137 @@ export default function Chat() {
                     const nextCardPaymentDate: string | null = nextDueCard?.payment_due_date ?? null;
                     const nextCardPaymentMinor: number | null = nextDueCard?.minimum_payment_minor ?? null;
 
-                    // 30-day card-spend aggregates. Sum abs(amount) of negative
-                    // transactions tied to the non-hidden credit-card account IDs.
-                    const cardIds = cards.map(c => c.id).filter((id): id is string => !!id);
+                    // 30-day card-spend aggregates. We fetch transactions for
+                    // BOTH credit and debit card IDs in one query, then split
+                    // the rollups: credit-only totals feed the aggregate
+                    // credit_cards block (the historical fields), while the
+                    // per-card maps cover both types so Atlas can answer
+                    // single-card questions for either ("Amex this month?",
+                    // "Halifax debit this month?") without re-fetching.
+                    const creditCardIds = cards.map(c => c.id).filter((id): id is string => !!id);
+                    const debitCardIds = debitCardRows.map(d => d.id).filter((id): id is string => !!id);
+                    const allCardIds = [...creditCardIds, ...debitCardIds];
+                    const creditIdSet = new Set(creditCardIds);
                     let cardSpend30dMinor = 0;
                     let topCardCategory30d: string | null = null;
-                    if (cardIds.length > 0) {
+                    const spendByCardId = new Map<string, number>();
+                    const topCategoryByCardId = new Map<string, string | null>();
+                    if (allCardIds.length > 0) {
                         const thirtyDaysAgo = new Date();
                         thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
                         const { data: cardTxData } = await supabase
                             .from('transactions')
                             .select('amount, category, bank_account_id')
                             .eq('user_id', user.id)
-                            .in('bank_account_id', cardIds)
+                            .in('bank_account_id', allCardIds)
                             .lt('amount', 0)
                             .gte('created_at', thirtyDaysAgo.toISOString());
                         const cardTx = (cardTxData ?? []) as Array<{
                             amount: number;
                             category: string | null;
+                            bank_account_id: string | null;
                         }>;
-                        const categoryTotals: Record<string, number> = {};
+                        const creditCategoryTotals: Record<string, number> = {};
+                        const perCardCategoryTotals = new Map<string, Map<string, number>>();
                         for (const t of cardTx) {
                             const minor = Math.round(Math.abs(Number(t.amount)) * 100);
-                            cardSpend30dMinor += minor;
+                            const cardId = t.bank_account_id;
                             const cat = t.category || 'Other';
-                            categoryTotals[cat] = (categoryTotals[cat] || 0) + minor;
+                            // Credit-only aggregate fields keep their original
+                            // semantics (used by `card_spend_30d` / `top_card_category_30d`).
+                            if (cardId && creditIdSet.has(cardId)) {
+                                cardSpend30dMinor += minor;
+                                creditCategoryTotals[cat] = (creditCategoryTotals[cat] || 0) + minor;
+                            }
+                            if (!cardId) continue;
+                            spendByCardId.set(cardId, (spendByCardId.get(cardId) ?? 0) + minor);
+                            if (!perCardCategoryTotals.has(cardId)) {
+                                perCardCategoryTotals.set(cardId, new Map());
+                            }
+                            const m = perCardCategoryTotals.get(cardId)!;
+                            m.set(cat, (m.get(cat) ?? 0) + minor);
                         }
-                        const sortedCats = Object.entries(categoryTotals).sort(([, a], [, b]) => b - a);
+                        const sortedCats = Object.entries(creditCategoryTotals).sort(([, a], [, b]) => b - a);
                         topCardCategory30d = sortedCats[0]?.[0] ?? null;
+                        for (const [cardId, catMap] of perCardCategoryTotals) {
+                            const top = [...catMap.entries()].sort(([, a], [, b]) => b - a)[0]?.[0] ?? null;
+                            topCategoryByCardId.set(cardId, top);
+                        }
                     }
+
+                    // Build the per-card list forwarded to Atlas. Sorted by
+                    // utilization descending so the most-stressed card sits
+                    // first — makes Atlas's prompt-side priority work cleanly.
+                    const cardsForAtlas = cards.map(c => {
+                        const limit = Number(c.credit_limit_minor) || 0;
+                        const used = Number(c.balance_minor) || 0;
+                        const utilization_pct = limit > 0
+                            ? Math.round((used / limit) * 100)
+                            : null;
+                        return {
+                            id: c.id,
+                            name: (c.card_name ?? c.account_name ?? 'Credit card').toString(),
+                            network: c.card_network,
+                            is_manual: c.is_manual === true,
+                            last4: c.account_number_last4,
+                            // Each card's own currency so Atlas formats per-card
+                            // amounts in the right symbol — vital for users with
+                            // a UK Amex AND a US Visa, etc.
+                            currency: c.currency,
+                            balance_minor: c.balance_minor,
+                            credit_limit_minor: c.credit_limit_minor,
+                            available_credit_minor: c.available_credit_minor,
+                            utilization_pct,
+                            apr: c.apr,
+                            last_statement_balance_minor: c.last_statement_balance_minor,
+                            last_statement_date: c.last_statement_date,
+                            minimum_payment_minor: c.minimum_payment_minor,
+                            payment_due_date: c.payment_due_date,
+                            spend_30d_minor: spendByCardId.get(c.id) ?? 0,
+                            top_category_30d: topCategoryByCardId.get(c.id) ?? null,
+                        };
+                    }).sort((a, b) => (b.utilization_pct ?? -1) - (a.utilization_pct ?? -1));
+
+                    // Build the per-cash-account list forwarded to Atlas.
+                    const cashAccountsForAtlas = cashAccountRows.map(a => {
+                        const conn = Array.isArray(a.bank_connections)
+                            ? a.bank_connections[0] ?? null
+                            : a.bank_connections;
+                        return {
+                            id: a.id,
+                            name: a.account_name ?? 'Account',
+                            account_type: a.account_type,
+                            institution: conn?.institution_name ?? null,
+                            is_manual: a.is_manual === true,
+                            last4: a.account_number_last4,
+                            balance_minor: a.balance_minor,
+                            currency: a.currency,
+                        };
+                    });
+
+                    // Build the per-debit-card list. Debit cards are cash you
+                    // can spend (positive balance) so they DON'T have a
+                    // utilization / credit-limit concept — but they DO have
+                    // per-card 30d spend, which is useful for "where did my
+                    // Halifax debit money go?" questions.
+                    const debitCardsForAtlas = debitCardRows.map(d => {
+                        const conn = Array.isArray(d.bank_connections)
+                            ? d.bank_connections[0] ?? null
+                            : d.bank_connections;
+                        return {
+                            id: d.id,
+                            name: (d.card_name ?? d.account_name ?? 'Debit card').toString(),
+                            network: d.card_network,
+                            institution: conn?.institution_name ?? null,
+                            is_manual: d.is_manual === true,
+                            last4: d.account_number_last4,
+                            balance_minor: d.balance_minor,
+                            available_balance_minor: d.available_balance_minor,
+                            currency: d.currency,
+                            spend_30d_minor: spendByCardId.get(d.id) ?? 0,
+                            top_category_30d: topCategoryByCardId.get(d.id) ?? null,
+                        };
+                    });
 
                     // Cashflow Hub rollup — 60s cache. Atlas grounds
                     // "where is my money going" / "save more" answers here.
@@ -679,6 +960,9 @@ export default function Chat() {
                         netWorthDebtMinor,
                         netWorthChange30dMinor,
                         netWorthChange30dPct,
+                        cards: cardsForAtlas,
+                        cashAccounts: cashAccountsForAtlas,
+                        debitCards: debitCardsForAtlas,
                     });
                 } catch (error) {
                     if (__DEV__) console.error('Error fetching context:', error);
@@ -729,9 +1013,16 @@ export default function Chat() {
 
         if (!error && data) {
             setConversations(data);
-            // If no current conversation and we have conversations, load the latest
-            if (!currentConversationId && data.length > 0) {
-                setCurrentConversationId(data[0].id);
+            // Default open: resume the most-recent conversation ONLY if it has been
+            // active within the inactivity window (conversations.updated_at is bumped
+            // on every message). If it's stale, leave it unselected — the persona
+            // intro/empty state shows and a fresh conversation is created lazily on
+            // the user's first send (no empty rows). An explicit drawer/deep-link
+            // selection bypasses this entirely.
+            if (!currentConversationId && data.length > 0 && !explicitConversationRef.current) {
+                if (shouldResumeConversation(data[0].updated_at, Date.now(), NEW_CONVERSATION_INACTIVITY_MS)) {
+                    setCurrentConversationId(data[0].id);
+                }
             }
         }
     }, [user, currentConversationId, persona]);
@@ -777,7 +1068,10 @@ export default function Chat() {
         setMessages([]);
         setConversations([]);
         hasFetchedOpener.current = false;
+        // New persona → re-evaluate staleness fresh for that persona's chat.
+        explicitConversationRef.current = false;
     }, [persona]);
+
 
     // Initial load
     useEffect(() => {
@@ -889,6 +1183,7 @@ export default function Chat() {
         await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
         const newConv = await createNewConversation();
         if (newConv) {
+            explicitConversationRef.current = true;
             setCurrentConversationId(newConv.id);
             setMessages([]);
             hasFetchedOpener.current = false;
@@ -897,6 +1192,9 @@ export default function Chat() {
 
     // Select a conversation
     const selectConversation = useCallback((conversationId: string) => {
+        // Explicit user pick (drawer) — never auto-override with a fresh chat,
+        // even if the picked conversation is old.
+        explicitConversationRef.current = true;
         setCurrentConversationId(conversationId);
     }, []);
 
@@ -1020,6 +1318,9 @@ export default function Chat() {
                         net_worth_debt_minor: context!.netWorthDebtMinor ?? undefined,
                         net_worth_change_30d_minor: context!.netWorthChange30dMinor,
                         net_worth_change_30d_pct: context!.netWorthChange30dPct,
+                        cards: context!.cards,
+                        cash_accounts: context!.cashAccounts,
+                        debit_cards: context!.debitCards,
                     },
                     userMessage,
                     persona,
@@ -1339,26 +1640,58 @@ export default function Chat() {
                 <View style={styles.headerTitlePill}>
                     <Text style={styles.headerTitle}>{personaMeta.name}</Text>
                 </View>
-                <Pressable
-                    onPress={startNewChat}
-                    hitSlop={10}
-                    style={styles.headerButton}
-                    accessible={true}
-                    accessibilityRole="button"
-                    accessibilityLabel="Start new chat"
-                >
-                    <Plus size={24} color="#10B981" />
-                </Pressable>
+                <View style={styles.headerRight}>
+                    {persona === 'solon' && (
+                        <Pressable
+                            onPress={async () => {
+                                // Pro-gate consistent with voice + audit features.
+                                const { isPro: liveIsPro } = await getSubscriptionStatus({ forceSync: true });
+                                if (!liveIsPro) {
+                                    Analytics.paywallViewed({ trigger: 'solon_call' });
+                                    setPaywallVisible(true);
+                                    return;
+                                }
+                                await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+                                router.push('/solon-call');
+                            }}
+                            hitSlop={10}
+                            style={styles.headerButton}
+                            accessible={true}
+                            accessibilityRole="button"
+                            accessibilityLabel="Start voice call with Solon"
+                        >
+                            <Phone size={22} color="#10B981" />
+                        </Pressable>
+                    )}
+                    <Pressable
+                        onPress={startNewChat}
+                        hitSlop={10}
+                        style={styles.headerButton}
+                        accessible={true}
+                        accessibilityRole="button"
+                        accessibilityLabel="Start new chat"
+                    >
+                        <Plus size={24} color="#10B981" />
+                    </Pressable>
+                </View>
             </View>
 
             {/* Messages with inverted FlatList */}
             <FlatList
                 data={messages}
-                keyExtractor={(item, index) => `${item.id}-${index}`}
+                // Stable key by id only — message ids are unique (DB UUIDs +
+                // unique opener-/err- prefixes, deduped on insert). The previous
+                // `${id}-${index}` re-keyed every row when a new message prepended
+                // to this inverted list, remounting all visible bubbles.
+                keyExtractor={(item) => item.id}
                 renderItem={renderMessage}
                 contentContainerStyle={styles.messageList}
                 showsVerticalScrollIndicator={false}
                 inverted
+                removeClippedSubviews
+                initialNumToRender={12}
+                maxToRenderPerBatch={8}
+                windowSize={11}
                 ListEmptyComponent={
                     !sending ? (
                         <View style={styles.emptyState}>
@@ -1372,8 +1705,9 @@ export default function Chat() {
                 }
                 ListHeaderComponent={
                     sending ? (
-                        <View style={styles.typingIndicator}>
-                            <Text style={styles.typingText}>{personaMeta.thinkingLabel}</Text>
+                        <View style={styles.typingIndicator} testID="assistant-typing-indicator">
+                            <TypingDots />
+                            <ThinkingLabel labels={personaMeta.thinkingLabels} />
                         </View>
                     ) : null
                 }
@@ -1610,6 +1944,10 @@ const styles = StyleSheet.create({
         flexDirection: 'row',
         alignItems: 'center',
     },
+    headerRight: {
+        flexDirection: 'row',
+        alignItems: 'center',
+    },
     headerTitlePill: {
         backgroundColor: 'rgba(16,185,129,0.12)',
         borderRadius: 20,
@@ -1696,13 +2034,15 @@ const styles = StyleSheet.create({
         fontFamily: 'Inter_400Regular',
     },
     typingIndicator: {
-        padding: 16,
-        alignItems: 'flex-start',
+        flexDirection: 'row',
+        alignItems: 'center',
+        paddingHorizontal: 16,
+        paddingVertical: 12,
+        gap: 10,
     },
     typingText: {
-        fontSize: 14,
-        color: '#666666',
-        fontStyle: 'italic',
+        fontSize: 13,
+        color: '#9CA3AF',
         fontFamily: 'Inter_400Regular',
     },
     inputContainer: {

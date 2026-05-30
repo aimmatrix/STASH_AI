@@ -36,6 +36,7 @@ import { useCurrency } from '../../context/CurrencyContext';
 import { generateStashBudget, StashBudgetResponse } from '../../lib/aiService';
 import { CURRENCY_LIST } from '../../constants/Currencies';
 import { detectDefaultCurrency } from '../../lib/regionDetector';
+import { regionCodeForCurrency } from '../../constants/Currencies';
 import { resolveBillingSchedule } from '../../lib/importBillingSchedule';
 import { getSubscriptionStatus } from '../../lib/subscription';
 import { cancelPaydayMidnightNotification, schedulePaydayMidnightNotification } from '../../lib/notificationService';
@@ -381,12 +382,17 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
         });
     }, []);
 
-    // Persist onboarding progress whenever step changes
+    // Persist onboarding progress whenever step changes. Debounced 400ms so a
+    // synchronous JSON.stringify + AsyncStorage write doesn't fire on every
+    // keystroke (formData churns per character) — the first-impression screen.
     useEffect(() => {
-        AsyncStorage.setItem(ONBOARDING_STATE_KEY, JSON.stringify({
-            stepIndex: currentStepIndex,
-            savedFormData: { ...formData, next_payday: formData.next_payday.toISOString() },
-        })).catch(() => {});
+        const t = setTimeout(() => {
+            AsyncStorage.setItem(ONBOARDING_STATE_KEY, JSON.stringify({
+                stepIndex: currentStepIndex,
+                savedFormData: { ...formData, next_payday: formData.next_payday.toISOString() },
+            })).catch(() => {});
+        }, 400);
+        return () => clearTimeout(t);
     }, [currentStepIndex, formData]);
 
     const [showPaywall, setShowPaywall] = useState(false);
@@ -930,6 +936,11 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                     primary_goal,
                     currency_code: formData.currency_code,
                     currency_symbol: formData.currency_symbol,
+                    // Persist the tax jurisdiction derived from the chosen currency so the
+                    // tax card resolves to the right region (or hides) from first launch.
+                    region_code: regionCodeForCurrency(formData.currency_code),
+                    region_source: 'user_selected',
+                    region_updated_at: new Date().toISOString(),
                     has_completed_onboarding: true,
                     ...(budgetLimits && { budget_limits: budgetLimits }),
                     ...(budgetToSave && { monthly_budget: budgetToSave.needs.amount + budgetToSave.wants.amount }),
@@ -1130,8 +1141,11 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
         return true;
     };
 
+    // Animate scaleX (left-anchored) instead of a width percentage: scaleX is a
+    // pure GPU composite with no per-frame layout pass. The fill is a fixed
+    // full-width bar revealed left-to-right.
     const progressStyle = useAnimatedStyle(() => ({
-        width: `${progress.value * 100}%`,
+        transform: [{ scaleX: progress.value }],
     }));
 
     const renderUsernameHint = () => {
@@ -1979,8 +1993,10 @@ const styles = StyleSheet.create({
     },
     progressBarFill: {
         height: '100%',
+        width: '100%',
         backgroundColor: '#10B981', // Emerald Green
         borderRadius: 3,
+        transformOrigin: 'left',
     },
     stepCounter: {
         marginTop: 12,

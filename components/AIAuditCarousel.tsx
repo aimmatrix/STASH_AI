@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { memo, useCallback, useRef, useState } from 'react';
 import { Dimensions, FlatList, StyleSheet, Text, View } from 'react-native';
 
 const { width } = Dimensions.get('window');
@@ -13,7 +13,23 @@ export interface AIAuditCarouselProps {
     }[];
 }
 
-export default function AIAuditCarousel({ audits }: AIAuditCarouselProps) {
+type Audit = AIAuditCarouselProps['audits'][number];
+
+// Memoized card so swiping (which updates currentIndex for the dots) re-renders
+// only the dots, not every card in the list.
+const AuditCard = memo(function AuditCard({ item }: { item: Audit }) {
+    return (
+        <View style={styles.cardContainer}>
+            <View style={styles.card}>
+                <Text style={styles.emoji}>{item.icon}</Text>
+                <Text style={styles.title}>{item.title}</Text>
+                <Text style={styles.summary}>{item.summary}</Text>
+            </View>
+        </View>
+    );
+});
+
+function AIAuditCarousel({ audits }: AIAuditCarouselProps) {
     // Track which card is currently centered on the screen
     const [currentIndex, setCurrentIndex] = useState(0);
 
@@ -28,15 +44,7 @@ export default function AIAuditCarousel({ audits }: AIAuditCarouselProps) {
         itemVisiblePercentThreshold: 50, // Card must be 50% visible to count as "active"
     }).current;
 
-    const renderItem = ({ item }: { item: any }) => (
-        <View style={styles.cardContainer}>
-            <View style={styles.card}>
-                <Text style={styles.emoji}>{item.icon}</Text>
-                <Text style={styles.title}>{item.title}</Text>
-                <Text style={styles.summary}>{item.summary}</Text>
-            </View>
-        </View>
-    );
+    const renderItem = useCallback(({ item }: { item: Audit }) => <AuditCard item={item} />, []);
 
     // If there's no data yet, don't crash or show an empty box
     if (!audits || audits.length === 0) return null;
@@ -72,6 +80,8 @@ export default function AIAuditCarousel({ audits }: AIAuditCarouselProps) {
         </View>
     );
 }
+
+export default memo(AIAuditCarousel);
 
 const styles = StyleSheet.create({
     container: {

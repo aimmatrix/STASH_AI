@@ -72,7 +72,7 @@ export async function verifySentryNow(): Promise<VerifyResult> {
     try {
         exceptionId = Sentry.captureException(new Error('[verifySentryNow] synthetic test error')) as unknown as string;
         messageId = Sentry.captureMessage(`[verifySentryNow] synthetic test message at ${new Date().toISOString()}`) as unknown as string;
-        await Sentry.flush(5000);
+        await Sentry.flush();
     } catch (e) {
         return {
             dsnConfigured: true,

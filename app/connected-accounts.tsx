@@ -5,7 +5,7 @@
 // disconnect.
 
 import { Stack, useRouter, type Href } from 'expo-router';
-import { safeGoBack } from '../lib/navigation';
+import { HOME_ROUTE, safeGoBack } from '../lib/navigation';
 import {
     AlertCircle,
     ArrowLeft,
@@ -33,6 +33,12 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { CATEGORY_COLORS, CATEGORY_EMOJIS } from '../constants/Categories';
 import { useBankConnections } from '../hooks/useBankConnections';
 import {
+    bucketByCurrency,
+    formatMultiCurrencyTotal,
+    hasMixedCurrencies,
+    useExchangeRates,
+} from '../lib/currencyAggregation';
+import {
     BankAccount,
     BankConnection,
     BankConnectError,
@@ -41,6 +47,7 @@ import {
     disconnectBankConnection,
     formatBalance,
     isCreditCard,
+    isDebitCard,
     syncBankConnections,
 } from '../lib/banking/trueLayer';
 import { supabase } from '../lib/supabase';
@@ -102,6 +109,11 @@ interface CardSpendRow {
     merchant: string | null;
     category: string | null;
     bank_account_id: string;
+    // Each transaction carries its own currency code. When summarising across
+    // a user's cards we MUST bucket by this — otherwise £-50 and $-100 silently
+    // sum to "150" in whatever currency the UI happens to display, which is
+    // a bug that exists exactly when the user's portfolio is most interesting.
+    currency_code: string | null;
 }
 
 interface SpendLeader {
@@ -114,6 +126,11 @@ interface CardsAtGlanceStats {
     txCount: number;
     topCategory: SpendLeader | null;
     topMerchant: SpendLeader | null;
+    // currency bucket → spend in minor units. Used to render multi-currency
+    // totals honestly via `formatMultiCurrencyTotal` upstream.
+    spendByCurrency: Map<string, number>;
+    /** Bucketed top category — only the highest single-currency bucket leads. */
+    topCategoryCurrency: string | null;
 }
 
 function amountToSpendMinor(amount: CardSpendRow['amount']): number {
@@ -136,23 +153,55 @@ function topSpend(bucket: Map<string, number>): SpendLeader | null {
     return leader;
 }
 
-function aggregateCardSpend(rows: CardSpendRow[]): CardsAtGlanceStats {
-    const byCategory = new Map<string, number>();
-    const byMerchant = new Map<string, number>();
+function aggregateCardSpend(rows: CardSpendRow[], fallbackCurrency: string): CardsAtGlanceStats {
+    // Per-currency keyed sub-buckets so categories and merchants stay
+    // accurate even when the user spends across currencies. The chosen
+    // top-category / top-merchant is then resolved against the currency
+    // bucket with the largest total — that bucket is the one we anchor
+    // the headline UI on.
+    const byCategoryByCurrency = new Map<string, Map<string, number>>();
+    const byMerchantByCurrency = new Map<string, Map<string, number>>();
+    const spendByCurrency = new Map<string, number>();
     let totalSpendMinor = 0;
 
     rows.forEach(row => {
         const spendMinor = amountToSpendMinor(row.amount);
         totalSpendMinor += spendMinor;
-        addSpend(byCategory, row.category?.trim() || 'Other', spendMinor);
-        addSpend(byMerchant, row.merchant?.trim() || 'Unknown merchant', spendMinor);
+        const currency = (row.currency_code || fallbackCurrency || 'GBP').toUpperCase();
+        spendByCurrency.set(currency, (spendByCurrency.get(currency) ?? 0) + spendMinor);
+
+        if (!byCategoryByCurrency.has(currency)) byCategoryByCurrency.set(currency, new Map());
+        if (!byMerchantByCurrency.has(currency)) byMerchantByCurrency.set(currency, new Map());
+        addSpend(byCategoryByCurrency.get(currency)!, row.category?.trim() || 'Other', spendMinor);
+        addSpend(byMerchantByCurrency.get(currency)!, row.merchant?.trim() || 'Unknown merchant', spendMinor);
     });
+
+    // Anchor the top-category/merchant to the dominant currency bucket — the
+    // largest single-currency slice. Users with a single currency see the
+    // same behaviour as before; multi-currency users see honest totals.
+    let topCategoryCurrency: string | null = null;
+    let dominantSpend = 0;
+    spendByCurrency.forEach((spend, code) => {
+        if (spend > dominantSpend) {
+            dominantSpend = spend;
+            topCategoryCurrency = code;
+        }
+    });
+
+    const dominantCategoryBucket = topCategoryCurrency
+        ? byCategoryByCurrency.get(topCategoryCurrency) ?? null
+        : null;
+    const dominantMerchantBucket = topCategoryCurrency
+        ? byMerchantByCurrency.get(topCategoryCurrency) ?? null
+        : null;
 
     return {
         totalSpendMinor,
         txCount: rows.length,
-        topCategory: topSpend(byCategory),
-        topMerchant: topSpend(byMerchant),
+        topCategory: dominantCategoryBucket ? topSpend(dominantCategoryBucket) : null,
+        topMerchant: dominantMerchantBucket ? topSpend(dominantMerchantBucket) : null,
+        spendByCurrency,
+        topCategoryCurrency,
     };
 }
 
@@ -185,10 +234,36 @@ export default function ConnectedAccountsScreen() {
     const [connecting, setConnecting] = useState(false);
     const [syncingId, setSyncingId] = useState<string | null>(null);
     const [cardsAtGlance, setCardsAtGlance] = useState<CardsAtGlanceStats | null>(null);
+    // User's primary currency — fetched once and used as the base for any
+    // multi-currency aggregation on this screen. Defaults to GBP until the
+    // profile row resolves (matches the rest of the app's GBP default).
+    const [primaryCurrency, setPrimaryCurrency] = useState<string>('GBP');
+    useEffect(() => {
+        let cancelled = false;
+        (async () => {
+            const { data: authData } = await supabase.auth.getUser();
+            if (!authData.user) return;
+            const { data } = await supabase
+                .from('profiles')
+                .select('currency_code')
+                .eq('id', authData.user.id)
+                .maybeSingle();
+            if (cancelled) return;
+            const code = (data?.currency_code as string | undefined)?.toUpperCase();
+            if (code) setPrimaryCurrency(code);
+        })();
+        return () => { cancelled = true; };
+    }, []);
 
     const cardAccounts = useMemo(() => accounts.filter(isCreditCard), [accounts]);
     const cardIdsKey = useMemo(() => cardAccounts.map(a => a.id).sort().join('|'), [cardAccounts]);
-    const cardCurrency = cardAccounts[0]?.currency ?? 'GBP';
+    // List of every currency present across the user's accounts — drives the
+    // FX-rate fetch so multi-currency totals can render in primaryCurrency.
+    const allCurrencyCodes = useMemo(
+        () => [...new Set(accounts.map(a => (a.currency || 'GBP').toUpperCase()))],
+        [accounts],
+    );
+    const { rates: fxRates } = useExchangeRates(allCurrencyCodes, primaryCurrency);
 
     useEffect(() => {
         const cardIds = cardIdsKey ? cardIdsKey.split('|') : [];
@@ -204,7 +279,7 @@ export default function ConnectedAccountsScreen() {
         async function loadCardsAtGlance() {
             const { data, error } = await supabase
                 .from('transactions')
-                .select('amount, merchant, category, bank_account_id')
+                .select('amount, merchant, category, bank_account_id, currency_code')
                 .in('bank_account_id', cardIds)
                 .lt('amount', 0)
                 .gte('created_at', from.toISOString())
@@ -217,7 +292,7 @@ export default function ConnectedAccountsScreen() {
                 return;
             }
 
-            setCardsAtGlance(aggregateCardSpend(data ?? []));
+            setCardsAtGlance(aggregateCardSpend(data ?? [], primaryCurrency));
         }
 
         void loadCardsAtGlance();
@@ -225,7 +300,13 @@ export default function ConnectedAccountsScreen() {
         return () => {
             cancelled = true;
         };
-    }, [cardIdsKey]);
+        // `refreshing` is intentionally in the deps so pull-to-refresh on the
+        // list also re-fetches the 30-day spend aggregate. Without this the
+        // CardsAtGlance card stays frozen between card additions/removals,
+        // confusing users who pulled-to-refresh expecting fresh totals.
+        // `primaryCurrency` is in deps so a profile-currency change updates
+        // the aggregator's fallback formatting.
+    }, [cardIdsKey, refreshing, primaryCurrency]);
 
     const handleConnect = async () => {
         if (connecting) return;
@@ -359,11 +440,15 @@ export default function ConnectedAccountsScreen() {
 
     const renderConnection = ({ item: conn }: { item: BankConnection }) => {
         const connAccounts = accounts.filter(a => a.connection_id === conn.id);
-        const currency = connAccounts[0]?.currency ?? 'GBP';
         const isManualConnection = conn.provider === 'manual';
 
-        const cashAccounts = connAccounts.filter(a => !isCreditCard(a));
+        // Cash accounts: anything that is NOT a credit card AND NOT a debit
+        // card. Debit cards are their own visual row even though their balance
+        // is conceptually liquid — keeps the summary chips honest ("Cash X · N
+        // accounts" stays a measure of bank-account cash, not card-tracked cash).
+        const cashAccounts = connAccounts.filter(a => !isCreditCard(a) && !isDebitCard(a));
         const cardAccounts = connAccounts.filter(a => isCreditCard(a));
+        const debitCardAccounts = connAccounts.filter(a => isDebitCard(a));
         // Monzo (and similar Open Banking providers) expose savings "pots" as
         // separate SAVINGS-type accounts. Splitting the count makes the
         // subtitle read "1 account · 3 pots" instead of the confusing
@@ -378,8 +463,20 @@ export default function ConnectedAccountsScreen() {
             if (main === 0) return `${pots} pot${pots === 1 ? '' : 's'}`;
             return `${main} account${main === 1 ? '' : 's'} · ${pots} pot${pots === 1 ? '' : 's'}`;
         })();
-        const cashSumMinor = cashAccounts.reduce((sum, a) => sum + (a.balance_minor ?? 0), 0);
-        const debtSumMinor = cardAccounts.reduce((sum, a) => sum + (a.balance_minor ?? 0), 0);
+
+        // Currency-aware aggregation. Bucket each balance by its account's
+        // currency and either render the single-currency total cleanly or
+        // surface a converted "≈" total when accounts span currencies (with
+        // FX rates fetched once at screen load).
+        const cashBuckets = bucketByCurrency(cashAccounts);
+        const debtBuckets = bucketByCurrency(cardAccounts);
+        const debitBuckets = bucketByCurrency(debitCardAccounts);
+        const cashTotalLabel = formatMultiCurrencyTotal(cashBuckets, primaryCurrency, fxRates);
+        const debtTotalLabel = formatMultiCurrencyTotal(debtBuckets, primaryCurrency, fxRates);
+        const debitTotalLabel = formatMultiCurrencyTotal(debitBuckets, primaryCurrency, fxRates);
+        const cashMixed = hasMixedCurrencies(cashBuckets);
+        const debtMixed = hasMixedCurrencies(debtBuckets);
+        const debitMixed = hasMixedCurrencies(debitBuckets);
 
         const isSyncing = syncingId === conn.id || conn.sync_in_progress;
 
@@ -405,40 +502,47 @@ export default function ConnectedAccountsScreen() {
                         <Text style={styles.bankName}>
                             {isManualConnection ? 'Manual cards' : conn.institution_name ?? 'Connected Bank'}
                         </Text>
-                        {cashAccounts.length > 0 && cardAccounts.length > 0 ? (
-                            <View style={styles.summaryChipRow}>
-                                <Text style={styles.cashChip}>
-                                    Cash {formatBalance(cashSumMinor, currency)}
+                        <View style={styles.summaryChipRow}>
+                            {cashAccounts.length > 0 ? (
+                                <Text
+                                    style={styles.cashChip}
+                                    accessibilityLabel={cashMixed
+                                        ? `Cash across currencies, approximate total ${cashTotalLabel} in ${primaryCurrency}, ${accountLabel}`
+                                        : `Cash ${cashTotalLabel}, ${accountLabel}`}
+                                >
+                                    Cash {cashTotalLabel}
                                     {' · '}
                                     {accountLabel}
                                 </Text>
-                                <Text style={styles.debtChip}>
-                                    Debt {formatBalance(debtSumMinor, currency)}
+                            ) : null}
+                            {debitCardAccounts.length > 0 ? (
+                                <Text
+                                    style={styles.cashChip}
+                                    accessibilityLabel={debitMixed
+                                        ? `Debit cards across currencies, approximate total ${debitTotalLabel} in ${primaryCurrency}`
+                                        : `Debit ${debitTotalLabel}`}
+                                >
+                                    Debit {debitTotalLabel}
+                                    {' · '}
+                                    {debitCardAccounts.length} card{debitCardAccounts.length === 1 ? '' : 's'}
+                                </Text>
+                            ) : null}
+                            {cardAccounts.length > 0 ? (
+                                <Text
+                                    style={styles.debtChip}
+                                    accessibilityLabel={debtMixed
+                                        ? `Credit-card debt across currencies, approximate total ${debtTotalLabel} in ${primaryCurrency}`
+                                        : `Debt ${debtTotalLabel}`}
+                                >
+                                    Debt {debtTotalLabel}
                                     {' · '}
                                     {cardAccounts.length} card{cardAccounts.length === 1 ? '' : 's'}
                                 </Text>
-                            </View>
-                        ) : cashAccounts.length > 0 ? (
-                            <View style={styles.summaryChipRow}>
-                                <Text style={styles.cashChip}>
-                                    Cash {formatBalance(cashSumMinor, currency)}
-                                    {' · '}
-                                    {accountLabel}
-                                </Text>
-                            </View>
-                        ) : cardAccounts.length > 0 ? (
-                            <View style={styles.summaryChipRow}>
-                                <Text style={styles.debtChip}>
-                                    Debt {formatBalance(debtSumMinor, currency)}
-                                    {' · '}
-                                    {cardAccounts.length} card{cardAccounts.length === 1 ? '' : 's'}
-                                </Text>
-                            </View>
-                        ) : (
-                            <Text style={styles.bankSub}>
-                                0 accounts
-                            </Text>
-                        )}
+                            ) : null}
+                            {cashAccounts.length === 0 && cardAccounts.length === 0 && debitCardAccounts.length === 0 ? (
+                                <Text style={styles.bankSub}>0 accounts</Text>
+                            ) : null}
+                        </View>
                     </View>
                     {isManualConnection ? null : isSyncing ? (
                         <ActivityIndicator color={COLORS.emerald} size="small" />
@@ -479,15 +583,26 @@ export default function ConnectedAccountsScreen() {
                             account={a}
                             onPress={() => router.push(`/credit-card/${a.id}` as Href)}
                         />
+                    ) : isDebitCard(a) ? (
+                        <DebitCardRow
+                            key={a.id}
+                            account={a}
+                            onPress={() => router.push(`/debit-card/${a.id}` as Href)}
+                        />
                     ) : (
                         <View key={a.id} style={styles.accountRow}>
-                            <View>
+                            <Pressable
+                                style={{ flex: 1 }}
+                                onPress={() => router.push(`/bank-account/${a.id}` as Href)}
+                                accessibilityRole="button"
+                                accessibilityLabel={`View ${a.account_name ?? 'account'}`}
+                            >
                                 <Text style={styles.accountName}>{a.account_name ?? 'Account'}</Text>
                                 <Text style={styles.accountSub}>
                                     {a.account_type ?? '—'}
                                     {a.account_number_last4 ? ` · ••${a.account_number_last4}` : ''}
                                 </Text>
-                            </View>
+                            </Pressable>
                             <Text style={styles.accountBalance}>
                                 {formatBalance(a.balance_minor, a.currency)}
                             </Text>
@@ -513,7 +628,7 @@ export default function ConnectedAccountsScreen() {
         <SafeAreaView style={styles.container} edges={['top']}>
             <Stack.Screen options={{ headerShown: false }} />
             <View style={styles.header}>
-                <Pressable onPress={() => safeGoBack('/' as Href)} hitSlop={12} accessibilityRole="button" accessibilityLabel="Go back">
+                <Pressable onPress={() => safeGoBack(HOME_ROUTE)} hitSlop={12} accessibilityRole="button" accessibilityLabel="Go back">
                     <ArrowLeft size={24} color={COLORS.text} />
                 </Pressable>
                 <Text style={styles.headerTitle}>Connected Accounts</Text>
@@ -523,7 +638,8 @@ export default function ConnectedAccountsScreen() {
             {cardAccounts.length > 0 && cardsAtGlance ? (
                 <CardsAtGlance
                     cardCount={cardAccounts.length}
-                    currency={cardCurrency}
+                    primaryCurrency={primaryCurrency}
+                    fxRates={fxRates}
                     stats={cardsAtGlance}
                 />
             ) : null}
@@ -601,10 +717,19 @@ export default function ConnectedAccountsScreen() {
                                 onPress={() => router.push('/credit-card/manual/new' as Href)}
                                 style={styles.manualCardBtn}
                                 accessibilityRole="button"
-                                accessibilityLabel="Track a card manually"
+                                accessibilityLabel="Track a credit card manually"
                             >
                                 <CreditCard size={18} color={COLORS.emerald} />
-                                <Text style={styles.manualCardBtnText}>Track a card manually</Text>
+                                <Text style={styles.manualCardBtnText}>Track a credit card manually</Text>
+                            </Pressable>
+                            <Pressable
+                                onPress={() => router.push('/debit-card/manual/new' as Href)}
+                                style={styles.manualCardBtn}
+                                accessibilityRole="button"
+                                accessibilityLabel="Track a debit card manually"
+                            >
+                                <CreditCard size={18} color={COLORS.emerald} />
+                                <Text style={styles.manualCardBtnText}>Track a debit card manually</Text>
                             </Pressable>
                             <Pressable
                                 onPress={() => router.push('/manual-bank/new' as Href)}
@@ -630,14 +755,23 @@ export default function ConnectedAccountsScreen() {
 
 function CardsAtGlance(props: {
     cardCount: number;
-    currency: string;
+    primaryCurrency: string;
+    fxRates: Map<string, number> | null;
     stats: CardsAtGlanceStats;
 }) {
-    const { cardCount, currency, stats } = props;
+    const { cardCount, primaryCurrency, fxRates, stats } = props;
     const topCategory = stats.topCategory;
     const topMerchant = stats.topMerchant;
     const categoryColor = topCategory ? CATEGORY_COLORS[topCategory.name] ?? COLORS.emerald : COLORS.emerald;
     const categoryEmoji = topCategory ? CATEGORY_EMOJIS[topCategory.name] ?? CATEGORY_EMOJIS.Other : CATEGORY_EMOJIS.Other;
+    const mixed = stats.spendByCurrency.size > 1;
+    // The headline total is "honest" — it goes through the multi-currency
+    // formatter that either yields the single-currency total, an "≈" total
+    // in primaryCurrency, or "Mixed (N)" when rates aren't available.
+    const totalLabel = formatMultiCurrencyTotal(stats.spendByCurrency, primaryCurrency, fxRates);
+    // The dominant-bucket currency is what we render category + merchant
+    // totals in. If null (no spend at all) we fall back to primaryCurrency.
+    const dominantCurrency = stats.topCategoryCurrency ?? primaryCurrency;
 
     return (
         <View style={styles.cardsGlance}>
@@ -651,15 +785,20 @@ function CardsAtGlance(props: {
             ) : (
                 <>
                     <Text style={styles.cardsGlanceSpend}>
-                        {formatWholeCurrency(stats.totalSpendMinor, currency)} spent across {cardCount} card{cardCount === 1 ? '' : 's'}
+                        {totalLabel} spent across {cardCount} card{cardCount === 1 ? '' : 's'}
                     </Text>
+                    {mixed ? (
+                        <Text style={styles.cardsGlanceHint}>
+                            Spending spans {stats.spendByCurrency.size} currencies. Top category / merchant below are in {dominantCurrency}.
+                        </Text>
+                    ) : null}
 
                     <View style={styles.cardsGlanceBreakdown}>
                         {topCategory ? (
                             <View style={styles.cardsGlanceRow}>
                                 <Text style={styles.cardsGlanceLabel}>Top category</Text>
                                 <Text style={[styles.cardsGlanceValue, { color: categoryColor }]}>
-                                    {categoryEmoji} {topCategory.name} {formatWholeCurrency(topCategory.amountMinor, currency)}
+                                    {categoryEmoji} {topCategory.name} {formatWholeCurrency(topCategory.amountMinor, dominantCurrency)}
                                 </Text>
                             </View>
                         ) : null}
@@ -667,7 +806,7 @@ function CardsAtGlance(props: {
                             <View style={styles.cardsGlanceRow}>
                                 <Text style={styles.cardsGlanceLabel}>Top merchant</Text>
                                 <Text style={styles.cardsGlanceValue}>
-                                    {topMerchant.name} {formatWholeCurrency(topMerchant.amountMinor, currency)}
+                                    {topMerchant.name} {formatWholeCurrency(topMerchant.amountMinor, dominantCurrency)}
                                 </Text>
                             </View>
                         ) : null}
@@ -779,6 +918,50 @@ function CreditCardRow(props: { account: BankAccount; onPress: () => void }) {
                         {statementLabel ||
                             (dueInfo ? `Due ${dueInfo.dateLabel} (${dueInfo.relative})` : '')}
                     </Text>
+                </View>
+            ) : null}
+        </Pressable>
+    );
+}
+
+function DebitCardRow(props: { account: BankAccount; onPress: () => void }) {
+    const { account: a, onPress } = props;
+    const brand = networkBadge(a.card_network);
+    const displayName = a.card_name
+        ? a.card_name.toUpperCase()
+        : (a.account_name ?? 'Debit card');
+
+    return (
+        <Pressable onPress={onPress} style={styles.creditCardSurface}>
+            <View style={styles.cardBrandRow}>
+                {brand ? (
+                    <View style={[styles.cardBrand, { backgroundColor: `${brand.color}22` }]}>
+                        <Text style={[styles.cardBrandText, { color: brand.color }]}>{brand.label}</Text>
+                    </View>
+                ) : (
+                    <View style={[styles.cardBrand, { backgroundColor: COLORS.border }]}>
+                        <CreditCard size={16} color={COLORS.textMuted} />
+                    </View>
+                )}
+                <View style={{ flex: 1, marginLeft: 10 }}>
+                    <Text style={styles.cardTitle} numberOfLines={1}>
+                        {displayName}
+                    </Text>
+                    <Text style={styles.cardLast4}>
+                        {a.account_number_last4 ? `•••• ${a.account_number_last4}` : 'DEBIT'}
+                    </Text>
+                </View>
+            </View>
+
+            <View style={styles.cardKV}>
+                <Text style={styles.cardLabel}>Balance</Text>
+                <Text style={styles.cardValue}>{formatBalance(a.balance_minor, a.currency)}</Text>
+            </View>
+
+            {a.available_balance_minor != null && a.available_balance_minor !== a.balance_minor ? (
+                <View style={styles.cardKV}>
+                    <Text style={styles.cardLabel}>Available</Text>
+                    <Text style={styles.cardValue}>{formatBalance(a.available_balance_minor, a.currency)}</Text>
                 </View>
             ) : null}
         </Pressable>

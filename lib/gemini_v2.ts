@@ -2,7 +2,10 @@
 // All Gemini calls routed through the Supabase Edge Function (gemini-proxy).
 // The API key lives server-side — never exposed to the client.
 
-import { supabase } from './supabase';
+import { FunctionsHttpError } from '@supabase/supabase-js';
+import type { CurrencyCode } from '../constants/Currencies';
+import { SUPPORTED_CURRENCIES } from '../constants/Currencies';
+import { formatBalance } from './banking/trueLayer';
 import { invokeAuthedFunction } from './functionAuth';
 
 // ── Proxy helper ─────────────────────────────────────────────────────────────
@@ -74,14 +77,34 @@ function sanitizeReplyText(raw: string): string {
     return clean.length > 0 ? clean : "I hit a snag — try that again?";
 }
 
-async function invokeGeminiProxy(action: string, payload: object): Promise<string> {
+function mapProxyHttpError(status: number, serverMsg: string, fallbackMsg: string): never {
+    if (status === 401) throw new Error('AUTH_ERROR');
+    if (status === 402) throw new Error('PRO_REQUIRED');
+    if (status === 429 || serverMsg.includes('429')) throw new Error('RATE_LIMIT');
+    if (status === 500 && serverMsg.includes('not configured')) throw new Error('SERVER_CONFIG');
+    throw new Error(serverMsg || fallbackMsg);
+}
+
+export async function invokeGeminiProxy(action: string, payload: object): Promise<string> {
     const { data, error } = await invokeAuthedFunction('gemini-proxy', {
         body: { action, payload },
     });
     if (error) {
-        // Supabase FunctionsHttpError includes the status in context
-        const status = (error as any)?.context?.status ?? (error as any)?.status;
-        const msg = (error as any)?.message ?? '';
+        if (error instanceof FunctionsHttpError) {
+            const res = error.context as Response;
+            const status = res?.status ?? 0;
+            let serverMsg = '';
+            try {
+                const body = await res.clone().json() as { error?: string };
+                if (body?.error) serverMsg = String(body.error);
+            } catch {
+                /* response may not be JSON */
+            }
+            mapProxyHttpError(status, serverMsg, error.message);
+        }
+        const status = (error as { context?: { status?: number }; status?: number })?.context?.status
+            ?? (error as { status?: number })?.status;
+        const msg = error.message ?? '';
         if (status === 401) throw new Error('AUTH_ERROR');
         if (status === 402) throw new Error('PRO_REQUIRED');
         if (status === 429 || msg.includes('429')) throw new Error('RATE_LIMIT');
@@ -97,22 +120,59 @@ async function invokeGeminiProxy(action: string, payload: object): Promise<strin
 
 // ── Simple Chat (used by AIWhisper) ──────────────────────────────────────────
 
+export type AssistantPersona = 'atlas' | 'solon';
+
+function mapGeminiClientError(error: unknown, personaLabel = 'Atlas'): string {
+    const msg = error instanceof Error ? error.message : '';
+    if (__DEV__) console.log(`[${personaLabel}] Error: ${msg}`);
+    if (msg === 'RATE_LIMIT' || msg.includes('429')) {
+        return 'My brain is a bit tired (Rate Limit Reached). Please wait a moment and try again.';
+    }
+    if (msg === 'AUTH_ERROR') {
+        return 'Session expired — please sign out and sign back in.';
+    }
+    if (msg === 'SERVER_CONFIG') {
+        return 'AI service is not configured on the server. Please contact support.';
+    }
+    return "I'm having trouble connecting right now. Please check your internet or try again later.";
+}
+
 export const getFinancialAdvice = async (history: any[], userContext: string, userMessage: string) => {
     try {
         return await invokeGeminiProxy('chat', { history, userContext, userMessage });
-    } catch (error: any) {
-        if (__DEV__) console.log(`[Atlas] Error: ${error.message}`);
-        const msg = error.message ?? '';
-        if (msg === 'RATE_LIMIT' || msg.includes('429')) {
-            return "My brain is a bit tired (Rate Limit Reached). Please wait a moment and try again.";
+    } catch (error: unknown) {
+        return mapGeminiClientError(error, 'Atlas');
+    }
+};
+
+export { buildGroupChatTranscript } from './groupChatTranscript';
+/** Atlas / Solon reply inside a shared goal group chat. Uses a single-shot prompt — no Gemini chat history. */
+export const getGroupChatAdvice = async (
+    persona: AssistantPersona,
+    userContext: string,
+    userMessage: string,
+    transcript: string,
+): Promise<string> => {
+    const personaLabel = persona === 'solon' ? 'Solon' : 'Atlas';
+    try {
+        const raw = await invokeGeminiProxy('group_chat', {
+            persona,
+            userContext,
+            userMessage,
+            transcript,
+        });
+        return sanitizeReplyText(raw);
+    } catch (error: unknown) {
+        const msg = error instanceof Error ? error.message : '';
+        // Fallback until gemini-proxy is redeployed with group_chat action.
+        if (msg.includes('Unknown action')) {
+            const ctx = transcript.trim()
+                ? `${userContext}\n\nRECENT GROUP CHAT (oldest first):\n${transcript.trim()}`
+                : userContext;
+            const fallback = await getFinancialAdvice([], ctx, userMessage);
+            return sanitizeReplyText(fallback);
         }
-        if (msg === 'AUTH_ERROR') {
-            return "Session expired — please sign out and sign back in.";
-        }
-        if (msg === 'SERVER_CONFIG') {
-            return "AI service is not configured on the server. Please contact support.";
-        }
-        return "I'm having trouble connecting right now. Please check your internet or try again later.";
+        return mapGeminiClientError(error, personaLabel);
     }
 };
 
@@ -122,16 +182,18 @@ export const generateMonthlyAudit = async (
     categorySpending: Record<string, number>,
     weeklySurplus: number,
     goals: any[],
-    currencySymbol: string,
+    currencyCode: CurrencyCode,
     calendarEvents: any[] = [],
     monthlyIncome: number = 0,
     totalSpent: number = 0,
 ) => {
+    const currencySymbol = SUPPORTED_CURRENCIES[currencyCode]?.symbol ?? '£';
     try {
         const raw = await invokeGeminiProxy('monthly_audit', {
             categorySpending,
             weeklySurplus,
             goals,
+            currencyCode,
             currencySymbol,
             calendarEvents,
             monthlyIncome,
@@ -401,6 +463,72 @@ export interface AtlasFinancialContext {
     // with the highest such sum (canonical names from constants/Categories.ts).
     card_spend_30d_minor?: number;
     top_card_category_30d?: string | null;
+    // Full per-card breakdown so Atlas can answer "what's on my Amex?", "which
+    // card should I pay first?", "what's my Visa due date?" — the aggregate
+    // fields above can't address single-card questions. Sourced from
+    // bank_accounts where account_type='CREDIT_CARD' and is_hidden=false.
+    // balance_minor on a credit-card row is DEBT (positive = owed).
+    // spend_30d_minor / top_category_30d are this single card's slice of the
+    // 30-day card-spend window. last4 is the printed last-4 (may be null for
+    // manual cards). utilization_pct is balance / limit × 100 when limit > 0.
+    cards?: Array<{
+        id: string;
+        name: string;
+        network: 'visa' | 'mastercard' | 'amex' | 'other' | null;
+        is_manual: boolean;
+        last4: string | null;
+        balance_minor: number | null;
+        credit_limit_minor: number | null;
+        available_credit_minor: number | null;
+        utilization_pct: number | null;
+        apr: number | null;
+        last_statement_balance_minor: number | null;
+        last_statement_date: string | null;
+        minimum_payment_minor: number | null;
+        payment_due_date: string | null;
+        spend_30d_minor: number;
+        top_category_30d: string | null;
+        // Each card carries its OWN currency. Atlas must format per-card
+        // amounts in this currency (not the user's primary) — otherwise a
+        // user with a US card while living in the UK gets their Amex
+        // balance labelled in £ when it's actually in $.
+        currency: string;
+    }>;
+    // Full per-cash-account breakdown so Atlas can answer "how much is in my
+    // Monzo current account?", "what's in my Chase savings?", etc. Sourced
+    // from bank_accounts where account_type != 'CREDIT_CARD' and is_hidden=false.
+    // balance_minor here is CASH (positive = available). Hidden accounts and
+    // credit cards are excluded.
+    cash_accounts?: Array<{
+        id: string;
+        name: string;
+        account_type: string | null;     // 'TRANSACTION', 'SAVINGS', etc.
+        institution: string | null;       // bank_connections.institution_name
+        is_manual: boolean;
+        last4: string | null;
+        balance_minor: number | null;
+        currency: string;
+    }>;
+    // Per-debit-card breakdown. Sourced from bank_accounts where
+    // account_type='DEBIT_CARD'. Debit cards are cash (positive balance =
+    // money you can spend, NOT debt) but live in their own bucket so Atlas
+    // can distinguish "what's on my Halifax debit?" from
+    // "what's in my Halifax current account?" when both exist.
+    // spend_30d_minor / top_category_30d come from the same transactions
+    // query that powers the credit-card per-card slice.
+    debit_cards?: Array<{
+        id: string;
+        name: string;
+        network: 'visa' | 'mastercard' | 'amex' | 'other' | null;
+        institution: string | null;
+        is_manual: boolean;
+        last4: string | null;
+        balance_minor: number | null;
+        available_balance_minor: number | null;
+        currency: string;
+        spend_30d_minor: number;
+        top_category_30d: string | null;
+    }>;
     // Smart card alerts (proactive) — populated from the `card_alerts` table
     // by `useChatContext` / `chat.tsx::fetchContext`. Only undismissed rows
     // from the last 14 days are forwarded. Atlas opens with the most-critical
@@ -495,8 +623,6 @@ function detectCurrencyQueryWithFallback(
     return null;
 }
 
-export type AssistantPersona = 'atlas' | 'solon';
-
 export const getAtlasResponse = async (
     history: { role: string; parts: { text: string }[] }[],
     context: AtlasFinancialContext,
@@ -586,7 +712,70 @@ export const getAtlasResponse = async (
                 ? `${cs}${(context.card_spend_30d_minor / 100).toFixed(2)}`
                 : null,
             top_card_category_30d: context.top_card_category_30d ?? null,
+            // Per-card list — Atlas grounds single-card questions ("what's on
+            // my Amex?", "which card to pay off first?", "is my Visa overdue?")
+            // here. Empty array means the user has no non-hidden cards; never
+            // invent a card that isn't in this list. Cards are ordered by
+            // utilization_pct (highest first) so the most-stressed card sits
+            // at index 0 and is easy to surface proactively.
+            // Per-card list — each card's amounts are formatted in THAT
+            // card's own currency, not the user's primary symbol. This lets
+            // Atlas honestly say "$1,200 on your Amex" even when the user's
+            // wallet is in £. The `currency` field is also surfaced so the
+            // model can reason about currency mismatches explicitly.
+            cards: (context.cards ?? []).map(c => {
+                const cardCs = c.currency || context.currency_code;
+                return {
+                    name: c.name,
+                    network: c.network ?? 'other',
+                    is_manual: c.is_manual,
+                    last4: c.last4,
+                    currency: cardCs,
+                    balance: c.balance_minor != null ? formatBalance(c.balance_minor, cardCs) : null,
+                    credit_limit: c.credit_limit_minor != null ? formatBalance(c.credit_limit_minor, cardCs) : null,
+                    available_credit: c.available_credit_minor != null ? formatBalance(c.available_credit_minor, cardCs) : null,
+                    utilization_pct: c.utilization_pct,
+                    apr_pct: c.apr,
+                    statement_balance: c.last_statement_balance_minor != null ? formatBalance(c.last_statement_balance_minor, cardCs) : null,
+                    statement_date: c.last_statement_date,
+                    minimum_payment: c.minimum_payment_minor != null ? formatBalance(c.minimum_payment_minor, cardCs) : null,
+                    payment_due_date: c.payment_due_date,
+                    spend_30d: formatBalance(c.spend_30d_minor, cardCs),
+                    top_category_30d: c.top_category_30d,
+                };
+            }),
         },
+        // Per-cash-account list — Atlas grounds questions like "how much is
+        // in my Monzo current account?", "what's my Chase savings balance?",
+        // "split between my accounts" here. Each balance is formatted in
+        // the account's OWN currency. Cards are intentionally NOT in this
+        // list — they live in credit_cards.cards or debit_cards.
+        cash_accounts: (context.cash_accounts ?? []).map(a => ({
+            name: a.name,
+            account_type: a.account_type ?? 'OTHER',
+            institution: a.institution,
+            is_manual: a.is_manual,
+            last4: a.last4,
+            currency: a.currency,
+            balance: a.balance_minor != null ? formatBalance(a.balance_minor, a.currency) : null,
+        })),
+        // Per-debit-card list. Each amount in the card's own currency.
+        // balance is CASH (positive = money available, NOT debt).
+        debit_cards: (context.debit_cards ?? []).map(d => {
+            const cardCs = d.currency || context.currency_code;
+            return {
+                name: d.name,
+                network: d.network ?? 'other',
+                institution: d.institution,
+                is_manual: d.is_manual,
+                last4: d.last4,
+                currency: cardCs,
+                balance: d.balance_minor != null ? formatBalance(d.balance_minor, cardCs) : null,
+                available_balance: d.available_balance_minor != null ? formatBalance(d.available_balance_minor, cardCs) : null,
+                spend_30d: formatBalance(d.spend_30d_minor, cardCs),
+                top_category_30d: d.top_category_30d,
+            };
+        }),
         // Smart card alerts (proactive) — written by the `notify-card-alerts`
         // edge function. Atlas must lead with the most-critical one and must
         // NEVER invent an alert that is not present in this array.

@@ -8,7 +8,7 @@ import { Stack, router, useGlobalSearchParams, usePathname, type Href } from 'ex
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Linking, Modal, View } from 'react-native';
+import { ActivityIndicator, Linking, Modal, Platform, View } from 'react-native';
 import { UsernameForm } from '../components/UsernameGate';
 import { InvitesBanner } from '../components/InvitesBanner';
 import { PENDING_INVITE_KEY } from './join-goal/[code]';
@@ -22,15 +22,17 @@ export const PENDING_SPLIT_INVITE_KEY = 'pending_split_invite_code';
 // so users see goal-chat messages, card alerts, etc. without having to
 // background the app. Without this handler, Expo silently drops the alert
 // when the app is in the foreground.
-Notifications.setNotificationHandler({
-  handleNotification: async () => ({
-    shouldShowBanner: true,
-    shouldShowList: true,
-    shouldPlaySound: true,
-    shouldSetBadge: true,
-    shouldShowAlert: true, // legacy SDK compatibility — superseded by Banner/List on SDK 51+
-  }),
-});
+if (Platform.OS !== 'web') {
+  Notifications.setNotificationHandler({
+    handleNotification: async () => ({
+      shouldShowBanner: true,
+      shouldShowList: true,
+      shouldPlaySound: true,
+      shouldSetBadge: true,
+      shouldShowAlert: true, // legacy SDK compatibility — superseded by Banner/List on SDK 51+
+    }),
+  });
+}
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import 'react-native-reanimated';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
@@ -92,6 +94,8 @@ const SPLASH_FALLBACK_MS = 1800;
  *   `transaction_id`; no deep-link target today, surfaced opportunistically.
  * - `goal_payout` / `goal_payout_cancelled` — sent by `notify-goal-payout`.
  *   Carries `request_id` + `goal_id`.
+ * - `obligation_due` — local notification for upcoming bill payments.
+ *   Deep-links to `/obligations`.
  */
 type CardAlertType = 'utilization' | 'sub_price_increase' | 'overdue_payment';
 
@@ -103,7 +107,8 @@ type NotificationData =
   | { type: 'goal_payout_cancelled'; request_id: string; goal_id: string }
   | { type: 'friend_request'; request_id: string }
   | { type: 'friend_accepted'; request_id: string }
-  | { type: 'goal_chat_message'; goal_id: string };
+  | { type: 'goal_chat_message'; goal_id: string }
+  | { type: 'obligation_due'; obligationId: string; leadDays: number };
 
 function isNotificationData(value: unknown): value is NotificationData {
   if (!value || typeof value !== 'object') return false;
@@ -175,6 +180,14 @@ function handleTypedNotificationTap(data: unknown): void {
       router.push(`/goal-chat/${goalId}` as Href);
     } catch {
       try { Linking.openURL(`stashai:///goal-chat/${goalId}`).catch(() => {}); } catch {}
+    }
+    return;
+  }
+  if (data.type === 'obligation_due') {
+    try {
+      router.push('/obligations' as Href);
+    } catch {
+      try { Linking.openURL('stashai:///obligations').catch(() => {}); } catch {}
     }
     return;
   }
@@ -473,6 +486,12 @@ function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
       <Stack.Screen name="goal-chat/[id]" options={{ headerShown: false }} />
       <Stack.Screen name="goal-journal/[id]" options={{ headerShown: false }} />
       <Stack.Screen name="assistant/[id]" options={{ headerShown: false }} />
+      <Stack.Screen name="uk-tax" options={{ headerShown: false }} />
+      <Stack.Screen name="uk-tax-chat" options={{ headerShown: false }} />
+      <Stack.Screen name="region-tax" options={{ headerShown: false }} />
+      <Stack.Screen name="region-tax-chat" options={{ headerShown: false }} />
+      <Stack.Screen name="solon-bench" options={{ headerShown: false }} />
+      <Stack.Screen name="solon-call" options={{ headerShown: false, presentation: 'modal', animation: 'slide_from_bottom' }} />
       <Stack.Screen name="add-friend/[username]" options={{ headerShown: false }} />
       <Stack.Screen name="+not-found" />
     </Stack>

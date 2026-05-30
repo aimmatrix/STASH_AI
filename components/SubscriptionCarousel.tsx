@@ -20,6 +20,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import {
     ActivityIndicator,
     Alert,
+    FlatList,
     Modal,
     Platform,
     Pressable,
@@ -83,7 +84,83 @@ function getDaysUntil(dateStr: string): number {
 const CYCLE_OPTIONS: ('weekly' | 'biweekly' | 'monthly' | 'yearly')[] = ['weekly', 'biweekly', 'monthly', 'yearly'];
 const CATEGORY_OPTIONS = CATEGORY_NAMES;
 
-export function SubscriptionCarousel({ currencySymbol, currencyCode, onUpdate, compact = false }: SubscriptionCarouselProps) {
+const SubSeparator = () => <View style={{ height: 10 }} />;
+
+// Memoized subscription row so the manage-subscriptions list virtualizes
+// off-screen rows and only the changed row reconciles. Handlers arrive stable
+// (useCallback) so React.memo can short-circuit unchanged rows.
+const SubRow = React.memo(function SubRow({
+    sub,
+    currencyCode,
+    onEdit,
+    onRemove,
+}: {
+    sub: Subscription;
+    currencyCode: string;
+    onEdit: (sub: Subscription) => void;
+    onRemove: (sub: Subscription) => void;
+}) {
+    const IconComp = getCategoryIcon(sub.category);
+    const daysUntil = getDaysUntil(sub.next_billing_date);
+    const cycleLabel = sub.cycle.charAt(0).toUpperCase() + sub.cycle.slice(1);
+    const dateLabel = daysUntil <= 0
+        ? 'Due today'
+        : daysUntil === 1
+            ? 'Tomorrow'
+            : new Date(sub.next_billing_date).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+    const isUrgent = daysUntil > 0 && daysUntil <= 5;
+
+    return (
+        <Pressable
+            style={({ pressed }) => [
+                styles.subRow,
+                pressed && { opacity: 0.72 },
+            ]}
+            onPress={() => onEdit(sub)}
+        >
+            <View style={styles.subRowLeft}>
+                <View style={styles.subRowIcon}>
+                    <IconComp size={17} color="#10B981" />
+                </View>
+                <View style={styles.subRowInfo}>
+                    <Text style={styles.subRowName}>{sub.merchant}</Text>
+                    <View style={styles.subMetaRow}>
+                        <Text style={styles.subMetaText}>{cycleLabel}</Text>
+                        <View style={styles.metaDot} />
+                        <Text style={styles.subMetaText}>{dateLabel}</Text>
+                        {isUrgent && (
+                            <View style={styles.urgentPill}>
+                                <Text style={styles.urgentPillText}>{daysUntil}d</Text>
+                            </View>
+                        )}
+                        {daysUntil <= 0 && (
+                            <View style={styles.duePill}>
+                                <Text style={styles.duePillText}>due</Text>
+                            </View>
+                        )}
+                    </View>
+                </View>
+            </View>
+            <View style={styles.subRowRight}>
+                <Text style={styles.subRowAmount}>
+                    {formatMoney(Number(sub.amount), currencyCode as CurrencyCode)}
+                </Text>
+                <Pressable
+                    style={({ pressed }) => [styles.inlineDeleteBtn, pressed && { opacity: 0.7 }]}
+                    onPress={(e) => {
+                        e.stopPropagation();
+                        onRemove(sub);
+                    }}
+                    hitSlop={10}
+                >
+                    <Trash2 size={15} color="#EF4444" />
+                </Pressable>
+            </View>
+        </Pressable>
+    );
+});
+
+function SubscriptionCarouselBase({ currencySymbol, currencyCode, onUpdate, compact = false }: SubscriptionCarouselProps) {
     const [subscriptions, setSubscriptions] = useState<Subscription[]>([]);
     const [loading, setLoading] = useState(true);
     const [modalVisible, setModalVisible] = useState(false);
@@ -170,7 +247,7 @@ export function SubscriptionCarousel({ currencySymbol, currencyCode, onUpdate, c
         }, [fetchSubscriptions]),
     );
 
-    const handleRemove = (sub: Subscription) => {
+    const handleRemove = useCallback((sub: Subscription) => {
         Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
         Alert.alert(
             'Remove Subscription',
@@ -197,9 +274,9 @@ export function SubscriptionCarousel({ currencySymbol, currencyCode, onUpdate, c
                 },
             ]
         );
-    };
+    }, [onUpdate]);
 
-    const handleOpenEdit = (sub: Subscription) => {
+    const handleOpenEdit = useCallback((sub: Subscription) => {
         setSelectedSub(sub);
         setEditMerchant(sub.merchant);
         setEditAmount(String(sub.amount));
@@ -219,7 +296,7 @@ export function SubscriptionCarousel({ currencySymbol, currencyCode, onUpdate, c
         );
         setShowEditTrialDatePicker(false);
         setModalMode('edit');
-    };
+    }, []);
 
     const handleSaveEdit = async () => {
         if (!selectedSub) return;
@@ -452,12 +529,26 @@ export function SubscriptionCarousel({ currencySymbol, currencyCode, onUpdate, c
                                 </View>
                             )}
 
-                            <ScrollView
+                            <FlatList
+                                data={subscriptions}
+                                keyExtractor={(sub) => sub.id}
+                                renderItem={({ item }) => (
+                                    <SubRow
+                                        sub={item}
+                                        currencyCode={currencyCode}
+                                        onEdit={handleOpenEdit}
+                                        onRemove={handleRemove}
+                                    />
+                                )}
                                 style={styles.sheetScroll}
                                 contentContainerStyle={styles.sheetScrollContent}
                                 showsVerticalScrollIndicator={false}
-                            >
-                                {subscriptions.length === 0 ? (
+                                ItemSeparatorComponent={SubSeparator}
+                                removeClippedSubviews
+                                initialNumToRender={10}
+                                maxToRenderPerBatch={10}
+                                windowSize={11}
+                                ListEmptyComponent={
                                     <View>
                                         {importNudge.visible && (
                                             <FeatureNudgeCard
@@ -492,72 +583,8 @@ export function SubscriptionCarousel({ currencySymbol, currencyCode, onUpdate, c
                                             </Pressable>
                                         </View>
                                     </View>
-                                ) : (
-                                    <View style={styles.sheetList}>
-                                        {subscriptions.map((sub, index) => {
-                                            const IconComp = getCategoryIcon(sub.category);
-                                            const daysUntil = getDaysUntil(sub.next_billing_date);
-                                            const cycleLabel = sub.cycle.charAt(0).toUpperCase() + sub.cycle.slice(1);
-                                            const dateLabel = daysUntil <= 0
-                                                ? 'Due today'
-                                                : daysUntil === 1
-                                                    ? 'Tomorrow'
-                                                    : new Date(sub.next_billing_date).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
-                                            const isUrgent = daysUntil > 0 && daysUntil <= 5;
-
-                                            return (
-                                                <Pressable
-                                                    key={sub.id}
-                                                    style={({ pressed }) => [
-                                                        styles.subRow,
-                                                        pressed && { opacity: 0.72 },
-                                                    ]}
-                                                    onPress={() => handleOpenEdit(sub)}
-                                                >
-                                                    <View style={styles.subRowLeft}>
-                                                        <View style={styles.subRowIcon}>
-                                                            <IconComp size={17} color="#10B981" />
-                                                        </View>
-                                                        <View style={styles.subRowInfo}>
-                                                            <Text style={styles.subRowName}>{sub.merchant}</Text>
-                                                            <View style={styles.subMetaRow}>
-                                                                <Text style={styles.subMetaText}>{cycleLabel}</Text>
-                                                                <View style={styles.metaDot} />
-                                                                <Text style={styles.subMetaText}>{dateLabel}</Text>
-                                                                {isUrgent && (
-                                                                    <View style={styles.urgentPill}>
-                                                                        <Text style={styles.urgentPillText}>{daysUntil}d</Text>
-                                                                    </View>
-                                                                )}
-                                                                {daysUntil <= 0 && (
-                                                                    <View style={styles.duePill}>
-                                                                        <Text style={styles.duePillText}>due</Text>
-                                                                    </View>
-                                                                )}
-                                                            </View>
-                                                        </View>
-                                                    </View>
-                                                    <View style={styles.subRowRight}>
-                                                        <Text style={styles.subRowAmount}>
-                                                            {formatMoney(Number(sub.amount), currencyCode as CurrencyCode)}
-                                                        </Text>
-                                                        <Pressable
-                                                            style={({ pressed }) => [styles.inlineDeleteBtn, pressed && { opacity: 0.7 }]}
-                                                            onPress={(e) => {
-                                                                e.stopPropagation();
-                                                                handleRemove(sub);
-                                                            }}
-                                                            hitSlop={10}
-                                                        >
-                                                            <Trash2 size={15} color="#EF4444" />
-                                                        </Pressable>
-                                                    </View>
-                                                </Pressable>
-                                            );
-                                        })}
-                                    </View>
-                                )}
-                            </ScrollView>
+                                }
+                            />
                         </>
                     )}
 
@@ -923,6 +950,12 @@ export function SubscriptionCarousel({ currencySymbol, currencyCode, onUpdate, c
         </View>
     );
 }
+
+// Memoized: with onUpdate now stable (useDashboardData.refetch) and the rest
+// primitive props, this 1450-line carousel stops reconciling on every dashboard
+// re-render. NOTE: a changing `key` prop at the call site still forces a full
+// remount — refresh via a refreshToken prop instead to get the full benefit.
+export const SubscriptionCarousel = React.memo(SubscriptionCarouselBase);
 
 const styles = StyleSheet.create({
     container: {

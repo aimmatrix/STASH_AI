@@ -5,15 +5,15 @@ import { PENDING_INVITE_KEY } from '../../join-goal/[code]';
 import * as Haptics from 'expo-haptics';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Minus, Plus, Share2, Star, Trash2, Zap } from 'lucide-react-native';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { SUPPORTED_CURRENCIES, type CurrencyCode } from '../../../constants/Currencies';
 import { supabase } from '../../../lib/supabase';
 import {
     ActivityIndicator,
     Alert,
+    FlatList,
     Pressable,
     RefreshControl,
-    ScrollView,
     StyleSheet,
     Text,
     View,
@@ -32,6 +32,160 @@ import { useAuth } from '../../../context/AuthContext';
 import { FeatureNudgeCard } from '../../../components/FeatureNudgeCard';
 import { useFeatureNudge } from '../../../hooks/useFeatureNudge';
 import { NUDGE_KEYS } from '../../../lib/featureNudges';
+
+type GoalRowProps = {
+    goal: Goal;
+    currencySymbol: string;
+    currencyCode: string;
+    subGoalCount: number;
+    isOwner: boolean;
+    /** Which quick-add amount is currently loading for THIS goal (null if none). */
+    loadingAmount: number | null;
+    /** True while any quick-add (on any goal) is in flight — disables the buttons. */
+    anyLoading: boolean;
+    onPress: (goal: Goal) => void;
+    onQuickAdd: (goal: Goal, amount: number) => void;
+    onCustomAdd: (goal: Goal) => void;
+    onSetTopGoal: (goal: Goal) => void;
+    onConvertToShared: (goal: Goal) => void;
+    onWithdraw: (goal: Goal) => void;
+    onDelete: (goal: Goal) => void;
+};
+
+// Memoized goal card. Extracted so the goals FlatList virtualizes off-screen
+// cards and only re-renders the row whose data changed — previously this was a
+// .map() inside a ScrollView, so every card mounted up-front and all of them
+// re-rendered on each quickAddLoading / refetch tick.
+const GoalRow = memo(function GoalRow({
+    goal,
+    currencySymbol,
+    currencyCode,
+    subGoalCount,
+    isOwner,
+    loadingAmount,
+    anyLoading,
+    onPress,
+    onQuickAdd,
+    onCustomAdd,
+    onSetTopGoal,
+    onConvertToShared,
+    onWithdraw,
+    onDelete,
+}: GoalRowProps) {
+    return (
+        <View style={styles.goalItem}>
+            {goal.is_shared && (
+                <View style={styles.sharedBadge}>
+                    <Text style={styles.sharedBadgeText}>👥 Shared Goal</Text>
+                </View>
+            )}
+            <GoalProgressCard
+                goal={goal}
+                currencySymbol={currencySymbol}
+                currencyCode={currencyCode}
+                onPress={() => onPress(goal)}
+                accessibilityLabel={`${goal.name}. ${goal.is_shared ? 'Tap to view group' : 'Tap to add a custom amount'}`}
+            />
+
+            {subGoalCount > 0 ? (
+                <View style={styles.subGoalBadge}>
+                    <Text style={styles.subGoalBadgeText}>
+                        {subGoalCount} sub-goal{subGoalCount === 1 ? '' : 's'}
+                    </Text>
+                </View>
+            ) : null}
+
+            <View style={styles.quickAddRow}>
+                <Zap color="#10B981" size={14} />
+                <Text style={styles.quickAddLabel}>Quick Add:</Text>
+                {[10, 25, 50].map((amount) => {
+                    const goalSymbol = SUPPORTED_CURRENCIES[(goal.currency_code as CurrencyCode)]?.symbol ?? currencySymbol;
+                    return (
+                        <Pressable
+                            key={amount}
+                            style={[styles.quickAddBtn, loadingAmount === amount && styles.quickAddBtnLoading]}
+                            onPress={() => onQuickAdd(goal, amount)}
+                            disabled={anyLoading}
+                            accessible={true}
+                            accessibilityRole="button"
+                            accessibilityLabel={`Quick add ${goalSymbol}${amount} to ${goal.name}`}
+                        >
+                            {loadingAmount === amount ? (
+                                <ActivityIndicator size="small" color="#000" />
+                            ) : (
+                                <Text style={styles.quickAddBtnText}>+{goalSymbol}{amount}</Text>
+                            )}
+                        </Pressable>
+                    );
+                })}
+                <Pressable
+                    style={styles.customAddBtn}
+                    onPress={() => onCustomAdd(goal)}
+                    accessible={true}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Add custom amount to ${goal.name}`}
+                >
+                    <Text style={styles.customAddBtnText}>Custom</Text>
+                </Pressable>
+            </View>
+
+            {isOwner && <View style={styles.goalActions}>
+                <Pressable
+                    style={[styles.actionBtn, goal.is_top_goal && styles.actionBtnActive]}
+                    onPress={() => onSetTopGoal(goal)}
+                    accessible={true}
+                    accessibilityRole="button"
+                    accessibilityLabel={goal.is_top_goal ? `${goal.name} is your top goal` : `Set ${goal.name} as top goal`}
+                >
+                    <Star
+                        color={goal.is_top_goal ? '#000' : '#10B981'}
+                        size={16}
+                        fill={goal.is_top_goal ? '#000' : 'transparent'}
+                    />
+                    <Text style={[styles.actionBtnText, goal.is_top_goal && styles.actionBtnTextActive]}>
+                        {goal.is_top_goal ? 'Top Goal' : 'Set as Top'}
+                    </Text>
+                </Pressable>
+                {!goal.is_shared && (
+                    <Pressable
+                        style={styles.actionBtn}
+                        onPress={() => onConvertToShared(goal)}
+                        accessible={true}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Convert ${goal.name} to a shared goal`}
+                    >
+                        <Share2 color="#10B981" size={16} />
+                        <Text style={styles.actionBtnText}>Make Shared</Text>
+                    </Pressable>
+                )}
+                {(goal.current_amount ?? 0) > 0 && (
+                    <Pressable
+                        style={styles.actionBtn}
+                        onPress={() => onWithdraw(goal)}
+                        accessible={true}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Withdraw from ${goal.name}`}
+                    >
+                        <Minus color="#10B981" size={16} />
+                        <Text style={styles.actionBtnText}>Withdraw</Text>
+                    </Pressable>
+                )}
+                <Pressable
+                    style={styles.deleteBtn}
+                    onPress={() => onDelete(goal)}
+                    accessible={true}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Delete ${goal.name}`}
+                >
+                    <Trash2 color="#EF4444" size={16} />
+                    <Text style={styles.deleteBtnText}>Delete</Text>
+                </Pressable>
+            </View>}
+        </View>
+    );
+});
+
+const GoalSeparator = () => <View style={{ height: 16 }} />;
 
 export default function GoalsScreen() {
     const { goals, loading, refreshing, currencySymbol, currencyCode, refetch, addSavings, deleteGoal, setTopGoal, subGoalCounts } = useGoals();
@@ -105,13 +259,18 @@ export default function GoalsScreen() {
         }, [refetch, user?.id, openInvitesParam, router])
     );
 
-    const handleGoalPress = (goal: Goal) => {
+    const handleGoalPress = useCallback((goal: Goal) => {
         if (goal.is_shared) {
             router.push({ pathname: '/(tabs)/goals/[id]', params: { id: goal.id } });
         } else {
             addSavingsRef.current?.open(goal);
         }
-    };
+    }, [router]);
+
+    // The "Custom" quick-add button has the same behaviour as tapping the card.
+    const handleWithdraw = useCallback((goal: Goal) => {
+        router.push({ pathname: '/(tabs)/goals/[id]', params: { id: goal.id, withdraw: '1' } });
+    }, [router]);
 
     const handleSavingsAdded = async (goalId: string, amount: number): Promise<boolean> => {
         return await addSavings(goalId, amount);
@@ -138,7 +297,7 @@ export default function GoalsScreen() {
         handleCreateGoal();
     };
 
-    const handleDeleteGoal = (goal: Goal) => {
+    const handleDeleteGoal = useCallback((goal: Goal) => {
         confirmAction(
             'Delete Goal',
             `Are you sure you want to delete "${goal.name}"? This cannot be undone.`,
@@ -153,13 +312,13 @@ export default function GoalsScreen() {
                 },
             ]
         );
-    };
+    }, [deleteGoal]);
 
-    const handleSetTopGoal = async (goal: Goal) => {
+    const handleSetTopGoal = useCallback(async (goal: Goal) => {
         await setTopGoal(goal.id);
-    };
+    }, [setTopGoal]);
 
-    const handleConvertToShared = (goal: Goal) => {
+    const handleConvertToShared = useCallback((goal: Goal) => {
         Alert.alert(
             'Turn this into a shared goal?',
             `"${goal.name}" will become a group goal. You'll get an invite code to share with friends or family so they can contribute too. Your current balance carries over, but the contribution history starts fresh.`,
@@ -192,7 +351,7 @@ export default function GoalsScreen() {
                 },
             ]
         );
-    };
+    }, [refetch, router, user]);
 
     const soloGoals = goals.filter((g) => !g.is_shared);
     const sharedGoals = goals.filter((g) => g.is_shared);
@@ -203,7 +362,7 @@ export default function GoalsScreen() {
 
     const [quickAddLoading, setQuickAddLoading] = useState<string | null>(null); // `${goalId}-${amount}`
 
-    const handleQuickAdd = async (goal: Goal, amount: number) => {
+    const handleQuickAdd = useCallback(async (goal: Goal, amount: number) => {
         const key = `${goal.id}-${amount}`;
         setQuickAddLoading(key);
         const success = await addSavings(goal.id, amount);
@@ -211,7 +370,31 @@ export default function GoalsScreen() {
             await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
         }
         setQuickAddLoading(null);
-    };
+    }, [addSavings]);
+
+    const renderGoal = useCallback(({ item: goal }: { item: Goal }) => {
+        const loadingAmount = quickAddLoading && quickAddLoading.startsWith(`${goal.id}-`)
+            ? Number(quickAddLoading.slice(goal.id.length + 1))
+            : null;
+        return (
+            <GoalRow
+                goal={goal}
+                currencySymbol={currencySymbol}
+                currencyCode={currencyCode}
+                subGoalCount={subGoalCounts?.[goal.id] ?? 0}
+                isOwner={goal.user_id === user?.id}
+                loadingAmount={loadingAmount}
+                anyLoading={quickAddLoading !== null}
+                onPress={handleGoalPress}
+                onQuickAdd={handleQuickAdd}
+                onCustomAdd={handleGoalPress}
+                onSetTopGoal={handleSetTopGoal}
+                onConvertToShared={handleConvertToShared}
+                onWithdraw={handleWithdraw}
+                onDelete={handleDeleteGoal}
+            />
+        );
+    }, [currencySymbol, currencyCode, subGoalCounts, user?.id, quickAddLoading, handleGoalPress, handleQuickAdd, handleSetTopGoal, handleConvertToShared, handleWithdraw, handleDeleteGoal]);
 
     if (loading) {
         return <GoalsListSkeleton />;
@@ -220,9 +403,17 @@ export default function GoalsScreen() {
     return (
         <BottomSheetModalProvider>
             <View style={styles.container}>
-                    <ScrollView
+                    <FlatList
+                        data={goals}
+                        keyExtractor={(g) => g.id}
+                        renderItem={renderGoal}
                         style={styles.scrollView}
                         contentContainerStyle={styles.content}
+                        ItemSeparatorComponent={GoalSeparator}
+                        removeClippedSubviews
+                        initialNumToRender={6}
+                        maxToRenderPerBatch={6}
+                        windowSize={11}
                         refreshControl={
                             <RefreshControl
                                 refreshing={refreshing}
@@ -231,51 +422,52 @@ export default function GoalsScreen() {
                                 colors={['#10B981']}
                             />
                         }
-                    >
-                        {/* Header */}
-                        <View style={styles.header}>
-                            <View style={styles.headerTop}>
-                                <Text
-                                    style={styles.title}
-                                    numberOfLines={1}
-                                    adjustsFontSizeToFit
-                                    minimumFontScale={0.75}
-                                >
-                                    {firstName ? `${firstName}'s Goals` : 'Your Goals'}
-                                </Text>
-                                <Pressable
-                                    onPress={() => joinGoalSheetRef.current?.open()}
-                                    style={styles.joinLink}
-                                    accessible={true}
-                                    accessibilityRole="button"
-                                    accessibilityLabel="Join a shared goal"
-                                >
-                                    <Text style={styles.joinLinkText}>Join a Goal</Text>
-                                </Pressable>
-                            </View>
-                            <Text style={styles.subtitle}>Tap a goal to add savings</Text>
-                        </View>
+                        ListHeaderComponent={
+                            <>
+                                {/* Header */}
+                                <View style={styles.header}>
+                                    <View style={styles.headerTop}>
+                                        <Text
+                                            style={styles.title}
+                                            numberOfLines={1}
+                                            adjustsFontSizeToFit
+                                            minimumFontScale={0.75}
+                                        >
+                                            {firstName ? `${firstName}'s Goals` : 'Your Goals'}
+                                        </Text>
+                                        <Pressable
+                                            onPress={() => joinGoalSheetRef.current?.open()}
+                                            style={styles.joinLink}
+                                            accessible={true}
+                                            accessibilityRole="button"
+                                            accessibilityLabel="Join a shared goal"
+                                        >
+                                            <Text style={styles.joinLinkText}>Join a Goal</Text>
+                                        </Pressable>
+                                    </View>
+                                    <Text style={styles.subtitle}>Tap a goal to add savings</Text>
+                                </View>
 
-                        {/* Save-with-friends nudge — shown once per user when they have a
-                            solo goal but no shared goals yet. */}
-                        {shareNudge.visible && (
-                            <FeatureNudgeCard
-                                emoji="👯"
-                                title="Saving with friends?"
-                                body="Turn any goal into a shared goal — they get an invite code and can chip in too."
-                                ctaLabel="Try it"
-                                onPressCta={() => {
-                                    shareNudge.markActed();
-                                    const target = soloGoals.find((g) => g.is_top_goal) ?? soloGoals[0];
-                                    if (target) handleConvertToShared(target);
-                                }}
-                                onDismiss={shareNudge.dismiss}
-                                variant="card"
-                            />
-                        )}
-
-                        {/* Goals List */}
-                        {goals.length === 0 ? (
+                                {/* Save-with-friends nudge — shown once per user when they have a
+                                    solo goal but no shared goals yet. */}
+                                {shareNudge.visible && (
+                                    <FeatureNudgeCard
+                                        emoji="👯"
+                                        title="Saving with friends?"
+                                        body="Turn any goal into a shared goal — they get an invite code and can chip in too."
+                                        ctaLabel="Try it"
+                                        onPressCta={() => {
+                                            shareNudge.markActed();
+                                            const target = soloGoals.find((g) => g.is_top_goal) ?? soloGoals[0];
+                                            if (target) handleConvertToShared(target);
+                                        }}
+                                        onDismiss={shareNudge.dismiss}
+                                        variant="card"
+                                    />
+                                )}
+                            </>
+                        }
+                        ListEmptyComponent={
                             <View style={styles.emptyState}>
                                 <Text style={styles.emptyEmoji}>🎯</Text>
                                 <Text style={styles.emptyTitle}>No Goals Yet</Text>
@@ -292,141 +484,8 @@ export default function GoalsScreen() {
                                     <Text style={styles.createButtonText}>Create a Goal</Text>
                                 </Pressable>
                             </View>
-                        ) : (
-                            <View style={styles.goalsList}>
-                                {goals.map((goal) => (
-                                    <View key={goal.id} style={styles.goalItem}>
-                                        {goal.is_shared && (
-                                            <View style={styles.sharedBadge}>
-                                                <Text style={styles.sharedBadgeText}>👥 Shared Goal</Text>
-                                            </View>
-                                        )}
-                                        <GoalProgressCard
-                                            goal={goal}
-                                            currencySymbol={currencySymbol}
-                                            currencyCode={currencyCode}
-                                            onPress={() => handleGoalPress(goal)}
-                                            accessibilityLabel={`${goal.name}. ${goal.is_shared ? 'Tap to view group' : 'Tap to add a custom amount'}`}
-                                        />
-
-                                        {/* Sub-goal count indicator (phase 02-14) — small pill shown
-                                            beneath the goal card when this top-level goal has any
-                                            sub-goals nested under it. Sub-goals themselves are filtered
-                                            out of the top-level list inside useGoals. */}
-                                        {(subGoalCounts?.[goal.id] ?? 0) > 0 ? (
-                                            <View style={styles.subGoalBadge}>
-                                                <Text style={styles.subGoalBadgeText}>
-                                                    {subGoalCounts[goal.id]} sub-goal{subGoalCounts[goal.id] === 1 ? '' : 's'}
-                                                </Text>
-                                            </View>
-                                        ) : null}
-
-                                        {/* FIX (BUG-26-10): Quick Add row is shown for BOTH shared and
-                                            personal goals. addSavings resolves to the correct RPC under
-                                            the hood. The "Custom" button routes shared-goal users to the
-                                            detail screen where they can leave a note alongside the amount. */}
-                                        <View style={styles.quickAddRow}>
-                                            <Zap color="#10B981" size={14} />
-                                            <Text style={styles.quickAddLabel}>Quick Add:</Text>
-                                            {[10, 25, 50].map((amount) => {
-                                                const key = `${goal.id}-${amount}`;
-                                                // Display the GOAL's currency symbol — for owned goals this is the user's
-                                                // currency, for shared goals others created it may differ. The amount is
-                                                // applied as-is to the goal total (in goal currency).
-                                                const goalSymbol = SUPPORTED_CURRENCIES[(goal.currency_code as CurrencyCode)]?.symbol ?? currencySymbol;
-                                                return (
-                                                    <Pressable
-                                                        key={amount}
-                                                        style={[styles.quickAddBtn, quickAddLoading === key && styles.quickAddBtnLoading]}
-                                                        onPress={() => handleQuickAdd(goal, amount)}
-                                                        disabled={quickAddLoading !== null}
-                                                        accessible={true}
-                                                        accessibilityRole="button"
-                                                        accessibilityLabel={`Quick add ${goalSymbol}${amount} to ${goal.name}`}
-                                                    >
-                                                        {quickAddLoading === key ? (
-                                                            <ActivityIndicator size="small" color="#000" />
-                                                        ) : (
-                                                            <Text style={styles.quickAddBtnText}>+{goalSymbol}{amount}</Text>
-                                                        )}
-                                                    </Pressable>
-                                                );
-                                            })}
-                                            <Pressable
-                                                style={styles.customAddBtn}
-                                                onPress={() => {
-                                                    if (goal.is_shared) {
-                                                        router.push({ pathname: '/(tabs)/goals/[id]', params: { id: goal.id } });
-                                                    } else {
-                                                        addSavingsRef.current?.open(goal);
-                                                    }
-                                                }}
-                                                accessible={true}
-                                                accessibilityRole="button"
-                                                accessibilityLabel={`Add custom amount to ${goal.name}`}
-                                            >
-                                                <Text style={styles.customAddBtnText}>Custom</Text>
-                                            </Pressable>
-                                        </View>
-
-                                        {/* Goal actions — only for goal owner */}
-                                        {goal.user_id === user?.id && <View style={styles.goalActions}>
-                                            <Pressable
-                                                style={[styles.actionBtn, goal.is_top_goal && styles.actionBtnActive]}
-                                                onPress={() => handleSetTopGoal(goal)}
-                                                accessible={true}
-                                                accessibilityRole="button"
-                                                accessibilityLabel={goal.is_top_goal ? `${goal.name} is your top goal` : `Set ${goal.name} as top goal`}
-                                            >
-                                                <Star
-                                                    color={goal.is_top_goal ? '#000' : '#10B981'}
-                                                    size={16}
-                                                    fill={goal.is_top_goal ? '#000' : 'transparent'}
-                                                />
-                                                <Text style={[styles.actionBtnText, goal.is_top_goal && styles.actionBtnTextActive]}>
-                                                    {goal.is_top_goal ? 'Top Goal' : 'Set as Top'}
-                                                </Text>
-                                            </Pressable>
-                                            {!goal.is_shared && (
-                                                <Pressable
-                                                    style={styles.actionBtn}
-                                                    onPress={() => handleConvertToShared(goal)}
-                                                    accessible={true}
-                                                    accessibilityRole="button"
-                                                    accessibilityLabel={`Convert ${goal.name} to a shared goal`}
-                                                >
-                                                    <Share2 color="#10B981" size={16} />
-                                                    <Text style={styles.actionBtnText}>Make Shared</Text>
-                                                </Pressable>
-                                            )}
-                                            {(goal.current_amount ?? 0) > 0 && (
-                                                <Pressable
-                                                    style={styles.actionBtn}
-                                                    onPress={() => router.push({ pathname: '/(tabs)/goals/[id]', params: { id: goal.id, withdraw: '1' } })}
-                                                    accessible={true}
-                                                    accessibilityRole="button"
-                                                    accessibilityLabel={`Withdraw from ${goal.name}`}
-                                                >
-                                                    <Minus color="#10B981" size={16} />
-                                                    <Text style={styles.actionBtnText}>Withdraw</Text>
-                                                </Pressable>
-                                            )}
-                                            <Pressable
-                                                style={styles.deleteBtn}
-                                                onPress={() => handleDeleteGoal(goal)}
-                                                accessible={true}
-                                                accessibilityRole="button"
-                                                accessibilityLabel={`Delete ${goal.name}`}
-                                            >
-                                                <Trash2 color="#EF4444" size={16} />
-                                                <Text style={styles.deleteBtnText}>Delete</Text>
-                                            </Pressable>
-                                        </View>}
-                                    </View>
-                                ))}
-                            </View>
-                        )}
-                    </ScrollView>
+                        }
+                    />
 
                     {/* FAB to add/join goal */}
                     <Pressable

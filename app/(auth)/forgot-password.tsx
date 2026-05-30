@@ -57,7 +57,7 @@ export default function ForgotPasswordScreen() {
                 {/* Logo */}
                 <View style={styles.logoContainer}>
                     <Image
-                        source={require('../../pictures/Icon.png')}
+                        source={require('../../assets/images/logo-mark.png')}
                         style={styles.logo}
                     />
                     <Text style={styles.title}>Reset Password</Text>

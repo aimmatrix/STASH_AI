@@ -81,19 +81,26 @@ async function deriveSenderFirstName(
     serviceClient: SupabaseClient,
     senderId: string,
 ): Promise<string> {
-    const { data: senderProfile } = await serviceClient
-        .from('profiles')
-        .select('nickname, full_name, name')
-        .eq('id', senderId)
-        .maybeSingle();
-    // Prefer the user-chosen nickname; fall back to full_name → name → "Someone".
-    // Phase 02 + nickname feature: nickname is the cross-app display preference.
-    const rawName: string =
-        (senderProfile?.nickname && String(senderProfile.nickname).trim()) ||
-        (senderProfile?.full_name && String(senderProfile.full_name).trim()) ||
-        (senderProfile?.name && String(senderProfile.name).trim()) ||
-        'Someone';
-    return rawName.split(' ')[0];
+    const { data: rows } = await serviceClient.rpc('get_member_profiles', {
+        p_user_ids: [senderId],
+    });
+    const prof = (rows as Array<{
+        nickname?: string | null;
+        username?: string | null;
+        full_name?: string | null;
+        email_prefix?: string | null;
+    }> | null)?.[0];
+
+    const tryFields: (string | null | undefined)[] = [
+        prof?.nickname,
+        prof?.username,
+        prof?.full_name,
+        prof?.email_prefix,
+    ];
+    for (const v of tryFields) {
+        if (v && String(v).trim()) return String(v).trim().split(/\s+/)[0];
+    }
+    return 'Someone';
 }
 
 async function resolveOtherMembers(

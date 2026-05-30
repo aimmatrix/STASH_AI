@@ -1,0 +1,167 @@
+{
+  "code": "IT",
+  "name": "Italy",
+  "currency": "EUR",
+  "flag": "italy_2026_second_band_cut_to_33",
+  "taxYearLabel": "2026",
+  "taxYearStatus": "current_in_effect",
+  "taxYearNote": "Tax year (periodo d'imposta) 2026 is the income year in effect as of 2026-05-30; income earned now is taxed/withheld under 2026 rules and reported in the 730/2027 and Redditi PF 2027 returns. The headline change for 2026 is the second IRPEF band cut from 35% to 33% on the 28,000-50,000 EUR slice, enacted by the Budget Law 2026 = Legge 30 dicembre 2025, n. 199 (published GU n. 301 of 30 Dec 2025, Suppl. Ord. n. 42), effective 1 Jan 2026. The prior 2025 three-band reform (23% / 35% / 43%) was made structural by the Budget Law 2025 = Legge 30 dicembre 2024, n. 207; for 2025 income (returns filed in 2026) the second band is still 35%. All detrazioni / no-tax-area figures below were stabilised by Budget Law 2025 (L. 207/2024) and carry into 2026.",
+  "incomeTax": {
+    "type": "progressive",
+    "basis": "gross_taxable",
+    "personalAllowanceMajor": null,
+    "allowanceNote": "Italy (IRPEF) has NO fixed personal allowance subtracted before applying bands. Bands apply to gross taxable income (reddito complessivo net of deductible expenses/oneri deducibili). Tax-free outcomes are achieved instead via the no-tax area (effectively ~8,500 EUR for employment income) and detrazioni (tax credits) that reduce gross tax. So basis = gross_taxable and the first euro is nominally in the 23% band, but detrazioni typically wipe out tax up to ~8,500 EUR of employment income.",
+    "bands": [
+      { "label": "First band (23%)", "fromMajor": 0, "toMajor": 28000, "ratePct": 23 },
+      { "label": "Second band (33% from 2026; was 35% in 2025)", "fromMajor": 28000, "toMajor": 50000, "ratePct": 33 },
+      { "label": "Top band (43%)", "fromMajor": 50000, "toMajor": null, "ratePct": 43 }
+    ],
+    "taperThresholdMajor": 200000,
+    "taperNote": "No personal allowance taper (there is no personal allowance). However, Budget Law 2026 (L. 199/2025) 'sterilises' the second-band cut for high earners: taxpayers with reddito complessivo above 200,000 EUR have their 19% itemised-expense detrazioni reduced by 440 EUR, clawing back the benefit of the 35%->33% reduction (max benefit 440 EUR/year, reached at 50,000 EUR income). Separately, the general detrazioni for employment income are themselves income-tapered (they decrease as income rises and reach zero at 50,000 EUR) - see taxCredits notes.",
+    "taxCredits": [
+      {
+        "name": "Detrazione per redditi di lavoro dipendente (employment-income tax credit)",
+        "amountMajor": 1955,
+        "ratePct": null,
+        "note": "Income-tapered credit against gross IRPEF. Up to 15,000 EUR income: 1,955 EUR (min 690 EUR; 1,380 EUR for fixed-term contracts). 15,000-28,000 EUR: 1,910 EUR + 1,190 x (28,000 - income)/13,000. 28,000-50,000 EUR: 1,910 x (50,000 - income)/22,000. Above 50,000 EUR: nil. The 1,955 EUR ceiling (up from 1,880) was made structural by Budget Law 2025 (L. 207/2024), raising the no-tax area from 8,174 to ~8,500 EUR for employees (reddito escluso da imposizione)."
+      },
+      {
+        "name": "Ulteriore detrazione (extra employment credit, Budget Law 2025 wedge-cut)",
+        "amountMajor": 1000,
+        "ratePct": null,
+        "note": "Additional credit for employees with reddito complessivo 20,000-40,000 EUR: 1,000 EUR flat for 20,000-32,000 EUR; for 32,000-40,000 EUR it tapers as 1,000 x (40,000 - income)/8,000, reaching zero at 40,000 EUR. Stabilised by Budget Law 2025 (L. 207/2024) and carried into 2026."
+      },
+      {
+        "name": "Somma integrativa / taglio del cuneo fiscale (non-taxable bonus, income <= 20,000)",
+        "amountMajor": null,
+        "ratePct": 7.1,
+        "note": "For employees with reddito complessivo up to 20,000 EUR: a non-taxable cash sum equal to a percentage of employment income - 7.1% if employment income <= 8,500 EUR; 5.3% if 8,500-15,000 EUR; 4.8% if > 15,000 EUR. Paid in the payslip; reduces net burden but is technically a payment, not a tax credit."
+      },
+      {
+        "name": "Trattamento integrativo (bonus 100 euro ex-Renzi)",
+        "amountMajor": 1200,
+        "ratePct": null,
+        "note": "Up to 1,200 EUR/year non-taxable supplement for low earners with reddito complessivo up to 15,000 EUR where gross tax on employment income exceeds the employment-income detrazione; also possible 15,000-28,000 EUR under a capienza test. Stabilised by Budget Law 2025 (L. 207/2024)."
+      }
+    ],
+    "notes": "IRPEF is the national personal income tax. On top of IRPEF, regional surcharge (addizionale regionale, ~1.23%-3.33% depending on region) and municipal surcharge (addizionale comunale, up to ~0.9%) apply to taxable income - NOT modelled here (see simplifications). Bands shown are 2026 (second band 33%). For 2025 income the second band is 35%. Imposta lorda checkpoints (2026): tax at 28,000 EUR = 6,440 EUR (23%); tax at 50,000 EUR = 13,700 EUR (6,440 + 22,000 x 33%), down from 14,140 EUR under the 2025 35% band."
+  },
+  "socialSecurity": [
+    {
+      "name": "INPS IVS - employee social security (FPLD, private-sector dipendenti)",
+      "ratePct": 9.19,
+      "ceilingMajor": null,
+      "floorMajor": null,
+      "note": "Standard employee-side contribution rate to the Fondo Pensioni Lavoratori Dipendenti for 2026 is 9.19% of gross pay (employer pays the remaining 23.81%; combined IVS 33%). For most employees there is no upper ceiling - contributions are due on the full salary. The major exceptions are the +1% additional rate and the 'massimale' ceiling for post-1995 enrollees, captured as separate lines below."
+    },
+    {
+      "name": "INPS - additional 1% employee rate above first pensionable band (art. 3-ter L. 438/1992)",
+      "ratePct": 1,
+      "floorMajor": 56224,
+      "ceilingMajor": null,
+      "note": "An extra 1% (employee-side) applies to the portion of pay exceeding the 'prima fascia di retribuzione pensionabile' = 56,224 EUR/year for 2026 (was 55,448 EUR for 2025; ~4,685 EUR/month), per INPS circolare n. 6 del 30-01-2026. So employees earning above this threshold effectively pay 10.19% on the excess. Applies to schemes with employee rate below 10%."
+    },
+    {
+      "name": "INPS - contribution ceiling (massimale) for workers first enrolled from 1 Jan 1996",
+      "ratePct": 9.19,
+      "ceilingMajor": 122295,
+      "floorMajor": null,
+      "note": "For employees first enrolled in INPS on/after 1 January 1996 (fully contribution-based pension), the annual contribution base is capped at the 'massimale' = 122,295 EUR for 2026 (was 120,607 EUR for 2025), per INPS circolare n. 6 del 30-01-2026. No IVS contributions (and no pension accrual) on pay above this ceiling. Workers enrolled before 1996 have NO such ceiling."
+    }
+  ],
+  "citations": [
+    {
+      "id": "ade_irpef_aliquote",
+      "title": "Agenzia delle Entrate - Imposta sul reddito delle persone fisiche (Irpef): Aliquote e calcolo dell'Irpef",
+      "url": "https://www.agenziaentrate.gov.it/portale/imposta-sul-reddito-delle-persone-fisiche-irpef-/aliquote-e-calcolo-dell-irpef",
+      "section": "Aliquote e scaglioni",
+      "summary": "Official IRPEF bracket page. The page's live calculation table currently shows the structure 'dall'anno 2024' (up to 28,000 EUR = 23%; 28,000-50,000 EUR = 35%; over 50,000 EUR = 43%; tax at 50,000 = 13,140 + 43% on excess) and notes that the Bilancio 2026 reduced the second band from 35% to 33%. For 2026 income the bands are: up to 28,000 EUR = 23%; 28,000-50,000 EUR = 33%; over 50,000 EUR = 43% (tax at 50,000 = 13,700 EUR). Three-band structure made structural by Budget Law 2025 (L. 207/2024)."
+    },
+    {
+      "id": "gu_lb2026_l199",
+      "title": "Gazzetta Ufficiale - Legge 30 dicembre 2025, n. 199 (Legge di Bilancio 2026)",
+      "url": "https://www.gazzettaufficiale.it/eli/id/2025/12/30/25G00212/SG",
+      "section": "Bilancio di previsione dello Stato per l'anno finanziario 2026",
+      "summary": "Official text of the Budget Law 2026 (Legge 30 dicembre 2025, n. 199), published in Gazzetta Ufficiale Serie Generale n. 301 of 30 December 2025, Suppl. Ord. n. 42. Enacts the reduction of the second IRPEF band from 35% to 33% on the 28,000-50,000 EUR slice with effect from 1 January 2026, plus the 440 EUR clawback of 19% detrazioni for reddito complessivo above 200,000 EUR."
+    },
+    {
+      "id": "ade_circolare_4_2025_irpef",
+      "title": "Agenzia delle Entrate - Circolare n. 4 del 16 maggio 2025 (D.lgs. 192/2024 e Legge di Bilancio 2025 - IRPEF lavoro dipendente)",
+      "url": "https://www.agenziaentrate.gov.it/portale/documents/20143/8410823/Circolare+lavoro+dipendente+LB2025+DD+IRPEF+n.+4+del+16+maggio+2025.pdf/36979eaa-9fc5-a4ec-a7aa-136497c53f91",
+      "section": "1.1 Rimodulazione aliquote/scaglioni e detrazioni lavoro dipendente",
+      "summary": "Confirms 3 bands (23% up to 28,000; 35% 28,000-50,000; 43% over 50,000 for 2025), no-tax area raised to 8,500 EUR, employment detrazione raised to 1,955 EUR (min 690; 1,380 fixed-term, nil over 50,000), cuneo somma 7.1%/5.3%/4.8% for income up to 20,000, and ulteriore detrazione 1,000 EUR for income 20,000-32,000 tapering to nil at 40,000. Based on Budget Law 2025 (L. 207/2024)."
+    },
+    {
+      "id": "mef_lb2026",
+      "title": "MEF - Principali misure della legge di bilancio 2026",
+      "url": "https://www.mef.gov.it/focus/Principali-misure-della-legge-di-bilancio-2026/",
+      "section": "IRPEF - riduzione seconda aliquota",
+      "summary": "Budget Law 2026 (L. 199/2025) cuts the second IRPEF band from 35% to 33% on the 28,000-50,000 EUR slice, effective from tax period 2026 (first reported in 730/2027 and Redditi PF 2027). Page states: 'Riduzione della seconda aliquota dell'IRPEF - scaglione tra 28 e 50mila euro - che passa dal 35% al 33%' and 'La riduzione sara sterilizzata solo per i redditi superiori a 200.000 euro.'"
+    },
+    {
+      "id": "lavoro_lb2026",
+      "title": "Ministero del Lavoro - Legge di Bilancio 2026: le principali misure per lavoratori, imprese e famiglie",
+      "url": "https://www.lavoro.gov.it/notizie/pagine/legge-di-bilancio-2026-le-principali-misure-lavoratori-imprese-e-famiglie",
+      "section": "IRPEF e lavoro",
+      "summary": "Confirms the 35%->33% second IRPEF band reduction for 28,000-50,000 EUR income (up to 440 EUR annual saving), and various employment measures (5% substitute tax on 2026 pay-rises from contract renewals for employees earning <= 33,000 EUR in 2025, meal-voucher electronic threshold raised from 8 to 10 EUR). Identifies the law as Legge 30 dicembre 2025, n. 199."
+    },
+    {
+      "id": "inps_circolare_38_2025",
+      "title": "INPS - Circolare n. 38 del 07-02-2025 (aliquote e parametri contributivi lavoratori dipendenti)",
+      "url": "https://www.inps.it/it/it/inps-comunica/atti/circolari-messaggi-e-normativa/dettaglio.circolari-e-messaggi.2025.02.circolare-numero-38-del-07-02-2025_14820.html",
+      "section": "Aliquote contributive e massimali 2025",
+      "summary": "Sets 2025 parameters: employee IVS rate 9.19% (FPLD private sector), +1% additional employee rate above the first pensionable band of 55,448 EUR/year, and the annual contribution ceiling (massimale) of 120,607 EUR for workers first enrolled from 1996."
+    },
+    {
+      "id": "inps_circolare_6_2026",
+      "title": "INPS - Circolare n. 6 del 30-01-2026 (parametri contributivi 2026)",
+      "url": "https://www.inps.it/it/it/inps-comunica/atti/circolari-messaggi-e-normativa/dettaglio.circolari-e-messaggi.2026.01.circolare-numero-6-del-30-01-2026_15151.html",
+      "section": "Massimale e prima fascia 2026",
+      "summary": "Updates 2026 INPS parameters following ISTAT revaluation (+1.4%): contribution ceiling (massimale) 122,295 EUR for post-1995 enrollees, and first pensionable income band 56,224 EUR/year (~4,685 EUR/month) above which the +1% additional employee rate applies. Standard employee FPLD rate remains 9.19%."
+    },
+    {
+      "id": "inps_aliquote_contributive",
+      "title": "INPS - Aliquote contributive (Fondo Pensioni Lavoratori Dipendenti)",
+      "url": "https://www.inps.it/it/it/inps-comunica/diritti-e-obblighi-in-materia-di-sicurezza-sociale-nell-unione-e/per-le-imprese/aliquote-contributive.html",
+      "section": "Aliquote IVS dipendenti",
+      "summary": "Confirms the combined IVS rate for the FPLD private-sector employee is 33%, of which 23.81% is borne by the employer and 9.19% is withheld from the employee's gross pay."
+    }
+  ],
+  "disclaimers": [
+    {
+      "id": "not_advice",
+      "text": "This is a simplified model of Italian personal taxation for tooling purposes, not tax advice. Verify against Agenzia delle Entrate and INPS before relying on it."
+    },
+    {
+      "id": "year_boundary",
+      "text": "Two regimes overlap in 2026: income EARNED in 2026 uses the 33% second band (Budget Law 2026, L. 199/2025), while 2025-income returns filed during 2026 still use the 35% second band. The model uses the in-effect (2026) figures."
+    },
+    {
+      "id": "addizionali",
+      "text": "Regional and municipal surcharges (addizionali) are real additional taxes (combined often 1.5%-4%+) that are NOT included; effective rates in practice are higher than the IRPEF bands alone."
+    },
+    {
+      "id": "inps_rate_variants",
+      "text": "The 9.19% employee rate is the typical private-sector FPLD figure; actual rates vary by sector, fund, apprenticeship status, and public vs private employment (e.g. ~8.80% certain public schemes)."
+    }
+  ],
+  "simplifications": [
+    "Regional surcharge (addizionale regionale IRPEF, ~1.23%-3.33% varying by region) is NOT modelled.",
+    "Municipal surcharge (addizionale comunale IRPEF, up to ~0.9% varying by comune) is NOT modelled.",
+    "Family-based reliefs (detrazioni per familiari a carico / carico di figli, Assegno Unico) are NOT modelled.",
+    "The detrazioni shown are the employment-income (lavoro dipendente) set; separate schedules exist for pension income and self-employment - not modelled.",
+    "Substitute/flat regimes (regime forfettario for self-employed, cedolare secca on rents, 26% flat on most financial income, impatriati/new-resident regimes) are NOT modelled.",
+    "The over-200,000 EUR detrazione clawback (440 EUR) and the 19%-detrazioni income limits are noted but not computed.",
+    "INPS rate is the standard private-sector employee FPLD rate; sector/fund-specific variations, apprenticeship reductions, and TFR are not modelled.",
+    "No church tax in Italy in the German sense; the 8x1000/5x1000 allocation of IRPEF is a designation, not an extra tax - not modelled.",
+    "No family-quotient/splitting system (Italy taxes individuals) - correctly individual, but joint-optimisation reliefs are not modelled."
+  ],
+  "confidence": "high",
+  "sourcesVerifiedAgainst": [
+    "agenziaentrate.gov.it",
+    "mef.gov.it",
+    "lavoro.gov.it",
+    "inps.it",
+    "gazzettaufficiale.it"
+  ]
+}

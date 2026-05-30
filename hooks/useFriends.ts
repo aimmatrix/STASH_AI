@@ -132,6 +132,8 @@ export async function findUserByUsername(username: string): Promise<FindUserResu
 export interface UserSearchHit {
     user_id: string;
     username: string;
+    /** User's chosen display nickname, when set. Searchable + shown in the dropdown. */
+    nickname?: string | null;
     full_name: string | null;
     avatar_url?: string | null;
     relationship: FindUserRelationship;

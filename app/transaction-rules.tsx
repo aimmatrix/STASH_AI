@@ -6,8 +6,8 @@
 // time, so a freshly-created rule starts working on the NEXT transaction.
 // "Apply to past transactions" runs a client-side UPDATE that covers history.
 
-import { Stack, useRouter } from 'expo-router';
-import { safeGoBack } from '../lib/navigation';
+import { Stack } from 'expo-router';
+import { HOME_ROUTE, safeGoBack } from '../lib/navigation';
 import { ArrowLeft, Plus, Sparkles, Trash2, X } from 'lucide-react-native';
 import { useMemo, useState } from 'react';
 import { TidyUpSheet } from '../components/TidyUpSheet';
@@ -62,7 +62,6 @@ const EMPTY_FORM: RuleFormState = {
 };
 
 export default function TransactionRulesScreen() {
-    const router = useRouter();
     const {
         rules,
         categories,
@@ -152,7 +151,7 @@ export default function TransactionRulesScreen() {
                 const catName = categories.find(c => c.id === form.categoryId)?.name ?? null;
                 const ruleForApply: TransactionRule = {
                     ...saved,
-                    category_name: catName ?? saved.category_name ?? null,
+                    category_name: catName ?? saved.category_name ?? undefined,
                 };
                 const updated = await applyRuleToHistory(ruleForApply);
                 Alert.alert(
@@ -225,7 +224,7 @@ export default function TransactionRulesScreen() {
         <SafeAreaView style={styles.container} edges={['top']}>
             <Stack.Screen options={{ headerShown: false }} />
             <View style={styles.header}>
-                <Pressable onPress={() => safeGoBack(router)} hitSlop={10} style={styles.backBtn} accessibilityRole="button" accessibilityLabel="Go back">
+                <Pressable onPress={() => safeGoBack(HOME_ROUTE)} hitSlop={10} style={styles.backBtn} accessibilityRole="button" accessibilityLabel="Go back">
                     <ArrowLeft size={22} color={COLORS.text} />
                 </Pressable>
                 <Text style={styles.headerTitle}>Categorisation Rules</Text>

@@ -1,0 +1,136 @@
+{
+  "code": "AE",
+  "name": "United Arab Emirates",
+  "currency": "AED",
+  "flag": "🇦🇪",
+  "taxYearLabel": "2026",
+  "taxYearStatus": "current_in_effect",
+  "taxYearNote": "The UAE imposes no personal income tax, so there is no annual personal income tax year for individuals. Indirect/business taxes (VAT, corporate tax) operate on a calendar-year / financial-year basis. Figures shown are those in effect as of 2026-05-30. Corporate tax took effect for financial years starting on or after 1 June 2023; VAT has applied since 1 January 2018. Note: circulated reports of a new UAE personal income tax taking effect 1 January 2026 are NOT supported by any official source — the only confirmed 2026 federal tax changes are VAT amendments (Federal Decree-Law No. 16 of 2025), Tax Procedures Law amendments (Federal Decree-Law No. 17 of 2025), and revised Federal Tax Authority service fees; none introduce personal income tax.",
+  "incomeTax": {
+    "type": "none",
+    "basis": "na",
+    "personalAllowanceMajor": null,
+    "bands": [],
+    "taperThresholdMajor": null,
+    "taperNote": null,
+    "taxCredits": [],
+    "notes": "The UAE levies NO personal income tax on individuals. There are no income tax bands, no personal allowance, no standard deduction, and no tax credits, because salary, wages and other employment income of natural persons are entirely outside the tax net. The UAE government's official portal states the UAE 'does not levy income tax on individuals,' and PwC's UAE tax summary confirms 'There is currently no personal income tax in the United Arab Emirates.' Instead the UAE relies on a 5% Value Added Tax (since 1 Jan 2018) and excise tax on health-harmful goods. A federal Corporate Tax (effective for financial years starting on or after 1 June 2023) taxes BUSINESS profit only: 0% on taxable income up to AED 375,000 and 9% above AED 375,000. This corporate tax can reach a natural person, but ONLY in respect of income from a Business or Business Activity conducted in the UAE, and only where that person's business turnover exceeds AED 1,000,000 in a Gregorian calendar year. Income from wages/salary (employment), personal investment income and personal real-estate investment income of a natural person is explicitly NOT subject to Corporate Tax. There is no individual/personal income tax of any kind."
+  },
+  "socialSecurity": [
+    {
+      "name": "GPSSA pension & social security - employee contribution (legacy, Federal Law No. 7 of 1999)",
+      "ratePct": 5,
+      "ceilingMajor": 300000,
+      "floorMajor": null,
+      "note": "Applies ONLY to UAE/Emirati nationals (and, via reciprocal GCC arrangements, GCC nationals) who were registered before 31 Oct 2023, primarily in the government sector. Total contribution is 20% of the contribution-account salary: employee 5%, employer 15% (government sector); in the private sector the employer pays 12.5% and the UAE government additionally pays 2.5% on the employer's behalf to support Emiratisation (so the total remains 20%). The contribution-account salary (basic salary plus cost-of-living, social and housing allowances) is capped at AED 300,000 per month for government-sector Emiratis; the private-sector cap under this 1999 law is AED 50,000 per month. EXPATRIATE (non-GCC) workers pay NO social security contributions at all - they instead receive an end-of-service gratuity (21 days' pay per year for the first 5 years, 30 days' pay per year thereafter)."
+    },
+    {
+      "name": "GPSSA pension & social security - employee contribution (new entrants, Federal Decree-Law No. 57 of 2023)",
+      "ratePct": 11,
+      "ceilingMajor": 70000,
+      "floorMajor": 3000,
+      "note": "Applies to UAE/Emirati nationals (and reciprocally GCC nationals) who joined the labour market for the first time on or after 31 Oct 2023. Total contribution is 26% of the contribution-account salary: employee 11%, employer 15%. For private-sector Emiratis whose contribution-account salary is below AED 20,000 the UAE government bears 2.5% of the employer's share as Emiratisation support (the employer then pays 12.5%). The monthly contribution-account salary for private-sector Emiratis is floored at AED 3,000 and capped at AED 70,000 (raised from the previous AED 50,000 cap); the government-sector cap under this law is AED 100,000. Again, EXPATRIATE (non-GCC) workers are NOT covered and pay nothing; they receive end-of-service gratuity instead."
+    }
+  ],
+  "citations": [
+    {
+      "id": "uae_income_tax_individuals",
+      "title": "Income tax - The Official Portal of the UAE Government",
+      "url": "https://u.ae/en/information-and-services/finance-and-investment/taxation/other-taxes/income-tax",
+      "section": "Other taxes > Income tax",
+      "summary": "The UAE Federal Government's official portal states that the UAE does not levy income tax on individuals. There is no personal income tax, no bands, and no personal allowance for natural persons."
+    },
+    {
+      "id": "uae_taxation_overview",
+      "title": "Taxation - The Official Platform of the UAE Government",
+      "url": "https://u.ae/en/information-and-services/finance-and-investment/taxation",
+      "section": "Finance and investment > Taxation",
+      "summary": "Confirms the UAE does not levy income tax on individuals; instead it levies 5% VAT on goods and services (borne by the end consumer), excise tax on health-harmful goods, and corporate tax. No personal income tax exists."
+    },
+    {
+      "id": "pwc_uae_individual_income_tax",
+      "title": "United Arab Emirates - Individual - Taxes on personal income (PwC Worldwide Tax Summaries)",
+      "url": "https://taxsummaries.pwc.com/united-arab-emirates/individual/taxes-on-personal-income",
+      "section": "Individual > Taxes on personal income",
+      "summary": "States 'There is currently no personal income tax in the United Arab Emirates' and that there are no individual tax registration or reporting obligations. Confirms (as of 2026) no new personal income tax has been introduced for individuals."
+    },
+    {
+      "id": "uae_vat_mof",
+      "title": "Value Added Tax (VAT) - UAE Ministry of Finance",
+      "url": "https://mof.gov.ae/en/public-finance/tax/vat/",
+      "section": "Public finance > Tax > VAT",
+      "summary": "VAT was introduced across the UAE on 1 January 2018 at a standard rate of 5%. Mandatory registration threshold is AED 375,000 of taxable supplies and imports; voluntary registration threshold is AED 187,500."
+    },
+    {
+      "id": "uae_corporate_tax_natural_person",
+      "title": "Basis of Taxation - Natural Person (Federal Tax Authority)",
+      "url": "https://tax.gov.ae/en/taxes/corporate.tax/corporate.tax.topics/basis.of.taxation.natural.person.aspx",
+      "section": "Corporate Tax Topics > Basis of Taxation - Natural Person",
+      "summary": "Corporate Tax (0% up to AED 375,000 taxable income, 9% above) applies to a natural person only on income from a Business or Business Activity in the UAE, and only where turnover exceeds AED 1,000,000 per calendar year. Wages/salary, personal investment income and personal real-estate investment income are NOT subject to Corporate Tax."
+    },
+    {
+      "id": "uae_corporate_tax_mof_intro",
+      "title": "The Ministry of Finance announces the introduction of a Corporate Tax in the UAE",
+      "url": "https://mof.gov.ae/en/news/the-ministry-of-finance-announces-the-introduction-of-a-corporate-tax-in-the-uae/",
+      "section": "News > Corporate Tax announcement",
+      "summary": "Corporate Tax is levied at a headline rate of 9% on taxable income exceeding AED 375,000, with a 0% rate on taxable income up to AED 375,000. It is a business tax, not a personal income tax, and applies to financial years starting on or after 1 June 2023."
+    },
+    {
+      "id": "uae_gpssa_citizens_pension",
+      "title": "Pensions and social security for UAE citizens - The Official Platform of the UAE Government",
+      "url": "https://u.ae/en/information-and-services/jobs/working-in-uae-government-sector/pensions-and-social-security-for-uae-citizens",
+      "section": "Jobs > Working in UAE government sector > Pensions and social security",
+      "summary": "Under Federal Law No. 7 of 1999 the total GPSSA contribution is 20% of the contribution-account salary: employee 5%, employer 15% (government sector) or 12.5% (private sector) plus 2.5% government support in the private sector. The contribution-account salary for government-sector Emiratis is capped at AED 300,000; the private-sector cap was AED 50,000. Applies to UAE nationals (and GCC nationals); expatriates are not covered."
+    },
+    {
+      "id": "uae_gpssa_law57_features",
+      "title": "GPSSA reviews the most prominent features of Federal Law No. (57) of 2023 - General Pension and Social Security Authority",
+      "url": "https://www.gpssa.gov.ae/pages/en/media-center/news/gpssa-reviews-most-prominent-features-federal-law-no-57-2023",
+      "section": "GPSSA Media Center > News",
+      "summary": "Under Federal Decree-Law No. 57 of 2023 (new entrants from 31 Oct 2023) the total contribution is 26%: employee 11%, employer 15%. For private-sector Emiratis earning below AED 20,000, the government bears 2.5% of the employer's share (employer then pays 12.5%). The private-sector contribution-account salary ranges between AED 3,000 (floor) and AED 70,000 (cap, raised from AED 50,000); government-sector cap is AED 100,000."
+    },
+    {
+      "id": "uae_expat_no_pension",
+      "title": "Pension schemes for expatriate workers in private and government sectors - UAE Government Portal",
+      "url": "https://u.ae/en/information-and-services/moving-to-the-uae/expatriates-working-in-the-uae/pension-schemes-for-expatriate-workers",
+      "section": "Moving to the UAE > Expatriates working in the UAE > Pension schemes",
+      "summary": "There are no pension/social security schemes for expatriate (non-GCC) workers in the UAE. Expatriates pay no social-security contributions; instead they receive an end-of-service gratuity based on years of service (21 days' pay per year for years 1-5, 30 days' pay per year thereafter)."
+    }
+  ],
+  "disclaimers": [
+    {
+      "id": "no_personal_income_tax",
+      "text": "The UAE has NO personal income tax on individuals. There is no salary tax, no income tax bands, no personal allowance, and no tax credits for individuals. Net pay equals gross pay for the vast majority of residents (expatriates), aside from any voluntary deductions. Reports of a UAE personal income tax starting 1 January 2026 are unverified and contradicted by official sources."
+    },
+    {
+      "id": "social_security_only_nationals",
+      "text": "Mandatory social-security (GPSSA pension) contributions apply ONLY to UAE/Emirati nationals and, reciprocally, to GCC nationals. Expatriate (non-GCC) employees - the large majority of the UAE workforce - pay no social-security contributions and instead receive an end-of-service gratuity."
+    },
+    {
+      "id": "corporate_tax_not_personal",
+      "text": "The 9% Corporate Tax is a business tax, not a personal income tax. It can touch a self-employed natural person only on business income above an AED 1,000,000 annual turnover, and never on employment salary, personal investment income, or personal real-estate income."
+    },
+    {
+      "id": "not_tax_advice",
+      "text": "This is a simplified policy model for general guidance, not tax advice. Free-zone regimes, specific exemptions, double-tax treaties, and individual circumstances can change outcomes. Confirm with the Federal Tax Authority (tax.gov.ae) or a qualified adviser."
+    }
+  ],
+  "simplifications": [
+    "Does not model the 9% federal Corporate Tax for self-employed natural persons whose UAE business turnover exceeds AED 1,000,000 per calendar year (0% up to AED 375,000 taxable income, 9% above) - this is a business tax, not personal income tax.",
+    "Does not model VAT (5% standard rate) or excise tax (on tobacco, energy drinks, carbonated and sweetened beverages), which are indirect consumption taxes borne when spending, not levied on income.",
+    "Does not model the two distinct GPSSA contribution regimes in granular detail (Federal Law No. 7 of 1999 for pre-31-Oct-2023 registrants vs Federal Decree-Law No. 57 of 2023 for new entrants), nor emirate/sector-specific GPSSA variations (e.g. the AED 100,000 government-sector cap vs the AED 70,000 private-sector cap under the 2023 law) or separate Abu Dhabi (ADPF) pension fund rules.",
+    "Does not model GCC reciprocal social-insurance arrangements, under which a GCC national working in the UAE is insured under their home country's scheme with the UAE employer matching the UAE employer share.",
+    "Does not model end-of-service gratuity for expatriates (21/30 days' pay per year of service) or the voluntary alternative end-of-service savings scheme, which substitute for a pension but are an employer obligation, not a payroll tax.",
+    "Does not model any state/emirate-level personal income tax, family-quotient splitting, church tax, or local surcharges - none of these exist for individuals in the UAE.",
+    "Does not model municipality/housing fees (e.g. Dubai housing fee on rented property, tourism/hotel fees), which are local charges, not income tax."
+  ],
+  "sourcesVerifiedAgainst": [
+    "u.ae (UAE Government Official Portal)",
+    "tax.gov.ae (UAE Federal Tax Authority)",
+    "mof.gov.ae (UAE Ministry of Finance)",
+    "gpssa.gov.ae (UAE General Pension and Social Security Authority)",
+    "taxsummaries.pwc.com (PwC Worldwide Tax Summaries - corroborating)"
+  ],
+  "confidence": "high",
+  "flag": "no_personal_income_tax"
+}

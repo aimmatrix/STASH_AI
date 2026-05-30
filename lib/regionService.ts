@@ -49,9 +49,12 @@ async function getUserOverride(): Promise<string | null> {
 
 async function getServerProfileRegion(): Promise<string | null> {
     try {
-        const { data: userData, error: userError } = await supabase.auth.getUser();
-        const user = userData.user;
-        if (userError || !user) return null;
+        // getSession() reads the cached session (no network round-trip). resolveRegion
+        // runs on every auth state change and currency change, so avoiding getUser()'s
+        // server validation here removes a recurring RTT. We only need user.id.
+        const { data: { session } } = await supabase.auth.getSession();
+        const user = session?.user;
+        if (!user) return null;
 
         const { data, error } = await supabase
             .from('profiles')

@@ -4,14 +4,14 @@
 // (#111827), card surface (#1F2937, radius 16, padding 20), title 28/700,
 // muted subtitle, and the same emerald primary actions.
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
     ActivityIndicator,
     Alert,
+    FlatList,
     Image,
     Pressable,
     RefreshControl,
-    ScrollView,
     StyleSheet,
     Text,
     TextInput,
@@ -63,6 +63,53 @@ function Avatar({ username, avatarUrl }: { username: string; avatarUrl?: string 
     );
 }
 
+type FriendItem = ReturnType<typeof useFriends>['data']['friends'][number];
+
+// Memoized friend row so the friends FlatList virtualizes off-screen rows and
+// typing in the search box (which re-renders the header) does NOT re-render the
+// friend list — only the row whose busy state changes reconciles.
+const FriendRow = memo(function FriendRow({
+    row,
+    isBusy,
+    onRemove,
+}: {
+    row: FriendItem;
+    isBusy: boolean;
+    onRemove: (friendUserId: string, username: string) => void;
+}) {
+    // Nickname (or best available display name) on top, @username on the bottom.
+    // Skip the top line if it would just duplicate the username.
+    const topName = resolveDisplayName(row, '').trim();
+    const showTop = !!topName && topName.toLowerCase() !== row.username.toLowerCase();
+    return (
+        <View style={styles.card}>
+            <View style={styles.cardRow}>
+                <Avatar username={row.username} avatarUrl={row.avatar_url} />
+                <View style={{ flex: 1 }}>
+                    {showTop ? (
+                        <>
+                            <Text style={styles.itemTitle}>{topName}</Text>
+                            <Text style={styles.itemSubtle}>@{row.username}</Text>
+                        </>
+                    ) : (
+                        <Text style={styles.itemTitle}>@{row.username}</Text>
+                    )}
+                </View>
+                <Pressable
+                    onPress={() => onRemove(row.user_id, row.username)}
+                    disabled={isBusy}
+                    hitSlop={8}
+                    style={({ pressed }) => [styles.iconBtnGhost, pressed && styles.pressed]}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Remove ${row.username} from friends`}
+                >
+                    <UserMinus size={18} color={TEXT_MUTED_LIGHT} />
+                </Pressable>
+            </View>
+        </View>
+    );
+});
+
 export default function FriendsScreen() {
     const { data, loading, error, refresh } = useFriends();
     const [query, setQuery] = useState('');
@@ -76,6 +123,19 @@ export default function FriendsScreen() {
     const incomingCount = data.incoming_pending.length;
     const trimmedQuery = query.trim();
     const dropdownOpen = trimmedQuery.length > 0;
+
+    // The RPC returns one row per user, but guard the render against any duplicate
+    // (e.g. a transient state) by keying on user_id — and when a dupe exists, keep
+    // the entry that carries a nickname so each person always renders once with
+    // their nickname on top and @username beneath.
+    const visibleHits = useMemo(() => {
+        const byId = new Map<string, UserSearchHit>();
+        for (const hit of searchHits) {
+            const existing = byId.get(hit.user_id);
+            if (!existing || (!existing.nickname && hit.nickname)) byId.set(hit.user_id, hit);
+        }
+        return Array.from(byId.values());
+    }, [searchHits]);
 
     // Debounced typeahead — every keystroke triggers a fresh prefix search
     // 200 ms after the last change. A monotonically-increasing token guards
@@ -211,13 +271,25 @@ export default function FriendsScreen() {
         );
     };
 
+    const renderFriend = useCallback(({ item: row }: { item: FriendItem }) => (
+        <FriendRow row={row} isBusy={busyId === row.user_id} onRemove={handleRemoveFriend} />
+    ), [busyId, handleRemoveFriend]);
+
     return (
-        <ScrollView
+        <FlatList
             style={styles.container}
             contentContainerStyle={styles.content}
             keyboardShouldPersistTaps="handled"
             refreshControl={<RefreshControl refreshing={loading} onRefresh={refresh} tintColor={ACCENT} colors={[ACCENT]} />}
-        >
+            data={data.friends}
+            keyExtractor={(row) => row.request_id}
+            renderItem={renderFriend}
+            removeClippedSubviews
+            initialNumToRender={10}
+            maxToRenderPerBatch={10}
+            windowSize={11}
+            ListHeaderComponent={
+                <View style={{ gap: 16 }}>
             <View style={styles.header}>
                 <Text style={styles.title}>Friends</Text>
                 <Text style={styles.subtitle}>Add friends to share goals and split bills together.</Text>
@@ -231,10 +303,10 @@ export default function FriendsScreen() {
                     onChangeText={handleSearchChange}
                     autoCapitalize="none"
                     autoCorrect={false}
-                    placeholder="Start typing a username…"
+                    placeholder="Start typing a username or nickname…"
                     placeholderTextColor="#6B7280"
                     style={styles.searchInput}
-                    accessibilityLabel="Search by username"
+                    accessibilityLabel="Search by username or nickname"
                 />
                 {searching ? (
                     <ActivityIndicator size="small" color={TEXT_MUTED_LIGHT} />
@@ -253,32 +325,44 @@ export default function FriendsScreen() {
             {/* Dropdown — attached visually to the search bar */}
             {dropdownOpen ? (
                 <View style={styles.dropdown}>
-                    {searching && searchHits.length === 0 ? (
+                    {searching && visibleHits.length === 0 ? (
                         <View style={styles.dropdownEmpty}>
                             <ActivityIndicator color={TEXT_MUTED_LIGHT} size="small" />
                             <Text style={styles.dropdownEmptyText}>Looking up…</Text>
                         </View>
-                    ) : searchHits.length === 0 ? (
+                    ) : visibleHits.length === 0 ? (
                         <View style={styles.dropdownEmpty}>
                             <Text style={styles.dropdownEmptyText}>
-                                No users matching @{trimmedQuery}.
+                                No users matching “{trimmedQuery}”.
                             </Text>
                         </View>
                     ) : (
-                        searchHits.map((hit, idx) => (
+                        visibleHits.map((hit, idx) => (
                             <View
                                 key={hit.user_id}
                                 style={[
                                     styles.dropdownRow,
-                                    idx < searchHits.length - 1 && styles.dropdownRowDivider,
+                                    idx < visibleHits.length - 1 && styles.dropdownRowDivider,
                                 ]}
                             >
                                 <Avatar username={hit.username} avatarUrl={hit.avatar_url} />
                                 <View style={{ flex: 1 }}>
-                                    <Text style={styles.itemTitle}>@{hit.username}</Text>
-                                    {hit.full_name ? (
-                                        <Text style={styles.itemSubtle}>{hit.full_name}</Text>
-                                    ) : null}
+                                    {/* Lead with the nickname when it's set and differs from the
+                                        @username (so a nickname-matched hit reads clearly); else
+                                        fall back to @username + full name. */}
+                                    {hit.nickname && hit.nickname.trim().toLowerCase() !== hit.username.toLowerCase() ? (
+                                        <>
+                                            <Text style={styles.itemTitle}>{hit.nickname.trim()}</Text>
+                                            <Text style={styles.itemSubtle}>@{hit.username}</Text>
+                                        </>
+                                    ) : (
+                                        <>
+                                            <Text style={styles.itemTitle}>@{hit.username}</Text>
+                                            {hit.full_name ? (
+                                                <Text style={styles.itemSubtle}>{hit.full_name}</Text>
+                                            ) : null}
+                                        </>
+                                    )}
                                 </View>
                                 {renderHitAction(hit)}
                             </View>
@@ -348,8 +432,9 @@ export default function FriendsScreen() {
                 )
             ) : null}
 
-            {/* Friends list */}
-            {data.friends.length === 0 ? (
+                </View>
+            }
+            ListEmptyComponent={
                 <View style={styles.emptyState}>
                     <Text style={styles.emptyEmoji}>👯</Text>
                     <Text style={styles.emptyTitle}>No friends yet</Text>
@@ -357,44 +442,9 @@ export default function FriendsScreen() {
                         Search a username above to send your first friend request.
                     </Text>
                 </View>
-            ) : (
-                <View style={styles.cardList}>
-                    {data.friends.map((row) => {
-                        // Nickname (or best available display name) on top, @username on
-                        // the bottom. Skip the top line if it would just duplicate the
-                        // username (i.e. user has no nickname / full_name).
-                        const topName = resolveDisplayName(row, '').trim();
-                        const showTop = !!topName && topName.toLowerCase() !== row.username.toLowerCase();
-                        return (
-                        <View key={row.request_id} style={styles.card}>
-                            <View style={styles.cardRow}>
-                                <Avatar username={row.username} avatarUrl={row.avatar_url} />
-                                <View style={{ flex: 1 }}>
-                                    {showTop ? (
-                                        <>
-                                            <Text style={styles.itemTitle}>{topName}</Text>
-                                            <Text style={styles.itemSubtle}>@{row.username}</Text>
-                                        </>
-                                    ) : (
-                                        <Text style={styles.itemTitle}>@{row.username}</Text>
-                                    )}
-                                </View>
-                                <Pressable
-                                    onPress={() => handleRemoveFriend(row.user_id, row.username)}
-                                    disabled={busyId === row.user_id}
-                                    hitSlop={8}
-                                    style={({ pressed }) => [styles.iconBtnGhost, pressed && styles.pressed]}
-                                    accessibilityRole="button"
-                                    accessibilityLabel={`Remove ${row.username} from friends`}
-                                >
-                                    <UserMinus size={18} color={TEXT_MUTED_LIGHT} />
-                                </Pressable>
-                            </View>
-                        </View>
-                        );
-                    })}
-                </View>
-            )}
+            }
+            ListFooterComponent={
+                <View style={{ gap: 16 }}>
 
             {/* Outgoing pending */}
             {data.outgoing_pending.length > 0 ? (
@@ -425,8 +475,10 @@ export default function FriendsScreen() {
                 </View>
             ) : null}
 
-            {error ? <Text style={styles.errorText}>{error}</Text> : null}
-        </ScrollView>
+                {error ? <Text style={styles.errorText}>{error}</Text> : null}
+                </View>
+            }
+        />
     );
 }
 

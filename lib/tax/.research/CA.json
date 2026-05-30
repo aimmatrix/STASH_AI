@@ -1,0 +1,136 @@
+{
+  "code": "CA",
+  "name": "Canada",
+  "currency": "CAD",
+  "flag": "🇨🇦",
+  "taxYearLabel": "2026",
+  "taxYearStatus": "current_in_effect",
+  "taxYearNote": "Federal figures for the 2026 calendar tax year (in effect as of 2026-05-30). Thresholds are indexed 2.0% over 2025. The lowest federal rate was reduced to 14% effective 1 January 2026 (down from 15%). Provincial/territorial income tax is NOT modelled here.",
+  "incomeTax": {
+    "type": "progressive",
+    "basis": "above_allowance",
+    "personalAllowanceMajor": 16452,
+    "allowanceNote": "Federal Basic Personal Amount, approximated as a tax-free allowance (actually a non-refundable credit applied at the lowest 14% rate). Tapers for high incomes.",
+    "taperThresholdMajor": 181440,
+    "taperNote": "The maximum BPA of $16,452 applies up to net income of $181,440. Above this it is reduced linearly (the $1,623 enhancement portion is withdrawn) down to the base BPA of $14,829 at net income of $258,482 and above. Because the BPA is actually a credit at 14%, modelling it as a deduction is an approximation; the withdrawal of the enhancement effectively raises the marginal rate in the $181,440-$258,482 band by ~0.29 points (to ~29.29%), which is also not modelled.",
+    "bands": [
+      { "label": "14% basic rate", "fromMajor": 0, "toMajor": 58523, "ratePct": 14 },
+      { "label": "20.5% rate", "fromMajor": 58523, "toMajor": 117045, "ratePct": 20.5 },
+      { "label": "26% rate", "fromMajor": 117045, "toMajor": 181440, "ratePct": 26 },
+      { "label": "29% rate", "fromMajor": 181440, "toMajor": 258482, "ratePct": 29 },
+      { "label": "33% top rate", "fromMajor": 258482, "toMajor": null, "ratePct": 33 }
+    ],
+    "taxCredits": [],
+    "notes": "Federal income tax only. Bands are applied to taxable income; bracket boundaries are $58,523 / $117,045 / $181,440 / $258,482 (indexed 2.0% over 2025). The lowest rate is 14% for 2026 (reduced from 15% effective 1 January 2026). The Basic Personal Amount is legally a 14% non-refundable credit, NOT a deduction; here it is approximated as a tax-free allowance ($16,452 max, tapering to $14,829), which slightly understates tax for incomes where the BPA credit value differs from the allowance value. Provincial/territorial income tax is excluded and adds materially to the real total."
+  },
+  "socialSecurity": [
+    {
+      "name": "CPP (base)",
+      "ratePct": 5.95,
+      "floorMajor": 3500,
+      "ceilingMajor": 74600,
+      "note": "Employee Canada Pension Plan base + first-additional contribution at 5.95% on pensionable earnings between the $3,500 basic exemption and the Year's Maximum Pensionable Earnings (YMPE) of $74,600 for 2026. Maximum employee contribution $4,230.45. Employer matches; self-employed pay both halves (11.90%)."
+    },
+    {
+      "name": "CPP2",
+      "ratePct": 4,
+      "floorMajor": 74600,
+      "ceilingMajor": 85000,
+      "note": "Second additional CPP (CPP2) at 4% on earnings between the YMPE ($74,600) and the Year's Additional Maximum Pensionable Earnings (YAMPE / second ceiling) of $85,000 for 2026. Maximum employee CPP2 contribution $416.00. Employer matches; self-employed pay 8%."
+    },
+    {
+      "name": "Employment Insurance (EI)",
+      "ratePct": 1.63,
+      "floorMajor": null,
+      "ceilingMajor": 68900,
+      "note": "Employee EI premium rate $1.63 per $100 (1.63%) of insurable earnings up to the 2026 maximum insurable earnings of $68,900. Maximum annual employee premium $1,123.07. Quebec rate differs ($1.30 per $100, max ~$895.70, due to the QPIP reduction) and is not modelled."
+    }
+  ],
+  "citations": [
+    {
+      "id": "federal_income_tax_rates",
+      "title": "Tax rates and income brackets for individuals - Canada.ca (CRA)",
+      "url": "https://www.canada.ca/en/revenue-agency/services/tax/individuals/frequently-asked-questions-individuals/canadian-income-tax-rates-individuals-current-previous-years.html",
+      "section": "Federal tax rates for 2026",
+      "summary": "2026 federal marginal rates and thresholds: 14% on first $58,523; 20.5% on $58,523-$117,045; 26% on $117,045-$181,440; 29% on $181,440-$258,482; 33% above $258,482. Lowest rate reduced to 14% effective 1 Jan 2026; thresholds indexed 2.0%."
+    },
+    {
+      "id": "payroll_deductions_formulas_t4127",
+      "title": "Payroll Deductions Formulas (T4127) - 122nd Edition Effective January 1, 2026 - Canada.ca (CRA)",
+      "url": "https://www.canada.ca/en/revenue-agency/services/forms-publications/payroll/t4127-payroll-deductions-formulas/t4127-jan/t4127-jan-payroll-deductions-formulas-computer-programs.html",
+      "section": "Federal income tax rates and thresholds; Basic Personal Amount (BPAF)",
+      "summary": "Confirms 2026 federal bracket thresholds and rates and the federal Basic Personal Amount: maximum $16,452, base/minimum $14,829, reduced over net income $181,440 to $258,482 (federal indexing factor 2.0%)."
+    },
+    {
+      "id": "basic_personal_amount",
+      "title": "TD1 Personal Tax Credits Return / CRA Basic Personal Amount 2026 - Canada.ca",
+      "url": "https://www.canada.ca/en/revenue-agency/services/tax/businesses/topics/payroll/payroll-deductions-contributions/income-tax/reducing-remuneration-subject-income-tax.html",
+      "section": "Federal Basic Personal Amount for 2026",
+      "summary": "2026 federal Basic Personal Amount: full $16,452 for net income up to $181,440, reduced to a floor of $14,829 at net income of $258,482 and above. Claimed as a non-refundable tax credit at the 14% rate."
+    },
+    {
+      "id": "cpp_contribution_rates",
+      "title": "CPP contribution rates, maximums and exemptions - Canada.ca (CRA)",
+      "url": "https://www.canada.ca/en/revenue-agency/services/tax/businesses/topics/payroll/payroll-deductions-contributions/canada-pension-plan-cpp/cpp-contribution-rates-maximums-exemptions.html",
+      "section": "2026 CPP rates and maximums",
+      "summary": "2026 base CPP employee rate 5.95%; basic exemption $3,500; YMPE $74,600; maximum employee contribution $4,230.45 (employer matches; self-employed 11.90%)."
+    },
+    {
+      "id": "cpp2_contribution_rates",
+      "title": "Second additional CPP (CPP2) contribution rates and maximums - Canada.ca (CRA)",
+      "url": "https://www.canada.ca/en/revenue-agency/services/tax/businesses/topics/payroll/calculating-deductions/making-deductions/second-additional-cpp-contribution-rates-maximums.html",
+      "section": "2026 CPP2 rates and maximums",
+      "summary": "2026 CPP2 employee rate 4% on earnings between the YMPE ($74,600) and the YAMPE second ceiling ($85,000); maximum employee CPP2 contribution $416.00."
+    },
+    {
+      "id": "ei_premium_rates",
+      "title": "EI premium rates and maximums - Canada.ca (CRA)",
+      "url": "https://www.canada.ca/en/revenue-agency/services/tax/businesses/topics/payroll/payroll-deductions-contributions/employment-insurance-ei/ei-premium-rates-maximums.html",
+      "section": "2026 EI rates and maximum insurable earnings",
+      "summary": "2026 EI employee premium rate $1.63 per $100 (1.63%); maximum insurable earnings $68,900; maximum annual employee premium $1,123.07. Quebec employee rate $1.30 per $100 (differs due to QPIP)."
+    },
+    {
+      "id": "ei_max_insurable_earnings_notice",
+      "title": "Employment Insurance - Important notice about maximum insurable earnings for 2026 - Canada.ca (ESDC/CEIC)",
+      "url": "https://www.canada.ca/en/employment-social-development/programs/ei/ei-list/ei-employers/premium-reduction-program/2026-maximum-insurable-earnings.html",
+      "section": "2026 Maximum Insurable Earnings",
+      "summary": "CEIC set the 2026 maximum insurable earnings at $68,900 (up from $65,700 in 2025) and the employee premium rate at $1.63 per $100 of insurable earnings."
+    }
+  ],
+  "disclaimers": [
+    {
+      "id": "federal_only",
+      "text": "Estimates exclude provincial/territorial income tax, which varies by province and can add materially to the total (e.g. Ontario, Quebec, BC, Alberta each have their own rates, brackets and basic personal amounts)."
+    },
+    {
+      "id": "bpa_credit_approximation",
+      "text": "The federal Basic Personal Amount is legally a non-refundable tax credit applied at 14%, not a deduction. Modelling it as a tax-free allowance is an approximation that may slightly mis-state tax, especially for higher earners where the BPA is reduced."
+    },
+    {
+      "id": "quebec_differences",
+      "text": "Quebec residents have materially different deductions: QPP replaces CPP, QPIP applies, and the EI rate is lower ($1.30 per $100). Quebec also collects its own provincial income tax. None of these Quebec-specific differences are modelled."
+    },
+    {
+      "id": "not_advice",
+      "text": "This is an estimate for guidance only, not tax advice. Confirm figures with the CRA or a qualified tax professional."
+    }
+  ],
+  "simplifications": [
+    "Provincial/territorial income tax not modelled (federal only)",
+    "BPA modelled as a tax-free allowance rather than a 14% non-refundable credit",
+    "BPA high-income taper and the resulting ~29.29% effective marginal rate in the $181,440-$258,482 band approximated/not fully modelled",
+    "Quebec QPP/QPIP differences and lower Quebec EI rate not modelled",
+    "Other non-refundable credits (Canada Employment Amount, age, pension, etc.) not modelled",
+    "CPP/CPP2 and EI shown at employee rates only; employer contributions and self-employed doubling not modelled",
+    "Self-employed CPP (11.90% base + 8% CPP2) and the absence of EI for most self-employed not modelled"
+  ],
+  "confidence": "high",
+  "sourcesVerifiedAgainst": [
+    "https://www.canada.ca/en/revenue-agency/services/tax/individuals/frequently-asked-questions-individuals/canadian-income-tax-rates-individuals-current-previous-years.html",
+    "https://www.canada.ca/en/revenue-agency/services/forms-publications/payroll/t4127-payroll-deductions-formulas/t4127-jan/t4127-jan-payroll-deductions-formulas-computer-programs.html",
+    "https://www.canada.ca/en/revenue-agency/services/tax/businesses/topics/payroll/payroll-deductions-contributions/canada-pension-plan-cpp/cpp-contribution-rates-maximums-exemptions.html",
+    "https://www.canada.ca/en/revenue-agency/services/tax/businesses/topics/payroll/calculating-deductions/making-deductions/second-additional-cpp-contribution-rates-maximums.html",
+    "https://www.canada.ca/en/revenue-agency/services/tax/businesses/topics/payroll/payroll-deductions-contributions/employment-insurance-ei/ei-premium-rates-maximums.html",
+    "https://www.canada.ca/en/employment-social-development/programs/ei/ei-list/ei-employers/premium-reduction-program/2026-maximum-insurable-earnings.html"
+  ]
+}

@@ -1,6 +1,6 @@
 import { useRouter } from 'expo-router';
 import { Pin, Sparkles, Users, X } from 'lucide-react-native';
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
     ActivityIndicator,
     Alert,
@@ -29,6 +29,81 @@ interface ActivityModalProps {
 }
 
 const screenWidth = Dimensions.get('window').width;
+
+const formatActivityDate = (dateString: string) => {
+    const date = new Date(dateString);
+    return date.toLocaleDateString('en-US', {
+        month: 'short',
+        day: 'numeric',
+    });
+};
+
+/**
+ * Memoized feed row. Pulled out of ActivityModal so the FlatList only
+ * reconciles the rows whose `item` actually changed instead of every visible
+ * row on each parent state change (tidy banner open/close, AI enrichment tick).
+ * Handlers are passed in already-stabilized (useCallback) from the parent.
+ */
+const ActivityRow = React.memo(function ActivityRow({
+    item,
+    currencyCode,
+    onPin,
+    onSplit,
+}: {
+    item: ActivityItem;
+    currencyCode: string;
+    onPin: (item: ActivityItem) => void;
+    onSplit: (item: ActivityItem) => void;
+}) {
+    const isOutflow = item.amount < 0;
+    return (
+        <View style={styles.activityItem}>
+            <View style={styles.activityLeft}>
+                <Text style={styles.activityEmoji}>{item.emoji}</Text>
+                <View style={styles.activityInfo}>
+                    <Text style={styles.activityDescription} numberOfLines={1}>
+                        {item.description}
+                    </Text>
+                    <Text style={styles.activityDate}>{formatActivityDate(item.created_at)}</Text>
+                </View>
+            </View>
+            <View style={styles.activityRight}>
+                <Text style={[
+                    styles.activityAmount,
+                    isOutflow ? styles.amountNegative : styles.amountPositive,
+                ]}>
+                    {isOutflow ? '-' : '+'}{formatMoney(Math.abs(item.amount), currencyCode as CurrencyCode)}
+                </Text>
+                <View style={styles.rowActions}>
+                    {item.type === 'transaction' && item.category ? (
+                        <Pressable
+                            onPress={() => onPin(item)}
+                            hitSlop={8}
+                            style={({ pressed }) => [styles.pinButton, pressed && styles.splitButtonPressed]}
+                            accessibilityRole="button"
+                            accessibilityLabel={`Always categorise like ${item.description} as ${item.category}`}
+                        >
+                            <Pin size={12} color="#A78BFA" />
+                            <Text style={styles.pinButtonText}>Always</Text>
+                        </Pressable>
+                    ) : null}
+                    {isOutflow ? (
+                        <Pressable
+                            onPress={() => onSplit(item)}
+                            hitSlop={8}
+                            style={({ pressed }) => [styles.splitButton, pressed && styles.splitButtonPressed]}
+                            accessibilityRole="button"
+                            accessibilityLabel={`Split ${item.description}`}
+                        >
+                            <Users size={12} color="#10B981" />
+                            <Text style={styles.splitButtonText}>Split</Text>
+                        </Pressable>
+                    ) : null}
+                </View>
+            </View>
+        </View>
+    );
+});
 
 export function ActivityModal({
     visible,
@@ -59,14 +134,6 @@ export function ActivityModal({
         return () => { cancelled = true; };
     }, [visible, getUncategorizedClusters]);
 
-    const formatDate = (dateString: string) => {
-        const date = new Date(dateString);
-        return date.toLocaleDateString('en-US', {
-            month: 'short',
-            day: 'numeric',
-        });
-    };
-
     // Build a sensible auto-categorisation pattern from the item's description.
     // Strategy: take the first significant word and append a wildcard. Falls
     // back to the full string for one-word merchants.
@@ -76,7 +143,7 @@ export function ActivityModal({
         return `${first}*`;
     };
 
-    const handlePin = (item: ActivityItem) => {
+    const handlePin = useCallback((item: ActivityItem) => {
         if (!item.category) {
             Alert.alert('No category yet', 'Wait for this transaction to be categorised first, then try again.');
             return;
@@ -123,9 +190,9 @@ export function ActivityModal({
                 },
             ],
         );
-    };
+    }, [categories, createRule, applyRuleToHistory]);
 
-    const handleSplit = (item: ActivityItem) => {
+    const handleSplit = useCallback((item: ActivityItem) => {
         // Pre-fill the split-bill create screen with this transaction's
         // merchant + absolute amount. Only meaningful for outflows.
         const amountAbs = Math.abs(item.amount);
@@ -137,58 +204,11 @@ export function ActivityModal({
                 amount: amountAbs.toFixed(2),
             },
         } as never);
-    };
+    }, [onClose, router]);
 
-    const renderActivityItem = ({ item }: { item: ActivityItem }) => {
-        const isOutflow = item.amount < 0;
-        return (
-            <View style={styles.activityItem}>
-                <View style={styles.activityLeft}>
-                    <Text style={styles.activityEmoji}>{item.emoji}</Text>
-                    <View style={styles.activityInfo}>
-                        <Text style={styles.activityDescription} numberOfLines={1}>
-                            {item.description}
-                        </Text>
-                        <Text style={styles.activityDate}>{formatDate(item.created_at)}</Text>
-                    </View>
-                </View>
-                <View style={styles.activityRight}>
-                    <Text style={[
-                        styles.activityAmount,
-                        isOutflow ? styles.amountNegative : styles.amountPositive,
-                    ]}>
-                        {isOutflow ? '-' : '+'}{formatMoney(Math.abs(item.amount), currencyCode as CurrencyCode)}
-                    </Text>
-                    <View style={styles.rowActions}>
-                        {item.type === 'transaction' && item.category ? (
-                            <Pressable
-                                onPress={() => handlePin(item)}
-                                hitSlop={8}
-                                style={({ pressed }) => [styles.pinButton, pressed && styles.splitButtonPressed]}
-                                accessibilityRole="button"
-                                accessibilityLabel={`Always categorise like ${item.description} as ${item.category}`}
-                            >
-                                <Pin size={12} color="#A78BFA" />
-                                <Text style={styles.pinButtonText}>Always</Text>
-                            </Pressable>
-                        ) : null}
-                        {isOutflow ? (
-                            <Pressable
-                                onPress={() => handleSplit(item)}
-                                hitSlop={8}
-                                style={({ pressed }) => [styles.splitButton, pressed && styles.splitButtonPressed]}
-                                accessibilityRole="button"
-                                accessibilityLabel={`Split ${item.description}`}
-                            >
-                                <Users size={12} color="#10B981" />
-                                <Text style={styles.splitButtonText}>Split</Text>
-                            </Pressable>
-                        ) : null}
-                    </View>
-                </View>
-            </View>
-        );
-    };
+    const renderActivityItem = useCallback(({ item }: { item: ActivityItem }) => (
+        <ActivityRow item={item} currencyCode={currencyCode} onPin={handlePin} onSplit={handleSplit} />
+    ), [currencyCode, handlePin, handleSplit]);
 
     const chartConfig = {
         backgroundGradientFrom: '#111827',
@@ -230,6 +250,10 @@ export function ActivityModal({
                         keyExtractor={(item) => item.id}
                         contentContainerStyle={styles.listContent}
                         showsVerticalScrollIndicator={false}
+                        removeClippedSubviews
+                        initialNumToRender={12}
+                        maxToRenderPerBatch={10}
+                        windowSize={11}
                         ListHeaderComponent={
                             tidyCount != null && tidyCount >= 3 ? (
                                 <Pressable

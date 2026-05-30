@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef } from 'react';
-import { Animated, Dimensions, Easing, StyleSheet, View } from 'react-native';
+import { Animated, Dimensions, Easing, Platform, StyleSheet, View } from 'react-native';
 
 const COLORS = ['#10B981', '#F59E0B', '#EF4444', '#3B82F6', '#A855F7', '#EC4899', '#22D3EE', '#F472B6'];
 const PIECE_COUNT = 60;
@@ -65,7 +65,10 @@ function FallingPiece({ piece, screenHeight }: { piece: Piece; screenHeight: num
             duration: piece.duration,
             delay: piece.delay,
             easing: Easing.bezier(0.25, 0.65, 0.45, 1),
-            useNativeDriver: false,
+            // Only transform (translateX/Y, rotate) and opacity are animated — all
+            // native-driver compatible. Static left/size/color live on the non-animated
+            // style, so we can run the whole burst off the JS thread on native.
+            useNativeDriver: Platform.OS !== 'web',
         });
         anim.start();
         return () => anim.stop();

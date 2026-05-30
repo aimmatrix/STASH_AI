@@ -76,7 +76,9 @@ export function useGoals() {
         }
 
         try {
-            const { data: { user } } = await supabase.auth.getUser();
+            // Cached session (no network RTT) — we only need user.id; auth is validated by AuthContext.
+            const { data: { session } } = await supabase.auth.getSession();
+            const user = session?.user;
 
             if (!user) {
                 setViewerUserId(null);

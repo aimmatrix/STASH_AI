@@ -5,11 +5,25 @@
 //   • An AFTER-INSERT trigger auto-creates a Sinking Fund pot for any obligation
 //     with a long cycle (quarterly / semi_annual / yearly) — the row's
 //     `associated_pot_id` is filled in by the trigger, no client work needed.
-//   • The `calculate_monthly_obligation_need(user_id)` RPC returns the
-//     per-row monthly contribution + total — used by the dashboard tile + the
-//     list screen to show "you need £X this month" without recomputing in JS.
+//   • The `calculate_monthly_obligation_need(user_id)` RPC (via
+//     `obligation_monthly_needed`) returns per-row monthly contribution from
+//     billing frequency + due date.
 
 import { useCallback, useEffect, useState } from 'react';
+import {
+    cancelObligationReminders,
+    DEFAULT_OBLIGATION_LEAD_DAYS,
+    normalizeLeadDays,
+    scheduleObligationReminders,
+} from '../lib/obligationNotifications';
+import {
+    isMissingObligationReminderColumnsError,
+    mapObligationRow,
+    markObligationReminderColumnsAvailable,
+    obligationsRemindersPersisted,
+    OBLIGATIONS_LIST_SELECT_BASE,
+    OBLIGATIONS_LIST_SELECT_WITH_REMINDERS,
+} from '../lib/obligationSchema';
 import { supabase } from '../lib/supabase';
 
 export type ObligationFrequency = 'weekly' | 'monthly' | 'quarterly' | 'semi_annual' | 'yearly';
@@ -23,6 +37,8 @@ export interface Obligation {
     frequency: ObligationFrequency;
     next_due_date: string;            // ISO YYYY-MM-DD
     is_active: boolean;
+    reminders_enabled: boolean;
+    reminder_lead_days: number[];
     associated_pot_id: string | null;
     created_at: string;
     // Joined on read:
@@ -57,6 +73,8 @@ export interface CreateObligationInput {
     frequency: ObligationFrequency;
     next_due_date: string;            // ISO YYYY-MM-DD
     is_active?: boolean;
+    reminders_enabled?: boolean;
+    reminder_lead_days?: number[];
     associated_pot_id?: string | null;
 }
 
@@ -67,7 +85,22 @@ export interface UpdateObligationInput {
     frequency?: ObligationFrequency;
     next_due_date?: string;
     is_active?: boolean;
+    reminders_enabled?: boolean;
+    reminder_lead_days?: number[];
     associated_pot_id?: string | null;
+}
+
+function toReminderInput(o: Obligation): Parameters<typeof scheduleObligationReminders>[0] {
+    return {
+        id: o.id,
+        name: o.name,
+        total_amount: o.total_amount,
+        currency_code: o.currency_code,
+        next_due_date: o.next_due_date,
+        is_active: o.is_active,
+        reminders_enabled: o.reminders_enabled,
+        reminder_lead_days: o.reminder_lead_days,
+    };
 }
 
 interface UseObligationsResult {
@@ -76,10 +109,56 @@ interface UseObligationsResult {
     loading: boolean;
     refreshing: boolean;
     error: string | null;
+    /** False until Supabase migration adds reminder columns. Local reminders still work. */
+    remindersPersisted: boolean;
     refetch: () => Promise<void>;
     createObligation: (input: CreateObligationInput) => Promise<Obligation | null>;
     updateObligation: (id: string, input: UpdateObligationInput) => Promise<boolean>;
     deleteObligation: (id: string) => Promise<boolean>;
+}
+
+async function fetchObligationList(userId: string) {
+    const baseQuery = () => supabase
+        .from('obligations')
+        .select(OBLIGATIONS_LIST_SELECT_BASE)
+        .eq('user_id', userId)
+        .order('is_active', { ascending: false })
+        .order('next_due_date', { ascending: true });
+
+    if (obligationsRemindersPersisted() === false) {
+        return baseQuery();
+    }
+
+    const withReminders = await supabase
+        .from('obligations')
+        .select(OBLIGATIONS_LIST_SELECT_WITH_REMINDERS)
+        .eq('user_id', userId)
+        .order('is_active', { ascending: false })
+        .order('next_due_date', { ascending: true });
+
+    if (withReminders.error && isMissingObligationReminderColumnsError(withReminders.error)) {
+        markObligationReminderColumnsAvailable(false);
+        if (__DEV__) {
+            console.log('[useObligations] reminder columns missing — using defaults until migration runs');
+        }
+        return baseQuery();
+    }
+
+    if (!withReminders.error) {
+        markObligationReminderColumnsAvailable(true);
+    }
+    return withReminders;
+}
+
+function appendReminderPatch(
+    patch: Record<string, unknown>,
+    input: Pick<CreateObligationInput, 'reminders_enabled' | 'reminder_lead_days'>,
+): void {
+    if (!obligationsRemindersPersisted()) return;
+    if (typeof input.reminders_enabled === 'boolean') patch.reminders_enabled = input.reminders_enabled;
+    if (input.reminder_lead_days !== undefined) {
+        patch.reminder_lead_days = normalizeLeadDays(input.reminder_lead_days);
+    }
 }
 
 export function useObligations(): UseObligationsResult {
@@ -88,6 +167,7 @@ export function useObligations(): UseObligationsResult {
     const [loading, setLoading] = useState(true);
     const [refreshing, setRefreshing] = useState(false);
     const [error, setError] = useState<string | null>(null);
+    const [remindersPersisted, setRemindersPersisted] = useState(true);
 
     const fetchData = useCallback(async (isRefresh = false): Promise<void> => {
         if (isRefresh) setRefreshing(true);
@@ -105,15 +185,7 @@ export function useObligations(): UseObligationsResult {
             // Two parallel reads — the list + the precomputed summary. The RPC
             // owns the months-until-due / monthly-needed math, so we never
             // duplicate it in JS (avoids drift across iOS / Android / web).
-            const listPromise = supabase
-                .from('obligations')
-                .select(`
-                    id, user_id, name, total_amount, currency_code, frequency,
-                    next_due_date, is_active, associated_pot_id, created_at,
-                    pots:associated_pot_id ( name, amount_locked )
-                `)
-                .eq('user_id', user.id)
-                .order('next_due_date', { ascending: true });
+            const listPromise = fetchObligationList(user.id);
 
             const summaryPromise = supabase.rpc('calculate_monthly_obligation_need', {
                 p_user_id: user.id,
@@ -127,21 +199,9 @@ export function useObligations(): UseObligationsResult {
             if (listErr) throw listErr;
             if (rpcErr) throw rpcErr;
 
-            const flat: Obligation[] = (rows ?? []).map((r: any) => ({
-                id: r.id,
-                user_id: r.user_id,
-                name: r.name,
-                total_amount: Number(r.total_amount),
-                currency_code: r.currency_code,
-                frequency: r.frequency,
-                next_due_date: r.next_due_date,
-                is_active: r.is_active,
-                associated_pot_id: r.associated_pot_id,
-                created_at: r.created_at,
-                pot_name: r.pots?.name ?? null,
-                pot_amount_locked: r.pots?.amount_locked != null ? Number(r.pots.amount_locked) : null,
-            }));
+            const flat: Obligation[] = (rows ?? []).map((r: any) => mapObligationRow(r) as Obligation);
             setObligations(flat);
+            setRemindersPersisted(obligationsRemindersPersisted());
 
             if (sumData && typeof sumData === 'object') {
                 // RPC returns a JSONB envelope; the typings on supabase-js
@@ -175,26 +235,45 @@ export function useObligations(): UseObligationsResult {
             if (!name) throw new Error('Name is required');
             if (!(input.total_amount > 0)) throw new Error('Amount must be > 0');
 
+            const insertPayload: Record<string, unknown> = {
+                user_id: user.id,
+                name,
+                total_amount: input.total_amount,
+                currency_code: input.currency_code ?? 'GBP',
+                frequency: input.frequency,
+                next_due_date: input.next_due_date,
+                is_active: input.is_active ?? true,
+                associated_pot_id: input.associated_pot_id ?? null,
+            };
+            appendReminderPatch(insertPayload, {
+                reminders_enabled: input.reminders_enabled ?? true,
+                reminder_lead_days: input.reminder_lead_days ?? [...DEFAULT_OBLIGATION_LEAD_DAYS],
+            });
+
             const { data, error: insertErr } = await supabase
                 .from('obligations')
-                .insert({
-                    user_id: user.id,
-                    name,
-                    total_amount: input.total_amount,
-                    currency_code: input.currency_code ?? 'GBP',
-                    frequency: input.frequency,
-                    next_due_date: input.next_due_date,
-                    is_active: input.is_active ?? true,
-                    associated_pot_id: input.associated_pot_id ?? null,
-                })
+                .insert(insertPayload)
                 .select('*')
                 .single();
             if (insertErr) throw insertErr;
 
+            const created = mapObligationRow(data as Record<string, unknown>);
+            const remindersEnabled = input.reminders_enabled ?? created.reminders_enabled;
+            const reminderLeadDays = normalizeLeadDays(
+                input.reminder_lead_days ?? created.reminder_lead_days,
+            );
+            await scheduleObligationReminders(toReminderInput({
+                ...created,
+                reminders_enabled: remindersEnabled,
+                reminder_lead_days: reminderLeadDays,
+            })).catch(err => {
+                if (__DEV__) console.log('[useObligations] schedule reminders skipped:', err);
+            });
+
             // The AFTER-INSERT trigger may have populated associated_pot_id;
             // we re-fetch to pick up the linked pot + the refreshed summary.
             await fetchData(true);
-            return data as Obligation;
+            return created;
         } catch (e: any) {
             const msg = e?.message ?? String(e);
             setError(msg);
@@ -215,14 +294,32 @@ export function useObligations(): UseObligationsResult {
             if (typeof input.frequency === 'string') patch.frequency = input.frequency;
             if (typeof input.next_due_date === 'string') patch.next_due_date = input.next_due_date;
             if (typeof input.is_active === 'boolean') patch.is_active = input.is_active;
+            appendReminderPatch(patch, input);
             if (input.associated_pot_id !== undefined) patch.associated_pot_id = input.associated_pot_id;
 
-            const { error: updErr } = await supabase
+            const { data: updated, error: updErr } = await supabase
                 .from('obligations')
                 .update(patch)
                 .eq('id', id)
-                .eq('user_id', user.id);
+                .eq('user_id', user.id)
+                .select('*')
+                .single();
             if (updErr) throw updErr;
+
+            if (updated) {
+                const row = mapObligationRow(updated as Record<string, unknown>);
+                const remindersEnabled = input.reminders_enabled ?? row.reminders_enabled;
+                const reminderLeadDays = input.reminder_lead_days != null
+                    ? normalizeLeadDays(input.reminder_lead_days)
+                    : row.reminder_lead_days;
+                await scheduleObligationReminders(toReminderInput({
+                    ...row,
+                    reminders_enabled: remindersEnabled,
+                    reminder_lead_days: reminderLeadDays,
+                })).catch(err => {
+                    if (__DEV__) console.log('[useObligations] reschedule reminders skipped:', err);
+                });
+            }
 
             await fetchData(true);
             return true;
@@ -243,6 +340,8 @@ export function useObligations(): UseObligationsResult {
             // users may have built up real value in it that they want to keep.
             // The FK is ON DELETE SET NULL on pots, so deleting the pot later
             // is also safe.
+            await cancelObligationReminders(id).catch(() => {});
+
             const { error: delErr } = await supabase
                 .from('obligations')
                 .delete()
@@ -266,6 +365,7 @@ export function useObligations(): UseObligationsResult {
         loading,
         refreshing,
         error,
+        remindersPersisted,
         refetch,
         createObligation,
         updateObligation,

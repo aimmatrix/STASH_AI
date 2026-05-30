@@ -19,6 +19,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { supabase } from '../lib/supabase';
 
+// Snapshot of the message a reply is attached to. Frozen at send time so the
+// quote survives deletion of the original.
+export interface ReplySnapshot {
+    body: string;
+    sender_label: string;
+    persona: 'atlas' | 'solon' | null;
+}
+
 export interface ChatMessage {
     id: string;
     goal_id: string;
@@ -30,6 +38,15 @@ export interface ChatMessage {
     // (Atlas / Solon) invoked via @atlas / @solon in the group chat.
     ai_persona?: 'atlas' | 'solon' | null;
     invoked_by_user_id?: string | null;
+    // Reply threading. Both nullable. Snapshot is what we render — id is what
+    // tap-to-jump uses to find the original in the current page.
+    reply_to_message_id?: string | null;
+    reply_to_snapshot?: ReplySnapshot | null;
+}
+
+export interface SendReplyContext {
+    messageId: string;
+    snapshot: ReplySnapshot;
 }
 
 // Matches server v_limit for Pro callers in goal_chat_fetch.
@@ -50,10 +67,14 @@ interface UseGoalChatReturn {
     capped: boolean;             // server says non-Pro caller AND >50 messages total
     refetch: () => Promise<void>;
     loadOlder: () => Promise<void>;
-    send: (body: string) => Promise<void>;
+    send: (body: string, replyTo?: SendReplyContext | null) => Promise<void>;
     // Insert an AI assistant reply attributed to the calling user (so RLS
     // passes). `persona` distinguishes Atlas vs Solon for rendering.
-    sendAiReply: (body: string, persona: 'atlas' | 'solon') => Promise<void>;
+    sendAiReply: (
+        body: string,
+        persona: 'atlas' | 'solon',
+        replyTo?: SendReplyContext | null,
+    ) => Promise<void>;
 }
 
 export function useGoalChat(goalId: string | null | undefined): UseGoalChatReturn {
@@ -140,7 +161,7 @@ export function useGoalChat(goalId: string | null | undefined): UseGoalChatRetur
     }, [goalId, loadingOlder, hasMore, messages, mergeNew]);
 
     const send = useCallback(
-        async (body: string) => {
+        async (body: string, replyTo?: SendReplyContext | null) => {
             const trimmed = body.trim();
             if (!goalId || !userId || !trimmed || trimmed.length > 2000) return;
             setSending(true);
@@ -153,45 +174,68 @@ export function useGoalChat(goalId: string | null | undefined): UseGoalChatRetur
                 body: trimmed,
                 created_at: new Date().toISOString(),
                 pending: true,
+                reply_to_message_id: replyTo?.messageId ?? null,
+                reply_to_snapshot: replyTo?.snapshot ?? null,
             };
             // Optimistic prepend MUST happen before awaiting the insert (D-11 UX).
             setMessages((prev) => [optimistic, ...prev]);
 
+            const insertRow: Record<string, unknown> = {
+                goal_id: goalId,
+                sender_id: userId,
+                body: trimmed,
+            };
+            if (replyTo) {
+                insertRow.reply_to_message_id = replyTo.messageId;
+                insertRow.reply_to_snapshot = replyTo.snapshot;
+            }
             const { error: insErr } = await supabase
                 .from('goal_chat_messages')
-                .insert({ goal_id: goalId, sender_id: userId, body: trimmed });
+                .insert(insertRow);
 
             if (!mountedRef.current) return;
             setMessages((prev) => prev.filter((m) => m.id !== optimisticId));
-            if (insErr) {
-                setError(insErr.message);
-            } else {
-                setError(null);
-            }
             setSending(false);
+            if (insErr) {
+                // Propagate so the screen can surface a "Could not send" alert
+                // and keep the user's text in the composer for retry. Without
+                // this throw the optimistic row vanishes silently — which is
+                // exactly what looked like "sent then deleted" pre-migration.
+                setError(insErr.message);
+                throw insErr;
+            }
+            setError(null);
         },
         [goalId, userId],
     );
 
     const sendAiReply = useCallback(
-        async (body: string, persona: 'atlas' | 'solon') => {
+        async (body: string, persona: 'atlas' | 'solon', replyTo?: SendReplyContext | null) => {
             const trimmed = (body ?? '').trim();
             // Cap AI replies to body limit; truncate gracefully.
             const safeBody = trimmed.length > 2000 ? `${trimmed.slice(0, 1990)}…` : trimmed;
             if (!goalId || !userId || !safeBody) return;
 
+            const insertRow: Record<string, unknown> = {
+                goal_id: goalId,
+                sender_id: userId,             // RLS uses caller; reply attributed to invoking user
+                body: safeBody,
+                ai_persona: persona,
+                invoked_by_user_id: userId,
+            };
+            if (replyTo) {
+                insertRow.reply_to_message_id = replyTo.messageId;
+                insertRow.reply_to_snapshot = replyTo.snapshot;
+            }
             const { error: insErr } = await supabase
                 .from('goal_chat_messages')
-                .insert({
-                    goal_id: goalId,
-                    sender_id: userId,             // RLS uses caller; reply attributed to invoking user
-                    body: safeBody,
-                    ai_persona: persona,
-                    invoked_by_user_id: userId,
-                });
+                .insert(insertRow);
 
             if (!mountedRef.current) return;
-            if (insErr) setError(insErr.message);
+            if (insErr) {
+                setError(insErr.message);
+                throw insErr;
+            }
         },
         [goalId, userId],
     );

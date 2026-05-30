@@ -1,0 +1,634 @@
+/**
+ * Self-contained builder for the Solon/Atlas financial context.
+ *
+ * This module reproduces the exact gather performed by the text chat screen
+ * (`app/assistant/[id].tsx::fetchContext`) and returns the snake_case
+ * `AtlasFinancialContext` directly, so the voice call (`app/solon-call.tsx`)
+ * can feed the SAME brain + data the text Solon chat uses via
+ * `getAtlasResponse(history, context, message, 'solon')`.
+ *
+ * It deliberately duplicates the two rollup fetchers (cashflow-summary,
+ * net-worth) and their 60s in-memory caches from the chat screen so this
+ * module has no dependency on that screen. The chat screen keeps its own
+ * copies; the caches are independent (each call site warms its own).
+ *
+ * RESILIENCE: `buildAtlasContext` must NEVER throw. The entire gather is
+ * wrapped in try/catch and degrades to a minimal valid context on failure
+ * (zeros / empty arrays, `$`/`USD` defaults), so a voice call still works
+ * with partial or no data. The rollup fetchers are already null-safe and
+ * every optional source is omitted/zeroed rather than allowed to crash.
+ */
+
+import type { AtlasFinancialContext } from './gemini_v2';
+import { supabase } from './supabase';
+import { isCountableSpend } from './transactionFilters';
+import { getPayCycle } from '../utils/payCycle';
+import { hasIncomeEstimate, isIrregularFrequency, shouldUseStretchMode } from '../utils/paydayLogic';
+import type { CashflowSummary } from '../hooks/useCashflowSummary';
+import type { NetWorthResponse } from '../hooks/useNetWorth';
+
+/* ------------------------------------------------------------------ *
+ * Rollup fetchers + 60s caches (copied from app/assistant/[id].tsx so
+ * this module is self-contained — see file header).
+ * ------------------------------------------------------------------ */
+
+const CHAT_CASHFLOW_CACHE_TTL_MS = 60 * 1000;
+interface ChatCashflowCacheEntry { data: CashflowSummary; timestamp: number }
+const chatCashflowCache: Map<string, ChatCashflowCacheEntry> = new Map();
+
+async function fetchCashflowForChatContext(userId: string): Promise<CashflowSummary | null> {
+    const cached = chatCashflowCache.get(userId);
+    if (cached && Date.now() - cached.timestamp < CHAT_CASHFLOW_CACHE_TTL_MS) {
+        return cached.data;
+    }
+    try {
+        const { data, error } = await supabase.functions.invoke<CashflowSummary>(
+            'cashflow-summary',
+            { body: { cycle: 'current' } },
+        );
+        if (error || !data) return cached?.data ?? null;
+        chatCashflowCache.set(userId, { data, timestamp: Date.now() });
+        return data;
+    } catch {
+        return cached?.data ?? null;
+    }
+}
+
+const CHAT_NET_WORTH_CACHE_TTL_MS = 60 * 1000;
+interface ChatNetWorthCacheEntry { data: NetWorthResponse; timestamp: number }
+const chatNetWorthCache: Map<string, ChatNetWorthCacheEntry> = new Map();
+
+async function fetchNetWorthForChatContext(userId: string): Promise<NetWorthResponse | null> {
+    const cached = chatNetWorthCache.get(userId);
+    if (cached && Date.now() - cached.timestamp < CHAT_NET_WORTH_CACHE_TTL_MS) {
+        return cached.data;
+    }
+    try {
+        const { data, error } = await supabase.functions.invoke<NetWorthResponse>(
+            'net-worth',
+            { body: { window: '30d' } },
+        );
+        if (error || !data) return cached?.data ?? null;
+        chatNetWorthCache.set(userId, { data, timestamp: Date.now() });
+        return data;
+    } catch {
+        return cached?.data ?? null;
+    }
+}
+
+/* ------------------------------------------------------------------ *
+ * Minimal valid fallback context. Voice must still work with no data.
+ * `currencySymbol` / `currencyCode` are overridable so a partial gather
+ * (profile loaded, later read failed) can still honour the user's region.
+ * ------------------------------------------------------------------ */
+
+function minimalContext(
+    currencySymbol = '$',
+    currencyCode = 'USD',
+    region = 'Unknown',
+    userName = '',
+): AtlasFinancialContext {
+    return {
+        wallet_balance: 0,
+        monthly_income: 0,
+        currency_symbol: currencySymbol,
+        currency_code: currencyCode,
+        region,
+        safe_to_spend_today: 0,
+        true_safe_to_spend: 0,
+        spent_this_month: 0,
+        total_locked_in_pots: 0,
+        upcoming_obligations_total: 0,
+        pots: [],
+        goals: [],
+        upcoming_obligations: [],
+        all_obligations: [],
+        subscriptions: [],
+        user_name: userName,
+        is_irregular_income: false,
+        has_income_estimate: false,
+        stretch_horizon_days: 30,
+        total_credit_limit_minor: 0,
+        total_credit_used_minor: 0,
+        cards_with_payment_due_soon: 0,
+        next_card_payment_date: null,
+        next_card_payment_minor: null,
+        card_spend_30d_minor: 0,
+        top_card_category_30d: null,
+        active_card_alerts: [],
+        cycle_expenses_minor: 0,
+        cycle_income_minor: 0,
+        cycle_days_remaining: 0,
+        top_growing_category: null,
+        top_growing_category_delta_pct: null,
+        net_worth_minor: undefined,
+        net_worth_liquid_minor: undefined,
+        net_worth_debt_minor: undefined,
+        net_worth_change_30d_minor: null,
+        net_worth_change_30d_pct: null,
+        cards: [],
+        cash_accounts: [],
+        debit_cards: [],
+    };
+}
+
+/* ------------------------------------------------------------------ *
+ * Local narrowing types for the alert discriminated union, mirroring
+ * the AtlasFinancialContext.active_card_alerts element type. Kept local
+ * so we don't depend on the chat screen's `FinancialContext` type.
+ * ------------------------------------------------------------------ */
+
+type CardAlert = NonNullable<AtlasFinancialContext['active_card_alerts']>[number];
+type CardAlertType = CardAlert['alert_type'];
+type CardAlertSeverity = CardAlert['severity'];
+
+/**
+ * Build the snake_case `AtlasFinancialContext` for `userId`, faithfully
+ * replicating the text chat's `fetchContext` gather (9 parallel reads, the
+ * month/cycle transactions query, the per-card 30d transactions query, the
+ * cashflow + net-worth rollups, and all derivations) followed by the
+ * camelCase→snake_case mapping performed at the `getAtlasResponse` call site.
+ *
+ * NEVER throws — degrades to a minimal valid context on any failure.
+ */
+export async function buildAtlasContext(userId: string): Promise<AtlasFinancialContext> {
+    if (!userId) return minimalContext();
+
+    // Captured from the profile so a mid-gather failure can still honour the
+    // user's currency/region in the fallback context.
+    let currencySymbol = '$';
+    let currencyCode = 'USD';
+    let region = 'Unknown';
+    let firstName = '';
+
+    try {
+        // Fetch all data in parallel
+        const fourteenDaysAgo = new Date();
+        fourteenDaysAgo.setDate(fourteenDaysAgo.getDate() - 14);
+        const [profileRes, potsRes, goalsRes, obligationsRes, subsRes, cardsRes, alertsRes, cashAccountsRes, debitCardsRes] = await Promise.all([
+            supabase
+                .from('profiles')
+                .select('monthly_income, manual_wallet_balance, wallet_balance, currency_symbol, currency_code, region, full_name, pay_day, next_payday, working_days_only, pay_frequency, stretch_horizon_days')
+                .eq('id', userId)
+                .single(),
+            supabase
+                .from('pots')
+                .select('name, amount_locked')
+                .eq('user_id', userId)
+                .neq('goal_type', 'debt_payoff'),
+            supabase
+                .from('goals')
+                .select('name, target_amount, current_amount, target_date')
+                .eq('user_id', userId),
+            supabase
+                .from('obligations')
+                .select('name, total_amount, next_due_date, frequency')
+                .eq('user_id', userId)
+                .eq('is_active', true)
+                .order('next_due_date', { ascending: true }),
+            supabase
+                .from('subscriptions')
+                .select('merchant, amount, cycle')
+                .eq('user_id', userId)
+                .eq('is_active', true),
+            // Credit cards live in bank_accounts with account_type='CREDIT_CARD'.
+            // We only want non-hidden cards. balance_minor here is DEBT, not cash.
+            // Full per-card detail is forwarded to Atlas so it can answer
+            // single-card questions ("what's on my Amex?", "due date on
+            // my Visa?") rather than only see aggregates.
+            supabase
+                .from('bank_accounts')
+                .select('id, account_name, card_name, card_network, account_number_last4, is_manual, currency, balance_minor, credit_limit_minor, available_credit_minor, payment_due_date, minimum_payment_minor, last_statement_balance_minor, last_statement_date, apr')
+                .eq('user_id', userId)
+                .eq('account_type', 'CREDIT_CARD')
+                .eq('is_hidden', false),
+            // Active smart card alerts — undismissed, last 14d.
+            // Populated by `notify-card-alerts`. Atlas uses these
+            // to open with the most critical one.
+            supabase
+                .from('card_alerts')
+                .select('alert_type, severity, title, body')
+                .eq('user_id', userId)
+                .is('dismissed_at', null)
+                .gte('created_at', fourteenDaysAgo.toISOString())
+                .order('created_at', { ascending: false }),
+            // Non-card cash accounts (current, savings, manual cash).
+            // balance_minor is CASH (positive = available). Hidden
+            // accounts are excluded so they don't bias Atlas's
+            // per-account answers. institution_name joins through
+            // bank_connections so Atlas can refer to "Monzo current
+            // account", "Chase savings", etc.
+            supabase
+                .from('bank_accounts')
+                .select('id, account_name, account_type, account_number_last4, is_manual, currency, balance_minor, bank_connections(institution_name)')
+                .eq('user_id', userId)
+                .neq('account_type', 'CREDIT_CARD')
+                .neq('account_type', 'DEBIT_CARD')
+                .eq('is_hidden', false),
+            // Debit cards live in bank_accounts with account_type='DEBIT_CARD'.
+            // Currently only manual; TrueLayer Open Banking surfaces the
+            // underlying account, not a debit-card row. balance_minor here
+            // is CASH (positive = available). Atlas treats this list
+            // separately from cash_accounts so it can answer
+            // "how much is on my Halifax debit?" precisely.
+            supabase
+                .from('bank_accounts')
+                .select('id, account_name, card_name, card_network, account_number_last4, is_manual, currency, balance_minor, available_balance_minor, bank_connections(institution_name)')
+                .eq('user_id', userId)
+                .eq('account_type', 'DEBIT_CARD')
+                .eq('is_hidden', false),
+        ]);
+
+        const profile = profileRes.data;
+        const pots = potsRes.data;
+        const goals = goalsRes.data;
+        const obligations = obligationsRes.data;
+        const subscriptions = subsRes.data ?? [];
+        const cards = (cardsRes.data ?? []) as Array<{
+            id: string;
+            account_name: string | null;
+            card_name: string | null;
+            card_network: 'visa' | 'mastercard' | 'amex' | 'other' | null;
+            account_number_last4: string | null;
+            is_manual: boolean | null;
+            currency: string;
+            balance_minor: number | null;
+            credit_limit_minor: number | null;
+            available_credit_minor: number | null;
+            payment_due_date: string | null;
+            minimum_payment_minor: number | null;
+            last_statement_balance_minor: number | null;
+            last_statement_date: string | null;
+            apr: number | null;
+        }>;
+        // Supabase types this join as an array even when the FK is
+        // 1:1, so accept both shapes and normalise to one object.
+        const cashAccountRows = (cashAccountsRes.data ?? []) as unknown as Array<{
+            id: string;
+            account_name: string | null;
+            account_type: string | null;
+            account_number_last4: string | null;
+            is_manual: boolean | null;
+            currency: string;
+            balance_minor: number | null;
+            bank_connections:
+                | { institution_name: string | null }
+                | { institution_name: string | null }[]
+                | null;
+        }>;
+        const debitCardRows = (debitCardsRes.data ?? []) as unknown as Array<{
+            id: string;
+            account_name: string | null;
+            card_name: string | null;
+            card_network: 'visa' | 'mastercard' | 'amex' | 'other' | null;
+            account_number_last4: string | null;
+            is_manual: boolean | null;
+            currency: string;
+            balance_minor: number | null;
+            available_balance_minor: number | null;
+            bank_connections:
+                | { institution_name: string | null }
+                | { institution_name: string | null }[]
+                | null;
+        }>;
+
+        // Capture currency/region/name as soon as the profile is available so
+        // any later failure still degrades to a region-correct fallback.
+        currencySymbol = profile?.currency_symbol ?? '$';
+        currencyCode = profile?.currency_code ?? 'USD';
+        region = profile?.region ?? 'Unknown';
+        firstName = ((profile?.full_name ?? '') as string).trim().split(/\s+/)[0] ?? '';
+
+        // Filter + narrow card alerts to the discriminated-union type
+        // we forward to Atlas. Defensive against unexpected DB values.
+        const validAlertTypes: ReadonlyArray<CardAlertType> = [
+            'utilization',
+            'sub_price_increase',
+            'overdue_payment',
+        ];
+        const validSeverities: ReadonlyArray<CardAlertSeverity> = [
+            'info',
+            'warning',
+            'critical',
+        ];
+        const rawAlerts = (alertsRes.data ?? []) as Array<{
+            alert_type: string;
+            severity: string;
+            title: string;
+            body: string;
+        }>;
+        const activeCardAlerts: CardAlert[] = rawAlerts
+            .filter(a => validAlertTypes.includes(a.alert_type as CardAlertType))
+            .filter(a => validSeverities.includes(a.severity as CardAlertSeverity))
+            .map(a => ({
+                alert_type: a.alert_type as CardAlertType,
+                severity: a.severity as CardAlertSeverity,
+                title: a.title,
+                body: a.body,
+            }));
+
+        // Fetch spending. We need calendar-month spend for AI
+        // context ("you've spent X this month") AND pay-cycle
+        // spend for safe-to-spend math (which must spread the
+        // remaining budget across days-until-the-user's-next-payday).
+        const now = new Date();
+        const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
+        const payCycle = getPayCycle(profile, now);
+        const fetchFrom = new Date(
+            Math.min(startOfMonth.getTime(), payCycle.cycleStart.getTime())
+        );
+
+        const { data: transactions } = await supabase
+            .from('transactions')
+            .select('amount, category, created_at')
+            .eq('user_id', userId)
+            .gte('created_at', fetchFrom.toISOString())
+            .lt('amount', 0);
+
+        // Internal transfers (Manual Stash / Goal) already reduce
+        // safe-to-spend via totalLocked / goalContributions — never
+        // double-count them as outbound spend.
+        const realSpend = (transactions ?? []).filter(isCountableSpend);
+        const spent = realSpend
+            .filter(t => new Date(t.created_at) >= startOfMonth)
+            .reduce((sum, t) => sum + Math.abs(t.amount), 0);
+        const cycleSpent = realSpend
+            .filter(t => new Date(t.created_at) >= payCycle.cycleStart)
+            .reduce((sum, t) => sum + Math.abs(t.amount), 0);
+        const totalLocked = pots?.reduce((sum, p) => sum + p.amount_locked, 0) ?? 0;
+        const goalContributions = goals?.reduce((sum, g) => sum + g.current_amount, 0) ?? 0;
+
+        // Wallet balance (manual_wallet_balance with legacy fallback)
+        const rawManual = Number(profile?.manual_wallet_balance);
+        const walletBalance = (!isNaN(rawManual) && rawManual !== 0)
+            ? rawManual
+            : (Number(profile?.wallet_balance) ?? 0);
+
+        // Income-based daily safe-to-spend, spread across the
+        // user's actual pay cycle (not the calendar month).
+        // Stretch mode (irregular-income users WITHOUT a monthly estimate)
+        // bypasses cycle math: daily figure = (wallet - locked) ÷ stretch_horizon_days.
+        const income = profile?.monthly_income ?? 0;
+        const isIrregularIncome = isIrregularFrequency((profile as any)?.pay_frequency);
+        const hasEstimate = hasIncomeEstimate(profile);
+        const stretchHorizonDays = Number((profile as any)?.stretch_horizon_days) || 30;
+        const stretch = shouldUseStretchMode(profile);
+
+        const safeToSpend = stretch
+            ? Math.max(0, (walletBalance - totalLocked) / Math.max(1, stretchHorizonDays))
+            : Math.max(
+                0,
+                (income - totalLocked - goalContributions - cycleSpent) / Math.max(1, payCycle.daysRemaining),
+            );
+
+        // Upcoming obligations (due within 30 days)
+        const todayMidnight = new Date(); todayMidnight.setHours(0, 0, 0, 0);
+        const horizon = new Date(todayMidnight); horizon.setDate(horizon.getDate() + 30);
+
+        const obligationsList = (obligations ?? []).map(o => ({
+            name: o.name,
+            total_amount: Number(o.total_amount),
+            next_due_date: o.next_due_date,
+            frequency: o.frequency,
+        }));
+
+        const upcomingObs = obligationsList.filter(o => {
+            const due = new Date(o.next_due_date);
+            return due >= todayMidnight && due <= horizon;
+        });
+        const upcomingObsTotal = upcomingObs.reduce((sum, o) => sum + o.total_amount, 0);
+
+        // True safe-to-spend: what's left in the wallet after covering imminent bills
+        const trueSafeToSpend = Math.max(0, walletBalance - upcomingObsTotal);
+
+        // Credit-card aggregates. balance_minor here is DEBT, not cash.
+        const totalCreditLimitMinor = cards.reduce(
+            (sum, c) => sum + (Number(c.credit_limit_minor) || 0),
+            0,
+        );
+        const totalCreditUsedMinor = cards.reduce(
+            (sum, c) => sum + (Number(c.balance_minor) || 0),
+            0,
+        );
+
+        const dueSoonCutoff = new Date(todayMidnight);
+        dueSoonCutoff.setDate(dueSoonCutoff.getDate() + 14);
+        const cardsWithPaymentDueSoon = cards.filter(c => {
+            if (!c.payment_due_date) return false;
+            const due = new Date(c.payment_due_date);
+            return due >= todayMidnight && due <= dueSoonCutoff;
+        }).length;
+
+        const upcomingDueCards = cards
+            .filter(c => c.payment_due_date && new Date(c.payment_due_date) >= todayMidnight)
+            .sort((a, b) => new Date(a.payment_due_date as string).getTime() - new Date(b.payment_due_date as string).getTime());
+        const nextDueCard = upcomingDueCards[0];
+        const nextCardPaymentDate: string | null = nextDueCard?.payment_due_date ?? null;
+        const nextCardPaymentMinor: number | null = nextDueCard?.minimum_payment_minor ?? null;
+
+        // 30-day card-spend aggregates. We fetch transactions for
+        // BOTH credit and debit card IDs in one query, then split
+        // the rollups: credit-only totals feed the aggregate
+        // credit_cards block (the historical fields), while the
+        // per-card maps cover both types so Atlas can answer
+        // single-card questions for either ("Amex this month?",
+        // "Halifax debit this month?") without re-fetching.
+        const creditCardIds = cards.map(c => c.id).filter((id): id is string => !!id);
+        const debitCardIds = debitCardRows.map(d => d.id).filter((id): id is string => !!id);
+        const allCardIds = [...creditCardIds, ...debitCardIds];
+        const creditIdSet = new Set(creditCardIds);
+        let cardSpend30dMinor = 0;
+        let topCardCategory30d: string | null = null;
+        const spendByCardId = new Map<string, number>();
+        const topCategoryByCardId = new Map<string, string | null>();
+        if (allCardIds.length > 0) {
+            const thirtyDaysAgo = new Date();
+            thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
+            const { data: cardTxData } = await supabase
+                .from('transactions')
+                .select('amount, category, bank_account_id')
+                .eq('user_id', userId)
+                .in('bank_account_id', allCardIds)
+                .lt('amount', 0)
+                .gte('created_at', thirtyDaysAgo.toISOString());
+            const cardTx = (cardTxData ?? []) as Array<{
+                amount: number;
+                category: string | null;
+                bank_account_id: string | null;
+            }>;
+            const creditCategoryTotals: Record<string, number> = {};
+            const perCardCategoryTotals = new Map<string, Map<string, number>>();
+            for (const t of cardTx) {
+                const minor = Math.round(Math.abs(Number(t.amount)) * 100);
+                const cardId = t.bank_account_id;
+                const cat = t.category || 'Other';
+                // Credit-only aggregate fields keep their original
+                // semantics (used by `card_spend_30d` / `top_card_category_30d`).
+                if (cardId && creditIdSet.has(cardId)) {
+                    cardSpend30dMinor += minor;
+                    creditCategoryTotals[cat] = (creditCategoryTotals[cat] || 0) + minor;
+                }
+                if (!cardId) continue;
+                spendByCardId.set(cardId, (spendByCardId.get(cardId) ?? 0) + minor);
+                if (!perCardCategoryTotals.has(cardId)) {
+                    perCardCategoryTotals.set(cardId, new Map());
+                }
+                const m = perCardCategoryTotals.get(cardId)!;
+                m.set(cat, (m.get(cat) ?? 0) + minor);
+            }
+            const sortedCats = Object.entries(creditCategoryTotals).sort(([, a], [, b]) => b - a);
+            topCardCategory30d = sortedCats[0]?.[0] ?? null;
+            for (const [cardId, catMap] of perCardCategoryTotals) {
+                const top = [...catMap.entries()].sort(([, a], [, b]) => b - a)[0]?.[0] ?? null;
+                topCategoryByCardId.set(cardId, top);
+            }
+        }
+
+        // Build the per-card list forwarded to Atlas. Sorted by
+        // utilization descending so the most-stressed card sits
+        // first — makes Atlas's prompt-side priority work cleanly.
+        const cardsForAtlas = cards.map(c => {
+            const limit = Number(c.credit_limit_minor) || 0;
+            const used = Number(c.balance_minor) || 0;
+            const utilization_pct = limit > 0
+                ? Math.round((used / limit) * 100)
+                : null;
+            return {
+                id: c.id,
+                name: (c.card_name ?? c.account_name ?? 'Credit card').toString(),
+                network: c.card_network,
+                is_manual: c.is_manual === true,
+                last4: c.account_number_last4,
+                // Each card's own currency so Atlas formats per-card
+                // amounts in the right symbol — vital for users with
+                // a UK Amex AND a US Visa, etc.
+                currency: c.currency,
+                balance_minor: c.balance_minor,
+                credit_limit_minor: c.credit_limit_minor,
+                available_credit_minor: c.available_credit_minor,
+                utilization_pct,
+                apr: c.apr,
+                last_statement_balance_minor: c.last_statement_balance_minor,
+                last_statement_date: c.last_statement_date,
+                minimum_payment_minor: c.minimum_payment_minor,
+                payment_due_date: c.payment_due_date,
+                spend_30d_minor: spendByCardId.get(c.id) ?? 0,
+                top_category_30d: topCategoryByCardId.get(c.id) ?? null,
+            };
+        }).sort((a, b) => (b.utilization_pct ?? -1) - (a.utilization_pct ?? -1));
+
+        // Build the per-cash-account list forwarded to Atlas.
+        const cashAccountsForAtlas = cashAccountRows.map(a => {
+            const conn = Array.isArray(a.bank_connections)
+                ? a.bank_connections[0] ?? null
+                : a.bank_connections;
+            return {
+                id: a.id,
+                name: a.account_name ?? 'Account',
+                account_type: a.account_type,
+                institution: conn?.institution_name ?? null,
+                is_manual: a.is_manual === true,
+                last4: a.account_number_last4,
+                balance_minor: a.balance_minor,
+                currency: a.currency,
+            };
+        });
+
+        // Build the per-debit-card list. Debit cards are cash you
+        // can spend (positive balance) so they DON'T have a
+        // utilization / credit-limit concept — but they DO have
+        // per-card 30d spend, which is useful for "where did my
+        // Halifax debit money go?" questions.
+        const debitCardsForAtlas = debitCardRows.map(d => {
+            const conn = Array.isArray(d.bank_connections)
+                ? d.bank_connections[0] ?? null
+                : d.bank_connections;
+            return {
+                id: d.id,
+                name: (d.card_name ?? d.account_name ?? 'Debit card').toString(),
+                network: d.card_network,
+                institution: conn?.institution_name ?? null,
+                is_manual: d.is_manual === true,
+                last4: d.account_number_last4,
+                balance_minor: d.balance_minor,
+                available_balance_minor: d.available_balance_minor,
+                currency: d.currency,
+                spend_30d_minor: spendByCardId.get(d.id) ?? 0,
+                top_category_30d: topCategoryByCardId.get(d.id) ?? null,
+            };
+        });
+
+        // Cashflow Hub rollup — 60s cache. Atlas grounds
+        // "where is my money going" / "save more" answers here.
+        const cashflow = await fetchCashflowForChatContext(userId);
+        const cycleExpensesMinor = cashflow?.expenses.totalMinor ?? 0;
+        const cycleIncomeMinor = cashflow?.income.actualMinor ?? 0;
+        const cycleDaysRemaining = cashflow?.daysRemaining ?? 0;
+        const topGrowingCategory = cashflow?.comparison?.topGrowingCategory?.category ?? null;
+        const topGrowingCategoryDeltaPct = cashflow?.comparison?.topGrowingCategory?.deltaPct ?? null;
+
+        // Net Worth Hub rollup — 60s cache. Atlas grounds
+        // "how am I doing financially" / "what's my net worth"
+        // answers and reinforces / diagnoses 30d direction.
+        const netWorth = await fetchNetWorthForChatContext(userId);
+        const netWorthMinor = netWorth?.netWorthMinor ?? null;
+        const netWorthLiquidMinor = netWorth?.liquidMinor ?? null;
+        const netWorthDebtMinor = netWorth?.debtMinor ?? null;
+        const netWorthChange30dMinor = netWorth?.change.change30d?.deltaMinor ?? null;
+        const netWorthChange30dPct = netWorth?.change.change30d?.deltaPct ?? null;
+
+        // camelCase → snake_case mapping (mirrors the getAtlasResponse call
+        // site in app/assistant/[id].tsx). Returns AtlasFinancialContext directly.
+        return {
+            wallet_balance: walletBalance,
+            monthly_income: income,
+            currency_symbol: currencySymbol,
+            currency_code: currencyCode,
+            region,
+            safe_to_spend_today: safeToSpend,
+            true_safe_to_spend: trueSafeToSpend,
+            spent_this_month: spent,
+            total_locked_in_pots: totalLocked,
+            upcoming_obligations_total: upcomingObsTotal,
+            pots: pots ?? [],
+            goals: goals ?? [],
+            upcoming_obligations: upcomingObs,
+            all_obligations: obligationsList,
+            subscriptions: subscriptions.map(s => ({
+                merchant: s.merchant,
+                amount: Number(s.amount),
+                cycle: s.cycle || 'monthly',
+            })),
+            user_name: firstName,
+            is_irregular_income: isIrregularIncome,
+            has_income_estimate: hasEstimate,
+            stretch_horizon_days: stretchHorizonDays,
+            total_credit_limit_minor: totalCreditLimitMinor,
+            total_credit_used_minor: totalCreditUsedMinor,
+            cards_with_payment_due_soon: cardsWithPaymentDueSoon,
+            next_card_payment_date: nextCardPaymentDate,
+            next_card_payment_minor: nextCardPaymentMinor,
+            card_spend_30d_minor: cardSpend30dMinor,
+            top_card_category_30d: topCardCategory30d,
+            active_card_alerts: activeCardAlerts,
+            cycle_expenses_minor: cycleExpensesMinor,
+            cycle_income_minor: cycleIncomeMinor,
+            cycle_days_remaining: cycleDaysRemaining,
+            top_growing_category: topGrowingCategory,
+            top_growing_category_delta_pct: topGrowingCategoryDeltaPct,
+            net_worth_minor: netWorthMinor ?? undefined,
+            net_worth_liquid_minor: netWorthLiquidMinor ?? undefined,
+            net_worth_debt_minor: netWorthDebtMinor ?? undefined,
+            net_worth_change_30d_minor: netWorthChange30dMinor,
+            net_worth_change_30d_pct: netWorthChange30dPct,
+            cards: cardsForAtlas,
+            cash_accounts: cashAccountsForAtlas,
+            debit_cards: debitCardsForAtlas,
+        };
+    } catch (error) {
+        if (__DEV__) console.error('buildAtlasContext failed; using minimal context:', error);
+        // Degrade to a minimal valid context. Use whatever profile fields we
+        // managed to capture before the failure so currency/region stay right.
+        return minimalContext(currencySymbol, currencyCode, region, firstName);
+    }
+}

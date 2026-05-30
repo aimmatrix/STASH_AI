@@ -91,7 +91,7 @@ export function AnimatedSplashScreen({ onFinish }: AnimatedSplashScreenProps) {
       {/* App icon */}
       <Animated.View style={[styles.logoContainer, logoStyle]}>
         <Image
-          source={require('../pictures/Icon.png')}
+          source={require('../assets/images/logo-mark.png')}
           style={styles.logo}
           resizeMode="contain"
         />

@@ -14,6 +14,11 @@ type VoiceWaveformProps = {
   barCount?: number;
 };
 
+// Bars are a fixed BAR_HEIGHT and animate scaleY (bottom-anchored) instead of
+// `height`, so each frame is a pure GPU composite with zero layout pass — the
+// `h` shared value carries the *target pixel height* and we map it to a scale.
+const BAR_HEIGHT = 22;
+
 function WaveBar({ index, active }: { index: number; active: boolean }) {
   const h = useSharedValue(4);
 
@@ -36,7 +41,7 @@ function WaveBar({ index, active }: { index: number; active: boolean }) {
   }, [active, index]);
 
   const animatedStyle = useAnimatedStyle(() => ({
-    height: h.value,
+    transform: [{ scaleY: h.value / BAR_HEIGHT }],
   }));
 
   return <Animated.View style={[styles.bar, animatedStyle]} />;
@@ -64,8 +69,12 @@ const styles = StyleSheet.create({
   },
   bar: {
     width: 4,
+    height: BAR_HEIGHT,
     borderRadius: 2,
     backgroundColor: '#10B981',
     opacity: 0.95,
+    // Grow from the baseline (bottom) so the scaleY animation reads like a
+    // rising bar rather than expanding from the centre.
+    transformOrigin: 'bottom',
   },
 });

@@ -60,7 +60,7 @@ export default function LoginScreen() {
                 {/* Logo */}
                 <View style={authStyles.logoContainer}>
                     <Image
-                        source={require('../../pictures/Icon.png')}
+                        source={require('../../assets/images/logo-mark.png')}
                         style={authStyles.logo}
                     />
                     <Text style={styles.title}>Stash AI</Text>

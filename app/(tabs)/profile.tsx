@@ -50,6 +50,7 @@ import { useAuth } from '../../context/AuthContext';
 import { useCurrency } from '../../context/CurrencyContext';
 import { useAchievements } from '../../hooks/useAchievements';
 import { useUserRegion } from '../../hooks/useUserRegion';
+import { useRegionTax } from '../../hooks/useRegionTax';
 import { parseFunctionInvokeError } from '../../lib/functionErrors';
 import { invokeAuthedFunction } from '../../lib/functionAuth';
 import { supabase } from '../../lib/supabase';
@@ -128,6 +129,7 @@ export default function Profile() {
         : null;
     const { setCurrency: setCurrencyContext } = useCurrency();
     const { isUk, regionResolved } = useUserRegion();
+    const { jurisdiction: taxJurisdiction } = useRegionTax();
     const router = useRouter();
     const [incomeAmount, setIncomeAmount] = useState('');
     const [payFrequency, setPayFrequency] = useState<PayFrequency>('monthly');
@@ -1355,6 +1357,26 @@ export default function Profile() {
                                 <Text style={styles.siriShortcutTitle}>UK Tax Calculator</Text>
                                 <Text style={styles.siriShortcutHint}>
                                     Estimate your take-home from gross income — Income Tax, NI, student loan, 2025/26 bands.
+                                </Text>
+                            </View>
+                        </Pressable>
+                    )}
+
+                    {regionResolved && !isUk && (taxJurisdiction.kind === 'single' || taxJurisdiction.kind === 'europe') && (
+                        <Pressable
+                            style={styles.siriShortcutCard}
+                            onPress={() => router.push('/region-tax')}
+                            accessible={true}
+                            accessibilityRole="button"
+                            accessibilityLabel={`Open ${taxJurisdiction.model.name} tax calculator`}
+                        >
+                            <Text style={styles.siriShortcutEmoji}>{taxJurisdiction.model.flag}</Text>
+                            <View style={{ flex: 1 }}>
+                                <Text style={styles.siriShortcutTitle}>{taxJurisdiction.model.name} Tax Calculator</Text>
+                                <Text style={styles.siriShortcutHint}>
+                                    {taxJurisdiction.model.noPersonalIncomeTax
+                                        ? `${taxJurisdiction.model.name} levies no personal income tax — see the official sources.`
+                                        : `Estimate take-home from gross income — income tax, social contributions, ${taxJurisdiction.model.taxYearLabel} figures.`}
                                 </Text>
                             </View>
                         </Pressable>

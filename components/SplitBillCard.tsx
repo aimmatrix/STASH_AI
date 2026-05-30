@@ -47,7 +47,7 @@ function partCurrency(
     return ((p.currency_code || bill.currency || 'GBP').trim().toUpperCase()) || 'GBP';
 }
 
-export function SplitBillCard({ userId, currencyCode }: Props) {
+function SplitBillCardBase({ userId, currencyCode }: Props) {
     const router = useRouter();
     const { bills, participantsByBill, loading } = useSplitBills();
     const [rates, setRates] = useState<Record<string, number>>({});
@@ -265,6 +265,10 @@ export function SplitBillCard({ userId, currencyCode }: Props) {
         </Pressable>
     );
 }
+
+// Memoized: props are primitive strings (userId, currencyCode), so the card
+// reconciles only when those change rather than on every dashboard re-render.
+export const SplitBillCard = React.memo(SplitBillCardBase);
 
 const styles = StyleSheet.create({
     card: {

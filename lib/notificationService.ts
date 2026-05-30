@@ -7,6 +7,11 @@ import { getSubscriptionStatus } from './subscription';
 // Expo project ID (from app.json extra.eas.projectId)
 const EXPO_PROJECT_ID = '5c01fc7b-8dd4-4ca5-8a23-75d5762ec940';
 
+/** Local notification APIs are native-only — expo-notifications throws on web. */
+export function supportsLocalNotifications(): boolean {
+    return Platform.OS !== 'web';
+}
+
 // ─── Notification Identifiers ──────────────────────────────────────────────
 const ID = {
     DAILY_CHECKIN: 'daily_checkin',
@@ -34,6 +39,7 @@ const BUDGET_COOLDOWN_KEY = 'budget_warning_cooldowns';
  * handles the contextual pre-prompt and then calls this function.
  */
 export async function requestPermissionsInteractively(): Promise<'granted' | 'denied' | 'undetermined'> {
+    if (!supportsLocalNotifications()) return 'undetermined';
     try {
         const { status: existing } = await Notifications.getPermissionsAsync();
         if (existing === 'granted') return 'granted';
@@ -101,6 +107,7 @@ export async function registerPushToken(userId: string): Promise<void> {
 }
 
 async function hasPermission(): Promise<boolean> {
+    if (!supportsLocalNotifications()) return false;
     const { status } = await Notifications.getPermissionsAsync();
     return status === 'granted';
 }

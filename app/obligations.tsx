@@ -14,9 +14,9 @@
 //     client just shows a confirmation toast that mentions the new pot name.
 
 import DateTimePicker from '@react-native-community/datetimepicker';
-import { Stack, useRouter } from 'expo-router';
-import { safeGoBack } from '../lib/navigation';
-import { AlertTriangle, ArrowLeft, Calendar, Plus, Trash2, X } from 'lucide-react-native';
+import { Stack } from 'expo-router';
+import { HOME_ROUTE, safeGoBack } from '../lib/navigation';
+import { AlertTriangle, ArrowLeft, Bell, Calendar, Plus, Trash2, X } from 'lucide-react-native';
 import { useMemo, useState } from 'react';
 import {
     Alert,
@@ -26,11 +26,18 @@ import {
     Pressable,
     RefreshControl,
     StyleSheet,
+    Switch,
     Text,
     TextInput,
     View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import {
+    DEFAULT_OBLIGATION_LEAD_DAYS,
+    ensureNotificationPermissionForObligations,
+    OBLIGATION_LEAD_OPTIONS,
+} from '../lib/obligationNotifications';
+import { defaultDueDateForFrequency } from '../lib/obligationMath';
 import {
     daysUntil,
     frequencyLabel,
@@ -65,25 +72,19 @@ interface FormState {
     frequency: ObligationFrequency;
     dueDate: Date;
     isActive: boolean;
+    remindersEnabled: boolean;
+    reminderLeadDays: number[];
 }
 
 const EMPTY_FORM: FormState = {
     name: '',
     amount: '',
     frequency: 'yearly',
-    dueDate: defaultDueDate(),
+    dueDate: defaultDueDateForFrequency('yearly'),
     isActive: true,
+    remindersEnabled: true,
+    reminderLeadDays: [...DEFAULT_OBLIGATION_LEAD_DAYS],
 };
-
-// Pick a sensible default: 12 months from today. Users editing a yearly bill
-// usually have a year-or-so runway, and frequencies <yearly will be edited
-// anyway.
-function defaultDueDate(): Date {
-    const d = new Date();
-    d.setMonth(d.getMonth() + 12);
-    d.setHours(0, 0, 0, 0);
-    return d;
-}
 
 function fmtDate(d: Date): string {
     return d.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
@@ -114,7 +115,6 @@ function daysCopy(days: number): string {
 }
 
 export default function ObligationsScreen() {
-    const router = useRouter();
     const {
         obligations,
         summary,
@@ -125,6 +125,7 @@ export default function ObligationsScreen() {
         createObligation,
         updateObligation,
         deleteObligation,
+        remindersPersisted,
     } = useObligations();
 
     const [editorOpen, setEditorOpen] = useState(false);
@@ -161,6 +162,8 @@ export default function ObligationsScreen() {
             frequency: o.frequency,
             dueDate: new Date(o.next_due_date),
             isActive: o.is_active,
+            remindersEnabled: o.reminders_enabled,
+            reminderLeadDays: [...o.reminder_lead_days],
         });
         setEditorOpen(true);
     };
@@ -175,6 +178,10 @@ export default function ObligationsScreen() {
         const amount = Number.parseFloat(form.amount);
         if (!name) { Alert.alert('Name required', 'Give this bill a name.'); return; }
         if (!(amount > 0)) { Alert.alert('Invalid amount', 'Total amount must be greater than zero.'); return; }
+        if (form.remindersEnabled && form.reminderLeadDays.length === 0) {
+            Alert.alert('Pick a reminder', 'Choose at least one reminder time.');
+            return;
+        }
 
         setSubmitting(true);
         try {
@@ -186,6 +193,8 @@ export default function ObligationsScreen() {
                     frequency: form.frequency,
                     next_due_date: dueIso,
                     is_active: form.isActive,
+                    reminders_enabled: form.remindersEnabled,
+                    reminder_lead_days: form.reminderLeadDays,
                 });
                 if (!ok) return;
                 Alert.alert('Saved', 'Your bill has been updated.');
@@ -196,6 +205,8 @@ export default function ObligationsScreen() {
                     frequency: form.frequency,
                     next_due_date: dueIso,
                     is_active: true,
+                    reminders_enabled: form.remindersEnabled,
+                    reminder_lead_days: form.reminderLeadDays,
                 });
                 if (!created) return;
                 // The server-side trigger auto-creates a Sinking Fund pot for
@@ -241,12 +252,19 @@ export default function ObligationsScreen() {
             >
                 <View style={styles.rowHeader}>
                     <Text style={styles.rowName} numberOfLines={1}>{item.name}</Text>
-                    {urgent ? (
-                        <View style={styles.urgentPill}>
-                            <AlertTriangle size={11} color={COLORS.amber} />
-                            <Text style={styles.urgentText}>Soon</Text>
-                        </View>
-                    ) : null}
+                    <View style={styles.rowHeaderBadges}>
+                        {item.reminders_enabled ? (
+                            <View style={styles.reminderPill} accessibilityLabel="Reminders on">
+                                <Bell size={11} color={COLORS.emerald} />
+                            </View>
+                        ) : null}
+                        {urgent ? (
+                            <View style={styles.urgentPill}>
+                                <AlertTriangle size={11} color={COLORS.amber} />
+                                <Text style={styles.urgentText}>Soon</Text>
+                            </View>
+                        ) : null}
+                    </View>
                 </View>
                 <View style={styles.rowMetaLine}>
                     <Calendar size={12} color={COLORS.textMuted} />
@@ -279,7 +297,7 @@ export default function ObligationsScreen() {
         <SafeAreaView style={styles.container} edges={['top']}>
             <Stack.Screen options={{ headerShown: false }} />
             <View style={styles.header}>
-                <Pressable onPress={() => safeGoBack(router)} hitSlop={10} style={styles.iconBtn} accessibilityRole="button" accessibilityLabel="Go back">
+                <Pressable onPress={() => safeGoBack(HOME_ROUTE)} hitSlop={10} style={styles.iconBtn} accessibilityRole="button" accessibilityLabel="Go back">
                     <ArrowLeft size={22} color={COLORS.text} />
                 </Pressable>
                 <Text style={styles.headerTitle}>Bills & Obligations</Text>
@@ -299,7 +317,7 @@ export default function ObligationsScreen() {
                                 <Text style={styles.summaryLabel}>Total to set aside this month</Text>
                                 <Text style={styles.summaryAmount}>{fmtMoney(summary.total_monthly_needed, summary.currency_code)}</Text>
                                 <Text style={styles.summaryBody}>
-                                    Across {obligations.length} bill{obligations.length === 1 ? '' : 's'}
+                                    Across {summary.obligations.length} active bill{summary.obligations.length === 1 ? '' : 's'}
                                     {urgentCount > 0 ? ` · ${urgentCount} due in <30 days` : ''}.
                                 </Text>
                             </View>
@@ -335,6 +353,7 @@ export default function ObligationsScreen() {
                 visible={editorOpen}
                 form={form}
                 submitting={submitting}
+                remindersPersisted={remindersPersisted}
                 onChange={setForm}
                 onClose={close}
                 onSave={handleSave}
@@ -349,14 +368,45 @@ interface ObligationEditorModalProps {
     visible: boolean;
     form: FormState;
     submitting: boolean;
+    remindersPersisted: boolean;
     onChange: (f: FormState) => void;
     onClose: () => void;
     onSave: () => void;
 }
 
-function ObligationEditorModal({ visible, form, submitting, onChange, onClose, onSave }: ObligationEditorModalProps) {
+function ObligationEditorModal({
+    visible,
+    form,
+    submitting,
+    remindersPersisted,
+    onChange,
+    onClose,
+    onSave,
+}: ObligationEditorModalProps) {
     const isEdit = !!form.id;
     const [datePickerOpen, setDatePickerOpen] = useState(false);
+
+    const toggleReminders = async (enabled: boolean) => {
+        if (enabled && Platform.OS !== 'web') {
+            const granted = await ensureNotificationPermissionForObligations();
+            if (!granted) {
+                Alert.alert(
+                    'Notifications off',
+                    'Enable notifications in Settings to get bill reminders.',
+                );
+                return;
+            }
+        }
+        onChange({ ...form, remindersEnabled: enabled });
+    };
+
+    const toggleLeadDay = (days: number) => {
+        const selected = form.reminderLeadDays.includes(days);
+        const next = selected
+            ? form.reminderLeadDays.filter(d => d !== days)
+            : [...form.reminderLeadDays, days].sort((a, b) => b - a);
+        onChange({ ...form, reminderLeadDays: next });
+    };
 
     return (
         <Modal visible={visible} animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
@@ -389,7 +439,9 @@ function ObligationEditorModal({ visible, form, submitting, onChange, onClose, o
                         placeholderTextColor={COLORS.textMuted}
                         keyboardType="decimal-pad"
                     />
-                    <Text style={styles.helper}>The full amount you owe each cycle.</Text>
+                    <Text style={styles.helper}>
+                        The full amount for each billing cycle — e.g. £240 every month, or £600 once a year.
+                    </Text>
 
                     <Text style={[styles.label, styles.labelMt]}>Frequency</Text>
                     <View style={styles.chipRow}>
@@ -398,7 +450,11 @@ function ObligationEditorModal({ visible, form, submitting, onChange, onClose, o
                             return (
                                 <Pressable
                                     key={f.key}
-                                    onPress={() => onChange({ ...form, frequency: f.key })}
+                                    onPress={() => onChange({
+                                        ...form,
+                                        frequency: f.key,
+                                        ...(!form.id ? { dueDate: defaultDueDateForFrequency(f.key) } : {}),
+                                    })}
                                     style={[styles.chip, selected && styles.chipSelected]}
                                     accessibilityRole="button"
                                     accessibilityLabel={`Set frequency ${f.label}`}
@@ -444,6 +500,54 @@ function ObligationEditorModal({ visible, form, submitting, onChange, onClose, o
                             )}
                         </View>
                     )}
+
+                    <View style={styles.reminderSection}>
+                        <View style={styles.reminderHeaderRow}>
+                            <View style={styles.reminderHeaderLeft}>
+                                <Bell size={16} color={COLORS.emerald} />
+                                <View style={{ flex: 1 }}>
+                                    <Text style={styles.label}>Payment reminders</Text>
+                                    <Text style={styles.helper}>Notify before the due date (9:00 AM local).</Text>
+                                </View>
+                            </View>
+                            <Switch
+                                value={form.remindersEnabled}
+                                onValueChange={toggleReminders}
+                                trackColor={{ false: '#1F2937', true: '#10B981' }}
+                                thumbColor={Platform.OS === 'android'
+                                    ? (form.remindersEnabled ? '#FFFFFF' : '#9CA3AF')
+                                    : undefined}
+                            />
+                        </View>
+                        {form.remindersEnabled ? (
+                            <>
+                                {!remindersPersisted ? (
+                                    <Text style={styles.helper}>
+                                        Reminder settings are saved on this device until the database update is applied.
+                                    </Text>
+                                ) : null}
+                                <View style={[styles.chipRow, styles.reminderChipRow]}>
+                                {OBLIGATION_LEAD_OPTIONS.map(opt => {
+                                    const selected = form.reminderLeadDays.includes(opt.days);
+                                    return (
+                                        <Pressable
+                                            key={opt.days}
+                                            onPress={() => toggleLeadDay(opt.days)}
+                                            style={[styles.chip, selected && styles.chipSelected]}
+                                            accessibilityRole="button"
+                                            accessibilityLabel={`Reminder ${opt.label}`}
+                                            accessibilityState={{ selected }}
+                                        >
+                                            <Text style={[styles.chipText, selected && styles.chipTextSelected]}>
+                                                {opt.label}
+                                            </Text>
+                                        </Pressable>
+                                    );
+                                })}
+                                </View>
+                            </>
+                        ) : null}
+                    </View>
                 </View>
 
                 <Pressable
@@ -490,7 +594,12 @@ const styles = StyleSheet.create({
     },
     rowInactive: { opacity: 0.55 },
     rowHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 },
+    rowHeaderBadges: { flexDirection: 'row', alignItems: 'center', gap: 6 },
     rowName: { color: COLORS.text, fontSize: 15, fontWeight: '600', flex: 1, marginRight: 8 },
+    reminderPill: {
+        width: 24, height: 24, borderRadius: 12, alignItems: 'center', justifyContent: 'center',
+        backgroundColor: 'rgba(16, 185, 129, 0.15)',
+    },
     urgentPill: {
         flexDirection: 'row', alignItems: 'center', gap: 4,
         paddingHorizontal: 8, paddingVertical: 3, borderRadius: 10,
@@ -534,6 +643,10 @@ const styles = StyleSheet.create({
     datePickerWrap: { marginTop: 8 },
     datePickerDone: { alignSelf: 'flex-end', paddingHorizontal: 12, paddingVertical: 6 },
     datePickerDoneText: { color: COLORS.emerald, fontSize: 14, fontWeight: '600' },
+    reminderSection: { marginTop: 18 },
+    reminderHeaderRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
+    reminderHeaderLeft: { flex: 1, flexDirection: 'row', alignItems: 'flex-start', gap: 10 },
+    reminderChipRow: { marginTop: 10 },
     saveBtn: {
         margin: 16, padding: 16, borderRadius: 12,
         backgroundColor: COLORS.emerald, alignItems: 'center', justifyContent: 'center',

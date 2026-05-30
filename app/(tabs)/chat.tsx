@@ -1,7 +1,7 @@
 import { router, useLocalSearchParams } from 'expo-router';
 import * as Haptics from 'expo-haptics';
 import { Check, CheckCheck, ChevronRight } from 'lucide-react-native';
-import { useEffect, useMemo } from 'react';
+import { memo, useCallback, useEffect, useMemo } from 'react';
 import {
     ActivityIndicator,
     FlatList,
@@ -74,6 +74,126 @@ function StatusIndicator({ status }: { status: ChatStatus }) {
     return <Check size={14} color={COLORS.textMuted} strokeWidth={2.5} />;
 }
 
+// Memoized row receiving only primitives, so a typing event or preview update
+// for ONE chat re-renders only that row instead of the whole list. (Previously
+// the inline renderRow re-created every render → all rows reconciled on every
+// realtime typing/preview tick.)
+const ChatRow = memo(function ChatRow({
+    item,
+    showAssistantHeader,
+    showGroupsHeader,
+    status,
+    lastActivityAt,
+    unreadCount,
+    online,
+    typingNow,
+    onPress,
+}: {
+    item: Row;
+    showAssistantHeader: boolean;
+    showGroupsHeader: boolean;
+    status: ChatStatus;
+    lastActivityAt: string | null;
+    unreadCount: number;
+    online: boolean;
+    typingNow: boolean;
+    onPress: (row: Row) => void;
+}) {
+    const timeLabel = formatChatTime(lastActivityAt);
+    const hasUnread = status === 'new_message' && unreadCount > 0;
+    const unreadDisplay = unreadCount > 9 ? '9+' : String(unreadCount);
+
+    return (
+        <View>
+            {showAssistantHeader && (
+                <Text style={styles.sectionLabel}>ASSISTANTS</Text>
+            )}
+            {showGroupsHeader && (
+                <Text style={[styles.sectionLabel, styles.sectionLabelGroup]}>
+                    GROUP CHATS
+                </Text>
+            )}
+            <TouchableOpacity
+                activeOpacity={0.7}
+                onPress={() => onPress(item)}
+                accessibilityRole="button"
+                accessibilityLabel={
+                    item.kind === 'assistant'
+                        ? `Open ${item.title} chat — ${STATUS_LABELS[status]}`
+                        : `Open ${item.goal.name ?? 'group goal'} chat — ${STATUS_LABELS[status]}${
+                              hasUnread ? `, ${unreadCount} unread` : ''
+                          }`
+                }
+                style={styles.rowTouch}
+            >
+                <View style={styles.row}>
+                    <View style={styles.avatarWrap}>
+                        <View style={styles.avatar}>
+                            <Text style={styles.avatarEmoji}>
+                                {item.kind === 'assistant' ? item.emoji : item.goal.emoji || '🎯'}
+                            </Text>
+                        </View>
+                        {item.kind === 'assistant' && online && !hasUnread && (
+                            <View style={styles.onlineDot} />
+                        )}
+                    </View>
+                    <View style={styles.rowContent}>
+                        <Text
+                            style={[styles.rowTitle, hasUnread && styles.rowTitleUnread]}
+                            numberOfLines={1}
+                        >
+                            {item.kind === 'assistant'
+                                ? item.title
+                                : item.goal.name ?? 'Untitled goal'}
+                        </Text>
+                        <View style={styles.statusRow}>
+                            {typingNow ? (
+                                <>
+                                    <TypingDots size={5} color={COLORS.emerald} />
+                                    <Text
+                                        style={[styles.statusLabel, styles.statusLabelRead]}
+                                        numberOfLines={1}
+                                    >
+                                        typing…
+                                    </Text>
+                                </>
+                            ) : (
+                                <>
+                                    <StatusIndicator status={status} />
+                                    <Text
+                                        style={[
+                                            styles.statusLabel,
+                                            status === 'new_chat' && styles.statusLabelNewChat,
+                                            status === 'new_message' && styles.statusLabelNewMessage,
+                                            status === 'received' && styles.statusLabelReceived,
+                                            status === 'read' && styles.statusLabelRead,
+                                            status === 'delivered' && styles.statusLabelDelivered,
+                                        ]}
+                                        numberOfLines={1}
+                                    >
+                                        {STATUS_LABELS[status]}
+                                        {timeLabel ? (
+                                            <Text style={styles.statusTime}>{`  ·  ${timeLabel}`}</Text>
+                                        ) : null}
+                                    </Text>
+                                </>
+                            )}
+                        </View>
+                    </View>
+                    {hasUnread ? (
+                        <View style={styles.unreadCountBadge}>
+                            <Text style={styles.unreadCountBadgeText} numberOfLines={1}>
+                                {unreadDisplay}
+                            </Text>
+                        </View>
+                    ) : null}
+                    <ChevronRight size={18} color={COLORS.textMuted} />
+                </View>
+            </TouchableOpacity>
+        </View>
+    );
+});
+
 export default function ChatList() {
     const { goals, loading: goalsLoading } = useGoals();
     const params = useLocalSearchParams<{ solonImpulse?: string; solonFlag?: string }>();
@@ -112,7 +232,7 @@ export default function ChatList() {
         [rows],
     );
 
-    const handlePress = (row: Row) => {
+    const handlePress = useCallback((row: Row) => {
         Haptics.selectionAsync();
         if (row.kind === 'assistant') {
             markOpenedLocal('assistant', row.key);
@@ -134,114 +254,31 @@ export default function ChatList() {
             }
             router.push(`/goal-chat/${row.goal.id}` as never);
         }
-    };
+    }, [markOpenedLocal, user?.id]);
 
-    const previewFor = (row: Row): StatusPreview & { unreadCount: number } => {
+    const previewFor = useCallback((row: Row): StatusPreview & { unreadCount: number } => {
         if (row.kind === 'assistant') return { ...assistants[row.key], unreadCount: 0 };
         const g = groups[row.goal.id];
         if (!g) return { status: 'new_chat', lastActivityAt: null, unreadCount: 0 };
         return g;
-    };
+    }, [assistants, groups]);
 
-    const renderRow = ({ item, index }: { item: Row; index: number }) => {
-        const showAssistantHeader = index === 0;
-        const showGroupsHeader = item.kind === 'goal' && index === firstGoalIndex;
+    const renderRow = useCallback(({ item, index }: { item: Row; index: number }) => {
         const preview = previewFor(item);
-        const timeLabel = formatChatTime(preview.lastActivityAt);
-        const hasUnread = preview.status === 'new_message' && preview.unreadCount > 0;
-        const unreadDisplay = preview.unreadCount > 9 ? '9+' : String(preview.unreadCount);
-        const typingNow = item.kind === 'goal' && isTyping(item.goal.id);
-
         return (
-            <View>
-                {showAssistantHeader && (
-                    <Text style={styles.sectionLabel}>ASSISTANTS</Text>
-                )}
-                {showGroupsHeader && (
-                    <Text style={[styles.sectionLabel, styles.sectionLabelGroup]}>
-                        GROUP CHATS
-                    </Text>
-                )}
-                <TouchableOpacity
-                    activeOpacity={0.7}
-                    onPress={() => handlePress(item)}
-                    accessibilityRole="button"
-                    accessibilityLabel={
-                        item.kind === 'assistant'
-                            ? `Open ${item.title} chat — ${STATUS_LABELS[preview.status]}`
-                            : `Open ${item.goal.name ?? 'group goal'} chat — ${STATUS_LABELS[preview.status]}${
-                                  hasUnread ? `, ${preview.unreadCount} unread` : ''
-                              }`
-                    }
-                    style={styles.rowTouch}
-                >
-                    <View style={styles.row}>
-                        <View style={styles.avatarWrap}>
-                            <View style={styles.avatar}>
-                                <Text style={styles.avatarEmoji}>
-                                    {item.kind === 'assistant' ? item.emoji : item.goal.emoji || '🎯'}
-                                </Text>
-                            </View>
-                            {item.kind === 'assistant' && item.online && !hasUnread && (
-                                <View style={styles.onlineDot} />
-                            )}
-                        </View>
-                        <View style={styles.rowContent}>
-                            <Text
-                                style={[styles.rowTitle, hasUnread && styles.rowTitleUnread]}
-                                numberOfLines={1}
-                            >
-                                {item.kind === 'assistant'
-                                    ? item.title
-                                    : item.goal.name ?? 'Untitled goal'}
-                            </Text>
-                            <View style={styles.statusRow}>
-                                {typingNow ? (
-                                    <>
-                                        <TypingDots size={5} color={COLORS.emerald} />
-                                        <Text
-                                            style={[styles.statusLabel, styles.statusLabelRead]}
-                                            numberOfLines={1}
-                                        >
-                                            typing…
-                                        </Text>
-                                    </>
-                                ) : (
-                                    <>
-                                        <StatusIndicator status={preview.status} />
-                                        <Text
-                                            style={[
-                                                styles.statusLabel,
-                                                preview.status === 'new_chat' && styles.statusLabelNewChat,
-                                                preview.status === 'new_message' && styles.statusLabelNewMessage,
-                                                preview.status === 'received' && styles.statusLabelReceived,
-                                                preview.status === 'read' && styles.statusLabelRead,
-                                                preview.status === 'delivered' && styles.statusLabelDelivered,
-                                            ]}
-                                            numberOfLines={1}
-                                        >
-                                            {STATUS_LABELS[preview.status]}
-                                            {timeLabel ? (
-                                                <Text style={styles.statusTime}>{`  ·  ${timeLabel}`}</Text>
-                                            ) : null}
-                                        </Text>
-                                    </>
-                                )}
-                            </View>
-                        </View>
-                        {hasUnread ? (
-                            <View style={styles.unreadCountBadge}>
-                                <Text style={styles.unreadCountBadgeText} numberOfLines={1}>
-                                    {unreadDisplay}
-                                </Text>
-                            </View>
-                        ) : null}
-                        <ChevronRight size={18} color={COLORS.textMuted} />
-                    </View>
-                </TouchableOpacity>
-            </View>
+            <ChatRow
+                item={item}
+                showAssistantHeader={index === 0}
+                showGroupsHeader={item.kind === 'goal' && index === firstGoalIndex}
+                status={preview.status}
+                lastActivityAt={preview.lastActivityAt}
+                unreadCount={preview.unreadCount}
+                online={item.kind === 'assistant' ? item.online : false}
+                typingNow={item.kind === 'goal' && isTyping(item.goal.id)}
+                onPress={handlePress}
+            />
         );
-    };
+    }, [previewFor, isTyping, firstGoalIndex, handlePress]);
 
     const initialLoad = goalsLoading && previewsLoading && rows.length === ASSISTANT_ROWS.length;
 

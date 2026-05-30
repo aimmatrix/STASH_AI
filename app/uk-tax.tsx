@@ -1,5 +1,5 @@
 import { Stack, useRouter } from 'expo-router';
-import { AlertTriangle, ArrowLeft, Calculator, ExternalLink, Info, MessageCircle, ReceiptText } from 'lucide-react-native';
+import { AlertTriangle, ArrowLeft, Calculator, ExternalLink, Info, ReceiptText } from 'lucide-react-native';
 import React, { useMemo, useState } from 'react';
 import {
   KeyboardAvoidingView,
@@ -15,6 +15,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { HMRC_LINKS, UK_TAX_DISCLAIMERS } from '../lib/tax/compliance';
+import { UkTaxAiButton } from '../components/UkTaxAiButton';
 import {
   calculateUkTax,
   formatPenceAsPounds,
@@ -106,6 +107,33 @@ export default function UkTaxScreen() {
   const takeHomePence = result.takeHomePence ?? 0;
   const statutoryPence = result.statutoryDeductionsPence ?? 0;
 
+  const chatContext = useMemo(() => {
+    const regionLabel =
+      taxRegion === 'scotland' ? 'Scotland' : 'England, Wales or Northern Ireland';
+    return [
+      `Tax year 2025/26`,
+      `Gross income: ${formatPenceAsPounds(result.grossPence)}`,
+      `Employment: ${employmentType === 'employed' ? 'Employed' : 'Self-employed'}`,
+      `Region: ${regionLabel}`,
+      `Pension contribution: ${parsePositiveNumber(pensionInput)}%`,
+      `Student loan: ${studentLoanPlan}`,
+      `Marriage Allowance: ${marriageAllowance ? 'on' : 'off'}`,
+      `Estimated take-home: ${formatPenceAsPounds(takeHomePence)}`,
+      `Income Tax: ${formatPenceAsPounds(taxPence)}`,
+      `National Insurance: ${formatPenceAsPounds(result.nationalInsurance.totalPence)}`,
+    ].join('\n');
+  }, [
+    employmentType,
+    marriageAllowance,
+    pensionInput,
+    result.grossPence,
+    result.nationalInsurance.totalPence,
+    studentLoanPlan,
+    takeHomePence,
+    taxPence,
+    taxRegion,
+  ]);
+
   return (
     <SafeAreaView style={styles.safeArea}>
       <Stack.Screen options={{ title: 'UK Tax' }} />
@@ -180,6 +208,8 @@ export default function UkTaxScreen() {
               <Text style={styles.summaryMetaLabel}>Effective rate</Text>
             </View>
           </View>
+
+          <UkTaxAiButton calculatorContext={chatContext} />
 
           <View style={styles.section}>
             <Text style={styles.sectionTitle}>Income</Text>
@@ -406,19 +436,6 @@ export default function UkTaxScreen() {
             <BreakdownRow label="Tax + loan" value={`-${formatPenceAsPounds(statutoryPence)}`} strong />
             <BreakdownRow label="Take-home" value={formatPenceAsPounds(takeHomePence)} strong accent />
           </View>
-
-          <Pressable
-            onPress={() => undefined}
-            style={({ pressed }) => [styles.chatButton, pressed && styles.pressed]}
-            accessibilityRole="button"
-            accessibilityLabel="Add tax estimate to chat"
-          >
-            <MessageCircle size={18} color="#0B1220" />
-            <Text style={styles.chatButtonText}>Add to chat</Text>
-          </Pressable>
-          <Text style={styles.chatHelper}>
-            Adds an estimate to the chat — does not replace professional tax advice.
-          </Text>
 
           <View style={styles.assumptionsBlock}>
             <Text style={styles.assumptionsTitle}>Assumptions</Text>
@@ -761,30 +778,6 @@ const styles = StyleSheet.create({
   breakdownAccent: {
     color: '#10B981',
     fontSize: 17,
-  },
-  chatButton: {
-    minHeight: 50,
-    borderRadius: 14,
-    backgroundColor: '#10B981',
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-  },
-  chatButtonText: {
-    color: '#0B1220',
-    fontSize: 15,
-    fontWeight: '700',
-    fontFamily: 'Inter_700Bold',
-  },
-  chatHelper: {
-    color: '#64748B',
-    fontSize: 11,
-    fontFamily: 'Inter_400Regular',
-    textAlign: 'center',
-    lineHeight: 16,
-    marginTop: -8,
-    paddingHorizontal: 4,
   },
   disclaimerBanner: {
     backgroundColor: '#1F2937',

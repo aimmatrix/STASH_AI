@@ -228,6 +228,29 @@ export function isCreditCard(account: { account_type: string | null }): boolean 
     return account.account_type === 'CREDIT_CARD';
 }
 
+/**
+ * Debit cards live in bank_accounts with account_type='DEBIT_CARD' — currently
+ * only created via the manual debit-card flow. TrueLayer doesn't surface debit
+ * cards as separate objects (the current account row IS the debit card from
+ * Open Banking's POV), so the linked path keeps account_type='TRANSACTION'.
+ * Treat DEBIT_CARD as liquid (it's your own money, not debt).
+ */
+export function isDebitCard(account: BankAccount): boolean;
+export function isDebitCard(account: { account_type: string | null }): boolean;
+export function isDebitCard(account: { account_type: string | null }): boolean {
+    return account.account_type === 'DEBIT_CARD';
+}
+
+/**
+ * True for any "card" surface — credit OR debit. Useful when grouping the
+ * CARDS dashboard tile, where both types share the visual treatment.
+ */
+export function isAnyCard(account: BankAccount): boolean;
+export function isAnyCard(account: { account_type: string | null }): boolean;
+export function isAnyCard(account: { account_type: string | null }): boolean {
+    return isCreditCard(account) || isDebitCard(account);
+}
+
 export function creditUtilization(account: BankAccount): number | null;
 export function creditUtilization(
     balanceMinor: number | null,

@@ -1,0 +1,87 @@
+import {
+    applyMention,
+    detectMentionQuery,
+    filterMentionOptions,
+} from '../lib/groupChatMentions';
+
+describe('detectMentionQuery', () => {
+    it('returns null when the text is empty', () => {
+        expect(detectMentionQuery('')).toBeNull();
+    });
+
+    it('detects a bare @ at the start of input', () => {
+        const m = detectMentionQuery('@');
+        expect(m).toEqual({ at: 0, end: 1, query: '' });
+    });
+
+    it('detects an @ after whitespace', () => {
+        const m = detectMentionQuery('hey @at');
+        expect(m).toEqual({ at: 4, end: 7, query: 'at' });
+    });
+
+    it('ignores email-style @ (preceded by a word char)', () => {
+        expect(detectMentionQuery('me@example.com')).toBeNull();
+    });
+
+    it('returns null when caret is past the mention token', () => {
+        // "@atlas " — caret after the trailing space → not in a mention token.
+        expect(detectMentionQuery('@atlas ')).toBeNull();
+    });
+
+    it('respects the caret position when given', () => {
+        const text = '@atlas hello';
+        // Caret in the middle of the mention.
+        expect(detectMentionQuery(text, 4)).toEqual({ at: 0, end: 4, query: 'atl' });
+    });
+});
+
+describe('filterMentionOptions', () => {
+    it('returns both personas when query is empty', () => {
+        const opts = filterMentionOptions('');
+        expect(opts.map((o) => o.persona)).toEqual(['atlas', 'solon']);
+    });
+
+    it('filters to Atlas when query starts with a', () => {
+        const opts = filterMentionOptions('a');
+        expect(opts.map((o) => o.persona)).toEqual(['atlas']);
+    });
+
+    it('filters to Solon when query starts with sol', () => {
+        const opts = filterMentionOptions('sol');
+        expect(opts.map((o) => o.persona)).toEqual(['solon']);
+    });
+
+    it('returns empty when nothing matches', () => {
+        expect(filterMentionOptions('xyz')).toEqual([]);
+    });
+
+    it('matches case-insensitively', () => {
+        expect(filterMentionOptions('AT').map((o) => o.persona)).toEqual(['atlas']);
+    });
+});
+
+describe('applyMention', () => {
+    it('replaces a bare @ with the full mention plus trailing space', () => {
+        const match = detectMentionQuery('@')!;
+        const out = applyMention('@', match, 'atlas');
+        expect(out.text).toBe('@atlas ');
+        expect(out.caret).toBe(7);
+    });
+
+    it('replaces a partial query with the chosen persona', () => {
+        const text = 'hey @at';
+        const match = detectMentionQuery(text)!;
+        const out = applyMention(text, match, 'atlas');
+        expect(out.text).toBe('hey @atlas ');
+        expect(out.caret).toBe(11);
+    });
+
+    it('preserves text after the cursor', () => {
+        const text = 'hey @s there';
+        // Caret positioned right after the 's'.
+        const match = detectMentionQuery(text, 6)!;
+        const out = applyMention(text, match, 'solon');
+        expect(out.text).toBe('hey @solon  there');
+        expect(out.caret).toBe('hey @solon '.length);
+    });
+});

@@ -61,6 +61,7 @@ interface MonthlyReviewCardProps {
     currencyCode: string;
     weeklySurplus: number;
     goals: any[];
+    conversionVersion?: number;
 }
 
 // Category colors imported from constants/Categories.ts
@@ -74,6 +75,7 @@ export function MonthlyReviewCardNew({
     currencyCode,
     weeklySurplus,
     goals,
+    conversionVersion = 0,
 }: MonthlyReviewCardProps) {
     const [auditContext, setAuditContext] = React.useState<string | null>(null);
     const [loadingAudit, setLoadingAudit] = React.useState(false);
@@ -155,7 +157,7 @@ export function MonthlyReviewCardNew({
                     }
 
                     // Check Cache First
-                    const cacheKey = `monthly_audit_v4_${new Date().toLocaleString('default', { month: 'long', year: 'numeric' })}`;
+                    const cacheKey = `monthly_audit_v6_${new Date().toLocaleString('default', { month: 'long', year: 'numeric' })}_${currencyCode}_v${conversionVersion}`;
 
                     const cachedAudit = await AsyncStorage.getItem(cacheKey);
                     if (cachedAudit) {
@@ -164,7 +166,15 @@ export function MonthlyReviewCardNew({
                         return;
                     }
 
-                    const text = await generateMonthlyAudit(categorySpending, weeklySurplus, goals, currencySymbol, calendarEvents, monthlyIncome, totalSpentThisMonth);
+                    const text = await generateMonthlyAudit(
+                        categorySpending,
+                        weeklySurplus,
+                        goals,
+                        currencyCode as CurrencyCode,
+                        calendarEvents,
+                        monthlyIncome,
+                        totalSpentThisMonth,
+                    );
 
                     // Cache successful result
                     if (text && !text.includes('Unable to generate') && !text.includes('limit reached')) {
@@ -181,7 +191,7 @@ export function MonthlyReviewCardNew({
             }
         };
         fetchAudit();
-    }, [categorySpending, weeklySurplus, goals, currencySymbol, monthlyIncome, totalSpentThisMonth]);
+    }, [categorySpending, weeklySurplus, goals, currencyCode, conversionVersion, monthlyIncome, totalSpentThisMonth]);
     // Get current month name
     const monthName = new Date().toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
 

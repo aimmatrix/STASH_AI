@@ -1,0 +1,187 @@
+{
+  "code": "DE",
+  "name": "Germany",
+  "currency": "EUR",
+  "flag": "DE",
+  "taxYearLabel": "2026",
+  "taxYearStatus": "current_in_effect",
+  "taxYearNote": "German income tax is assessed on the calendar year. As of 2026-05-30 the 2026 tax year (Veranlagungszeitraum 2026) is in effect. The 2026 §32a EStG tariff, Grundfreibetrag of 12,348 EUR and solidarity-surcharge thresholds were set by the Steuerfortentwicklungsgesetz; the 2026 social-security ceilings were fixed by the Federal Cabinet on 2025-10-08 and approved by the Bundesrat on 2025-11-21.",
+  "incomeTax": {
+    "type": "progressive",
+    "basis": "gross_taxable",
+    "personalAllowanceMajor": 12348,
+    "allowanceNote": "Grundfreibetrag (basic tax-free allowance) for 2026 is 12,348 EUR for a single person; it doubles to 24,696 EUR for married/registered couples filing jointly (Ehegattensplitting). It is implemented as the 0% first zone of the §32a EStG tariff, NOT a separate deduction. The tariff is a continuous geometric-progression formula, not statutory step brackets; the bands below are an approximation of the §32a EStG zones using the marginal rate at the start of each zone.",
+    "taperNote": null,
+    "taperThresholdMajor": null,
+    "notes": "Germany's Einkommensteuer under §32a EStG is a smooth mathematical formula with five zones, not fixed brackets. The thresholds below are the official 2026 zVE (zu versteuerndes Einkommen / taxable income) boundaries; within zones 2 and 3 the marginal rate rises continuously, so the 'ratePct' shown is the marginal rate at the LOWER bound of each band (the rate climbs to the next band's entry rate across the band). Zone 1 (0%) is the Grundfreibetrag. The solidarity surcharge (Solidaritätszuschlag, 5.5% of income tax) is NOT modelled as a band: since 2021 it applies only above an income-tax-liability Freigrenze of 20,350 EUR (single) / 40,700 EUR (joint) for 2026, with a sliding 'Milderungszone' above that, so roughly 90% of taxpayers pay no soli. Thresholds shown are for single filers (Grundtarif); joint filers use the doubled splitting tariff.",
+    "bands": [
+      {
+        "label": "Grundfreibetrag (tax-free zone)",
+        "fromMajor": 0,
+        "toMajor": 12348,
+        "ratePct": 0
+      },
+      {
+        "label": "First progression zone (entry marginal rate)",
+        "fromMajor": 12349,
+        "toMajor": 17799,
+        "ratePct": 14
+      },
+      {
+        "label": "Second progression zone (entry marginal rate ~24%, rising to 42%)",
+        "fromMajor": 17800,
+        "toMajor": 69878,
+        "ratePct": 24
+      },
+      {
+        "label": "Proportional zone (Spitzensteuersatz)",
+        "fromMajor": 69879,
+        "toMajor": 277825,
+        "ratePct": 42
+      },
+      {
+        "label": "Top zone (Reichensteuer)",
+        "fromMajor": 277826,
+        "toMajor": null,
+        "ratePct": 45
+      }
+    ],
+    "taxCredits": []
+  },
+  "socialSecurity": [
+    {
+      "name": "Rentenversicherung (statutory pension insurance) - employee share",
+      "ratePct": 9.3,
+      "floorMajor": null,
+      "ceilingMajor": 101400,
+      "note": "Total rate 18.6% (unchanged for 2026), split equally; employee pays 9.3%. 2026 contribution ceiling (Beitragsbemessungsgrenze) 8,450 EUR/month = 101,400 EUR/year (nationwide, unified East/West)."
+    },
+    {
+      "name": "Arbeitslosenversicherung (unemployment insurance) - employee share",
+      "ratePct": 1.3,
+      "floorMajor": null,
+      "ceilingMajor": 101400,
+      "note": "Total rate 2.6% (unchanged for 2026), split equally; employee pays 1.3%. Same ceiling as pension: 8,450 EUR/month = 101,400 EUR/year for 2026."
+    },
+    {
+      "name": "Krankenversicherung (statutory health insurance) - employee share, general rate",
+      "ratePct": 7.3,
+      "floorMajor": null,
+      "ceilingMajor": 69750,
+      "note": "General contribution rate (allgemeiner Beitragssatz) 14.6% (unchanged for 2026), split equally; employee pays 7.3%. 2026 ceiling 5,812.50 EUR/month = 69,750 EUR/year. Excludes the additional contribution (see next line)."
+    },
+    {
+      "name": "Krankenversicherung Zusatzbeitrag (average additional health contribution) - employee share",
+      "ratePct": 1.45,
+      "floorMajor": null,
+      "ceilingMajor": 69750,
+      "note": "Average Zusatzbeitrag set by BMG for 2026 is 2.9% total (up 0.4 pts from 2.5% in 2025), now split equally, so ~1.45% employee. The actual rate is fund-specific (set by each Krankenkasse); 2.9% is the official statutory average. Same ceiling as health insurance: 69,750 EUR/year."
+    },
+    {
+      "name": "Pflegeversicherung (long-term care insurance) - employee share",
+      "ratePct": 1.8,
+      "floorMajor": null,
+      "ceilingMajor": 69750,
+      "note": "Base total rate 3.6% (unchanged for 2026); employee share ~1.8% (with employer paying the rest, except in Saxony where the split differs). Childless employees aged 23+ pay a 0.6 percentage-point surcharge (employee-only), raising their share to ~2.4% (total 4.2%). Reductions of 0.25 pts per child apply from the 2nd to 5th child (under age 25). Same ceiling as health: 69,750 EUR/year."
+    }
+  ],
+  "citations": [
+    {
+      "id": "bmf_aenderungen_2026",
+      "title": "Die wichtigsten steuerlichen Änderungen 2026 - Bundesministerium der Finanzen",
+      "url": "https://www.bundesfinanzministerium.de/Content/DE/Standardartikel/Themen/Steuern/das-aendert-sich-2026.html",
+      "section": "Einkommensteuer / Grundfreibetrag 2026",
+      "summary": "For 2026 the Grundfreibetrag rises by 252 EUR to 12,348 EUR (24,696 EUR for jointly assessed couples). The Kinderfreibetrag rises by 156 EUR to 9,756 EUR. The rest of the income-tax tariff (except the Reichensteuer threshold) is shifted to offset inflation/cold progression. Page confirmed live and dated 2025-12-30."
+    },
+    {
+      "id": "bmf_lsth_2026_para32a",
+      "title": "Amtliches Lohnsteuer-Handbuch LStH 2026 - § 32a Einkommensteuertarif - Bundesfinanzministerium",
+      "url": "https://esth.bundesfinanzministerium.de/lsth/2026/A-Einkommensteuergesetz/IV-Tarif-31-34b/Paragraf-32a/inhalt.html",
+      "section": "§ 32a EStG - Einkommensteuertarif 2026",
+      "summary": "Official 2026 tariff zones (verified): 0% up to 12,348 EUR; first progression zone 12,349-17,799 EUR (formula (914,51·y+1.400)·y, marginal rate starting 14%); second progression zone 17,800-69,878 EUR (formula (173,10·z+2.397)·z+1.034,87, rising to 42%); proportional zone 69,879-277,825 EUR (0,42·x-11.135,63); top zone (Reichensteuer) from 277,826 EUR (0,45·x-19.470,38, 45%)."
+    },
+    {
+      "id": "estg_gii_para32a",
+      "title": "Einkommensteuergesetz (EStG) § 32a Einkommensteuertarif - gesetze-im-internet.de",
+      "url": "https://www.gesetze-im-internet.de/estg/__32a.html",
+      "section": "§ 32a EStG - Einkommensteuertarif (Veranlagungszeitraum 2026)",
+      "summary": "Official consolidated statute confirming the 2026 tariff zones identical to the LStH: 0 up to 12,348 EUR; 12,349-17,799 EUR; 17,800-69,878 EUR; 69,879-277,825 EUR at 42%; from 277,826 EUR at 45%. Final tax rounded down to the full euro."
+    },
+    {
+      "id": "bmf_steuerrechner_2026",
+      "title": "Lohn- und Einkommensteuerrechner 2026 - Bundesministerium der Finanzen",
+      "url": "https://www.bmf-steuerrechner.de/bl/bl2026/eingabeformbl2026.xhtml",
+      "section": "Official BMF wage and income tax calculator (2026)",
+      "summary": "Official BMF calculator implementing the 2026 §32a EStG tariff and solidarity surcharge, used to verify the 12,348 EUR allowance, the 42% top rate from 69,879 EUR and the 45% Reichensteuer from 277,826 EUR."
+    },
+    {
+      "id": "bundesregierung_bbg_2026",
+      "title": "Beitragsbemessungsgrenzen 2026 - Die Bundesregierung",
+      "url": "https://www.bundesregierung.de/breg-de/aktuelles/beitragsgemessungsgrenzen-2386514",
+      "section": "Sozialversicherungsrechengrößen 2026",
+      "summary": "2026 contribution ceilings: pension & unemployment insurance 8,450 EUR/month = 101,400 EUR/year; statutory health & long-term care insurance 5,812.50 EUR/month = 69,750 EUR/year. Compulsory-insurance limit (Versicherungspflichtgrenze) 6,450 EUR/month = 77,400 EUR/year. Set by Federal Cabinet 2025-10-08."
+    },
+    {
+      "id": "drv_sv_rechengroessen_2026",
+      "title": "Bundeskabinett beschließt Sozialversicherungsrechengrößen 2026 - Deutsche Rentenversicherung",
+      "url": "https://www.deutsche-rentenversicherung.de/DRV/DE/Ueber-uns-und-Presse/Presse/Meldungen/2025/25-10-08-bundeskabinett-sv-rechengroessen-vo-2026.html",
+      "section": "Pension insurance contribution ceiling 2026",
+      "summary": "General pension-insurance contribution ceiling rises to 8,450 EUR/month (101,400 EUR/year) for 2026; health/care ceiling 5,812.50 EUR/month (69,750 EUR/year); Versicherungspflichtgrenze 6,450 EUR/month (77,400 EUR/year). Pension contribution rate stays 18.6% (9.3% employee). Based on 2024 wage growth of 5.16%."
+    },
+    {
+      "id": "bmg_zusatzbeitrag_pflege_2026",
+      "title": "Beiträge der gesetzlichen Krankenversicherung (GKV) - Bundesministerium für Gesundheit",
+      "url": "https://www.bundesgesundheitsministerium.de/beitraege",
+      "section": "Allgemeiner Beitragssatz, durchschnittlicher Zusatzbeitrag, Pflegebeitrag 2026",
+      "summary": "Confirms 2026 GKV general rate stays 14.6% (7.3% employee), the BMG-set average Zusatzbeitrag rises to 2.9% (split equally, ~1.45% employee), and the Pflegeversicherung rate stays 3.6% (1.8% employee) with a 0.6-pt childless surcharge (employee-only) and 0.25-pt per-child reductions (2nd-5th child under 25)."
+    },
+    {
+      "id": "bmf_monatsbericht_aenderungen_2026",
+      "title": "BMF-Monatsbericht Februar 2026 - Die wichtigsten steuerlichen Änderungen 2026",
+      "url": "https://www.bundesfinanzministerium.de/Monatsberichte/Ausgabe/2026/02/Inhalte/Kapitel-2-Analysen/2-5-wichtigste-steuerliche-aenderungen-2026.html",
+      "section": "Solidaritätszuschlag / Tarif 2026",
+      "summary": "Confirms the 2026 tariff shift, the 12,348 EUR Grundfreibetrag, and the raised solidarity-surcharge Freigrenze to 20,350 EUR of assessed income tax (40,700 EUR joint), above which the 5.5% soli phases in via the Milderungszone."
+    }
+  ],
+  "disclaimers": [
+    {
+      "id": "not_advice",
+      "text": "This is a simplified model of German personal tax for estimation only and is not tax advice. Consult a Steuerberater for individual circumstances."
+    },
+    {
+      "id": "formula_tariff",
+      "text": "German income tax is a continuous formula (§32a EStG), not step brackets. The band table approximates it using the marginal rate at the start of each zone; actual tax within the progression zones rises smoothly and will differ from a flat-rate-per-band calculation."
+    },
+    {
+      "id": "single_filer_basis",
+      "text": "Thresholds shown are the single-filer Grundtarif. Married/registered couples can elect joint assessment (Ehegattensplitting), which roughly doubles the effective thresholds."
+    },
+    {
+      "id": "soli_not_in_bands",
+      "text": "The 5.5% solidarity surcharge and the optional church tax (8-9% of income tax) are not included in the income-tax bands; soli applies only above a 20,350 EUR income-tax Freigrenze (single, 2026)."
+    }
+  ],
+  "simplifications": [
+    "Income tax is modelled as approximating brackets; the true §32a EStG tariff is a continuous quadratic/linear formula, so per-band flat-rate calculations are approximate.",
+    "Solidarity surcharge (Solidaritätszuschlag, 5.5% of income tax above the 20,350 EUR single / 40,700 EUR joint Freigrenze with a Milderungszone) is not modelled as a band - noted only.",
+    "Church tax (Kirchensteuer, 8% in Bavaria/Baden-Württemberg, 9% elsewhere, of income tax) is OPTIONAL (only for registered church members) and is NOT modelled.",
+    "Ehegattensplitting (married joint assessment / family quotient) is not modelled; only the single-filer Grundtarif is captured.",
+    "No regional/state (Länder) personal income tax variation is modelled - income tax is federal and uniform; only church tax and the Saxony care-insurance split differ regionally.",
+    "Standard lump-sum deductions (Arbeitnehmer-Pauschbetrag/Werbungskostenpauschale ~1,230 EUR, Sonderausgaben, special expenses) and the deductibility of social-security contributions from taxable income (Vorsorgeaufwendungen) are not modelled - bands apply to taxable income (zvE) directly.",
+    "Long-term care insurance employee share varies with number of children and is higher (~2.4%) for childless employees aged 23+; a representative ~1.8% base employee rate is used. The Saxony-specific employer/employee split is not modelled.",
+    "Health-insurance Zusatzbeitrag is fund-specific; the statutory 2026 average of 2.9% (1.45% employee) is used as a proxy.",
+    "Capital income flat tax (Abgeltungsteuer, 25% + soli) and other separate schedular taxes are not modelled - only the progressive employment-income tariff.",
+    "Mini-job / midi-job (Gleitzone) reduced-contribution rules and any voluntary/private insurance arrangements are not modelled."
+  ],
+  "sourcesVerifiedAgainst": [
+    "bundesfinanzministerium.de",
+    "esth.bundesfinanzministerium.de",
+    "gesetze-im-internet.de",
+    "bmf-steuerrechner.de",
+    "bundesregierung.de",
+    "deutsche-rentenversicherung.de",
+    "bundesgesundheitsministerium.de"
+  ],
+  "confidence": "high",
+  "flag": "DE"
+}

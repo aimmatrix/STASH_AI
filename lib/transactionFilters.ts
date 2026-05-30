@@ -32,3 +32,19 @@ export function isCountableSpend(
     if (!Number.isFinite(amt) || amt >= 0) return false;
     return !isInternalTransfer(tx.category ?? null);
 }
+
+/**
+ * True when the row represents real income (positive amount that isn't a
+ * pot/goal return or a manual wallet adjustment). Symmetric with
+ * isCountableSpend so monthly summaries can aggregate cross-account
+ * income from `transactions` without double-counting internal moves.
+ */
+export function isCountableIncome(
+    tx: { amount: number | string | null | undefined; category?: string | null },
+): boolean {
+    const amt = Number(tx.amount);
+    if (!Number.isFinite(amt) || amt <= 0) return false;
+    if (isInternalTransfer(tx.category ?? null)) return false;
+    if (tx.category === 'Adjustment') return false;
+    return true;
+}

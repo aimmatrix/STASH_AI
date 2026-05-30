@@ -64,15 +64,53 @@ export const REGIONS = [
     { label: '🇹🇷  Turkey',         value: 'Turkey',         currency: SUPPORTED_CURRENCIES.TRY },
 ] as const;
 
+/** Region-aware currency for UK-specific surfaces (monthly review, strategic audit). */
+export function getReviewCurrencyCode(walletCurrency: CurrencyCode, isUk: boolean): CurrencyCode {
+    return isUk ? 'GBP' : walletCurrency;
+}
+
+// Each supported region has a unique currency, so the chosen currency uniquely
+// determines the user's tax jurisdiction. We persist this as profiles.region_code
+// (ISO alpha-2, or the 'EU' sentinel for the multi-country Europe region) whenever
+// region/currency changes, so the tax card follows the selection and hides when
+// the region has no tax model. 'GB' routes to the bespoke UK calculator.
+export const CURRENCY_TO_REGION_CODE: Record<CurrencyCode, string> = {
+    GBP: 'GB',
+    EUR: 'EU',
+    USD: 'US',
+    CAD: 'CA',
+    NGN: 'NG',
+    AED: 'AE',
+    TRY: 'TR',
+};
+
+/** ISO/sentinel region code for a supported currency (null if unknown). */
+export function regionCodeForCurrency(code: string | null | undefined): string | null {
+    if (!code) return null;
+    return CURRENCY_TO_REGION_CODE[code as CurrencyCode] ?? null;
+}
+
+// Intl.NumberFormat construction is surprisingly expensive (locale data lookup
+// + option parsing). formatMoney is called for every money string in every list
+// row, card and chat bubble, so we cache one formatter per (locale, currency)
+// and reuse it instead of allocating a fresh formatter on each call.
+const _formatterCache = new Map<string, Intl.NumberFormat>();
+const getCurrencyFormatter = (locale: string, currency: string): Intl.NumberFormat => {
+    const key = `${locale}|${currency}`;
+    let formatter = _formatterCache.get(key);
+    if (!formatter) {
+        formatter = new Intl.NumberFormat(locale, { style: 'currency', currency });
+        _formatterCache.set(key, formatter);
+    }
+    return formatter;
+};
+
 export const formatMoney = (amount: number, currencyCode: CurrencyCode) => {
     const config = SUPPORTED_CURRENCIES[currencyCode];
 
     if (!config) {
-        return new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(amount);
+        return getCurrencyFormatter('en-US', 'USD').format(amount);
     }
 
-    return new Intl.NumberFormat(config.locale, {
-        style: 'currency',
-        currency: config.code,
-    }).format(amount);
+    return getCurrencyFormatter(config.locale, config.code).format(amount);
 };

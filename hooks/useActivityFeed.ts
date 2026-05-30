@@ -36,7 +36,9 @@ export function useActivityFeed() {
         }
 
         try {
-            const { data: { user } } = await supabase.auth.getUser();
+            // Cached session (no network RTT) — we only need user.id; auth is validated by AuthContext.
+            const { data: { session } } = await supabase.auth.getSession();
+            const user = session?.user;
 
             if (!user) {
                 setLoading(false);
@@ -70,13 +72,17 @@ export function useActivityFeed() {
                 .limit(100);
 
             if (feedError || !feedData) {
-                // Fallback: fetch from transactions table directly
+                // Fallback: fetch from transactions table directly.
+                // Select only the columns we map and cap at 100 rows — without
+                // the limit a heavy user pulls every 30-day transaction into one
+                // un-virtualized list (slow first paint + janky scroll).
                 const { data: transactions } = await supabase
                     .from('transactions')
-                    .select('*')
+                    .select('id, amount, merchant, description, category, created_at')
                     .eq('user_id', user.id)
                     .gte('created_at', thirtyDaysAgoISO)
-                    .order('created_at', { ascending: false });
+                    .order('created_at', { ascending: false })
+                    .limit(100);
 
                 activityItems = (transactions || []).map(t => {
                     const isGoalTransaction = t.category === 'Goal';

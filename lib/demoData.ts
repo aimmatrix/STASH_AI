@@ -229,6 +229,7 @@ export const DEMO_DASHBOARD_DATA: DashboardData = {
     debtSummary: { totalDebt: 0, totalMinimums: 0, debts: [], weightedAvgApr: null },
     netSavings: monthlyIncome - totalSpentThisMonth,
     totalSpentThisMonth,
+    monthlyIncomeFromAccounts: monthlyIncome,
     categorySpending: {
         Food: 187,
         Entertainment: 89,
