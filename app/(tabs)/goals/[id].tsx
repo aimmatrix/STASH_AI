@@ -22,6 +22,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { GoalWithdrawModal, type GoalWithdrawModalRef } from '../../../components/GoalWithdrawModal';
 import { InviteFriendsToGoalSheet, type InviteFriendsToGoalSheetRef } from '../../../components/InviteFriendsToGoalSheet';
 import GoalDetailSkeleton from '../../../components/skeletons/GoalDetailSkeleton';
+import { ProBadge } from '../../../components/ProBadge';
 import { KeyboardDoneBar } from '../../../components/KeyboardDoneBar';
 import { SubGoalList } from '../../../components/SubGoalList';
 import { SubGoalBottomSheet, SubGoalBottomSheetRef } from '../../../components/SubGoalBottomSheet';
@@ -73,6 +74,7 @@ interface Contributor {
     user_id: string;
     display_name: string;
     is_creator: boolean;
+    is_pro?: boolean | null;
     joined_at: string;
 }
 
@@ -81,6 +83,7 @@ interface Contribution {
     contributor_id: string;
     display_name: string;
     is_creator: boolean;
+    is_pro?: boolean | null;
     /** Amount applied to the goal total, in the goal's currency. */
     amount: number;
     /** What the contributor actually typed, in their own currency at submit time. */
@@ -920,6 +923,7 @@ function SharedGoalDetailScreen() {
                                     <Text style={styles.contributorName} numberOfLines={1}>
                                         {c.user_id === user?.id ? 'You' : c.display_name.split(' ')[0]}
                                     </Text>
+                                    <ProBadge isPro={c.is_pro} size="sm" style={{ marginTop: 3, alignSelf: 'center' }} />
                                     {callerIsCreator && !c.is_creator && (
                                         <Pressable
                                             onPress={() => handleRemoveContributor(c)}
@@ -963,10 +967,13 @@ function SharedGoalDetailScreen() {
                                             </View>
                                             <View style={styles.historyDetails}>
                                                 <View style={styles.historyTopRow}>
-                                                    <Text style={styles.historyName}>
-                                                        {c.contributor_id === user?.id ? 'You' : c.display_name.split(' ')[0]}
-                                                        {c.is_creator ? ' 👑' : ''}
-                                                    </Text>
+                                                    <View style={styles.historyNameWrap}>
+                                                        <Text style={styles.historyName} numberOfLines={1}>
+                                                            {c.contributor_id === user?.id ? 'You' : c.display_name.split(' ')[0]}
+                                                            {c.is_creator ? ' 👑' : ''}
+                                                        </Text>
+                                                        <ProBadge isPro={c.is_pro} size="sm" style={{ marginLeft: 6 }} />
+                                                    </View>
                                                     <Text style={[styles.historyAmount, isWithdrawal && styles.historyAmountNegative]}>
                                                         {contributionAmountLabel(c.amount, fmtGoal(absAmount))}
                                                     </Text>
@@ -2136,11 +2143,18 @@ const styles = StyleSheet.create({
         borderWidth: 1.5,
         borderColor: '#F59E0B',
     },
+    contributorNameRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        maxWidth: '100%',
+    },
     contributorName: {
         fontSize: 12,
         color: '#CCCCCC',
         fontFamily: 'Inter_400Regular',
         textAlign: 'center',
+        flexShrink: 1,
     },
     removeBtn: {
         marginTop: -2,
@@ -2192,10 +2206,16 @@ const styles = StyleSheet.create({
         justifyContent: 'space-between',
         alignItems: 'center',
     },
+    historyNameWrap: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        flexShrink: 1,
+    },
     historyName: {
         fontSize: 14,
         fontFamily: 'Inter_600SemiBold',
         color: '#FFFFFF',
+        flexShrink: 1,
     },
     historyAmount: {
         fontSize: 15,

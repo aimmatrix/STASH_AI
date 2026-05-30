@@ -10,6 +10,7 @@ import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-nati
 import { Check, Users } from 'lucide-react-native';
 import { useFriends } from '../hooks/useFriends';
 import { resolveDisplayName } from '../lib/userDisplay';
+import { ProBadge } from './ProBadge';
 
 const ACCENT = '#10B981';
 const SURFACE = '#1F2937';
@@ -113,7 +114,10 @@ export function FriendPicker({
                                         <Text style={styles.avatarText}>{initial}</Text>
                                     </View>
                                     <View style={styles.rowText}>
-                                        <Text style={styles.primary} numberOfLines={1}>{primary}</Text>
+                                        <View style={styles.primaryRow}>
+                                            <Text style={[styles.primary, styles.primaryName]} numberOfLines={1}>{primary}</Text>
+                                            <ProBadge isPro={f.is_pro} size="sm" interactive={false} style={{ marginLeft: 6 }} />
+                                        </View>
                                         {secondary ? (
                                             <Text style={styles.secondary} numberOfLines={1}>{secondary}</Text>
                                         ) : null}
@@ -169,6 +173,13 @@ const styles = StyleSheet.create({
         flex: 1,
         minWidth: 0,
         gap: 2,
+    },
+    primaryRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+    },
+    primaryName: {
+        flexShrink: 1,
     },
     primary: {
         color: TEXT_PRIMARY,

@@ -30,6 +30,7 @@ import {
 import { confirmAction } from '../../lib/webConfirm';
 import { resolveDisplayName } from '../../lib/userDisplay';
 import { avatarColor } from '../../lib/avatarColor';
+import { ProBadge } from '../../components/ProBadge';
 
 const ACCENT = '#10B981';
 const BG = '#111827';
@@ -88,11 +89,17 @@ const FriendRow = memo(function FriendRow({
                 <View style={{ flex: 1 }}>
                     {showTop ? (
                         <>
-                            <Text style={styles.itemTitle}>{topName}</Text>
+                            <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                                <Text style={[styles.itemTitle, { flexShrink: 1 }]}>{topName}</Text>
+                                <ProBadge isPro={row.is_pro} size="sm" style={{ marginLeft: 6 }} />
+                            </View>
                             <Text style={styles.itemSubtle}>@{row.username}</Text>
                         </>
                     ) : (
-                        <Text style={styles.itemTitle}>@{row.username}</Text>
+                        <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                            <Text style={[styles.itemTitle, { flexShrink: 1 }]}>@{row.username}</Text>
+                            <ProBadge isPro={row.is_pro} size="sm" style={{ marginLeft: 6 }} />
+                        </View>
                     )}
                 </View>
                 <Pressable
@@ -352,12 +359,18 @@ export default function FriendsScreen() {
                                         fall back to @username + full name. */}
                                     {hit.nickname && hit.nickname.trim().toLowerCase() !== hit.username.toLowerCase() ? (
                                         <>
-                                            <Text style={styles.itemTitle}>{hit.nickname.trim()}</Text>
+                                            <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                                                <Text style={[styles.itemTitle, { flexShrink: 1 }]}>{hit.nickname.trim()}</Text>
+                                                <ProBadge isPro={hit.is_pro} size="sm" style={{ marginLeft: 6 }} />
+                                            </View>
                                             <Text style={styles.itemSubtle}>@{hit.username}</Text>
                                         </>
                                     ) : (
                                         <>
-                                            <Text style={styles.itemTitle}>@{hit.username}</Text>
+                                            <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                                                <Text style={[styles.itemTitle, { flexShrink: 1 }]}>@{hit.username}</Text>
+                                                <ProBadge isPro={hit.is_pro} size="sm" style={{ marginLeft: 6 }} />
+                                            </View>
                                             {hit.full_name ? (
                                                 <Text style={styles.itemSubtle}>{hit.full_name}</Text>
                                             ) : null}
@@ -404,7 +417,10 @@ export default function FriendsScreen() {
                                 <View style={styles.cardRow}>
                                     <Avatar username={row.username} avatarUrl={row.avatar_url} />
                                     <View style={{ flex: 1 }}>
-                                        <Text style={styles.itemTitle}>@{row.username}</Text>
+                                        <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                                            <Text style={[styles.itemTitle, { flexShrink: 1 }]}>@{row.username}</Text>
+                                            <ProBadge isPro={row.is_pro} size="sm" style={{ marginLeft: 6 }} />
+                                        </View>
                                         {row.full_name ? <Text style={styles.itemSubtle}>{row.full_name}</Text> : null}
                                     </View>
                                     <Pressable
@@ -456,7 +472,10 @@ export default function FriendsScreen() {
                                 <View style={styles.cardRow}>
                                     <Avatar username={row.username} avatarUrl={row.avatar_url} />
                                     <View style={{ flex: 1 }}>
-                                        <Text style={styles.itemTitle}>@{row.username}</Text>
+                                        <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                                            <Text style={[styles.itemTitle, { flexShrink: 1 }]}>@{row.username}</Text>
+                                            <ProBadge isPro={row.is_pro} size="sm" style={{ marginLeft: 6 }} />
+                                        </View>
                                         {row.full_name ? <Text style={styles.itemSubtle}>{row.full_name}</Text> : null}
                                     </View>
                                     <Pressable
