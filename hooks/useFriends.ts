@@ -15,6 +15,8 @@ export interface FriendRow {
     full_name: string | null;
     nickname?: string | null;
     avatar_url?: string | null;
+    /** Whether this friend has active Stash Pro (drives the Pro badge). */
+    is_pro?: boolean | null;
 }
 
 export interface PendingRow extends FriendRow {
@@ -114,7 +116,14 @@ export type FindUserRelationship =
 export interface FindUserResult {
     found: boolean;
     reason?: 'unauthenticated' | 'invalid' | 'not_found' | 'self';
-    user?: { id: string; username: string; full_name: string | null };
+    user?: {
+        id: string;
+        username: string;
+        full_name: string | null;
+        nickname?: string | null;
+        avatar_url?: string | null;
+        is_pro?: boolean | null;
+    };
     relationship?: FindUserRelationship;
     request_id?: string;
 }
@@ -136,6 +145,8 @@ export interface UserSearchHit {
     nickname?: string | null;
     full_name: string | null;
     avatar_url?: string | null;
+    /** Whether this user has active Stash Pro (drives the Pro badge). */
+    is_pro?: boolean | null;
     relationship: FindUserRelationship;
     request_id: string | null;
 }

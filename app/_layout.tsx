@@ -64,6 +64,7 @@ import { BiometricUnlockProvider, useBiometricUnlock } from '../context/Biometri
 import { useInAppChatNotifier } from '../hooks/useInAppChatNotifier';
 import { CurrencyProvider } from '../context/CurrencyContext';
 import { NetworkProvider } from '../context/NetworkContext';
+import { ProStatusProvider } from '../context/ProStatusContext';
 import { RegionProvider } from '../context/RegionProvider';
 import { startShakeDetector, stopShakeDetector, onShake } from '../lib/shakeDetector';
 import { getShakeEnabled, onShakeEnabledChange } from '../lib/shakePrefs';
@@ -669,6 +670,7 @@ export default function RootLayout() {
                   <RegionProvider>
                   <BiometricUnlockProvider>
                   <CurrencyProvider>
+                  <ProStatusProvider>
                     <RootLayoutNav splashFinished={!showSplash} />
                     <NewBadgeModal />
                     <OfflineBanner />
@@ -682,6 +684,7 @@ export default function RootLayout() {
                     <InvitesBanner />
                     <StatusBar style="light" />
                     {splashVisible && <AnimatedSplashScreen onFinish={handleSplashFinish} />}
+                  </ProStatusProvider>
                   </CurrencyProvider>
                   </BiometricUnlockProvider>
                   </RegionProvider>

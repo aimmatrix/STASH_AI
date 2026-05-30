@@ -18,17 +18,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { getCurrentOffering, isExpoGo, purchasePackage, restorePurchases } from '../lib/subscription';
 import { Analytics } from '../lib/analytics';
 import { LEGAL_URLS } from '../constants/Legal';
-
-// ─── Pro features ────────────────────────────────────────────────────────────
-
-const PRO_FEATURES = [
-    'Unlimited Atlas AI Messages',
-    'Smart Statement Import (CSV/PDF)',
-    'AI-Detected Subscriptions & Budget',
-    'Unlimited Virtual Pots & Goals',
-    'CSV Export of All Transactions',
-    'Live Spending Insights & Audits',
-];
+import { PRO_FEATURES } from '../lib/proFeatures';
 
 // ─── Component ───────────────────────────────────────────────────────────────
 
@@ -227,11 +217,14 @@ export function ProPaywallModal({ visible, onClose, onSubscribe }: ProPaywallMod
                         {/* ── Feature list ───────────────────────────────── */}
                         <View style={styles.featureList}>
                             {PRO_FEATURES.map((feature) => (
-                                <View key={feature} style={styles.featureRow}>
+                                <View key={feature.key} style={styles.featureRow}>
                                     <View style={styles.checkCircle}>
-                                        <Text style={styles.checkMark}>✓</Text>
+                                        <Crown color="#FBBF24" size={15} fill="#FBBF24" />
                                     </View>
-                                    <Text style={styles.featureText}>{feature}</Text>
+                                    <View style={styles.featureTextWrap}>
+                                        <Text style={styles.featureText}>{feature.title}</Text>
+                                        <Text style={styles.featureBlurb}>{feature.blurb}</Text>
+                                    </View>
                                 </View>
                             ))}
                         </View>
@@ -433,16 +426,16 @@ const styles = StyleSheet.create({
     },
     featureRow: {
         flexDirection: 'row',
-        alignItems: 'center',
+        alignItems: 'flex-start',
         gap: 14,
     },
     checkCircle: {
         width: 28,
         height: 28,
         borderRadius: 14,
-        backgroundColor: 'rgba(16, 185, 129, 0.12)',
+        backgroundColor: 'rgba(251, 191, 36, 0.12)',
         borderWidth: 1,
-        borderColor: 'rgba(16, 185, 129, 0.30)',
+        borderColor: 'rgba(251, 191, 36, 0.30)',
         alignItems: 'center',
         justifyContent: 'center',
     },
@@ -451,11 +444,21 @@ const styles = StyleSheet.create({
         color: '#10B981',
         fontWeight: '700',
     },
+    featureTextWrap: {
+        flex: 1,
+        gap: 2,
+    },
     featureText: {
         fontSize: 16,
         color: '#E5E7EB',
         fontFamily: 'Inter_600SemiBold',
         fontWeight: '600',
+    },
+    featureBlurb: {
+        fontSize: 13,
+        color: '#9CA3AF',
+        fontFamily: 'Inter_400Regular',
+        lineHeight: 18,
     },
 
     // Plan selector

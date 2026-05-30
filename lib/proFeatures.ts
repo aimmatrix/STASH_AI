@@ -1,0 +1,84 @@
+// lib/proFeatures.ts
+//
+// Single source of truth for the v2 Stash Pro tier. Everything that advertises
+// or gates Pro should read from here so the paywall, the profile upsell card,
+// and the per-feature lock screens never drift apart again (they used to: the
+// paywall listed 6 features, the profile card listed 4 different unreleased
+// ones, and neither matched what's actually gated).
+//
+// - PRO_FEATURES        → the headline list shown on the paywall + profile card
+// - FREE_VS_PRO         → the side-by-side comparison rows
+// - GATE_COPY / getGateCopy → per-feature copy for ProGate lock screens
+
+export type ProCategory = 'ai' | 'banking' | 'planning' | 'social' | 'core';
+
+export interface ProFeature {
+  /** Stable key, also used as a ProGate featureKey. */
+  key: string;
+  /** Short label for the paywall / card list. */
+  title: string;
+  /** One-line benefit. */
+  blurb: string;
+  /** lucide-react-native icon name. */
+  icon: string;
+  category: ProCategory;
+}
+
+/**
+ * The curated headline list of what Stash Pro unlocks in v2. Ordered by
+ * perceived value. Consumed by ProPaywallModal + the profile upsell card.
+ */
+export const PRO_FEATURES: ProFeature[] = [
+  { key: 'atlasUnlimited', title: 'Unlimited Atlas AI', blurb: 'Unlimited AI money chat — no daily cap (free: 5/day).', icon: 'Sparkles', category: 'ai' },
+  { key: 'voice', title: 'Voice mode', blurb: 'Talk to your AI — voice in and voice out (speech-to-text + text-to-speech).', icon: 'Mic', category: 'ai' },
+  { key: 'solonCall', title: 'Solon voice calls', blurb: 'Call Solon, your proactive AI money advisor.', icon: 'PhoneCall', category: 'ai' },
+  { key: 'banking', title: 'Bank sync & multiple accounts', blurb: 'Auto-import transactions and link multiple bank accounts.', icon: 'Landmark', category: 'banking' },
+  { key: 'tax', title: 'AI tax assistant', blurb: 'Multi-region + UK tax chat, follow-ups and scenarios (the calculator stays free).', icon: 'Receipt', category: 'planning' },
+  { key: 'netWorth', title: 'Net worth dashboard', blurb: 'Track your total wealth across every account.', icon: 'TrendingUp', category: 'planning' },
+  { key: 'cashflow', title: 'Cashflow forecast', blurb: 'See your pay-cycle future before it happens.', icon: 'Activity', category: 'planning' },
+  { key: 'simulator', title: 'Time-travel simulator', blurb: 'Model any “what if?” on your money.', icon: 'Wand2', category: 'planning' },
+  { key: 'debtPlanner', title: 'AI debt planner', blurb: 'Snowball / avalanche payoff strategy and projected debt-free date.', icon: 'TrendingDown', category: 'planning' },
+  { key: 'obligations', title: 'Bills & obligations', blurb: 'Track recurring bills, reminders and sinking funds.', icon: 'CalendarClock', category: 'planning' },
+  { key: 'splitBills', title: 'Split bills', blurb: 'Split and settle expenses with friends.', icon: 'Users', category: 'social' },
+  { key: 'sharedGoals', title: 'Shared goals + sub-goals', blurb: 'Save together, with group chat and milestone sub-goals.', icon: 'Target', category: 'social' },
+  { key: 'insights', title: 'Live AI insights & audits', blurb: 'Monthly audits, reports and subscription audits, on demand.', icon: 'ScanLine', category: 'ai' },
+  { key: 'unlimited', title: 'Unlimited pots & goals', blurb: 'No 3-pot / 3-goal limit, plus CSV/PDF export.', icon: 'Infinity', category: 'core' },
+];
+
+/** Side-by-side comparison rows (free vs pro) for a comparison surface. */
+export const FREE_VS_PRO: { label: string; free: string; pro: string }[] = [
+  { label: 'Atlas AI chat', free: '5 / day', pro: 'Unlimited' },
+  { label: 'Pots & goals', free: '3 each', pro: 'Unlimited' },
+  { label: 'Voice (speech ↔ text)', free: '—', pro: '✓' },
+  { label: 'Solon voice calls', free: '—', pro: '✓' },
+  { label: 'Bank sync & multiple accounts', free: '—', pro: '✓' },
+  { label: 'Tax calculator', free: '✓', pro: '✓' },
+  { label: 'AI tax assistant + scenarios', free: '—', pro: '✓' },
+  { label: 'Net worth & cashflow', free: '—', pro: '✓' },
+  { label: 'Time-travel simulator', free: '—', pro: '✓' },
+  { label: 'AI debt planner', free: 'Basic tracking', pro: 'AI strategy' },
+  { label: 'Bills & obligations', free: 'View', pro: 'Manage' },
+  { label: 'Split bills', free: 'Join only', pro: 'Create & manage' },
+  { label: 'Shared goals + sub-goals', free: '—', pro: '✓' },
+  { label: 'Group chat history', free: 'Last 50', pro: 'Unlimited' },
+  { label: 'CSV / PDF export', free: '—', pro: '✓' },
+];
+
+/** Per-feature copy for ProGate lock screens. */
+export const GATE_COPY: Record<string, { title: string; description: string }> = {
+  netWorth: { title: 'Net Worth', description: 'Track your total wealth across every account and watch it grow — with Stash Pro.' },
+  cashflow: { title: 'Cashflow Forecast', description: 'See your pay-cycle future before it happens — with Stash Pro.' },
+  simulator: { title: 'Time-Travel Simulator', description: 'Model any “what if?” on your money — with Stash Pro.' },
+  splitBills: { title: 'Split Bills', description: 'Create and settle split bills with friends — with Stash Pro. You can still join a bill you’re invited to.' },
+  tax: { title: 'AI Tax Assistant', description: 'Ask follow-up tax questions and run scenarios — with Stash Pro. The tax calculator stays free.' },
+  obligations: { title: 'Bills & Obligations', description: 'Track recurring bills, reminders and sinking funds — with Stash Pro.' },
+  debtPlanner: { title: 'AI Debt Planner', description: 'Optimize payoff with snowball / avalanche strategy and a projected debt-free date — with Stash Pro.' },
+  subGoals: { title: 'Sub-goals', description: 'Break a goal into milestones — with Stash Pro.' },
+  chatHistory: { title: 'Full chat history', description: 'Read your group goal chat beyond the last 50 messages — with Stash Pro.' },
+  banking: { title: 'Bank Sync', description: 'Auto-import transactions and link multiple accounts — with Stash Pro.' },
+};
+
+export function getGateCopy(key?: string): { title: string; description: string } | null {
+  if (!key) return null;
+  return GATE_COPY[key] ?? null;
+}
