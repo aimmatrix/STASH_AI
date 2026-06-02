@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { supabase } from '../lib/supabase';
+import { useCurrency } from '../context/CurrencyContext';
 import { emojiForTransaction, inferCategoryFromMerchant } from '../lib/transactionEmoji';
 import { computeCategoryPie, enrichWithAI } from '../lib/activityFeedEnrichment';
 
@@ -24,7 +25,10 @@ export interface CategorySpending {
 export function useActivityFeed() {
     const [activities, setActivities] = useState<ActivityItem[]>([]);
     const [categorySpending, setCategorySpending] = useState<CategorySpending[]>([]);
-    const [currencySymbol, setCurrencySymbol] = useState('$');
+    // Currency comes from CurrencyContext (single source of truth) — avoids a
+    // redundant per-load profiles round-trip that duplicated what useDashboardData
+    // and useCurrency already provide.
+    const { currencySymbol } = useCurrency();
     const [loading, setLoading] = useState(true);
     const [refreshing, setRefreshing] = useState(false);
 
@@ -45,15 +49,6 @@ export function useActivityFeed() {
                 setRefreshing(false);
                 return;
             }
-
-            // Fetch user's currency symbol
-            const { data: profile } = await supabase
-                .from('profiles')
-                .select('currency_symbol')
-                .eq('id', user.id)
-                .single();
-
-            setCurrencySymbol(profile?.currency_symbol || '$');
 
             // Calculate 30 days ago
             const thirtyDaysAgo = new Date();

@@ -20,7 +20,10 @@ export function RegionProvider({ children }: { children: React.ReactNode }) {
 
         resolveRegion().catch(() => {});
 
-        const { data: { subscription } } = supabase.auth.onAuthStateChange(() => {
+        const { data: { subscription } } = supabase.auth.onAuthStateChange((event) => {
+            // Region can't change on a periodic token refresh — skip the resolveRegion
+            // (getSession + profiles query) for TOKEN_REFRESHED to avoid recurring churn.
+            if (event === 'TOKEN_REFRESHED') return;
             resolveRegion().catch(() => {});
         });
 

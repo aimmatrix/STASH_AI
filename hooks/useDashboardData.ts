@@ -271,6 +271,7 @@ export function useDashboardData() {
             const transactionStart = new Date(
                 Math.min(startOfMonth.getTime(), payCycle.cycleStart.getTime())
             ).toISOString();
+            const thirtyDaysAgoISO = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000).toISOString();
 
             const [
                 { data: categoryBudgetsData },
@@ -280,6 +281,7 @@ export function useDashboardData() {
                 upcomingSubsTotal,
                 { data: bankAccountsRaw },
                 { data: recentFeedRows },
+                { data: cardTx30dRaw },
             ] = await Promise.all([
                 supabase.from('category_budgets').select('category_name, monthly_limit').eq('user_id', user.id),
                 supabase.from('pots').select('id, name, amount_locked, goal_type, interest_rate, minimum_payment, strategy').eq('user_id', user.id),
@@ -309,6 +311,15 @@ export function useDashboardData() {
                     .eq('user_id', user.id)
                     .order('created_at', { ascending: false })
                     .limit(12),
+                // 30-day negative txns for the credit-card top-category insight —
+                // fetched in parallel here and bucketed client-side, instead of a
+                // sequential query after the batch resolves.
+                supabase
+                    .from('transactions')
+                    .select('amount, category, bank_account_id')
+                    .eq('user_id', user.id)
+                    .lt('amount', 0)
+                    .gte('created_at', thirtyDaysAgoISO),
             ]);
 
             type BankRowLite = {
@@ -654,19 +665,14 @@ export function useDashboardData() {
             let topCategory30d: string | null = null;
             let topCategorySpendMinor: number | null = null;
             if (cardIds.length > 0) {
-                const thirtyDaysAgo = new Date();
-                thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
-                const { data: cardTxData } = await supabase
-                    .from('transactions')
-                    .select('amount, category')
-                    .eq('user_id', user.id)
-                    .in('bank_account_id', cardIds)
-                    .lt('amount', 0)
-                    .gte('created_at', thirtyDaysAgo.toISOString());
-                const cardTx = (cardTxData ?? []) as Array<{
+                // Bucket the 30-day negative txns already fetched in the parallel batch,
+                // filtered client-side to this user's credit-card account ids.
+                const cardIdSet = new Set(cardIds);
+                const cardTx = ((cardTx30dRaw ?? []) as Array<{
                     amount: number;
                     category: string | null;
-                }>;
+                    bank_account_id: string | null;
+                }>).filter(t => t.bank_account_id && cardIdSet.has(t.bank_account_id));
                 const categoryTotals: Record<string, number> = {};
                 for (const t of cardTx) {
                     const minor = Math.round(Math.abs(Number(t.amount)) * 100);
