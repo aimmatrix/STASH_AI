@@ -2,6 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import * as DocumentPicker from 'expo-document-picker';
 import * as FileSystem from 'expo-file-system/legacy';
+import * as Haptics from 'expo-haptics';
 import { LinearGradient } from 'expo-linear-gradient';
 import { AlertTriangle, Check, ChevronDown, ChevronLeft, ChevronRight, FileText, Lightbulb, Pencil, Sparkles, Trash2 } from 'lucide-react-native';
 import React, { useEffect, useRef, useState } from 'react';
@@ -27,6 +28,8 @@ import Animated, {
     FadeOutLeft,
     useAnimatedStyle,
     useSharedValue,
+    withRepeat,
+    withSpring,
     withTiming,
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -316,6 +319,58 @@ const ANALYSIS_ERROR_MESSAGES = {
     502: 'Atlas couldn\'t read this statement cleanly. CSV exports work best; for PDFs, use an unlocked statement with selectable text.',
 };
 
+// Reassuring, staged loader shown while the AI budget is generated — replaces a
+// bare spinner with cycling status copy + pulsing skeleton cards so the wait
+// feels fast and intentional instead of like dead air.
+const PLAN_LOADING_MESSAGES = [
+    'Reading your income & goals…',
+    'Balancing needs, wants & savings…',
+    'Tailoring it to your life stage…',
+    'Finalising your plan…',
+];
+const PLAN_SKELETON_COLORS = ['#10B981', '#F59E0B', '#3B82F6'];
+
+function BudgetGeneratingLoader() {
+    const [msgIndex, setMsgIndex] = useState(0);
+    const pulse = useSharedValue(0.45);
+
+    useEffect(() => {
+        pulse.value = withRepeat(withTiming(1, { duration: 750 }), -1, true);
+        const id = setInterval(() => {
+            setMsgIndex((i) => (i + 1) % PLAN_LOADING_MESSAGES.length);
+        }, 1500);
+        return () => clearInterval(id);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
+
+    const pulseStyle = useAnimatedStyle(() => ({ opacity: pulse.value }));
+
+    return (
+        <View style={styles.loadingContainer}>
+            <ActivityIndicator size="large" color="#10B981" />
+            <Text style={styles.loadingText}>Building your financial DNA…</Text>
+            <Animated.Text
+                key={msgIndex}
+                entering={FadeIn.duration(300)}
+                style={styles.loadingSubtext}
+            >
+                {PLAN_LOADING_MESSAGES[msgIndex]}
+            </Animated.Text>
+            <View style={styles.skeletonWrap}>
+                {PLAN_SKELETON_COLORS.map((c, i) => (
+                    <Animated.View key={i} style={[styles.skeletonCard, pulseStyle]}>
+                        <View style={[styles.skeletonDot, { backgroundColor: c }]} />
+                        <View style={styles.skeletonLines}>
+                            <View style={[styles.skeletonLine, { width: '55%' }]} />
+                            <View style={[styles.skeletonLine, { width: '32%', marginTop: 8 }]} />
+                        </View>
+                    </Animated.View>
+                ))}
+            </View>
+        </View>
+    );
+}
+
 export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps) {
     const { user, refreshProfile } = useAuth();
     const { refreshCurrency } = useCurrency();
@@ -421,7 +476,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
     // Update progress bar
     React.useEffect(() => {
         if (step === 'form') {
-            progress.value = withTiming((currentStepIndex + 1) / STEPS.length, { duration: 500 });
+            progress.value = withSpring((currentStepIndex + 1) / STEPS.length, { damping: 18, stiffness: 120, mass: 0.7 });
         } else {
             progress.value = withTiming(1, { duration: 500 });
         }
@@ -718,6 +773,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
 
     const handleNext = async () => {
         if (isNavigating) return;
+        void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
         // Step-level onboarding funnel: record the step the user just completed.
         try { Analytics.onboardingStepCompleted(STEPS[currentStepIndex]?.id ?? `step_${currentStepIndex}`); } catch {}
         setIsNavigating(true);
@@ -773,6 +829,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
 
 
     const handleFinalSave = async () => {
+        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
         // user from context may be stale after a token refresh during the
         // onboarding flow.  Fall back to the Supabase session directly.
         let activeUser = user;
@@ -1087,6 +1144,13 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
         setFormData((prev: any) => ({ ...prev, [field]: value }));
     };
 
+    // Discrete selection (chips, cards, segments) with a light haptic so every
+    // choice gives instant tactile confirmation.
+    const selectOption = (field: string, value: string) => {
+        void Haptics.selectionAsync().catch(() => {});
+        updateField(field, value);
+    };
+
     const dismissKeyboard = () => Keyboard.dismiss();
 
     const cleanIntegerInput = (text: string, maxLength?: number) => {
@@ -1220,6 +1284,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                                 onChangeText={(text) => updateField('nickname', text)}
                                 placeholder="e.g. Alex"
                                 placeholderTextColor="#666"
+                                autoFocus
                                 autoCapitalize="words"
                                 autoCorrect={false}
                                 maxLength={30}
@@ -1263,9 +1328,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                                     styles.cardButton,
                                     val === option && styles.cardButtonSelected,
                                 ]}
-                                onPress={() => {
-                                    updateField(currentStep.id, option);
-                                }}
+                                onPress={() => selectOption(currentStep.id, option)}
                             >
                                 <Text
                                     style={[
@@ -1308,9 +1371,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                                     styles.listItem,
                                     val === option && styles.listItemSelected,
                                 ]}
-                                onPress={() => {
-                                    updateField(currentStep.id, option);
-                                }}
+                                onPress={() => selectOption(currentStep.id, option)}
                             >
                                 <Text
                                     style={[
@@ -1408,6 +1469,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                                             formData.currency_code === c.code && styles.currencyChipSelected,
                                         ]}
                                         onPress={() => {
+                                            void Haptics.selectionAsync().catch(() => {});
                                             updateField('currency_code', c.code);
                                             updateField('currency_symbol', c.symbol);
                                             setCurrencySymbol(c.symbol);
@@ -1523,7 +1585,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                                             styles.segmentButton,
                                             formData.pay_frequency === freq && styles.segmentButtonActive
                                         ]}
-                                        onPress={() => updateField('pay_frequency', freq)}
+                                        onPress={() => selectOption('pay_frequency', freq)}
                                     >
                                         <Text style={[
                                             styles.segmentText,
@@ -1600,7 +1662,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                         value={val}
                         onChangeText={(text) => updateField(currentStep.id, cleanIntegerInput(text, 3))}
                         placeholder={currentStep.placeholder}
-                        placeholderTextColor="#333"
+                        placeholderTextColor="#666"
                         inputMode="numeric"
                         keyboardType="number-pad"
                         autoFocus
@@ -1712,13 +1774,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
 
     const renderPlanStep = () => {
         if (analyzing) {
-            return (
-                <View style={styles.loadingContainer}>
-                    <ActivityIndicator size="large" color="#10B981" />
-                    <Text style={styles.loadingText}>Building your financial DNA...</Text>
-                    <Text style={styles.loadingSubtext}>Analyzing income, goals, and demographics</Text>
-                </View>
-            );
+            return <BudgetGeneratingLoader />;
         }
 
         if (!aiBudget) {
@@ -1868,8 +1924,8 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                     {step === 'form' ? (
                         <Animated.View
                             key={currentStep.id}
-                            entering={FadeInRight}
-                            exiting={FadeOutLeft}
+                            entering={FadeInRight.springify().damping(18).stiffness(140)}
+                            exiting={FadeOutLeft.duration(160)}
                             style={styles.stepContainer}
                         >
                             <Text style={styles.question}>{currentStep.title}</Text>
@@ -2211,6 +2267,34 @@ const styles = StyleSheet.create({
         fontSize: 14,
         marginTop: 8,
         fontFamily: 'Inter_400Regular',
+    },
+    skeletonWrap: {
+        width: '100%',
+        marginTop: 32,
+        gap: 12,
+    },
+    skeletonCard: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 14,
+        backgroundColor: '#1F2937',
+        borderRadius: 16,
+        padding: 18,
+        borderWidth: 1,
+        borderColor: '#374151',
+    },
+    skeletonDot: {
+        width: 36,
+        height: 36,
+        borderRadius: 18,
+    },
+    skeletonLines: {
+        flex: 1,
+    },
+    skeletonLine: {
+        height: 12,
+        borderRadius: 6,
+        backgroundColor: '#374151',
     },
     planTitle: {
         fontSize: 28,
