@@ -52,3 +52,11 @@ yarn-error.*
 .obsidian/
 .graphify-input-subgoals/
 graphify-out/
+
+# Build outputs / large binaries (never commit — use releases/CI artifacts)
+artifacts/
+*.aab
+*.apk
+
+# Supabase CLI local state
+supabase/.temp/
