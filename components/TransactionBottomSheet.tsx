@@ -28,6 +28,7 @@ import { supabase } from '../lib/supabase';
 import { getManualWalletBalance } from '../lib/wallet';
 import { enqueue, OfflineTransaction } from '../lib/offlineQueue';
 import { evaluateTransactionForSolon } from '../lib/solonTrigger';
+import { Analytics, markActivatedOnce } from '../lib/analytics';
 import 'react-native-get-random-values';
 import { v4 as uuidv4 } from 'uuid';
 
@@ -278,6 +279,8 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
                         setSelectedCategory('Food');
                         setSelectedBankAccountId(null);
                         setLoading(false);
+                        Analytics.transactionLogged({ category: selectedCategory, amount: amountValue, currency: currencySymbol });
+                        markActivatedOnce('transaction_logged').catch(() => {});
                         onTransactionAdded();
                         if (ref && typeof ref !== 'function' && ref.current) {
                             ref.current.close();
@@ -322,6 +325,9 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
                         })
                         .eq('id', user.id);
                 }
+
+                Analytics.transactionLogged({ category: selectedCategory, amount: amountValue, currency: currencySymbol });
+                markActivatedOnce('transaction_logged').catch(() => {});
 
                 // Advance next_billing_date if merchant matches an existing subscription
                 await advanceSubscriptionIfMatch(user.id, merchant.trim());

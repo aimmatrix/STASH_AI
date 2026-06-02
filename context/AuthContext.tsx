@@ -10,6 +10,7 @@ import { supabase } from '../lib/supabase';
 import { initRevenueCat, logOutRevenueCat, resetProSyncState } from '../lib/subscription';
 import { registerPushToken } from '../lib/notificationService';
 import { posthog } from '../lib/posthog';
+import { Analytics } from '../lib/analytics';
 import { invalidate as invalidateSWRCache } from '../lib/cache/persistentCache';
 
 const LAST_KNOWN_ONBOARDING_KEY = (userId: string) => `@stashai:last_known_onboarding:${userId}`;
@@ -345,6 +346,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     const signIn = useCallback(async (email: string, password: string) => {
         const { error } = await supabase.auth.signInWithPassword({ email, password });
+        if (!error) { try { Analytics.signIn(); } catch {} }
         return { error: error as Error | null };
     }, []);
 
@@ -386,6 +388,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                     console.error('[Auth] Google exchangeCodeForSession failed:', sessionError.message);
                     return { error: sessionError as Error };
                 }
+                try { Analytics.signIn(); } catch {}
             } else if (result.type !== 'cancel' && result.type !== 'dismiss') {
                 console.error('[Auth] Google auth session unexpected type:', result.type);
             }
@@ -411,6 +414,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                 provider: 'apple',
                 token: credential.identityToken,
             });
+            if (!error) { try { Analytics.signIn(); } catch {} }
             return { error: error as Error | null };
         } catch (err: any) {
             // User cancelled the sign-in — not a real error
@@ -423,6 +427,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }, []);
 
     const signOut = useCallback(async () => {
+        try { Analytics.signOut(); } catch {}
         // Cancel all scheduled notifications so old-account reminders don't fire for new users
         await Notifications.cancelAllScheduledNotificationsAsync().catch(() => {});
         // Wipe SWR caches for this user (both memory and AsyncStorage) so the

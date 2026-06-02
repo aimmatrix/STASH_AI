@@ -5,6 +5,7 @@
  * which is also used by PostHogProvider in app/_layout.tsx.
  */
 
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { posthog } from './posthog';
 
 type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };
@@ -60,8 +61,12 @@ export const Analytics = {
   onboardingStepCompleted: (step: string) =>
     track('onboarding_step_completed', { step }),
 
+  // Activation — the first genuine value moment. Prefer markActivatedOnce()
+  // (below) at call sites so this fires exactly once per install.
+  activated: (props: { first_action: string }) => track('activated', props),
+
   // Core actions
-  transactionLogged: (props: { category: string; amount: number; currency: string }) =>
+  transactionLogged: (props: { category: string; amount: number; currency?: string }) =>
     track('transaction_logged', props),
   potCreated: () => track('pot_created'),
   potDeposited: (props: { amount: number; pot_name: string }) =>
@@ -94,7 +99,40 @@ export const Analytics = {
   auditViewed: () => track('audit_viewed'),
 
   // Smart Import
-  smartImportStarted: () => track('smart_import_started'),
-  smartImportCompleted: (props: { transaction_count: number }) =>
+  smartImportStarted: (props?: { source?: string }) =>
+    track('smart_import_started', props),
+  smartImportCompleted: (props: { source: string; transaction_count?: number; subscriptions_detected?: number }) =>
     track('smart_import_completed', props),
 };
+
+// ─── Activation (fire once per install) ───────────────────────────────────────
+
+const ACTIVATED_FLAG_KEY = 'analytics:activated_v1';
+
+/**
+ * Fire the `activated` event exactly once per install — the first time the user
+ * reaches a genuine value moment (logs their first transaction, completes a
+ * smart import). Also stamps an `activated_at` person property via `$set_once`
+ * so PostHog retention cohorts can be split by activation. Safe to call on every
+ * value moment; subsequent calls no-op. Never throws.
+ */
+export async function markActivatedOnce(firstAction: string): Promise<void> {
+  try {
+    const already = await AsyncStorage.getItem(ACTIVATED_FLAG_KEY);
+    if (already) return;
+    await AsyncStorage.setItem(ACTIVATED_FLAG_KEY, new Date().toISOString());
+    try {
+      posthog.capture('activated', {
+        first_action: firstAction,
+        $set_once: {
+          activated_at: new Date().toISOString(),
+          activation_action: firstAction,
+        },
+      });
+    } catch {
+      // analytics must never crash the app
+    }
+  } catch {
+    // AsyncStorage unavailable — skip silently; a later value moment retries.
+  }
+}

@@ -167,13 +167,18 @@ async function readFallbackSubscriptionStatus(): Promise<SubscriptionStatus> {
         .maybeSingle();
 
       if (data) {
-        const isPro = !!data.is_pro;
+        // Mirror the server-side guard (_shared/auth.ts): a stale is_pro flag —
+        // period ended but the EXPIRATION webhook never landed (common with
+        // sandbox subs) — must NOT unlock Pro on the client. Honor the period
+        // end the webhook persists so the client and edge functions agree.
+        const periodEnd = data.subscription_current_period_end
+          ? new Date(data.subscription_current_period_end)
+          : null;
+        const isPro = !!data.is_pro && (!periodEnd || periodEnd.getTime() > Date.now());
         await setCachedProStatus(userId, isPro).catch(() => {});
         return {
           isPro,
-          expiresAt: data.subscription_current_period_end
-            ? new Date(data.subscription_current_period_end)
-            : null,
+          expiresAt: periodEnd,
           customerInfo: null,
           source: 'profile',
         };

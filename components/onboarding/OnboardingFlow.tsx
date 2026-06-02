@@ -40,7 +40,7 @@ import { regionCodeForCurrency } from '../../constants/Currencies';
 import { resolveBillingSchedule } from '../../lib/importBillingSchedule';
 import { getSubscriptionStatus } from '../../lib/subscription';
 import { cancelPaydayMidnightNotification, schedulePaydayMidnightNotification } from '../../lib/notificationService';
-import { Analytics } from '../../lib/analytics';
+import { Analytics, markActivatedOnce } from '../../lib/analytics';
 import { parseFunctionInvokeError } from '../../lib/functionErrors';
 import { supabase } from '../../lib/supabase';
 import { invokeAuthedFunction } from '../../lib/functionAuth';
@@ -544,6 +544,8 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                 return;
             }
 
+            Analytics.smartImportStarted({ source: 'onboarding' });
+
             setImportedSubscriptions([]);
             setImportInsights([]);
             setImportWarnings([]);
@@ -693,6 +695,9 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
             setEditedBudget(null);
             setAiBudget(budget);
 
+            Analytics.smartImportCompleted({ source: 'onboarding', subscriptions_detected: detectedSubscriptions.length });
+            markActivatedOnce('smart_import').catch(() => {});
+
             // Jump straight to the budget review plan view
             setStep('plan');
         } catch (e: any) {
@@ -706,8 +711,15 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
         }
     };
 
+    // Funnel entry: fire once when the onboarding flow mounts.
+    useEffect(() => {
+        try { Analytics.onboardingStarted(); } catch {}
+    }, []);
+
     const handleNext = async () => {
         if (isNavigating) return;
+        // Step-level onboarding funnel: record the step the user just completed.
+        try { Analytics.onboardingStepCompleted(STEPS[currentStepIndex]?.id ?? `step_${currentStepIndex}`); } catch {}
         setIsNavigating(true);
         await new Promise(resolve => setTimeout(resolve, 300));
         setIsNavigating(false);

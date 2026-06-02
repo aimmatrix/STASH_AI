@@ -3,6 +3,7 @@ import {
     scheduleSubscriptionReminder,
 } from './subscriptionNotifications';
 import { supabase } from './supabase';
+import { Analytics } from './analytics';
 
 export interface DetectedSubscription {
     merchant: string;
@@ -212,6 +213,8 @@ export async function confirmSubscription(
     }
 
     if (__DEV__) console.log(`[SubDetector] ✅ Subscription confirmed: ${merchant}${trialActive ? ' (free trial)' : ''}`);
+
+    Analytics.subscriptionDetected();
 
     // Schedule notification 48h before billing
     if (insertedData?.id) {

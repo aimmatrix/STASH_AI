@@ -127,6 +127,9 @@ export function ProPaywallModal({ visible, onClose, onSubscribe }: ProPaywallMod
                     product_id: activePkg.product.identifier,
                     price: activePkg.product.price,
                 });
+                if (activePkg.product.introPrice?.periodNumberOfUnits) {
+                    Analytics.freeTrialStarted();
+                }
                 Alert.alert('Welcome to Stash Pro! 🎉', 'Your premium features are now unlocked. Enjoy your free trial!');
                 await onSubscribe?.();
                 onClose();

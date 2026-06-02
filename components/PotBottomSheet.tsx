@@ -14,6 +14,7 @@ import { useAuth } from '../context/AuthContext';
 import { canCreatePot } from '../lib/subscription';
 import { supabase } from '../lib/supabase';
 import { getManualWalletBalance, moveMoneyToPot } from '../lib/wallet';
+import { Analytics } from '../lib/analytics';
 import { ProPaywallModal } from './ProPaywallModal';
 import { KeyboardDoneBar } from './KeyboardDoneBar';
 
@@ -104,6 +105,8 @@ export const PotBottomSheet = forwardRef<BottomSheet, PotBottomSheetProps>(
                     setLoading(false);
                     return;
                 }
+
+                Analytics.potCreated();
 
                 // Success Haptic
                 await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);

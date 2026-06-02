@@ -993,6 +993,14 @@ export default function Chat() {
     // Re-fetch whenever the screen gains focus
     useFocusEffect(useCallback(() => { fetchContext(); }, [fetchContext]));
 
+    // Funnel: fire once per mount when the user opens the Atlas assistant.
+    const atlasOpenedRef = useRef(false);
+    useEffect(() => {
+        if (atlasOpenedRef.current) return;
+        atlasOpenedRef.current = true;
+        try { Analytics.atlasChatOpened(); } catch {}
+    }, []);
+
 
     const dismissIntro = useCallback(async () => {
         setAtlasIntroVisible(false);
@@ -1167,6 +1175,7 @@ export default function Chat() {
         setAtlasResetAt(atlasCheck.resetAt);
         if (!atlasCheck.allowed) {
             setAtlasRemaining(0);
+            Analytics.atlasLimitReached();
             Analytics.paywallViewed({ trigger: 'atlas_limit' });
             setPaywallVisible(true);
             return;
