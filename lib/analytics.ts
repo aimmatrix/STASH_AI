@@ -92,6 +92,16 @@ export const Analytics = {
     track('subscription_started', props),
   subscriptionCancelled: () => track('subscription_cancelled'),
   freeTrialStarted: () => track('free_trial_started'),
+  // Exit surveys — churn reasons. `reason` is a stable id from
+  // lib/exitSurveyReasons (or 'skipped'); `detail` is free-text for "Other".
+  subscriptionCancelledSurvey: (props: { reason: string; detail?: string; was_pro: boolean }) =>
+    track('subscription_cancelled_survey', props),
+  accountDeletionSurvey: (props: { reason: string; detail?: string; was_pro: boolean }) =>
+    track('account_deletion_survey', props),
+  // Fired when a user explicitly chooses to cancel (taps "Cancel subscription"
+  // in-app, or the cancel option inside RevenueCat's Customer Center).
+  subscriptionCancelIntent: (props?: { source?: string }) =>
+    track('subscription_cancel_intent', props),
 
   // Dashboard
   dashboardViewed: () => track('dashboard_viewed'),

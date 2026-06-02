@@ -46,8 +46,11 @@ import { ChangeUsernameSheet } from '../../components/ChangeUsernameSheet';
 import { ChangeNicknameSheet } from '../../components/ChangeNicknameSheet';
 import AvatarPicker from '../../components/AvatarPicker';
 import { ProBadge } from '../../components/ProBadge';
+import { ExitSurveyModal, type ExitSurveyResult } from '../../components/ExitSurveyModal';
 import { resetAllNudges } from '../../lib/featureNudges';
 import { PRO_FEATURES } from '../../lib/proFeatures';
+import { ACCOUNT_DELETE_REASONS } from '../../lib/exitSurveyReasons';
+import { recordExitSurvey } from '../../lib/exitSurvey';
 import { useAuth } from '../../context/AuthContext';
 import { useProStatus } from '../../context/ProStatusContext';
 import { useCurrency } from '../../context/CurrencyContext';
@@ -145,6 +148,9 @@ export default function Profile() {
     const [loading, setLoading] = useState(false);
     const [loggingOut, setLoggingOut] = useState(false);
     const [deletingAccount, setDeletingAccount] = useState(false);
+    // Exit survey shown as the final step of account deletion, before the
+    // irreversible server call. Optional — the user can still proceed or back out.
+    const [deleteSurveyVisible, setDeleteSurveyVisible] = useState(false);
 
     // Username sheet
     const [usernameSheetVisible, setUsernameSheetVisible] = useState(false);
@@ -550,9 +556,19 @@ export default function Profile() {
         }
     };
 
-    const performAccountDeletion = async () => {
+    const performAccountDeletion = async (survey?: ExitSurveyResult) => {
         await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
         setDeletingAccount(true);
+
+        // Capture the (optional) exit-survey reason BEFORE we tear down the
+        // session. Anonymous (no user_id) to honor deletion-hardening, and
+        // best-effort so it can never block or fail the deletion itself.
+        await recordExitSurvey({
+            kind: 'account_delete',
+            reasonId: survey?.reasonId ?? null,
+            detail: survey?.detail,
+            wasPro: viewerIsPro,
+        }).catch(() => {});
 
         // Always end in a clean signed-out state, whether the server call
         // succeeds, fails, or times out. If the server finishes deletion
@@ -648,7 +664,8 @@ export default function Profile() {
                                         style: 'destructive',
                                         onPress: (value?: string) => {
                                             if ((value ?? '').trim() === 'DELETE') {
-                                                performAccountDeletion();
+                                                // Final step: optional exit survey, then delete.
+                                                setDeleteSurveyVisible(true);
                                             } else {
                                                 Alert.alert('Deletion Cancelled', 'You must type DELETE exactly to confirm.');
                                             }
@@ -667,7 +684,7 @@ export default function Profile() {
                                     {
                                         text: 'Delete Forever',
                                         style: 'destructive',
-                                        onPress: performAccountDeletion,
+                                        onPress: () => setDeleteSurveyVisible(true),
                                     },
                                 ]
                             );
@@ -1744,6 +1761,42 @@ export default function Profile() {
                     </Pressable>
                 </View>
 
+                {/* Subscription management (Pro/trial users only — non-Pro users see
+                    the "Manage Subscription" button inside the upsell card above).
+                    "Manage" opens the subscription page directly with no survey;
+                    the cancellation reason survey is gated to the explicit "Cancel
+                    subscription" intent so it never interrupts plain management. */}
+                {viewerIsPro && (
+                    <>
+                        <Pressable
+                            style={styles.feedbackCard}
+                            onPress={() => router.push('/customer-center')}
+                            accessible={true}
+                            accessibilityRole="button"
+                            accessibilityLabel="Manage your Stash Pro subscription"
+                        >
+                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+                                <View style={{ backgroundColor: '#10B98115', padding: 8, borderRadius: 10 }}>
+                                    <CreditCard size={20} color="#10B981" />
+                                </View>
+                                <View style={{ flex: 1 }}>
+                                    <Text style={styles.feedbackTitle}>Manage Subscription</Text>
+                                    <Text style={styles.feedbackSub}>Update or restore your Stash Pro plan</Text>
+                                </View>
+                            </View>
+                        </Pressable>
+                        <Pressable
+                            style={styles.cancelSubRow}
+                            onPress={() => router.push({ pathname: '/customer-center', params: { intent: 'cancel' } })}
+                            accessible={true}
+                            accessibilityRole="button"
+                            accessibilityLabel="Cancel your Stash Pro subscription"
+                        >
+                            <Text style={styles.cancelSubText}>Cancel subscription</Text>
+                        </Pressable>
+                    </>
+                )}
+
                 {/* Logout Section */}
                 <View style={styles.logoutSection}>
                     <Pressable
@@ -1779,6 +1832,23 @@ export default function Profile() {
                         )}
                     </Pressable>
                 </View>
+
+                {/* Account deletion exit survey — final, optional step before the
+                    irreversible delete. "Delete account" proceeds; "Cancel" backs out. */}
+                <ExitSurveyModal
+                    visible={deleteSurveyVisible}
+                    title="Before you go"
+                    subtitle="What's the main reason you're deleting your account? This is optional and helps us improve."
+                    reasons={ACCOUNT_DELETE_REASONS}
+                    primaryLabel="Delete account"
+                    primaryDestructive
+                    dismissLabel="Cancel"
+                    onSubmit={(result) => {
+                        setDeleteSurveyVisible(false);
+                        performAccountDeletion(result);
+                    }}
+                    onDismiss={() => setDeleteSurveyVisible(false)}
+                />
 
                 {/* Dev-only diagnostics. Hidden in production builds entirely. */}
                 {__DEV__ && (
@@ -2345,6 +2415,18 @@ const styles = StyleSheet.create({
         color: '#10B981',
         fontFamily: 'Inter_700Bold',
         letterSpacing: 0.5,
+    },
+    cancelSubRow: {
+        alignItems: 'center',
+        paddingVertical: 10,
+        marginTop: -4,
+        marginBottom: 4,
+    },
+    cancelSubText: {
+        fontSize: 13,
+        color: '#9CA3AF',
+        fontFamily: 'Inter_500Medium',
+        textDecorationLine: 'underline',
     },
     proCardBody: {
         fontSize: 15,
