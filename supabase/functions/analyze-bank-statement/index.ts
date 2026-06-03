@@ -1180,6 +1180,29 @@ ${readableText ? `\nTRANSACTION DATA:\n${readableText.slice(0, 4000)}` : ''}`;
                     // and at worst the bug we're fixing.
                     sub.next_due_date = formatLocalDate(computeNextDueDate(lastTx, cycle));
                 }
+
+                // ── Double-subscription detection ────────────────────────────
+                // If a MONTHLY service shows 2+ charges of the SAME amount within
+                // one calendar month, the user is likely paying for it more than
+                // once (two accounts / a forgotten duplicate). Flag it so they can
+                // cancel the extra. Restricted to monthly cadence so weekly subs
+                // (legitimately ~4 charges/month) aren't false-flagged.
+                if (cycle === 'monthly' && matches && matches.length >= 2) {
+                    const perMonthSameAmount = new Map<string, number>();
+                    for (const tx of matches) {
+                        if (!tx.date) continue;
+                        const k = `${tx.date.getFullYear()}-${tx.date.getMonth()}|${Math.abs(tx.amount).toFixed(2)}`;
+                        perMonthSameAmount.set(k, (perMonthSameAmount.get(k) ?? 0) + 1);
+                    }
+                    const copies = Math.max(0, ...Array.from(perMonthSameAmount.values()));
+                    if (copies >= 2) {
+                        const waste = Math.round(Math.abs(Number(sub.amount) || 0) * (copies - 1));
+                        (sub as Record<string, unknown>).duplicate_count = copies;
+                        analysis.warnings.push(
+                            `You appear to be paying for ${sub.name} ${copies}× — ${copies} charges of the same amount in one month. Cancelling the duplicate could save about ${waste}/mo.`,
+                        );
+                    }
+                }
             }
         }
 
