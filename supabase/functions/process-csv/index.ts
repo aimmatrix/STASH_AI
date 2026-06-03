@@ -183,7 +183,26 @@ serve(async (req) => {
     }
 
     const cleanedTransactions = await callGemini(rawCsvData);
-    const recordsToInsert = cleanedTransactions.map((txn: any) => {
+
+    // De-duplicate within the uploaded statement before inserting. Bank exports
+    // sometimes list the same charge twice (pending + posted, or a genuine
+    // duplicate line), which previously imported as two identical transactions.
+    // Drop repeats by a normalized date|amount|merchant key.
+    const seenDupeKeys = new Set<string>();
+    const dedupedTransactions = cleanedTransactions.filter((txn: any) => {
+      const normDate = typeof txn?.date === 'string' && !Number.isNaN(Date.parse(txn.date))
+        ? new Date(txn.date).toISOString().slice(0, 10)
+        : 'nodate';
+      const normAmount = Math.abs(Number(txn?.amount) || 0).toFixed(2);
+      const normMerchant = String(txn?.name ?? txn?.merchant ?? 'unknown')
+        .toLowerCase().replace(/\s+/g, ' ').trim();
+      const key = `${normDate}|${normAmount}|${normMerchant}`;
+      if (seenDupeKeys.has(key)) return false;
+      seenDupeKeys.add(key);
+      return true;
+    });
+
+    const recordsToInsert = dedupedTransactions.map((txn: any) => {
       const parsedAmount = Number(txn?.amount);
       const fallbackDate = new Date().toISOString();
       const createdAt = typeof txn?.date === 'string' && !Number.isNaN(Date.parse(txn.date))

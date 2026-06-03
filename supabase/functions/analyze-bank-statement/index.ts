@@ -1147,9 +1147,24 @@ ${readableText ? `\nTRANSACTION DATA:\n${readableText.slice(0, 4000)}` : ''}`;
                 const cycle = (sub.frequency === 'yearly' || sub.frequency === 'weekly' || sub.frequency === 'biweekly')
                     ? sub.frequency
                     : 'monthly';
-                const matches = txByMerchant.get(String(sub.name || '').toLowerCase()) ??
-                    txByMerchant.get(cleanMerchant(String(sub.name || '')).toLowerCase()) ??
+                const subKeyRaw = String(sub.name || '').toLowerCase().trim();
+                const subKeyClean = cleanMerchant(String(sub.name || '')).toLowerCase().trim();
+                let matches = txByMerchant.get(subKeyRaw) ??
+                    txByMerchant.get(subKeyClean) ??
                     null;
+                // Fuzzy fallback: exact-key matching misses common variations
+                // (e.g. Gemini says "Netflix" but the statement merchant is
+                // "NETFLIX.COM 8668"). Match when either name contains the other
+                // so the subscription is dated from its REAL statement charges
+                // instead of falling through to the client's today() fallback.
+                if (!matches && subKeyClean) {
+                    for (const [merchantKey, txList] of txByMerchant) {
+                        if (merchantKey.includes(subKeyClean) || subKeyClean.includes(merchantKey)) {
+                            matches = txList;
+                            break;
+                        }
+                    }
+                }
                 let lastTx: Date | null = null;
                 if (matches && matches.length > 0) {
                     const dates = matches.map((tx) => tx.date).filter(Boolean) as Date[];
