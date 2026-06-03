@@ -1,10 +1,11 @@
-import { X } from 'lucide-react-native';
+import { Sparkles, X } from 'lucide-react-native';
 import React, { useEffect, useState } from 'react';
 import { ActivityIndicator, Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { CATEGORIES } from '../constants/Categories';
 import { formatMoney, type CurrencyCode } from '../constants/Currencies';
 import { useAuth } from '../context/AuthContext';
 import { supabase } from '../lib/supabase';
+import { auditSpending, buildBudgetFromAudit, budgetToCategoryLimits, type AuditTransaction } from '../lib/spendingAudit';
 import { KeyboardDoneBar } from './KeyboardDoneBar';
 
 interface EditBudgetModalProps {
@@ -23,6 +24,9 @@ export function EditBudgetModal({ visible, onClose, monthlyBudget, currencySymbo
     const [categoryLimits, setCategoryLimits] = useState<Record<string, number>>({});
     const [loading, setLoading] = useState(true);
     const [saving, setSaving] = useState(false);
+    const [building, setBuilding] = useState(false);
+    const [monthlyIncome, setMonthlyIncome] = useState(0);
+    const [auditNote, setAuditNote] = useState<string | null>(null);
     const [focusedCategory, setFocusedCategory] = useState<string | null>(null);
     const [keyboardVisible, setKeyboardVisible] = useState(false);
 
@@ -54,13 +58,26 @@ export function EditBudgetModal({ visible, onClose, monthlyBudget, currencySymbo
 
     const loadCategoryBudgets = async () => {
         setLoading(true);
-        if (!user) return;
+        setAuditNote(null);
+        if (!user) {
+            setLoading(false);
+            return;
+        }
 
         try {
-            const { data, error } = await supabase
-                .from('category_budgets')
-                .select('category_name, monthly_limit')
-                .eq('user_id', user.id);
+            const [{ data, error }, { data: profile }] = await Promise.all([
+                supabase
+                    .from('category_budgets')
+                    .select('category_name, monthly_limit')
+                    .eq('user_id', user.id),
+                supabase
+                    .from('profiles')
+                    .select('monthly_income')
+                    .eq('id', user.id)
+                    .maybeSingle(),
+            ]);
+
+            setMonthlyIncome(Math.max(0, Number(profile?.monthly_income) || 0));
 
             const limits: Record<string, number> = {};
 
@@ -80,6 +97,51 @@ export function EditBudgetModal({ visible, onClose, monthlyBudget, currencySymbo
             console.error(e);
         } finally {
             setLoading(false);
+        }
+    };
+
+    // ── Build a budget from the user's REAL spending ──────────────────────────
+    // Pulls the last ~90 days of tracked transactions (manual + imported),
+    // audits how they actually spend, and pre-fills category limits with a plan
+    // that keeps essentials, trims excess discretionary, and sets a savings floor.
+    const handleBuildFromSpending = async () => {
+        if (!user || building) return;
+        Keyboard.dismiss();
+        setBuilding(true);
+        setAuditNote(null);
+        try {
+            const since = new Date(Date.now() - 90 * 24 * 60 * 60 * 1000).toISOString();
+            const { data: txns, error } = await supabase
+                .from('transactions')
+                .select('amount, category, created_at, type, is_one_off')
+                .eq('user_id', user.id)
+                .gte('created_at', since)
+                .limit(2000);
+
+            if (error) throw error;
+
+            const audit = auditSpending((txns ?? []) as AuditTransaction[], {
+                monthlyIncome,
+                currencySymbol,
+            });
+
+            if (!audit.hasData) {
+                setAuditNote('No spending history yet. Log or import some transactions, then try again.');
+                return;
+            }
+
+            const budget = buildBudgetFromAudit(audit, { currencySymbol });
+            const limits = budgetToCategoryLimits(budget);
+
+            const next: Record<string, number> = {};
+            CATEGORIES.forEach(c => { next[c.name] = Math.round(limits[c.name] ?? 0); });
+            setCategoryLimits(next);
+            setAuditNote(budget.advice);
+        } catch (e) {
+            console.error('[EditBudget] build from spending failed', e);
+            setAuditNote('Could not analyse your spending right now. Please try again.');
+        } finally {
+            setBuilding(false);
         }
     };
 
@@ -169,7 +231,31 @@ export function EditBudgetModal({ visible, onClose, monthlyBudget, currencySymbo
                                 showsVerticalScrollIndicator={false}
                                 keyboardShouldPersistTaps="handled"
                             >
-                                <Text style={styles.subtitle}>Set monthly limits for each category.</Text>
+                                <Text style={styles.subtitle}>Set a monthly limit for each category — or build one from how you actually spend.</Text>
+
+                                <Pressable
+                                    style={[styles.buildBtn, building && styles.buildBtnDisabled]}
+                                    onPress={handleBuildFromSpending}
+                                    disabled={building}
+                                    accessibilityRole="button"
+                                    accessibilityLabel="Build budget from my recent spending"
+                                    accessibilityHint="Audits your last 90 days of transactions and fills in realistic category limits with a savings target"
+                                >
+                                    {building ? (
+                                        <ActivityIndicator color="#10B981" />
+                                    ) : (
+                                        <>
+                                            <Sparkles size={18} color="#10B981" />
+                                            <Text style={styles.buildBtnText}>Build from my spending</Text>
+                                        </>
+                                    )}
+                                </Pressable>
+
+                                {auditNote ? (
+                                    <View style={styles.noteCard} accessible accessibilityLabel={auditNote}>
+                                        <Text style={styles.noteText}>{auditNote}</Text>
+                                    </View>
+                                ) : null}
 
                                 <View style={styles.list}>
                                     {CATEGORIES.map((cat) => (
@@ -201,6 +287,7 @@ export function EditBudgetModal({ visible, onClose, monthlyBudget, currencySymbo
                                                     onFocus={() => setFocusedCategory(cat.name)}
                                                     onBlur={() => setFocusedCategory(null)}
                                                     inputAccessoryViewID="doneButton"
+                                                    accessibilityLabel={`${cat.name} monthly budget limit, in ${currencySymbol}`}
                                                 />
                                             </View>
                                         </View>
@@ -283,7 +370,40 @@ const styles = StyleSheet.create({
     subtitle: {
         fontSize: 14,
         color: '#888',
-        marginBottom: 24,
+        marginBottom: 16,
+        fontFamily: 'Inter_400Regular',
+    },
+    buildBtn: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 8,
+        backgroundColor: '#10B98115',
+        borderWidth: 1,
+        borderColor: '#10B98155',
+        borderRadius: 12,
+        paddingVertical: 14,
+        marginBottom: 16,
+    },
+    buildBtnDisabled: {
+        opacity: 0.6,
+    },
+    buildBtnText: {
+        color: '#10B981',
+        fontSize: 15,
+        fontWeight: '600',
+        fontFamily: 'Inter_600SemiBold',
+    },
+    noteCard: {
+        backgroundColor: '#10B98112',
+        borderRadius: 12,
+        padding: 14,
+        marginBottom: 16,
+    },
+    noteText: {
+        color: '#A7F3D0',
+        fontSize: 13,
+        lineHeight: 19,
         fontFamily: 'Inter_400Regular',
     },
     list: {

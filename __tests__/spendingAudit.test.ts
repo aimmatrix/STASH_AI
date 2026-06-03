@@ -1,0 +1,156 @@
+/**
+ * __tests__/spendingAudit.test.ts
+ *
+ * Pure-logic tests for the spending-audit engine: auditSpending(),
+ * buildBudgetFromAudit() (the "grounded in real behaviour, nudged toward
+ * responsibility" budget), and budgetToCategoryLimits().
+ */
+
+import {
+  auditSpending,
+  buildBudgetFromAudit,
+  budgetToCategoryLimits,
+  bucketForCategory,
+  type AuditTransaction,
+} from '../lib/spendingAudit';
+
+// Two months of spending. needs = Housing 1000 + Food 300 = 1300/mo,
+// wants = Entertainment 800 + Shopping 700 + Subscriptions 200 = 1700/mo.
+const TXNS: AuditTransaction[] = [
+  { amount: -1000, category: 'Housing', created_at: '2026-04-15' },
+  { amount: -1000, category: 'Housing', created_at: '2026-05-15' },
+  { amount: -300, category: 'Food', created_at: '2026-04-10' },
+  { amount: -300, category: 'Food', created_at: '2026-05-10' },
+  { amount: -800, category: 'Entertainment', created_at: '2026-04-20' },
+  { amount: -800, category: 'Entertainment', created_at: '2026-05-20' },
+  { amount: -700, category: 'Shopping', created_at: '2026-04-22' },
+  { amount: -700, category: 'Shopping', created_at: '2026-05-22' },
+  { amount: -200, category: 'Subscriptions', created_at: '2026-04-01', is_one_off: false },
+  { amount: -200, category: 'Subscriptions', created_at: '2026-05-01', is_one_off: false },
+  { amount: 3000, category: 'Income', type: 'income', created_at: '2026-04-28' },
+  { amount: 3000, category: 'Income', type: 'income', created_at: '2026-05-28' },
+];
+
+describe('bucketForCategory', () => {
+  it('maps categories to 50/30/20 buckets', () => {
+    expect(bucketForCategory('Housing')).toBe('needs');
+    expect(bucketForCategory('Food')).toBe('needs');
+    expect(bucketForCategory('Entertainment')).toBe('wants');
+    expect(bucketForCategory('Subscriptions')).toBe('wants');
+    expect(bucketForCategory('Savings')).toBe('savings');
+    expect(bucketForCategory('Other')).toBe('wants');
+  });
+});
+
+describe('auditSpending', () => {
+  const audit = auditSpending(TXNS, { monthlyIncome: 3000, currencySymbol: '£' });
+
+  it('covers the right number of months and averages per month', () => {
+    expect(audit.monthsCovered).toBe(2);
+    expect(audit.hasData).toBe(true);
+    const housing = audit.byCategory.find((c) => c.category === 'Housing');
+    expect(housing?.monthlyAvg).toBe(1000); // 2000 / 2 months
+  });
+
+  it('aggregates buckets and savings rate from real spend', () => {
+    expect(audit.buckets.needs).toBe(1300);
+    expect(audit.buckets.wants).toBe(1700);
+    expect(audit.totalMonthlySpend).toBe(3000);
+    expect(audit.savingsRate).toBeCloseTo(0, 5); // spends everything they earn
+  });
+
+  it('sorts categories by spend (biggest first)', () => {
+    expect(audit.byCategory[0].category).toBe('Housing');
+  });
+
+  it('flags discretionary overspend (>30% of income) and big single categories', () => {
+    const reasons = audit.flags.map((f) => f.category);
+    expect(reasons).toContain('Discretionary'); // wants 1700 = 57% of income
+    expect(reasons).toContain('Entertainment'); // 800/3000 = 27% > 12%
+  });
+
+  it('ignores transfers and treats income separately', () => {
+    const audit2 = auditSpending(
+      [
+        { amount: -100, category: 'Food', created_at: '2026-05-01' },
+        { amount: -500, category: 'Transfer', type: 'transfer', created_at: '2026-05-02' },
+      ],
+      { monthlyIncome: 1000 },
+    );
+    expect(audit2.totalMonthlySpend).toBe(100); // transfer excluded
+  });
+
+  it('estimates income from credits when none is provided', () => {
+    const audit3 = auditSpending(TXNS); // no monthlyIncome
+    expect(audit3.incomeWasEstimated).toBe(true);
+    expect(audit3.income).toBe(3000); // 6000 credits / 2 months
+  });
+
+  it('returns hasData=false for an empty history', () => {
+    expect(auditSpending([]).hasData).toBe(false);
+  });
+
+  it('does NOT count Savings transfers as spending (no double-count)', () => {
+    const a = auditSpending(
+      [
+        { amount: -1000, category: 'Housing', created_at: '2026-04-01' },
+        { amount: -1000, category: 'Housing', created_at: '2026-05-01' },
+        { amount: -500, category: 'Savings', created_at: '2026-04-02' },
+        { amount: -500, category: 'Savings', created_at: '2026-05-02' },
+      ],
+      { monthlyIncome: 2000 },
+    );
+    expect(a.buckets.savings).toBe(500); // savings still tracked
+    expect(a.totalMonthlySpend).toBe(1000); // only Housing is "spend"
+    expect(a.savingsRate).toBeCloseTo(0.5, 5); // (2000 - 1000) / 2000, not deflated by the transfer
+  });
+
+  it('does NOT estimate income from a single month of credits', () => {
+    const a = auditSpending([
+      { amount: 5000, type: 'income', created_at: '2026-05-01' },
+      { amount: -100, category: 'Food', created_at: '2026-05-02' },
+    ]);
+    expect(a.incomeWasEstimated).toBe(false);
+    expect(a.income).toBe(0); // a one-off month is not treated as monthly income
+  });
+});
+
+describe('buildBudgetFromAudit', () => {
+  const audit = auditSpending(TXNS, { monthlyIncome: 3000, currencySymbol: '£' });
+  const budget = buildBudgetFromAudit(audit, { currencySymbol: '£' });
+
+  it('keeps essentials, trims discretionary toward a savings floor', () => {
+    // leftover = 3000 - 1300 = 1700; savings floor = 15% * 3000 = 450
+    // wants trimmed to 1700 - 450 = 1250; savings = 450
+    expect(budget.needs.amount).toBe(1300);
+    expect(budget.wants.amount).toBe(1250);
+    expect(budget.savings.amount).toBe(450);
+  });
+
+  it('produces a feasible plan (sums to income) with sensible percentages', () => {
+    const total = budget.needs.amount + budget.wants.amount + budget.savings.amount;
+    expect(total).toBe(3000);
+    expect(budget.savings.percentage).toBe(15);
+  });
+
+  it('keeps per-category breakdown grounded in actual spend (proportional trim)', () => {
+    // wants trimmed by 1250/1700; Entertainment 800 -> ~588
+    const ent = budget.wants.breakdown.find((b) => b.category === 'Entertainment');
+    expect(ent?.amount).toBe(Math.round(800 * (1250 / 1700)));
+  });
+
+  it('explains it was built from real history', () => {
+    expect(budget.advice).toMatch(/last 2 months/);
+  });
+});
+
+describe('budgetToCategoryLimits', () => {
+  it('flattens a budget into per-category monthly limits', () => {
+    const audit = auditSpending(TXNS, { monthlyIncome: 3000 });
+    const limits = budgetToCategoryLimits(buildBudgetFromAudit(audit));
+    expect(limits.Housing).toBeGreaterThan(0);
+    expect(limits.Savings).toBe(450);
+    // every limit is a finite, non-negative number
+    Object.values(limits).forEach((v) => expect(Number.isFinite(v) && v >= 0).toBe(true));
+  });
+});

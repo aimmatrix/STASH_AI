@@ -724,8 +724,16 @@ OUTPUT (always this exact shape):
         3. Break down the 50% (Needs), 30% (Wants), and 20% (Savings/Debt) into specific, realistic categories for their situation.
         4. "advice" should be a short, punchy, 2-sentence strategic summary tailored to their occupation and goal.
         5. All monetary amounts in the JSON must be numbers (not strings with currency symbols).
+        6. If an "ACTUAL SPENDING" section is provided, GROUND the budget in how the user really spends: keep essentials close to their real cost, trim only excessive discretionary spending, and guarantee a meaningful savings amount (~15-20% of income). Reference 1-2 of their real categories in "advice". Do not blindly force 50/30/20 when real data contradicts it.
         `,
                 });
+
+                const recentSpending = Array.isArray(profile.recent_spending) ? profile.recent_spending : [];
+                const spendingBlock = recentSpending.length > 0
+                    ? `\n    ACTUAL SPENDING — the user's real average monthly spend per category over the last ${profile.months_analyzed ?? 3} month(s):\n${recentSpending
+                        .map((s: { category: string; monthly_average: number }) => `    - ${s.category}: ${profile.currency_symbol}${s.monthly_average}/mo`)
+                        .join('\n')}\n`
+                    : '';
 
                 const prompt = `
     User Profile:
@@ -735,7 +743,7 @@ OUTPUT (always this exact shape):
     - Living Situation: ${profile.living_situation}
     - Primary Goal: ${profile.primary_goal}
     - Dependents: ${profile.dependents ? 'Yes' : 'No'}
-
+${spendingBlock}
     Output Structure (JSON):
     {
       "needs": { "amount": 0, "percentage": 50, "breakdown": [{ "category": "Rent/Mortgage", "amount": 0 }, ...] },

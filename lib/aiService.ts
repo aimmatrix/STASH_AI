@@ -1,5 +1,6 @@
 import { supabase } from './supabase';
 import { invokeAuthedFunction } from './functionAuth';
+import { auditFromCategoryAverages, buildBudgetFromAudit } from './spendingAudit';
 
 export interface StashBudgetRequest {
     age: number;
@@ -9,6 +10,15 @@ export interface StashBudgetRequest {
     currency_symbol: string;
     primary_goal: string;
     dependents: boolean;
+    /**
+     * The user's REAL average monthly spend per category (last N months), when
+     * known — from their tracked transactions or an imported bank statement.
+     * When present, the budget is built from how they actually spend (and the
+     * AI prompt is grounded in it) rather than from demographics alone.
+     */
+    recent_spending?: { category: string; monthly_average: number }[];
+    /** Number of months the recent_spending was averaged over. */
+    months_analyzed?: number;
 }
 
 export interface StashBudgetResponse {
@@ -37,6 +47,18 @@ export interface StashBudgetResponse {
  * generate plan". The user can still edit every category before saving.
  */
 export const buildFallbackBudget = (profile: StashBudgetRequest): StashBudgetResponse => {
+    // Spending-grounded path: if we know how the user actually spends, build the
+    // budget from that (essentials kept, discretionary trimmed toward a savings
+    // floor) instead of a generic 50/30/20 template. Works with no AI call.
+    if (profile.recent_spending && profile.recent_spending.length > 0) {
+        const audit = auditFromCategoryAverages(profile.recent_spending, {
+            income: Math.max(0, Number(profile.income) || 0),
+            monthsCovered: profile.months_analyzed,
+            currencySymbol: profile.currency_symbol,
+        });
+        if (audit.hasData) return buildBudgetFromAudit(audit, { currencySymbol: profile.currency_symbol });
+    }
+
     const income = Math.max(0, Number(profile.income) || 0);
     const needsTotal = Math.round(income * 0.50);
     const wantsTotal = Math.round(income * 0.30);
