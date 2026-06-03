@@ -1,6 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { CheckCircle, RefreshCw, Scissors, ShieldAlert, Sparkles, Tag, Trash2 } from 'lucide-react-native';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { detectDuplicateSubscriptions } from '../lib/duplicateSubscriptions';
 import { Alert, Animated, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { formatMoney, type CurrencyCode } from '../constants/Currencies';
 import { useGoals } from '../hooks/useGoals';
@@ -265,6 +266,11 @@ export function SubscriptionAuditCard({ currencySymbol, currencyCode, refreshKey
         );
     }
 
+    // Flag when the user is paying for the same service more than once.
+    const duplicateSubs = detectDuplicateSubscriptions(
+        subscriptions.map((s) => ({ merchant: s.merchant, amount: Number(s.amount), frequency: s.cycle })),
+    );
+
     return (
         <View style={styles.container}>
             {/* Header */}
@@ -299,6 +305,24 @@ export function SubscriptionAuditCard({ currencySymbol, currencyCode, refreshKey
                     </Text>
                 </View>
             </View>
+
+            {/* Double-subscription warning — same service paid for more than once */}
+            {duplicateSubs.length > 0 && (
+                <View
+                    style={{ marginTop: 12, backgroundColor: '#F59E0B18', borderColor: '#F59E0B55', borderWidth: 1, borderRadius: 12, padding: 12, gap: 6 }}
+                    accessible
+                    accessibilityLabel={`Possible double subscriptions: ${duplicateSubs.map((d) => d.message).join('. ')}`}
+                >
+                    <Text style={{ color: '#FBBF24', fontWeight: '700', fontFamily: 'Inter_700Bold', fontSize: 13 }}>
+                        ⚠️ Possible double subscriptions
+                    </Text>
+                    {duplicateSubs.map((d, i) => (
+                        <Text key={i} style={{ color: '#FCD34D', fontSize: 12, lineHeight: 17, fontFamily: 'Inter_400Regular' }}>
+                            You appear to be paying for {d.service} {d.count}× — about {formatMoney(d.monthlyWaste, currencyCode as CurrencyCode)}/mo could be saved by cancelling the extra.
+                        </Text>
+                    ))}
+                </View>
+            )}
 
             {/* Subscription Carousel */}
             <ScrollView
