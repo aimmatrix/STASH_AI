@@ -17,20 +17,9 @@ import {
     ChevronRight
 } from 'lucide-react-native';
 import React, { useCallback, useEffect, useState } from 'react';
-import {
-    ActivityIndicator,
-    Alert,
-    FlatList,
-    Modal,
-    Platform,
-    Pressable,
-    ScrollView,
-    StyleSheet,
-    Switch,
-    Text,
-    TextInput,
-    View
-} from 'react-native';
+import { ActivityIndicator, Alert, FlatList, Modal, Platform, Pressable, ScrollView, StyleSheet, Switch, TextInput, View } from 'react-native';
+import { Text } from './Text';
+import { translateUiString } from '../lib/i18n/translationStore';
 import { CATEGORY_NAMES } from '../constants/Categories';
 import { formatMoney, type CurrencyCode } from '../constants/Currencies';
 import { requestImportHistoryOpen } from '../lib/dashboardEvents';
@@ -474,10 +463,10 @@ function SubscriptionCarouselBase({ currencySymbol, currencyCode, onUpdate, comp
                     </Text>
 
                     {/* Sub label */}
-                    <Text style={styles.summarySub} numberOfLines={1} ellipsizeMode="tail" adjustsFontSizeToFit minimumFontScale={0.8}>
+                    <Text style={styles.summarySub} numberOfLines={1} ellipsizeMode="tail" adjustsFontSizeToFit minimumFontScale={0.8} translate={false}>
                         {subscriptions.length > 0
-                            ? `${subscriptions.length} active • est. monthly`
-                            : 'None tracked'}
+                            ? translateUiString('{count} active • est. monthly').split('{count}').join(String(subscriptions.length))
+                            : translateUiString('None tracked')}
                     </Text>
                 </Pressable>
             </View>

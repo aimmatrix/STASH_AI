@@ -9,7 +9,8 @@
 // Rendered OUTSIDE the inverted message FlatList (above the composer), so no
 // counter-flip is needed.
 import React, { useEffect } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
+import { Text } from './Text';
 import Animated, {
     Easing,
     FadeIn,

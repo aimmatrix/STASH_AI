@@ -1,4 +1,5 @@
-import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { ScrollView, StyleSheet, TouchableOpacity, View } from 'react-native';
+import { Text } from './Text';
 import type { SubGoal } from '../hooks/useSubGoals';
 
 interface SubGoalPickerProps {

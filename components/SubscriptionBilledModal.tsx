@@ -1,14 +1,6 @@
 import React, { useEffect, useRef } from 'react';
-import {
-    Animated,
-    Dimensions,
-    Modal,
-    Pressable,
-    ScrollView,
-    StyleSheet,
-    Text,
-    View,
-} from 'react-native';
+import { Animated, Dimensions, Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Text } from './Text';
 import { BilledSubscription } from '../lib/subscriptionBilling';
 
 const { width } = Dimensions.get('window');

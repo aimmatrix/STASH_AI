@@ -1,6 +1,7 @@
 import { DrawerItem } from '@react-navigation/drawer';
 import { LifeBuoy, User } from 'lucide-react-native';
-import { Text, View } from 'react-native';
+import { View } from 'react-native';
+import { Text } from '../Text';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 export default function CustomDrawerContent(props: any) {

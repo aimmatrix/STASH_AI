@@ -788,6 +788,47 @@ export const REGION_TAX_KNOWLEDGE: Record<string, RegionTaxKnowledgeEntry> = {
             },
         ],
     },
+
+    OM: {
+        name: 'Oman',
+        taxYear: '2026',
+        scope:
+            'Oman levies NO personal income tax on individuals in 2026: there are no income tax bands, no personal allowance and no tax credits, so salary and personal income of natural persons are outside the tax net and net pay equals gross pay. Oman relies on a 5% Value Added Tax (in force since 16 April 2021, Royal Decree No. 121/2020) with zero-rated and exempt supplies; VAT is an indirect consumption tax, not income tax. A personal income tax is COMING but NOT yet in effect: Royal Decree No. 56/2025 (issued 22 June 2025) introduces a flat 5% tax on a natural person\'s total annual income exceeding OMR 42,000, effective 1 January 2028 (the first such regime in the GCC); the tax authority estimates roughly 99% of the population will be below the threshold. The 2028 regime is not modelled for 2026. Mandatory PASI / Social Protection Fund social-insurance contributions apply only to Omani/GCC nationals; expatriate workers pay no social security and instead receive an end-of-service gratuity.',
+        refs: [
+            {
+                id: 'oman_pit_law_taxoman',
+                title: 'Issuance of Personal Income Tax (PIT) Law - Oman Tax Authority',
+                url: 'https://tms.taxoman.gov.om/portal/w/issuance-of-personal-income-tax-pit-law',
+                section: 'Issuance of Personal Income Tax Law',
+                summary:
+                    'The Oman Tax Authority confirms Royal Decree No. 56/2025 imposes a 5% tax on a natural person whose total annual income exceeds OMR 42,000, entering into force at the beginning of 2028 - so no personal income tax applies before then.',
+            },
+            {
+                id: 'pwc_oman_individual_income_tax',
+                title: 'Oman - Individual - Taxes on personal income (PwC Worldwide Tax Summaries)',
+                url: 'https://taxsummaries.pwc.com/oman/individual/taxes-on-personal-income',
+                section: 'Individual > Taxes on personal income',
+                summary:
+                    'PwC confirms there is currently no personal income tax in Oman; a personal income tax is effective 1 January 2028 with a 5% rate on annual income above the OMR 42,000 threshold.',
+            },
+            {
+                id: 'pwc_oman_vat_other_taxes',
+                title: 'Oman - Corporate - Other taxes (PwC Worldwide Tax Summaries)',
+                url: 'https://taxsummaries.pwc.com/oman/corporate/other-taxes',
+                section: 'Other taxes > Value-added tax (VAT)',
+                summary:
+                    'Oman implemented VAT under Royal Decree No. 121/2020 with effect from 16 April 2021 at a standard rate of 5%, consistent with the GCC Unified VAT Agreement.',
+            },
+            {
+                id: 'ey_oman_pit_2028',
+                title: 'Oman to introduce personal income tax from January 2028 (EY Global Tax Alert)',
+                url: 'https://www.ey.com/en_gl/technical/tax-alerts/oman-to-introduce-personal-income-tax-from-january-2028',
+                section: 'Personal income tax announcement',
+                summary:
+                    'EY reports Oman issued Royal Decree No. 56/2025 on 22 June 2025 introducing a 5% personal income tax on individuals earning more than OMR 42,000 annually, effective 1 January 2028 - the first such regime in the GCC.',
+            },
+        ],
+    },
 };
 
 /**

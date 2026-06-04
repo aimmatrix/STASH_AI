@@ -1,15 +1,8 @@
 import BottomSheet, { BottomSheetScrollView, BottomSheetTextInput } from '@gorhom/bottom-sheet';
 import * as Haptics from 'expo-haptics';
 import { forwardRef, useEffect, useState } from 'react';
-import {
-    ActivityIndicator,
-    Alert,
-    Keyboard,
-    Pressable,
-    StyleSheet,
-    Text,
-    View,
-} from 'react-native';
+import { ActivityIndicator, Alert, Keyboard, Pressable, StyleSheet, View } from 'react-native';
+import { Text } from './Text';
 import { useAuth } from '../context/AuthContext';
 import { canCreatePot } from '../lib/subscription';
 import { supabase } from '../lib/supabase';

@@ -1,6 +1,7 @@
 import { Sparkles, X } from 'lucide-react-native';
 import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import { Text } from './Text';
 import { CATEGORIES } from '../constants/Categories';
 import { formatMoney, type CurrencyCode } from '../constants/Currencies';
 import { useAuth } from '../context/AuthContext';
@@ -169,8 +170,6 @@ export function EditBudgetModal({ visible, onClose, monthlyBudget, currencySymbo
         setSaving(true);
 
         try {
-            const totalBudget = calculateTotal();
-
             // 1. Upsert Category Budgets
             const updates = Object.entries(categoryLimits).map(([category, amount]) => ({
                 user_id: user.id,
@@ -184,8 +183,13 @@ export function EditBudgetModal({ visible, onClose, monthlyBudget, currencySymbo
 
             if (catError) throw catError;
 
-            // 2. Update Total Budget in Profile via props callback
-            const success = await onUpdateBudget(totalBudget);
+            // 2. Update Total Budget in Profile via props callback.
+            // monthly_budget = spendable budget (needs + wants); Savings is a
+            // goal, not spendable, and including it would inflate safe-to-spend.
+            const spendableBudget = Object.entries(categoryLimits)
+                .filter(([category]) => category !== 'Savings')
+                .reduce((sum, [, amount]) => sum + (amount || 0), 0);
+            const success = await onUpdateBudget(spendableBudget);
 
             if (success) {
                 onClose();

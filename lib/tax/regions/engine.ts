@@ -7,6 +7,7 @@
 // All inputs/outputs are in MAJOR currency units. Results are rounded to the
 // minor unit (2 dp) at the boundary so the UI never shows float dust.
 
+import { currencyFractionDigits } from '../../../constants/Currencies';
 import type {
   BandResult,
   Contribution,
@@ -17,10 +18,14 @@ import type {
   TaxBand,
 } from './types';
 
-/** Round to 2 decimal places, guarding against float noise and bad input. */
-function round2(value: number): number {
+/**
+ * Round to a currency's minor unit, guarding against float noise and bad input.
+ * Every supported currency uses 2dp except OMR (3dp / baisa); for 2dp currencies
+ * scale=100 so this is identical to the old Math.round((v+EPSILON)*100)/100.
+ */
+function roundToScale(value: number, scale: number): number {
   if (!Number.isFinite(value)) return 0;
-  return Math.round((value + Number.EPSILON) * 100) / 100;
+  return Math.round((value + Number.EPSILON) * scale) / scale;
 }
 
 function clampNonNegative(value: number): number {
@@ -28,7 +33,7 @@ function clampNonNegative(value: number): number {
 }
 
 /** Sum marginal tax across a set of bands for a given taxable amount. */
-function sumBands(taxable: number, bands: TaxBand[]): { total: number; breakdown: BandResult[] } {
+function sumBands(taxable: number, bands: TaxBand[], scale: number): { total: number; breakdown: BandResult[] } {
   const income = clampNonNegative(taxable);
   const breakdown: BandResult[] = [];
   let total = 0;
@@ -41,8 +46,8 @@ function sumBands(taxable: number, bands: TaxBand[]): { total: number; breakdown
     breakdown.push({
       label: band.label,
       rate: band.rate,
-      taxable: round2(taxableInBand),
-      amount: round2(amount),
+      taxable: roundToScale(taxableInBand, scale),
+      amount: roundToScale(amount, scale),
     });
   }
 
@@ -61,11 +66,11 @@ function resolveAllowance(income: number, incomeTax: RegionIncomeTax): number {
 }
 
 /** Compute a single contribution's amount for a given gross income. */
-function computeContribution(contribution: Contribution, gross: number): number {
+function computeContribution(contribution: Contribution, gross: number, scale: number): number {
   if (contribution.kind === 'progressive') {
     const exempt = contribution.exemptIfAtOrUnder ?? -1;
     if (gross <= exempt) return 0;
-    return sumBands(gross, contribution.bands).total;
+    return sumBands(gross, contribution.bands, scale).total;
   }
 
   // Flat: rate * (min(gross, ceiling) - floor), clamped to >= 0.
@@ -82,6 +87,13 @@ export interface RegionTaxInput {
 }
 
 export function calculateRegionTax({ model, grossAnnual }: RegionTaxInput): RegionTaxResult {
+  // Round every monetary boundary to the model currency's minor unit. All
+  // supported currencies use 2dp except OMR (3dp / baisa), so scale=100 here for
+  // everything else — making roundCur identical to the old round2 helper.
+  const scale = Math.pow(10, currencyFractionDigits(model.currency));
+  const roundCur = (v: number): number =>
+    Number.isFinite(v) ? Math.round((v + Number.EPSILON) * scale) / scale : 0;
+
   const gross = clampNonNegative(Number.isFinite(grossAnnual) ? grossAnnual : 0);
   const { incomeTax } = model;
   const hasIncomeTax = incomeTax.type !== 'none' && !model.noPersonalIncomeTax;
@@ -100,9 +112,9 @@ export function calculateRegionTax({ model, grossAnnual }: RegionTaxInput): Regi
     if (model.incomeTaxOverride) {
       incomeTaxBeforeCredits = clampNonNegative(model.incomeTaxOverride(taxableForBands));
       // Bands still drive the display breakdown even when a formula sets the total.
-      bandBreakdown = sumBands(taxableForBands, incomeTax.bands).breakdown;
+      bandBreakdown = sumBands(taxableForBands, incomeTax.bands, scale).breakdown;
     } else {
-      const summed = sumBands(taxableForBands, incomeTax.bands);
+      const summed = sumBands(taxableForBands, incomeTax.bands, scale);
       incomeTaxBeforeCredits = summed.total;
       bandBreakdown = summed.breakdown;
     }
@@ -118,10 +130,10 @@ export function calculateRegionTax({ model, grossAnnual }: RegionTaxInput): Regi
 
   // ── Contributions ───────────────────────────────────────────────────────────
   const contributions: ContributionResult[] = model.contributions.map((c) => {
-    const amount = computeContribution(c, gross);
+    const amount = computeContribution(c, gross, scale);
     return {
       name: c.name,
-      amount: round2(amount),
+      amount: roundCur(amount),
       effectiveRate: gross > 0 ? amount / gross : 0,
       note: c.note,
     };
@@ -129,22 +141,22 @@ export function calculateRegionTax({ model, grossAnnual }: RegionTaxInput): Regi
   const totalContributions = contributions.reduce((sum, c) => sum + c.amount, 0);
 
   // ── Totals ────────────────────────────────────────────────────────────────
-  const roundedIncomeTax = round2(incomeTaxFinal);
-  const totalDeductions = round2(roundedIncomeTax + totalContributions);
-  const takeHome = round2(clampNonNegative(gross - totalDeductions));
+  const roundedIncomeTax = roundCur(incomeTaxFinal);
+  const totalDeductions = roundCur(roundedIncomeTax + totalContributions);
+  const takeHome = roundCur(clampNonNegative(gross - totalDeductions));
 
   return {
     model,
     currency: model.currency,
-    gross: round2(gross),
-    allowance: round2(allowance),
-    taxableForBands: round2(taxableForBands),
-    incomeTaxBeforeCredits: round2(incomeTaxBeforeCredits),
-    creditsApplied: round2(creditsApplied),
+    gross: roundCur(gross),
+    allowance: roundCur(allowance),
+    taxableForBands: roundCur(taxableForBands),
+    incomeTaxBeforeCredits: roundCur(incomeTaxBeforeCredits),
+    creditsApplied: roundCur(creditsApplied),
     incomeTax: roundedIncomeTax,
     bandBreakdown,
     contributions,
-    totalContributions: round2(totalContributions),
+    totalContributions: roundCur(totalContributions),
     totalDeductions,
     takeHome,
     effectiveRate: gross > 0 ? totalDeductions / gross : 0,
@@ -158,17 +170,19 @@ const _formatterCache = new Map<string, Intl.NumberFormat>();
 
 /** Format a major-unit amount in the region's currency, dropping cents when whole. */
 export function formatRegionMoney(amount: number, currency: string, locale = 'en-US'): string {
-  const value = round2(amount);
-  const whole = Math.abs(value % 1) < 0.005;
-  const key = `${locale}|${currency}|${whole ? 0 : 2}`;
+  // Most currencies use 2dp, OMR uses 3 (baisa); never hardcode 2 or OMR truncates.
+  const digits = currencyFractionDigits(currency);
+  const value = roundToScale(amount, Math.pow(10, digits));
+  const whole = Math.abs(value % 1) < 0.5 * Math.pow(10, -digits);
+  const key = `${locale}|${currency}|${whole ? 0 : digits}`;
   let formatter = _formatterCache.get(key);
   if (!formatter) {
     try {
       formatter = new Intl.NumberFormat(locale, {
         style: 'currency',
         currency,
-        minimumFractionDigits: whole ? 0 : 2,
-        maximumFractionDigits: whole ? 0 : 2,
+        minimumFractionDigits: whole ? 0 : digits,
+        maximumFractionDigits: whole ? 0 : digits,
       });
     } catch {
       formatter = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });

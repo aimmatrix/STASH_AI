@@ -2,13 +2,8 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useFocusEffect } from '@react-navigation/native';
 import { Sparkles } from 'lucide-react-native';
 import { forwardRef, useCallback, useImperativeHandle, useState } from 'react';
-import {
-    Animated,
-    Pressable,
-    StyleSheet,
-    Text,
-    View,
-} from 'react-native';
+import { Animated, Pressable, StyleSheet, View } from 'react-native';
+import { Text } from './Text';
 import { formatMoney, type CurrencyCode } from '../constants/Currencies';
 import { CategoryBudgetStatus } from '../hooks/useDashboardData';
 import { Goal } from '../hooks/useGoals';
@@ -16,6 +11,8 @@ import { DEMO_AI_INSIGHT, USE_DEMO_DATA } from '../lib/demoData';
 import { getFinancialAdvice } from '../lib/gemini_v2';
 import { ensureStashProSync, getSubscriptionStatus } from '../lib/subscription';
 import { ProPaywallModal } from './ProPaywallModal';
+import { useLanguage } from '../context/LanguageContext';
+import { translateUiString } from '../lib/i18n/translationStore';
 
 interface BudgetInsightCardProps {
     safeToSpend: number;
@@ -38,14 +35,17 @@ const INSIGHT_STORAGE_KEY = 'budget_insight_cache_v2';
 // Value: '1' (just a flag — the insight itself is stored in the content cache key)
 const WHISPER_FREE_MARKER_KEY = '@stashai:whisper_free_lastFetch';
 
-async function hasFreeWhisperBeenFetchedToday(userId: string): Promise<boolean> {
-    const key = `${WHISPER_FREE_MARKER_KEY}:${userId}:${new Date().toDateString()}`;
+// Marker is per-language so switching language lets the user pull a fresh insight
+// in the new language the same day (otherwise the daily cap would keep serving the
+// old-language cached text).
+async function hasFreeWhisperBeenFetchedToday(userId: string, lang: string): Promise<boolean> {
+    const key = `${WHISPER_FREE_MARKER_KEY}:${userId}:${lang}:${new Date().toDateString()}`;
     const value = await AsyncStorage.getItem(key);
     return value === '1';
 }
 
-async function markFreeWhisperFetched(userId: string): Promise<void> {
-    const key = `${WHISPER_FREE_MARKER_KEY}:${userId}:${new Date().toDateString()}`;
+async function markFreeWhisperFetched(userId: string, lang: string): Promise<void> {
+    const key = `${WHISPER_FREE_MARKER_KEY}:${userId}:${lang}:${new Date().toDateString()}`;
     await AsyncStorage.setItem(key, '1');
 }
 
@@ -94,6 +94,7 @@ export const AIWhisper = forwardRef<AIWhisperRef, BudgetInsightCardProps>(({
     const [showUpgradePrompt, setShowUpgradePrompt] = useState(false);
     const [paywallVisible, setPaywallVisible] = useState(false);
     const [pulseAnim] = useState(new Animated.Value(0.3));
+    const { language } = useLanguage();
 
     // Pulse animation for skeleton loader
     const startPulse = useCallback(() => {
@@ -131,6 +132,7 @@ export const AIWhisper = forwardRef<AIWhisperRef, BudgetInsightCardProps>(({
             recentTransactions.length,
             categoryBudgets.length,
             goals.length,
+            language,
         ])
     );
 
@@ -184,17 +186,22 @@ export const AIWhisper = forwardRef<AIWhisperRef, BudgetInsightCardProps>(({
             //    until the clock crossed 12 or 18.)
             // • Pro users on passive load — use a lightweight per-day cache so
             //   we don't hammer Gemini when the dashboard re-mounts.
+            // Cache key is language-scoped: a Spanish insight must not be served to
+            // an English user (or vice-versa) after a language switch. It is also
+            // currency-scoped so an insight generated under one currency (e.g. EUR)
+            // is never re-served after a country/currency reframe (e.g. GBP).
+            const cur = currencyCode || '';
             const cacheKey = isPro
                 ? (forceRefetch
-                    ? `${INSIGHT_STORAGE_KEY}_${userId}_pro_nonce_${Date.now()}`
-                    : `${INSIGHT_STORAGE_KEY}_${userId}_pro_${new Date().toDateString()}`)
-                : `${INSIGHT_STORAGE_KEY}_${userId}_free_${new Date().toDateString()}`;
+                    ? `${INSIGHT_STORAGE_KEY}_${userId}_${language}_${cur}_pro_nonce_${Date.now()}`
+                    : `${INSIGHT_STORAGE_KEY}_${userId}_${language}_${cur}_pro_${new Date().toDateString()}`)
+                : `${INSIGHT_STORAGE_KEY}_${userId}_${language}_${cur}_free_${new Date().toDateString()}`;
 
             // ── Persistent daily-fetch marker (free users only) ──
             // Uses a separate key from the insight content cache so the daily cap
             // survives cache eviction and sign-out/sign-in cycles.
             if (!isPro) {
-                const alreadyFetchedToday = await hasFreeWhisperBeenFetchedToday(userId ?? '');
+                const alreadyFetchedToday = await hasFreeWhisperBeenFetchedToday(userId ?? '', language);
                 if (alreadyFetchedToday) {
                     // Daily cap reached. Try to serve the cached insight first.
                     const cachedInsight = await AsyncStorage.getItem(cacheKey);
@@ -282,7 +289,7 @@ export const AIWhisper = forwardRef<AIWhisperRef, BudgetInsightCardProps>(({
                 setInsight(welcome);
                 await AsyncStorage.setItem(cacheKey, welcome);
                 // Also write the daily-fetch marker so this path is gated the same way
-                await markFreeWhisperFetched(userId ?? '');
+                await markFreeWhisperFetched(userId ?? '', language);
                 return;
             }
 
@@ -368,7 +375,7 @@ export const AIWhisper = forwardRef<AIWhisperRef, BudgetInsightCardProps>(({
                 // Write the persistent daily-fetch marker for free users so future
                 // fetches (including after cache eviction or re-login) are gated.
                 if (!isPro) {
-                    await markFreeWhisperFetched(userId ?? '');
+                    await markFreeWhisperFetched(userId ?? '', language);
                 }
             }
 
@@ -402,7 +409,7 @@ export const AIWhisper = forwardRef<AIWhisperRef, BudgetInsightCardProps>(({
             ) : showUpgradePrompt ? (
                 <Text style={styles.upgradeText}>Upgrade to Pro to get more insights ✨</Text>
             ) : (
-                <Animated.Text style={[styles.insightText, backgroundLoading && { opacity: pulseAnim }]}>{insight}</Animated.Text>
+                <Animated.Text style={[styles.insightText, backgroundLoading && { opacity: pulseAnim }]}>{insight != null ? translateUiString(insight) : insight}</Animated.Text>
             )}
         </View>
     );

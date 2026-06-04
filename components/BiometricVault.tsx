@@ -1,7 +1,8 @@
 import * as LocalAuthentication from 'expo-local-authentication';
 import { Fingerprint } from 'lucide-react-native';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { AppState, Pressable, StyleSheet, Text, View } from 'react-native';
+import { AppState, Pressable, StyleSheet, View } from 'react-native';
+import { Text } from './Text';
 import { supabase } from '../lib/supabase';
 import { invokeAuthedFunction } from '../lib/functionAuth';
 import { checkAndProcessPayday, PaydayResult } from '../lib/paydayTrigger';

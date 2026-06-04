@@ -1,17 +1,7 @@
 import { Link, useRouter } from 'expo-router';
 import { useCallback, useState } from 'react';
-import {
-    ActivityIndicator,
-    Image,
-    KeyboardAvoidingView,
-    Linking,
-    Platform,
-    Pressable,
-    StyleSheet,
-    Text,
-    TextInput,
-    View
-} from 'react-native';
+import { ActivityIndicator, Image, KeyboardAvoidingView, Linking, Platform, Pressable, StyleSheet, TextInput, View } from 'react-native';
+import { Text } from '../../components/Text';
 import { Check } from 'lucide-react-native';
 import { LEGAL_URLS } from '../../constants/Legal';
 import { KeyboardDoneBar } from '../../components/KeyboardDoneBar';

@@ -3,17 +3,8 @@ import { useRouter } from 'expo-router';
 import * as Haptics from 'expo-haptics';
 import { Check, Users, WifiOff } from 'lucide-react-native';
 import { forwardRef, useCallback, useEffect, useState } from 'react';
-import {
-    ActivityIndicator,
-    Alert,
-    Keyboard,
-    Platform,
-    Pressable,
-    ScrollView,
-    StyleSheet,
-    Text,
-    View
-} from 'react-native';
+import { ActivityIndicator, Alert, Keyboard, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Text } from './Text';
 import { FeatureNudgeCard } from './FeatureNudgeCard';
 import { KeyboardDoneBar } from './KeyboardDoneBar';
 import { SiriShortcutSetupSheet } from './SiriShortcutSetupSheet';

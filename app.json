@@ -201,8 +201,8 @@
       [
         "expo-image-picker",
         {
-          "photosPermission": "Stash AI needs access to your photos so you can pick a profile picture.",
-          "cameraPermission": "Stash AI needs access to your camera so you can take a profile picture."
+          "photosPermission": "Stash AI needs access to your photos so you can add a profile picture and attach receipts, tickets, and documents to your goals.",
+          "cameraPermission": "Stash AI needs access to your camera so you can take a profile picture or snap a document to save."
         }
       ]
     ],

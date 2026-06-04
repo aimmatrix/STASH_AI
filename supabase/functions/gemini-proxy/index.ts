@@ -17,21 +17,44 @@ const AUDIT_CURRENCY_LOCALES: Record<string, string> = {
     NGN: 'en-NG',
     AED: 'en-AE',
     TRY: 'tr-TR',
+    OMR: 'en-OM',
 };
 
 function formatAuditMoney(amount: number, currencyCode: string): string {
     const code = (currencyCode || 'GBP').toUpperCase();
     const value = Number(amount) || 0;
+    // OMR's minor unit is 3 dp (1 rial = 1000 baisa); every other supported currency is 2.
+    const digits = code === 'OMR' ? 3 : 2;
     try {
         return new Intl.NumberFormat(AUDIT_CURRENCY_LOCALES[code] ?? 'en-GB', {
             style: 'currency',
             currency: code,
-            minimumFractionDigits: 2,
-            maximumFractionDigits: 2,
+            minimumFractionDigits: digits,
+            maximumFractionDigits: digits,
         }).format(value);
     } catch {
-        return `${value.toFixed(2)} ${code}`;
+        return `${value.toFixed(digits)} ${code}`;
     }
+}
+
+// Map the user's UI language (ISO 639-1, from profiles.language) to the directive
+// we append to AI system prompts so the assistant replies in their language.
+// English / unknown → no directive (default behaviour unchanged).
+const LANGUAGE_NAMES: Record<string, string> = {
+    ar: 'Arabic',
+    de: 'German',
+    fr: 'French',
+    es: 'Spanish',
+    it: 'Italian',
+    nl: 'Dutch',
+    tr: 'Turkish',
+    en: 'English',
+};
+function languageDirective(code: string | null | undefined): string {
+    const normalized = typeof code === 'string' ? code.trim().toLowerCase().split(/[-_]/)[0] : '';
+    const name = normalized ? LANGUAGE_NAMES[normalized] : undefined;
+    if (!name || normalized === 'en') return '';
+    return `\n\nLANGUAGE: Respond ONLY in ${name}. Write all explanations and conversational text in ${name}. Keep currency symbols, monetary amounts, product names, and official financial/tax terms (e.g. HMRC, VAT, ISA, PAYE, GPSSA) unchanged — do not translate those.`;
 }
 
 // Actions available to any authenticated user (free tier).
@@ -132,6 +155,31 @@ Deno.serve(async (req: Request) => {
             return regionCodePromise;
         };
 
+        // Lazy one-time fetch of the user's language preference (profiles.language),
+        // used to make the AI reply in their chosen language. Only runs for actions
+        // that ask for it. NULL/'en' → English (no behaviour change).
+        let languagePromise: Promise<string | null> | null = null;
+        const getProfileLanguage = () => {
+            if (!languagePromise) {
+                languagePromise = authContext.serviceClient
+                    .from('profiles')
+                    .select('language')
+                    .eq('id', authContext.user.id)
+                    .maybeSingle()
+                    .then(({ data, error }) => {
+                        if (error) {
+                            console.error('[gemini-proxy] profile language lookup failed', {
+                                userId: authContext.user.id,
+                                message: error.message,
+                            });
+                            return null;
+                        }
+                        return typeof data?.language === 'string' ? data.language : null;
+                    });
+            }
+            return languagePromise;
+        };
+
         switch (action) {
             // ── Chat (Atlas simple coach — used by AIWhisper) ────────────────
             case 'chat': {
@@ -152,7 +200,7 @@ RULES:
 3. For goal calculations, use the exact target_amount, current_amount, and remaining amounts provided
 4. If asked "how long to reach a goal", calculate using their data - don't ask them for it
 5. Keep responses concise - aim for 2-3 sentences unless they need detailed analysis
-6. Never say "I don't have access to" or ask for data you already have`,
+6. Never say "I don't have access to" or ask for data you already have${languageDirective(await getProfileLanguage())}`,
                 });
                 const chat = model.startChat({ history });
                 const res = await chat.sendMessage(userMessage);
@@ -166,9 +214,9 @@ RULES:
                 const persona = rawPersona === 'solon' ? 'solon' : 'atlas';
                 const replyRules =
                     'You are in a GROUP SAVINGS CHAT. Reply for the whole group, not one person. Keep it under 80 words. Be specific to the goal context below. If GOAL amounts are in a different currency than the asker, use the converted figures in the asker\'s currency — never relabel a number with a different currency symbol without converting.';
-                const systemInstruction = persona === 'solon'
+                const systemInstruction = (persona === 'solon'
                     ? `You are Solon — a sharp, no-nonsense anti-regret coach helping a group reach a shared savings goal.\n\n${userContext}\n\n${replyRules}`
-                    : `You are Atlas — a smart, encouraging financial copilot helping a group reach a shared savings goal.\n\n${userContext}\n\n${replyRules}`;
+                    : `You are Atlas — a smart, encouraging financial copilot helping a group reach a shared savings goal.\n\n${userContext}\n\n${replyRules}`) + languageDirective(await getProfileLanguage());
                 const prompt = typeof transcript === 'string' && transcript.trim()
                     ? `RECENT GROUP CHAT (oldest first):\n${transcript.trim()}\n\n---\n\n${userMessage}`
                     : userMessage;
@@ -408,7 +456,7 @@ OUTPUT (always this exact shape):
   "cascade_data": null
 }`;
 
-                const systemPrompt = persona === 'solon' ? solonSystemPrompt : atlasSystemPrompt;
+                const systemPrompt = (persona === 'solon' ? solonSystemPrompt : atlasSystemPrompt) + languageDirective(await getProfileLanguage());
 
                 console.log('[gemini-proxy] system prompt', {
                     persona,
@@ -470,7 +518,7 @@ OUTPUT (always this exact shape):
                 const savingsTarget = (monthlyIncome as number) * 0.20;
                 const actualSavings = (weeklySurplus as number) * 4;
 
-                const prompt = `
+                const prompt = `${languageDirective(await getProfileLanguage())}
         You are the Stash AI Financial Coach. Your user is focused on the Saving Money goal.
 
         CONTEXT (50/30/20 Rule):
@@ -536,7 +584,7 @@ OUTPUT (always this exact shape):
                         .join('\n');
                 }
 
-                const prompt = `
+                const prompt = `${languageDirective(await getProfileLanguage())}
         You are the Stash AI Auditor. I have TransactionData and CalendarEvents. Provide a 3-bullet point summary of my month using my currency symbol. Call out any major "leaks" where I overspent my category limits.
 
         TransactionData (Last 30 Days):
@@ -564,7 +612,7 @@ OUTPUT (always this exact shape):
                 const { transactions, currentBalance } = payload;
                 const model = genAI.getGenerativeModel({ model: DEFAULT_GEMINI_MODEL });
 
-                const prompt = `
+                const prompt = `${languageDirective(await getProfileLanguage())}
     You are Atlas, a zero-fluff, highly analytical AI financial coach.
     Analyze the following recent transactions and current balance:
     Balance: ${currentBalance}
@@ -622,7 +670,7 @@ OUTPUT (always this exact shape):
                     else burdenBand = 'HIGH';                           // >12% — aggressive cuts warranted
                 }
 
-                const prompt = `
+                const prompt = `${languageDirective(await getProfileLanguage())}
         You are the Stash AI Subscription Auditor. Give sharp, honest, human-quality advice — not boilerplate.
 
         USER CONTEXT:
@@ -716,7 +764,7 @@ OUTPUT (always this exact shape):
                 const { profile } = payload;
                 const model = genAI.getGenerativeModel({
                     model: DEFAULT_GEMINI_MODEL,
-                    systemInstruction: `You are an expert financial advisor. Your job is to create a realistic 50/30/20 budget based on the user's profile.
+                    systemInstruction: `${languageDirective(await getProfileLanguage())}You are an expert financial advisor. Your job is to create a realistic 50/30/20 budget based on the user's profile.
 
         Rules:
         1. Return ONLY valid JSON. No markdown formatting.
@@ -891,7 +939,7 @@ When refusing:
 }
 
 HMRC REFERENCE LIBRARY:
-${hmrcDocs}${calcBlock}`;
+${hmrcDocs}${calcBlock}${languageDirective(await getProfileLanguage())}`;
 
                 const prompt = transcript
                     ? `${transcript}\n\nUser: ${userMessage.trim()}`
@@ -995,7 +1043,7 @@ When refusing:
 }
 
 ${displayName.toUpperCase()} REFERENCE LIBRARY:
-${regionDocs || '(No reference material is available for this region. Refuse and explain you cannot help with this country.)'}${scopeBlock}${calcBlock}`;
+${regionDocs || '(No reference material is available for this region. Refuse and explain you cannot help with this country.)'}${scopeBlock}${calcBlock}${languageDirective(await getProfileLanguage())}`;
 
                 const prompt = transcript
                     ? `${transcript}\n\nUser: ${userMessage.trim()}`

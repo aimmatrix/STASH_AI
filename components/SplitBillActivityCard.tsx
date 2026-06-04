@@ -8,16 +8,8 @@
 // versa" verification flow the user asked for).
 
 import React, { useEffect, useMemo, useState } from 'react';
-import {
-    ActivityIndicator,
-    Alert,
-    Modal,
-    Pressable,
-    ScrollView,
-    StyleSheet,
-    Text,
-    View,
-} from 'react-native';
+import { ActivityIndicator, Alert, Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Text } from './Text';
 import * as Haptics from 'expo-haptics';
 import { ArrowDownLeft, ArrowUpRight, Check, ChevronRight, X } from 'lucide-react-native';
 import { formatMoney, type CurrencyCode } from '../constants/Currencies';

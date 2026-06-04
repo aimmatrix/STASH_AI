@@ -11,18 +11,8 @@
 import * as Haptics from 'expo-haptics';
 import { Scale, X } from 'lucide-react-native';
 import { useState } from 'react';
-import {
-    Keyboard,
-    KeyboardAvoidingView,
-    Modal,
-    Platform,
-    Pressable,
-    ScrollView,
-    StyleSheet,
-    Text,
-    TextInput,
-    View,
-} from 'react-native';
+import { Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import { Text } from './Text';
 import { useRouter } from 'expo-router';
 import { CATEGORIES } from '../constants/Categories';
 import { useSolonPreCheck } from '../lib/solon/useSolonPreCheck';

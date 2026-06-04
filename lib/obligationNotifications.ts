@@ -5,6 +5,7 @@ import {
     markObligationReminderColumnsAvailable,
     obligationsRemindersPersisted,
 } from './obligationSchema';
+import { currencyFractionDigits } from '../constants/Currencies';
 import { supabase } from './supabase';
 import {
     areNotificationsEnabled,
@@ -71,14 +72,15 @@ export function titleForObligationReminder(leadDays: number): string {
 }
 
 function formatAmount(amount: number, currencyCode: string): string {
+    const digits = currencyFractionDigits(currencyCode);
     try {
         return new Intl.NumberFormat(undefined, {
             style: 'currency',
             currency: currencyCode,
-            maximumFractionDigits: amount % 1 === 0 ? 0 : 2,
+            maximumFractionDigits: amount % 1 === 0 ? 0 : digits,
         }).format(amount);
     } catch {
-        return `${currencyCode} ${amount.toFixed(2)}`;
+        return `${currencyCode} ${amount.toFixed(digits)}`;
     }
 }
 

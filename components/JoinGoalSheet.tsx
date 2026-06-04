@@ -2,14 +2,8 @@ import BottomSheet, { BottomSheetScrollView, BottomSheetTextInput } from '@gorho
 import * as Haptics from 'expo-haptics';
 import { Check, Users, X } from 'lucide-react-native';
 import { forwardRef, useImperativeHandle, useRef, useState } from 'react';
-import {
-    ActivityIndicator,
-    Keyboard,
-    Pressable,
-    StyleSheet,
-    Text,
-    View,
-} from 'react-native';
+import { ActivityIndicator, Keyboard, Pressable, StyleSheet, View } from 'react-native';
+import { Text } from './Text';
 import { useRouter } from 'expo-router';
 import { KeyboardDoneBar } from './KeyboardDoneBar';
 import { useCurrency } from '../context/CurrencyContext';

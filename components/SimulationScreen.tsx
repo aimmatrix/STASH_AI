@@ -1,18 +1,8 @@
 import { LinearGradient } from 'expo-linear-gradient';
 import { ArrowRight, Info, Plus } from 'lucide-react-native';
 import React, { useEffect, useState } from 'react';
-import {
-    ActivityIndicator,
-    Keyboard,
-    KeyboardAvoidingView,
-    Platform,
-    Pressable,
-    ScrollView,
-    StyleSheet,
-    Text,
-    TextInput,
-    View,
-} from 'react-native';
+import { ActivityIndicator, Keyboard, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import { Text } from './Text';
 import { KeyboardDoneBar } from './KeyboardDoneBar';
 
 const SIMULATION_INPUT_ACCESSORY_ID = 'simulationInput';

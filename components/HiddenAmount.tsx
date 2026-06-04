@@ -10,7 +10,8 @@
 //   - `inline` — used inside the small Total Balance pill (fontSize ~14).
 
 import React from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
+import { Text } from './Text';
 import { SUPPORTED_CURRENCIES, type CurrencyCode } from '../constants/Currencies';
 
 interface Props {

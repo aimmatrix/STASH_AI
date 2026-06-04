@@ -14,6 +14,14 @@ export interface SubLike {
   merchant?: string | null;
   amount: number; // per-charge amount (sign ignored)
   frequency?: string | null; // weekly | biweekly | monthly | yearly
+  /**
+   * Server-detected count of same-merchant charges that were merged into this
+   * single row (analyze-bank-statement sets `duplicate_count`). When >= 2 the
+   * user is paying for this service that many times even though it collapses to
+   * one detected row, so detectDuplicateSubscriptions on the list alone can't
+   * see it — collectImportDuplicates folds it back in.
+   */
+  duplicateCount?: number | null;
 }
 
 export interface DuplicateSubscriptionGroup {
@@ -88,4 +96,53 @@ export function detectDuplicateSubscriptions(subs: SubLike[]): DuplicateSubscrip
     });
   }
   return out.sort((a, b) => b.monthlyWaste - a.monthlyWaste);
+}
+
+/** Upper bound on how many copies a single server duplicate_count can expand
+ *  into — guards against a pathological value blowing up the pool. */
+const MAX_DUPLICATE_COPIES = 24;
+
+/**
+ * Detect duplicate subscriptions for the bank-statement IMPORT flow, combining
+ * three signals:
+ *
+ *   1. Two or more distinct rows of the same brand inside the imported batch
+ *      (e.g. Gemini returns "Netflix" and "Netflix.com" separately).
+ *   2. A row the server merged but flagged with duplicate_count >= 2 (the same
+ *      merchant charged twice in one month collapses into one row). We expand
+ *      such a row into that many pool entries so it is counted alongside any
+ *      separate same-brand rows — a merged 2× plus a distinct 3rd row correctly
+ *      reports 3×, not 2×.
+ *   3. An imported service that the user ALREADY tracks as a separately-named
+ *      subscription (so applying the import leaves them paying twice).
+ *
+ * `existing` rows that share an exact name/merchant with an imported row are
+ * excluded — those MERGE on apply (the subscriptions write updates by merchant)
+ * rather than creating a second copy, so flagging them would false-positive on
+ * a re-import of the same statement.
+ */
+export function collectImportDuplicates(
+  imported: SubLike[],
+  existing: SubLike[] = [],
+): DuplicateSubscriptionGroup[] {
+  const importedKeys = new Set(
+    (imported ?? [])
+      .map((s) => (s?.name || s?.merchant || '').trim().toLowerCase())
+      .filter(Boolean),
+  );
+
+  const pool: SubLike[] = [];
+  // Expand each imported row by its server duplicate_count so merged
+  // same-merchant copies are counted alongside any distinct same-brand rows.
+  for (const s of imported ?? []) {
+    const copies = Math.min(Math.max(1, Math.round(Number(s?.duplicateCount) || 1)), MAX_DUPLICATE_COPIES);
+    for (let i = 0; i < copies; i++) pool.push(s);
+  }
+  for (const e of existing ?? []) {
+    const exactKey = (e?.merchant || e?.name || '').trim().toLowerCase();
+    if (exactKey && importedKeys.has(exactKey)) continue; // merges on apply
+    pool.push(e);
+  }
+
+  return detectDuplicateSubscriptions(pool);
 }

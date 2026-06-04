@@ -1,5 +1,6 @@
 import * as AppleAuthentication from 'expo-apple-authentication';
-import { ActivityIndicator, Platform, Pressable, Text, View } from 'react-native';
+import { ActivityIndicator, Platform, Pressable, View } from 'react-native';
+import { Text } from './Text';
 import { authStyles } from '../styles/authStyles';
 import { useAuth } from '../context/AuthContext';
 import { useState } from 'react';

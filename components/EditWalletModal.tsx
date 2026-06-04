@@ -1,17 +1,8 @@
 import * as Haptics from 'expo-haptics';
 import { X } from 'lucide-react-native';
 import React, { useEffect, useRef, useState } from 'react';
-import {
-    Animated,
-    Keyboard,
-    KeyboardAvoidingView,
-    Modal,
-    Pressable,
-    StyleSheet,
-    Text,
-    TextInput,
-    View,
-} from 'react-native';
+import { Animated, Keyboard, KeyboardAvoidingView, Modal, Pressable, StyleSheet, TextInput, View } from 'react-native';
+import { Text } from './Text';
 import { formatMoney, type CurrencyCode } from '../constants/Currencies';
 import { useAuth } from '../context/AuthContext';
 import { supabase } from '../lib/supabase';

@@ -53,13 +53,9 @@ jest.mock('expo-router', () => ({
 // Mirror every icon the screen imports — leaving one out makes the
 // css-interop wrapper crash with "Cannot read properties of undefined
 // (reading 'displayName')" before render even reaches our assertions.
-jest.mock('lucide-react-native', () => ({
-    BookOpen: () => null,
-    Bot: () => null,
-    ChevronLeft: () => null,
-    Crown: () => null,
-    Send: () => null,
-}));
+// Return a no-op component for ANY icon the screen (or its children) imports,
+// so adding new icons never crashes the css-interop wrapper on a missing key.
+jest.mock('lucide-react-native', () => new Proxy({}, { get: () => () => null }));
 
 // ---------- safe-area-context ----------
 jest.mock('react-native-safe-area-context', () => {
@@ -79,6 +75,53 @@ jest.mock('../context/AuthContext', () => ({
 // ---------- useGoalChat ----------
 jest.mock('../hooks/useGoalChat', () => ({
     useGoalChat: () => mockGoalChat,
+}));
+
+// ---------- ProStatusContext ----------
+// The screen imports useProStatus; the real module pulls ProPaywallModal →
+// expo-linear-gradient → expo-modules-core, which throws under the jest preset.
+// Mock it so the suite can load.
+jest.mock('../context/ProStatusContext', () => ({
+    useProStatus: () => ({ openPaywall: jest.fn() }),
+}));
+
+// ---------- chat attachments ----------
+// Avoid importing expo-document-picker / expo-file-system at module load (not
+// exercised here — no message carries attachments in these tests).
+jest.mock('../lib/chatAttachments', () => ({
+    getSignedChatUrl: jest.fn().mockResolvedValue(null),
+    pickChatImage: jest.fn().mockResolvedValue(null),
+    pickChatFile: jest.fn().mockResolvedValue(null),
+    uploadChatAttachment: jest.fn(),
+    deleteChatAttachment: jest.fn().mockResolvedValue(undefined),
+}));
+
+// ---------- typing + receipts ----------
+// Isolate the screen — each hook has its own dedicated suite.
+jest.mock('../hooks/useGroupTyping', () => ({
+    useGroupTyping: () => ({ typers: [], ping: jest.fn() }),
+}));
+jest.mock('../hooks/useGoalChatReceipts', () => ({
+    useGoalChatReceipts: () => ({ receipt: null }),
+    formatReceipt: () => '',
+}));
+
+// ---------- gemini_v2 ----------
+// Only used on @mention (not exercised here); the real module imports
+// lib/banking/trueLayer → expo-linking → expo-modules-core, which throws under
+// the jest preset.
+jest.mock('../lib/gemini_v2', () => ({
+    getGroupChatAdvice: jest.fn().mockResolvedValue(''),
+}));
+
+// ---------- reanimated-backed bubble chrome ----------
+// SwipeToReply just wraps each bubble; render its children straight through so
+// the bubble testIDs survive. GroupTypingIndicator only shows while typing.
+jest.mock('../components/SwipeToReply', () => ({
+    SwipeToReply: ({ children }: { children: React.ReactNode }) => children,
+}));
+jest.mock('../components/GroupTypingIndicator', () => ({
+    GroupTypingIndicator: () => null,
 }));
 
 // ---------- subscription ----------
@@ -214,23 +257,16 @@ describe('GoalChatScreen — bubble alignment', () => {
     });
 });
 
-describe('GoalChatScreen — sender avatar', () => {
-    it('renders an Image for non-own messages when senderProfile.avatar_url is set', async () => {
-        const { Image } = require('react-native');
+describe('GoalChatScreen — sender name label', () => {
+    // The redesign drops per-message avatars: incoming bubbles now carry the
+    // sender's display name as a label above the bubble (no Image / initials).
+    it('renders the first token of full_name above an incoming bubble', async () => {
         const supabaseMock = require('../lib/supabase').supabase;
-        // Override the get_member_profiles mock for this single test so the
-        // "them" profile has an avatar URL.
         (supabaseMock.rpc as jest.Mock).mockImplementation((fn: string) => {
             if (fn === 'get_member_profiles') {
                 return Promise.resolve({
                     data: [
-                        {
-                            id: 'them',
-                            nickname: null,
-                            username: 'sarahj',
-                            avatar_url:
-                                'https://inilmwnucqhxdnznlidt.supabase.co/storage/v1/object/public/avatars/them/avatar-1.jpg',
-                        },
+                        { id: 'them', nickname: null, username: null, full_name: 'Sarah Johnson', avatar_url: null },
                     ],
                     error: null,
                 });
@@ -242,28 +278,16 @@ describe('GoalChatScreen — sender avatar', () => {
         ];
         const screen = render(<GoalChatScreen />);
         await screen.findByTestId('bubble-other');
-        await waitFor(() => {
-            const images = screen.UNSAFE_getAllByType(Image);
-            // At least one Image is rendered for the sender avatar.
-            expect(images.length).toBeGreaterThan(0);
-            expect(images[0].props.source).toEqual({
-                uri:
-                    'https://inilmwnucqhxdnznlidt.supabase.co/storage/v1/object/public/avatars/them/avatar-1.jpg',
-            });
-        });
+        await screen.findByText('Sarah');
     });
 
-    it('falls back to initials when senderProfile.avatar_url is null', async () => {
+    it('falls back to the username when no name fields are set', async () => {
         const supabaseMock = require('../lib/supabase').supabase;
-        // Restore the default mock — the previous test in this describe
-        // overrode mockImplementation, and jest.clearAllMocks() in beforeEach
-        // only clears call history, not the implementation.
         (supabaseMock.rpc as jest.Mock).mockImplementation((fn: string) => {
             if (fn === 'get_member_profiles') {
                 return Promise.resolve({
                     data: [
-                        { id: 'them', nickname: null, username: 'sarahj', avatar_url: null },
-                        { id: 'me', nickname: null, username: 'me42', avatar_url: null },
+                        { id: 'them', nickname: null, username: 'sarahj', full_name: null, avatar_url: null },
                     ],
                     error: null,
                 });
@@ -275,8 +299,7 @@ describe('GoalChatScreen — sender avatar', () => {
         ];
         const screen = render(<GoalChatScreen />);
         await screen.findByTestId('bubble-other');
-        // Initials letter (first letter of "sarahj" → "S") should be present.
-        await screen.findByText('S');
+        await screen.findByText('sarahj');
     });
 });
 
@@ -338,7 +361,7 @@ describe('GoalChatScreen — send-error rollback', () => {
         });
 
         await waitFor(() => {
-            expect(mockGoalChat.send).toHaveBeenCalledWith('hello world');
+            expect(mockGoalChat.send).toHaveBeenCalledWith('hello world', null, []);
             expect(alertSpy).toHaveBeenCalledWith('Could not send', 'network down');
         });
 

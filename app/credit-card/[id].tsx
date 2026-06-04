@@ -4,21 +4,8 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { ArrowDown, ArrowLeft, ArrowUp, MoreVertical } from 'lucide-react-native';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import {
-    ActivityIndicator,
-    Alert,
-    Dimensions,
-    Image,
-    Modal,
-    Platform,
-    Pressable,
-    RefreshControl,
-    ScrollView,
-    StyleSheet,
-    Text,
-    TextInput,
-    View,
-} from 'react-native';
+import { ActivityIndicator, Alert, Dimensions, Image, Modal, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import { Text } from '../../components/Text';
 import { LineChart, PieChart } from 'react-native-chart-kit';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { CATEGORY_COLORS, CATEGORY_EMOJIS } from '../../constants/Categories';
@@ -30,6 +17,7 @@ import {
     isCreditCard,
 } from '../../lib/banking/trueLayer';
 import { confirmAction } from '../../lib/webConfirm';
+import { safeGoBack } from '../../lib/navigation';
 
 const COLORS = {
     bg: '#111827',
@@ -378,7 +366,7 @@ export default function CreditCardDetailScreen() {
                                             .eq('id', acct.id)
                                             .eq('is_manual', true);
                                         if (deleteErr) Alert.alert('Delete failed', deleteErr.message);
-                                        else router.back();
+                                        else safeGoBack();
                                     },
                                 },
                             ],
@@ -396,7 +384,7 @@ export default function CreditCardDetailScreen() {
                                 onPress: async () => {
                                     try {
                                         await disconnectBankConnection(acct.connection_id);
-                                        router.back();
+                                        safeGoBack();
                                     } catch (e) {
                                         const msg = e instanceof Error ? e.message : 'Disconnect failed.';
                                         Alert.alert('Disconnect failed', msg);
@@ -463,7 +451,7 @@ export default function CreditCardDetailScreen() {
                                 .eq('id', account.id)
                                 .eq('is_manual', true);
                             if (deleteErr) Alert.alert('Delete failed', deleteErr.message);
-                            else router.back();
+                            else safeGoBack();
                         },
                     },
                 ],
@@ -481,7 +469,7 @@ export default function CreditCardDetailScreen() {
                     onPress: async () => {
                         try {
                             await disconnectBankConnection(account.connection_id);
-                            router.back();
+                            safeGoBack();
                         } catch (e) {
                             const msg = e instanceof Error ? e.message : 'Disconnect failed.';
                             Alert.alert('Disconnect failed', msg);
@@ -562,7 +550,7 @@ export default function CreditCardDetailScreen() {
                 <Stack.Screen options={{ headerShown: false }} />
                 <View style={styles.fallback}>
                     <Text style={styles.fallbackText}>This isn’t a credit card.</Text>
-                    <Pressable style={styles.retryBtn} onPress={() => router.back()}>
+                    <Pressable style={styles.retryBtn} onPress={() => safeGoBack()}>
                         <Text style={styles.retryBtnText}>Go back</Text>
                     </Pressable>
                 </View>
@@ -663,7 +651,7 @@ export default function CreditCardDetailScreen() {
                 keyboardShouldPersistTaps="handled"
             >
                 <View style={styles.stickyHeader}>
-                    <Pressable onPress={() => router.back()} hitSlop={12} style={styles.headerIcon} accessibilityRole="button" accessibilityLabel="Go back">
+                    <Pressable onPress={() => safeGoBack()} hitSlop={12} style={styles.headerIcon} accessibilityRole="button" accessibilityLabel="Go back">
                         <ArrowLeft size={24} color={COLORS.text} />
                     </Pressable>
                     <Text style={styles.headerTitle}>Card Details</Text>

@@ -2,7 +2,8 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { CheckCircle, RefreshCw, Scissors, ShieldAlert, Sparkles, Tag, Trash2 } from 'lucide-react-native';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { detectDuplicateSubscriptions } from '../lib/duplicateSubscriptions';
-import { Alert, Animated, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Alert, Animated, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Text } from './Text';
 import { formatMoney, type CurrencyCode } from '../constants/Currencies';
 import { useGoals } from '../hooks/useGoals';
 import {

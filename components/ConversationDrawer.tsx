@@ -1,13 +1,7 @@
 import { X } from 'lucide-react-native';
 import React, { useEffect, useRef } from 'react';
-import {
-    Animated,
-    Dimensions,
-    Pressable,
-    StyleSheet,
-    Text,
-    View,
-} from 'react-native';
+import { Animated, Dimensions, Pressable, StyleSheet, View } from 'react-native';
+import { Text } from './Text';
 
 export interface Conversation {
     id: string;

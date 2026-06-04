@@ -9,6 +9,7 @@ import { IE_TAX } from '../data/ie';
 import { IT_TAX } from '../data/it';
 import { NG_TAX } from '../data/ng';
 import { NL_TAX } from '../data/nl';
+import { OM_TAX } from '../data/om';
 import { TR_TAX } from '../data/tr';
 import { US_TAX } from '../data/us';
 import { ALL_REGION_MODELS, hasRegionTaxModel, resolveTaxJurisdiction } from '../registry';
@@ -153,6 +154,17 @@ describe('region tax engine', () => {
     });
   });
 
+  // ── Oman (no personal income tax in 2026; 5% PIT only from 1 Jan 2028) ───────
+  describe('Oman', () => {
+    it('returns gross as take-home with no income tax or contributions in 2026', () => {
+      const r = takeHome(OM_TAX, 50_000);
+      expect(r.hasIncomeTax).toBe(false);
+      expect(r.incomeTax).toBe(0);
+      expect(r.totalContributions).toBe(0);
+      expect(r.takeHome).toBe(50_000);
+    });
+  });
+
   // ── Regression vectors for the data modules ─────────────────────────────────
   // Each (gross → tax, contributions, take-home) was validated against an official
   // simulator or reputable net-salary calculator during the build (deltas < 2.1%
@@ -222,7 +234,7 @@ describe('region tax engine', () => {
   describe('currency → tax region mapping', () => {
     it('maps every supported currency to a unique region code', () => {
       expect(CURRENCY_TO_REGION_CODE).toEqual({
-        GBP: 'GB', EUR: 'EU', USD: 'US', CAD: 'CA', NGN: 'NG', AED: 'AE', TRY: 'TR',
+        GBP: 'GB', EUR: 'EU', USD: 'US', CAD: 'CA', NGN: 'NG', AED: 'AE', TRY: 'TR', OMR: 'OM',
       });
       // Unique regions → unique currencies (so currency determines the jurisdiction).
       const codes = Object.values(CURRENCY_TO_REGION_CODE);
@@ -234,6 +246,7 @@ describe('region tax engine', () => {
       expect(resolveTaxJurisdiction(regionCodeForCurrency('CAD'))).toMatchObject({ kind: 'single', model: { code: 'CA' } });
       expect(resolveTaxJurisdiction(regionCodeForCurrency('NGN'))).toMatchObject({ kind: 'single', model: { code: 'NG' } });
       expect(resolveTaxJurisdiction(regionCodeForCurrency('AED'))).toMatchObject({ kind: 'single', model: { code: 'AE' } });
+      expect(resolveTaxJurisdiction(regionCodeForCurrency('OMR'))).toMatchObject({ kind: 'single', model: { code: 'OM' } });
       expect(resolveTaxJurisdiction(regionCodeForCurrency('TRY'))).toMatchObject({ kind: 'single', model: { code: 'TR' } });
       expect(resolveTaxJurisdiction(regionCodeForCurrency('EUR')).kind).toBe('europe');
       expect(resolveTaxJurisdiction(regionCodeForCurrency('GBP')).kind).toBe('uk');

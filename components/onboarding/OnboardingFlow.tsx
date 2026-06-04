@@ -6,22 +6,8 @@ import * as Haptics from 'expo-haptics';
 import { LinearGradient } from 'expo-linear-gradient';
 import { AlertTriangle, Check, ChevronDown, ChevronLeft, ChevronRight, FileText, Lightbulb, Pencil, Sparkles, Trash2 } from 'lucide-react-native';
 import React, { useEffect, useRef, useState } from 'react';
-import {
-    ActivityIndicator,
-    Alert,
-    Keyboard,
-    KeyboardAvoidingView,
-    LayoutAnimation,
-    Platform,
-    Pressable,
-    ScrollView,
-    StyleSheet,
-    Switch,
-    Text,
-    TextInput,
-    UIManager,
-    View,
-} from 'react-native';
+import { ActivityIndicator, Alert, Keyboard, KeyboardAvoidingView, LayoutAnimation, Platform, Pressable, ScrollView, StyleSheet, Switch, TextInput, UIManager, View } from 'react-native';
+import { Text } from '../Text';
 import Animated, {
     FadeIn,
     FadeInRight,
@@ -36,6 +22,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { KeyboardDoneBar } from '../../components/KeyboardDoneBar';
 import { useAuth } from '../../context/AuthContext';
 import { useCurrency } from '../../context/CurrencyContext';
+import { useLanguage } from '../../context/LanguageContext';
+import { LANGUAGES } from '../../constants/i18n/languages';
 import { generateStashBudget, StashBudgetResponse } from '../../lib/aiService';
 import { CURRENCY_LIST } from '../../constants/Currencies';
 import { detectDefaultCurrency } from '../../lib/regionDetector';
@@ -82,6 +70,12 @@ type Step = {
 };
 
 const STEPS: Step[] = [
+    {
+        id: 'language',
+        title: 'Choose your language',
+        subtitle: 'Stash and your AI assistant will use this language. You can change it later in Profile.',
+        type: 'language_select',
+    },
     {
         id: 'identity',
         title: 'How should we know you?',
@@ -374,6 +368,7 @@ function BudgetGeneratingLoader() {
 export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps) {
     const { user, refreshProfile } = useAuth();
     const { refreshCurrency } = useCurrency();
+    const { language, setLanguage } = useLanguage();
     const insets = useSafeAreaInsets();
     const [currentStepIndex, setCurrentStepIndex] = useState(0);
     const [loading, setLoading] = useState(false);
@@ -1183,6 +1178,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
     const isStepValid = () => {
         const val = formData[currentStep.id];
         if (currentStep.type === 'smart_import_upsell') return true;
+        if (currentStep.type === 'language_select') return true;
 
         if (currentStep.type === 'identity') {
             const nickname = (formData.nickname ?? '').trim();
@@ -1358,6 +1354,38 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                                 />
                             </Animated.View>
                         )}
+                    </View>
+                );
+
+            case 'language_select':
+                return (
+                    <View style={styles.listContainer}>
+                        {LANGUAGES.map((item) => (
+                            <Pressable
+                                key={item.code}
+                                style={[
+                                    styles.listItem,
+                                    language === item.code && styles.listItemSelected,
+                                ]}
+                                onPress={() => {
+                                    void Haptics.selectionAsync().catch(() => {});
+                                    void setLanguage(item.code);
+                                }}
+                                accessibilityRole="button"
+                                accessibilityLabel={item.englishName}
+                            >
+                                <Text
+                                    style={[
+                                        styles.listItemText,
+                                        language === item.code && styles.listItemTextSelected,
+                                    ]}
+                                    translate={false}
+                                >
+                                    {item.nativeName}  ·  {item.englishName}
+                                </Text>
+                                {language === item.code && <Check size={20} color="#10B981" />}
+                            </Pressable>
+                        ))}
                     </View>
                 );
 

@@ -41,7 +41,11 @@ async function evaluateUnlockConditions(userId: string): Promise<string[]> {
         supabase.from('transactions').select('id', { count: 'exact', head: true }).eq('user_id', userId),
         supabase.from('transactions').select('id', { count: 'exact', head: true }).eq('user_id', userId).eq('is_verified', false),
         supabase.from('recurring_payments').select('id', { count: 'exact', head: true }).eq('user_id', userId),
-        supabase.from('goals').select('id, current_amount, target_amount').eq('user_id', userId),
+        // No user_id filter: the goals_select RLS policy already scopes this to
+        // goals you own OR shared goals you're a member of. Filtering on user_id
+        // here would drop shared goals you helped fund — so reaching a shared
+        // goal you joined would never unlock Goal Crusher.
+        supabase.from('goals').select('id, current_amount, target_amount'),
         supabase.from('pots').select('id, amount_locked, cap_amount, goal_type').eq('user_id', userId),
         supabase.from('chat_history').select('id', { count: 'exact', head: true }).eq('user_id', userId).eq('role', 'user'),
         supabase.from('profiles').select('is_pro, has_completed_onboarding').eq('id', userId).single(),

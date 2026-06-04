@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, StyleSheet, View } from 'react-native';
+import { Text } from '../../components/Text';
 import { ProPaywallModal } from '../../components/ProPaywallModal';
 import { ManualBankAccountForm } from '../../components/ManualBankAccountForm';
 import { ensureStashProSync, getSubscriptionStatus } from '../../lib/subscription';

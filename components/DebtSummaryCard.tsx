@@ -6,12 +6,8 @@
 
 import { ChevronRight } from 'lucide-react-native';
 import { useState } from 'react';
-import {
-    Pressable,
-    StyleSheet,
-    Text,
-    View,
-} from 'react-native';
+import { Pressable, StyleSheet, View } from 'react-native';
+import { Text } from './Text';
 import type { DebtSummary } from '../hooks/useDashboardData';
 import { formatMoney, type CurrencyCode } from '../constants/Currencies';
 import { DebtsAllModal } from './DebtsAllModal';

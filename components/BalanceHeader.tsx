@@ -1,18 +1,8 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Eye, EyeOff, Minus, Pencil, TrendingDown, TrendingUp } from 'lucide-react-native';
 import React, { memo, useEffect, useRef, useState } from 'react';
-import {
-    Animated,
-    Dimensions,
-    NativeScrollEvent,
-    NativeSyntheticEvent,
-    Platform,
-    Pressable,
-    ScrollView,
-    StyleSheet,
-    Text,
-    View,
-} from 'react-native';
+import { Animated, Dimensions, NativeScrollEvent, NativeSyntheticEvent, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Text } from './Text';
 import { formatMoney, type CurrencyCode } from '../constants/Currencies';
 import { HiddenAmount } from './HiddenAmount';
 

@@ -1,17 +1,8 @@
 import { useRouter } from 'expo-router';
 import { Pin, Sparkles, Users, X } from 'lucide-react-native';
 import React, { useCallback, useEffect, useState } from 'react';
-import {
-    ActivityIndicator,
-    Alert,
-    Dimensions,
-    FlatList,
-    Modal,
-    Pressable,
-    StyleSheet,
-    Text,
-    View,
-} from 'react-native';
+import { ActivityIndicator, Alert, Dimensions, FlatList, Modal, Pressable, StyleSheet, View } from 'react-native';
+import { Text } from './Text';
 import { PieChart } from 'react-native-chart-kit';
 import { formatMoney, type CurrencyCode } from '../constants/Currencies';
 import { ActivityItem, CategorySpending } from '../hooks/useActivityFeed';

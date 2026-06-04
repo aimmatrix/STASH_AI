@@ -13,17 +13,8 @@ import {
     Receipt,
     Users,
 } from 'lucide-react-native';
-import {
-    ActivityIndicator,
-    Alert,
-    FlatList,
-    Pressable,
-    RefreshControl,
-    StyleSheet,
-    Text,
-    TextInput,
-    View,
-} from 'react-native';
+import { ActivityIndicator, Alert, FlatList, Pressable, RefreshControl, StyleSheet, TextInput, View } from 'react-native';
+import { Text } from '../../components/Text';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useProStatus } from '../../context/ProStatusContext';
 import { useSplitBills } from '../../hooks/useSplitBills';

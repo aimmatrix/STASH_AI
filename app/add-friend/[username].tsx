@@ -11,15 +11,8 @@
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { ChevronLeft, UserCheck, UserPlus, X } from 'lucide-react-native';
 import { useCallback, useEffect, useState } from 'react';
-import {
-    ActivityIndicator,
-    Alert,
-    Image,
-    Pressable,
-    StyleSheet,
-    Text,
-    View,
-} from 'react-native';
+import { ActivityIndicator, Alert, Image, Pressable, StyleSheet, View } from 'react-native';
+import { Text } from '../../components/Text';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { avatarColor, avatarInitial } from '../../lib/avatarColor';
 import { findUserByUsername, sendFriendRequest } from '../../hooks/useFriends';

@@ -1,14 +1,7 @@
 import LottieView from 'lottie-react-native';
 import React, { useEffect, useRef, useState } from 'react';
-import {
-    Animated,
-    Dimensions,
-    Modal,
-    Pressable,
-    StyleSheet,
-    Text,
-    View,
-} from 'react-native';
+import { Animated, Dimensions, Modal, Pressable, StyleSheet, View } from 'react-native';
+import { Text } from './Text';
 import { maybeRequestReview } from '../lib/reviewPrompt';
 
 const { width } = Dimensions.get('window');

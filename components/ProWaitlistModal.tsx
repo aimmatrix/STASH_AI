@@ -1,15 +1,8 @@
 import * as Haptics from 'expo-haptics';
 import { Crown, Sparkles, X } from 'lucide-react-native';
 import React, { useEffect, useRef, useState } from 'react';
-import {
-    ActivityIndicator,
-    Animated,
-    Modal,
-    Pressable,
-    StyleSheet,
-    Text,
-    View,
-} from 'react-native';
+import { ActivityIndicator, Animated, Modal, Pressable, StyleSheet, View } from 'react-native';
+import { Text } from './Text';
 import { useAuth } from '../context/AuthContext';
 import { useWaitlist } from '../hooks/useWaitlist';
 

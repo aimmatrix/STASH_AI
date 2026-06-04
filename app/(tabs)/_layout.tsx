@@ -2,12 +2,14 @@ import { Tabs } from 'expo-router';
 import { LayoutDashboard, MessageSquare, Target, User, Users } from 'lucide-react-native';
 import React from 'react';
 import Header from '../../components/ui/Header';
+import { useTranslation } from '../../context/LanguageContext';
 import { usePendingFriendRequestCount } from '../../hooks/usePendingFriendRequestCount';
 import { useUnreadChatGroupCount } from '../../hooks/useUnreadChatGroupCount';
 
 export default function TabLayout() {
   const { count: pendingFriendRequests } = usePendingFriendRequestCount();
   const { count: unreadChatGroups } = useUnreadChatGroupCount();
+  const { t } = useTranslation();
   return (
     <Tabs
       screenOptions={{
@@ -23,14 +25,14 @@ export default function TabLayout() {
       <Tabs.Screen
         name="index"
         options={{
-          title: 'Dashboard',
+          title: t('tab_dashboard'),
           tabBarIcon: ({ color }) => <LayoutDashboard size={24} color={color} />,
         }}
       />
       <Tabs.Screen
         name="goals"
         options={{
-          title: 'Goals',
+          title: t('tab_goals'),
           tabBarIcon: ({ color }) => <Target size={24} color={color} />,
         }}
       />
@@ -43,7 +45,7 @@ export default function TabLayout() {
       <Tabs.Screen
         name="chat"
         options={{
-          title: 'Chat',
+          title: t('tab_chat'),
           tabBarIcon: ({ color }) => <MessageSquare size={24} color={color} />,
           tabBarBadge: unreadChatGroups > 0 ? unreadChatGroups : undefined,
           tabBarBadgeStyle: {
@@ -70,7 +72,7 @@ export default function TabLayout() {
       <Tabs.Screen
         name="friends"
         options={{
-          title: 'Friends',
+          title: t('tab_friends'),
           tabBarIcon: ({ color }) => <Users size={24} color={color} />,
           tabBarBadge: pendingFriendRequests > 0 ? pendingFriendRequests : undefined,
           tabBarBadgeStyle: { backgroundColor: '#EF4444', color: '#FFFFFF', fontWeight: '700' },
@@ -79,7 +81,7 @@ export default function TabLayout() {
       <Tabs.Screen
         name="profile"
         options={{
-          title: 'Profile',
+          title: t('tab_profile'),
           tabBarIcon: ({ color }) => <User size={24} color={color} />,
         }}
       />

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { DeviceEventEmitter } from 'react-native';
 import { DEMO_GOALS, USE_DEMO_DATA } from '../lib/demoData';
-import { GOALS_CHANGED_EVENT, type RetentionDays } from '../lib/goals';
+import { GOALS_CHANGED_EVENT, emitGoalsChanged, type RetentionDays } from '../lib/goals';
 import { scheduleGoalReachedNotification } from '../lib/notificationService';
 import { supabase } from '../lib/supabase';
 
@@ -318,6 +318,15 @@ export function useGoals() {
                 console.error('Error deleting goal:', error);
                 return false;
             }
+
+            // The DB cascade (goal_chat_messages_goal_id_fkey ON DELETE CASCADE)
+            // already removes the group chat + contributors + invites + journals.
+            // Broadcast so EVERY useGoals instance refetches — most importantly the
+            // Chat tab's, which lists shared-goal group chats. Without this the
+            // deleted goal's chat lingers in the chat list until app restart,
+            // because the realtime `goals` channel filters on user_id and Postgres
+            // DELETE events don't carry user_id (no REPLICA IDENTITY FULL).
+            emitGoalsChanged({ reason: 'deleted', goalId });
 
             await fetchGoals(true);
             return true;

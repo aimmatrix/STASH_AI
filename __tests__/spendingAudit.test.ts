@@ -8,6 +8,7 @@
 
 import {
   auditSpending,
+  auditFromCategoryAverages,
   buildBudgetFromAudit,
   budgetToCategoryLimits,
   bucketForCategory,
@@ -152,5 +153,40 @@ describe('budgetToCategoryLimits', () => {
     expect(limits.Savings).toBe(450);
     // every limit is a finite, non-negative number
     Object.values(limits).forEach((v) => expect(Number.isFinite(v) && v >= 0).toBe(true));
+  });
+});
+
+describe('import budget transform (auditFromCategoryAverages → buildBudgetFromAudit)', () => {
+  // Mirrors BankImportScreen.handleAnalyse: the server returns per-category
+  // figures that mirror spend; the import grounds them into a real budget.
+  // A user earning 3000 who spends ALL of it (2000 needs + 1000 wants, 0 saved)
+  // must NOT get a budget that equals spend — it must leave headroom + savings.
+  const income = 3000;
+  const averages = [
+    { category: 'Housing', monthly_average: 1000 },
+    { category: 'Bills', monthly_average: 300 },
+    { category: 'Food', monthly_average: 500 },
+    { category: 'Transport', monthly_average: 200 },
+    { category: 'Shopping', monthly_average: 400 },
+    { category: 'Entertainment', monthly_average: 300 },
+    { category: 'Subscriptions', monthly_average: 300 },
+  ];
+  const budget = buildBudgetFromAudit(auditFromCategoryAverages(averages, { income }));
+
+  it('trims discretionary (wants) to at most ~30% of income', () => {
+    expect(budget.wants.amount).toBeLessThanOrEqual(Math.round(income * 0.3) + 1);
+  });
+
+  it('seeds a real savings floor instead of saving nothing', () => {
+    expect(budget.savings.amount).toBeGreaterThanOrEqual(Math.round(income * 0.10));
+  });
+
+  it('leaves spend headroom (needs + wants below income)', () => {
+    expect(budget.needs.amount + budget.wants.amount).toBeLessThan(income);
+  });
+
+  it('keeps essentials roughly intact (needs not gutted)', () => {
+    // Essentials were 2000/mo and fit under income, so they should be preserved.
+    expect(budget.needs.amount).toBeGreaterThanOrEqual(1900);
   });
 });

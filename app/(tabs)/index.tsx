@@ -5,7 +5,8 @@ import * as Haptics from 'expo-haptics';
 import { useRouter, type Href } from 'expo-router';
 import { AlertCircle, AlertTriangle, ChevronDown, ChevronRight, ChevronUp, Coins, CreditCard, FileText, Info, Lock, Pencil, Plus, Target, TrendingUp, Upload, Wallet, X, Zap } from 'lucide-react-native';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, Animated, InteractionManager, Modal, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View, type GestureResponderEvent } from 'react-native';
+import { ActivityIndicator, Alert, Animated, InteractionManager, Modal, Pressable, RefreshControl, ScrollView, StyleSheet, View, type GestureResponderEvent } from 'react-native';
+import { Text } from '../../components/Text';
 // NOTE (bug-244): a single GestureHandlerRootView already wraps the whole app
 // in app/_layout.tsx. Nesting another one inside a tab screen on RN new arch
 // (0.81 + gesture-handler 2.28 + reanimated 4) silently swallows ScrollView

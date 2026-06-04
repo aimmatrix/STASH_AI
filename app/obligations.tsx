@@ -16,21 +16,11 @@
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { Stack } from 'expo-router';
 import { HOME_ROUTE, safeGoBack } from '../lib/navigation';
+import { currencyFractionDigits } from '../constants/Currencies';
 import { AlertTriangle, ArrowLeft, Bell, Calendar, Crown, Plus, Trash2, X } from 'lucide-react-native';
 import { useMemo, useState } from 'react';
-import {
-    Alert,
-    FlatList,
-    Modal,
-    Platform,
-    Pressable,
-    RefreshControl,
-    StyleSheet,
-    Switch,
-    Text,
-    TextInput,
-    View,
-} from 'react-native';
+import { Alert, FlatList, Modal, Platform, Pressable, RefreshControl, StyleSheet, Switch, TextInput, View } from 'react-native';
+import { Text } from '../components/Text';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import {
     DEFAULT_OBLIGATION_LEAD_DAYS,
@@ -99,10 +89,11 @@ function toIsoDate(d: Date): string {
 }
 
 function fmtMoney(n: number, code: string): string {
+    const digits = currencyFractionDigits(code);
     try {
-        return new Intl.NumberFormat(undefined, { style: 'currency', currency: code, maximumFractionDigits: 2 }).format(n);
+        return new Intl.NumberFormat(undefined, { style: 'currency', currency: code, maximumFractionDigits: digits }).format(n);
     } catch {
-        return `${code} ${n.toFixed(2)}`;
+        return `${code} ${n.toFixed(digits)}`;
     }
 }
 

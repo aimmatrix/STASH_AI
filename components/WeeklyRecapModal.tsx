@@ -1,15 +1,8 @@
 import { LinearGradient } from 'expo-linear-gradient';
 import { Calendar, Target, TrendingDown, TrendingUp, Wallet, X } from 'lucide-react-native';
 import { useEffect, useState } from 'react';
-import {
-    ActivityIndicator,
-    Modal,
-    Pressable,
-    ScrollView,
-    StyleSheet,
-    Text,
-    View,
-} from 'react-native';
+import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Text } from './Text';
 import { CurrencyCode, formatMoney } from '../constants/Currencies';
 import { supabase } from '../lib/supabase';
 

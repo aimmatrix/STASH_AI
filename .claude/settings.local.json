@@ -99,7 +99,8 @@
       "Skill(gsd-explore:*)",
       "Bash(claude update:*)",
       "Bash(sudo npm:*)",
-      "Bash(claude mcp *)"
+      "Bash(claude mcp *)",
+      "Bash(xargs -I{} sh -c 'if LC_ALL=C tr -d \"\\\\0\" < \"{}\" | /usr/bin/grep -liE \"deleteAccount|delete-account|account_deletion|cancelSubscription|cancellation|RevenueCat|react-native-purchases\" >/dev/null 2>&1; then echo \"{}\"; fi')"
     ]
   }
 }

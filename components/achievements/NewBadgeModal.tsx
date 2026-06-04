@@ -1,7 +1,8 @@
 import * as Haptics from 'expo-haptics';
 import LottieView from 'lottie-react-native';
 import React, { useEffect, useRef, useState } from 'react';
-import { Dimensions, Modal, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Dimensions, Modal, Pressable, StyleSheet, View } from 'react-native';
+import { Text } from '../Text';
 import Animated, {
     useAnimatedStyle,
     useSharedValue,

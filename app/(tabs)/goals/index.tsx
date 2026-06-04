@@ -8,16 +8,8 @@ import { Minus, Plus, Share2, Star, Trash2, Zap } from 'lucide-react-native';
 import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { SUPPORTED_CURRENCIES, type CurrencyCode } from '../../../constants/Currencies';
 import { supabase } from '../../../lib/supabase';
-import {
-    ActivityIndicator,
-    Alert,
-    FlatList,
-    Pressable,
-    RefreshControl,
-    StyleSheet,
-    Text,
-    View,
-} from 'react-native';
+import { ActivityIndicator, Alert, FlatList, Pressable, RefreshControl, StyleSheet, View } from 'react-native';
+import { Text } from '../../../components/Text';
 // NOTE (bug-244): no nested GestureHandlerRootView — see app/(tabs)/index.tsx.
 import { AddSavingsBottomSheet, AddSavingsBottomSheetRef } from '../../../components/AddSavingsBottomSheet';
 import { GoalProgressCard } from '../../../components/GoalProgressCard';

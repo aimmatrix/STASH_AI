@@ -1,30 +1,18 @@
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { BookOpen, Bot, ChevronLeft, CornerUpLeft, Crown, Send, X } from 'lucide-react-native';
+import { CornerUpLeft, Crown, Plus, Send, Sparkles, X } from 'lucide-react-native';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-    ActivityIndicator,
-    Alert,
-    FlatList,
-    Image,
-    KeyboardAvoidingView,
-    NativeSyntheticEvent,
-    Platform,
-    Pressable,
-    StyleSheet,
-    Text,
-    TextInput,
-    TextInputSelectionChangeEventData,
-    View,
-} from 'react-native';
+import { ActivityIndicator, Alert, FlatList, KeyboardAvoidingView, NativeSyntheticEvent, Platform, Pressable, StyleSheet, TextInput, TextInputSelectionChangeEventData, View } from 'react-native';
+import { Text } from '../../components/Text';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useAuth } from '../../context/AuthContext';
 import { useProStatus } from '../../context/ProStatusContext';
-import type { ChatMessage, ReplySnapshot, SendReplyContext } from '../../hooks/useGoalChat';
+import type { ChatAttachment, ChatMessage, SendReplyContext } from '../../hooks/useGoalChat';
 import { useGoalChat } from '../../hooks/useGoalChat';
 import { useGoalChatReceipts, formatReceipt } from '../../hooks/useGoalChatReceipts';
 import { useGroupTyping } from '../../hooks/useGroupTyping';
 import { canScrollFullChatHistory, canUseAtlas, incrementAtlasCount } from '../../lib/subscription';
 import { supabase } from '../../lib/supabase';
+import { safeGoBack } from '../../lib/navigation';
 import { resolveDisplayName } from '../../lib/userDisplay';
 import { buildGroupChatAiContextLines } from '../../lib/groupChatAiContext';
 import { buildGroupChatTranscript } from '../../lib/groupChatTranscript';
@@ -38,6 +26,15 @@ import { getGroupChatAdvice, type AssistantPersona } from '../../lib/gemini_v2';
 import { GroupTypingIndicator } from '../../components/GroupTypingIndicator';
 import { SwipeToReply } from '../../components/SwipeToReply';
 import { ProBadge } from '../../components/ProBadge';
+import { ChatHeader, type HeaderMember } from '../../components/chat/ChatHeader';
+import { DateDivider } from '../../components/chat/DateDivider';
+import { AmountText } from '../../components/chat/AmountText';
+import { TransactionChip } from '../../components/chat/TransactionChip';
+import { MessageAttachments } from '../../components/chat/MessageAttachments';
+import { MembersSheet, type MemberRow } from '../../components/chat/MembersSheet';
+import { C, RADIUS, dayDividerLabel, formatMoney, sameDayLocal, symbolForCurrency } from '../../components/chat/chatTokens';
+import { pickHeadlineAmount } from '../../lib/chatAmounts';
+import { deleteChatAttachment, pickChatFile, pickChatImage, uploadChatAttachment } from '../../lib/chatAttachments';
 
 type ProfileLite = {
     id: string;
@@ -48,6 +45,24 @@ type ProfileLite = {
     name?: string | null;
     avatar_url: string | null;
     is_pro?: boolean | null;
+};
+
+type GoalMeta = {
+    name: string;
+    emoji: string | null;
+    current_amount: number | null;
+    target_amount: number | null;
+    currency_code: string | null;
+};
+
+// Member as returned by get_shared_goal_detail (the creator is synthesised into
+// this list with is_creator=true even though they're not a goal_contributors row).
+type Contributor = {
+    user_id: string;
+    display_name: string;
+    is_creator: boolean;
+    is_pro?: boolean | null;
+    joined_at?: string;
 };
 
 // Resolve the display name for a bubble. Uses the shared resolver so the
@@ -90,6 +105,18 @@ function detectMention(body: string): AssistantPersona | null {
     return last === 'atlas' || last === 'solon' ? (last as AssistantPersona) : null;
 }
 
+// Small purple/amber badge prefixing an AI sender label ("Atlas • AI").
+function AiBadge({ persona }: { persona: 'atlas' | 'solon' | null | undefined }) {
+    const solon = persona === 'solon';
+    const color = solon ? C.solonAccent : C.aiAccent;
+    const bg = solon ? 'rgba(245,158,11,0.18)' : 'rgba(124,58,237,0.24)';
+    return (
+        <View style={[styles.aiBadge, { backgroundColor: bg }]}>
+            <Sparkles size={11} color={color} />
+        </View>
+    );
+}
+
 export default function GoalChatScreen() {
     const params = useLocalSearchParams<{ id: string }>();
     const goalId = (params?.id as string) || '';
@@ -112,9 +139,16 @@ export default function GoalChatScreen() {
     const [input, setInput] = useState('');
     const [selection, setSelection] = useState<{ start: number; end: number }>({ start: 0, end: 0 });
     const [goalName, setGoalName] = useState<string>('');
+    const [goalMeta, setGoalMeta] = useState<GoalMeta | null>(null);
+    const [contributors, setContributors] = useState<Contributor[]>([]);
+    const [membersOpen, setMembersOpen] = useState(false);
     const [canScrollFull, setCanScrollFull] = useState<boolean>(true);
     const [profiles, setProfiles] = useState<Record<string, ProfileLite>>({});
     const [aiThinking, setAiThinking] = useState<null | AssistantPersona>(null);
+    // Attachments staged in the composer but not yet sent. Uploaded eagerly on
+    // pick (so send is instant), rendered as a thumbnail tray above the input.
+    const [pendingAttachments, setPendingAttachments] = useState<ChatAttachment[]>([]);
+    const [uploading, setUploading] = useState(false);
     // When set, the next outgoing message is a reply to a specific bubble — we
     // render a chip above the composer. If the bubble was an AI (persona set)
     // we auto-invoke that persona on send even without an @mention; if it was
@@ -128,6 +162,10 @@ export default function GoalChatScreen() {
     const [replyTo, setReplyTo] = useState<ReplyState | null>(null);
     const inputRef = useRef<TextInput | null>(null);
     const listRef = useRef<FlatList<ChatMessage> | null>(null);
+    // Ids already requested from get_member_profiles — prevents an infinite
+    // refetch loop when the server can't return a profile for some id (e.g. a
+    // removed member): each id is asked for at most once, re-armed only on error.
+    const requestedProfileIdsRef = useRef<Set<string>>(new Set());
 
     // Briefly flash the bubble the user jumped to so they don't lose it after
     // the scroll lands. Set the message id when scrolling, cleared by a timer.
@@ -152,16 +190,41 @@ export default function GoalChatScreen() {
     // so the chat list won't show those as unread on next focus.
     const latestSeenRef = useRef<string | null>(null);
 
+    // Goal meta (title, emoji, savings progress, currency) for the header. RLS
+    // lets any member read these scalar fields directly off the goals row.
     useEffect(() => {
         if (!goalId) return;
         supabase
             .from('goals')
-            .select('name')
+            .select('name, emoji, current_amount, target_amount, currency_code')
             .eq('id', goalId)
             .maybeSingle()
-            .then(({ data }: { data: { name?: string } | null }) =>
-                setGoalName((data?.name as string) || 'Goal'),
-            );
+            .then(({ data }: { data: GoalMeta | null }) => {
+                if (!data) return;
+                setGoalName((data.name as string) || 'Goal');
+                setGoalMeta(data);
+            });
+    }, [goalId]);
+
+    // Member roster for the header avatar stack + count. get_shared_goal_detail
+    // is the canonical members source; we only need the ids here (avatars come
+    // from the profiles map below).
+    useEffect(() => {
+        if (!goalId) return;
+        let alive = true;
+        (async () => {
+            try {
+                const { data } = await supabase.rpc('get_shared_goal_detail', { p_goal_id: goalId });
+                if (!alive) return;
+                const rows = (data as { contributors?: Contributor[] } | null)?.contributors ?? [];
+                setContributors(rows.filter((c) => c && c.user_id));
+            } catch {
+                // Non-fatal: header just shows no member stack.
+            }
+        })();
+        return () => {
+            alive = false;
+        };
     }, [goalId]);
 
     // Bump goal_chat_views.last_viewed_at on mount AND whenever a brand-new
@@ -178,7 +241,6 @@ export default function GoalChatScreen() {
             )
             .then(({ error }: { error: { message: string } | null }) => {
                 if (error && __DEV__) {
-                    // eslint-disable-next-line no-console
                     console.warn('[goal-chat-views] mount upsert failed:', error.message);
                 }
             });
@@ -210,6 +272,19 @@ export default function GoalChatScreen() {
         };
     }, []);
 
+    // Ids we need profiles for: anyone who has sent a message + the calling
+    // user + every member (so the header avatar stack is complete even for
+    // members who haven't chatted yet).
+    const memberIds = useMemo(() => contributors.map((c) => c.user_id), [contributors]);
+
+    const idsToFetch = useMemo(() => {
+        const set = new Set<string>();
+        messages.forEach((m) => set.add(m.sender_id));
+        memberIds.forEach((id) => set.add(id));
+        if (user?.id) set.add(user.id);
+        return Array.from(set);
+    }, [messages, memberIds, user?.id]);
+
     const senderIds = useMemo(() => {
         const set = new Set<string>();
         messages.forEach((m) => set.add(m.sender_id));
@@ -218,8 +293,11 @@ export default function GoalChatScreen() {
     }, [messages, user?.id]);
 
     useEffect(() => {
-        const missing = senderIds.filter((id) => !profiles[id]);
+        const missing = idsToFetch.filter(
+            (id) => !profiles[id] && !requestedProfileIdsRef.current.has(id),
+        );
         if (missing.length === 0) return;
+        missing.forEach((id) => requestedProfileIdsRef.current.add(id));
         // Uses get_member_profiles RPC — extended to return nickname/username
         // (cast to text — profiles.username is citext), full_name, email_prefix,
         // and avatar_url so the bubble label never falls back to 'Member' when
@@ -228,8 +306,9 @@ export default function GoalChatScreen() {
             .rpc('get_member_profiles', { p_user_ids: missing })
             .then(({ data, error }: { data: ProfileLite[] | null; error: { message: string } | null }) => {
                 if (error) {
+                    // Re-arm so a later trigger can retry these ids.
+                    missing.forEach((id) => requestedProfileIdsRef.current.delete(id));
                     if (__DEV__) {
-                        // eslint-disable-next-line no-console
                         console.warn('[goal-chat] profiles fetch failed:', error.message);
                     }
                     return;
@@ -243,7 +322,7 @@ export default function GoalChatScreen() {
                     return next;
                 });
             });
-    }, [senderIds, profiles]);
+    }, [idsToFetch, profiles]);
 
     // Build a compact group-context blob for AI mentions. The group brings its
     // own scoped fields (goal name, target, deadline, members, contributions).
@@ -278,8 +357,8 @@ export default function GoalChatScreen() {
             goal: (goalRes.data ?? null) as
                 | { id: string; name: string; target_amount: number | null; current_amount: number | null; target_date: string | null; emoji: string | null; is_shared: boolean | null; currency_code: string | null }
                 | null,
-            contributions: (contribsRes.data ?? []) as Array<{ amount: number; created_at: string; contributor_id: string }>,
-            subGoals: (subGoalsRes.data ?? []) as Array<{ name: string; target_amount: number | null; current_amount: number | null }>,
+            contributions: (contribsRes.data ?? []) as { amount: number; created_at: string; contributor_id: string }[],
+            subGoals: (subGoalsRes.data ?? []) as { name: string; target_amount: number | null; current_amount: number | null }[],
             profile: (profileRes?.data ?? null) as
                 | { full_name: string | null; nickname: string | null; currency_symbol: string | null; currency_code: string | null; region: string | null; monthly_income: number | null; wallet_balance: number | null }
                 | null,
@@ -370,7 +449,6 @@ export default function GoalChatScreen() {
                 await incrementAtlasCount();
             } catch (err) {
                 if (__DEV__) {
-                    // eslint-disable-next-line no-console
                     console.warn('[group-ai] mention failed:', err);
                 }
                 const detail = err instanceof Error ? err.message : 'unknown error';
@@ -416,7 +494,9 @@ export default function GoalChatScreen() {
         (message: ChatMessage) => {
             // Don't allow replying to your own pending optimistic message.
             if (message.pending) return;
-            const preview = message.body.length > 80 ? `${message.body.slice(0, 80)}…` : message.body;
+            const preview = message.body && message.body.length > 80
+                ? `${message.body.slice(0, 80)}…`
+                : message.body || (message.attachments?.length ? '📎 Attachment' : '');
             const persona = (message.ai_persona as MentionPersona | null | undefined) ?? null;
             const senderLabel = persona
                 ? persona === 'atlas'
@@ -439,12 +519,57 @@ export default function GoalChatScreen() {
 
     const handleCancelReply = useCallback(() => setReplyTo(null), []);
 
+    // Attachment picker: choose photo or file, upload eagerly, stage in tray.
+    const addAttachment = useCallback(
+        async (kind: 'image' | 'file') => {
+            try {
+                const file = kind === 'image' ? await pickChatImage() : await pickChatFile();
+                if (!file) return;
+                setUploading(true);
+                const att = await uploadChatAttachment(goalId, file);
+                setPendingAttachments((prev) => [...prev, att]);
+            } catch (e) {
+                Alert.alert("Couldn't attach", e instanceof Error ? e.message : 'Please try again.');
+            } finally {
+                setUploading(false);
+            }
+        },
+        [goalId],
+    );
+
+    const handleAttachPress = useCallback(() => {
+        if (uploading) return;
+        Alert.alert('Add attachment', undefined, [
+            { text: 'Photo', onPress: () => void addAttachment('image') },
+            { text: 'File', onPress: () => void addAttachment('file') },
+            { text: 'Cancel', style: 'cancel' },
+        ]);
+    }, [uploading, addAttachment]);
+
+    const removePendingAttachment = useCallback((path: string) => {
+        // Best-effort delete of the orphaned object before dropping it from the tray.
+        void deleteChatAttachment(path);
+        setPendingAttachments((prev) => prev.filter((a) => a.path !== path));
+    }, []);
+
+    // Keep a ref in sync so the unmount cleanup reads the latest pending list
+    // (not a stale closure). handleSend clears pendingAttachments before
+    // persisting, so this array only ever holds un-sent attachments — safe to
+    // delete their storage objects when the user leaves without sending.
+    const pendingRef = useRef(pendingAttachments);
+    pendingRef.current = pendingAttachments;
+    useEffect(() => () => {
+        pendingRef.current.forEach((a) => void deleteChatAttachment(a.path));
+    }, []);
+
     const handleSend = useCallback(async () => {
         const v = input.trim();
-        if (!v || sending) return;
+        const atts = pendingAttachments;
+        if ((!v && atts.length === 0) || sending) return;
         const replyContext = replyTo;
         setInput('');
         setReplyTo(null);
+        setPendingAttachments([]);
 
         const myLabel = (() => {
             const me = profiles[user?.id ?? ''];
@@ -467,7 +592,7 @@ export default function GoalChatScreen() {
             : null;
 
         try {
-            await send(v, outgoingReply);
+            await send(v, outgoingReply, atts);
             // Explicit @mention always wins. Otherwise, if the user is replying
             // to an AI bubble, auto-invoke that persona so the conversation
             // continues without forcing them to re-type @atlas / @solon. Replies
@@ -497,8 +622,9 @@ export default function GoalChatScreen() {
             Alert.alert('Could not send', e instanceof Error ? e.message : 'try again');
             setInput(v);
             if (replyContext) setReplyTo(replyContext);
+            if (atts.length) setPendingAttachments(atts);
         }
-    }, [input, send, sending, handleAiMention, replyTo, profiles, user?.id]);
+    }, [input, pendingAttachments, send, sending, handleAiMention, replyTo, profiles, user?.id]);
 
     // Tap on a reply quote → scroll the FlatList to the original bubble. If
     // the original isn't in the currently-loaded page we trigger a load-older
@@ -551,8 +677,50 @@ export default function GoalChatScreen() {
     const { receipt } = useGoalChatReceipts(goalId, latestOwnMessage, chatParticipantIds);
     const receiptLabel = formatReceipt(receipt);
 
+    const currencySymbol = useMemo(() => symbolForCurrency(goalMeta?.currency_code), [goalMeta?.currency_code]);
+
+    // Header member roster (avatars + count) from the members list × profiles.
+    const headerMembers: HeaderMember[] = useMemo(
+        () =>
+            contributors.map((c) => ({
+                id: c.user_id,
+                uri: profiles[c.user_id]?.avatar_url ?? null,
+                label: c.display_name || deriveDisplayName(profiles[c.user_id]),
+            })),
+        [contributors, profiles],
+    );
+
+    // Rich member list for the tap-to-open members sheet — creator first.
+    const memberRows: MemberRow[] = useMemo(
+        () =>
+            [...contributors]
+                .sort((a, b) => Number(b.is_creator) - Number(a.is_creator))
+                .map((c) => ({
+                    id: c.user_id,
+                    name: c.display_name || deriveDisplayName(profiles[c.user_id]),
+                    avatarUrl: profiles[c.user_id]?.avatar_url ?? null,
+                    isCreator: c.is_creator,
+                    isPro: c.is_pro ?? profiles[c.user_id]?.is_pro ?? null,
+                    isYou: c.user_id === user?.id,
+                })),
+        [contributors, profiles, user?.id],
+    );
+
+    const headerSubtitle = useMemo(() => {
+        const parts: string[] = [];
+        if (goalMeta && goalMeta.target_amount != null) {
+            parts.push(
+                `${formatMoney(goalMeta.current_amount, currencySymbol)} of ${formatMoney(goalMeta.target_amount, currencySymbol)}`,
+            );
+        }
+        if (contributors.length > 0) {
+            parts.push(`${contributors.length} member${contributors.length === 1 ? '' : 's'}`);
+        }
+        return parts.length > 0 ? parts.join('  ·  ') : null;
+    }, [goalMeta, currencySymbol, contributors.length]);
+
     const renderItem = useCallback(
-        ({ item }: { item: ChatMessage }) => {
+        ({ item, index }: { item: ChatMessage; index: number }) => {
             const isAi = !!item.ai_persona;
             const isOwn = !isAi && item.sender_id === user?.id;
             const senderProfile = profiles[item.sender_id];
@@ -562,127 +730,139 @@ export default function GoalChatScreen() {
                 : isOwn
                   ? 'You'
                   : deriveDisplayName(senderProfile);
-            const initials = isAi
-                ? (personaLabel?.[0] ?? 'A')
-                : isOwn
-                  ? 'Y'
-                  : deriveInitials(displayName);
             const showReceipt =
                 isOwn && !item.pending && latestOwnMessage?.id === item.id && !!receiptLabel;
-            const avatarEmoji = item.ai_persona === 'atlas' ? '🤖' : item.ai_persona === 'solon' ? '🦉' : null;
+            const headline = isAi && item.body ? pickHeadlineAmount(item.body, currencySymbol) : null;
+            const hasBody = !!item.body && item.body.length > 0;
+            const hasAttachments = !!item.attachments && item.attachments.length > 0;
+
+            // Date divider above the OLDEST message of each day. The list is
+            // inverted + sorted DESC, so messages[index+1] is the next-older
+            // message; a day change there means this cell tops the day block.
+            const older = messages[index + 1];
+            const showDateDivider = !older || !sameDayLocal(item.created_at, older.created_at);
+
             return (
-                <SwipeToReply
-                    onReply={() => handleStartReply(item)}
-                    direction={isOwn ? 'left' : 'right'}
-                    enabled={!item.pending}
-                >
-                    <View
-                        style={[styles.bubbleRow, isOwn ? styles.bubbleRowRight : styles.bubbleRowLeft]}
-                        testID={isAi ? 'bubble-row-ai' : isOwn ? 'bubble-row-own' : 'bubble-row-other'}
+                <View>
+                    {showDateDivider ? <DateDivider label={dayDividerLabel(item.created_at)} /> : null}
+                    <SwipeToReply
+                        onReply={() => handleStartReply(item)}
+                        direction={isOwn ? 'left' : 'right'}
+                        enabled={!item.pending}
                     >
-                    {!isOwn ? (
-                        isAi ? (
-                            <View
-                                style={[
-                                    styles.avatar,
-                                    { backgroundColor: item.ai_persona === 'atlas' ? '#10B98155' : '#7C3AED55' },
-                                ]}
-                            >
-                                <Text style={styles.avatarEmoji}>{avatarEmoji}</Text>
-                            </View>
-                        ) : senderProfile?.avatar_url ? (
-                            <Image
-                                source={{ uri: senderProfile.avatar_url }}
-                                style={styles.avatar}
-                                accessibilityIgnoresInvertColors
-                            />
-                        ) : (
-                            <View style={styles.avatar}>
-                                <Text style={styles.avatarTxt}>{initials}</Text>
-                            </View>
-                        )
-                    ) : null}
-                    <View style={isOwn ? styles.ownColumn : styles.otherColumn}>
-                        <Pressable
-                            onLongPress={() => handleStartReply(item)}
-                            accessibilityLabel={`Reply to ${displayName}`}
-                            accessibilityHint="Long-press or swipe right to reply"
-                            style={[
-                                styles.bubble,
-                                isOwn ? styles.bubbleOwn : isAi ? styles.bubbleAi : styles.bubbleOther,
-                                isAi && item.ai_persona === 'solon' && styles.bubbleAiSolon,
-                                flashMessageId === item.id && styles.bubbleFlash,
-                            ]}
-                            testID={isAi ? 'bubble-ai' : isOwn ? 'bubble-own' : 'bubble-other'}
+                        <View
+                            style={[styles.bubbleRow, isOwn ? styles.bubbleRowRight : styles.bubbleRowLeft]}
+                            testID={isAi ? 'bubble-row-ai' : isOwn ? 'bubble-row-own' : 'bubble-row-other'}
                         >
-                            {!isOwn ? (
-                                <View style={styles.nameRow}>
-                                    {isAi ? <Bot size={11} color="#A78BFA" /> : null}
-                                    <Text style={[styles.bubbleName, { flexShrink: 1 }]} numberOfLines={1}>
-                                        {displayName}
-                                        {isAi ? ' • AI' : ''}
-                                    </Text>
-                                    {!isAi ? (
-                                        <ProBadge isPro={senderProfile?.is_pro} size="sm" />
-                                    ) : null}
-                                </View>
-                            ) : null}
-                            {item.reply_to_snapshot ? (
+                            <View style={isOwn ? styles.ownColumn : styles.otherColumn}>
+                                {!isOwn ? (
+                                    <View style={styles.nameRow}>
+                                        {isAi ? <AiBadge persona={item.ai_persona} /> : null}
+                                        <Text
+                                            style={[styles.senderName, isAi && styles.senderNameAi, { flexShrink: 1 }]}
+                                            numberOfLines={1}
+                                        >
+                                            {displayName}
+                                            {isAi ? ' • AI' : ''}
+                                        </Text>
+                                        {!isAi ? <ProBadge isPro={senderProfile?.is_pro} size="sm" /> : null}
+                                    </View>
+                                ) : null}
                                 <Pressable
-                                    onPress={() =>
-                                        item.reply_to_message_id
-                                            ? handleJumpToReply(item.reply_to_message_id)
-                                            : undefined
-                                    }
-                                    accessibilityRole="button"
-                                    accessibilityLabel={`Jump to message from ${item.reply_to_snapshot.sender_label}`}
-                                    style={({ pressed }) => [
-                                        styles.inlineQuote,
-                                        isAi && styles.inlineQuoteAi,
-                                        isOwn && styles.inlineQuoteOwn,
-                                        item.reply_to_snapshot?.persona === 'atlas' &&
-                                            styles.inlineQuoteAtlas,
-                                        item.reply_to_snapshot?.persona === 'solon' &&
-                                            styles.inlineQuoteSolon,
-                                        pressed && { opacity: 0.7 },
+                                    onLongPress={() => handleStartReply(item)}
+                                    accessibilityLabel={`Reply to ${displayName}`}
+                                    accessibilityHint="Long-press or swipe to reply"
+                                    style={[
+                                        styles.bubble,
+                                        isOwn ? styles.bubbleOwn : isAi ? styles.bubbleAi : styles.bubbleOther,
+                                        isAi && item.ai_persona === 'solon' && styles.bubbleAiSolon,
+                                        flashMessageId === item.id && styles.bubbleFlash,
                                     ]}
-                                    testID="inline-reply-quote"
+                                    testID={isAi ? 'bubble-ai' : isOwn ? 'bubble-own' : 'bubble-other'}
                                 >
-                                    <Text
-                                        style={[
-                                            styles.inlineQuoteAuthor,
-                                            isOwn && styles.inlineQuoteAuthorOwn,
-                                            item.reply_to_snapshot.persona === 'atlas' &&
-                                                styles.inlineQuoteAuthorAtlas,
-                                            item.reply_to_snapshot.persona === 'solon' &&
-                                                styles.inlineQuoteAuthorSolon,
-                                        ]}
-                                        numberOfLines={1}
-                                    >
-                                        {item.reply_to_snapshot.sender_label}
-                                    </Text>
-                                    <Text
-                                        style={[
-                                            styles.inlineQuoteBody,
-                                            isOwn && styles.inlineQuoteBodyOwn,
-                                        ]}
-                                        numberOfLines={2}
-                                    >
-                                        {item.reply_to_snapshot.body}
-                                    </Text>
+                                    {item.reply_to_snapshot ? (
+                                        <Pressable
+                                            onPress={() =>
+                                                item.reply_to_message_id
+                                                    ? handleJumpToReply(item.reply_to_message_id)
+                                                    : undefined
+                                            }
+                                            accessibilityRole="button"
+                                            accessibilityLabel={`Jump to message from ${item.reply_to_snapshot.sender_label}`}
+                                            style={({ pressed }) => [styles.inlineQuote, pressed && { opacity: 0.7 }]}
+                                            testID="inline-reply-quote"
+                                        >
+                                            <View
+                                                style={[
+                                                    styles.inlineQuoteAccent,
+                                                    isOwn && styles.inlineQuoteAccentOwn,
+                                                    item.reply_to_snapshot?.persona === 'atlas' && styles.inlineQuoteAccentAtlas,
+                                                    item.reply_to_snapshot?.persona === 'solon' && styles.inlineQuoteAccentSolon,
+                                                ]}
+                                            />
+                                            <View
+                                                style={[
+                                                    styles.inlineQuoteInner,
+                                                    isOwn ? styles.inlineQuoteInnerOwn : isAi ? styles.inlineQuoteInnerAi : styles.inlineQuoteInnerOther,
+                                                ]}
+                                            />
+                                            <View style={styles.inlineQuoteContent}>
+                                                <Text
+                                                    style={[
+                                                        styles.inlineQuoteAuthor,
+                                                        isOwn && styles.inlineQuoteAuthorOwn,
+                                                        item.reply_to_snapshot.persona === 'atlas' && { color: C.aiAccent },
+                                                        item.reply_to_snapshot.persona === 'solon' && { color: C.solonAccent },
+                                                    ]}
+                                                    numberOfLines={1}
+                                                >
+                                                    {item.reply_to_snapshot.sender_label}
+                                                </Text>
+                                                <Text
+                                                    style={[styles.inlineQuoteBody, isOwn && styles.inlineQuoteBodyOwn]}
+                                                    numberOfLines={2}
+                                                >
+                                                    {item.reply_to_snapshot.body}
+                                                </Text>
+                                            </View>
+                                        </Pressable>
+                                    ) : null}
+
+                                    {hasAttachments ? <MessageAttachments attachments={item.attachments} /> : null}
+
+                                    {hasBody ? (
+                                        isAi ? (
+                                            <AmountText
+                                                text={item.body}
+                                                style={[styles.bubbleBody, hasAttachments && { marginTop: 6 }]}
+                                                amountColor={C.mint}
+                                                extraSymbol={currencySymbol}
+                                            />
+                                        ) : (
+                                            <Text
+                                                style={[
+                                                    styles.bubbleBody,
+                                                    isOwn ? styles.bubbleBodyOwn : styles.bubbleBodyOther,
+                                                    hasAttachments && { marginTop: 6 },
+                                                ]}
+                                            >
+                                                {item.body}
+                                            </Text>
+                                        )
+                                    ) : null}
+
+                                    {headline ? <TransactionChip amount={headline} /> : null}
+                                    {item.pending ? <Text style={styles.pending}>sending…</Text> : null}
                                 </Pressable>
-                            ) : null}
-                            <Text style={[styles.bubbleBody, isOwn && { color: '#fff' }]}>{item.body}</Text>
-                            {item.pending ? <Text style={styles.pending}>sending…</Text> : null}
-                        </Pressable>
-                        {showReceipt ? (
-                            <Text style={styles.receipt} testID="message-receipt">
-                                {receiptLabel}
-                            </Text>
-                        ) : null}
-                    </View>
-                    </View>
-                </SwipeToReply>
+                                {showReceipt ? (
+                                    <Text style={styles.receipt} testID="message-receipt">
+                                        {receiptLabel}
+                                    </Text>
+                                ) : null}
+                            </View>
+                        </View>
+                    </SwipeToReply>
+                </View>
             );
         },
         [
@@ -690,6 +870,8 @@ export default function GoalChatScreen() {
             user?.id,
             latestOwnMessage,
             receiptLabel,
+            currencySymbol,
+            messages,
             handleStartReply,
             handleJumpToReply,
             flashMessageId,
@@ -706,7 +888,7 @@ export default function GoalChatScreen() {
                 style={({ pressed }) => [styles.upsell, pressed && { opacity: 0.85 }]}
                 testID="pro-upsell"
             >
-                <Crown size={18} color="#FBBF24" />
+                <Crown size={18} color={C.amber} />
                 <Text style={styles.upsellTitle}>📜 Load older messages — Pro</Text>
                 <Text style={styles.upsellBody}>Read the full chat history for this goal.</Text>
             </Pressable>
@@ -736,25 +918,25 @@ export default function GoalChatScreen() {
         return `${typers[0].name} and ${typers.length - 1} others are typing…`;
     }, [aiThinking, typers]);
 
+    const canSend = input.trim().length > 0 || pendingAttachments.length > 0;
+
     return (
         <SafeAreaView style={styles.safe} edges={['top']}>
-            <View style={styles.header}>
-                <Pressable accessibilityRole="button" onPress={() => router.back()} style={styles.headerBtn}>
-                    <ChevronLeft size={22} color="#F9FAFB" />
-                </Pressable>
-                <Text style={styles.headerTitle} numberOfLines={1}>
-                    {goalName}
-                </Text>
-                <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel="Open journal"
-                    onPress={() => router.push(`/goal-journal/${goalId}` as never)}
-                    style={styles.headerBtn}
-                    testID="open-journal-btn"
-                >
-                    <BookOpen size={22} color="#10B981" />
-                </Pressable>
-            </View>
+            <ChatHeader
+                emoji={goalMeta?.emoji}
+                title={goalName || 'Goal'}
+                subtitle={headerSubtitle}
+                members={headerMembers}
+                memberCount={contributors.length || undefined}
+                onBack={() => {
+                    // Opened from a push notification / deep link on cold start,
+                    // the chat can be the only routed screen — router.back() then
+                    // fires an unhandled GO_BACK. Fall back to the goal detail.
+                    safeGoBack({ pathname: '/(tabs)/goals/[id]', params: { id: goalId } });
+                }}
+                onOpenJournal={() => router.push(`/goal-journal/${goalId}` as never)}
+                onPressMembers={contributors.length > 0 ? () => setMembersOpen(true) : undefined}
+            />
 
             <KeyboardAvoidingView
                 behavior={Platform.OS === 'ios' ? 'padding' : undefined}
@@ -763,7 +945,7 @@ export default function GoalChatScreen() {
             >
                 {loading && messages.length === 0 ? (
                     <View style={styles.loading}>
-                        <ActivityIndicator color="#9CA3AF" />
+                        <ActivityIndicator color={C.muted} />
                     </View>
                 ) : (
                     <FlatList
@@ -779,15 +961,14 @@ export default function GoalChatScreen() {
                         contentContainerStyle={
                             messages.length === 0
                                 ? { flex: 1 }
-                                : { paddingHorizontal: 12, paddingVertical: 12 }
+                                : { paddingHorizontal: 14, paddingVertical: 12 }
                         }
                         onEndReached={hasMore ? loadOlder : undefined}
                         onEndReachedThreshold={0.4}
                         // scrollToIndex on inverted lists can throw if the target
                         // row hasn't been measured yet — swallow + fall back to
                         // an offset-based scroll so the user still moves toward
-                        // the target. Safe because we have a fixed-enough item
-                        // height that the estimate is "close enough".
+                        // the target.
                         onScrollToIndexFailed={(info) => {
                             const offset = info.averageItemLength * info.index;
                             listRef.current?.scrollToOffset({ offset, animated: true });
@@ -803,7 +984,7 @@ export default function GoalChatScreen() {
                         ListFooterComponent={
                             <View>
                                 {loadingOlder ? (
-                                    <ActivityIndicator color="#9CA3AF" style={{ marginVertical: 12 }} />
+                                    <ActivityIndicator color={C.muted} style={{ marginVertical: 12 }} />
                                 ) : null}
                                 {upsellFooter}
                             </View>
@@ -823,7 +1004,7 @@ export default function GoalChatScreen() {
                                 onPress={() => handleSelectMention(opt.persona)}
                                 style={({ pressed }) => [
                                     styles.mentionRow,
-                                    pressed && { backgroundColor: '#1F2937' },
+                                    pressed && { backgroundColor: C.surfaceHigh },
                                 ]}
                                 accessibilityRole="button"
                                 accessibilityLabel={`Insert ${opt.label} mention`}
@@ -832,10 +1013,7 @@ export default function GoalChatScreen() {
                                 <View
                                     style={[
                                         styles.mentionAvatar,
-                                        {
-                                            backgroundColor:
-                                                opt.persona === 'atlas' ? '#10B98155' : '#7C3AED55',
-                                        },
+                                        { backgroundColor: opt.persona === 'atlas' ? 'rgba(124,58,237,0.24)' : 'rgba(245,158,11,0.18)' },
                                     ]}
                                 >
                                     <Text style={styles.mentionAvatarEmoji}>{opt.avatar}</Text>
@@ -856,22 +1034,13 @@ export default function GoalChatScreen() {
 
                 {replyTo ? (
                     <View
-                        style={[
-                            styles.replyChip,
-                            !replyTo.persona && styles.replyChipUser,
-                        ]}
+                        style={[styles.replyChip, !replyTo.persona && styles.replyChipUser]}
                         testID="reply-chip"
                     >
-                        <CornerUpLeft
-                            size={14}
-                            color={replyTo.persona ? '#A78BFA' : '#10B981'}
-                        />
+                        <CornerUpLeft size={16} color={replyTo.persona ? C.aiAccent : C.mint} />
                         <View style={{ flex: 1 }}>
                             <Text
-                                style={[
-                                    styles.replyChipLabel,
-                                    !replyTo.persona && styles.replyChipLabelUser,
-                                ]}
+                                style={[styles.replyChipLabel, !replyTo.persona && styles.replyChipLabelUser]}
                             >
                                 Replying to {replyTo.senderLabel}
                             </Text>
@@ -886,12 +1055,47 @@ export default function GoalChatScreen() {
                             hitSlop={8}
                             testID="reply-chip-cancel"
                         >
-                            <X size={16} color="#9CA3AF" />
+                            <X size={16} color={C.muted} />
                         </Pressable>
                     </View>
                 ) : null}
 
+                {pendingAttachments.length > 0 || uploading ? (
+                    <View style={styles.attachTray} testID="attachment-tray">
+                        {pendingAttachments.map((a) => (
+                            <View key={a.path} style={styles.attachThumb}>
+                                <Text style={styles.attachThumbLabel} numberOfLines={1}>
+                                    {a.type === 'image' ? '🖼' : '📄'} {a.name || (a.type === 'image' ? 'Photo' : 'File')}
+                                </Text>
+                                <Pressable
+                                    onPress={() => removePendingAttachment(a.path)}
+                                    hitSlop={8}
+                                    accessibilityRole="button"
+                                    accessibilityLabel="Remove attachment"
+                                >
+                                    <X size={14} color={C.muted} />
+                                </Pressable>
+                            </View>
+                        ))}
+                        {uploading ? (
+                            <View style={styles.attachThumb}>
+                                <ActivityIndicator size="small" color={C.mint} />
+                                <Text style={styles.attachThumbLabel}>Uploading…</Text>
+                            </View>
+                        ) : null}
+                    </View>
+                ) : null}
+
                 <View style={styles.composer}>
+                    <Pressable
+                        onPress={handleAttachPress}
+                        style={styles.attachBtn}
+                        accessibilityRole="button"
+                        accessibilityLabel="Add attachment"
+                        testID="chat-attach-button"
+                    >
+                        <Plus size={22} color={C.muted} />
+                    </Pressable>
                     <TextInput
                         ref={inputRef}
                         value={input}
@@ -904,9 +1108,11 @@ export default function GoalChatScreen() {
                         placeholder={
                             replyTo
                                 ? `Reply to ${replyTo.senderLabel}…`
-                                : `Message ${goalName || 'group'} — try @atlas`
+                                : pendingAttachments.length > 0
+                                  ? 'Add a caption…'
+                                  : 'Message Atlas or Solon…'
                         }
-                        placeholderTextColor="#6B7280"
+                        placeholderTextColor={C.mutedDim}
                         style={styles.composerInput}
                         multiline
                         maxLength={2000}
@@ -916,146 +1122,244 @@ export default function GoalChatScreen() {
                         accessibilityRole="button"
                         accessibilityLabel="Send message"
                         onPress={handleSend}
-                        disabled={sending || input.trim().length === 0}
-                        style={[
-                            styles.sendBtn,
-                            (sending || input.trim().length === 0) && { opacity: 0.4 },
-                        ]}
+                        disabled={sending || !canSend}
+                        style={[styles.sendBtn, canSend ? styles.sendBtnActive : styles.sendBtnIdle]}
                         testID="chat-send-button"
                     >
-                        <Send size={18} color="#fff" />
+                        <Send size={18} color={canSend ? C.onUser : C.mutedDim} />
                     </Pressable>
                 </View>
             </KeyboardAvoidingView>
+
+            <MembersSheet
+                visible={membersOpen}
+                onClose={() => setMembersOpen(false)}
+                members={memberRows}
+            />
         </SafeAreaView>
     );
 }
 
 const styles = StyleSheet.create({
-    safe: { flex: 1, backgroundColor: '#0B0F19' },
-    header: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        paddingHorizontal: 12,
-        paddingVertical: 10,
-        borderBottomWidth: StyleSheet.hairlineWidth,
-        borderBottomColor: '#1F2937',
-    },
-    headerBtn: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
-    headerTitle: {
-        color: '#F9FAFB',
-        fontSize: 17,
-        fontWeight: '600',
-        flex: 1,
-        textAlign: 'center',
-    },
+    safe: { flex: 1, backgroundColor: C.bg },
 
     loading: { flex: 1, alignItems: 'center', justifyContent: 'center' },
 
-    bubbleRow: { flexDirection: 'row', marginVertical: 4, alignItems: 'flex-end' },
+    bubbleRow: { flexDirection: 'row', marginVertical: 3 },
     bubbleRowLeft: { justifyContent: 'flex-start' },
     bubbleRowRight: { justifyContent: 'flex-end' },
-    avatar: {
-        width: 28,
-        height: 28,
-        borderRadius: 14,
-        backgroundColor: '#374151',
+
+    ownColumn: { flexShrink: 1, maxWidth: '80%', alignItems: 'flex-end' },
+    otherColumn: { flexShrink: 1, maxWidth: '82%', alignItems: 'flex-start' },
+
+    nameRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 4, marginLeft: 4 },
+    senderName: { color: C.muted, fontSize: 12, fontWeight: '600' },
+    senderNameAi: { color: C.aiAccent },
+    aiBadge: {
+        width: 18,
+        height: 18,
+        borderRadius: 6,
         alignItems: 'center',
         justifyContent: 'center',
-        marginRight: 6,
     },
-    avatarEmoji: { fontSize: 16, lineHeight: 18 },
-    avatarTxt: { color: '#F9FAFB', fontSize: 11, fontWeight: '700' },
-    bubble: { paddingHorizontal: 12, paddingVertical: 8, borderRadius: 14, alignSelf: 'flex-start' },
-    bubbleOwn: { backgroundColor: '#10B981', borderBottomRightRadius: 4 },
-    bubbleOther: { backgroundColor: '#1F2937', borderBottomLeftRadius: 4 },
+
+    bubble: {
+        paddingHorizontal: 12,
+        paddingVertical: 9,
+        borderRadius: RADIUS.bubble,
+        alignSelf: 'flex-start',
+    },
+    bubbleOwn: { backgroundColor: C.userBubble, borderBottomRightRadius: RADIUS.tail },
+    bubbleOther: { backgroundColor: C.otherBubble, borderBottomLeftRadius: RADIUS.tail },
     bubbleAi: {
-        backgroundColor: '#1E1B3A',
-        borderBottomLeftRadius: 4,
+        backgroundColor: C.aiBubble,
+        borderBottomLeftRadius: RADIUS.tail,
         borderWidth: 1,
-        borderColor: '#7C3AED55',
+        borderColor: C.aiBorder,
+        // Soft purple lift on iOS to echo the mockup's glowing AI bubble.
+        ...Platform.select({
+            ios: { shadowColor: C.aiBorder, shadowOpacity: 0.45, shadowRadius: 8, shadowOffset: { width: 0, height: 0 } },
+            default: {},
+        }),
     },
     bubbleAiSolon: {
-        borderColor: '#F59E0B55',
+        borderColor: C.solonBorder,
+        ...Platform.select({
+            ios: { shadowColor: C.solonBorder },
+            default: {},
+        }),
     },
-    nameRow: { flexDirection: 'row', alignItems: 'center', gap: 4, marginBottom: 2 },
-    bubbleName: { color: '#9CA3AF', fontSize: 11 },
-    bubbleBody: { color: '#F9FAFB', fontSize: 15, lineHeight: 20 },
+    bubbleBody: { fontSize: 15, lineHeight: 21 },
+    bubbleBodyOwn: { color: C.onUser },
+    bubbleBodyOther: { color: C.onOther },
     pending: { color: '#D1FAE5', fontSize: 10, marginTop: 4, opacity: 0.7 },
-    ownColumn: { flexShrink: 1, maxWidth: '78%', alignItems: 'flex-end' },
-    otherColumn: { flexShrink: 1, maxWidth: '78%', alignItems: 'flex-start' },
+
     receipt: {
-        color: '#9CA3AF',
+        color: C.muted,
         fontSize: 11,
         marginTop: 4,
         marginRight: 4,
         fontFamily: 'Inter_500Medium',
     },
 
+    // Inline reply quote rendered above the body inside a chat bubble: a carded
+    // panel with a coloured accent bar, the author in a saturated colour, and an
+    // italic preview below (mockup / web style).
+    //
+    // CRITICAL (iOS): use OPAQUE hex backgrounds and render the accent bar as a
+    // real flex-row child — NOT rgba + borderLeftWidth, and NOT an absolutely
+    // positioned bar. A single-side border with borderRadius renders unreliably
+    // on iOS, and an ABSOLUTE bar isn't clipped by the card's overflow:hidden on
+    // iOS (its square corner pokes past the rounded corner) even though web clips
+    // it fine. A flex bar + content column IS clipped by overflow:hidden, so the
+    // accent follows the rounded corner identically on iOS and web.
+    //
+    // The reason the old code avoided flexDirection row (min-width collapse → a
+    // tall, narrow bubble on iOS) is solved by `alignSelf: 'stretch'`: the quote
+    // takes the bubble's resolved content width, so the flex content column has a
+    // real width to lay out in and never collapses to one word per line.
+    // Full-height accent bar that follows the rounded corners (matches web) via
+    // BACKGROUND LAYERING — the only technique that renders this on iOS Fabric
+    // (RN 0.81), where borderLeft+borderRadius doesn't draw, thin flex children
+    // don't lay out, and overflow:hidden doesn't clip absolute children.
+    //
+    // Two absolutely-positioned sibling layers fill the card (a Pressable's OWN
+    // background does NOT paint once fully covered, so the accent must be its own
+    // absolute layer, not the Pressable bg):
+    //   • inlineQuoteAccent — the ACCENT colour, fully rounded, fills the card.
+    //   • inlineQuoteInner   — the CARD colour, same radius, inset 3px on the left.
+    // Two equal-radius rounded rects offset 3px horizontally leave a uniform 3px
+    // accent strip that curves around the top-left/bottom-left corners — identical
+    // to the browser. The padding lives on a FLOW wrapper (inlineQuoteContent),
+    // NOT on the Pressable: an absolute layer's `right:0` resolves to the parent's
+    // CONTENT edge, so padding on the Pressable was ignored on the right and the
+    // text touched the card edge. With a padded flow wrapper sizing the card, the
+    // absolute fills span the full text+padding box → real breathing room on all
+    // sides (esp. long usernames).
+    inlineQuote: {
+        marginBottom: 6,
+        marginHorizontal: -2,
+    },
+    inlineQuoteContent: {
+        paddingLeft: 13, // 3px accent strip + 10px gap to text
+        paddingRight: 11,
+        paddingVertical: 6,
+    },
+    inlineQuoteAccent: {
+        position: 'absolute',
+        left: 0,
+        top: 0,
+        right: 0,
+        bottom: 0,
+        borderRadius: 8,
+        backgroundColor: C.mint, // default accent (incoming)
+    },
+    inlineQuoteAccentOwn: { backgroundColor: '#ECFDF5' },
+    inlineQuoteAccentAtlas: { backgroundColor: C.aiAccent },
+    inlineQuoteAccentSolon: { backgroundColor: C.solonAccent },
+    inlineQuoteInner: {
+        position: 'absolute',
+        left: 3,
+        top: 0,
+        right: 0,
+        bottom: 0,
+        borderRadius: 8,
+    },
+    inlineQuoteInnerOther: { backgroundColor: '#0F1825' },
+    inlineQuoteInnerAi: { backgroundColor: '#2A2550' },
+    inlineQuoteInnerOwn: { backgroundColor: '#047857' },
+    inlineQuoteAuthor: {
+        color: C.mint,
+        fontSize: 12,
+        fontWeight: '700',
+        lineHeight: 15,
+        marginBottom: 2,
+    },
+    inlineQuoteAuthorOwn: { color: '#ECFDF5' },
+    inlineQuoteBody: { color: C.muted, fontSize: 12, lineHeight: 16, fontStyle: 'italic' },
+    inlineQuoteBodyOwn: { color: '#D1FAE5' },
+
+    // Brief mint outline when the user jumps to a message via tap-on-quote.
+    bubbleFlash: { borderWidth: 1.5, borderColor: C.mint },
+
     upsell: {
         margin: 16,
         padding: 14,
-        backgroundColor: '#1F2937',
+        backgroundColor: C.surface1,
         borderRadius: 12,
         borderWidth: 1,
-        borderColor: '#FBBF24',
+        borderColor: C.amber,
         alignItems: 'center',
         gap: 4,
     },
-    upsellTitle: { color: '#FBBF24', fontSize: 14, fontWeight: '700' },
-    upsellBody: { color: '#9CA3AF', fontSize: 13, textAlign: 'center' },
+    upsellTitle: { color: C.amber, fontSize: 14, fontWeight: '700' },
+    upsellBody: { color: C.muted, fontSize: 13, textAlign: 'center' },
 
     empty: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24, gap: 12 },
-    emptyText: { color: '#9CA3AF', fontSize: 14, textAlign: 'center' },
-    emptyHint: { color: '#6B7280', fontSize: 12, textAlign: 'center', lineHeight: 18 },
-    emptyHintMono: { color: '#10B981', fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace' },
-
-    typingRow: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        paddingHorizontal: 16,
-        paddingVertical: 4,
-        gap: 8,
-    },
-    typingText: { color: '#9CA3AF', fontSize: 12 },
+    emptyText: { color: C.muted, fontSize: 14, textAlign: 'center' },
+    emptyHint: { color: C.mutedDim, fontSize: 12, textAlign: 'center', lineHeight: 18 },
+    emptyHintMono: { color: C.mint, fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace' },
 
     composer: {
         flexDirection: 'row',
         alignItems: 'flex-end',
-        padding: 8,
+        paddingHorizontal: 10,
+        paddingTop: 8,
         paddingBottom: Platform.OS === 'ios' ? 12 : 8,
         borderTopWidth: StyleSheet.hairlineWidth,
-        borderTopColor: '#1F2937',
-        backgroundColor: '#0B0F19',
+        borderTopColor: C.hairline,
+        backgroundColor: C.surfaceLow,
         gap: 8,
+    },
+    attachBtn: {
+        width: 38,
+        height: 38,
+        borderRadius: 19,
+        alignItems: 'center',
+        justifyContent: 'center',
+        backgroundColor: C.surfaceHigh,
     },
     composerInput: {
         flex: 1,
-        backgroundColor: '#1F2937',
-        color: '#F9FAFB',
-        borderRadius: 18,
-        paddingHorizontal: 14,
+        backgroundColor: C.surfaceHigh,
+        color: C.onSurface,
+        borderRadius: 22,
+        paddingHorizontal: 16,
         paddingVertical: Platform.OS === 'ios' ? 10 : 8,
         maxHeight: 120,
         fontSize: 15,
+        minHeight: 38,
     },
-    sendBtn: {
-        width: 40,
-        height: 40,
-        borderRadius: 20,
-        backgroundColor: '#10B981',
+    sendBtn: { width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center' },
+    sendBtnActive: { backgroundColor: C.userBubble },
+    sendBtnIdle: { backgroundColor: C.surfaceHighest },
+
+    attachTray: {
+        flexDirection: 'row',
+        flexWrap: 'wrap',
+        gap: 8,
+        paddingHorizontal: 12,
+        paddingBottom: 6,
+    },
+    attachThumb: {
+        flexDirection: 'row',
         alignItems: 'center',
-        justifyContent: 'center',
+        gap: 8,
+        maxWidth: 200,
+        backgroundColor: C.surfaceHigh,
+        borderRadius: 10,
+        paddingHorizontal: 10,
+        paddingVertical: 8,
     },
+    attachThumbLabel: { color: C.onSurface, fontSize: 13, flexShrink: 1 },
 
     mentionPopup: {
-        marginHorizontal: 8,
+        marginHorizontal: 10,
         marginBottom: 6,
-        backgroundColor: '#111827',
+        backgroundColor: C.surface1,
         borderRadius: 12,
         borderWidth: StyleSheet.hairlineWidth,
-        borderColor: '#374151',
+        borderColor: C.surfaceHighest,
         overflow: 'hidden',
     },
     mentionRow: {
@@ -1074,88 +1378,25 @@ const styles = StyleSheet.create({
     },
     mentionAvatarEmoji: { fontSize: 16, lineHeight: 18 },
     mentionNameRow: { flexDirection: 'row', alignItems: 'baseline', gap: 8 },
-    mentionName: { color: '#F9FAFB', fontSize: 15, fontWeight: '700' },
-    mentionHandle: { color: '#9CA3AF', fontSize: 12, fontWeight: '500' },
-    mentionHint: { color: '#9CA3AF', fontSize: 12, marginTop: 2 },
+    mentionName: { color: C.onSurface, fontSize: 15, fontWeight: '700' },
+    mentionHandle: { color: C.muted, fontSize: 12, fontWeight: '500' },
+    mentionHint: { color: C.muted, fontSize: 12, marginTop: 2 },
 
     replyChip: {
         flexDirection: 'row',
         alignItems: 'center',
         gap: 8,
-        marginHorizontal: 8,
+        marginHorizontal: 10,
         marginBottom: 6,
         paddingHorizontal: 12,
         paddingVertical: 8,
-        backgroundColor: '#1E1B3A',
+        backgroundColor: C.surface1,
         borderRadius: 10,
         borderLeftWidth: 3,
-        borderLeftColor: '#A78BFA',
+        borderLeftColor: C.aiAccent,
     },
-    replyChipUser: {
-        backgroundColor: '#0F1F1A',
-        borderLeftColor: '#10B981',
-    },
-    replyChipLabel: { color: '#A78BFA', fontSize: 12, fontWeight: '600' },
-    replyChipLabelUser: { color: '#10B981' },
-    replyChipPreview: { color: '#9CA3AF', fontSize: 12, marginTop: 1 },
-
-    // Inline reply quote rendered above the body inside a chat bubble.
-    //
-    // WhatsApp-style: an opaque inset card with a thick left accent bar, the
-    // author name in a saturated color, and a single muted preview line below.
-    // We use opaque hex backgrounds (NOT rgba) because iOS blends rgba over the
-    // bubble fill in a way that washes the quote out at the alpha levels web
-    // tolerates — the result was invisible-looking on the simulator.
-    //
-    // The quote is slightly inset from the bubble edges (negative horizontal
-    // margin) so it visually "fills" the top of the bubble like WhatsApp.
-    // Variants tint the bar + author label to match each persona / surface.
-    inlineQuote: {
-        marginTop: 2,
-        marginBottom: 8,
-        marginHorizontal: -4,
-        paddingHorizontal: 10,
-        paddingVertical: 6,
-        borderLeftWidth: 4,
-        borderLeftColor: '#10B981',
-        // Default: dark/grey "other" bubble (#1F2937). Go LIGHTER for lift —
-        // WhatsApp-style. The previous #111827 (darker) was nearly invisible
-        // against the bubble on iOS retina.
-        backgroundColor: '#374151',
-        borderTopRightRadius: 6,
-        borderBottomRightRadius: 6,
-    },
-    inlineQuoteOwn: {
-        // Own bubble is the bright green #10B981 — go DARKER for depth.
-        backgroundColor: '#059669',
-        borderLeftColor: '#ECFDF5',
-    },
-    inlineQuoteAi: {
-        // AI bubble is #1E1B3A — go LIGHTER for the same lift effect.
-        backgroundColor: '#2D2855',
-    },
-    inlineQuoteAtlas: { borderLeftColor: '#34D399' },
-    inlineQuoteSolon: { borderLeftColor: '#FBBF24' },
-    inlineQuoteAuthor: {
-        color: '#34D399',
-        fontSize: 12,
-        fontWeight: '700',
-        lineHeight: 14,
-        marginBottom: 2,
-    },
-    inlineQuoteAuthorOwn: { color: '#ECFDF5' },
-    inlineQuoteAuthorAtlas: { color: '#34D399' },
-    inlineQuoteAuthorSolon: { color: '#FBBF24' },
-    inlineQuoteBody: {
-        color: '#D1D5DB',
-        fontSize: 13,
-        lineHeight: 16,
-    },
-    inlineQuoteBodyOwn: { color: '#ECFDF5' },
-
-    // Brief amber outline when the user jumps to a message via tap-on-quote.
-    bubbleFlash: {
-        borderWidth: 1.5,
-        borderColor: '#FBBF24',
-    },
+    replyChipUser: { borderLeftColor: C.mint },
+    replyChipLabel: { color: C.aiAccent, fontSize: 11, fontWeight: '700', letterSpacing: 0.4, textTransform: 'uppercase' },
+    replyChipLabelUser: { color: C.mint },
+    replyChipPreview: { color: C.muted, fontSize: 13, marginTop: 1 },
 });

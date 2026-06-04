@@ -1,5 +1,6 @@
 import React, { memo, useCallback, useRef, useState } from 'react';
-import { Dimensions, FlatList, StyleSheet, Text, View } from 'react-native';
+import { Dimensions, FlatList, StyleSheet, View } from 'react-native';
+import { Text } from './Text';
 
 const { width } = Dimensions.get('window');
 const CARD_WIDTH = width * 0.85;

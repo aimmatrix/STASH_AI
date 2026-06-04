@@ -1,12 +1,6 @@
 import React, { useCallback, useRef, useState } from 'react';
-import {
-  ActivityIndicator,
-  Pressable,
-  StyleSheet,
-  Text,
-  View,
-  type GestureResponderEvent,
-} from 'react-native';
+import { ActivityIndicator, Pressable, StyleSheet, View, type GestureResponderEvent } from 'react-native';
+import { Text } from './Text';
 import { Mic } from 'lucide-react-native';
 import * as Haptics from 'expo-haptics';
 

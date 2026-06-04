@@ -3,18 +3,8 @@ import * as Haptics from 'expo-haptics';
 import * as LocalAuthentication from 'expo-local-authentication';
 import { Lock, Minus, Plus, Trash2 } from 'lucide-react-native';
 import { memo, useCallback, useEffect, useRef, useState } from 'react';
-import {
-    ActivityIndicator,
-    Alert,
-    FlatList,
-    Keyboard,
-    Platform,
-    Pressable,
-    StyleSheet,
-    Text,
-    TextInput,
-    View,
-} from 'react-native';
+import { ActivityIndicator, Alert, FlatList, Keyboard, Platform, Pressable, StyleSheet, TextInput, View } from 'react-native';
+import { Text } from '../../components/Text';
 // NOTE (bug-244): no nested GestureHandlerRootView — see app/(tabs)/index.tsx.
 import { KeyboardDoneBar } from '../../components/KeyboardDoneBar';
 import { PotBottomSheet } from '../../components/PotBottomSheet';

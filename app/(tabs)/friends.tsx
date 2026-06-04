@@ -5,18 +5,8 @@
 // muted subtitle, and the same emerald primary actions.
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-    ActivityIndicator,
-    Alert,
-    FlatList,
-    Image,
-    Pressable,
-    RefreshControl,
-    StyleSheet,
-    Text,
-    TextInput,
-    View,
-} from 'react-native';
+import { ActivityIndicator, Alert, FlatList, Image, Pressable, RefreshControl, StyleSheet, TextInput, View } from 'react-native';
+import { Text } from '../../components/Text';
 import { Check, ChevronDown, ChevronUp, Search, UserMinus, UserPlus, X } from 'lucide-react-native';
 import {
     cancelFriendRequest,

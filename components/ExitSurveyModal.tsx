@@ -12,17 +12,8 @@
 
 import * as Haptics from 'expo-haptics';
 import { useEffect, useState } from 'react';
-import {
-  KeyboardAvoidingView,
-  Modal,
-  Platform,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from 'react-native';
+import { KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import { Text } from './Text';
 import type { ExitSurveyReason } from '../lib/exitSurveyReasons';
 
 export interface ExitSurveyResult {

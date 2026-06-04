@@ -50,7 +50,7 @@ import {
 } from '../lib/quickSubscriptionEvents';
 
 import { NewBadgeModal } from '../components/achievements/NewBadgeModal';
-import { AnimatedSplashScreen } from '../components/AnimatedSplashScreen';
+import { AnimatedSplashScreen, SPLASH_TOTAL_MS } from '../components/AnimatedSplashScreen';
 import { BiometricVault } from '../components/BiometricVault';
 import { QuickExpenseModal } from '../components/QuickExpenseModal';
 import { QuickSubscriptionModal } from '../components/QuickSubscriptionModal';
@@ -63,6 +63,7 @@ import { AuthProvider, useAuth } from '../context/AuthContext';
 import { BiometricUnlockProvider, useBiometricUnlock } from '../context/BiometricUnlockContext';
 import { useInAppChatNotifier } from '../hooks/useInAppChatNotifier';
 import { CurrencyProvider } from '../context/CurrencyContext';
+import { LanguageProvider } from '../context/LanguageContext';
 import { NetworkProvider } from '../context/NetworkContext';
 import { ProStatusProvider } from '../context/ProStatusContext';
 import { RegionProvider } from '../context/RegionProvider';
@@ -74,10 +75,11 @@ import { supabase } from '../lib/supabase';
 import { getSubscriptionStatus } from '../lib/subscription';
 import "../global.css";
 
-// Splash animation budget is ~1100ms (see AnimatedSplashScreen). 1800ms gives
-// reanimated headroom on cold-start while ensuring the overlay never traps
-// the UI if `runOnJS(onFinish)` is dropped (bug-244).
-const SPLASH_FALLBACK_MS = 1800;
+// Backstop so the splash overlay never traps the UI if `runOnJS(onFinish)` is
+// dropped on a native cold-start (bug-244). Derived from the splash's own
+// runtime (+650ms headroom) so retuning SPEED in AnimatedSplashScreen keeps
+// this correct automatically.
+const SPLASH_FALLBACK_MS = SPLASH_TOTAL_MS + 650;
 
 /**
  * Discriminated union of `data.type` payloads sent by our push notifications.
@@ -635,7 +637,7 @@ export default function RootLayout() {
   useEffect(() => {
     if (!showSplash) return;
 
-    // Reanimated should call onFinish after ~1.1s, but native cold starts can
+    // Reanimated should call onFinish after ~3.35s, but native cold starts can
     // occasionally miss that callback. Never let the splash overlay trap the UI.
     const fallbackId = setTimeout(() => {
       setShowSplash(false);
@@ -670,6 +672,7 @@ export default function RootLayout() {
                   <RegionProvider>
                   <BiometricUnlockProvider>
                   <CurrencyProvider>
+                  <LanguageProvider>
                   <ProStatusProvider>
                     <RootLayoutNav splashFinished={!showSplash} />
                     <NewBadgeModal />
@@ -685,6 +688,7 @@ export default function RootLayout() {
                     <StatusBar style="light" />
                     {splashVisible && <AnimatedSplashScreen onFinish={handleSplashFinish} />}
                   </ProStatusProvider>
+                  </LanguageProvider>
                   </CurrencyProvider>
                   </BiometricUnlockProvider>
                   </RegionProvider>

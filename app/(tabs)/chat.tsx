@@ -2,14 +2,8 @@ import { router, useLocalSearchParams } from 'expo-router';
 import * as Haptics from 'expo-haptics';
 import { Check, CheckCheck, ChevronRight } from 'lucide-react-native';
 import { memo, useCallback, useEffect, useMemo } from 'react';
-import {
-    ActivityIndicator,
-    FlatList,
-    StyleSheet,
-    Text,
-    TouchableOpacity,
-    View,
-} from 'react-native';
+import { ActivityIndicator, FlatList, StyleSheet, TouchableOpacity, View } from 'react-native';
+import { Text } from '../../components/Text';
 import { useGoals } from '../../hooks/useGoals';
 import type { Goal } from '../../hooks/useGoals';
 import {

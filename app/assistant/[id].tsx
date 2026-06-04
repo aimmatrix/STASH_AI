@@ -6,21 +6,9 @@ import { ChevronLeft, Menu, Phone, Plus, Send, Target, X } from 'lucide-react-na
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import {
-    ActivityIndicator,
-    Alert,
-    FlatList,
-    Keyboard,
-    KeyboardAvoidingView,
-    Modal,
-    Platform,
-    Pressable,
-    StyleSheet,
-    Text,
-    TextInput,
-    TouchableOpacity,
-    View,
-} from 'react-native';
+import { ActivityIndicator, Alert, FlatList, Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable, StyleSheet, TextInput, TouchableOpacity, View } from 'react-native';
+import { Text } from '../../components/Text';
+import { translateUiString } from '../../lib/i18n/translationStore';
 import { CascadeCard } from '../../components/CascadeCard';
 import ConversationDrawer, { Conversation } from '../../components/ConversationDrawer';
 import { KeyboardDoneBar } from '../../components/KeyboardDoneBar';
@@ -1115,17 +1103,28 @@ export default function Chat() {
         const income = context.monthlyIncome;
         const safe = context.safeToSpend;
         const name = context.firstName;
-        // Build a plain-text opener from context — no AI call to avoid simulation format errors
-        let opener = personaMeta.introOpener(name);
+        // Build a plain-text opener from context — no AI call to avoid simulation
+        // format errors. Each static clause is run through translateUiString (with
+        // {name}/{amount} placeholders preserved in the translation keys) so the
+        // opener renders in the user's language while the injected values stay live.
+        const fill = (key: string, vars: Record<string, string>) =>
+            Object.entries(vars).reduce((acc, [k, v]) => acc.split(k).join(v), translateUiString(key));
+        let opener = persona === 'solon'
+            ? (name
+                ? fill("🦉 Hey {name} — Solon here, your no-nonsense spending coach. Run anything past me before you tap that card.", { '{name}': name })
+                : translateUiString("🦉 Hey — Solon here. I'm the stern older sibling for your wallet. Run any big spend past me first."))
+            : (name
+                ? fill("👋 Hey {name}! I'm Atlas, your AI financial coach.", { '{name}': name })
+                : translateUiString("👋 Hi! I'm Atlas, your AI financial coach."));
         if (income > 0) {
-            opener += ` You're working with ${sym}${income.toFixed(0)}/month.`;
+            opener += ' ' + fill("You're working with {amount}/month.", { '{amount}': `${sym}${income.toFixed(0)}` });
         }
         if (safe > 0) {
-            opener += ` Your safe-to-spend today is ${sym}${safe.toFixed(2)}.`;
+            opener += ' ' + fill("Your safe-to-spend today is {amount}.", { '{amount}': `${sym}${safe.toFixed(2)}` });
         }
-        opener += persona === 'solon'
-            ? ` Tell me what you're eyeing and I'll tell you straight.`
-            : ` Ask me anything — budgeting, saving goals, subscriptions, or just "how am I doing?"`;
+        opener += ' ' + (persona === 'solon'
+            ? translateUiString("Tell me what you're eyeing and I'll tell you straight.")
+            : translateUiString('Ask me anything — budgeting, saving goals, subscriptions, or just "how am I doing?"'));
 
         const openerMsg: Message = {
             id: `opener-${currentConversationId}`,
@@ -1746,7 +1745,7 @@ export default function Chat() {
             <View style={styles.inputContainer}>
                 <TextInput
                     style={[styles.input, (isPro === false && atlasRemaining === 0) && styles.inputLocked]}
-                    placeholder={isPro === false && atlasRemaining === 0 ? "Upgrade to Pro to keep chatting →" : "Ask Stash AI..."}
+                    placeholder={translateUiString(isPro === false && atlasRemaining === 0 ? "Upgrade to Pro to keep chatting →" : "Ask Stash AI...")}
                     placeholderTextColor={isPro === false && atlasRemaining === 0 ? "#EF4444" : "#666666"}
                     value={inputText}
                     onChangeText={setInputText}

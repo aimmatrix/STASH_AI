@@ -19,6 +19,7 @@ import { IE_TAX } from './data/ie';
 import { IT_TAX } from './data/it';
 import { NG_TAX } from './data/ng';
 import { NL_TAX } from './data/nl';
+import { OM_TAX } from './data/om';
 import { TR_TAX } from './data/tr';
 import { US_TAX } from './data/us';
 import type { RegionTaxModel } from './types';
@@ -29,6 +30,7 @@ const DIRECT_MODELS: Record<string, RegionTaxModel> = {
   CA: CA_TAX,
   NG: NG_TAX,
   AE: AE_TAX,
+  OM: OM_TAX,
   TR: TR_TAX,
 };
 
@@ -110,5 +112,5 @@ export function hasRegionTaxModel(code: string | null | undefined): boolean {
 
 /** All models, for tests / knowledge generation. */
 export const ALL_REGION_MODELS: RegionTaxModel[] = [
-  US_TAX, CA_TAX, NG_TAX, AE_TAX, TR_TAX, DE_TAX, FR_TAX, IE_TAX, ES_TAX, NL_TAX, IT_TAX,
+  US_TAX, CA_TAX, NG_TAX, AE_TAX, OM_TAX, TR_TAX, DE_TAX, FR_TAX, IE_TAX, ES_TAX, NL_TAX, IT_TAX,
 ];

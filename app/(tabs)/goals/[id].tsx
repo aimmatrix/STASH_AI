@@ -2,21 +2,10 @@ import BottomSheet, { BottomSheetScrollView, BottomSheetTextInput } from '@gorho
 import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { ArrowDownToLine, Check, ChevronLeft, Copy, Crown, MessageSquare, Share2, UserMinus, Users } from 'lucide-react-native';
+import { ArrowDownToLine, Check, ChevronLeft, Copy, Crown, LogOut, MessageSquare, Share2, Trash2, UserMinus, Users } from 'lucide-react-native';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-    ActivityIndicator,
-    Alert,
-    Keyboard,
-    Platform,
-    Pressable,
-    RefreshControl,
-    ScrollView,
-    Share,
-    StyleSheet,
-    Text,
-    View,
-} from 'react-native';
+import { ActivityIndicator, Alert, Keyboard, Platform, Pressable, RefreshControl, ScrollView, Share, StyleSheet, View } from 'react-native';
+import { Text } from '../../../components/Text';
 // NOTE (bug-244): no nested GestureHandlerRootView — see app/(tabs)/index.tsx.
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { GoalWithdrawModal, type GoalWithdrawModalRef } from '../../../components/GoalWithdrawModal';
@@ -267,7 +256,7 @@ export default function GoalDetailDispatcher() {
     }
 
     if (variant === 'personal') {
-        return <PersonalGoalDetailScreen goalId={id!} onBack={() => router.back()} />;
+        return <PersonalGoalDetailScreen goalId={id!} onBack={() => router.replace('/(tabs)/goals')} />;
     }
 
     return <SharedGoalDetailScreen />;
@@ -390,11 +379,11 @@ function SharedGoalDetailScreen() {
             if (error || !data || data.error) {
                 if (data?.error === 'not_a_member') {
                     Alert.alert('Access Denied', 'You are not a member of this goal.');
-                    router.back();
+                    router.replace('/(tabs)/goals');
                     return;
                 }
                 Alert.alert('Error', 'Could not load goal details.');
-                router.back();
+                router.replace('/(tabs)/goals');
                 return;
             }
 
@@ -404,7 +393,7 @@ function SharedGoalDetailScreen() {
             setCallerIsCreator(data.caller_is_creator);
         } catch {
             Alert.alert('Error', 'Could not load goal details.');
-            router.back();
+            router.replace('/(tabs)/goals');
         } finally {
             setLoading(false);
             setRefreshing(false);
@@ -499,6 +488,68 @@ function SharedGoalDetailScreen() {
         );
     };
 
+    // Creator-only: delete the whole shared goal. The DB cascade removes the
+    // group chat, contributors, invites and journals for every member.
+    const handleDeleteGoal = () => {
+        if (!goal || !user) return;
+        Alert.alert(
+            'Delete goal?',
+            `Delete "${goal.name}" for everyone? This removes the goal, its group chat, all contributions and invites for every member. This cannot be undone.`,
+            [
+                { text: 'Cancel', style: 'cancel' },
+                {
+                    text: 'Delete',
+                    style: 'destructive',
+                    onPress: async () => {
+                        // user_id match keeps this owner-only (mirrors RLS + useGoals.deleteGoal).
+                        const { error } = await supabase
+                            .from('goals')
+                            .delete()
+                            .eq('id', goal.id)
+                            .eq('user_id', user.id);
+                        if (error) {
+                            Alert.alert('Could not delete', error.message || 'Please try again.');
+                            return;
+                        }
+                        emitGoalsChanged({ reason: 'deleted', goalId: goal.id });
+                        router.replace('/(tabs)/goals');
+                    },
+                },
+            ],
+        );
+    };
+
+    // Member-only: leave a shared goal you didn't create. Removes just your own
+    // goal_contributors row (allowed by the goal_contributors DELETE policy:
+    // user_id = auth.uid()). The goal and your past contributions remain.
+    const handleLeaveGoal = () => {
+        if (!goal || !user) return;
+        Alert.alert(
+            'Leave goal?',
+            `Leave "${goal.name}"? You'll stop seeing this goal and its group chat. Your past contributions stay in the history, and the goal isn't deleted.`,
+            [
+                { text: 'Cancel', style: 'cancel' },
+                {
+                    text: 'Leave',
+                    style: 'destructive',
+                    onPress: async () => {
+                        const { error } = await supabase
+                            .from('goal_contributors')
+                            .delete()
+                            .eq('goal_id', goal.id)
+                            .eq('user_id', user.id);
+                        if (error) {
+                            Alert.alert('Could not leave', error.message || 'Please try again.');
+                            return;
+                        }
+                        emitGoalsChanged({ reason: 'membership_changed', goalId: goal.id });
+                        router.replace('/(tabs)/goals');
+                    },
+                },
+            ],
+        );
+    };
+
     const handleAddContribution = async () => {
         const sourceAmt = parseFloat(amount);
         if (isNaN(sourceAmt) || sourceAmt <= 0) {
@@ -586,6 +637,9 @@ function SharedGoalDetailScreen() {
             await supabase.from('transactions').insert({
                 user_id: user.id,
                 amount: -Math.abs(walletDebitAmount),
+                // type drives update_balance_on_transaction — without it the
+                // contribution never debits current_account_balance.
+                type: 'expense',
                 merchant: `Contributed to ${goal.name}`,
                 category: 'Goal',
                 created_at: new Date().toISOString(),
@@ -738,7 +792,7 @@ function SharedGoalDetailScreen() {
 
                 {/* ── Header ── */}
                 <View style={styles.header}>
-                    <Pressable style={styles.backBtn} onPress={() => router.back()} accessibilityRole="button" accessibilityLabel="Go back">
+                    <Pressable style={styles.backBtn} onPress={() => router.replace('/(tabs)/goals')} accessibilityRole="button" accessibilityLabel="Go back">
                         <ChevronLeft color="#FFFFFF" size={28} />
                     </Pressable>
                     <View style={styles.headerCenter}>
@@ -992,6 +1046,32 @@ function SharedGoalDetailScreen() {
                                     );
                                 })}
                             </View>
+                        )}
+                    </View>
+
+                    {/* Danger zone — creator can delete the whole goal; a member
+                        who didn't create it can leave instead. */}
+                    <View style={styles.dangerZone}>
+                        {callerIsCreator ? (
+                            <Pressable
+                                style={styles.dangerBtn}
+                                onPress={handleDeleteGoal}
+                                accessibilityRole="button"
+                                accessibilityLabel={`Delete ${goal.name}`}
+                            >
+                                <Trash2 color="#EF4444" size={18} />
+                                <Text style={styles.dangerBtnText}>Delete goal</Text>
+                            </Pressable>
+                        ) : (
+                            <Pressable
+                                style={styles.dangerBtn}
+                                onPress={handleLeaveGoal}
+                                accessibilityRole="button"
+                                accessibilityLabel={`Leave ${goal.name}`}
+                            >
+                                <LogOut color="#EF4444" size={18} />
+                                <Text style={styles.dangerBtnText}>Leave goal</Text>
+                            </Pressable>
                         )}
                     </View>
 
@@ -1459,6 +1539,35 @@ function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: 
         [viewerCurrency],
     );
 
+    // Personal goals are always single-owner, so the viewer can always delete.
+    const handleDeleteGoal = () => {
+        if (!goalRow || !user) return;
+        Alert.alert(
+            'Delete goal?',
+            `Delete "${goalRow.name}"? This removes the goal and its saved-entry history. This cannot be undone.`,
+            [
+                { text: 'Cancel', style: 'cancel' },
+                {
+                    text: 'Delete',
+                    style: 'destructive',
+                    onPress: async () => {
+                        const { error } = await supabase
+                            .from('goals')
+                            .delete()
+                            .eq('id', goalRow.id)
+                            .eq('user_id', user.id);
+                        if (error) {
+                            Alert.alert('Could not delete', error.message || 'Please try again.');
+                            return;
+                        }
+                        emitGoalsChanged({ reason: 'deleted', goalId: goalRow.id });
+                        onBack();
+                    },
+                },
+            ],
+        );
+    };
+
     // Active (un-withdrawn) contributions shown inline in the saved-entries list.
     const activeContributions = useMemo(
         () => contributions.filter((c) => (c.amount || 0) - (c.withdrawn_amount || 0) > 0),
@@ -1699,6 +1808,19 @@ function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: 
                                 })}
                             </View>
                         )}
+                    </View>
+
+                    {/* Danger zone — owner-only delete (personal goals are single-owner). */}
+                    <View style={styles.dangerZone}>
+                        <Pressable
+                            style={styles.dangerBtn}
+                            onPress={handleDeleteGoal}
+                            accessibilityRole="button"
+                            accessibilityLabel={`Delete ${goalRow.name}`}
+                        >
+                            <Trash2 color="#EF4444" size={18} />
+                            <Text style={styles.dangerBtnText}>Delete goal</Text>
+                        </Pressable>
                     </View>
 
                     <View style={{ height: 40 }} />
@@ -2158,6 +2280,27 @@ const styles = StyleSheet.create({
     },
     removeBtn: {
         marginTop: -2,
+    },
+    // Danger zone (delete / leave goal)
+    dangerZone: {
+        marginTop: 24,
+        marginBottom: 4,
+    },
+    dangerBtn: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 8,
+        paddingVertical: 14,
+        borderRadius: 12,
+        borderWidth: 1,
+        borderColor: '#EF444455',
+        backgroundColor: '#EF44441A',
+    },
+    dangerBtnText: {
+        fontSize: 15,
+        color: '#EF4444',
+        fontFamily: 'Inter_600SemiBold',
     },
     // History
     emptyHistory: {

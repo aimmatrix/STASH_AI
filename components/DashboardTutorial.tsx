@@ -1,12 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import React, { useEffect, useRef, useState } from 'react';
-import {
-    PanResponder,
-    Pressable,
-    StyleSheet,
-    Text,
-    View,
-} from 'react-native';
+import { PanResponder, Pressable, StyleSheet, View } from 'react-native';
+import { Text } from './Text';
 import Animated, {
     FadeIn,
     FadeOut,

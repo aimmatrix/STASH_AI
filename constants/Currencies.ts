@@ -41,6 +41,17 @@ export const SUPPORTED_CURRENCIES = {
         locale: 'tr-TR',
         name: 'Turkish Lira',
     },
+    // Omani Rial is a 3-decimal currency (1 rial = 1000 baisa). formatMoney uses
+    // Intl.NumberFormat, which derives the 3 fraction digits from the ISO 4217
+    // definition automatically, so it formats correctly regardless of locale —
+    // never assume 2 decimals for OMR. Locale mirrors AED's en-* convention so an
+    // English-first UI renders Western numerals; the picker symbol is ر.ع.
+    OMR: {
+        code: 'OMR',
+        symbol: 'ر.ع.',
+        locale: 'en-OM',
+        name: 'Omani Rial',
+    },
 } as const;
 
 export type CurrencyCode = keyof typeof SUPPORTED_CURRENCIES;
@@ -53,16 +64,40 @@ export function isBankLinkSupported(code: string): boolean {
     return BANK_LINK_CURRENCIES.has(code as CurrencyCode);
 }
 
-// Shared regions list — used in onboarding and profile
-export const REGIONS = [
-    { label: '🇬🇧  United Kingdom', value: 'United Kingdom', currency: SUPPORTED_CURRENCIES.GBP },
-    { label: '🇪🇺  Europe',         value: 'Europe',         currency: SUPPORTED_CURRENCIES.EUR },
-    { label: '🇺🇸  United States',  value: 'United States',  currency: SUPPORTED_CURRENCIES.USD },
-    { label: '🇨🇦  Canada',         value: 'Canada',         currency: SUPPORTED_CURRENCIES.CAD },
-    { label: '🇳🇬  Nigeria',        value: 'Nigeria',        currency: SUPPORTED_CURRENCIES.NGN },
-    { label: '🇦🇪  UAE',            value: 'UAE',            currency: SUPPORTED_CURRENCIES.AED },
-    { label: '🇹🇷  Turkey',         value: 'Turkey',         currency: SUPPORTED_CURRENCIES.TRY },
+// Shared COUNTRY list — used in onboarding and the profile country picker.
+//
+// Formerly "REGIONS"; renamed because these are COUNTRIES, not regions. The old
+// single "Europe" entry (a region, not a country) is expanded into the eurozone
+// countries we model individually, so every option is a real country. Each entry
+// carries `code` — the ISO 3166-1 alpha-2 / region code persisted to
+// profiles.region_code, which drives the tax jurisdiction. The 6 EU countries all
+// use EUR; persisting their specific code (DE/FR/…) gives a country-accurate tax
+// card (the legacy 'EU' sentinel still resolves to the Europe picker for existing
+// users). REGIONS is kept as a backward-compatible alias.
+export const COUNTRIES = [
+    { label: '🇬🇧  United Kingdom', value: 'United Kingdom', code: 'GB', currency: SUPPORTED_CURRENCIES.GBP },
+    { label: '🇺🇸  United States',  value: 'United States',  code: 'US', currency: SUPPORTED_CURRENCIES.USD },
+    { label: '🇨🇦  Canada',         value: 'Canada',         code: 'CA', currency: SUPPORTED_CURRENCIES.CAD },
+    { label: '🇩🇪  Germany',        value: 'Germany',        code: 'DE', currency: SUPPORTED_CURRENCIES.EUR },
+    { label: '🇫🇷  France',         value: 'France',         code: 'FR', currency: SUPPORTED_CURRENCIES.EUR },
+    { label: '🇮🇪  Ireland',        value: 'Ireland',        code: 'IE', currency: SUPPORTED_CURRENCIES.EUR },
+    { label: '🇪🇸  Spain',          value: 'Spain',          code: 'ES', currency: SUPPORTED_CURRENCIES.EUR },
+    { label: '🇳🇱  Netherlands',    value: 'Netherlands',    code: 'NL', currency: SUPPORTED_CURRENCIES.EUR },
+    { label: '🇮🇹  Italy',          value: 'Italy',          code: 'IT', currency: SUPPORTED_CURRENCIES.EUR },
+    { label: '🇳🇬  Nigeria',        value: 'Nigeria',        code: 'NG', currency: SUPPORTED_CURRENCIES.NGN },
+    { label: '🇦🇪  UAE',            value: 'UAE',            code: 'AE', currency: SUPPORTED_CURRENCIES.AED },
+    { label: '🇹🇷  Turkey',         value: 'Turkey',         code: 'TR', currency: SUPPORTED_CURRENCIES.TRY },
+    { label: '🇴🇲  Oman',           value: 'Oman',           code: 'OM', currency: SUPPORTED_CURRENCIES.OMR },
 ] as const;
+
+/** @deprecated Use COUNTRIES — kept as an alias so existing imports keep working. */
+export const REGIONS = COUNTRIES;
+
+/** Look up a country entry by its stored display value (profiles.region). */
+export function countryByValue(value: string | null | undefined) {
+    if (!value) return undefined;
+    return COUNTRIES.find((c) => c.value === value);
+}
 
 /** Region-aware currency for UK-specific surfaces (monthly review, strategic audit). */
 export function getReviewCurrencyCode(walletCurrency: CurrencyCode, isUk: boolean): CurrencyCode {
@@ -82,6 +117,7 @@ export const CURRENCY_TO_REGION_CODE: Record<CurrencyCode, string> = {
     NGN: 'NG',
     AED: 'AE',
     TRY: 'TR',
+    OMR: 'OM',
 };
 
 /** ISO/sentinel region code for a supported currency (null if unknown). */
@@ -89,6 +125,13 @@ export function regionCodeForCurrency(code: string | null | undefined): string |
     if (!code) return null;
     return CURRENCY_TO_REGION_CODE[code as CurrencyCode] ?? null;
 }
+
+// Decimal places for a currency's minor unit (ISO 4217). Every supported currency
+// uses 2 except the Omani Rial (OMR), which uses 3 (1 rial = 1000 baisa). Pass this
+// to any formatter that caps fraction digits so OMR is not silently truncated to 2 —
+// and setting it explicitly also avoids depending on the JS engine's ICU data to
+// infer the 3-decimal default at runtime (relevant on React Native / Hermes).
+export const currencyFractionDigits = (code: string): number => (code === 'OMR' ? 3 : 2);
 
 // Intl.NumberFormat construction is surprisingly expensive (locale data lookup
 // + option parsing). formatMoney is called for every money string in every list
@@ -99,18 +142,29 @@ const getCurrencyFormatter = (locale: string, currency: string): Intl.NumberForm
     const key = `${locale}|${currency}`;
     let formatter = _formatterCache.get(key);
     if (!formatter) {
-        formatter = new Intl.NumberFormat(locale, { style: 'currency', currency });
+        // Set fraction digits explicitly (per ISO 4217 minor unit) so OMR renders
+        // its 3 decimals regardless of the engine's ICU data. Pure function of
+        // currency, so the (locale, currency) cache key stays correct.
+        const digits = currencyFractionDigits(currency);
+        formatter = new Intl.NumberFormat(locale, {
+            style: 'currency',
+            currency,
+            minimumFractionDigits: digits,
+            maximumFractionDigits: digits,
+        });
         _formatterCache.set(key, formatter);
     }
     return formatter;
 };
 
 export const formatMoney = (amount: number, currencyCode: CurrencyCode) => {
+    // Guard against non-finite input (NaN/Infinity) so no caller can render "£NaN".
+    const safeAmount = Number.isFinite(amount) ? amount : 0;
     const config = SUPPORTED_CURRENCIES[currencyCode];
 
     if (!config) {
-        return getCurrencyFormatter('en-US', 'USD').format(amount);
+        return getCurrencyFormatter('en-US', 'USD').format(safeAmount);
     }
 
-    return getCurrencyFormatter(config.locale, config.code).format(amount);
+    return getCurrencyFormatter(config.locale, config.code).format(safeAmount);
 };

@@ -1,6 +1,7 @@
 import { Check, Pause, Scale, X } from 'lucide-react-native';
 import React from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, View } from 'react-native';
+import { Text } from './Text';
 import type { SolonVerdictData } from '../lib/solon/verdictTypes';
 
 interface SolonVerdictCardProps {

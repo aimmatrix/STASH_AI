@@ -1,6 +1,7 @@
 import { Flame, Snowflake } from 'lucide-react-native';
 import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, LayoutAnimation, Platform, Pressable, ScrollView, StyleSheet, Text, UIManager, View } from 'react-native';
+import { ActivityIndicator, LayoutAnimation, Platform, Pressable, ScrollView, StyleSheet, UIManager, View } from 'react-native';
+import { Text } from './Text';
 import { invokeAuthedFunction } from '../lib/functionAuth';
 import { useProStatus } from '../context/ProStatusContext';
 import { ProGate } from './ProGate';

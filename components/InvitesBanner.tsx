@@ -11,7 +11,8 @@
 // 10 seconds.
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AppState, AppStateStatus, Pressable, StyleSheet, Text, View } from 'react-native';
+import { AppState, AppStateStatus, Pressable, StyleSheet, View } from 'react-native';
+import { Text } from './Text';
 import { useRouter } from 'expo-router';
 import { Target, Receipt, X } from 'lucide-react-native';
 import { useAuth } from '../context/AuthContext';

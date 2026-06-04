@@ -22,7 +22,7 @@
 import type { AtlasFinancialContext } from './gemini_v2';
 import { supabase } from './supabase';
 import { isCountableSpend } from './transactionFilters';
-import { getPayCycle } from '../utils/payCycle';
+import { calculateDailySafeToSpend, getPayCycle } from '../utils/payCycle';
 import { hasIncomeEstimate, isIrregularFrequency, shouldUseStretchMode } from '../utils/paydayLogic';
 import type { CashflowSummary } from '../hooks/useCashflowSummary';
 import type { NetWorthResponse } from '../hooks/useNetWorth';
@@ -168,7 +168,7 @@ export async function buildAtlasContext(userId: string): Promise<AtlasFinancialC
         const [profileRes, potsRes, goalsRes, obligationsRes, subsRes, cardsRes, alertsRes, cashAccountsRes, debitCardsRes] = await Promise.all([
             supabase
                 .from('profiles')
-                .select('monthly_income, manual_wallet_balance, wallet_balance, currency_symbol, currency_code, region, full_name, pay_day, next_payday, working_days_only, pay_frequency, stretch_horizon_days')
+                .select('monthly_income, monthly_budget, manual_wallet_balance, wallet_balance, currency_symbol, currency_code, region, full_name, pay_day, next_payday, working_days_only, pay_frequency, stretch_horizon_days')
                 .eq('id', userId)
                 .single(),
             supabase
@@ -358,6 +358,14 @@ export async function buildAtlasContext(userId: string): Promise<AtlasFinancialC
         const totalLocked = pots?.reduce((sum, p) => sum + p.amount_locked, 0) ?? 0;
         const goalContributions = goals?.reduce((sum, g) => sum + g.current_amount, 0) ?? 0;
 
+        // Today's spend (midnight → now) — same countable-spend filter the dashboard
+        // uses, so safe-to-spend below matches the dashboard figure exactly.
+        const startOfToday = new Date(); startOfToday.setHours(0, 0, 0, 0);
+        const todaySpending = realSpend
+            .filter(t => new Date(t.created_at) >= startOfToday)
+            .reduce((sum, t) => sum + Math.abs(t.amount), 0);
+        const monthlyBudget = Number(profile?.monthly_budget) || 0;
+
         // Wallet balance (manual_wallet_balance with legacy fallback)
         const rawManual = Number(profile?.manual_wallet_balance);
         const walletBalance = (!isNaN(rawManual) && rawManual !== 0)
@@ -374,12 +382,15 @@ export async function buildAtlasContext(userId: string): Promise<AtlasFinancialC
         const stretchHorizonDays = Number((profile as any)?.stretch_horizon_days) || 30;
         const stretch = shouldUseStretchMode(profile);
 
+        // Match the dashboard's "Daily Safe to Spend" EXACTLY (useDashboardData):
+        // budget-based via calculateDailySafeToSpend for regular income, and the
+        // wallet-stretch figure for irregular income. Previously this re-derived an
+        // income-based number that diverged from what the user sees on the dashboard
+        // (often £0 when no monthly_income estimate was set) — so voice Solon quoted
+        // the wrong safe-to-spend, i.e. "wasn't connected to the daily safe to spend".
         const safeToSpend = stretch
             ? Math.max(0, (walletBalance - totalLocked) / Math.max(1, stretchHorizonDays))
-            : Math.max(
-                0,
-                (income - totalLocked - goalContributions - cycleSpent) / Math.max(1, payCycle.daysRemaining),
-            );
+            : calculateDailySafeToSpend(monthlyBudget, cycleSpent, todaySpending, payCycle.daysRemaining);
 
         // Upcoming obligations (due within 30 days)
         const todayMidnight = new Date(); todayMidnight.setHours(0, 0, 0, 0);

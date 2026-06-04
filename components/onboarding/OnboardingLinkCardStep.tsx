@@ -10,15 +10,8 @@
 
 import { CreditCard, Sparkles, X } from 'lucide-react-native';
 import { useState } from 'react';
-import {
-    ActivityIndicator,
-    Alert,
-    Modal,
-    Pressable,
-    StyleSheet,
-    Text,
-    View,
-} from 'react-native';
+import { ActivityIndicator, Alert, Modal, Pressable, StyleSheet, View } from 'react-native';
+import { Text } from '../Text';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { BankConnectError, connectTrueLayer } from '../../lib/banking/trueLayer';
 

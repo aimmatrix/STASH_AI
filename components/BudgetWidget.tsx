@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Pressable, StyleSheet, TextInput, View } from 'react-native';
+import { Text } from './Text';
 import { KeyboardDoneBar } from './KeyboardDoneBar';
 
 const INPUT_ACCESSORY_ID = 'budgetWidgetInput';

@@ -1,5 +1,6 @@
 import { LinearGradient } from 'expo-linear-gradient';
-import { StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
+import { Text } from './Text';
 
 type Variant = 'credit' | 'debit';
 type Network = 'visa' | 'mastercard' | 'amex' | 'other';

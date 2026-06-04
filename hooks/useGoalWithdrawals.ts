@@ -216,6 +216,7 @@ export function useGoalWithdrawals(goalId: string | null | undefined) {
             const { error: txError } = await supabase.from('transactions').insert({
                 user_id: user.id,
                 amount: -Math.abs(amount),
+                type: 'expense', // money leaving the wallet into the goal → debit balance
                 merchant: `Saved to ${meta.name || 'Goal'}`,
                 category: 'Goal',
                 created_at: new Date().toISOString(),
@@ -277,6 +278,7 @@ export function useGoalWithdrawals(goalId: string | null | undefined) {
             const { error: txError } = await supabase.from('transactions').insert({
                 user_id: user.id,
                 amount: Math.abs(refunded),
+                type: 'income', // money returning to the wallet → credit balance
                 merchant: `Refunded from ${meta.name || 'Goal'}`,
                 category: 'Goal',
                 created_at: new Date().toISOString(),
@@ -335,6 +337,7 @@ export function useGoalWithdrawals(goalId: string | null | undefined) {
                 const { error: txError } = await supabase.from('transactions').insert({
                     user_id: user.id,
                     amount: Math.abs(refunded),
+                    type: 'income', // money returning to the wallet → credit balance
                     merchant: `Refunded from ${meta.name || 'Goal'}`,
                     category: 'Goal',
                     created_at: new Date().toISOString(),
@@ -389,6 +392,7 @@ export function useGoalWithdrawals(goalId: string | null | undefined) {
             const { error: txError } = await supabase.from('transactions').insert({
                 user_id: user.id,
                 amount: Math.abs(refunded),
+                type: 'income', // money returning to the wallet → credit balance
                 merchant: `Refunded from ${meta.name || 'Shared goal'}`,
                 category: 'Goal',
                 created_at: new Date().toISOString(),
@@ -444,6 +448,7 @@ export function useGoalWithdrawals(goalId: string | null | undefined) {
                 const { error: txError } = await supabase.from('transactions').insert({
                     user_id: user.id,
                     amount: Math.abs(refunded),
+                    type: 'income', // money returning to the wallet → credit balance
                     merchant: `Refunded from ${meta.name || 'Shared goal'}`,
                     category: 'Goal',
                     created_at: new Date().toISOString(),

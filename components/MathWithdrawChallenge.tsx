@@ -1,12 +1,6 @@
 import { useCallback, useRef, useState } from 'react';
-import {
-    Animated,
-    Pressable,
-    StyleSheet,
-    Text,
-    TextInput,
-    View,
-} from 'react-native';
+import { Animated, Pressable, StyleSheet, TextInput, View } from 'react-native';
+import { Text } from './Text';
 import { generateMathChallenge } from '../lib/withdrawalReasons';
 
 const MAX_WRONG = 3;

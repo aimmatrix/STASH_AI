@@ -1,21 +1,8 @@
 import * as Haptics from 'expo-haptics';
 import { Check, ChevronDown, X } from 'lucide-react-native';
 import React, { useEffect, useState } from 'react';
-import {
-    ActivityIndicator,
-    FlatList,
-    Keyboard,
-    KeyboardAvoidingView,
-    Modal,
-    Platform,
-    Pressable,
-    ScrollView,
-    StyleSheet,
-    Switch,
-    Text,
-    TextInput,
-    View
-} from 'react-native';
+import { ActivityIndicator, FlatList, Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Switch, TextInput, View } from 'react-native';
+import { Text } from './Text';
 import { KeyboardDoneBar } from './KeyboardDoneBar';
 import { useAuth } from '../context/AuthContext';
 import { supabase } from '../lib/supabase';

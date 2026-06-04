@@ -32,6 +32,8 @@ interface ParticleOrbProps {
     size?: number;
     /** ms per full revolution (default 14000). Lower = faster spin. */
     spinDuration?: number;
+    /** Respect Reduce Motion: drop the continuous spin + shimmer for a calm glow. */
+    reduceMotion?: boolean;
 }
 
 interface UnitPoint { x: number; y: number; z: number; phase: number }
@@ -59,6 +61,7 @@ export function ParticleOrb({
     energy = 0,
     size = 1,
     spinDuration = 14000,
+    reduceMotion = false,
 }: ParticleOrbProps) {
     const points = useMemo(() => generateUnitPoints(NUM_PARTICLES), []);
     const rotation = useSharedValue(0);
@@ -66,6 +69,14 @@ export function ParticleOrb({
     const shimmer = useSharedValue(0);
 
     useEffect(() => {
+        if (reduceMotion) {
+            // Reduce Motion: no continuous spin/shimmer. Assigning a value cancels
+            // any running animation; the orb settles into a fixed, calm pose and
+            // still breathes gently via `energy`.
+            rotation.value = 0;
+            shimmer.value = 0;
+            return;
+        }
         rotation.value = withRepeat(
             withTiming(Math.PI * 2, { duration: spinDuration, easing: Easing.linear }),
             -1,
@@ -76,7 +87,7 @@ export function ParticleOrb({
             -1,
             false,
         );
-    }, [rotation, shimmer, spinDuration]);
+    }, [rotation, shimmer, spinDuration, reduceMotion]);
 
     useEffect(() => {
         energyV.value = withTiming(energy, { duration: 220, easing: Easing.out(Easing.quad) });

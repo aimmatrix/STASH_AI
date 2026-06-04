@@ -1,0 +1,11 @@
+-- Allow users to update their own profiles.language.
+--
+-- profiles uses COLUMN-LEVEL UPDATE grants for the `authenticated` role (the
+-- username / nickname / avatar columns are intentionally excluded — see the
+-- lock_username_columns migrations). A column added later is NOT covered by an
+-- existing column-level grant, so profiles.language (added in 20260603160031)
+-- could not be written by the client: it failed with
+--   ERROR: permission denied for table profiles
+-- Grant UPDATE on ONLY the language column (a blanket GRANT UPDATE would also
+-- re-expose the deliberately-locked username/nickname/avatar columns).
+GRANT UPDATE (language) ON public.profiles TO authenticated;

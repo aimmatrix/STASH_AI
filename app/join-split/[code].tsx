@@ -7,14 +7,8 @@
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { ArrowLeft, CheckCircle2, XCircle } from 'lucide-react-native';
 import { useEffect, useState } from 'react';
-import {
-    ActivityIndicator,
-    Alert,
-    Pressable,
-    StyleSheet,
-    Text,
-    View,
-} from 'react-native';
+import { ActivityIndicator, Alert, Pressable, StyleSheet, View } from 'react-native';
+import { Text } from '../../components/Text';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import {
     formatSplitAmount,
@@ -154,7 +148,7 @@ export default function JoinSplitScreen() {
                     <View style={styles.center}>
                         <Text style={styles.title}>Bill not found</Text>
                         <Text style={styles.subtitle}>
-                            The code <Text style={styles.code}>{String(code).toUpperCase()}</Text> doesn\'t match an open bill. Double-check the link or ask the creator.
+                            The code <Text style={styles.code}>{String(code).toUpperCase()}</Text> doesn't match an open bill. Double-check the link or ask the creator.
                         </Text>
                     </View>
                 ) : (

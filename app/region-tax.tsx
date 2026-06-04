@@ -1,17 +1,8 @@
 import { Stack, useRouter } from 'expo-router';
 import { ArrowLeft, BadgeCheck, Calculator, ExternalLink, Info, ReceiptText } from 'lucide-react-native';
 import React, { useEffect, useMemo, useState } from 'react';
-import {
-  KeyboardAvoidingView,
-  Linking,
-  Platform,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from 'react-native';
+import { KeyboardAvoidingView, Linking, Platform, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import { Text } from '../components/Text';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { RegionTaxAiButton } from '../components/RegionTaxAiButton';
 import { SUPPORTED_CURRENCIES } from '../constants/Currencies';
@@ -137,11 +128,11 @@ export default function RegionTaxScreen() {
             <View style={styles.headerIcon}>
               <Info size={22} color="#94A3B8" strokeWidth={1.8} />
             </View>
-            <Text style={styles.unsupportedTitle}>Not available for your region</Text>
+            <Text style={styles.unsupportedTitle}>Not available for your country</Text>
             <Text style={styles.unsupportedBody}>
               {isUk
                 ? 'The UK has its own dedicated tax helper. Open it from the dashboard to estimate Income Tax, National Insurance and student loans.'
-                : "We don't yet have an official tax model for your region. We're adding more jurisdictions over time."}
+                : "We don't yet have an official tax model for your country. We're adding more countries over time."}
             </Text>
             <Pressable
               onPress={() => router.back()}

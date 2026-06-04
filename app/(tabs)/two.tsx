@@ -2,14 +2,8 @@
 // This tab is hidden from the tab bar via _layout.tsx (href: null)
 import { Lightbulb, Plus, Target } from 'lucide-react-native';
 import { useEffect, useRef, useState } from 'react';
-import {
-    ActivityIndicator,
-    Pressable,
-    ScrollView,
-    StyleSheet,
-    Text,
-    View,
-} from 'react-native';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Text } from '../../components/Text';
 import BottomSheet from '@gorhom/bottom-sheet';
 // NOTE (bug-244): no nested GestureHandlerRootView — see app/(tabs)/index.tsx.
 import { useSafeAreaInsets } from 'react-native-safe-area-context';

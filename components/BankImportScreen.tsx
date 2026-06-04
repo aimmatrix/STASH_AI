@@ -5,17 +5,8 @@ import * as FileSystem from 'expo-file-system/legacy';
 import LottieView from 'lottie-react-native';
 import { AlertTriangle, ChevronDown, FileText, Lightbulb, Lock, Plus, Sparkles, Trash2, UploadCloud } from 'lucide-react-native';
 import React, { useEffect, useRef, useState } from 'react';
-import {
-    ActivityIndicator,
-    Alert,
-    Platform,
-    Pressable,
-    ScrollView,
-    StyleSheet,
-    Switch,
-    Text,
-    View
-} from 'react-native';
+import { ActivityIndicator, Alert, Platform, Pressable, ScrollView, StyleSheet, Switch, View } from 'react-native';
+import { Text } from './Text';
 import { formatMoney } from '../constants/Currencies';
 import { useAuth } from '../context/AuthContext';
 import { useCurrency } from '../context/CurrencyContext';
@@ -26,6 +17,10 @@ import { notifySubscriptionsChanged } from '../lib/subscriptionEvents';
 import { supabase } from '../lib/supabase';
 import { invokeAuthedFunction } from '../lib/functionAuth';
 import { resolveBillingSchedule } from '../lib/importBillingSchedule';
+import { collectImportDuplicates, type DuplicateSubscriptionGroup } from '../lib/duplicateSubscriptions';
+import { auditFromCategoryAverages, buildBudgetFromAudit } from '../lib/spendingAudit';
+import type { StashBudgetResponse } from '../lib/aiService';
+import { CATEGORY_NAMES } from '../constants/Categories';
 import { StatementAccountPicker, type ImportableBankAccount } from './StatementAccountPicker';
 
 interface SubscriptionMatch {
@@ -36,6 +31,21 @@ interface SubscriptionMatch {
     last_transaction_date?: string | null;
     /** YYYY-MM-DD of the projected next charge (rolled forward by one cycle). */
     next_due_date?: string | null;
+    /** Day-of-month the server says the merchant charges on, when known. */
+    billing_day?: number | null;
+    /** Server-detected count of same-merchant charges merged into this row. */
+    duplicate_count?: number | null;
+    // ── Resolved at analysis time so the review sheet can show the real date ──
+    /** Real charge day-of-month (1-31). */
+    billingDay?: number;
+    /** YYYY-MM-DD of the next billing date relative to today. */
+    nextBillingDate?: string;
+    /** True when this period's charge already went out (rolled to next period). */
+    alreadyPassedThisPeriod?: boolean;
+    /** YYYY-MM-DD of the already-passed charge, if any. */
+    lastOccurrenceDate?: string | null;
+    /** User opted to also log the already-passed charge into their history. */
+    includePassedCharge?: boolean;
     keep: boolean;
 }
 
@@ -65,6 +75,27 @@ const BUCKET_LABELS: Record<BucketKey, string> = {
 };
 
 const MAX_FILES = 3;
+
+// Canonical spend categories that make up a budget. Savings is a goal/target,
+// not a spending ceiling, so it never becomes a category_budgets card — and
+// monthly_budget (needs + wants) already excludes it.
+const SPENDABLE_BUDGET_CATEGORIES = CATEGORY_NAMES.filter((c) => c !== 'Savings' && c !== 'Income');
+
+/**
+ * Convert a grounded StashBudgetResponse (lib/spendingAudit) into the
+ * {total, categories} bucket shape the import preview and persistence use.
+ */
+function stashBudgetToBuckets(b: StashBudgetResponse): BudgetLimits {
+    const section = (s: { amount: number; breakdown: { category: string; amount: number }[] }) => ({
+        total: Math.round(Number(s?.amount) || 0),
+        categories: Object.fromEntries(
+            (s?.breakdown || [])
+                .filter((x) => (Number(x.amount) || 0) > 0)
+                .map((x) => [x.category, Math.round(Number(x.amount) || 0)]),
+        ),
+    });
+    return { needs: section(b.needs), wants: section(b.wants), savings: section(b.savings) };
+}
 
 const ANALYSIS_ERROR_MESSAGES = {
     401: 'Your session has expired. Please sign out and sign back in.',
@@ -126,6 +157,7 @@ export function BankImportScreen() {
     const [warnings, setWarnings] = useState<string[]>([]);
     const [expandedBucket, setExpandedBucket] = useState<BucketKey | null>(null);
     const [monthlyIncomeEstimate, setMonthlyIncomeEstimate] = useState<number>(0);
+    const [duplicateGroups, setDuplicateGroups] = useState<DuplicateSubscriptionGroup[]>([]);
     const reviewSheetRef = useRef<BottomSheet>(null);
 
     const animationTexts = [
@@ -243,6 +275,7 @@ export function BankImportScreen() {
         }
 
         setIsAnalyzing(true);
+        setDuplicateGroups([]); // clear any duplicates from a previous run
 
         try {
             // Separate PDFs from text files
@@ -328,15 +361,36 @@ export function BankImportScreen() {
             }
 
             if (data?.analysis) {
-                const subs = (data.analysis.subscriptions || []).map((s: any) => ({
-                    name: s.name,
-                    amount: s.amount,
-                    frequency: s.frequency,
-                    last_transaction_date: s.last_transaction_date ?? null,
-                    next_due_date: s.next_due_date ?? null,
-                    keep: true,
-                }));
+                const now = new Date();
+                const subs: SubscriptionMatch[] = (data.analysis.subscriptions || []).map((s: any) => {
+                    const base = {
+                        name: s.name,
+                        amount: Number.isFinite(Number(s.amount)) ? Number(s.amount) : 0,
+                        frequency: s.frequency,
+                        last_transaction_date: s.last_transaction_date ?? null,
+                        next_due_date: s.next_due_date ?? null,
+                        billing_day: typeof s.billing_day === 'number' ? s.billing_day : null,
+                        duplicate_count: typeof s.duplicate_count === 'number' ? s.duplicate_count : null,
+                    };
+                    // Resolve the real next-billing date up front so the review
+                    // sheet can show it (and the already-passed prompt) instead of
+                    // computing it silently at Apply time.
+                    const schedule = resolveBillingSchedule(base, now);
+                    return {
+                        ...base,
+                        billingDay: schedule.billingDay,
+                        nextBillingDate: schedule.nextBillingDate,
+                        alreadyPassedThisPeriod: schedule.alreadyPassedThisPeriod,
+                        lastOccurrenceDate: schedule.lastOccurrenceDate,
+                        includePassedCharge: false,
+                        keep: true,
+                    };
+                }).filter((sub: SubscriptionMatch) => Number.isFinite(sub.amount) && sub.amount > 0);
                 setSubscriptions(subs);
+
+                // Flag duplicate recurring subscriptions — within this statement
+                // and against what the user already tracks — with a heads-up.
+                void runDuplicateCheck(subs);
 
                 // Fetch user's set monthly income from profile
                 const { data: profile } = await supabase
@@ -350,43 +404,25 @@ export function BankImportScreen() {
                 // Use the user's set income if available, otherwise use AI estimate
                 const effectiveIncome = userMonthlyIncome > 0 ? userMonthlyIncome : aiIncomeEstimate;
 
-                let budget: BudgetLimits = data.analysis.suggested_budget || null;
-
-                // Cap the budget to not exceed monthly income
-                if (budget && effectiveIncome > 0) {
-                    const needsTotal = budget.needs?.total || 0;
-                    const wantsTotal = budget.wants?.total || 0;
-                    const savingsTotal = budget.savings?.total || 0;
-                    const budgetTotal = needsTotal + wantsTotal + savingsTotal;
-
-                    if (budgetTotal > effectiveIncome) {
-                        // Scale down proportionally to fit within income
-                        const scale = effectiveIncome / budgetTotal;
-                        if (budget.needs) {
-                            budget.needs.total = Math.round(needsTotal * scale);
-                            if (budget.needs.categories) {
-                                for (const key of Object.keys(budget.needs.categories)) {
-                                    budget.needs.categories[key] = Math.round(budget.needs.categories[key] * scale);
-                                }
-                            }
-                        }
-                        if (budget.wants) {
-                            budget.wants.total = Math.round(wantsTotal * scale);
-                            if (budget.wants.categories) {
-                                for (const key of Object.keys(budget.wants.categories)) {
-                                    budget.wants.categories[key] = Math.round(budget.wants.categories[key] * scale);
-                                }
-                            }
-                        }
-                        if (budget.savings) {
-                            budget.savings.total = Math.round(savingsTotal * scale);
-                            if (budget.savings.categories) {
-                                for (const key of Object.keys(budget.savings.categories)) {
-                                    budget.savings.categories[key] = Math.round(budget.savings.categories[key] * scale);
-                                }
-                            }
-                        }
-                    }
+                // Ground the server's per-category figures into a budget that
+                // actually helps instead of mirroring spend: keep essentials,
+                // trim discretionary toward a ~15% savings floor, and fit it to
+                // income (lib/spendingAudit.buildBudgetFromAudit). The raw server
+                // budget == current spend, which leaves every category at ~100%
+                // with no headroom and permanent over-budget warnings. This
+                // grounded budget is BOTH previewed here and persisted on Apply,
+                // so the review sheet and the saved budget always match.
+                const rawBudget = data.analysis.suggested_budget;
+                let budget: BudgetLimits = rawBudget || null;
+                if (rawBudget) {
+                    const averages = (['needs', 'wants', 'savings'] as const).flatMap((bucket) =>
+                        Object.entries(rawBudget[bucket]?.categories || {}).map(([category, amount]) => ({
+                            category,
+                            monthly_average: Math.round(Number(amount) || 0),
+                        })),
+                    );
+                    const audit = auditFromCategoryAverages(averages, { income: effectiveIncome });
+                    budget = stashBudgetToBuckets(buildBudgetFromAudit(audit, { currencySymbol }));
                 }
 
                 setSuggestedBudget(budget);
@@ -428,6 +464,136 @@ export function BankImportScreen() {
             copy[index].keep = !copy[index].keep;
             return copy;
         });
+    };
+
+    const togglePassedCharge = (index: number) => {
+        setSubscriptions(prev => {
+            const copy = [...prev];
+            copy[index] = { ...copy[index], includePassedCharge: !copy[index].includePassedCharge };
+            return copy;
+        });
+    };
+
+    /** Friendly short date ("Jul 1") from a YYYY-MM-DD string. */
+    const formatBillingDate = (iso?: string | null): string => {
+        if (!iso) return '';
+        const d = new Date(`${iso}T00:00:00`);
+        if (Number.isNaN(d.getTime())) return '';
+        return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+    };
+
+    /**
+     * Detect duplicate recurring subscriptions across the imported batch AND the
+     * user's already-tracked subscriptions, then surface a heads-up popup. The
+     * persistent banner in the review sheet keeps the detail visible.
+     */
+    const runDuplicateCheck = async (subs: SubscriptionMatch[]) => {
+        try {
+            let existing: { merchant?: string | null; name?: string | null; amount: number; frequency?: string | null }[] = [];
+            if (user) {
+                const { data } = await supabase
+                    .from('subscriptions')
+                    .select('merchant, amount, cycle')
+                    .eq('user_id', user.id)
+                    .eq('is_active', true);
+                existing = (data || []).map((r: any) => ({
+                    merchant: r.merchant,
+                    amount: Number(r.amount) || 0,
+                    frequency: r.cycle,
+                }));
+            }
+
+            const groups = collectImportDuplicates(
+                subs.map(s => ({
+                    name: s.name,
+                    amount: s.amount,
+                    frequency: s.frequency,
+                    duplicateCount: s.duplicate_count ?? null,
+                })),
+                existing,
+            );
+            setDuplicateGroups(groups);
+
+            if (groups.length > 0) {
+                const top = groups[0];
+                const extra = groups.length > 1
+                    ? `\n\nPlus ${groups.length - 1} more possible duplicate${groups.length - 1 > 1 ? 's' : ''} below.`
+                    : '';
+                Alert.alert(
+                    'Duplicate subscription spotted',
+                    `Hey — I noticed you have a duplicate subscription on ${top.service}. You appear to be paying for it ${top.count}× (about ${formatMoney(top.monthlyWaste, currencyCode)}/mo on the extra). Did you know?${extra}`,
+                    [{ text: 'Got it' }],
+                );
+            }
+        } catch (e) {
+            if (__DEV__) console.warn('[Import] duplicate check failed:', e);
+        }
+    };
+
+    /**
+     * Record an already-passed subscription charge into the user's account
+     * history so the app reflects the real spend. The user opted in via the
+     * review toggle, which means "this charge isn't in my history yet — add it",
+     * so we mirror the canonical subscription-charge path (lib/subscriptionBilling
+     * .processSubscriptionBilling): the insert's `type='expense'` lets the DB
+     * trigger maintain current_account_balance, and we decrement the manual
+     * wallet balances the same way so both balance systems stay in sync.
+     *
+     * Idempotent: skips when a matching charge already exists that month, so a
+     * re-import never double-charges.
+     */
+    const logPassedCharge = async (sub: SubscriptionMatch, isoDate: string) => {
+        if (!user) return;
+        const amount = Math.abs(Number(sub.amount) || 0);
+        if (amount <= 0) return;
+        try {
+            const monthStart = new Date(`${isoDate.slice(0, 7)}-01T00:00:00`);
+            const monthEnd = new Date(monthStart.getFullYear(), monthStart.getMonth() + 1, 1);
+            const { data: existingTx } = await supabase
+                .from('transactions')
+                .select('id')
+                .eq('user_id', user.id)
+                .eq('merchant', sub.name)
+                .eq('amount', -amount)
+                .gte('created_at', monthStart.toISOString())
+                .lt('created_at', monthEnd.toISOString())
+                .limit(1);
+            if (existingTx && existingTx.length > 0) return;
+
+            const { error: txError } = await supabase.from('transactions').insert({
+                user_id: user.id,
+                amount: -amount,
+                merchant: sub.name,
+                category: 'Subscriptions',
+                type: 'expense', // drives the current_account_balance trigger
+                description: `${sub.name} – subscription`,
+                is_verified: true,
+                created_at: new Date(`${isoDate}T12:00:00`).toISOString(),
+            });
+            if (txError) {
+                if (__DEV__) console.warn('[Import] logPassedCharge insert failed:', txError.message);
+                return; // don't touch the wallet if the charge wasn't recorded
+            }
+
+            // Keep the manual wallet balance in sync, exactly as the billing
+            // worker does for an auto-billed subscription.
+            const { data: profile } = await supabase
+                .from('profiles')
+                .select('manual_wallet_balance, wallet_balance')
+                .eq('id', user.id)
+                .single();
+            const current =
+                Number(profile?.manual_wallet_balance) ||
+                Number(profile?.wallet_balance) ||
+                0;
+            const next = current - amount;
+            await supabase
+                .from('profiles')
+                .update({ manual_wallet_balance: next, wallet_balance: next })
+                .eq('id', user.id);
+        } catch (e) {
+            if (__DEV__) console.warn('[Import] logPassedCharge failed:', e);
+        }
     };
 
     const handleApplyToProfile = async () => {
@@ -476,11 +642,13 @@ export function BankImportScreen() {
             //    of next month.
             if (selectedSubs.length > 0) {
                 const paymentRows = selectedSubs.map(sub => {
-                    const { nextBillingDate } = resolveBillingSchedule(sub);
+                    // Prefer the schedule resolved (and shown) at analysis time;
+                    // re-resolve only as a safety net.
+                    const nextBillingDate = sub.nextBillingDate || resolveBillingSchedule(sub).nextBillingDate;
                     return {
                         user_id: user.id,
                         name: sub.name,
-                        amount: sub.amount,
+                        amount: Number(sub.amount) || 0,
                         frequency: sub.frequency || 'monthly',
                         next_due_date: nextBillingDate,
                         source: 'ai_detected',
@@ -503,16 +671,22 @@ export function BankImportScreen() {
                 // the carousel and billing-cycle worker rely on it to roll
                 // forward future cycles correctly.
                 const subscriptionRows = selectedSubs.map(sub => {
-                    const { nextBillingDate, billingDay } = resolveBillingSchedule(sub);
+                    const resolved = (sub.nextBillingDate && sub.billingDay)
+                        ? { nextBillingDate: sub.nextBillingDate, billingDay: sub.billingDay }
+                        : resolveBillingSchedule(sub);
                     return {
                         user_id: user.id,
                         name: sub.name,
                         merchant: sub.name,
-                        amount: sub.amount,
-                        cycle: (sub.frequency === 'yearly' || sub.frequency === 'annual') ? 'yearly' : 'monthly',
+                        amount: Number(sub.amount) || 0,
+                        cycle: (sub.frequency === 'yearly' || sub.frequency === 'annual')
+                            ? 'yearly'
+                            : (sub.frequency === 'weekly' || sub.frequency === 'biweekly')
+                                ? sub.frequency
+                                : 'monthly',
                         category: 'Subscriptions',
-                        billing_day: billingDay,
-                        next_billing_date: nextBillingDate,
+                        billing_day: resolved.billingDay,
+                        next_billing_date: resolved.nextBillingDate,
                         is_active: true,
                         ...(sourceAccountId ? { source_bank_account_id: sourceAccountId } : {}),
                     };
@@ -541,6 +715,15 @@ export function BankImportScreen() {
                 }
 
                 notifySubscriptionsChanged();
+
+                // 1b. Log any already-passed charges the user opted to include,
+                //     so their account history reflects the real spend. Uses the
+                //     values shown in the review sheet for consistency.
+                for (const sub of selectedSubs) {
+                    if (sub.includePassedCharge && sub.alreadyPassedThisPeriod && sub.lastOccurrenceDate) {
+                        await logPassedCharge(sub, sub.lastOccurrenceDate);
+                    }
+                }
             }
 
             // 2. Update AI-suggested 50/30/20 budget
@@ -559,6 +742,62 @@ export function BankImportScreen() {
                 if (budgetError) {
                     console.error('Error updating budget_limits:', budgetError);
                     throw budgetError;
+                }
+
+                // Populate category_budgets — THIS is the table the dashboard and
+                // budget screen actually read; the budget_limits JSON above is
+                // not consumed by the UI. Without this the generated per-category
+                // budget never appears, so the import "does nothing".
+                //
+                // Spend categories only (needs + wants): Savings is a goal, not a
+                // spending ceiling, and monthly_budget already excludes it — a
+                // "Savings" card could never be "spent" and would skew the math.
+                // A category can appear in more than one bucket, so sum (and
+                // canonicalise casing) to avoid touching the same row twice.
+                const byCategory = new Map<string, number>();
+                for (const bucket of ['needs', 'wants'] as const) {
+                    const cats = suggestedBudget[bucket]?.categories || {};
+                    for (const [name, amount] of Object.entries(cats)) {
+                        const canon = SPENDABLE_BUDGET_CATEGORIES.find(
+                            (c) => c.toLowerCase() === String(name).trim().toLowerCase(),
+                        ) ?? String(name).trim();
+                        if (!canon || canon === 'Savings') continue;
+                        byCategory.set(canon, (byCategory.get(canon) || 0) + Math.round(Number(amount) || 0));
+                    }
+                }
+
+                const categoryRows = [...byCategory.entries()]
+                    .filter(([, limit]) => limit > 0)
+                    .map(([category_name, monthly_limit]) => ({
+                        user_id: user.id,
+                        category_name,
+                        monthly_limit,
+                    }));
+
+                // Applying an import REPLACES the spend budget (the user confirmed
+                // an override above). Prune any prior spend-category limit — and
+                // any stale Savings card — that this import doesn't set, so no
+                // orphaned cards or 80%-warnings linger for categories the user
+                // no longer budgets for. Only do this when we actually have a new
+                // budget to apply, so we never wipe the user's budget to nothing.
+                if (categoryRows.length > 0) {
+                    const keepNames = new Set(categoryRows.map((r) => r.category_name));
+                    const toDelete = [...SPENDABLE_BUDGET_CATEGORIES, 'Savings'].filter((c) => !keepNames.has(c));
+                    if (toDelete.length > 0) {
+                        await supabase
+                            .from('category_budgets')
+                            .delete()
+                            .eq('user_id', user.id)
+                            .in('category_name', toDelete);
+                    }
+
+                    const { error: catError } = await supabase
+                        .from('category_budgets')
+                        .upsert(categoryRows, { onConflict: 'user_id,category_name' });
+                    if (catError) {
+                        console.error('Error upserting category_budgets:', catError);
+                        throw catError;
+                    }
                 }
             }
 
@@ -864,6 +1103,24 @@ export function BankImportScreen() {
                 <BottomSheetScrollView contentContainerStyle={styles.sheetContent}>
                     <Text style={styles.sheetTitle}>Review Analysis</Text>
 
+                    {/* Duplicate-subscription heads-up — the same signal as the
+                        popup, kept visible so it isn't missed. */}
+                    {duplicateGroups.length > 0 && (
+                        <View style={importStyles.dupBanner}>
+                            <View style={importStyles.dupHeader}>
+                                <AlertTriangle color="#FBBF24" size={18} />
+                                <Text style={importStyles.dupTitle}>
+                                    {duplicateGroups.length === 1 ? 'Possible duplicate subscription' : 'Possible duplicate subscriptions'}
+                                </Text>
+                            </View>
+                            {duplicateGroups.map((g, i) => (
+                                <Text key={i} style={importStyles.dupText}>
+                                    • You appear to be paying for {g.service} {g.count}× — cancelling the extra could save about {formatMoney(g.monthlyWaste, currencyCode)}/mo.
+                                </Text>
+                            ))}
+                        </View>
+                    )}
+
                     {/* Subscriptions Section */}
                     <View style={styles.section}>
                         <Text style={styles.sectionTitle}>Found {subscriptions.length} Subscriptions</Text>
@@ -873,8 +1130,34 @@ export function BankImportScreen() {
                             {subscriptions.map((sub, idx) => (
                                 <View key={idx} style={styles.subItem}>
                                     <View style={styles.subInfo}>
-                                        <Text style={styles.subName}>{sub.name}</Text>
+                                        <View style={importStyles.subNameRow}>
+                                            <Text style={styles.subName}>{sub.name}</Text>
+                                            {(sub.duplicate_count ?? 0) >= 2 && (
+                                                <View style={importStyles.dupTag}>
+                                                    <Text style={importStyles.dupTagText}>×{sub.duplicate_count} duplicate</Text>
+                                                </View>
+                                            )}
+                                        </View>
                                         <Text style={styles.subAmount}>{formatMoney(sub.amount, currencyCode)} / {sub.frequency}</Text>
+                                        {!!sub.nextBillingDate && (
+                                            <Text style={importStyles.subNextDate}>
+                                                Next charge {formatBillingDate(sub.nextBillingDate)}
+                                            </Text>
+                                        )}
+                                        {sub.keep && sub.alreadyPassedThisPeriod && !!sub.lastOccurrenceDate && (
+                                            <Pressable
+                                                style={importStyles.passedRow}
+                                                onPress={() => togglePassedCharge(idx)}
+                                                hitSlop={8}
+                                            >
+                                                <View style={[importStyles.passedBox, sub.includePassedCharge && importStyles.passedBoxOn]}>
+                                                    {sub.includePassedCharge && <Text style={importStyles.passedCheck}>✓</Text>}
+                                                </View>
+                                                <Text style={importStyles.passedText}>
+                                                    {formatBillingDate(sub.lastOccurrenceDate)} charge already went out — add it to my history
+                                                </Text>
+                                            </Pressable>
+                                        )}
                                     </View>
                                     <Switch
                                         value={sub.keep}
@@ -1331,6 +1614,93 @@ const styles = StyleSheet.create({
 // Styles for the onboarding-style "Custom Stash Plan" review UI. Kept in a
 // separate StyleSheet so the section stays self-contained and easy to tweak.
 const importStyles = StyleSheet.create({
+    dupBanner: {
+        backgroundColor: 'rgba(251, 191, 36, 0.08)',
+        borderWidth: 1,
+        borderColor: 'rgba(251, 191, 36, 0.35)',
+        borderRadius: 12,
+        padding: 14,
+        marginBottom: 16,
+        gap: 6,
+    },
+    dupHeader: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 8,
+        marginBottom: 2,
+    },
+    dupTitle: {
+        color: '#FBBF24',
+        fontSize: 15,
+        fontWeight: '700',
+        fontFamily: 'Inter_600SemiBold',
+    },
+    dupText: {
+        color: '#E5E7EB',
+        fontSize: 13,
+        lineHeight: 19,
+        fontFamily: 'Inter_400Regular',
+    },
+    subNextDate: {
+        fontSize: 12,
+        color: '#9CA3AF',
+        fontFamily: 'Inter_400Regular',
+        marginTop: 4,
+    },
+    subNameRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        flexWrap: 'wrap',
+        gap: 8,
+        marginBottom: 4,
+    },
+    dupTag: {
+        backgroundColor: 'rgba(251, 191, 36, 0.15)',
+        borderWidth: 1,
+        borderColor: 'rgba(251, 191, 36, 0.45)',
+        borderRadius: 6,
+        paddingHorizontal: 7,
+        paddingVertical: 2,
+    },
+    dupTagText: {
+        color: '#FBBF24',
+        fontSize: 11,
+        fontWeight: '700',
+        fontFamily: 'Inter_600SemiBold',
+    },
+    passedRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 8,
+        marginTop: 8,
+        paddingRight: 8,
+    },
+    passedBox: {
+        width: 18,
+        height: 18,
+        borderRadius: 5,
+        borderWidth: 1.5,
+        borderColor: '#4B5563',
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    passedBoxOn: {
+        backgroundColor: '#10B981',
+        borderColor: '#10B981',
+    },
+    passedCheck: {
+        color: '#FFFFFF',
+        fontSize: 12,
+        fontWeight: '700',
+        lineHeight: 14,
+    },
+    passedText: {
+        flex: 1,
+        fontSize: 12,
+        color: '#9CA3AF',
+        fontFamily: 'Inter_400Regular',
+        lineHeight: 16,
+    },
     planGrid: {
         gap: 12,
         marginTop: 12,

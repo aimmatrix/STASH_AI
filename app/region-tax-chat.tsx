@@ -1,19 +1,8 @@
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { ArrowLeft, ExternalLink, Info, MessageCircle, Send } from 'lucide-react-native';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-    ActivityIndicator,
-    FlatList,
-    KeyboardAvoidingView,
-    Linking,
-    Platform,
-    Pressable,
-    ScrollView,
-    StyleSheet,
-    Text,
-    TextInput,
-    View,
-} from 'react-native';
+import { ActivityIndicator, FlatList, KeyboardAvoidingView, Linking, Platform, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import { Text } from '../components/Text';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ProGate } from '../components/ProGate';
 import { useProStatus } from '../context/ProStatusContext';
@@ -106,7 +95,7 @@ function UnavailableState({ onBack }: { onBack: () => void }) {
             </View>
             <View style={styles.unavailableBody}>
                 <Text style={styles.unavailableText}>
-                    The tax assistant isn&apos;t available for your region yet. We&apos;re adding more countries — check
+                    The tax assistant isn&apos;t available for your country yet. We&apos;re adding more countries — check
                     back soon.
                 </Text>
             </View>

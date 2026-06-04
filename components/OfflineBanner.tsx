@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { Animated, StyleSheet, Text, View } from 'react-native';
+import { Animated, StyleSheet, View } from 'react-native';
+import { Text } from './Text';
 import { useNetwork } from '../context/NetworkContext';
 
 export const OfflineBanner: React.FC = () => {

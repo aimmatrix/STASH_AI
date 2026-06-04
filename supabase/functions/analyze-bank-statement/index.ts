@@ -548,6 +548,59 @@ function hasRegularCadence(dates: Date[]): boolean {
     return gaps.some((gap) => (gap >= 5 && gap <= 40) || gap >= 330);
 }
 
+// Detect how many CONCURRENT subscriptions a merchant's charges represent — i.e.
+// whether the user is paying for the same service more than once.
+//
+// The reliable signal is the number of DISTINCT billing days-of-month that
+// recur, NOT the gap-based frequency: two monthly subs billed on the 5th and
+// 20th sit ~15 days apart and look "biweekly" by gap, so a frequency gate
+// misses them. A genuine weekly/biweekly sub instead DRIFTS across many
+// days-of-month, so its distinct-day count grows far past its per-month count.
+//
+// Returns the duplicate count (>= 2) for the amount cluster with the most
+// concurrent streams, or null when nothing looks duplicated.
+function detectDuplicateCount(rows: { date: Date | null; amount: number }[]): number | null {
+    // Group same-merchant charges by exact amount — duplicates share a price.
+    const byAmount = new Map<string, Date[]>();
+    for (const tx of rows) {
+        if (!tx.date) continue;
+        const key = Math.abs(tx.amount).toFixed(2);
+        const list = byAmount.get(key) ?? [];
+        list.push(tx.date);
+        byAmount.set(key, list);
+    }
+
+    let best = 0;
+    for (const dates of byAmount.values()) {
+        if (dates.length < 2) continue;
+
+        const months = new Set(dates.map((d) => `${d.getFullYear()}-${d.getMonth()}`));
+        const monthSpan = months.size;
+        const distinctDays = new Set(dates.map((d) => d.getDate())).size;
+        const maxPerMonth = Math.max(
+            ...[...months].map(
+                (m) => dates.filter((d) => `${d.getFullYear()}-${d.getMonth()}` === m).length,
+            ),
+        );
+
+        let streams: number;
+        if (monthSpan >= 2) {
+            // Across multiple months, concurrent monthly subs land on the same
+            // fixed days every month (distinctDays ≈ charges-per-month). A
+            // weekly/biweekly sub drifts, so distinctDays climbs well above that.
+            streams = distinctDays <= maxPerMonth ? maxPerMonth : 1;
+        } else {
+            // Single-month statement: 2–3 identical charges most likely mean a
+            // duplicate; 4+ identical charges in one month is a weekly sub.
+            streams = maxPerMonth >= 2 && maxPerMonth <= 3 ? maxPerMonth : 1;
+        }
+
+        if (streams >= 2) best = Math.max(best, streams);
+    }
+
+    return best >= 2 ? best : null;
+}
+
 // Format a Date as YYYY-MM-DD using LOCAL components (not UTC). Bank
 // statements are anchored in the user's locale, and using toISOString().split
 // can shift a billing day across a date-line boundary.
@@ -632,12 +685,19 @@ function buildDeterministicAnalysis(transactions: ParsedTransaction[], currencyS
             // billing day-of-month rather than defaulting to the 1st.
             let nextDueDate: string | null = null;
             let lastTxDate: string | null = null;
+            let billingDay: number | null = null;
             if (dates.length > 0) {
                 const sorted = [...dates].sort((a, b) => a.getTime() - b.getTime());
                 const last = sorted[sorted.length - 1];
                 nextDueDate = formatLocalDate(computeNextDueDate(last, frequency));
                 lastTxDate = formatLocalDate(last);
+                billingDay = last.getDate();
             }
+            // Double-subscription detection for the deterministic/CSV path. The
+            // Gemini sanitiser computes this too (further down) but never runs on
+            // CSV imports, where same-merchant charges get averaged into ONE row
+            // — so without this the client could never recover the duplicate.
+            const duplicateCount = (frequency === 'weekly' || frequency === 'biweekly') ? null : detectDuplicateCount(rows);
             return {
                 name: cleanMerchant(name).replace(/\b\w/g, (c) => c.toUpperCase()),
                 amount: Math.round(avg * 100) / 100,
@@ -647,6 +707,14 @@ function buildDeterministicAnalysis(transactions: ParsedTransaction[], currencyS
                 // billing_day; included even when next_due_date is set so the
                 // client doesn't have to reverse-engineer it from the date.
                 last_transaction_date: lastTxDate,
+                // billing_day is the REAL day-of-month the merchant charges on.
+                // Sent explicitly so the client can anchor the next-billing date
+                // even on the PDF-only path where the date strings can be null.
+                billing_day: billingDay,
+                // duplicate_count >= 2 → same merchant charged that many times in
+                // one month (collapsed into this averaged row). The client's
+                // collectImportDuplicates folds it back into a duplicate warning.
+                duplicate_count: duplicateCount,
             };
         })
         .filter((subscription): subscription is {
@@ -655,6 +723,8 @@ function buildDeterministicAnalysis(transactions: ParsedTransaction[], currencyS
             frequency: 'weekly' | 'biweekly' | 'monthly' | 'yearly';
             next_due_date: string | null;
             last_transaction_date: string | null;
+            billing_day: number | null;
+            duplicate_count: number | null;
         } => Boolean(subscription))
         .slice(0, 12);
 
@@ -974,6 +1044,8 @@ TASKS:
    - frequency ("monthly" | "yearly" | "weekly")
    - last_transaction_date: the EXACT calendar date (YYYY-MM-DD) of the most recent occurrence in the statement(s). Read it from the actual transaction row — DO NOT guess, DO NOT default to the 1st of the month.
    - next_due_date: the projected NEXT charge date (YYYY-MM-DD), computed by rolling last_transaction_date forward by one cycle (monthly = same day next month, yearly = same day next year, weekly = +7 days). PRESERVE the original day-of-month — if the user is billed on the 15th, the next_due_date must also fall on the 15th.
+   - billing_day: the day-of-month the merchant charges on (1-31), taken from last_transaction_date. For a charge on the 15th, billing_day is 15.
+   - duplicate_count: if you see the SAME service charged more than once for the same amount within a single month (e.g. two separate Netflix charges of the same price in one month — the user is paying for it twice), set this to how many concurrent copies there are (2, 3, …). Otherwise omit it or set null. Do NOT set it for a normal weekly subscription that simply bills several times a month.
 
 2. **Spending Breakdown** using 50/30/20:
    - Needs (50%): Housing, Bills, Food (groceries), Transport, Health
@@ -1000,7 +1072,7 @@ Use ONLY these category names: Food, Transport, Housing, Bills, Shopping, Entert
 RESPOND IN VALID JSON ONLY. No markdown, no code fences, no explanatory text. Keep the response compact. Exact structure:
 {
   "subscriptions": [
-    { "name": "Netflix", "amount": 15.99, "frequency": "monthly", "last_transaction_date": "2026-03-15", "next_due_date": "2026-04-15" }
+    { "name": "Netflix", "amount": 15.99, "frequency": "monthly", "last_transaction_date": "2026-03-15", "next_due_date": "2026-04-15", "billing_day": 15 }
   ],
   "suggested_budget": {
     "needs":   { "total": 0, "categories": { "Housing": 0, "Bills": 0, "Food": 0, "Transport": 0 } },
@@ -1068,7 +1140,7 @@ RESPOND IN VALID JSON ONLY. No markdown, no code fences, no explanatory text. Ke
 
 Analyze ${fileCount > 1 ? `these ${fileCount} bank statements` : 'this bank statement'} and return:
 {
-  "subscriptions": [{ "name": "", "amount": 0, "frequency": "monthly", "last_transaction_date": null, "next_due_date": null }],
+  "subscriptions": [{ "name": "", "amount": 0, "frequency": "monthly", "last_transaction_date": null, "next_due_date": null, "billing_day": null }],
   "suggested_budget": {
     "needs":   { "total": 0, "categories": { "Housing": 0, "Bills": 0, "Food": 0, "Transport": 0 } },
     "wants":   { "total": 0, "categories": { "Food": 0, "Entertainment": 0, "Shopping": 0 } },
@@ -1179,27 +1251,22 @@ ${readableText ? `\nTRANSACTION DATA:\n${readableText.slice(0, 4000)}` : ''}`;
                     // statement match — Gemini's value is at best redundant
                     // and at worst the bug we're fixing.
                     sub.next_due_date = formatLocalDate(computeNextDueDate(lastTx, cycle));
+                    // Explicit real charge day-of-month for the client resolver.
+                    sub.billing_day = lastTx.getDate();
                 }
 
                 // ── Double-subscription detection ────────────────────────────
-                // If a MONTHLY service shows 2+ charges of the SAME amount within
-                // one calendar month, the user is likely paying for it more than
-                // once (two accounts / a forgotten duplicate). Flag it so they can
-                // cancel the extra. Restricted to monthly cadence so weekly subs
-                // (legitimately ~4 charges/month) aren't false-flagged.
-                if (cycle === 'monthly' && matches && matches.length >= 2) {
-                    const perMonthSameAmount = new Map<string, number>();
-                    for (const tx of matches) {
-                        if (!tx.date) continue;
-                        const k = `${tx.date.getFullYear()}-${tx.date.getMonth()}|${Math.abs(tx.amount).toFixed(2)}`;
-                        perMonthSameAmount.set(k, (perMonthSameAmount.get(k) ?? 0) + 1);
-                    }
-                    const copies = Math.max(0, ...Array.from(perMonthSameAmount.values()));
-                    if (copies >= 2) {
+                // Flag when the user is paying for the same service more than
+                // once. Uses distinct-recurring-billing-day detection (shared
+                // helper) so two monthly subs ~15 days apart aren't dismissed as
+                // a single "biweekly" charge by the gap-based frequency.
+                if (cycle !== 'weekly' && cycle !== 'biweekly' && matches && matches.length >= 2) {
+                    const copies = detectDuplicateCount(matches);
+                    if (copies && copies >= 2) {
                         const waste = Math.round(Math.abs(Number(sub.amount) || 0) * (copies - 1));
                         (sub as Record<string, unknown>).duplicate_count = copies;
                         analysis.warnings.push(
-                            `You appear to be paying for ${sub.name} ${copies}× — ${copies} charges of the same amount in one month. Cancelling the duplicate could save about ${waste}/mo.`,
+                            `You appear to be paying for ${sub.name} ${copies}× — ${copies} charges of the same amount. Cancelling the duplicate could save about ${currencySymbol}${waste.toLocaleString()}/mo.`,
                         );
                     }
                 }

@@ -19,22 +19,8 @@ import {
     TrendingUp,
 } from 'lucide-react-native';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import {
-    ActivityIndicator,
-    Alert,
-    FlatList,
-    Keyboard,
-    KeyboardAvoidingView,
-    Linking,
-    Modal,
-    Platform,
-    Pressable,
-    ScrollView,
-    Share,
-    StyleSheet, Switch, Text,
-    TextInput,
-    View
-} from 'react-native';
+import { ActivityIndicator, Alert, FlatList, Keyboard, KeyboardAvoidingView, Linking, Modal, Platform, Pressable, ScrollView, Share, StyleSheet, Switch, TextInput, View } from 'react-native';
+import { Text } from '../../components/Text';
 import { BadgeGrid } from '../../components/achievements/BadgeGrid';
 import { AddCashModal } from '../../components/AddCashModal';
 import { ExportModal } from '../../components/ExportModal';
@@ -76,7 +62,9 @@ import { getShakeEnabled, setShakeEnabled } from '../../lib/shakePrefs';
 import { getBiometricLockEnabled, setBiometricLockEnabled } from '../../lib/biometricPrefs';
 import { LEGAL_URLS } from '../../constants/Legal';
 
-import { CURRENCY_LIST, REGIONS, formatMoney, type CurrencyCode } from '../../constants/Currencies';
+import { CURRENCY_LIST, COUNTRIES, countryByValue, formatMoney, type CurrencyCode } from '../../constants/Currencies';
+import { LANGUAGES, getLanguage } from '../../constants/i18n/languages';
+import { useLanguage } from '../../context/LanguageContext';
 
 
 const PAY_FREQUENCIES = [
@@ -136,6 +124,7 @@ export default function Profile() {
         : null;
     const { setCurrency: setCurrencyContext } = useCurrency();
     const { isUk, regionResolved } = useUserRegion();
+    const { language, setLanguage, t } = useLanguage();
     const { jurisdiction: taxJurisdiction } = useRegionTax();
     const router = useRouter();
     const [incomeAmount, setIncomeAmount] = useState('');
@@ -164,6 +153,7 @@ export default function Profile() {
 
     const [regionModalVisible, setRegionModalVisible] = useState(false);
     const [currencyModalVisible, setCurrencyModalVisible] = useState(false);
+    const [languageModalVisible, setLanguageModalVisible] = useState(false);
     const [savingRegional, setSavingRegional] = useState(false);
     const [addCashModalVisible, setAddCashModalVisible] = useState(false);
     const [exportModalVisible, setExportModalVisible] = useState(false);
@@ -478,38 +468,28 @@ export default function Profile() {
         }
 
         if (!region || !currencyCode) {
-            Alert.alert('Error', 'Please select both region and currency');
+            Alert.alert('Error', 'Please select both country and currency');
             return;
         }
 
         setSavingRegional(true);
 
         try {
-            // IMPORTANT: save `region` only here. `currency_code` / `currency_symbol`
-            // are owned by setCurrencyContext, which reads the *old* currency from
-            // the DB to offer a balance conversion. If we wrote the new currency
-            // first, oldCode would equal the new code and the conversion would be
-            // silently skipped (the bug behind "I changed region and nothing
-            // converted").
-            const { error } = await supabase
-                .from('profiles')
-                .upsert({
-                    id: user.id,
-                    region,
-                }, {
-                    onConflict: 'id'
-                });
+            // ONE combined write instead of the previous three sequential profile
+            // round-trips (region → currency → region_code). setCurrencyContext reads
+            // the OLD currency first (so the convert-balances offer still fires when
+            // the currency actually changed), then persists currency + the COUNTRY's
+            // specific region_code (e.g. 'FR' for France — overriding the generic
+            // EUR→'EU' default so eurozone countries get an accurate tax card) + the
+            // display region in a single update, and re-resolves the region tax card.
+            const selected = countryByValue(region);
+            await setCurrencyContext(currencyCode as CurrencyCode, {
+                regionCode: selected?.code,
+                region,
+            });
 
-            if (error) {
-                Alert.alert('Something went wrong', 'We couldn\'t save your regional settings. Please try again.');
-            } else {
-                // Update the global CurrencyContext: this offers the convert-all-balances
-                // prompt (when currency actually changed) and then writes the new
-                // currency_code/symbol to the profile.
-                await setCurrencyContext(currencyCode as CurrencyCode);
-                await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-                Alert.alert('Settings Updated', `Regional settings saved successfully!\nSaved: ${region} with ${currencySymbol} (${currencyCode})`);
-            }
+            await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+            Alert.alert('Settings Updated', `Country settings saved.\nSaved: ${region} with ${currencySymbol} (${currencyCode})`);
         } catch {
             Alert.alert('Error', 'An unexpected error occurred');
         } finally {
@@ -809,25 +789,25 @@ export default function Profile() {
                     <BadgeGrid achievements={achievements} />
                 </View>
 
-                {/* Regional Settings Section */}
+                {/* Country Settings Section */}
                 <View style={styles.section}>
-                    <Text style={styles.sectionTitle}>Regional Settings</Text>
+                    <Text style={styles.sectionTitle}>{t('country_settings_title')}</Text>
                     <Text style={styles.sectionDescription}>
-                        Update your region and currency preferences
+                        {t('country_settings_desc')}
                     </Text>
 
-                    {/* Region Dropdown */}
+                    {/* Country Dropdown */}
                     <View style={styles.inputGroup}>
-                        <Text style={styles.label}>Region</Text>
+                        <Text style={styles.label}>{t('label_country')}</Text>
                         <Pressable
                             style={styles.dropdown}
                             onPress={() => setRegionModalVisible(true)}
                             accessible={true}
                             accessibilityRole="button"
-                            accessibilityLabel="Select region"
+                            accessibilityLabel={t('select_country')}
                         >
                             <Text style={region ? styles.dropdownText : styles.dropdownPlaceholder}>
-                                {REGIONS.find(r => r.value === region)?.label || 'Select region'}
+                                {countryByValue(region)?.label || region || t('select_country')}
                             </Text>
                             <ChevronDown size={20} color="#888888" />
                         </Pressable>
@@ -856,14 +836,36 @@ export default function Profile() {
                         disabled={savingRegional}
                         accessible={true}
                         accessibilityRole="button"
-                        accessibilityLabel="Save regional settings"
+                        accessibilityLabel={t('save_country_settings')}
                     >
                         {savingRegional ? (
                             <ActivityIndicator color="#000000" />
                         ) : (
-                            <Text style={styles.saveButtonText}>Save Regional Settings</Text>
+                            <Text style={styles.saveButtonText}>{t('save_country_settings')}</Text>
                         )}
                     </Pressable>
+                </View>
+
+                {/* Language Section */}
+                <View style={styles.section}>
+                    <Text style={styles.sectionTitle}>{t('language_settings_title')}</Text>
+                    <Text style={styles.sectionDescription}>
+                        {t('language_settings_desc')}
+                    </Text>
+                    <View style={styles.inputGroup}>
+                        <Pressable
+                            style={styles.dropdown}
+                            onPress={() => setLanguageModalVisible(true)}
+                            accessible={true}
+                            accessibilityRole="button"
+                            accessibilityLabel={t('select_language')}
+                        >
+                            <Text style={styles.dropdownText}>
+                                {getLanguage(language).nativeName}
+                            </Text>
+                            <ChevronDown size={20} color="#888888" />
+                        </Pressable>
+                    </View>
                 </View>
 
                 {/* Found Money & Gifts Section */}
@@ -984,9 +986,9 @@ export default function Profile() {
                         accessibilityLabel="Close modal"
                     >
                         <View style={styles.modalContent}>
-                            <Text style={styles.modalTitle}>Select Region</Text>
+                            <Text style={styles.modalTitle}>{t('select_country')}</Text>
                             <FlatList
-                                data={REGIONS}
+                                data={COUNTRIES}
                                 keyExtractor={(item) => item.value}
                                 renderItem={({ item }) => (
                                     <Pressable
@@ -1039,6 +1041,48 @@ export default function Profile() {
                                     >
                                         <Text style={styles.modalOptionText}>{item.name} ({item.symbol})</Text>
                                         {currencyCode === item.code && <Check size={20} color="#10B981" />}
+                                    </Pressable>
+                                )}
+                            />
+                        </View>
+                    </Pressable>
+                </Modal>
+
+                {/* Language Modal */}
+                <Modal
+                    visible={languageModalVisible}
+                    transparent
+                    animationType="fade"
+                    onRequestClose={() => setLanguageModalVisible(false)}
+                >
+                    <Pressable
+                        style={styles.modalOverlay}
+                        onPress={() => setLanguageModalVisible(false)}
+                        accessible={true}
+                        accessibilityRole="button"
+                        accessibilityLabel="Close modal"
+                    >
+                        <View style={styles.modalContent}>
+                            <Text style={styles.modalTitle}>{t('select_language')}</Text>
+                            <FlatList
+                                data={LANGUAGES}
+                                keyExtractor={(item) => item.code}
+                                renderItem={({ item }) => (
+                                    <Pressable
+                                        style={styles.modalOption}
+                                        onPress={async () => {
+                                            setLanguageModalVisible(false);
+                                            if (item.code !== language) {
+                                                await setLanguage(item.code);
+                                                Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => { });
+                                            }
+                                        }}
+                                        accessible={true}
+                                        accessibilityRole="button"
+                                        accessibilityLabel={item.englishName}
+                                    >
+                                        <Text style={styles.modalOptionText}>{item.nativeName}  ·  {item.englishName}</Text>
+                                        {language === item.code && <Check size={20} color="#10B981" />}
                                     </Pressable>
                                 )}
                             />

@@ -27,6 +27,19 @@ export interface ReplySnapshot {
     persona: 'atlas' | 'solon' | null;
 }
 
+// One uploaded image/file riding along with a message. Files live in the
+// private `goal-chat-attachments` storage bucket, namespaced by goal id.
+export interface ChatAttachment {
+    /** Storage object path: `<goalId>/<uuid>.<ext>` — used to mint signed URLs. */
+    path: string;
+    type: 'image' | 'file';
+    name?: string | null;
+    mime?: string | null;
+    size?: number | null;   // bytes
+    width?: number | null;  // image only (aspect ratio)
+    height?: number | null; // image only
+}
+
 export interface ChatMessage {
     id: string;
     goal_id: string;
@@ -42,6 +55,8 @@ export interface ChatMessage {
     // tap-to-jump uses to find the original in the current page.
     reply_to_message_id?: string | null;
     reply_to_snapshot?: ReplySnapshot | null;
+    // Uploaded image/file attachments. Empty/absent for text-only messages.
+    attachments?: ChatAttachment[] | null;
 }
 
 export interface SendReplyContext {
@@ -67,7 +82,11 @@ interface UseGoalChatReturn {
     capped: boolean;             // server says non-Pro caller AND >50 messages total
     refetch: () => Promise<void>;
     loadOlder: () => Promise<void>;
-    send: (body: string, replyTo?: SendReplyContext | null) => Promise<void>;
+    send: (
+        body: string,
+        replyTo?: SendReplyContext | null,
+        attachments?: ChatAttachment[],
+    ) => Promise<void>;
     // Insert an AI assistant reply attributed to the calling user (so RLS
     // passes). `persona` distinguishes Atlas vs Solon for rendering.
     sendAiReply: (
@@ -161,9 +180,16 @@ export function useGoalChat(goalId: string | null | undefined): UseGoalChatRetur
     }, [goalId, loadingOlder, hasMore, messages, mergeNew]);
 
     const send = useCallback(
-        async (body: string, replyTo?: SendReplyContext | null) => {
+        async (
+            body: string,
+            replyTo?: SendReplyContext | null,
+            attachments?: ChatAttachment[],
+        ) => {
             const trimmed = body.trim();
-            if (!goalId || !userId || !trimmed || trimmed.length > 2000) return;
+            const atts = attachments ?? [];
+            if (!goalId || !userId || trimmed.length > 2000) return;
+            // Allow an empty body ONLY when at least one attachment rides along.
+            if (!trimmed && atts.length === 0) return;
             setSending(true);
 
             const optimisticId = `pending-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
@@ -176,6 +202,7 @@ export function useGoalChat(goalId: string | null | undefined): UseGoalChatRetur
                 pending: true,
                 reply_to_message_id: replyTo?.messageId ?? null,
                 reply_to_snapshot: replyTo?.snapshot ?? null,
+                attachments: atts,
             };
             // Optimistic prepend MUST happen before awaiting the insert (D-11 UX).
             setMessages((prev) => [optimistic, ...prev]);
@@ -185,6 +212,7 @@ export function useGoalChat(goalId: string | null | undefined): UseGoalChatRetur
                 sender_id: userId,
                 body: trimmed,
             };
+            if (atts.length > 0) insertRow.attachments = atts;
             if (replyTo) {
                 insertRow.reply_to_message_id = replyTo.messageId;
                 insertRow.reply_to_snapshot = replyTo.snapshot;

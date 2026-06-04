@@ -11,6 +11,7 @@ export const detectDefaultCurrency = () => {
         NG: 'NGN',
         AE: 'AED',
         TR: 'TRY',
+        OM: 'OMR',
     };
 
     // EU member states that use the Euro

@@ -12,16 +12,8 @@
 
 import { ChevronDown, Plus, X } from 'lucide-react-native';
 import React, { useState } from 'react';
-import {
-    ActivityIndicator,
-    Modal,
-    Platform,
-    Pressable,
-    StyleSheet,
-    Text,
-    TextInput,
-    View,
-} from 'react-native';
+import { ActivityIndicator, Modal, Platform, Pressable, StyleSheet, TextInput, View } from 'react-native';
+import { Text } from './Text';
 import { supabase } from '../lib/supabase';
 import {
     buildManualBankAccountPayload,

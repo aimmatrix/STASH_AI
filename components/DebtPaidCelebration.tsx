@@ -1,14 +1,8 @@
 import * as Haptics from 'expo-haptics';
 import { CheckCircle2, X } from 'lucide-react-native';
 import { useEffect } from 'react';
-import {
-    Modal,
-    Platform,
-    Pressable,
-    StyleSheet,
-    Text,
-    View,
-} from 'react-native';
+import { Modal, Platform, Pressable, StyleSheet, View } from 'react-native';
+import { Text } from './Text';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { ConfettiOverlay } from './ConfettiOverlay';
 

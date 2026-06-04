@@ -20,18 +20,26 @@ import { Audio } from 'expo-av';
 
 import { getAtlasResponse, type AtlasFinancialContext } from './gemini_v2';
 import { transcribeAudioWithWhisper } from './voice/whisper';
-import { playVoiceTts, stopVoicePlayback } from './voice/tts';
-import { appendTurn, isBlankTranscript, type ChatTurn } from './voiceTurnLogic';
+import { stopVoicePlayback } from './voice/tts';
+import {
+    appendTurn,
+    detectSwallowedBrainError,
+    isBlankTranscript,
+    shouldEndpoint,
+    type ChatTurn,
+    type VoiceCallState,
+} from './voiceTurnLogic';
 
 // Re-export the pure helpers + types so existing import sites / tests can get
 // them from solonCall without loading the native audio stack themselves.
-export { isBlankTranscript, appendTurn, classifyVoiceError } from './voiceTurnLogic';
+export { isBlankTranscript, appendTurn, classifyVoiceError, detectSwallowedBrainError } from './voiceTurnLogic';
 export type { ChatTurn, VoiceErrorKind } from './voiceTurnLogic';
 
 // Silence-detection tuning. iOS Simulator mic is quiet — keep the threshold loose.
+// The trailing-silence hold + min-recording floor now live in shouldEndpoint
+// (lib/voiceTurnLogic.ts) so endpointing is adaptive (short utterances keep the
+// full hold; longer ones endpoint sooner) and unit-testable.
 const SPEECH_THRESHOLD_DB = -50;       // anything louder than -50 dB counts as speech
-const SILENCE_HOLD_MS = 900;           // stop after 0.9s of silence following speech
-const MIN_RECORDING_MS = 800;          // don't auto-stop before 0.8s elapsed
 const MAX_RECORDING_MS = 12_000;       // hard cap: auto-send after 12s even if mid-speech
 const NO_SPEECH_TIMEOUT_MS = 10_000;   // give up listening after 10s of no detected speech
 
@@ -69,39 +77,7 @@ const METERED_PRESET: Audio.RecordingOptions = {
     isMeteringEnabled: true,
 };
 
-/**
- * getAtlasResponse (lib/gemini_v2.ts:924-945) has its OWN try/catch that
- * SWALLOWS brain-side failures and RETURNS a friendly fallback AtlasResponse
- * instead of throwing. For text chat that's the right call, but for a voice
- * turn it would mean Solon SPEAKS the error sentence and the call carries on —
- * the spec's fail-fast (pro/auth/server) and retry-on-rate would never fire.
- *
- * gemini_v2.ts is DO-NOT-MODIFY, so we detect those fallback sentences here by
- * stable substring and re-throw the matching sentinel Error. classifyVoiceError
- * then decides fatal-vs-retry exactly as if getAtlasResponse had thrown.
- *
- * Substrings are taken verbatim from gemini_v2.ts:928-944 and deliberately
- * avoid the em-dash so they survive any dash/encoding drift:
- *   RATE_LIMIT    → "running hot" / "rate limit hit"        (line 928)
- *   PRO_REQUIRED  → "free Atlas messages" / "upgrade to Pro" (line 933)
- *   AUTH_ERROR    → "session has expired"                    (line 936)
- *   SERVER_CONFIG → "not configured on the server"           (line 939)
- *   transient     → "reach Atlas" / "Something went wrong"   (lines 942,944)
- *
- * Returns the sentinel token to throw, or null when the reply is a genuine
- * model answer that should be spoken.
- */
-export function detectSwallowedBrainError(reply: string): string | null {
-    const r = reply.toLowerCase();
-    if (r.includes('session has expired')) return 'AUTH_ERROR';
-    if (r.includes('not configured on the server')) return 'SERVER_CONFIG';
-    if (r.includes('free atlas messages') || r.includes('upgrade to pro')) return 'PRO_REQUIRED';
-    if (r.includes('rate limit hit') || r.includes('running hot')) return 'RATE_LIMIT';
-    if (r.includes('reach atlas') || r.includes('something went wrong')) return 'TRANSIENT';
-    return null;
-}
-
-export type CallState = 'idle' | 'connecting' | 'listening' | 'processing' | 'speaking' | 'error';
+export type CallState = VoiceCallState;
 
 export interface VoiceTurnResult {
     empty: boolean;
@@ -115,6 +91,11 @@ export interface VoiceTurnResult {
 let recording: Audio.Recording | null = null;
 let stopHandle: ReturnType<typeof setTimeout> | null = null;
 let currentForceSend: (() => void) | null = null;
+// Monotonic listen generation. Bumped whenever a new listen starts OR a listen
+// is cancelled, so a stale metering tick / in-flight createAsync from a previous
+// listen can detect it has been superseded and self-dispose instead of stomping
+// the FRESH recorder (the barge-in → re-listen race that froze the mic).
+let listenGeneration = 0;
 
 export async function ensureMicPermission(): Promise<boolean> {
     const { status } = await Audio.requestPermissionsAsync();
@@ -155,10 +136,16 @@ export async function startListening(opts: {
     onSpeechStart?: () => void;
     thresholdDb?: number;
 }): Promise<void> {
+    // Claim a new listen generation up-front. Any previous listen's still-firing
+    // metering ticks or in-flight createAsync now belong to an OLDER generation
+    // and will self-dispose instead of stomping this recorder.
+    const myGen = ++listenGeneration;
+
     if (recording) {
         try { await recording.stopAndUnloadAsync(); } catch { /* noop */ }
         recording = null;
     }
+    if (stopHandle) { clearTimeout(stopHandle); stopHandle = null; }
 
     const speechThreshold = typeof opts.thresholdDb === 'number' ? opts.thresholdDb : SPEECH_THRESHOLD_DB;
 
@@ -167,12 +154,20 @@ export async function startListening(opts: {
         opts.onError(new Error('Microphone permission denied'));
         return;
     }
+    if (myGen !== listenGeneration) return; // superseded while awaiting permission
     await prepareCallAudioSession(true);
+    if (myGen !== listenGeneration) return; // superseded while configuring session
 
     const startedAt = Date.now();
     let hasSpoken = false;
+    let firstSpeechAt = 0;
     let lastSpeechAt = 0;
+    let peakDb = -160;
     let resolved = false;
+    // The recorder THIS listen owns. finalize/the tick callback operate on this
+    // local, never on the module slot directly, so a stale generation can never
+    // unload a newer listen's recorder.
+    let myRec: Audio.Recording | null = null;
     // Speech-onset tracking: count consecutive above-threshold ticks so a single
     // transient spike can't fire onSpeechStart. Fires once, then latches.
     let aboveThresholdTicks = 0;
@@ -183,8 +178,10 @@ export async function startListening(opts: {
         resolved = true;
         currentForceSend = null;
         if (stopHandle) { clearTimeout(stopHandle); stopHandle = null; }
-        const rec = recording;
-        recording = null;
+        const rec = myRec ?? recording;
+        // Only relinquish the shared slot if it still points at OUR recorder — a
+        // newer listen may already own it.
+        if (recording === myRec) recording = null;
         if (!rec) return;
 
         const uri = rec.getURI() ?? '';
@@ -198,8 +195,10 @@ export async function startListening(opts: {
         }
     };
 
-    // Expose a manual "send now" hook for the UI's Send button.
+    // Expose a manual "send now" hook for the UI's Send button (this listen only).
     currentForceSend = () => {
+        if (myGen !== listenGeneration) return; // a newer listen owns the mic now
+        if (myRec == null) return; // recorder not live yet — ignore premature Send so we can't leak it
         if (!hasSpoken) hasSpoken = true; // treat as if they did speak
         void finalize('silence');
     };
@@ -208,11 +207,13 @@ export async function startListening(opts: {
         const { recording: rec } = await Audio.Recording.createAsync(
             METERED_PRESET,
             (status) => {
-                if (!status.isRecording || resolved) return;
+                if (!status.isRecording || resolved || myGen !== listenGeneration) return;
                 const m = typeof status.metering === 'number' ? status.metering : -160;
                 opts.onLevel?.(m);
+                if (m > peakDb) peakDb = m;
 
                 if (m > speechThreshold) {
+                    if (!hasSpoken) firstSpeechAt = Date.now();
                     hasSpoken = true;
                     lastSpeechAt = Date.now();
                     // Sustained-speech onset: only after SPEECH_ONSET_TICKS
@@ -231,14 +232,18 @@ export async function startListening(opts: {
                     aboveThresholdTicks = 0;
                 }
 
-                const elapsed = Date.now() - startedAt;
+                const now = Date.now();
+                const elapsed = now - startedAt;
 
-                // Auto-stop on trailing silence after speech.
-                if (
-                    hasSpoken
-                    && elapsed > MIN_RECORDING_MS
-                    && Date.now() - lastSpeechAt > SILENCE_HOLD_MS
-                ) {
+                // Adaptive trailing-silence endpoint after speech (shaves dead air
+                // off most turns vs the old fixed 900ms; see shouldEndpoint).
+                if (hasSpoken && shouldEndpoint({
+                    elapsedMs: elapsed,
+                    msSinceLastSpeech: now - lastSpeechAt,
+                    hadSpeech: hasSpoken,
+                    utteranceLenMs: now - firstSpeechAt,
+                    recentPeakDb: peakDb,
+                })) {
                     void finalize('silence');
                     return;
                 }
@@ -256,15 +261,37 @@ export async function startListening(opts: {
             },
             METERING_INTERVAL_MS,
         );
+
+        // If a newer listen started (or this one was cancelled) while createAsync
+        // was awaiting, this recorder is an orphan — dispose it and bail rather
+        // than installing it over the newer one (and leaking a hot mic).
+        if (myGen !== listenGeneration) {
+            try { await rec.stopAndUnloadAsync(); } catch { /* noop */ }
+            return;
+        }
+
+        myRec = rec;
         recording = rec;
+
+        // Wall-clock backstop: every auto-stop above lives INSIDE the metering
+        // callback, so if expo-av stops delivering ticks mid-recording (route
+        // change, interruption, OS pause) finalize would never run and the call
+        // would hang in "listening" forever with a hot mic. This guarantees a
+        // finalize even if metering stalls. (stopHandle was previously declared
+        // and cleared but NEVER set — this is the fix.)
+        stopHandle = setTimeout(() => {
+            void finalize(hasSpoken ? 'silence' : 'noSpeech');
+        }, MAX_RECORDING_MS + 1000);
     } catch (err) {
-        recording = null;
+        if (recording === myRec) recording = null;
         opts.onError(err instanceof Error ? err : new Error(String(err)));
     }
 }
 
 export async function cancelListening(): Promise<void> {
     currentForceSend = null;
+    // Bump the generation so any in-flight createAsync / pending tick self-disposes.
+    listenGeneration += 1;
     if (stopHandle) { clearTimeout(stopHandle); stopHandle = null; }
     const rec = recording;
     recording = null;
@@ -302,8 +329,33 @@ export async function runVoiceTurn(
     history: ChatTurn[],
     context: AtlasFinancialContext,
 ): Promise<VoiceTurnResult> {
-    const transcript_in = await transcribeAudioWithWhisper(audioUri, durationMs);
+    const transcript_in = await transcribeTurn(audioUri, durationMs);
+    return brainTurn(transcript_in, history, context);
+}
 
+/**
+ * STT half of a turn: transcribe the recorded clip (enforcing the daily STT
+ * budget). Split out from runVoiceTurn so a transient BRAIN failure can be
+ * retried with the SAME transcript — without re-recording and, crucially,
+ * without committing the STT budget twice for one utterance.
+ */
+export async function transcribeTurn(audioUri: string, durationMs: number): Promise<string> {
+    return transcribeAudioWithWhisper(audioUri, durationMs);
+}
+
+/**
+ * Brain half of a turn: feed the (already-transcribed) utterance to the
+ * context-aware Solon and return the reply + rolling history. A blank/
+ * punctuation-only transcript short-circuits with empty:true and the history
+ * untouched, so the screen can simply re-listen. Errors thrown here
+ * (getAtlasResponse's PRO_REQUIRED/AUTH_ERROR/RATE_LIMIT/SERVER_CONFIG, the
+ * swallowed-error sentinels, or ATLAS_TIMEOUT) are meant for classifyVoiceError.
+ */
+export async function brainTurn(
+    transcript_in: string,
+    history: ChatTurn[],
+    context: AtlasFinancialContext,
+): Promise<VoiceTurnResult> {
     if (isBlankTranscript(transcript_in)) {
         return { empty: true, transcript_in: '', transcript_out: '', history };
     }

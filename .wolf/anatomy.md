@@ -1,7 +1,7 @@
 # anatomy.md
 
-> Auto-maintained by OpenWolf. Last scanned: 2026-05-21T22:30:41.792Z
-> Files: 884 tracked | Anatomy hits: 0 | Misses: 0
+> Auto-maintained by OpenWolf. Last scanned: 2026-06-04T17:34:42.077Z
+> Files: 1079 tracked | Anatomy hits: 0 | Misses: 0
 
 ## ../../../../../tmp/
 
@@ -10,14 +10,58 @@
 - `log_join.py` (~384 tok)
 - `log_onboarding.py` (~412 tok)
 - `sb_create_deploy.json` (~48 tok)
+- `solon-voice-spec.md` — Solon Voice — Implementation Spec (single source of truth) (~2933 tok)
 - `v2_launch_readiness.md` — STASH_AI v2 — Launch Readiness Audit (~6459 tok)
+
+## ../../../.claude/plans/
+
+- `i-have-an-agent-dazzling-mist.md` — Investor Q&A Follow-Up — Strategy & Action Plan (~5671 tok)
 
 ## ../../../.claude/projects/-Users-ammad-Downloads-Projects-STASH-AI-main/memory/
 
+- `env_gemini_thinking_budget_gotcha.md` (~419 tok)
+- `env_ios_fabric_border_rendering.md` (~879 tok)
+- `env_ios_infoplist_privacy_keys.md` (~432 tok)
+- `env_jest_expo_modules_core_load_crash.md` (~416 tok)
+- `env_npm_root_owned_cache.md` (~595 tok)
 - `feedback_skills_preference.md` (~377 tok)
-- `MEMORY.md` (~116 tok)
+- `MEMORY.md` — drives: type (~2229 tok)
+- `posthog_project_reference.md` (~443 tok)
+- `project_bank_linking_2026-05-30.md` — Declares already (~734 tok)
+- `project_diagnostic_instrumentation_2026-06-02.md` (~457 tok)
+- `project_exit_surveys_2026-06-02.md` (~787 tok)
+- `project_goal_contributions_no_negative_rows.md` (~389 tok)
+- `project_goal_contributions_notnull_currency_cols.md` (~442 tok)
+- `project_goal_queries_shared_membership.md` (~339 tok)
+- `project_group_chat_redesign_2026-06-04.md` (~899 tok)
+- `project_i18n_country_reframe_2026-06-03.md` — Declares component (~3480 tok)
+- `project_investor_qa_2026-05-25.md` — The four questions and the honest positions (~720 tok)
+- `project_investor_qa_open_decisions_2026-05-25.md` — Open decisions (~575 tok)
+- `project_journal_attachments_2026-06-04.md` — Declares carries (~449 tok)
+- `project_multiregion_tax.md` (~1315 tok)
+- `project_onboarding_2026-06-02.md` (~520 tok)
+- `project_perf_pass_2026-05-29.md` (~1388 tok)
+- `project_profiles_column_grant_gotcha.md` (~576 tok)
+- `project_solon_voice_redesign_2026-06-03.md` (~1396 tok)
+- `project_subscription_stale_pro_2026-06-02.md` (~465 tok)
+- `project_supabase_migration_divergence.md` — Declares defs (~441 tok)
+- `project_trademark_report_2026-05-26.md` — The three updates (~771 tok)
+- `project_transactions_type_drives_balance.md` — Declares silently (~378 tok)
 - `project_v2_focus.md` (~279 tok)
+- `project_v2_pro_tier.md` (~589 tok)
 - `stash_ai_project.md` (~191 tok)
+
+## ../../../.claude/projects/-Users-ammad-Downloads-Projects-STASH-AI-v2/98e9f89f-f596-4d45-8d5a-08d88e77d1ba/workflows/scripts/
+
+- `i18n-fill-gaps-wf_c246af2c-2e2.js` — Exports meta (~1718 tok)
+
+## ../../../.cursor/projects/Users-ammad-Downloads-Projects-STASH-AI-v2/assets/
+
+- `Screenshot_2026-05-23_at_13.11.21-f2f32f5c-7c1f-426e-ba4f-03275b3ffa9a.png` (~23372 tok)
+- `Screenshot_2026-05-23_at_15.02.45-3c152ca5-b188-4629-9124-a3dfcac4a5eb.png` (~11655 tok)
+- `Screenshot_2026-05-23_at_18.04.32-ccb84964-5e0a-4151-84aa-4a929315d8d1.png` (~17495 tok)
+- `Screenshot_2026-05-23_at_18.11.39-b1563476-c533-4b19-b1e0-b2f115712a99.png` (~7683 tok)
+- `Screenshot_2026-05-23_at_18.11.44-af861c3b-ebd6-4217-9eb0-6195604f5c83.png` (~17139 tok)
 
 ## ../../.claude/skills/impeccable/
 
@@ -79,23 +123,31 @@
 
 - `20260513000000_split_bills.sql` — ============================================================================ (~1958 tok)
 
+## ../llm-council/
+
+- `review-brief.md` — What it is (~935 tok)
+- `run_council_review.py` — Drive the LLM Council directly (no web servers) over a brief file. (~800 tok)
+
 ## ./
 
+- `__tsc_verify_broken.ts` — Declares client (~207 tok)
+- `__tsc_verify_tmp.ts` — Declares client (~441 tok)
 - `.DS_Store` (~1640 tok)
-- `.gitignore` — Git ignore rules (~142 tok)
+- `.gitignore` — Git ignore rules (~207 tok)
 - `@astraiai__stash-ai.bak.jks` (~558 tok)
+- `ACCESSIBILITY.md` — Accessibility — Stash AI (~5608 tok)
 - `APP_REVIEW_RESPONSE.md` — App Review Response — Stash AI: Finance Tracker (~2002 tok)
 - `APP_STORE_LISTING.md` — Stash AI — App Store & Google Play Listing Copy (~2540 tok)
 - `app.config.js` — app.config.js — extends app.json with runtime environment variable support. (~305 tok)
-- `app.json` (~2238 tok)
+- `app.json` (~2262 tok)
 - `babel.config.js` — Babel configuration (~50 tok)
-- `CLAUDE.md` — OpenWolf (~57 tok)
+- `CLAUDE.md` — Context management (~159 tok)
 - `CODE_REVIEW_REPORT.md` — Stash AI – Apple App Store Compliance Review (~4385 tok)
 - `DEMO_SCRIPT.md` — Stash AI v2 — Demo Script (10–15 min) (~2574 tok)
 - `DEPLOYMENT_ENV.md` — Deployment environment variables (~515 tok)
 - `eas.json` (~878 tok)
 - `EMAIL_TO_TRUELAYER.md` — Email to TrueLayer — Production AISP approval request (~810 tok)
-- `eslint.config.js` — ESLint flat configuration (~147 tok)
+- `eslint.config.js` — ", "app.config.js", "constants/i18n/bulkStrings.ts"], (~157 tok)
 - `expo-env.d.ts` — / <reference types="expo/types" /> (~32 tok)
 - `global.css` — Styles: 3 rules (~17 tok)
 - `IOS_PRIVACY_QUESTIONNAIRE.md` — iOS App Privacy Questionnaire — Source of Truth (~4074 tok)
@@ -125,15 +177,11 @@
 - `TERMS_OF_SERVICE.md` — TERMS OF SERVICE (~3353 tok)
 - `test-gemini.ts` — Manual .env parsing (~554 tok)
 - `TIKTOK_SCRIPTS.md` — Stash AI — TikTok Scripts (Batch 1) (~3302 tok)
+- `TRADEMARK_REPORT.md` — Trademark Report — "Stash AI" (~4800 tok)
 - `TRUELAYER_LIVE_MIGRATION.md` — TrueLayer Sandbox → Live Migration Runbook (~2692 tok)
 - `tsconfig.json` — TypeScript configuration (~83 tok)
 - `V2_LAUNCH_READINESS.md` — STASH AI v2 — Launch Readiness Report (~2705 tok)
 - `V2.0.md` — Stash AI — V2.0 Build Plan (~4844 tok)
-
-## pitch-deck/
-
-- `build_deck.py` — python-pptx generator for the 12-slide investor first-pitch deck (~6500 tok)
-- `Stash_AI_Pitch_Deck.pptx` — Generated output: 12-slide 16:9 PowerPoint, dark charcoal + emerald accent, [Founder Name] / contact / raise amount as placeholders (binary)
 
 ## .claude/
 
@@ -143,7 +191,7 @@
 
 ## .claude/rules/
 
-- `openwolf.md` (~313 tok)
+- `openwolf.md` (~108 tok)
 
 ## .claude/skills/integration-expo/
 
@@ -175,6 +223,14 @@
 ## .expo/types/
 
 - `router.d.ts` — Exports __routes (~2740 tok)
+
+## .i18n-tmp/
+
+- `build-candidates.cjs` — fs: loadTableKeys (~1823 tok)
+- `extract.cjs` — fs: loadCoverage, cleanJSXText, isCandidate, walk, record (~1606 tok)
+- `gen-supplemental.cjs` — Exports SUPPLEMENTAL_TRANSLATIONS (~443 tok)
+- `merge-supplemental.cjs` — Exports SUPPLEMENTAL_TRANSLATIONS (~576 tok)
+- `translate-wf.js` — Exports meta (~1323 tok)
 
 ## .planning/
 
@@ -239,85 +295,108 @@
 
 - `avatarPicker.test.tsx` — Smoke tests for components/AvatarPicker.tsx. (~1209 tok)
 - `cardAlerts.test.ts` — Pure unit tests for `notify-card-alerts` helpers: utilizationBucket (floor(ratio*10)), ISO year-week key (YYYY-WW Monday-anchored), sub-price-increase detection (≥3 prior occurrences + ≥thresholdPct), dedupe-key shapes for utilization/sub_price_increase/overdue_payment, and body composition for all three. Inline reference impls until Codex's PR lands (TODO(import)). (~4792 tok)
+- `chatAmounts.test.ts` — __tests__/chatAmounts.test.ts (~693 tok)
+- `chatSession.test.ts` — Declares NOW (~546 tok)
 - `creditCard.test.ts` — Tests for the credit-card helpers exported by `lib/banking/trueLayer.ts`. (~1040 tok)
+- `duplicateSubscriptions.test.ts` — Declares dups (~1272 tok)
 - `featureNudges.test.ts` — featureNudges round-trip tests. (~1377 tok)
-- `goalChatScreen.test.tsx` — Tests for app/goal-chat/[id].tsx (GoalChatScreen). (~4141 tok)
-- `importBillingSchedule.test.ts` — __tests__/importBillingSchedule.test.ts (~2494 tok)
+- `goalChatScreen.test.tsx` — Tests for app/goal-chat/[id].tsx (GoalChatScreen). (~4435 tok)
+- `groupChatAi.test.ts` — Declares transcript (~268 tok)
+- `groupChatAiContext.test.ts` — Declares lines (~570 tok)
+- `groupChatMentions.test.ts` — Declares m (~859 tok)
+- `i18nText.test.tsx` — Regression guard: the global Text auto-translation must actually translate the (~476 tok)
+- `importBillingSchedule.test.ts` — __tests__/importBillingSchedule.test.ts (~3819 tok)
 - `irregularIncome.test.ts` (~735 tok)
 - `manualCreditCards.test.ts` — Declares payload (~770 tok)
+- `navigation.test.ts` — Declares canGoBack (~341 tok)
 - `notifyCardPayments.test.ts` — Tests for the `notify-card-payments` daily cron edge function. (~2278 tok)
+- `obligationMath.test.ts` — Declares today (~357 tok)
+- `obligationNotifications.test.ts` — Declares now (~650 tok)
 - `optimistic.test.ts` — __tests__/optimistic.test.ts (~1426 tok)
 - `payCycle.test.ts` — Declares cycle (~1697 tok)
 - `paydayTrigger.test.ts` — __tests__/paydayTrigger.test.ts (~3297 tok)
 - `persistentCache.test.ts` — __tests__/persistentCache.test.ts (~1422 tok)
+- `proBadge.test.tsx` — Unit tests for components/ProBadge.tsx — the Stash Pro identity badge. (~651 tok)
 - `reviewPrompt.test.ts` — reviewPrompt gating tests. (~1582 tok)
 - `sharedGoalWithdraw.test.ts` (~232 tok)
+- `solonCallUnit.test.ts` — Unit tests for the native-coupled half of lib/solonCall.ts: (~1593 tok)
+- `solonVoiceTurn.test.ts` — Declares ChatTurn (~1908 tok)
+- `spendingAudit.test.ts` — __tests__/spendingAudit.test.ts (~2355 tok)
 - `subscriptionDetector.test.ts` — __tests__/subscriptionDetector.test.ts (~2462 tok)
+- `ttsChunker.test.ts` — Declares norm (~1700 tok)
+- `ttsPipeline.test.ts` — ChunkPlayer: makeFakePlayer, flush, hooks (~2735 tok)
 - `useCardInsights.test.ts` — Coverage for useCardInsights: cache hit, different bankAccountId, different window, 5-min cache expiry (fake timers), error preserves previous data. (~2144 tok)
 - `useCashflowSummary.test.ts` — Coverage for useCashflowSummary: idle when not logged in, cache hit, different cycle, different userId, 5-min cache expiry (fake timers), error preserves previous data, thrown exception preserves data. Mocks useAuth with a mutable holder. (~2557 tok)
-- `useGoalChat.test.ts` — Coverage for useGoalChat: initial RPC call with p_before_ts=null, optimistic send ordering (pending row prepended BEFORE insert resolves — held-promise pattern), insert error removes pending + surfaces error, loadOlder uses oldest created_at + flips hasMore false on partial page, unmount calls removeChannel once, realtime INSERT prepends + de-dupes by id, capped reflects RPC payload + defaults false when absent. Mocks ../lib/supabase (rpc/from/channel/removeChannel) and ../context/AuthContext useAuth holder. (~3023 tok)
+- `useGoalChat.test.ts` — __tests__/useGoalChat.test.ts (~3089 tok)
+- `useGoalChatReceipts.test.ts` — Declares sender (~2156 tok)
 - `useNetWorth.test.ts` — Coverage for useNetWorth: idle when not logged in, cache hit, different window, different userId, 5-min cache expiry (fake timers), error preserves previous data, {error} response path. Mocks useAuth with a mutable holder. (~2508 tok)
 - `userDisplay.test.ts` — __tests__/userDisplay.test.ts (~1359 tok)
 - `username.test.ts` — Declares rpc (~2573 tok)
 - `useSubGoals.test.ts` — Coverage for useSubGoals: null/undefined parentGoalId no-ops, initial RPC fetch, create()/remove() trigger RPC + refetch + emitGoalsChanged, pro_required error surfaces as thrown Error. Mocks ../lib/supabase (rpc/channel) and ../lib/goals (emitGoalsChanged). (~1574 tok)
 - `useSWRQuery.test.ts` — __tests__/useSWRQuery.test.ts (~1558 tok)
+- `voiceUxHelpers.test.ts` — Declares v (~2229 tok)
 - `wallet.test.ts` — __tests__/wallet.test.ts (~2232 tok)
 
 ## app/
 
-- `_layout.tsx` — Discriminated union of `data.type` payloads sent by our push notifications. (~7572 tok)
+- `_layout.tsx` — Discriminated union of `data.type` payloads sent by our push notifications. (~7948 tok)
 - `+html.tsx` — This file is web-only and used to configure the root HTML for every (~397 tok)
 - `+not-found.tsx` — NotFoundScreen (~241 tok)
 - `cashflow.tsx` — Response shape from the `cashflow-summary` edge function. (~8148 tok)
-- `connected-accounts.tsx` — app/connected-accounts.tsx (~12028 tok)
-- `customer-center.tsx` — CustomerCenterScreen — uses useRouter, useEffect (~268 tok)
+- `connected-accounts.tsx` — Bucketed top category — only the highest single-currency bucket leads. (~14943 tok)
+- `customer-center.tsx` — Subscription management screen. Two entry intents (via the `intent` param): (~1428 tok)
 - `modal.tsx` — ModalScreen (~264 tok)
-- `net-worth.tsx` — Approximate Y position (px from top) for net-worth = 0 inside chart-kit LineChart (~180px). (~7006 tok)
-- `obligations.tsx` — app/obligations.tsx (~6600 tok)
+- `net-worth.tsx` — Approximate Y position (px from top) for net-worth = 0 inside chart-kit LineChart (~180px). (~7263 tok)
+- `obligations.tsx` — app/obligations.tsx (~9140 tok)
 - `quick-subscription.tsx` — Mirrors app/quick-expense.tsx — Siri Shortcut deep-link landing route. (~334 tok)
-- `transaction-rules.tsx` — app/transaction-rules.tsx (~6544 tok)
+- `region-tax-chat.tsx` — openCitation (~6426 tok)
+- `region-tax.tsx` — Resolve the Intl locale for a model's currency, defaulting to en-US. (~7164 tok)
+- `solon-bench.tsx` — app/solon-bench.tsx (~6394 tok)
+- `solon-call.tsx` — app/solon-call.tsx (~10593 tok)
+- `transaction-rules.tsx` — app/transaction-rules.tsx (~6538 tok)
 - `truelayer-callback.tsx` — app/truelayer-callback.tsx (~1766 tok)
-- `uk-tax.tsx` — TAX_REGION_OPTIONS (~7958 tok)
+- `uk-tax-chat.tsx` — openGovUk (~4388 tok)
+- `uk-tax.tsx` — TAX_REGION_OPTIONS (~7971 tok)
 - `upgrade.tsx` — UpgradeScreen — uses useRouter, useState, useEffect (~774 tok)
 
 ## app/(auth)/
 
 - `_layout.tsx` — AuthLayout (~148 tok)
-- `forgot-password.tsx` — INPUT_ACCESSORY_ID — uses useState (~2344 tok)
-- `login.tsx` — INPUT_ACCESSORY_ID — uses useState, useCallback (~2013 tok)
+- `forgot-password.tsx` — INPUT_ACCESSORY_ID (~2347 tok)
+- `login.tsx` — INPUT_ACCESSORY_ID (~2016 tok)
 - `onboarding.tsx` — OnboardingScreen — uses useRouter (~276 tok)
-- `signup.tsx` — INPUT_ACCESSORY_ID — uses useState, useRouter, useCallback (~3459 tok)
-- `verify-email.tsx` — VerifyEmailScreen — uses useRouter, useState (~1769 tok)
+- `signup.tsx` — INPUT_ACCESSORY_ID (~3462 tok)
+- `verify-email.tsx` — VerifyEmailScreen (~1772 tok)
 
 ## app/(tabs)/
 
-- `_layout.tsx` — TabLayout (~1028 tok)
-- `audit.tsx` — FIX (BUG-26-4a): resolve Pro status from three sources so a Pro user (~4581 tok)
+- `_layout.tsx` — TabLayout (~1066 tok)
+- `audit.tsx` — AuditScreen (~4161 tok)
 - `billing.tsx` — BillingCalendar — uses useState, useMemo, useCallback (~7742 tok)
 - `calendar.tsx` — PaydayCalendar (~8362 tok)
-- `chat.tsx` — COLORS (~4706 tok)
-- `friends.tsx` — app/(tabs)/friends.tsx (~7135 tok)
+- `chat.tsx` — COLORS (~4916 tok)
+- `friends.tsx` — app/(tabs)/friends.tsx (~8177 tok)
 - `import.tsx` — ImportTab (~49 tok)
-- `index.tsx` — NOTE (bug-244): a single GestureHandlerRootView already wraps the whole app (~25318 tok)
-- `profile.tsx` — PAY_FREQUENCIES (~30045 tok)
+- `index.tsx` — NOTE (bug-244): a single GestureHandlerRootView already wraps the whole app (~26771 tok)
+- `profile.tsx` — PAY_FREQUENCIES (~32866 tok)
 - `simulator.tsx` — SimulatorTab (~50 tok)
-- `spending.tsx` — INPUT_ACCESSORY_ID (~9170 tok)
+- `spending.tsx` — INPUT_ACCESSORY_ID (~9269 tok)
 - `two.tsx` — DEPRECATED: Atlas Planner functionality has been merged into chat.tsx (~2567 tok)
 
 ## app/(tabs)/goals/
 
 - `_layout.tsx` — GoalsLayout (~150 tok)
-- `[id].tsx` — ISO 4217 code the goal is denominated in. All target/current amounts are in this. (~28670 tok)
-- `index.tsx` — GoalsScreen. Renders top-level goals from useGoals (sub-goals filtered out at the hook layer). For each row that has children, shows a small "N sub-goal(s)" pill below GoalProgressCard driven by `subGoalCounts[goal.id]` (phase 02-14). Styles: `subGoalBadge` / `subGoalBadgeText`. (~8800 tok)
+- `[id].tsx` — ISO 4217 code the goal is denominated in. All target/current amounts are in this. (~30918 tok)
+- `index.tsx` — Which quick-add amount is currently loading for THIS goal (null if none). (~8262 tok)
 - `new.tsx` — INPUT_ACCESSORY_ID (~7877 tok)
 
 ## app/add-friend/
 
-- `[username].tsx` — app/add-friend/[username].tsx (~2840 tok)
+- `[username].tsx` — app/add-friend/[username].tsx (~2952 tok)
 
 ## app/assistant/
 
-- `[id].tsx` — 60-second cache for the `cashflow-summary` edge function so re-opening (~24021 tok)
+- `[id].tsx` — 60-second cache for the `cashflow-summary` edge function so re-opening (~29899 tok)
 
 ## app/bank-account/
 
@@ -325,20 +404,29 @@
 
 ## app/credit-card/
 
-- `[id].tsx` — Mirrors bank_accounts.* + nested bank_connections(...) from Supabase. (~16784 tok)
+- `[id].tsx` — Mirrors bank_accounts.* + nested bank_connections(...) from Supabase. (~16827 tok)
 
 ## app/credit-card/manual/
 
 - `[id].tsx` — EditManualCreditCardScreen (~107 tok)
 - `new.tsx` — NewManualCreditCardScreen (~54 tok)
 
+## app/debit-card/
+
+- `[id].tsx` — app/debit-card/[id].tsx — manually tracked debit card detail screen. (~6885 tok)
+
+## app/debit-card/manual/
+
+- `[id].tsx` — EditManualDebitCardScreen (~108 tok)
+- `new.tsx` — NewManualDebitCardScreen (~52 tok)
+
 ## app/goal-chat/
 
-- `[id].tsx` — deriveDisplayName (~9020 tok)
+- `[id].tsx` — deriveDisplayName (~18445 tok)
 
 ## app/goal-journal/
 
-- `[id].tsx` — app/goal-journal/[id].tsx (~4325 tok)
+- `[id].tsx` — app/goal-journal/[id].tsx (~6416 tok)
 
 ## app/join-goal/
 
@@ -346,7 +434,7 @@
 
 ## app/join-split/
 
-- `[code].tsx` — app/join-split/[code].tsx (~3417 tok)
+- `[code].tsx` — app/join-split/[code].tsx (~3437 tok)
 
 ## app/join/
 
@@ -359,8 +447,8 @@
 ## app/split-bill/
 
 - `[id].tsx` — app/split-bill/[id].tsx (~8700 tok)
-- `create.tsx` — Marks the signed-in user's own row. Always present, always at index 0. (~8705 tok)
-- `index.tsx` — app/split-bill/index.tsx (~2878 tok)
+- `create.tsx` — Marks the signed-in user's own row. Always present, always at index 0. (~9170 tok)
+- `index.tsx` — app/split-bill/index.tsx (~3319 tok)
 
 ## app/split-bill/edit/
 
@@ -375,12 +463,12 @@
 
 ## components/
 
-- `ActivityModal.tsx` — screenWidth — renders modal (~5446 tok)
+- `ActivityModal.tsx` — Memoized feed row. Pulled out of ActivityModal so the FlatList only (~5674 tok)
 - `AddCashModal.tsx` — AddCashModal — renders modal — uses useState, useEffect (~4318 tok)
 - `AddSavingsBottomSheet.tsx` — SAVINGS_INPUT_ACCESSORY_ID — renders modal (~4611 tok)
-- `AIAuditCarousel.tsx` — CARD_WIDTH — uses useState, useRef (~1175 tok)
-- `AIWhisper.tsx` — Force-refresh the whisper. Pass `silent: true` for pull-to-refresh (~5558 tok)
-- `AnimatedSplashScreen.tsx` — AnimatedSplashScreen — uses useEffect (~1283 tok)
+- `AIAuditCarousel.tsx` — CARD_WIDTH (~1277 tok)
+- `AIWhisper.tsx` — Profile default is "General" — treat that as unset so we don't skip spending insights. (~6252 tok)
+- `AnimatedSplashScreen.tsx` — "Stash" cold-start splash — the brand story in motion. (~5598 tok)
 - `AtlasIndicator.tsx` — AtlasIndicator — uses useEffect (~584 tok)
 - `AuthTimeoutBanner.tsx` — Shown when the initial session check hit its timeout. The app is still (~1129 tok)
 - `AvatarPicker.tsx` — components/AvatarPicker.tsx (~4295 tok)
@@ -388,7 +476,7 @@
 - `BackfillTransactionsCard.tsx` — Manual last-30-days transaction backfill UI mounted in the dashboard's Import History modal. Inserts into `transactions` with a backdated `created_at` (midday anchored). Does NOT touch `manual_wallet_balance`. DateTimePicker constrained to today-30..today. Available to free + Pro. (~6346 tok)
 - `BalanceHeader.tsx` — Shown in the muted "Total Balance" row — defaults to walletBalance (~3775 tok)
 - `BankCardArt.tsx` — User-picked hex color, e.g. '#10B981'. Null/undefined falls back to network defaults. (~1555 tok)
-- `BankImportScreen.tsx` — YYYY-MM-DD of the most recent observed statement entry. (~16413 tok)
+- `BankImportScreen.tsx` — YYYY-MM-DD of the most recent observed statement entry. (~21614 tok)
 - `BiometricVault.tsx` — Called once each time the vault transitions from locked → unlocked. (~2940 tok)
 - `BudgetWidget.tsx` — INPUT_ACCESSORY_ID — uses useState, useEffect (~2258 tok)
 - `CardColorPicker.tsx` — CardColorPicker (~674 tok)
@@ -397,55 +485,62 @@
 - `ChangeNicknameSheet.tsx` — Half-sheet Modal shown from Profile for editing the user's `nickname` (separate from @username). Mirrors ChangeUsernameSheet visual language (dark bg #0A0A0A, emerald accents, pageSheet). Calls `supabase.rpc('set_nickname', { p_nickname })`; empty submit clears. Surfaces server codes: cooldown, invalid_length, invalid_chars, inappropriate, unauthenticated. Cooldown view shows read-only summary + unlock date. Props: visible, onClose, currentNickname, cooldownUnlocksAt. On success calls AuthContext.refreshProfile so the new value propagates everywhere. (~2991 tok)
 - `ChangeUsernameSheet.tsx` — Half-sheet Modal shown from Profile for changing username. Shows UsernameForm in 'change' mode, or a read-only cooldown summary (unlock date) if within 7-day cooldown. Props: visible, onClose, currentUsername, cooldownUnlocksAt. (~866 tok)
 - `CompactTransactionList.tsx` — Dummy data for testing (~1375 tok)
-- `ConfettiOverlay.tsx` — When true, the burst plays. Set false to pause/hide. (~982 tok)
+- `ConfettiOverlay.tsx` — When true, the burst plays. Set false to pause/hide. (~1062 tok)
 - `ConversationDrawer.tsx` — DRAWER_WIDTH (~2222 tok)
-- `CreditCardDashboardCard.tsx` — components/CreditCardDashboardCard.tsx (~1861 tok)
+- `CreditCardDashboardCard.tsx` — components/CreditCardDashboardCard.tsx (~3203 tok)
 - `CurrencyToggle.tsx` — CurrencyToggle (~539 tok)
 - `DashboardTutorial.tsx` — TUTORIAL_KEY (~2467 tok)
 - `DebtBottomSheet.tsx` — components/DebtBottomSheet.tsx (~3659 tok)
 - `DebtPaidCelebration.tsx` — Full-screen celebration when a debt is fully paid off. Plays the (~1422 tok)
 - `DebtPaymentSheet.tsx` — DebtPaymentSheet — renders modal (~4185 tok)
-- `DebtPlanner.tsx` — Enable LayoutAnimation on Android (~3118 tok)
+- `DebtPlanner.tsx` — Enable LayoutAnimation on Android (~3334 tok)
 - `DebtsAllModal.tsx` — Refetch dashboard data after a payment or strategy change. (~4440 tok)
 - `DebtSummaryCard.tsx` — Called when a debt is paid off in full. The dashboard owns the (~1667 tok)
-- `EditBudgetModal.tsx` — EditBudgetModal — renders modal — uses useState, useEffect (~4196 tok)
+- `EditBudgetModal.tsx` — EditBudgetModal — renders modal (~5726 tok)
 - `EditDebtModal.tsx` — EditDebtModal — renders modal (~3655 tok)
 - `EditScreenInfo.tsx` — EditScreenInfo (~583 tok)
 - `EditWalletModal.tsx` — INPUT_ACCESSORY_ID — renders modal — uses useState, useRef, useEffect (~3718 tok)
 - `ErrorBoundary.tsx` — styles (~933 tok)
+- `ExitSurveyModal.tsx` — Stable reason id, or null when the user proceeded without choosing. (~2654 tok)
 - `ExportModal.tsx` — RANGES — renders table, modal — uses useState (~4840 tok)
 - `ExternalLink.tsx` — ExternalLink (~218 tok)
 - `FeatureGate.tsx` — FeatureGate (~2145 tok)
 - `FeatureNudgeCard.tsx` — FeatureNudgeCard (~1225 tok)
-- `FriendPicker.tsx` — Optional set of user_ids that are NOT toggleable (e.g. already-members of a goal). (~2357 tok)
+- `FriendPicker.tsx` — Optional set of user_ids that are NOT toggleable (e.g. already-members of a goal). (~2485 tok)
 - `GoalBottomSheet.tsx` — GOAL_INPUT_ACCESSORY_ID (~6972 tok)
 - `GoalCard.tsx` — GoalCard (~1762 tok)
 - `GoalProgressCard.tsx` — Viewer's currency — kept for backwards-compat / fallback only. The (~1394 tok)
 - `GoalWithdrawModal.tsx` — Goal withdraw modal — implements spec section Q2 ("both modes"): (~8565 tok)
+- `GroupTypingIndicator.tsx` — Caption beside the bubble, e.g. "Alex is typing…" / "Atlas is thinking…". (~1256 tok)
 - `HiddenAmount.tsx` — components/HiddenAmount.tsx (~730 tok)
 - `InviteFriendsToGoalSheet.tsx` — user_ids that are already in the goal (creator + contributors). (~3336 tok)
 - `InvitesBanner.tsx` — components/InvitesBanner.tsx (~2972 tok)
 - `JoinGoalSheet.tsx` — Pass a pre-filled code (e.g. from a deep link) to skip manual entry. (~8734 tok)
 - `KeyboardDoneBar.tsx` — Legacy prop kept for backwards compatibility with the previous (~1041 tok)
-- `ManualBankAccountForm.tsx` — COLORS (~3794 tok)
+- `ManualBankAccountForm.tsx` — COLORS (~3917 tok)
 - `ManualCreditCardForm.tsx` — COLORS (~5578 tok)
+- `ManualDebitCardForm.tsx` — components/ManualDebitCardForm.tsx (~4869 tok)
 - `MathWithdrawChallenge.tsx` — Amount in major units (kept for analytics; the gate always shows now). (~1512 tok)
-- `MonthlyReviewCardNew.tsx` — SLIDE_CONFIG (~5548 tok)
+- `MonthlyReviewCardNew.tsx` — SLIDE_CONFIG (~5616 tok)
 - `NotificationPrePrompt.tsx` — Contextual pre-prompt shown BEFORE the OS notification permission dialog. (~1340 tok)
 - `OfflineBanner.tsx` — OfflineBanner — uses useState, useEffect (~640 tok)
+- `ParticleOrb.tsx` — 0..1 — drives radius expansion and brightness. Pass voice level or state-derived value. (~1786 tok)
 - `PaydaySuccessModal.tsx` — PaydaySuccessModal — renders modal (~2042 tok)
-- `PotBottomSheet.tsx` — POT_INPUT_ACCESSORY_ID (~2978 tok)
-- `ProGate.tsx` — ProGate — uses useRouter (~404 tok)
-- `ProPaywallModal.tsx` — PRO_FEATURES — renders modal (~6794 tok)
+- `PotBottomSheet.tsx` — POT_INPUT_ACCESSORY_ID (~3004 tok)
+- `ProBadge.tsx` — Whether the displayed user is a Pro subscriber. Badge hides when false/null. (~1067 tok)
+- `ProGate.tsx` — Pull title/description from the proFeatures catalog (preferred). (~953 tok)
+- `ProPaywallModal.tsx` — ProPaywallModal — renders modal (~6914 tok)
 - `ProWaitlistModal.tsx` — FEATURE_META — renders modal — uses useRef, useEffect (~3867 tok)
-- `QuickExpenseModal.tsx` — INPUT_ACCESSORY_ID — renders modal (~4305 tok)
+- `QuickExpenseModal.tsx` — INPUT_ACCESSORY_ID — renders modal (~4431 tok)
 - `QuickSubscriptionModal.tsx` — INPUT_ACCESSORY_ID — renders modal (~5933 tok)
+- `RegionTaxAiButton.tsx` — RegionTaxAiButton (~1858 tok)
+- `RegionTaxCard.tsx` — Gross ANNUAL income in major currency units. (~3533 tok)
 - `RetentionPicker.tsx` — Exports RetentionInlineRow (subtle "Auto-archive when complete" pressable row, hides for non-owners) and RetentionPickerModal (centred 5-option modal: 1 week / 30 days / 90 days / 1 year / Forever). Used by app/(tabs)/goals/[id].tsx in both SharedGoalDetailScreen and PersonalGoalDetailScreen. Calls set_goal_retention RPC via lib/goals. (~2106 tok)
 - `ReviewQueue.tsx` — REVIEW_INPUT_ACCESSORY_ID (~7075 tok)
 - `ReviewTransactionsBtn.tsx` — ReviewTransactionsBtn — uses useRef (~808 tok)
 - `SavingGoalProgress.tsx` — SavingGoalProgress — uses useState, useEffect (~1060 tok)
 - `SimulationCard.tsx` — These props match the JSON structure Atlas will return (~623 tok)
-- `SimulationScreen.tsx` — SIMULATION_INPUT_ACCESSORY_ID — uses useState, useEffect (~4453 tok)
+- `SimulationScreen.tsx` — SIMULATION_INPUT_ACCESSORY_ID (~4572 tok)
 - `SiriShortcutSetupSheet.tsx` — COPY — renders modal (~2475 tok)
 - `Skeleton.tsx` — Skeleton — base loading-placeholder primitive. (~1180 tok)
 - `SkeletonCarousel.tsx` — CARD_WIDTH — uses useRef, useEffect (~715 tok)
@@ -453,32 +548,36 @@
 - `SocialAuthButtons.tsx` — SocialAuthButtons — uses useState (~753 tok)
 - `SolonImpulseModal.tsx` — components/SolonImpulseModal.tsx (~3726 tok)
 - `SplitBillActivityCard.tsx` — The signed-in user's participant row, when role==='participant'. (~10231 tok)
-- `SplitBillCard.tsx` — The participant row carries its own locked currency snapshot. These accessors (~3656 tok)
+- `SplitBillCard.tsx` — The participant row carries its own locked currency snapshot. These accessors (~3718 tok)
 - `StatementAccountPicker.tsx` — Called after a new account is created — parent should refresh its list. (~5966 tok)
 - `StyledText.tsx` — MonoText (~50 tok)
 - `SubGoalBottomSheet.tsx` — forwardRef bottom sheet for creating a sub-goal under a parent. Fields: Name (required, max 80) + Target Amount (optional, decimal). Calls useSubGoals().create(name, target); handles pro_required/forbidden/validation_failed errors via Alert.alert. Uses KeyboardDoneBar on iOS. ref API: open()/close(). (~700 tok)
-- `SubGoalList.tsx` — SubGoalList (~1190 tok)
+- `SubGoalList.tsx` — SubGoalList (~1386 tok)
 - `SubGoalPicker.tsx` — Horizontal chip selector rendered inside the contribution/save bottom sheets in app/(tabs)/goals/[id].tsx. Default chip "All goal" maps to null (unallocated); each remaining chip maps to a sub_goal_id. Returns null when subGoals is empty. Used by both SharedGoalDetailScreen and PersonalGoalDetailScreen — open to all members (D-14), not Pro-gated. (~700 tok)
-- `SubscriptionAuditCard.tsx` — AUDIT_CACHE_KEY — uses useState, useRef, useEffect, useCallback (~5511 tok)
+- `SubscriptionAuditCard.tsx` — AUDIT_CACHE_KEY (~6159 tok)
 - `SubscriptionBilledModal.tsx` — SubscriptionBilledModal — renders modal — uses useRef, useEffect (~2595 tok)
-- `SubscriptionCarousel.tsx` — INPUT_ACCESSORY_ID (~17327 tok)
+- `SubscriptionCarousel.tsx` — INPUT_ACCESSORY_ID (~17188 tok)
 - `SubscriptionConfirmModal.tsx` — CYCLE_OPTIONS — renders modal (~6155 tok)
 - `SubscriptionToast.tsx` — SubscriptionToast — uses useRef, useEffect (~1232 tok)
 - `SuccessAnimation.tsx` — MESSAGES — uses useState, useRef, useEffect (~1330 tok)
 - `SwipeQueue.tsx` — SWIPE_THRESHOLD — uses useState, useRef, useEffect, useCallback (~6464 tok)
+- `SwipeToReply.tsx` — components/SwipeToReply.tsx (~1388 tok)
+- `Text.tsx` — App-wide Text that auto-translates static string content to the user's selected (~659 tok)
 - `Themed.tsx` — Learn more about Light and Dark modes: (~380 tok)
 - `TidyUpSheet.tsx` — Optional. Called after a successful batch save so the parent can refetch. (~4086 tok)
-- `TransactionBottomSheet.tsx` — TXN_INPUT_ACCESSORY_ID (~9954 tok)
+- `TransactionBottomSheet.tsx` — TXN_INPUT_ACCESSORY_ID (~10097 tok)
 - `TransactionList.tsx` — TXN_LIST_ACCESSORY_ID — uses useState (~3037 tok)
 - `TypingDots.tsx` — components/TypingDots.tsx (~630 tok)
-- `UkTaxCard.tsx` — formatRound (~2262 tok)
-- `UpcomingBillsCard.tsx` — UpcomingBillsCard — dashboard surface for the Obligations Engine. (~1646 tok)
+- `UkTaxAiButton.tsx` — UkTaxAiButton (~1747 tok)
+- `UkTaxCard.tsx` — formatRound (~2577 tok)
+- `UpcomingBillsCard.tsx` — UpcomingBillsCard — dashboard surface for the Obligations Engine. (~1908 tok)
 - `useClientOnlyValue.ts` — This function is web-only as native doesn't currently support server (or build-time) rendering. (~55 tok)
 - `useClientOnlyValue.web.ts` — `useEffect` is not invoked during server rendering, meaning (~106 tok)
 - `useColorScheme.ts` (~14 tok)
 - `useColorScheme.web.ts` — NOTE: The default React Native styling doesn't support server rendering. (~135 tok)
 - `UsernameGate.tsx` — components/UsernameGate.tsx (~4685 tok)
 - `VoiceInputButton.tsx` — Hard cap while finger is held (default 60s). Recording auto-stops at this boundary. (~1504 tok)
+- `VoiceWaveform.tsx` — Compact recording visualization for push-to-talk. (~624 tok)
 - `WealthGrowthChart.tsx` — WealthGrowthChart — renders chart — uses useMemo (~1754 tok)
 - `WeeklyRecapModal.tsx` — startOfWeek — renders modal — uses useState, useEffect (~4126 tok)
 - `WithdrawConfirmSheet.tsx` — Withdrawal amount in major units — math shown when > £5 (~2293 tok)
@@ -492,9 +591,23 @@
 - `BadgeGrid.tsx` — BadgeGrid — renders modal (~2448 tok)
 - `NewBadgeModal.tsx` — NewBadgeModal — renders modal — uses useState, useEffect (~2085 tok)
 
+## components/chat/
+
+- `AmountText.tsx` — Renders a message body with any currency amounts highlighted inline. (~319 tok)
+- `ChatHeader.tsx` — Rich group-chat header: back, goal emoji, title + savings-progress subtitle, (~1540 tok)
+- `chatTokens.ts` — components/chat/chatTokens.ts (~1056 tok)
+- `DateDivider.tsx` — Centered date pill shown above the first message of each day (WhatsApp-style). (~241 tok)
+- `MembersSheet.tsx` — Bottom sheet listing every member of a group goal — tapped from the header (~1430 tok)
+- `MessageAttachments.tsx` — Renders a message's uploaded attachments: image thumbnails (tap → full-screen (~1577 tok)
+- `TransactionChip.tsx` — Small pill surfacing the headline currency figure from an AI reply, e.g. (~422 tok)
+
+## components/journal/
+
+- `JournalAttachmentBlock.tsx` — Renders one journal `file` block's attachment: an image thumbnail (tap → (~1434 tok)
+
 ## components/onboarding/
 
-- `OnboardingFlow.tsx` — YYYY-MM-DD of the most recent observed statement entry. (~30891 tok)
+- `OnboardingFlow.tsx` — YYYY-MM-DD of the most recent observed statement entry. (~32810 tok)
 - `OnboardingLinkCardStep.tsx` — Called when the user finishes the step — either by linking or skipping. (~2126 tok)
 
 ## components/skeletons/
@@ -515,20 +628,32 @@
 
 - `Categories.ts` — Single source of truth for spending categories across the app. (~453 tok)
 - `Colors.ts` — Declares tintColorLight (~109 tok)
-- `Currencies.ts` — Exports SUPPORTED_CURRENCIES, CurrencyCode, CURRENCY_LIST, isBankLinkSupported + 2 more (~944 tok)
+- `Currencies.ts` — Exports SUPPORTED_CURRENCIES, CurrencyCode, CURRENCY_LIST, isBankLinkSupported + 8 more (~2145 tok)
 - `Legal.ts` — Central location for all legal / support URLs. (~222 tok)
+
+## constants/i18n/
+
+- `autoStrings.ts` — Source(English)-keyed translation tables for the global auto-translator. (~616 tok)
+- `bulkStrings.ts` — Auto-extracted UI strings translated in bulk, keyed by their ENGLISH SOURCE (~239 tok)
+- `index.ts` — Translate a key for a given language. Falls back to English, then to the key (~321 tok)
+- `languages.ts` — Look up a language's metadata; falls back to English. (~807 tok)
+- `strings.ts` — Typed UI string dictionary. Deliberately a plain typed object (no i18next) — (~1945 tok)
 
 ## context/
 
-- `AuthContext.tsx` — True if the initial session check hit both bootstrap timeouts before Supabase (~5604 tok)
+- `AuthContext.tsx` — True if the initial session check hit both bootstrap timeouts before Supabase (~5917 tok)
 - `BiometricUnlockContext.tsx` — Lightweight pub/sub for BiometricVault locked→unlocked events. Exports BiometricUnlockProvider + useBiometricUnlock (subscribe/notifyUnlock). (~519 tok)
-- `CurrencyContext.tsx` — Cross-platform Yes/No confirm that returns a Promise. (~4606 tok)
-- `NetworkContext.tsx` — NetworkContext — provides app-wide connectivity state & offline queue status. (~1659 tok)
-- `RegionProvider.tsx` — RegionContext (~364 tok)
+- `CurrencyContext.tsx` — Cross-platform Yes/No confirm that returns a Promise. (~5387 tok)
+- `LanguageContext.tsx` — Bound translate: t(key) in the current language with English fallback. (~1459 tok)
+- `NetworkContext.tsx` — NetworkContext — provides app-wide connectivity state & offline queue status. (~1738 tok)
+- `ProStatusContext.tsx` — Show the shared Stash Pro paywall. Optional featureKey is for analytics/context. (~658 tok)
+- `RegionProvider.tsx` — RegionContext (~432 tok)
 
 ## docs/
 
+- `solon-voice-redesign.md` — Solon Voice Call — Redesign Spec ("100x better") (~7171 tok)
 - `STRIPE_GO_LIVE_CHECKLIST.md` — Stripe Go-Live Checklist (~1350 tok)
+- `SUBSCRIPTION_RECONCILIATION.md` — Subscription state reconciliation — review before running (~1225 tok)
 - `terms-of-service.md` — TERMS OF SERVICE (~3285 tok)
 
 ## docs/superpowers/plans/
@@ -553,29 +678,30 @@
 
 ## hooks/
 
-- `useAchievements.ts` — Evaluate which achievements should be unlocked based on real user data. (~2145 tok)
-- `useActivityFeed.ts` — Exports ActivityItem, CategorySpending, useActivityFeed (~1674 tok)
+- `useAchievements.ts` — Evaluate which achievements should be unlocked based on real user data. (~2225 tok)
+- `useActivityFeed.ts` — Exports ActivityItem, CategorySpending, useActivityFeed (~1793 tok)
 - `useBankConnections.ts` — hooks/useBankConnections.ts (~1164 tok)
 - `useCardInsights.ts` — useCardInsights — shared hook backing both the credit-card detail screen (~1868 tok)
 - `useCashflowSummary.ts` — useCashflowSummary — shared hook backing the new "Cashflow Hub" screen (~1942 tok)
 - `useChatContext.ts` — Module-level 60-second cache for the `cashflow-summary` edge function so (~9436 tok)
 - `useChatListTyping.ts` — hooks/useChatListTyping.ts (~724 tok)
 - `useChatPreviews.ts` — ISO timestamp of the most-recent activity, or null when none. (~3378 tok)
-- `useDashboardData.ts` — Derived credit utilization — dashboard chip uses when limits exist (~10934 tok)
+- `useDashboardData.ts` — Actual income for the current calendar month, summed from positive (~11982 tok)
 - `useEdgeFunctionError.ts` — Maps thrown edge-function errors (with optional `code`/`status`) to user actions: Pro paywall route for `pro_required`/402, sign-in for 401, validation alert for 400, network message otherwise. Returns a single `handle(err, opts)` callback. (~400 tok)
 - `useEdgeFunctionError.ts` — Title for the fallback Alert. Defaults to "Something went wrong". (~1364 tok)
 - `useFeatureNudge.ts` — Exports useFeatureNudge (~506 tok)
-- `useFriends.ts` — hooks/useFriends.ts (~2330 tok)
-- `useGoalChat.ts` — hooks/useGoalChat.ts (~2718 tok)
-- `useGoalChatReceipts.ts` — 'delivered' (none read), 'partial' (some), 'read' (all). (~1413 tok)
+- `useFriends.ts` — Whether this friend has active Stash Pro (drives the Pro badge). (~2461 tok)
+- `useGoalChat.ts` — hooks/useGoalChat.ts (~3515 tok)
+- `useGoalChatReceipts.ts` — hooks/useGoalChatReceipts.ts (~1132 tok)
 - `useGoalInvites.ts` — hooks/useGoalInvites.ts (~1213 tok)
-- `useGoals.ts` — Days the goal lingers after completion (NULL = keep forever). Default 30. (~4913 tok)
-- `useGoalWithdrawals.ts` — Contribution row scoped to the viewer (their own saves against a goal). (~5173 tok)
+- `useGoals.ts` — Days the goal lingers after completion (NULL = keep forever). Default 30. (~5142 tok)
+- `useGoalWithdrawals.ts` — Contribution row scoped to the viewer (their own saves against a goal). (~5295 tok)
 - `useGroupTyping.ts` — hooks/useGroupTyping.ts (~1367 tok)
-- `useInAppChatNotifier.ts` — hooks/useInAppChatNotifier.ts (~933 tok)
+- `useInAppChatNotifier.ts` — hooks/useInAppChatNotifier.ts (~1096 tok)
 - `useNetWorth.ts` — useNetWorth — shared hook backing the new "Net Worth Hub" screen (~2198 tok)
-- `useObligations.ts` — useObligations — CRUD + monthly-contribution math for recurring bills. (~3180 tok)
+- `useObligations.ts` — False until Supabase migration adds reminder columns. Local reminders still work. (~4255 tok)
 - `usePendingFriendRequestCount.ts` — hooks/usePendingFriendRequestCount.ts (~505 tok)
+- `useRegionTax.ts` — Resolved ISO country code (device locale / profile / override). (~262 tok)
 - `useSplitBills.ts` — hooks/useSplitBills.ts (~1327 tok)
 - `useSubGoals.ts` — Exports SubGoal, useSubGoals (~1736 tok)
 - `useSubscription.ts` — Exports useSubscription (~321 tok)
@@ -589,7 +715,7 @@
 
 - `.gitignore` — Git ignore rules (~86 tok)
 - `.xcode.env` — This `.xcode.env` file is versioned and is used to source the environment (~129 tok)
-- `.xcode.env.local` (~11 tok)
+- `.xcode.env.local` (~21 tok)
 - `Podfile` (~673 tok)
 - `Podfile.properties.json` (~30 tok)
 - `sentry.properties` (~58 tok)
@@ -1098,67 +1224,92 @@
 
 ## ios/StashAI/
 
+- `Info.plist` (~1091 tok)
 - `PrivacyInfo.xcprivacy` (~1696 tok)
 
 ## lib/
 
 - `activityFeedEnrichment.ts` — Helpers for useActivityFeed kept in their own file so Metro Fast Refresh (~1007 tok)
-- `aiService.ts` — Deterministic 50/30/20 budget from profile fields. Used as a fallback when (~1593 tok)
-- `analytics.ts` — Stash AI Analytics — thin wrapper around posthog-react-native SDK. (~944 tok)
+- `aiService.ts` — The user's REAL average monthly spend per category (last N months), when (~1952 tok)
+- `analytics.ts` — Stash AI Analytics — thin wrapper around posthog-react-native SDK. (~1579 tok)
+- `atlasContext.ts` — Self-contained builder for the Solon/Atlas financial context. (~8953 tok)
 - `avatarColor.ts` — Deterministic colour from a seed string. Same input → same output, so each (~295 tok)
 - `biometricPrefs.ts` — User preference for Face ID / Touch ID vault lock. (~329 tok)
+- `chatAmounts.ts` — lib/chatAmounts.ts (~1197 tok)
+- `chatAttachments.ts` — lib/chatAttachments.ts (~2165 tok)
+- `chatSession.ts` — Decide whether to RESUME the most-recent conversation on a default chat open. (~469 tok)
+- `currencyAggregation.ts` — Bucket account balances by currency. Returns a Map keyed by currency code (~1800 tok)
 - `dashboardEvents.ts` — Exports requestImportHistoryOpen, clearImportHistoryOpenRequest, subscribeToImportHistoryRequests (~157 tok)
 - `debtPayments.ts` — True when this payment cleared the debt and we deleted the pot. (~1075 tok)
-- `demoData.ts` — Demo data for App Store screenshots. (~2453 tok)
+- `demoData.ts` — Demo data for App Store screenshots. (~2466 tok)
 - `devDebitDashboardSeed.ts` — One-shot dev helper: inserts a single debit (negative) transaction against (~350 tok)
+- `duplicateSubscriptions.ts` — Server-detected count of same-merchant charges that were merged into this (~1746 tok)
 - `edgeFunctions.ts` — Invoke an edge function and unwrap the server response. Throws (~1513 tok)
 - `exchangeRates.ts` — Get the conversion rate from `from` to `to`. (~1538 tok)
 - `exchangeRates.ts` — Single source for fiat exchange-rate fetching/conversion. Wraps open.er-api.com with 12h AsyncStorage cache + in-memory mirror + in-flight dedupe. Exports `getExchangeRate(from, to)` and `convertAmount(amount, from, to)`. Used by `context/CurrencyContext` (wallet conversion on currency switch) and `app/(tabs)/goals/[id].tsx` (cross-region shared-goal contributions). Returns null on total failure — callers must treat as "no rate available" not "rate=1". (~1500 tok)
+- `exitSurvey.ts` — Stable reason id from exitSurveyReasons, or null when the user skipped. (~898 tok)
+- `exitSurveyReasons.ts` — Stable analytics key. Do NOT change once shipped. (~561 tok)
 - `featureFlags.ts` — TrueLayer "Connect a bank" flow. Must stay false until TL has approved (~497 tok)
 - `featureNudges.ts` — Exports NUDGE_KEYS, NudgeKey, hasSeenNudge, markNudgeSeen + 2 more (~493 tok)
 - `functionAuth.ts` — Exports getFunctionAuthHeaders, invokeAuthedFunction (~493 tok)
-- `gemini_v2.ts` — Strip any JSON structure from a model reply so raw JSON never leaks to the UI. (~10577 tok)
+- `gemini_v2.ts` — Strip any JSON structure from a model reply so raw JSON never leaks to the UI. (~13304 tok)
+- `goalChatReceipts.ts` — 'delivered' (none read), 'partial' (some), 'read' (all). (~1691 tok)
 - `goals.ts` — Exports GOALS_CHANGED_EVENT, GoalsChangedReason, emitGoalsChanged, generateInviteCodeFallback, Goal type, plus retention helpers: RetentionDays (7|30|90|365|null), RETENTION_OPTIONS, formatRetentionLabel(), daysUntilArchive(), setGoalRetention() RPC wrapper. Owner-only, server-validated. (~1138 tok)
-- `importBillingSchedule.ts` — lib/importBillingSchedule.ts (~1441 tok)
+- `groupChatAiContext.ts` — Context lines for @atlas / @solon in a shared goal chat — goal amounts stay in goal currency with FX (~1428 tok)
+- `groupChatMentions.ts` — lib/groupChatMentions.ts (~902 tok)
+- `groupChatTranscript.ts` — Plain-text transcript for group-chat AI summons (oldest first). (~172 tok)
+- `importBillingSchedule.ts` — lib/importBillingSchedule.ts (~2974 tok)
 - `inviteLinks.ts` — Build a shareable HTTPS invite URL. This is what we put in `Share.share`, (~1163 tok)
 - `inviteLinks.ts` — Build a shareable HTTPS invite URL. This is what we put in `Share.share`, (~1150 tok)
+- `journalAttachments.ts` — lib/journalAttachments.ts (~1726 tok)
+- `languageService.ts` — Normalize an arbitrary locale/language string to a supported LanguageCode or null. (~1244 tok)
 - `manualBankAccounts.ts` — Halifax, Barclays, etc. — stored on bank_connections.institution_name via RPC (~914 tok)
 - `manualCreditCards.ts` — Exports ManualCardNetwork, ManualCreditCardInput, ManualCreditCardPayload, sanitizeCardColor + 5 mor (~1228 tok)
+- `manualDebitCards.ts` — lib/manualDebitCards.ts (~1151 tok)
 - `merchantCategoryCache.ts` — Caches AI-derived merchant → category mappings in AsyncStorage so we don't (~637 tok)
-- `navigation.ts` — router.back() silently no-ops on web when the in-app navigation stack is (~132 tok)
-- `notificationService.ts` — Request notification permissions. Must only be called AFTER the user has (~5281 tok)
+- `navigation.ts` — Dashboard — matches AuthContext post-login redirect and upgrade/quick-expense flows. (~171 tok)
+- `notificationService.ts` — Local notification APIs are native-only — expo-notifications throws on web. (~5755 tok)
+- `obligationMath.ts` — Monthly set-aside for one obligation (matches DB RPC). (~749 tok)
+- `obligationNotifications.ts` — Local 9:00 on (due date − leadDays). Returns null if trigger is in the past. (~2314 tok)
+- `obligationSchema.ts` — Exports OBLIGATIONS_LIST_SELECT_BASE, OBLIGATIONS_LIST_SELECT_WITH_REMINDERS, obligationsRemindersPe (~686 tok)
 - `offlineQueue.ts` — Offline Queue — stores transactions locally when the device is offline (~2112 tok)
 - `optimistic.ts` — optimisticMutate — patches caches optimistically, runs the server call, (~722 tok)
 - `paydayTrigger.ts` — Checks if today is the user's payday and processes income if so. (~2008 tok)
 - `posthog.ts` — Exports posthog, isPostHogEnabled (~523 tok)
+- `proFeatures.ts` — Stable key, also used as a ProGate featureKey. (~1740 tok)
 - `quickSubscriptionEvents.ts` — Exports requestQuickSubscriptionOpen, clearQuickSubscriptionOpenRequest, subscribeToQuickSubscriptio (~176 tok)
-- `regionService.ts` — Exports RegionSource, ResolvedRegion, resolveRegion, setUserRegionOverride + 3 more (~1058 tok)
+- `regionDetector.ts` — Exports detectDefaultCurrency (~236 tok)
+- `regionService.ts` — Exports RegionSource, ResolvedRegion, resolveRegion, setUserRegionOverride + 3 more (~1124 tok)
 - `reviewPrompt.ts` — Note this externally if a Sentry/Crashlytics error fires; reviewPrompt (~1295 tok)
 - `security.ts` — **activateKillSwitch** – The "nuclear" function. (~1518 tok)
-- `sentryDebug.ts` — Sends a synthetic exception + a synthetic message to Sentry. Returns details (~1015 tok)
+- `sentryDebug.ts` — Sends a synthetic exception + a synthetic message to Sentry. Returns details (~1014 tok)
 - `shakeDetector.ts` — Send a local notification when the user shakes the phone outside the app (~1372 tok)
 - `sharedGoalWithdraw.ts` — Exports SharedContributionLike, sharedWithdrawAvailable, contributionAmountLabel (~218 tok)
 - `simulator.ts` — The assembled financial picture passed to Gemini (~3009 tok)
+- `solonBench.ts` — Run a single bench call for one provider. Caller has the audio clip already (~1458 tok)
+- `solonCall.ts` — Start listening with voice-activity-based auto-stop. The callbacks fire (~5829 tok)
+- `spendingAudit.ts` — Signed amount — negative is an expense, positive is income. (~4066 tok)
 - `splitBill.ts` — Direction of the bill: (~2947 tok)
 - `splitBillConversion.ts` — Minor units ↔ major (always /100 scale, matches split-bill RPC + UI helpers). (~640 tok)
-- `subscription.ts` — Forces a Supabase profile + billing-row sync from the live RevenueCat state. Exposes Pro-gate helpers: canCreatePot, canCreateGoal, canCreateSubGoal (D-12), canScrollFullChatHistory (D-13), canUseAtlas, canCreateNewConversation. (~8970 tok)
+- `subscription.ts` — Forces a Supabase profile + billing-row sync from the live RevenueCat state. (~8968 tok)
 - `subscriptionBilling.ts` — Calculates the next billing date after a given date. (~2177 tok)
-- `subscriptionDetector.ts` — Scans the last 60 days of transactions for recurring payments. (~3094 tok)
-- `subscriptionNotifications.ts` — Request notification permissions. (~3146 tok)
+- `subscriptionDetector.ts` — Scans the last 60 days of transactions for recurring payments. (~3116 tok)
+- `subscriptionNotifications.ts` — Request notification permissions. (~3165 tok)
 - `transactionEmoji.ts` — Maps a transaction's (category, merchant, type) to a meaningful emoji. (~1542 tok)
-- `transactionFilters.ts` — True when the row represents a real outflow (negative amount, not a transfer). (~435 tok)
+- `transactionFilters.ts` — True when the row represents a real outflow (negative amount, not a transfer). (~619 tok)
 - `userDisplay.ts` — Resolve the best display name for a profile. (~488 tok)
 - `username.ts` — Generates 3 deterministic suggestion candidates for a desired username. (~2326 tok)
+- `voiceTurnLogic.ts` — The call's lifecycle states. Single source of truth — solonCall.ts aliases (~3507 tok)
 - `webConfirm.ts` — Cross-platform confirm. On native, mirrors Alert.alert (which works). (~306 tok)
 - `withdrawalReasons.ts` — Operands 1..9, operator + or − (subtraction never negative). (~211 tok)
 
 ## lib/api/
 
-- `geminiWrapper.ts` — Scrub any JSON envelope from a reply so the UI never shows raw structure. (~1558 tok)
+- `geminiWrapper.ts` — Scrub any JSON envelope from a reply so the UI never shows raw structure. (~1839 tok)
 
 ## lib/banking/
 
-- `trueLayer.ts` — Kicks off the full TrueLayer connect flow and resolves with the new (~3071 tok)
+- `trueLayer.ts` — Kicks off the full TrueLayer connect flow and resolves with the new (~3382 tok)
 
 ## lib/cache/
 
@@ -1168,6 +1319,11 @@
 
 - `cascadeLogic.ts` — Validates a cascade returned by the model. Returns a sanitised version (~988 tok)
 
+## lib/i18n/
+
+- `patchText.ts` — Global <Text> auto-translation. (~646 tok)
+- `translationStore.ts` — Subscribe to active-language changes (for useSyncExternalStore in components/Text). (~609 tok)
+
 ## lib/solon/
 
 - `loadSpendContext.ts` — Fetches profile, wallet, locked funds, and recent spending to mirror (~1190 tok)
@@ -1176,6 +1332,57 @@
 ## lib/tax/
 
 - `compliance.ts` — Exports ComplianceDisclaimer, HMRC_LINKS, UK_TAX_DISCLAIMERS (~911 tok)
+- `hmrcKnowledge.ts` — Curated gov.uk / HMRC topics the tax assistant may cite. Keep in sync with supabase/functions/_share (~1708 tok)
+- `ukTaxChat.ts` — Exports UkTaxChatTurn, UkTaxChatCitation, UkTaxChatResult, getUkTaxChatResponse (~1235 tok)
+- `ukTaxChatContext.ts` — Exports persistUkTaxChatContext, readUkTaxChatContext (~189 tok)
+
+## lib/tax/.research/
+
+- `AE.json` (~3914 tok)
+- `CA.json` (~3065 tok)
+- `DE.json` (~3844 tok)
+- `ES.json` (~3391 tok)
+- `FR.json` (~3782 tok)
+- `IE.json` (~2963 tok)
+- `IT.json` (~4293 tok)
+- `NG.json` (~3523 tok)
+- `NL.json` (~3744 tok)
+- `OM.json` (~2167 tok)
+- `TR.json` (~3446 tok)
+- `US.json` — Declares at (~2702 tok)
+
+## lib/tax/regions/
+
+- `chat.ts` — Region-aware tax chat client. Mirrors lib/tax/ukTaxChat.ts but routes through a (~1302 tok)
+- `chatContext.ts` — Persist the calculator estimate so the tax chat can reference it on the next screen. (~214 tok)
+- `engine.ts` — Round to a currency's minor unit, guarding against float noise and bad input. (~2179 tok)
+- `registry.ts` — Countries modelled as their own region (one model, no country picker). (~1291 tok)
+- `types.ts` — A marginal income-tax (or progressive-levy) band. (~1898 tok)
+
+## lib/tax/regions/__tests__/
+
+- `engine.test.ts` — Declares takeHome (~3734 tok)
+
+## lib/tax/regions/data/
+
+- `ae.ts` — United Arab Emirates — no personal income tax. Informational model. (~1732 tok)
+- `ca.ts` — Canada — FEDERAL personal income tax + CPP/CPP2/EI, tax year 2026 (single individual, employed). (~3331 tok)
+- `de.ts` — Germany — Einkommensteuer (§32a EStG formula) + social insurance, 2026 (single, Grundtarif). (~2449 tok)
+- `es.ts` — Sum the marginal IRPF scale for a given base (major euros). Used for both the full base (~4307 tok)
+- `fr.ts` — CSG/CRDS base: 98.25% of gross within 4 PASS, then 100% of the excess. (~4775 tok)
+- `ie.ts` — Ireland — income tax + USC + PRSI, tax year 2026 (single PAYE employee). (~1696 tok)
+- `it.ts` — Italy — IRPEF national income tax + INPS social security, tax year 2026 (single employee, lavoro dip (~3815 tok)
+- `ng.ts` — Nigeria — Personal Income Tax (Nigeria Tax Act 2025) + employee pension, 2026 (single individual). (~3142 tok)
+- `nl.ts` — Netherlands — Box 1 income tax (below AOW age), tax year 2025. (~1819 tok)
+- `om.ts` — Oman — no personal income tax in 2026. Informational model. (~1741 tok)
+- `tr.ts` — Taxable wage base = gross minus deductible employee SGK + unemployment (15%, capped). (~3129 tok)
+- `us.ts` — United States — federal personal income tax + FICA, tax year 2026 (single filer). (~1671 tok)
+
+## lib/voice/
+
+- `tts.ts` — TTS playback for Atlas / Solon messages via the Supabase tts-stream proxy. (~5372 tok)
+- `ttsChunker.ts` — Soft maximum characters per chunk after the first (default 200). (~2700 tok)
+- `ttsPipeline.ts` — Synthesize chunk `index` and PRELOAD it ready to play (not yet audible). (~2016 tok)
 
 ## lib/web/
 
@@ -1186,10 +1393,10 @@
 - `_headers` — Cloudflare Pages / Netlify _headers format (~108 tok)
 - `_redirects` — Netlify / Cloudflare Pages _redirects format (~115 tok)
 - `DESIGN_SYSTEM.md` — Stash AI Marketing Site — Design System (~1575 tok)
-- `index.html` — Stash AI — Your AI money coach (~4131 tok)
-- `invite-friend.html` — A friend request — Stash AI (~3583 tok)
-- `invite-goal.html` — Someone wants to save with you — Stash AI (~3488 tok)
-- `join.html` — You've been added to a bill — Stash AI (~3632 tok)
+- `index.html` — Stash AI — Your AI money coach (~4267 tok)
+- `invite-friend.html` — A friend request — Stash AI (~3748 tok)
+- `invite-goal.html` — Someone wants to save with you — Stash AI (~3637 tok)
+- `join.html` — You've been added to a bill — Stash AI (~3781 tok)
 - `netlify.toml` — Netlify deploy config for the Stash AI marketing site (~337 tok)
 - `README.md` — Project documentation (~1380 tok)
 - `vercel.json` (~291 tok)
@@ -1209,19 +1416,31 @@
 
 ## pitch-deck/
 
+- `build_deck.py` — python-pptx generator for the 12-slide investor first-pitch deck (~6500 tok)
 - `build_deck.py` — make_pres, blank_slide, add_text, add_rich_text (~8237 tok)
 
 ## plugins/
 
 - `withQuickExpenseAppIntent.js` — fs: withQuickExpenseSwiftFile, withQuickExpenseAppDelegate, withQuickExpenseXcodeProject, withQuickE (~1399 tok)
 
+## scripts/i18n/
+
+- `find-untranslated.cjs` — fs: loadTableKeys, loadCoverage, cleanJSXText, isCandidate, walk (~1293 tok)
+
 ## supabase/functions/_shared/
 
+- `benchHelpers.ts` — Shared helpers for the four solon-bench-* edge functions. (~1714 tok)
+- `hmrcKnowledge.ts` — Keep in sync with lib/tax/hmrcKnowledge.ts — used by gemini-proxy uk_tax_chat. (~1612 tok)
+- `regionTaxKnowledge.ts` — Per-region tax reference knowledge — used by gemini-proxy `tax_chat`. (~21028 tok)
 - `trueLayerClient.ts` — Shared TrueLayer API client for Stash edge functions. (~3066 tok)
 
 ## supabase/functions/analyze-bank-statement/
 
-- `index.ts` — Maximum allowed size per file (10 MB) (~15106 tok)
+- `index.ts` — Maximum allowed size per file (10 MB) (~16898 tok)
+
+## supabase/functions/calculate-debt-payoff/
+
+- `index.ts` — Core simulation. (~4046 tok)
 
 ## supabase/functions/card-insights/
 
@@ -1237,7 +1456,7 @@
 
 ## supabase/functions/gemini-proxy/
 
-- `index.ts` — supabase/functions/gemini-proxy/index.ts (~15766 tok)
+- `index.ts` — supabase/functions/gemini-proxy/index.ts (~22068 tok)
 
 ## supabase/functions/net-worth/
 
@@ -1261,7 +1480,7 @@
 
 ## supabase/functions/notify-goal-chat-message/
 
-- `index.ts` — supabase/functions/notify-goal-chat-message/index.ts (~3254 tok)
+- `index.ts` — supabase/functions/notify-goal-chat-message/index.ts (~3242 tok)
 
 ## supabase/functions/notify-goal-contribution/
 
@@ -1281,9 +1500,29 @@
 - `deno.json` (~25 tok)
 - `index.ts` — supabase/functions/notify-split-bill-invite/index.ts (~1210 tok)
 
+## supabase/functions/process-csv/
+
+- `index.ts` — API routes: GET (6 endpoints) (~2788 tok)
+
 ## supabase/functions/revenuecat-webhook/
 
 - `index.ts` — API routes: GET (4 endpoints) (~1027 tok)
+
+## supabase/functions/solon-bench-elevenlabs/
+
+- `index.ts` — supabase/functions/solon-bench-elevenlabs/index.ts (~1941 tok)
+
+## supabase/functions/solon-bench-gemini/
+
+- `index.ts` — supabase/functions/solon-bench-gemini/index.ts (~2336 tok)
+
+## supabase/functions/solon-bench-groq/
+
+- `index.ts` — supabase/functions/solon-bench-groq/index.ts (~1738 tok)
+
+## supabase/functions/solon-bench-openai/
+
+- `index.ts` — supabase/functions/solon-bench-openai/index.ts (~1557 tok)
 
 ## supabase/functions/splitbill-create/
 
@@ -1319,7 +1558,7 @@
 
 ## supabase/functions/validate-avatar/
 
-- `index.ts` — supabase/functions/validate-avatar/index.ts (~2264 tok)
+- `index.ts` — supabase/functions/validate-avatar/index.ts (~2595 tok)
 
 ## supabase/migrations/
 
@@ -1369,12 +1608,32 @@
 - `20260521000000_pay_debt_rpc.sql` — ============================================================================ (~1123 tok)
 - `20260522000000_split_bill_participant_local_currency.sql` — ============================================================================ (~988 tok)
 - `20260524000000_import_source_bank_account.sql` — ============================================================================ (~494 tok)
+- `20260525000000_goal_chat_reply_threads.sql` — ============================================================================ (~1340 tok)
 - `20260525000000_username_foundation.sql` — ============================================================================ (~2092 tok)
 - `20260525010000_lock_username_columns.sql` — ============================================================================ (~998 tok)
 - `20260525020000_friends.sql` — ============================================================================ (~3901 tok)
 - `20260525030000_search_users_by_prefix.sql` — ============================================================================ (~1016 tok)
 - `20260525040000_goal_invites.sql` — ============================================================================ (~2944 tok)
 - `20260526000000_lockdown_system_dedup_tables_rls.sql` — Enables RLS with zero policies on the two service-role-only dedup tables flagged by the Supabase advisor: `goal_chat_notification_dedup` and `notified_transactions`. Service role bypasses RLS, so the cron edge fns keep working; anon/auth keys are now denied. Idempotent. (~504 tok)
+- `20260527000000_obligation_monthly_by_frequency.sql` — Fix monthly_needed: honour billing frequency (per-cycle amount), not only (~1080 tok)
+- `20260527010000_obligation_reminders.sql` — Per-obligation payment reminders (client-scheduled local notifications). (~247 tok)
+- `20260530120000_search_users_by_prefix_nickname.sql` — ============================================================================ (~1094 tok)
+- `20260530140000_list_friends_overview_with_pro.sql` — ============================================================================ (~964 tok)
+- `20260530140100_get_member_profiles_with_pro.sql` — ============================================================================ (~512 tok)
+- `20260530140200_search_users_by_prefix_with_pro.sql` — ============================================================================ (~882 tok)
+- `20260530140300_find_user_by_username_with_pro.sql` — ============================================================================ (~678 tok)
+- `20260530140400_get_shared_goal_detail_with_pro.sql` — ============================================================================ (~1195 tok)
+- `20260530150000_obligations_insert_pro_only.sql` — ============================================================================ (~353 tok)
+- `20260602000000_exit_surveys.sql` — exit_surveys — durable churn-reason capture for the two "why are you leaving?" (~621 tok)
+- `20260603000000_add_oman_to_region_currency_checks.sql` — Add Oman (OMR) to the profiles region/currency CHECK constraints. (~586 tok)
+- `20260603160000_country_reframe_and_language_pref.sql` — Country reframe + language preference. (~532 tok)
+- `20260603170000_grant_update_language_on_profiles.sql` — Allow users to update their own profiles.language. (~183 tok)
+- `20260604000000_goal_chat_attachments.sql` — ============================================================================ (~1908 tok)
+- `20260604120000_goal_journal_attachments.sql` — ============================================================================ (~929 tok)
+- `20260604175047_fix_add_personal_goal_savings_currency_cols.sql` — Personal-goal "Add Savings" (goal-detail screen) was aborting with a (~680 tok)
+- `create_obligations_engine.sql` — ============================================================================ (~3168 tok)
+- `fix_shared_goal_withdraw_negative_contribution_insert.sql` — Shared-goal withdrawals were aborting with (~2120 tok)
+- `shared_goal_detail_prefer_nickname.sql` — Contributor + contribution names in the shared-goal detail (get_shared_goal_detail) (~1186 tok)
 
 ## utils/
 

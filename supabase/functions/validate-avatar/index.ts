@@ -108,7 +108,18 @@ async function callGeminiVision(base64: string, mimeType: string): Promise<{ saf
                 { inlineData: { mimeType, data: base64 } },
             ],
         }],
-        generationConfig: { temperature: 0, maxOutputTokens: 128, responseMimeType: 'application/json' },
+        generationConfig: {
+            temperature: 0,
+            // gemini-2.5-flash is a thinking model — by default it spends output
+            // tokens on internal reasoning BEFORE emitting an answer. With thinking
+            // left on and a tiny budget, the model consumes the whole cap thinking,
+            // returns empty text + finishReason MAX_TOKENS, JSON.parse fails, and we
+            // fail closed → EVERY avatar gets rejected. Disable thinking (matches
+            // analyze-bank-statement / gemini-proxy) so the budget goes to the JSON.
+            thinkingConfig: { thinkingBudget: 0 },
+            maxOutputTokens: 256,
+            responseMimeType: 'application/json',
+        },
         safetySettings: [
             { category: 'HARM_CATEGORY_HARASSMENT', threshold: 'BLOCK_NONE' },
             { category: 'HARM_CATEGORY_HATE_SPEECH', threshold: 'BLOCK_NONE' },
@@ -130,6 +141,14 @@ async function callGeminiVision(base64: string, mimeType: string): Promise<{ saf
     const candidate = data?.candidates?.[0];
     if (!candidate || candidate.finishReason === 'SAFETY' || candidate.finishReason === 'BLOCKLIST') {
         return { safe: false, reason: 'blocked-by-classifier' };
+    }
+    // Truncation (MAX_TOKENS) means the model never finished the JSON — this is a
+    // classifier malfunction, not a real safety verdict. Surface it distinctly so
+    // it's visible in logs rather than masquerading as "unsafe". With thinking
+    // disabled above this should never fire for a normal image.
+    if (candidate.finishReason === 'MAX_TOKENS') {
+        console.error('validate-avatar: response truncated (MAX_TOKENS) — raise maxOutputTokens or check thinkingConfig');
+        return { safe: false, reason: 'classifier-truncated' };
     }
     const text = candidate?.content?.parts?.[0]?.text ?? '';
     try {

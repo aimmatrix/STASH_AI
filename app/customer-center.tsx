@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { View, Text, StyleSheet, Alert, InteractionManager } from 'react-native';
+import { View, StyleSheet, Alert, InteractionManager } from 'react-native';
+import { Text } from '../components/Text';
 import RevenueCatUI, { type CustomerCenterManagementOptionEvent } from 'react-native-purchases-ui';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { useProStatus } from '../context/ProStatusContext';

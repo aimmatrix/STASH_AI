@@ -1,6 +1,7 @@
 import { useRouter } from 'expo-router';
 import { Crown, MessageCircle } from 'lucide-react-native';
-import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Platform, Pressable, StyleSheet, View } from 'react-native';
+import { Text } from './Text';
 import { useProStatus } from '../context/ProStatusContext';
 import { persistRegionTaxChatContext } from '../lib/tax/regions/chatContext';
 

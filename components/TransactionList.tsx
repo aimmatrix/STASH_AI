@@ -1,6 +1,7 @@
 import { CheckCircle, Circle, MessageSquare, Tag } from 'lucide-react-native';
 import React, { useState } from 'react';
-import { FlatList, Pressable, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
+import { FlatList, Pressable, StyleSheet, Switch, TextInput, View } from 'react-native';
+import { Text } from './Text';
 import { KeyboardDoneBar } from './KeyboardDoneBar';
 
 const TXN_LIST_ACCESSORY_ID = 'transactionListInputs';

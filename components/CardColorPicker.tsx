@@ -1,5 +1,6 @@
 import { Check } from 'lucide-react-native';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, View } from 'react-native';
+import { Text } from './Text';
 import { CARD_COLOR_SWATCHES } from './BankCardArt';
 
 interface CardColorPickerProps {
