@@ -17,7 +17,7 @@ import { supabase } from '../../lib/supabase';
 import TypingDots from '../../components/TypingDots';
 
 type Row =
-    | { kind: 'assistant'; key: 'atlas' | 'solon'; title: string; emoji: string; online: boolean }
+    | { kind: 'assistant'; key: 'atlas' | 'solon' | 'simulator'; title: string; emoji: string; online: boolean }
     | { kind: 'goal'; key: string; goal: Goal };
 
 const COLORS = {
@@ -43,6 +43,7 @@ const STATUS_LABELS: Record<ChatStatus, string> = {
 const ASSISTANT_ROWS: Row[] = [
     { kind: 'assistant', key: 'atlas', title: 'Atlas', emoji: '🤖', online: true },
     { kind: 'assistant', key: 'solon', title: 'Solon', emoji: '🦉', online: true },
+    { kind: 'assistant', key: 'simulator', title: 'Simulator', emoji: '🔮', online: true },
 ];
 
 interface StatusPreview {
@@ -229,6 +230,12 @@ export default function ChatList() {
     const handlePress = useCallback((row: Row) => {
         Haptics.selectionAsync();
         if (row.kind === 'assistant') {
+            // The Simulator is a one-shot tool screen, not a conversation —
+            // open the existing Time Travel Simulator instead of /assistant/<persona>.
+            if (row.key === 'simulator') {
+                router.push('/simulator' as never);
+                return;
+            }
             markOpenedLocal('assistant', row.key);
             router.push(`/assistant/${row.key}` as never);
         } else {
@@ -251,7 +258,11 @@ export default function ChatList() {
     }, [markOpenedLocal, user?.id]);
 
     const previewFor = useCallback((row: Row): StatusPreview & { unreadCount: number } => {
-        if (row.kind === 'assistant') return { ...assistants[row.key], unreadCount: 0 };
+        if (row.kind === 'assistant') {
+            // Simulator has no conversation row — show a static "New Chat" prompt.
+            if (row.key === 'simulator') return { status: 'new_chat', lastActivityAt: null, unreadCount: 0 };
+            return { ...assistants[row.key], unreadCount: 0 };
+        }
         const g = groups[row.goal.id];
         if (!g) return { status: 'new_chat', lastActivityAt: null, unreadCount: 0 };
         return g;

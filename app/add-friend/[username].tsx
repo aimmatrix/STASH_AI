@@ -18,12 +18,13 @@ import { avatarColor, avatarInitial } from '../../lib/avatarColor';
 import { findUserByUsername, sendFriendRequest } from '../../hooks/useFriends';
 import { useAuth } from '../../context/AuthContext';
 import { ProBadge } from '../../components/ProBadge';
+import { VerifiedBadge } from '../../components/VerifiedBadge';
 
 type LookupState =
     | { kind: 'loading' }
     | { kind: 'not_found' }
     | { kind: 'self' }
-    | { kind: 'found'; user: { id: string; username: string; full_name: string | null; nickname?: string | null; avatar_url?: string | null; is_pro?: boolean | null }; relationship?: string }
+    | { kind: 'found'; user: { id: string; username: string; full_name: string | null; nickname?: string | null; avatar_url?: string | null; is_pro?: boolean | null; is_verified?: boolean | null }; relationship?: string }
     | { kind: 'error'; message: string };
 
 export default function AddFriendScreen() {
@@ -134,6 +135,7 @@ export default function AddFriendScreen() {
                         )}
                         <View style={styles.nameRow}>
                             <Text style={styles.name}>{state.user.nickname || state.user.full_name || state.user.username}</Text>
+                            <VerifiedBadge isVerified={state.user.is_verified} size="md" style={{ marginLeft: 6 }} />
                             <ProBadge isPro={state.user.is_pro} size="md" style={{ marginLeft: 6 }} />
                         </View>
                         <Text style={styles.handle}>@{state.user.username}</Text>

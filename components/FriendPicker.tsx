@@ -12,6 +12,7 @@ import { Check, Users } from 'lucide-react-native';
 import { useFriends } from '../hooks/useFriends';
 import { resolveDisplayName } from '../lib/userDisplay';
 import { ProBadge } from './ProBadge';
+import { VerifiedBadge } from './VerifiedBadge';
 
 const ACCENT = '#10B981';
 const SURFACE = '#1F2937';
@@ -117,6 +118,7 @@ export function FriendPicker({
                                     <View style={styles.rowText}>
                                         <View style={styles.primaryRow}>
                                             <Text style={[styles.primary, styles.primaryName]} numberOfLines={1}>{primary}</Text>
+                                            <VerifiedBadge isVerified={f.is_verified} size="sm" style={{ marginLeft: 6 }} />
                                             <ProBadge isPro={f.is_pro} size="sm" interactive={false} style={{ marginLeft: 6 }} />
                                         </View>
                                         {secondary ? (

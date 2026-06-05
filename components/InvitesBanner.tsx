@@ -12,6 +12,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState, AppStateStatus, Pressable, StyleSheet, View } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Text } from './Text';
 import { useRouter } from 'expo-router';
 import { Target, Receipt, X } from 'lucide-react-native';
@@ -25,6 +26,33 @@ const TEXT_PRIMARY = '#FFFFFF';
 const TEXT_MUTED = '#9CA3AF';
 
 const AUTO_DISMISS_MS = 10_000;
+
+// Each split-bill invite's transient banner is shown ONCE (tracked here);
+// the persistent reminder thereafter is the badge + highlight on the dashboard
+// SplitBillCard. Keyed per-user so accounts don't share seen-state on a shared
+// device.
+const SEEN_SPLIT_INVITES_KEY = (userId: string) => `@stashai:seen_split_invites:${userId}`;
+
+async function readSeenSplitInvites(userId: string): Promise<Set<string>> {
+    try {
+        const raw = await AsyncStorage.getItem(SEEN_SPLIT_INVITES_KEY(userId));
+        return new Set(raw ? (JSON.parse(raw) as string[]) : []);
+    } catch {
+        return new Set();
+    }
+}
+
+async function markSplitInvitesSeen(userId: string, billIds: string[]): Promise<void> {
+    try {
+        const seen = await readSeenSplitInvites(userId);
+        billIds.forEach((id) => seen.add(id));
+        // Cap growth — keep the most-recent 100 ids.
+        const arr = Array.from(seen).slice(-100);
+        await AsyncStorage.setItem(SEEN_SPLIT_INVITES_KEY(userId), JSON.stringify(arr));
+    } catch {
+        // best-effort; a failed write just means the banner may show again.
+    }
+}
 
 type BannerContent =
     | { kind: 'goal'; count: number; firstSenderLabel: string; firstGoalName: string }
@@ -51,12 +79,12 @@ export function InvitesBanner() {
             // Goal invites
             const { data: goalData, error: goalErr } = await supabase.rpc('list_goal_invites');
             if (__DEV__) console.log('[InvitesBanner] list_goal_invites raw:', JSON.stringify(goalData), 'err:', goalErr?.message ?? null);
-            const incoming = (goalData as { incoming?: Array<{
+            const incoming = (goalData as { incoming?: {
                 goal_name: string;
                 sender_username: string | null;
                 sender_full_name: string | null;
                 sender_nickname?: string | null;
-            }> })?.incoming ?? [];
+            }[] })?.incoming ?? [];
             if (incoming.length > 0) {
                 const first = incoming[0];
                 // Prefer nickname (if RPC ever surfaces it) → @username →
@@ -77,34 +105,49 @@ export function InvitesBanner() {
                 return;
             }
 
-            // Recent split-bill invites — bills where I'm a participant and the
-            // row was created in the last 5 minutes (so we don't spam stale ones
-            // on every focus).
-            const cutoff = new Date(Date.now() - 5 * 60 * 1000).toISOString();
+            // Pending split-bill invites — bills where I'm a participant who
+            // hasn't responded yet (status='pending') and the bill is still
+            // open. Each is shown as a banner ONCE (seen-tracked); the dashboard
+            // SplitBillCard badge is the persistent reminder thereafter. This is
+            // why it no longer re-pops after you join — joining flips the
+            // participant status to 'accepted', dropping it from this query.
             const { data: parts } = await supabase
                 .from('split_bill_participants')
-                .select('split_bill_id, created_at, split_bills:split_bill_id(id, title, creator_id)')
+                .select('split_bill_id, status, split_bills:split_bill_id(id, title, creator_id, status)')
                 .eq('user_id', user.id)
-                .gte('created_at', cutoff)
+                .eq('status', 'pending')
                 .order('created_at', { ascending: false })
-                .limit(5);
+                .limit(10);
 
             if (parts && parts.length > 0) {
                 // PostgREST returns the related row as either an object or an
-                // array depending on the join shape — normalise to the first
-                // row and drop self-invites.
+                // array depending on the join shape — normalise and keep only
+                // open bills I didn't create.
                 type Joined = {
                     split_bill_id: string;
-                    split_bills: { id: string; title: string; creator_id: string } | { id: string; title: string; creator_id: string }[] | null;
+                    split_bills:
+                        | { id: string; title: string; creator_id: string; status: string }
+                        | { id: string; title: string; creator_id: string; status: string }[]
+                        | null;
                 };
                 const normalised = (parts as unknown as Joined[])
                     .map((p) => {
                         const bill = Array.isArray(p.split_bills) ? p.split_bills[0] : p.split_bills;
-                        return bill ? { bill_id: bill.id, title: bill.title, creator_id: bill.creator_id } : null;
+                        return bill
+                            ? { bill_id: bill.id, title: bill.title, creator_id: bill.creator_id, status: bill.status }
+                            : null;
                     })
-                    .filter((row): row is { bill_id: string; title: string; creator_id: string } => !!row && row.creator_id !== user.id);
-                if (normalised.length > 0) {
-                    const first = normalised[0];
+                    .filter(
+                        (row): row is { bill_id: string; title: string; creator_id: string; status: string } =>
+                            !!row && row.creator_id !== user.id && row.status === 'open',
+                    );
+
+                // Show the banner ONCE per invite — skip any already surfaced.
+                const seen = await readSeenSplitInvites(user.id);
+                const unseen = normalised.filter((row) => !seen.has(row.bill_id));
+
+                if (unseen.length > 0) {
+                    const first = unseen[0];
                     const { data: creator } = await supabase
                         .from('profiles')
                         .select('username, full_name, nickname')
@@ -119,11 +162,14 @@ export function InvitesBanner() {
                             : (resolveFirstName(creator ?? null, 'A friend'));
                     setBanner({
                         kind: 'split',
-                        count: normalised.length,
+                        count: unseen.length,
                         firstSenderLabel: senderLabel,
                         firstBillTitle: first.title,
                         firstBillId: first.bill_id,
                     });
+                    // Mark them surfaced so the banner won't re-pop; the dashboard
+                    // SplitBillCard badge keeps reminding them to join or decline.
+                    await markSplitInvitesSeen(user.id, unseen.map((row) => row.bill_id));
                     return;
                 }
             }

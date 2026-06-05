@@ -41,6 +41,10 @@ export const C = {
     aiAccentDim: '#A78BFA',
     solonBorder: '#F59E0B',
     solonAccent: '#FBBF24',
+    // Simulator (Time-Travel / @simulator) — vivid cyan, distinct from Atlas
+    // (indigo/purple) and Solon (amber).
+    simBorder: '#22D3EE',
+    simAccent: '#67E8F9',
 
     amber: '#FBBF24',
     danger: '#F87171',

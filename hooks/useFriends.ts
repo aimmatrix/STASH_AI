@@ -17,6 +17,8 @@ export interface FriendRow {
     avatar_url?: string | null;
     /** Whether this friend has active Stash Pro (drives the Pro badge). */
     is_pro?: boolean | null;
+    /** Whether this friend is a verified/official account (drives the FOUNDER badge). */
+    is_verified?: boolean | null;
 }
 
 export interface PendingRow extends FriendRow {
@@ -123,6 +125,7 @@ export interface FindUserResult {
         nickname?: string | null;
         avatar_url?: string | null;
         is_pro?: boolean | null;
+        is_verified?: boolean | null;
     };
     relationship?: FindUserRelationship;
     request_id?: string;
@@ -147,6 +150,8 @@ export interface UserSearchHit {
     avatar_url?: string | null;
     /** Whether this user has active Stash Pro (drives the Pro badge). */
     is_pro?: boolean | null;
+    /** Whether this user is a verified/official account (drives the FOUNDER badge). */
+    is_verified?: boolean | null;
     relationship: FindUserRelationship;
     request_id: string | null;
 }

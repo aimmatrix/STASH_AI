@@ -32,6 +32,7 @@ import { ChangeUsernameSheet } from '../../components/ChangeUsernameSheet';
 import { ChangeNicknameSheet } from '../../components/ChangeNicknameSheet';
 import AvatarPicker from '../../components/AvatarPicker';
 import { ProBadge } from '../../components/ProBadge';
+import { VerifiedBadge } from '../../components/VerifiedBadge';
 import { ExitSurveyModal, type ExitSurveyResult } from '../../components/ExitSurveyModal';
 import { resetAllNudges } from '../../lib/featureNudges';
 import { PRO_FEATURES } from '../../lib/proFeatures';
@@ -114,7 +115,7 @@ function normalizeCardLeadDays(raw: unknown): CardLeadChipValue[] {
 }
 
 export default function Profile() {
-    const { user, username, usernameLastChangedAt, nickname, nicknameLastChangedAt, avatarUrl } = useAuth();
+    const { user, username, usernameLastChangedAt, nickname, nicknameLastChangedAt, avatarUrl, isVerified } = useAuth();
     const { viewerIsPro } = useProStatus();
     const cooldownUnlocksAt = usernameLastChangedAt
         ? new Date(new Date(usernameLastChangedAt).getTime() + 7 * 24 * 60 * 60 * 1000).toISOString()
@@ -735,6 +736,7 @@ export default function Profile() {
                         <Text style={profileStyles.displayNameText} numberOfLines={1}>
                             {nickname ?? username ?? user?.email ?? ''}
                         </Text>
+                        <VerifiedBadge isVerified={isVerified} size="md" style={{ marginLeft: 6 }} />
                         <ProBadge isPro={viewerIsPro} size="md" interactive={false} style={{ marginLeft: 6 }} />
                     </View>
                 </View>

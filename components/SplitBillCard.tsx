@@ -136,6 +136,20 @@ function SplitBillCardBase({ userId, currencyCode }: Props) {
         return { contributions, activeCount: active, activeCurrencies };
     }, [bills, participantsByBill, userId]);
 
+    // Split-bill invites I haven't responded to yet (status='pending', I'm not
+    // the creator, bill still open). Drives the dashboard nudge: a count badge +
+    // highlighted border so the user remembers to join or decline.
+    const pendingInviteCount = useMemo(() => {
+        if (!userId) return 0;
+        let n = 0;
+        for (const bill of bills) {
+            if (bill.status !== 'open' || bill.creator_id === userId) continue;
+            const myPart = (participantsByBill[bill.id] ?? []).find((p) => p.user_id === userId);
+            if (myPart && myPart.status === 'pending') n += 1;
+        }
+        return n;
+    }, [bills, participantsByBill, userId]);
+
     const userCurUpper = currencyCode.toUpperCase();
     const needsFx = breakdown.activeCurrencies.some((c) => c !== userCurUpper);
 
@@ -189,7 +203,7 @@ function SplitBillCardBase({ userId, currencyCode }: Props) {
 
     return (
         <Pressable
-            style={styles.card}
+            style={[styles.card, pendingInviteCount > 0 && styles.cardHighlight]}
             onPress={() => router.push('/split-bill')}
             accessibilityRole="button"
             accessibilityLabel={
@@ -205,8 +219,25 @@ function SplitBillCardBase({ userId, currencyCode }: Props) {
             <View style={styles.header}>
                 <Receipt color="#10B981" size={24} strokeWidth={1.5} />
                 <Text style={styles.title}>Split Bills</Text>
-                <ChevronRight size={12} color="#4B5563" style={{ marginLeft: 'auto' }} />
+                <View style={styles.headerRight}>
+                    {pendingInviteCount > 0 ? (
+                        <View
+                            style={styles.inviteBadge}
+                            accessible
+                            accessibilityLabel={`${pendingInviteCount} split-bill invite${pendingInviteCount === 1 ? '' : 's'} to respond to`}
+                        >
+                            <Text style={styles.inviteBadgeText}>{pendingInviteCount}</Text>
+                        </View>
+                    ) : null}
+                    <ChevronRight size={12} color="#4B5563" />
+                </View>
             </View>
+
+            {pendingInviteCount > 0 ? (
+                <Text style={styles.invitePrompt} numberOfLines={1}>
+                    {pendingInviteCount === 1 ? 'Invite to join — tap' : `${pendingInviteCount} invites — tap`}
+                </Text>
+            ) : null}
 
             {hasActive ? (
                 <>
@@ -278,12 +309,52 @@ const styles = StyleSheet.create({
         padding: 20,
         width: '47%',
         minHeight: 150,
+        borderWidth: 1,
+        borderColor: 'transparent',
+    },
+    cardHighlight: {
+        borderColor: '#10B981',
+        backgroundColor: '#16241E',
+        shadowColor: '#10B981',
+        shadowOpacity: 0.35,
+        shadowRadius: 10,
+        shadowOffset: { width: 0, height: 0 },
+        elevation: 4,
     },
     header: {
         flexDirection: 'row',
         alignItems: 'center',
         gap: 8,
         marginBottom: 16,
+    },
+    headerRight: {
+        marginLeft: 'auto',
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 6,
+    },
+    inviteBadge: {
+        minWidth: 18,
+        height: 18,
+        borderRadius: 9,
+        backgroundColor: '#10B981',
+        alignItems: 'center',
+        justifyContent: 'center',
+        paddingHorizontal: 5,
+    },
+    inviteBadgeText: {
+        color: '#04130C',
+        fontSize: 11,
+        fontWeight: '800',
+        fontFamily: 'Inter_700Bold',
+    },
+    invitePrompt: {
+        color: '#10B981',
+        fontSize: 11,
+        fontWeight: '700',
+        fontFamily: 'Inter_600SemiBold',
+        marginTop: -8,
+        marginBottom: 10,
     },
     title: {
         fontSize: 14,

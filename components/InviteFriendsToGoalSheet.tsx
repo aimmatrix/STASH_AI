@@ -178,12 +178,15 @@ export const InviteFriendsToGoalSheet = forwardRef<InviteFriendsToGoalSheetRef, 
 
                     {feedback ? <Text style={styles.feedback}>{feedback}</Text> : null}
 
+                    {/* Green fill lives on the inner View, not the Pressable: a
+                        Pressable's own backgroundColor does not paint on iOS Fabric
+                        (RN 0.81 New Arch), which made this CTA render dark-on-dark.
+                        Views paint reliably. */}
                     <Pressable
                         onPress={sendInvites}
                         disabled={selected.length === 0 || sending}
                         style={({ pressed }) => [
-                            styles.cta,
-                            (selected.length === 0 || sending) && styles.ctaDisabled,
+                            styles.ctaWrap,
                             pressed && !(selected.length === 0 || sending) && styles.ctaPressed,
                         ]}
                         accessibilityRole="button"
@@ -193,23 +196,25 @@ export const InviteFriendsToGoalSheet = forwardRef<InviteFriendsToGoalSheetRef, 
                                 : `Send ${selected.length} invite${selected.length === 1 ? '' : 's'}`
                         }
                     >
-                        {sending ? (
-                            <ActivityIndicator color="#051310" />
-                        ) : selected.length === 0 ? (
-                            <>
-                                <AlertTriangle size={16} color="#9CA3AF" strokeWidth={2.2} />
-                                <Text style={[styles.ctaText, styles.ctaTextDisabled]}>
-                                    Pick at least one friend
-                                </Text>
-                            </>
-                        ) : (
-                            <>
-                                <Send size={16} color="#051310" strokeWidth={2.5} />
-                                <Text style={styles.ctaText}>
-                                    Send {selected.length} invite{selected.length === 1 ? '' : 's'}
-                                </Text>
-                            </>
-                        )}
+                        <View style={[styles.cta, (selected.length === 0 || sending) && styles.ctaDisabled]}>
+                            {sending ? (
+                                <ActivityIndicator color="#051310" />
+                            ) : selected.length === 0 ? (
+                                <>
+                                    <AlertTriangle size={16} color="#9CA3AF" strokeWidth={2.2} />
+                                    <Text style={[styles.ctaText, styles.ctaTextDisabled]}>
+                                        Pick at least one friend
+                                    </Text>
+                                </>
+                            ) : (
+                                <>
+                                    <Send size={16} color="#051310" strokeWidth={2.5} />
+                                    <Text style={styles.ctaText}>
+                                        Send {selected.length} invite{selected.length === 1 ? '' : 's'}
+                                    </Text>
+                                </>
+                            )}
+                        </View>
                     </Pressable>
                 </View>
             </BottomSheet>
@@ -286,6 +291,9 @@ const styles = StyleSheet.create({
         marginBottom: 8,
         fontFamily: 'Inter_500Medium',
     },
+    ctaWrap: {
+        marginTop: 12,
+    },
     cta: {
         flexDirection: 'row',
         alignItems: 'center',
@@ -294,7 +302,6 @@ const styles = StyleSheet.create({
         backgroundColor: '#10B981',
         paddingVertical: 14,
         borderRadius: 14,
-        marginTop: 12,
     },
     ctaDisabled: {
         backgroundColor: '#1F2937',

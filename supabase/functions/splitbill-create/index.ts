@@ -213,10 +213,20 @@ Deno.serve(async (req: Request) => {
         }
 
         // Insert participants — auto-link creator's row if their name is in there
+        const billCurrency = currency.toUpperCase();
         const rows = participants.map((p) => ({
             split_bill_id: bill.id,
             contact_name: p.contactName.trim(),
             amount_owed: Number(p.amountOwed),
+            // Multi-currency snapshot (see migration 20260522000000): at creation
+            // the participant's local currency is unknown, so we snapshot the bill
+            // currency at rate 1 (amount_owed_local === amount_owed). splitbill-respond
+            // re-locks currency_code / amount_owed_local / fx_rate_locked to the
+            // participant's own currency when they accept. amount_owed_local is
+            // NOT NULL with no default, so it MUST be set here or the insert 23502s.
+            amount_owed_local: Number(p.amountOwed),
+            currency_code: billCurrency,
+            fx_rate_locked: 1,
             status: 'pending',
             // Pre-link to the friend's user_id when the client passes one. Auth
             // boundary: we only trust this when the client is the bill creator

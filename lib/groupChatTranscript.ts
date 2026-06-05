@@ -10,6 +10,7 @@ export function buildGroupChatTranscript(
         .map((m) => {
             if (m.ai_persona === 'solon') return `Solon: ${m.body}`;
             if (m.ai_persona === 'atlas') return `Atlas: ${m.body}`;
+            if (m.ai_persona === 'simulator') return `Simulator: ${m.body}`;
             return `${labelForSender(m.sender_id)}: ${m.body}`;
         })
         .join('\n');

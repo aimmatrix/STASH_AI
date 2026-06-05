@@ -26,12 +26,14 @@ import { getGroupChatAdvice, type AssistantPersona } from '../../lib/gemini_v2';
 import { GroupTypingIndicator } from '../../components/GroupTypingIndicator';
 import { SwipeToReply } from '../../components/SwipeToReply';
 import { ProBadge } from '../../components/ProBadge';
+import { VerifiedBadge } from '../../components/VerifiedBadge';
 import { ChatHeader, type HeaderMember } from '../../components/chat/ChatHeader';
 import { DateDivider } from '../../components/chat/DateDivider';
 import { AmountText } from '../../components/chat/AmountText';
 import { TransactionChip } from '../../components/chat/TransactionChip';
 import { MessageAttachments } from '../../components/chat/MessageAttachments';
-import { MembersSheet, type MemberRow } from '../../components/chat/MembersSheet';
+import { MembersSheet, type MemberRow, type MemberFriendStatus } from '../../components/chat/MembersSheet';
+import { sendFriendRequest } from '../../hooks/useFriends';
 import { C, RADIUS, dayDividerLabel, formatMoney, sameDayLocal, symbolForCurrency } from '../../components/chat/chatTokens';
 import { pickHeadlineAmount } from '../../lib/chatAmounts';
 import { deleteChatAttachment, pickChatFile, pickChatImage, uploadChatAttachment } from '../../lib/chatAttachments';
@@ -45,6 +47,7 @@ type ProfileLite = {
     name?: string | null;
     avatar_url: string | null;
     is_pro?: boolean | null;
+    is_verified?: boolean | null;
 };
 
 type GoalMeta = {
@@ -62,6 +65,7 @@ type Contributor = {
     display_name: string;
     is_creator: boolean;
     is_pro?: boolean | null;
+    is_verified?: boolean | null;
     joined_at?: string;
 };
 
@@ -99,17 +103,20 @@ export function deriveInitials(name: string): string {
 // Returns the LAST persona mentioned (if multiple) so user intent is the most
 // recent one. Case-insensitive.
 function detectMention(body: string): AssistantPersona | null {
-    const matches = body.match(/@(atlas|solon)/gi);
+    const matches = body.match(/@(atlas|solon|simulator)/gi);
     if (!matches || matches.length === 0) return null;
     const last = matches[matches.length - 1].slice(1).toLowerCase();
-    return last === 'atlas' || last === 'solon' ? (last as AssistantPersona) : null;
+    return last === 'atlas' || last === 'solon' || last === 'simulator' ? (last as AssistantPersona) : null;
 }
 
 // Small purple/amber badge prefixing an AI sender label ("Atlas • AI").
-function AiBadge({ persona }: { persona: 'atlas' | 'solon' | null | undefined }) {
-    const solon = persona === 'solon';
-    const color = solon ? C.solonAccent : C.aiAccent;
-    const bg = solon ? 'rgba(245,158,11,0.18)' : 'rgba(124,58,237,0.24)';
+function AiBadge({ persona }: { persona: 'atlas' | 'solon' | 'simulator' | null | undefined }) {
+    const color = persona === 'solon' ? C.solonAccent : persona === 'simulator' ? C.simAccent : C.aiAccent;
+    const bg = persona === 'solon'
+        ? 'rgba(245,158,11,0.18)'
+        : persona === 'simulator'
+          ? 'rgba(34,211,238,0.18)'
+          : 'rgba(124,58,237,0.24)';
     return (
         <View style={[styles.aiBadge, { backgroundColor: bg }]}>
             <Sparkles size={11} color={color} />
@@ -142,6 +149,11 @@ export default function GoalChatScreen() {
     const [goalMeta, setGoalMeta] = useState<GoalMeta | null>(null);
     const [contributors, setContributors] = useState<Contributor[]>([]);
     const [membersOpen, setMembersOpen] = useState(false);
+    // Caller's friend graph, loaded lazily when the members sheet opens, so each
+    // member row can show an "Add" button if they're not a friend yet.
+    const [friendshipMap, setFriendshipMap] = useState<Record<string, 'friends' | 'pending'>>({});
+    const [friendshipLoaded, setFriendshipLoaded] = useState(false);
+    const [requestedFriendIds, setRequestedFriendIds] = useState<Set<string>>(new Set());
     const [canScrollFull, setCanScrollFull] = useState<boolean>(true);
     const [profiles, setProfiles] = useState<Record<string, ProfileLite>>({});
     const [aiThinking, setAiThinking] = useState<null | AssistantPersona>(null);
@@ -371,11 +383,12 @@ export default function GoalChatScreen() {
             userMessage: string,
             replyTarget?: SendReplyContext | null,
         ) => {
+            const personaName = persona === 'solon' ? 'Solon' : persona === 'simulator' ? 'Simulator' : 'Atlas';
             // Quota check (mirror of /assistant/[id].tsx)
             const quota = await canUseAtlas();
             if (!quota.allowed) {
                 await sendAiReply(
-                    `(${persona === 'atlas' ? 'Atlas' : 'Solon'} can't reply right now — daily message limit reached. Upgrade to Pro for unlimited replies.)`,
+                    `(${personaName} can't reply right now — daily message limit reached. Upgrade to Pro for unlimited replies.)`,
                     persona,
                     replyTarget,
                 );
@@ -391,6 +404,8 @@ export default function GoalChatScreen() {
 
                 const personaIdentity = persona === 'solon'
                     ? `You are Solon — a sharp, no-nonsense anti-regret coach. You speak directly and protect the group from impulse moves that would derail the goal. Keep replies short, punchy, opinionated.`
+                    : persona === 'simulator'
+                    ? `You are the Time-Travel Simulator — a what-if affordability forecaster for this group. When a member asks about a purchase, trip upgrade, or extra spend, decide whether it fits the group's plan. ALWAYS lead with the money figure, give a clear verdict (yes / yes, but / no), and say how it moves the shared goal's timeline or target. Be concrete and concise.`
                     : `You are Atlas — a smart, encouraging financial copilot helping this group reach their shared goal. You give clear, practical advice grounded in the group's actual progress.`;
 
                 const contextLines = await buildGroupChatAiContextLines({
@@ -415,7 +430,7 @@ export default function GoalChatScreen() {
                     (senderId) => deriveDisplayName(profiles[senderId]),
                 );
 
-                const stripped = userMessage.replace(/@(atlas|solon)/gi, '').trim() || userMessage;
+                const stripped = userMessage.replace(/@(atlas|solon|simulator)/gi, '').trim() || userMessage;
                 const callerName = (() => {
                     const me = profiles[user?.id ?? ''];
                     return deriveDisplayName(me);
@@ -431,7 +446,7 @@ export default function GoalChatScreen() {
 
                 if (!replyText) {
                     await sendAiReply(
-                        `(${persona === 'atlas' ? 'Atlas' : 'Solon'} didn't have a reply. Try rephrasing.)`,
+                        `(${personaName} didn't have a reply. Try rephrasing.)`,
                         persona,
                         replyTarget,
                     );
@@ -453,7 +468,7 @@ export default function GoalChatScreen() {
                 }
                 const detail = err instanceof Error ? err.message : 'unknown error';
                 await sendAiReply(
-                    `(${persona === 'atlas' ? 'Atlas' : 'Solon'} ran into an error: ${detail}. Try again in a moment.)`,
+                    `(${personaName} ran into an error: ${detail}. Try again in a moment.)`,
                     persona,
                     replyTarget,
                 );
@@ -690,20 +705,74 @@ export default function GoalChatScreen() {
         [contributors, profiles],
     );
 
+    // Load the caller's friend graph when the members sheet opens, so we can
+    // offer an "Add" button next to members who aren't friends yet. Refetched
+    // each open (cheap) so an accept/cancel elsewhere is reflected.
+    useEffect(() => {
+        if (!membersOpen) return;
+        let cancelled = false;
+        (async () => {
+            const { data } = await supabase.rpc('list_friends_overview');
+            if (cancelled) return;
+            const d = (data ?? {}) as {
+                error?: unknown;
+                friends?: { user_id: string }[];
+                incoming_pending?: { user_id: string }[];
+                outgoing_pending?: { user_id: string }[];
+            };
+            if (!d.error) {
+                const map: Record<string, 'friends' | 'pending'> = {};
+                (d.friends ?? []).forEach((f) => { map[f.user_id] = 'friends'; });
+                (d.incoming_pending ?? []).forEach((f) => { map[f.user_id] = 'pending'; });
+                (d.outgoing_pending ?? []).forEach((f) => { map[f.user_id] = 'pending'; });
+                setFriendshipMap(map);
+            }
+            setFriendshipLoaded(true);
+        })();
+        return () => { cancelled = true; };
+    }, [membersOpen]);
+
+    const handleAddFriend = useCallback(async (userId: string, username: string) => {
+        // Optimistically flip to "pending" so the row updates immediately. This
+        // also fires a friend-request push from inside sendFriendRequest.
+        setRequestedFriendIds((prev) => new Set(prev).add(userId));
+        const res = await sendFriendRequest(username);
+        if (!res.ok && res.code !== 'already_pending' && res.code !== 'already_friends') {
+            setRequestedFriendIds((prev) => {
+                const next = new Set(prev);
+                next.delete(userId);
+                return next;
+            });
+        }
+    }, []);
+
     // Rich member list for the tap-to-open members sheet — creator first.
     const memberRows: MemberRow[] = useMemo(
         () =>
             [...contributors]
                 .sort((a, b) => Number(b.is_creator) - Number(a.is_creator))
-                .map((c) => ({
-                    id: c.user_id,
-                    name: c.display_name || deriveDisplayName(profiles[c.user_id]),
-                    avatarUrl: profiles[c.user_id]?.avatar_url ?? null,
-                    isCreator: c.is_creator,
-                    isPro: c.is_pro ?? profiles[c.user_id]?.is_pro ?? null,
-                    isYou: c.user_id === user?.id,
-                })),
-        [contributors, profiles, user?.id],
+                .map((c) => {
+                    const isYou = c.user_id === user?.id;
+                    const friendStatus: MemberFriendStatus = isYou
+                        ? 'self'
+                        : !friendshipLoaded
+                          ? 'loading'
+                          : requestedFriendIds.has(c.user_id)
+                            ? 'pending'
+                            : friendshipMap[c.user_id] ?? 'none';
+                    return {
+                        id: c.user_id,
+                        name: c.display_name || deriveDisplayName(profiles[c.user_id]),
+                        avatarUrl: profiles[c.user_id]?.avatar_url ?? null,
+                        isCreator: c.is_creator,
+                        isPro: c.is_pro ?? profiles[c.user_id]?.is_pro ?? null,
+                        isVerified: c.is_verified ?? profiles[c.user_id]?.is_verified ?? null,
+                        isYou,
+                        username: profiles[c.user_id]?.username ?? null,
+                        friendStatus,
+                    };
+                }),
+        [contributors, profiles, user?.id, friendshipMap, friendshipLoaded, requestedFriendIds],
     );
 
     const headerSubtitle = useMemo(() => {
@@ -724,7 +793,7 @@ export default function GoalChatScreen() {
             const isAi = !!item.ai_persona;
             const isOwn = !isAi && item.sender_id === user?.id;
             const senderProfile = profiles[item.sender_id];
-            const personaLabel = item.ai_persona === 'atlas' ? 'Atlas' : item.ai_persona === 'solon' ? 'Solon' : null;
+            const personaLabel = item.ai_persona === 'atlas' ? 'Atlas' : item.ai_persona === 'solon' ? 'Solon' : item.ai_persona === 'simulator' ? 'Simulator' : null;
             const displayName = isAi
                 ? personaLabel ?? 'Assistant'
                 : isOwn
@@ -765,6 +834,7 @@ export default function GoalChatScreen() {
                                             {displayName}
                                             {isAi ? ' • AI' : ''}
                                         </Text>
+                                        {!isAi ? <VerifiedBadge isVerified={senderProfile?.is_verified} size="sm" /> : null}
                                         {!isAi ? <ProBadge isPro={senderProfile?.is_pro} size="sm" /> : null}
                                     </View>
                                 ) : null}
@@ -776,6 +846,7 @@ export default function GoalChatScreen() {
                                         styles.bubble,
                                         isOwn ? styles.bubbleOwn : isAi ? styles.bubbleAi : styles.bubbleOther,
                                         isAi && item.ai_persona === 'solon' && styles.bubbleAiSolon,
+                                        isAi && item.ai_persona === 'simulator' && styles.bubbleAiSimulator,
                                         flashMessageId === item.id && styles.bubbleFlash,
                                     ]}
                                     testID={isAi ? 'bubble-ai' : isOwn ? 'bubble-own' : 'bubble-other'}
@@ -798,6 +869,7 @@ export default function GoalChatScreen() {
                                                     isOwn && styles.inlineQuoteAccentOwn,
                                                     item.reply_to_snapshot?.persona === 'atlas' && styles.inlineQuoteAccentAtlas,
                                                     item.reply_to_snapshot?.persona === 'solon' && styles.inlineQuoteAccentSolon,
+                                                    item.reply_to_snapshot?.persona === 'simulator' && styles.inlineQuoteAccentSimulator,
                                                 ]}
                                             />
                                             <View
@@ -813,6 +885,7 @@ export default function GoalChatScreen() {
                                                         isOwn && styles.inlineQuoteAuthorOwn,
                                                         item.reply_to_snapshot.persona === 'atlas' && { color: C.aiAccent },
                                                         item.reply_to_snapshot.persona === 'solon' && { color: C.solonAccent },
+                                                        item.reply_to_snapshot.persona === 'simulator' && { color: C.simAccent },
                                                     ]}
                                                     numberOfLines={1}
                                                 >
@@ -834,7 +907,7 @@ export default function GoalChatScreen() {
                                         isAi ? (
                                             <AmountText
                                                 text={item.body}
-                                                style={[styles.bubbleBody, hasAttachments && { marginTop: 6 }]}
+                                                style={[styles.bubbleBody, styles.bubbleBodyAi, hasAttachments && { marginTop: 6 }]}
                                                 amountColor={C.mint}
                                                 extraSymbol={currencySymbol}
                                             />
@@ -901,8 +974,9 @@ export default function GoalChatScreen() {
                     Be the first to say something about {goalName}.
                 </Text>
                 <Text style={styles.emptyHint}>
-                    Tip: type <Text style={styles.emptyHintMono}>@atlas</Text> or{' '}
-                    <Text style={styles.emptyHintMono}>@solon</Text> to ask the AI a question
+                    Tip: type <Text style={styles.emptyHintMono}>@atlas</Text>,{' '}
+                    <Text style={styles.emptyHintMono}>@solon</Text> or{' '}
+                    <Text style={styles.emptyHintMono}>@simulator</Text> to ask the AI a question
                     with your group's context.
                 </Text>
             </View>
@@ -910,7 +984,11 @@ export default function GoalChatScreen() {
 
     const typingLine = useMemo(() => {
         if (aiThinking) {
-            return aiThinking === 'atlas' ? 'Atlas is thinking…' : 'Solon is thinking…';
+            return aiThinking === 'simulator'
+                ? 'Simulator is crunching the numbers…'
+                : aiThinking === 'solon'
+                  ? 'Solon is thinking…'
+                  : 'Atlas is thinking…';
         }
         if (typers.length === 0) return null;
         if (typers.length === 1) return `${typers[0].name} is typing…`;
@@ -1013,7 +1091,7 @@ export default function GoalChatScreen() {
                                 <View
                                     style={[
                                         styles.mentionAvatar,
-                                        { backgroundColor: opt.persona === 'atlas' ? 'rgba(124,58,237,0.24)' : 'rgba(245,158,11,0.18)' },
+                                        { backgroundColor: opt.persona === 'atlas' ? 'rgba(124,58,237,0.24)' : opt.persona === 'simulator' ? 'rgba(34,211,238,0.18)' : 'rgba(245,158,11,0.18)' },
                                     ]}
                                 >
                                     <Text style={styles.mentionAvatarEmoji}>{opt.avatar}</Text>
@@ -1135,6 +1213,7 @@ export default function GoalChatScreen() {
                 visible={membersOpen}
                 onClose={() => setMembersOpen(false)}
                 members={memberRows}
+                onAddFriend={handleAddFriend}
             />
         </SafeAreaView>
     );
@@ -1189,9 +1268,20 @@ const styles = StyleSheet.create({
             default: {},
         }),
     },
+    bubbleAiSimulator: {
+        borderColor: C.simBorder,
+        ...Platform.select({
+            ios: { shadowColor: C.simBorder },
+            default: {},
+        }),
+    },
     bubbleBody: { fontSize: 15, lineHeight: 21 },
     bubbleBodyOwn: { color: C.onUser },
     bubbleBodyOther: { color: C.onOther },
+    // AI (Atlas/Solon) bubbles sit on a dark indigo background — give the body
+    // text an explicit light colour so it isn't the default near-black (which
+    // rendered the reply almost unreadable; only the emerald amounts showed).
+    bubbleBodyAi: { color: C.onSurface },
     pending: { color: '#D1FAE5', fontSize: 10, marginTop: 4, opacity: 0.7 },
 
     receipt: {
@@ -1257,6 +1347,7 @@ const styles = StyleSheet.create({
     inlineQuoteAccentOwn: { backgroundColor: '#ECFDF5' },
     inlineQuoteAccentAtlas: { backgroundColor: C.aiAccent },
     inlineQuoteAccentSolon: { backgroundColor: C.solonAccent },
+    inlineQuoteAccentSimulator: { backgroundColor: C.simAccent },
     inlineQuoteInner: {
         position: 'absolute',
         left: 3,

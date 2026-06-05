@@ -36,9 +36,9 @@ describe('detectMentionQuery', () => {
 });
 
 describe('filterMentionOptions', () => {
-    it('returns both personas when query is empty', () => {
+    it('returns all personas when query is empty', () => {
         const opts = filterMentionOptions('');
-        expect(opts.map((o) => o.persona)).toEqual(['atlas', 'solon']);
+        expect(opts.map((o) => o.persona)).toEqual(['atlas', 'solon', 'simulator']);
     });
 
     it('filters to Atlas when query starts with a', () => {
@@ -46,9 +46,17 @@ describe('filterMentionOptions', () => {
         expect(opts.map((o) => o.persona)).toEqual(['atlas']);
     });
 
+    it('lists both Solon and Simulator for the ambiguous "s" prefix', () => {
+        expect(filterMentionOptions('s').map((o) => o.persona)).toEqual(['solon', 'simulator']);
+    });
+
     it('filters to Solon when query starts with sol', () => {
         const opts = filterMentionOptions('sol');
         expect(opts.map((o) => o.persona)).toEqual(['solon']);
+    });
+
+    it('filters to Simulator when query starts with si', () => {
+        expect(filterMentionOptions('si').map((o) => o.persona)).toEqual(['simulator']);
     });
 
     it('returns empty when nothing matches', () => {

@@ -50,10 +50,12 @@ Deno.serve(async (req: Request) => {
         if (bill.creator_id !== user.id) return json({ sent: 0 }, 200, req);
 
         // Participants tied to real user accounts (not contact-only entries).
+        // NB: the FK column is `split_bill_id` (not `bill_id`) — querying the
+        // wrong name returned zero rows, so split-bill invites never pushed.
         const { data: parts } = await serviceClient
             .from('split_bill_participants')
             .select('user_id, amount_owed')
-            .eq('bill_id', billId)
+            .eq('split_bill_id', billId)
             .not('user_id', 'is', null)
             .neq('user_id', user.id);
 

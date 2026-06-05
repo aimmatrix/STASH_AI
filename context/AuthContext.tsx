@@ -36,6 +36,13 @@ type AuthContextType = {
     nickname: string | null;
     nicknameLastChangedAt: string | null;
     avatarUrl: string | null;
+    /**
+     * True for official/verified accounts (founder, Stash team). Drives the
+     * VerifiedBadge on the user's own profile. Backed by the SERVER-ONLY
+     * profiles.is_verified column (no client GRANT UPDATE — users can't
+     * self-verify); we only ever READ it here.
+     */
+    isVerified: boolean;
     refreshProfile: () => Promise<void>;
     signIn: (email: string, password: string) => Promise<{ error: Error | null }>;
     signUp: (email: string, password: string) => Promise<{ error: Error | null }>;
@@ -125,6 +132,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const [nickname, setNickname] = useState<string | null>(null);
     const [nicknameLastChangedAt, setNicknameLastChangedAt] = useState<string | null>(null);
     const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
+    const [isVerified, setIsVerified] = useState<boolean>(false);
 
     const retrySessionCheck = useCallback(() => {
         setSessionCheckTimedOut(false);
@@ -151,7 +159,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
         try {
             const result = await withTimeout(
-                supabase.from('profiles').select('has_completed_onboarding, username, username_last_changed_at, nickname, nickname_last_changed_at, avatar_url').eq('id', userId).single(),
+                supabase.from('profiles').select('has_completed_onboarding, username, username_last_changed_at, nickname, nickname_last_changed_at, avatar_url, is_verified').eq('id', userId).single(),
                 PROFILE_STATUS_TIMEOUT_MS
             );
 
@@ -172,6 +180,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             setNickname(result.data?.nickname ?? null);
             setNicknameLastChangedAt(result.data?.nickname_last_changed_at ?? null);
             setAvatarUrl(result.data?.avatar_url ?? null);
+            setIsVerified(!!result.data?.is_verified);
             const completed = !!result.data?.has_completed_onboarding;
             AsyncStorage.setItem(LAST_KNOWN_ONBOARDING_KEY(userId), completed ? '1' : '0').catch(() => {});
             return completed;
@@ -237,6 +246,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                 setNickname(null);
                 setNicknameLastChangedAt(null);
                 setAvatarUrl(null);
+                setIsVerified(false);
                 setIsLoading(false);
                 return;
             }
@@ -326,7 +336,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         try {
             const { data } = await supabase
                 .from('profiles')
-                .select('has_completed_onboarding, username, username_last_changed_at, nickname, nickname_last_changed_at, avatar_url')
+                .select('has_completed_onboarding, username, username_last_changed_at, nickname, nickname_last_changed_at, avatar_url, is_verified')
                 .eq('id', userId)
                 .single();
             // Bail if sign-out happened while we were waiting for the response.
@@ -339,6 +349,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             setNickname(data?.nickname ?? null);
             setNicknameLastChangedAt(data?.nickname_last_changed_at ?? null);
             setAvatarUrl(data?.avatar_url ?? null);
+            setIsVerified(!!data?.is_verified);
         } catch (e) {
             console.error('[AuthContext] refreshProfile failed:', e);
         }
@@ -446,10 +457,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const value = useMemo(() => ({
         user, session, isLoading, sessionCheckTimedOut, retrySessionCheck, hasCompletedOnboarding,
         setHasCompletedOnboarding, username, usernameLastChangedAt, nickname, nicknameLastChangedAt,
-        avatarUrl, refreshProfile, signIn, signUp, signInWithGoogle, signInWithApple, signOut,
+        avatarUrl, isVerified, refreshProfile, signIn, signUp, signInWithGoogle, signInWithApple, signOut,
     }), [
         user, session, isLoading, sessionCheckTimedOut, hasCompletedOnboarding, setHasCompletedOnboarding,
-        username, usernameLastChangedAt, nickname, nicknameLastChangedAt, avatarUrl, retrySessionCheck,
+        username, usernameLastChangedAt, nickname, nicknameLastChangedAt, avatarUrl, isVerified, retrySessionCheck,
         refreshProfile, signIn, signUp, signInWithGoogle, signInWithApple, signOut,
     ]);
 

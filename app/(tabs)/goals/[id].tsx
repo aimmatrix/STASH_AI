@@ -12,6 +12,7 @@ import { GoalWithdrawModal, type GoalWithdrawModalRef } from '../../../component
 import { InviteFriendsToGoalSheet, type InviteFriendsToGoalSheetRef } from '../../../components/InviteFriendsToGoalSheet';
 import GoalDetailSkeleton from '../../../components/skeletons/GoalDetailSkeleton';
 import { ProBadge } from '../../../components/ProBadge';
+import { VerifiedBadge } from '../../../components/VerifiedBadge';
 import { KeyboardDoneBar } from '../../../components/KeyboardDoneBar';
 import { SubGoalList } from '../../../components/SubGoalList';
 import { SubGoalBottomSheet, SubGoalBottomSheetRef } from '../../../components/SubGoalBottomSheet';
@@ -64,6 +65,7 @@ interface Contributor {
     display_name: string;
     is_creator: boolean;
     is_pro?: boolean | null;
+    is_verified?: boolean | null;
     joined_at: string;
 }
 
@@ -73,6 +75,7 @@ interface Contribution {
     display_name: string;
     is_creator: boolean;
     is_pro?: boolean | null;
+    is_verified?: boolean | null;
     /** Amount applied to the goal total, in the goal's currency. */
     amount: number;
     /** What the contributor actually typed, in their own currency at submit time. */
@@ -977,6 +980,7 @@ function SharedGoalDetailScreen() {
                                     <Text style={styles.contributorName} numberOfLines={1}>
                                         {c.user_id === user?.id ? 'You' : c.display_name.split(' ')[0]}
                                     </Text>
+                                    <VerifiedBadge isVerified={c.is_verified} size="sm" style={{ marginTop: 3, alignSelf: 'center' }} />
                                     <ProBadge isPro={c.is_pro} size="sm" style={{ marginTop: 3, alignSelf: 'center' }} />
                                     {callerIsCreator && !c.is_creator && (
                                         <Pressable
@@ -1026,6 +1030,7 @@ function SharedGoalDetailScreen() {
                                                             {c.contributor_id === user?.id ? 'You' : c.display_name.split(' ')[0]}
                                                             {c.is_creator ? ' 👑' : ''}
                                                         </Text>
+                                                        <VerifiedBadge isVerified={c.is_verified} size="sm" style={{ marginLeft: 6 }} />
                                                         <ProBadge isPro={c.is_pro} size="sm" style={{ marginLeft: 6 }} />
                                                     </View>
                                                     <Text style={[styles.historyAmount, isWithdrawal && styles.historyAmountNegative]}>

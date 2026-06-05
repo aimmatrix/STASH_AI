@@ -120,7 +120,7 @@ export async function invokeGeminiProxy(action: string, payload: object): Promis
 
 // ── Simple Chat (used by AIWhisper) ──────────────────────────────────────────
 
-export type AssistantPersona = 'atlas' | 'solon';
+export type AssistantPersona = 'atlas' | 'solon' | 'simulator';
 
 function mapGeminiClientError(error: unknown, personaLabel = 'Atlas'): string {
     const msg = error instanceof Error ? error.message : '';
@@ -153,7 +153,7 @@ export const getGroupChatAdvice = async (
     userMessage: string,
     transcript: string,
 ): Promise<string> => {
-    const personaLabel = persona === 'solon' ? 'Solon' : 'Atlas';
+    const personaLabel = persona === 'solon' ? 'Solon' : persona === 'simulator' ? 'Simulator' : 'Atlas';
     try {
         const raw = await invokeGeminiProxy('group_chat', {
             persona,

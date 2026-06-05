@@ -21,6 +21,7 @@ import { confirmAction } from '../../lib/webConfirm';
 import { resolveDisplayName } from '../../lib/userDisplay';
 import { avatarColor } from '../../lib/avatarColor';
 import { ProBadge } from '../../components/ProBadge';
+import { VerifiedBadge } from '../../components/VerifiedBadge';
 
 const ACCENT = '#10B981';
 const BG = '#111827';
@@ -81,14 +82,14 @@ const FriendRow = memo(function FriendRow({
                         <>
                             <View style={{ flexDirection: 'row', alignItems: 'center' }}>
                                 <Text style={[styles.itemTitle, { flexShrink: 1 }]}>{topName}</Text>
-                                <ProBadge isPro={row.is_pro} size="sm" style={{ marginLeft: 6 }} />
+                                <VerifiedBadge isVerified={row.is_verified} size="sm" style={{ marginLeft: 6 }} /><ProBadge isPro={row.is_pro} size="sm" style={{ marginLeft: 6 }} />
                             </View>
                             <Text style={styles.itemSubtle}>@{row.username}</Text>
                         </>
                     ) : (
                         <View style={{ flexDirection: 'row', alignItems: 'center' }}>
                             <Text style={[styles.itemTitle, { flexShrink: 1 }]}>@{row.username}</Text>
-                            <ProBadge isPro={row.is_pro} size="sm" style={{ marginLeft: 6 }} />
+                            <VerifiedBadge isVerified={row.is_verified} size="sm" style={{ marginLeft: 6 }} /><ProBadge isPro={row.is_pro} size="sm" style={{ marginLeft: 6 }} />
                         </View>
                     )}
                 </View>
@@ -250,20 +251,21 @@ export default function FriendsScreen() {
             <Pressable
                 onPress={() => handleSendRequest(hit.username)}
                 disabled={sending}
-                style={({ pressed }) => [
-                    styles.primaryAction,
-                    sending && styles.actionDisabled,
-                    pressed && styles.pressed,
-                ]}
+                style={({ pressed }) => [pressed && styles.pressed]}
                 accessibilityRole="button"
                 accessibilityLabel={`Send friend request to ${hit.username}`}
             >
-                {sending ? <ActivityIndicator color="#000000" size="small" /> : (
-                    <>
-                        <UserPlus size={14} color="#000000" />
-                        <Text style={styles.primaryActionText}>Add</Text>
-                    </>
-                )}
+                {/* Green fill on the inner View — a Pressable's own backgroundColor
+                    doesn't paint on iOS Fabric (RN 0.81), which rendered this as
+                    invisible black-on-dark. */}
+                <View style={[styles.primaryAction, sending && styles.actionDisabled]}>
+                    {sending ? <ActivityIndicator color="#000000" size="small" /> : (
+                        <>
+                            <UserPlus size={14} color="#000000" />
+                            <Text style={styles.primaryActionText}>Add</Text>
+                        </>
+                    )}
+                </View>
             </Pressable>
         );
     };
@@ -351,7 +353,7 @@ export default function FriendsScreen() {
                                         <>
                                             <View style={{ flexDirection: 'row', alignItems: 'center' }}>
                                                 <Text style={[styles.itemTitle, { flexShrink: 1 }]}>{hit.nickname.trim()}</Text>
-                                                <ProBadge isPro={hit.is_pro} size="sm" style={{ marginLeft: 6 }} />
+                                                <VerifiedBadge isVerified={hit.is_verified} size="sm" style={{ marginLeft: 6 }} /><ProBadge isPro={hit.is_pro} size="sm" style={{ marginLeft: 6 }} />
                                             </View>
                                             <Text style={styles.itemSubtle}>@{hit.username}</Text>
                                         </>
@@ -359,7 +361,7 @@ export default function FriendsScreen() {
                                         <>
                                             <View style={{ flexDirection: 'row', alignItems: 'center' }}>
                                                 <Text style={[styles.itemTitle, { flexShrink: 1 }]}>@{hit.username}</Text>
-                                                <ProBadge isPro={hit.is_pro} size="sm" style={{ marginLeft: 6 }} />
+                                                <VerifiedBadge isVerified={hit.is_verified} size="sm" style={{ marginLeft: 6 }} /><ProBadge isPro={hit.is_pro} size="sm" style={{ marginLeft: 6 }} />
                                             </View>
                                             {hit.full_name ? (
                                                 <Text style={styles.itemSubtle}>{hit.full_name}</Text>
@@ -409,18 +411,21 @@ export default function FriendsScreen() {
                                     <View style={{ flex: 1 }}>
                                         <View style={{ flexDirection: 'row', alignItems: 'center' }}>
                                             <Text style={[styles.itemTitle, { flexShrink: 1 }]}>@{row.username}</Text>
-                                            <ProBadge isPro={row.is_pro} size="sm" style={{ marginLeft: 6 }} />
+                                            <VerifiedBadge isVerified={row.is_verified} size="sm" style={{ marginLeft: 6 }} /><ProBadge isPro={row.is_pro} size="sm" style={{ marginLeft: 6 }} />
                                         </View>
                                         {row.full_name ? <Text style={styles.itemSubtle}>{row.full_name}</Text> : null}
                                     </View>
                                     <Pressable
                                         onPress={() => handleRespond(row.request_id, true)}
                                         disabled={busyId === row.request_id}
-                                        style={({ pressed }) => [styles.iconBtnAccept, pressed && styles.pressed]}
+                                        style={({ pressed }) => [pressed && styles.pressed]}
                                         accessibilityRole="button"
                                         accessibilityLabel={`Accept request from ${row.username}`}
                                     >
-                                        <Check size={18} color="#000000" />
+                                        {/* fill on inner View — Pressable bg doesn't paint on iOS Fabric */}
+                                        <View style={styles.iconBtnAccept}>
+                                            <Check size={18} color="#000000" />
+                                        </View>
                                     </Pressable>
                                     <Pressable
                                         onPress={() => handleRespond(row.request_id, false)}
@@ -464,7 +469,7 @@ export default function FriendsScreen() {
                                     <View style={{ flex: 1 }}>
                                         <View style={{ flexDirection: 'row', alignItems: 'center' }}>
                                             <Text style={[styles.itemTitle, { flexShrink: 1 }]}>@{row.username}</Text>
-                                            <ProBadge isPro={row.is_pro} size="sm" style={{ marginLeft: 6 }} />
+                                            <VerifiedBadge isVerified={row.is_verified} size="sm" style={{ marginLeft: 6 }} /><ProBadge isPro={row.is_pro} size="sm" style={{ marginLeft: 6 }} />
                                         </View>
                                         {row.full_name ? <Text style={styles.itemSubtle}>{row.full_name}</Text> : null}
                                     </View>

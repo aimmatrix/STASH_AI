@@ -430,12 +430,14 @@ const ThinkingLabel = memo(function ThinkingLabel({ labels }: { labels: readonly
 
 export default function Chat() {
     const { user } = useAuth();
-    const params = useLocalSearchParams<{ id?: string }>();
+    const params = useLocalSearchParams<{ id?: string; ask?: string }>();
     const persona: Persona = useMemo(() => resolvePersona(params.id), [params.id]);
     const personaMeta = PERSONA_META[persona];
     const insets = useSafeAreaInsets();
     const [messages, setMessages] = useState<Message[]>([]);
     const [inputText, setInputText] = useState('');
+    // Holds a pending ?ask= deep-link question until it's auto-sent exactly once.
+    const autoAskRef = useRef<string | null>(null);
     const [loading, setLoading] = useState(true);
     const [sending, setSending] = useState(false);
     const [context, setContext] = useState<FinancialContext | null>(null);
@@ -1460,6 +1462,33 @@ export default function Chat() {
         await executeSend(userMessage);
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [inputText, sending, context, user, messages, currentConversationId, createNewConversation, saveMessage]);
+
+    // Deep-link auto-ask. stashai://assistant/<persona>?ask=<question> (from an
+    // iOS Shortcut / Siri phrase) pre-fills the composer with the question, then
+    // sends it automatically — so "Ask Solon if I should buy this" lands as a
+    // real message instead of just opening an empty chat.
+    //
+    // Capture the param once, pre-fill, and clear it from the URL so navigating
+    // back doesn't re-send.
+    useEffect(() => {
+        const ask = typeof params.ask === 'string' ? params.ask.trim() : '';
+        if (ask && autoAskRef.current === null) {
+            autoAskRef.current = ask;
+            setInputText(ask);
+            try { router.setParams({ ask: '' } as never); } catch { /* non-fatal */ }
+        }
+    }, [params.ask]);
+
+    // Fire the auto-ask exactly once, after the financial context is ready (which
+    // sendMessage requires) and the composer reflects the captured text.
+    // sendMessage applies the usual gating, so a free user over their limit sees
+    // the paywall rather than a silent send.
+    useEffect(() => {
+        if (autoAskRef.current && context && !sending && inputText.trim() === autoAskRef.current) {
+            autoAskRef.current = null;
+            void sendMessage();
+        }
+    }, [context, sending, inputText, sendMessage]);
 
     const renderMessage = ({ item }: { item: Message }) => {
         const isUser = item.role === 'user';

@@ -1,7 +1,7 @@
 # anatomy.md
 
-> Auto-maintained by OpenWolf. Last scanned: 2026-06-04T17:34:42.077Z
-> Files: 1079 tracked | Anatomy hits: 0 | Misses: 0
+> Auto-maintained by OpenWolf. Last scanned: 2026-06-05T06:26:37.171Z
+> Files: 1089 tracked | Anatomy hits: 0 | Misses: 0
 
 ## ../../../../../tmp/
 
@@ -25,10 +25,11 @@
 - `env_jest_expo_modules_core_load_crash.md` (~416 tok)
 - `env_npm_root_owned_cache.md` (~595 tok)
 - `feedback_skills_preference.md` (~377 tok)
-- `MEMORY.md` — drives: type (~2229 tok)
+- `MEMORY.md` — drives: type (~2643 tok)
 - `posthog_project_reference.md` (~443 tok)
 - `project_bank_linking_2026-05-30.md` — Declares already (~734 tok)
 - `project_diagnostic_instrumentation_2026-06-02.md` (~457 tok)
+- `project_eas_ios_capability_sync.md` (~585 tok)
 - `project_exit_surveys_2026-06-02.md` (~787 tok)
 - `project_goal_contributions_no_negative_rows.md` (~389 tok)
 - `project_goal_contributions_notnull_currency_cols.md` (~442 tok)
@@ -40,15 +41,18 @@
 - `project_journal_attachments_2026-06-04.md` — Declares carries (~449 tok)
 - `project_multiregion_tax.md` (~1315 tok)
 - `project_onboarding_2026-06-02.md` (~520 tok)
+- `project_paywall_redesign_ab_3day_trial_2026-06-05.md` (~881 tok)
 - `project_perf_pass_2026-05-29.md` (~1388 tok)
 - `project_profiles_column_grant_gotcha.md` (~576 tok)
 - `project_solon_voice_redesign_2026-06-03.md` (~1396 tok)
+- `project_splitbill_create_notnull_amount_owed_local.md` — Declares as (~719 tok)
 - `project_subscription_stale_pro_2026-06-02.md` (~465 tok)
 - `project_supabase_migration_divergence.md` — Declares defs (~441 tok)
 - `project_trademark_report_2026-05-26.md` — The three updates (~771 tok)
 - `project_transactions_type_drives_balance.md` — Declares silently (~378 tok)
 - `project_v2_focus.md` (~279 tok)
 - `project_v2_pro_tier.md` (~589 tok)
+- `project_verified_founder_badge_2026-06-05.md` (~629 tok)
 - `stash_ai_project.md` (~191 tok)
 
 ## ../../../.claude/projects/-Users-ammad-Downloads-Projects-STASH-AI-v2/98e9f89f-f596-4d45-8d5a-08d88e77d1ba/workflows/scripts/
@@ -303,7 +307,7 @@
 - `goalChatScreen.test.tsx` — Tests for app/goal-chat/[id].tsx (GoalChatScreen). (~4435 tok)
 - `groupChatAi.test.ts` — Declares transcript (~268 tok)
 - `groupChatAiContext.test.ts` — Declares lines (~570 tok)
-- `groupChatMentions.test.ts` — Declares m (~859 tok)
+- `groupChatMentions.test.ts` — Declares m (~961 tok)
 - `i18nText.test.tsx` — Regression guard: the global Text auto-translation must actually translate the (~476 tok)
 - `importBillingSchedule.test.ts` — __tests__/importBillingSchedule.test.ts (~3819 tok)
 - `irregularIncome.test.ts` (~735 tok)
@@ -339,7 +343,7 @@
 
 ## app/
 
-- `_layout.tsx` — Discriminated union of `data.type` payloads sent by our push notifications. (~7948 tok)
+- `_layout.tsx` — Discriminated union of `data.type` payloads sent by our push notifications. (~8005 tok)
 - `+html.tsx` — This file is web-only and used to configure the root HTML for every (~397 tok)
 - `+not-found.tsx` — NotFoundScreen (~241 tok)
 - `cashflow.tsx` — Response shape from the `cashflow-summary` edge function. (~8148 tok)
@@ -371,14 +375,14 @@
 ## app/(tabs)/
 
 - `_layout.tsx` — TabLayout (~1066 tok)
-- `audit.tsx` — AuditScreen (~4161 tok)
+- `audit.tsx` — PROMO_AUDIT (~4242 tok)
 - `billing.tsx` — BillingCalendar — uses useState, useMemo, useCallback (~7742 tok)
 - `calendar.tsx` — PaydayCalendar (~8362 tok)
-- `chat.tsx` — COLORS (~4916 tok)
-- `friends.tsx` — app/(tabs)/friends.tsx (~8177 tok)
+- `chat.tsx` — COLORS (~5098 tok)
+- `friends.tsx` — app/(tabs)/friends.tsx (~8459 tok)
 - `import.tsx` — ImportTab (~49 tok)
 - `index.tsx` — NOTE (bug-244): a single GestureHandlerRootView already wraps the whole app (~26771 tok)
-- `profile.tsx` — PAY_FREQUENCIES (~32866 tok)
+- `profile.tsx` — PAY_FREQUENCIES (~32916 tok)
 - `simulator.tsx` — SimulatorTab (~50 tok)
 - `spending.tsx` — INPUT_ACCESSORY_ID (~9269 tok)
 - `two.tsx` — DEPRECATED: Atlas Planner functionality has been merged into chat.tsx (~2567 tok)
@@ -386,17 +390,17 @@
 ## app/(tabs)/goals/
 
 - `_layout.tsx` — GoalsLayout (~150 tok)
-- `[id].tsx` — ISO 4217 code the goal is denominated in. All target/current amounts are in this. (~30918 tok)
+- `[id].tsx` — ISO 4217 code the goal is denominated in. All target/current amounts are in this. (~31035 tok)
 - `index.tsx` — Which quick-add amount is currently loading for THIS goal (null if none). (~8262 tok)
 - `new.tsx` — INPUT_ACCESSORY_ID (~7877 tok)
 
 ## app/add-friend/
 
-- `[username].tsx` — app/add-friend/[username].tsx (~2952 tok)
+- `[username].tsx` — app/add-friend/[username].tsx (~3015 tok)
 
 ## app/assistant/
 
-- `[id].tsx` — 60-second cache for the `cashflow-summary` edge function so re-opening (~29899 tok)
+- `[id].tsx` — 60-second cache for the `cashflow-summary` edge function so re-opening (~30312 tok)
 
 ## app/bank-account/
 
@@ -422,7 +426,7 @@
 
 ## app/goal-chat/
 
-- `[id].tsx` — deriveDisplayName (~18445 tok)
+- `[id].tsx` — deriveDisplayName (~19954 tok)
 
 ## app/goal-journal/
 
@@ -467,7 +471,7 @@
 - `AddCashModal.tsx` — AddCashModal — renders modal — uses useState, useEffect (~4318 tok)
 - `AddSavingsBottomSheet.tsx` — SAVINGS_INPUT_ACCESSORY_ID — renders modal (~4611 tok)
 - `AIAuditCarousel.tsx` — CARD_WIDTH (~1277 tok)
-- `AIWhisper.tsx` — Profile default is "General" — treat that as unset so we don't skip spending insights. (~6252 tok)
+- `AIWhisper.tsx` — Profile default is "General" — treat that as unset so we don't skip spending insights. (~6409 tok)
 - `AnimatedSplashScreen.tsx` — "Stash" cold-start splash — the brand story in motion. (~5598 tok)
 - `AtlasIndicator.tsx` — AtlasIndicator — uses useEffect (~584 tok)
 - `AuthTimeoutBanner.tsx` — Shown when the initial session check hit its timeout. The app is still (~1129 tok)
@@ -506,15 +510,15 @@
 - `ExternalLink.tsx` — ExternalLink (~218 tok)
 - `FeatureGate.tsx` — FeatureGate (~2145 tok)
 - `FeatureNudgeCard.tsx` — FeatureNudgeCard (~1225 tok)
-- `FriendPicker.tsx` — Optional set of user_ids that are NOT toggleable (e.g. already-members of a goal). (~2485 tok)
+- `FriendPicker.tsx` — Optional set of user_ids that are NOT toggleable (e.g. already-members of a goal). (~2542 tok)
 - `GoalBottomSheet.tsx` — GOAL_INPUT_ACCESSORY_ID (~6972 tok)
 - `GoalCard.tsx` — GoalCard (~1762 tok)
 - `GoalProgressCard.tsx` — Viewer's currency — kept for backwards-compat / fallback only. The (~1394 tok)
 - `GoalWithdrawModal.tsx` — Goal withdraw modal — implements spec section Q2 ("both modes"): (~8565 tok)
 - `GroupTypingIndicator.tsx` — Caption beside the bubble, e.g. "Alex is typing…" / "Atlas is thinking…". (~1256 tok)
 - `HiddenAmount.tsx` — components/HiddenAmount.tsx (~730 tok)
-- `InviteFriendsToGoalSheet.tsx` — user_ids that are already in the goal (creator + contributors). (~3336 tok)
-- `InvitesBanner.tsx` — components/InvitesBanner.tsx (~2972 tok)
+- `InviteFriendsToGoalSheet.tsx` — user_ids that are already in the goal (creator + contributors). (~3472 tok)
+- `InvitesBanner.tsx` — components/InvitesBanner.tsx (~3608 tok)
 - `JoinGoalSheet.tsx` — Pass a pre-filled code (e.g. from a deep link) to skip manual entry. (~8734 tok)
 - `KeyboardDoneBar.tsx` — Legacy prop kept for backwards compatibility with the previous (~1041 tok)
 - `ManualBankAccountForm.tsx` — COLORS (~3917 tok)
@@ -548,7 +552,7 @@
 - `SocialAuthButtons.tsx` — SocialAuthButtons — uses useState (~753 tok)
 - `SolonImpulseModal.tsx` — components/SolonImpulseModal.tsx (~3726 tok)
 - `SplitBillActivityCard.tsx` — The signed-in user's participant row, when role==='participant'. (~10231 tok)
-- `SplitBillCard.tsx` — The participant row carries its own locked currency snapshot. These accessors (~3718 tok)
+- `SplitBillCard.tsx` — The participant row carries its own locked currency snapshot. These accessors (~4450 tok)
 - `StatementAccountPicker.tsx` — Called after a new account is created — parent should refresh its list. (~5966 tok)
 - `StyledText.tsx` — MonoText (~50 tok)
 - `SubGoalBottomSheet.tsx` — forwardRef bottom sheet for creating a sub-goal under a parent. Fields: Name (required, max 80) + Target Amount (optional, decimal). Calls useSubGoals().create(name, target); handles pro_required/forbidden/validation_failed errors via Alert.alert. Uses KeyboardDoneBar on iOS. ref API: open()/close(). (~700 tok)
@@ -576,6 +580,7 @@
 - `useColorScheme.ts` (~14 tok)
 - `useColorScheme.web.ts` — NOTE: The default React Native styling doesn't support server rendering. (~135 tok)
 - `UsernameGate.tsx` — components/UsernameGate.tsx (~4685 tok)
+- `VerifiedBadge.tsx` — Whether the displayed user is a verified/official account. Hides when false/null. (~1004 tok)
 - `VoiceInputButton.tsx` — Hard cap while finger is held (default 60s). Recording auto-stops at this boundary. (~1504 tok)
 - `VoiceWaveform.tsx` — Compact recording visualization for push-to-talk. (~624 tok)
 - `WealthGrowthChart.tsx` — WealthGrowthChart — renders chart — uses useMemo (~1754 tok)
@@ -595,9 +600,9 @@
 
 - `AmountText.tsx` — Renders a message body with any currency amounts highlighted inline. (~319 tok)
 - `ChatHeader.tsx` — Rich group-chat header: back, goal emoji, title + savings-progress subtitle, (~1540 tok)
-- `chatTokens.ts` — components/chat/chatTokens.ts (~1056 tok)
+- `chatTokens.ts` — components/chat/chatTokens.ts (~1106 tok)
 - `DateDivider.tsx` — Centered date pill shown above the first message of each day (WhatsApp-style). (~241 tok)
-- `MembersSheet.tsx` — Bottom sheet listing every member of a group goal — tapped from the header (~1430 tok)
+- `MembersSheet.tsx` — Caller's friend relationship to a member, used to decide the row action. (~2091 tok)
 - `MessageAttachments.tsx` — Renders a message's uploaded attachments: image thumbnails (tap → full-screen (~1577 tok)
 - `TransactionChip.tsx` — Small pill surfacing the headline currency figure from an AI reply, e.g. (~422 tok)
 
@@ -641,7 +646,7 @@
 
 ## context/
 
-- `AuthContext.tsx` — True if the initial session check hit both bootstrap timeouts before Supabase (~5917 tok)
+- `AuthContext.tsx` — True if the initial session check hit both bootstrap timeouts before Supabase (~6080 tok)
 - `BiometricUnlockContext.tsx` — Lightweight pub/sub for BiometricVault locked→unlocked events. Exports BiometricUnlockProvider + useBiometricUnlock (subscribe/notifyUnlock). (~519 tok)
 - `CurrencyContext.tsx` — Cross-platform Yes/No confirm that returns a Promise. (~5387 tok)
 - `LanguageContext.tsx` — Bound translate: t(key) in the current language with English fallback. (~1459 tok)
@@ -690,8 +695,8 @@
 - `useEdgeFunctionError.ts` — Maps thrown edge-function errors (with optional `code`/`status`) to user actions: Pro paywall route for `pro_required`/402, sign-in for 401, validation alert for 400, network message otherwise. Returns a single `handle(err, opts)` callback. (~400 tok)
 - `useEdgeFunctionError.ts` — Title for the fallback Alert. Defaults to "Something went wrong". (~1364 tok)
 - `useFeatureNudge.ts` — Exports useFeatureNudge (~506 tok)
-- `useFriends.ts` — Whether this friend has active Stash Pro (drives the Pro badge). (~2461 tok)
-- `useGoalChat.ts` — hooks/useGoalChat.ts (~3515 tok)
+- `useFriends.ts` — Whether this friend has active Stash Pro (drives the Pro badge). (~2542 tok)
+- `useGoalChat.ts` — hooks/useGoalChat.ts (~3531 tok)
 - `useGoalChatReceipts.ts` — hooks/useGoalChatReceipts.ts (~1132 tok)
 - `useGoalInvites.ts` — hooks/useGoalInvites.ts (~1213 tok)
 - `useGoals.ts` — Days the goal lingers after completion (NULL = keep forever). Default 30. (~5142 tok)
@@ -1252,12 +1257,12 @@
 - `featureFlags.ts` — TrueLayer "Connect a bank" flow. Must stay false until TL has approved (~497 tok)
 - `featureNudges.ts` — Exports NUDGE_KEYS, NudgeKey, hasSeenNudge, markNudgeSeen + 2 more (~493 tok)
 - `functionAuth.ts` — Exports getFunctionAuthHeaders, invokeAuthedFunction (~493 tok)
-- `gemini_v2.ts` — Strip any JSON structure from a model reply so raw JSON never leaks to the UI. (~13304 tok)
+- `gemini_v2.ts` — Strip any JSON structure from a model reply so raw JSON never leaks to the UI. (~13320 tok)
 - `goalChatReceipts.ts` — 'delivered' (none read), 'partial' (some), 'read' (all). (~1691 tok)
 - `goals.ts` — Exports GOALS_CHANGED_EVENT, GoalsChangedReason, emitGoalsChanged, generateInviteCodeFallback, Goal type, plus retention helpers: RetentionDays (7|30|90|365|null), RETENTION_OPTIONS, formatRetentionLabel(), daysUntilArchive(), setGoalRetention() RPC wrapper. Owner-only, server-validated. (~1138 tok)
 - `groupChatAiContext.ts` — Context lines for @atlas / @solon in a shared goal chat — goal amounts stay in goal currency with FX (~1428 tok)
-- `groupChatMentions.ts` — lib/groupChatMentions.ts (~902 tok)
-- `groupChatTranscript.ts` — Plain-text transcript for group-chat AI summons (oldest first). (~172 tok)
+- `groupChatMentions.ts` — lib/groupChatMentions.ts (~939 tok)
+- `groupChatTranscript.ts` — Plain-text transcript for group-chat AI summons (oldest first). (~194 tok)
 - `importBillingSchedule.ts` — lib/importBillingSchedule.ts (~2974 tok)
 - `inviteLinks.ts` — Build a shareable HTTPS invite URL. This is what we put in `Share.share`, (~1163 tok)
 - `inviteLinks.ts` — Build a shareable HTTPS invite URL. This is what we put in `Share.share`, (~1150 tok)
@@ -1498,7 +1503,7 @@
 ## supabase/functions/notify-split-bill-invite/
 
 - `deno.json` (~25 tok)
-- `index.ts` — supabase/functions/notify-split-bill-invite/index.ts (~1210 tok)
+- `index.ts` — supabase/functions/notify-split-bill-invite/index.ts (~1256 tok)
 
 ## supabase/functions/process-csv/
 
@@ -1526,7 +1531,7 @@
 
 ## supabase/functions/splitbill-create/
 
-- `index.ts` — Optional — when the client picks a friend, this carries their user_id so (~2747 tok)
+- `index.ts` — Optional — when the client picks a friend, this carries their user_id so (~2942 tok)
 
 ## supabase/functions/splitbill-mark-paid/
 
@@ -1631,6 +1636,11 @@
 - `20260604000000_goal_chat_attachments.sql` — ============================================================================ (~1908 tok)
 - `20260604120000_goal_journal_attachments.sql` — ============================================================================ (~929 tok)
 - `20260604175047_fix_add_personal_goal_savings_currency_cols.sql` — Personal-goal "Add Savings" (goal-detail screen) was aborting with a (~680 tok)
+- `20260605000000_add_is_verified_to_profiles.sql` — Add profiles.is_verified — marks official / verified accounts (founder, Stash (~644 tok)
+- `20260605000001_rpcs_return_is_verified.sql` — Surface profiles.is_verified through every SECURITY DEFINER RPC that already (~3856 tok)
+- `20260605000002_search_users_include_avatar_url.sql` — search_users_by_prefix omitted avatar_url, so the Friends search dropdown could (~863 tok)
+- `20260605010000_reserve_brand_usernames.sql` — Reserve the founder's brand handles so no one can claim them as a username (~193 tok)
+- `20260605020000_goal_chat_ai_persona_add_simulator.sql` — Allow the group-chat @simulator (Time Travel Simulator) persona to post AI (~156 tok)
 - `create_obligations_engine.sql` — ============================================================================ (~3168 tok)
 - `fix_shared_goal_withdraw_negative_contribution_insert.sql` — Shared-goal withdrawals were aborting with (~2120 tok)
 - `shared_goal_detail_prefer_nickname.sql` — Contributor + contribution names in the shared-goal detail (get_shared_goal_detail) (~1186 tok)

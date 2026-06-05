@@ -5,7 +5,7 @@
  * composer. Kept side-effect-free so they can be unit-tested without RN.
  */
 
-export type MentionPersona = 'atlas' | 'solon';
+export type MentionPersona = 'atlas' | 'solon' | 'simulator';
 
 export const MENTION_OPTIONS: ReadonlyArray<{
     persona: MentionPersona;
@@ -15,6 +15,7 @@ export const MENTION_OPTIONS: ReadonlyArray<{
 }> = [
     { persona: 'atlas', label: 'Atlas', avatar: '🤖', hint: 'Encouraging financial copilot' },
     { persona: 'solon', label: 'Solon', avatar: '🦉', hint: 'No-nonsense anti-regret coach' },
+    { persona: 'simulator', label: 'Simulator', avatar: '🔮', hint: 'Time-travel a purchase before you commit' },
 ];
 
 export interface MentionQuery {

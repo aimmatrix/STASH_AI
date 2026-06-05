@@ -24,7 +24,7 @@ import { supabase } from '../lib/supabase';
 export interface ReplySnapshot {
     body: string;
     sender_label: string;
-    persona: 'atlas' | 'solon' | null;
+    persona: 'atlas' | 'solon' | 'simulator' | null;
 }
 
 // One uploaded image/file riding along with a message. Files live in the
@@ -49,7 +49,7 @@ export interface ChatMessage {
     pending?: boolean;     // optimistic
     // AI-summon support: when set, this message was authored by an AI assistant
     // (Atlas / Solon) invoked via @atlas / @solon in the group chat.
-    ai_persona?: 'atlas' | 'solon' | null;
+    ai_persona?: 'atlas' | 'solon' | 'simulator' | null;
     invoked_by_user_id?: string | null;
     // Reply threading. Both nullable. Snapshot is what we render — id is what
     // tap-to-jump uses to find the original in the current page.
@@ -91,7 +91,7 @@ interface UseGoalChatReturn {
     // passes). `persona` distinguishes Atlas vs Solon for rendering.
     sendAiReply: (
         body: string,
-        persona: 'atlas' | 'solon',
+        persona: 'atlas' | 'solon' | 'simulator',
         replyTo?: SendReplyContext | null,
     ) => Promise<void>;
 }
@@ -238,7 +238,7 @@ export function useGoalChat(goalId: string | null | undefined): UseGoalChatRetur
     );
 
     const sendAiReply = useCallback(
-        async (body: string, persona: 'atlas' | 'solon', replyTo?: SendReplyContext | null) => {
+        async (body: string, persona: 'atlas' | 'solon' | 'simulator', replyTo?: SendReplyContext | null) => {
             const trimmed = (body ?? '').trim();
             // Cap AI replies to body limit; truncate gracefully.
             const safeBody = trimmed.length > 2000 ? `${trimmed.slice(0, 1990)}…` : trimmed;
