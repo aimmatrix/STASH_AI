@@ -1,5 +1,5 @@
 import { LinearGradient } from 'expo-linear-gradient';
-import { ArrowRight, Info, Plus } from 'lucide-react-native';
+import { ArrowRight, ChevronLeft, Info, Plus } from 'lucide-react-native';
 import React, { useEffect, useState } from 'react';
 import { ActivityIndicator, Keyboard, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import { Text } from './Text';
@@ -11,6 +11,8 @@ import { useAuth } from '../context/AuthContext';
 import { useProStatus } from '../context/ProStatusContext';
 import { ProGate } from './ProGate';
 import { simulatePurchase } from '../lib/simulator';
+import { useRouter } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 // Types for the simulation result
 interface SimulationResult {
@@ -23,6 +25,14 @@ interface SimulationResult {
 export function SimulationScreen() {
     const { user } = useAuth();
     const { viewerIsPro } = useProStatus();
+    const router = useRouter();
+    const insets = useSafeAreaInsets();
+    // Opened as a pushed screen from the Chat hub (tab header hidden), so render
+    // our own back affordance. Fall back to the Chat hub for deep-link entry.
+    const handleBack = () => {
+        if (router.canGoBack()) router.back();
+        else router.replace('/chat' as never);
+    };
     const [query, setQuery] = useState('');
     const [isSimulating, setIsSimulating] = useState(false);
     const [loadingText, setLoadingText] = useState('Checking obligations...');
@@ -123,6 +133,17 @@ export function SimulationScreen() {
                 contentContainerStyle={styles.scrollContent}
                 keyboardShouldPersistTaps="handled"
             >
+                {/* Back button — this screen is pushed from the Chat hub */}
+                <Pressable
+                    onPress={handleBack}
+                    hitSlop={12}
+                    accessibilityRole="button"
+                    accessibilityLabel="Go back"
+                    style={[styles.backBtn, { marginTop: insets.top }]}
+                >
+                    <ChevronLeft size={26} color="#FFFFFF" />
+                </Pressable>
+
                 {/* Header */}
                 <View style={styles.header}>
                     <Text style={styles.title}>Time Travel Simulator 🔮</Text>
@@ -261,8 +282,17 @@ const styles = StyleSheet.create({
         paddingBottom: 120, // space for fixed input
         flexGrow: 1,
     },
+    backBtn: {
+        width: 40,
+        height: 40,
+        borderRadius: 20,
+        alignItems: 'center',
+        justifyContent: 'center',
+        marginLeft: -8,
+        marginBottom: 4,
+    },
     header: {
-        marginTop: Platform.OS === 'ios' ? 20 : 0,
+        marginTop: 8,
         marginBottom: 32,
     },
     title: {
