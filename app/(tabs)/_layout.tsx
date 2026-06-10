@@ -92,13 +92,6 @@ export default function TabLayout() {
         }}
       />
       <Tabs.Screen
-        name="simulator"
-        options={{
-          href: null, // Hidden from tab bar — opened from the Chat hub
-          headerShown: false, // SimulationScreen renders its own header + back button
-        }}
-      />
-      <Tabs.Screen
         name="audit"
         options={{
           href: null, // Hide from tab bar - accessible from Dashboard

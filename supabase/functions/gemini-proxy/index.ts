@@ -212,12 +212,15 @@ RULES:
             // ── Group chat (@atlas / @solon in shared goal chats) ────────────
             case 'group_chat': {
                 const { persona: rawPersona, userContext, userMessage, transcript } = payload;
-                const persona = rawPersona === 'solon' ? 'solon' : 'atlas';
+                const persona = rawPersona === 'solon' ? 'solon' : rawPersona === 'simulator' ? 'simulator' : 'atlas';
                 const replyRules =
                     'You are in a GROUP SAVINGS CHAT. Reply for the whole group, not one person. Keep it under 80 words. Be specific to the goal context below. If GOAL amounts are in a different currency than the asker, use the converted figures in the asker\'s currency — never relabel a number with a different currency symbol without converting.';
-                const systemInstruction = (persona === 'solon'
-                    ? `You are Solon — a sharp, no-nonsense anti-regret coach helping a group reach a shared savings goal.\n\n${userContext}\n\n${replyRules}`
-                    : `You are Atlas — a smart, encouraging financial copilot helping a group reach a shared savings goal.\n\n${userContext}\n\n${replyRules}`) + languageDirective(await getProfileLanguage());
+                const personaIntro = persona === 'solon'
+                    ? 'You are Solon — a sharp, no-nonsense anti-regret coach helping a group reach a shared savings goal.'
+                    : persona === 'simulator'
+                    ? 'You are the Time-Travel Simulator — a what-if affordability forecaster for a group with a shared savings goal. Lead with the money figure, give a clear verdict (yes / yes, but / no), and say how the scenario moves the goal\'s timeline or target.'
+                    : 'You are Atlas — a smart, encouraging financial copilot helping a group reach a shared savings goal.';
+                const systemInstruction = `${personaIntro}\n\n${userContext}\n\n${replyRules}` + languageDirective(await getProfileLanguage());
                 const prompt = typeof transcript === 'string' && transcript.trim()
                     ? `RECENT GROUP CHAT (oldest first):\n${transcript.trim()}\n\n---\n\n${userMessage}`
                     : userMessage;

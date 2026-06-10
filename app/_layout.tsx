@@ -500,6 +500,7 @@ function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
       <Stack.Screen name="quick-expense" />
       <Stack.Screen name="quick-subscription" />
       <Stack.Screen name="scan-expenses" />
+      <Stack.Screen name="simulator" />
       <Stack.Screen name="goal-chat/[id]" options={{ headerShown: false }} />
       <Stack.Screen name="goal-journal/[id]" options={{ headerShown: false }} />
       <Stack.Screen name="assistant/[id]" options={{ headerShown: false }} />
