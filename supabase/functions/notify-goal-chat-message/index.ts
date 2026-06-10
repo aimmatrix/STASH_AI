@@ -57,13 +57,31 @@ function createServiceClient(): SupabaseClient {
     );
 }
 
-function assertSystemAuthorization(req: Request): Response | null {
-    const expectedSecret = requireEnv('SUPABASE_SERVICE_ROLE_KEY');
+// The DB trigger authenticates with a dedicated secret generated inside the
+// database (system_config_secrets.chat_notify_secret — see migration
+// 20260610120000). We read it back via the service_role-only getter and
+// cache it per isolate. The service-role key itself is still accepted for
+// backward compatibility / manual ops.
+let _cachedNotifySecret: string | null | undefined;
+async function getDbNotifySecret(serviceClient: SupabaseClient): Promise<string | null> {
+    if (_cachedNotifySecret !== undefined) return _cachedNotifySecret;
+    const { data, error } = await serviceClient.rpc('get_system_secret', { p_name: 'chat_notify_secret' });
+    _cachedNotifySecret = !error && typeof data === 'string' && data.length > 0 ? data : null;
+    return _cachedNotifySecret;
+}
+
+async function assertSystemAuthorization(
+    req: Request,
+    serviceClient: SupabaseClient,
+): Promise<Response | null> {
+    const serviceKey = requireEnv('SUPABASE_SERVICE_ROLE_KEY');
     const authHeader = req.headers.get('Authorization') ?? '';
-    if (authHeader !== `Bearer ${expectedSecret}`) {
-        return json({ error: 'Unauthorized' }, 401, req);
-    }
-    return null;
+    if (authHeader === `Bearer ${serviceKey}`) return null;
+
+    const notifySecret = await getDbNotifySecret(serviceClient);
+    if (notifySecret && authHeader === `Bearer ${notifySecret}`) return null;
+
+    return json({ error: 'Unauthorized' }, 401, req);
 }
 
 interface NotifyPayload {
@@ -168,10 +186,10 @@ Deno.serve(async (req: Request) => {
     if (req.method === 'OPTIONS') return new Response('ok', { headers: getCorsHeaders(req) });
 
     try {
-        const unauthorized = assertSystemAuthorization(req);
+        const serviceClient = createServiceClient();
+        const unauthorized = await assertSystemAuthorization(req, serviceClient);
         if (unauthorized) return unauthorized;
 
-        const serviceClient = createServiceClient();
         const payload: NotifyPayload = await req.json();
 
         // ── Branch A: trailing-summary call from pg_cron ─────────────────────

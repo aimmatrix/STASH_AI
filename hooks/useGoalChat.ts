@@ -19,6 +19,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { supabase } from '../lib/supabase';
 
+// reply_to_message_id is a UUID column — guard against sentinel ids
+// (`prompt-…`) the screen uses when the original row id isn't known yet.
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 // Snapshot of the message a reply is attached to. Frozen at send time so the
 // quote survives deletion of the original.
 export interface ReplySnapshot {
@@ -252,7 +256,16 @@ export function useGoalChat(goalId: string | null | undefined): UseGoalChatRetur
                 invoked_by_user_id: userId,
             };
             if (replyTo) {
-                insertRow.reply_to_message_id = replyTo.messageId;
+                // The screen passes a `prompt-…` sentinel id when the AI quotes
+                // the user's just-sent message (the real row id isn't known yet).
+                // reply_to_message_id is a UUID column — writing the sentinel
+                // made EVERY plain @mention reply fail with "invalid input
+                // syntax for type uuid", so the AI never appeared. Persist the
+                // id only when it's a real UUID; the quote renders from the
+                // snapshot either way and tap-to-jump no-ops without an id.
+                if (UUID_RE.test(replyTo.messageId)) {
+                    insertRow.reply_to_message_id = replyTo.messageId;
+                }
                 insertRow.reply_to_snapshot = replyTo.snapshot;
             }
             const { error: insErr } = await supabase
