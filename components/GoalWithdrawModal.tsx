@@ -4,6 +4,7 @@ import { forwardRef, useImperativeHandle, useMemo, useRef, useState } from 'reac
 import { ActivityIndicator, Alert, Keyboard, Pressable, StyleSheet, View } from 'react-native';
 import { Text } from './Text';
 import { formatMoney, type CurrencyCode } from '../constants/Currencies';
+import { parseMoneyInput } from '../lib/parseMoneyInput';
 import type { PersonalGoalContribution } from '../hooks/useGoalWithdrawals';
 import { KeyboardDoneBar } from './KeyboardDoneBar';
 import { MathWithdrawChallenge } from './MathWithdrawChallenge';
@@ -157,7 +158,7 @@ export const GoalWithdrawModal = forwardRef<GoalWithdrawModalRef, GoalWithdrawMo
         };
 
         const handleFreeSubmit = async () => {
-            const value = parseFloat(amount);
+            const value = parseMoneyInput(amount);
             if (isNaN(value) || value <= 0) {
                 Alert.alert('Invalid Amount', 'Please enter an amount greater than zero.');
                 return;

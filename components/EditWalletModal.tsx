@@ -6,6 +6,7 @@ import { Text } from './Text';
 import { formatMoney, type CurrencyCode } from '../constants/Currencies';
 import { useAuth } from '../context/AuthContext';
 import { supabase } from '../lib/supabase';
+import { parseMoneyInput } from '../lib/parseMoneyInput';
 import { KeyboardDoneBar } from './KeyboardDoneBar';
 
 const INPUT_ACCESSORY_ID = 'editWalletInputs';
@@ -65,7 +66,7 @@ export function EditWalletModal({
     const handleSave = async () => {
         if (!user) return;
 
-        const parsed = parseFloat(newBalance);
+        const parsed = parseMoneyInput(newBalance);
         if (isNaN(parsed) || parsed < 0) {
             return;
         }
@@ -125,7 +126,7 @@ export function EditWalletModal({
         }
     };
 
-    const parsed = parseFloat(newBalance);
+    const parsed = parseMoneyInput(newBalance);
     const difference = !isNaN(parsed) ? parsed - currentBalance : 0;
     const isValid = !isNaN(parsed) && parsed >= 0;
 

@@ -20,6 +20,7 @@ import { Text } from '../../../components/Text';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { supabase } from '../../../lib/supabase';
 import { SplitBillParticipant } from '../../../lib/splitBill';
+import { parseMoneyInput } from '../../../lib/parseMoneyInput';
 
 const C = {
     bg: '#111827', surface: '#1F2937', surfaceAlt: '#0B1220', border: '#374151',
@@ -96,11 +97,11 @@ export default function EditSplitBillScreen() {
         })();
     }, [id]);
 
-    const totalNum = parseFloat(total) || 0;
+    const totalNum = parseMoneyInput(total) || 0;
     const hasPaid = participants.some((p) => p.status === 'paid');
     const paidSum = useMemo(() => participants
         .filter((p) => p.status === 'paid')
-        .reduce((s, p) => s + (parseFloat(p.amount) || 0), 0),
+        .reduce((s, p) => s + (parseMoneyInput(p.amount) || 0), 0),
         [participants]);
 
     const computed = useMemo(() => {
@@ -136,7 +137,7 @@ export default function EditSplitBillScreen() {
             );
 
             const sumManual = next.reduce(
-                (s, p) => s + (parseFloat(p.amount) || 0),
+                (s, p) => s + (parseMoneyInput(p.amount) || 0),
                 0,
             );
             const remaining = totalNum - sumManual;
@@ -184,7 +185,7 @@ export default function EditSplitBillScreen() {
             return;
         }
         const clean = computed
-            .map((p) => ({ ...p, contactName: p.contactName.trim(), amountNum: parseFloat(p.amount) || 0 }))
+            .map((p) => ({ ...p, contactName: p.contactName.trim(), amountNum: parseMoneyInput(p.amount) || 0 }))
             .filter((p) => p.contactName || p.id); // keep server rows even if name temporarily empty
         if (clean.length === 0) { Alert.alert('No participants', 'Add at least one person.'); return; }
         if (clean.some((p) => !p.contactName)) { Alert.alert('Missing name', 'Every participant needs a name.'); return; }

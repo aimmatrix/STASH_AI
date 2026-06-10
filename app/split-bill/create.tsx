@@ -15,6 +15,7 @@ import { useProStatus } from '../../context/ProStatusContext';
 import { useEdgeFunctionError } from '../../hooks/useEdgeFunctionError';
 import { buildShareMessage } from '../../lib/inviteLinks';
 import { createSplitBill, type SplitBillDirection } from '../../lib/splitBill';
+import { parseMoneyInput } from '../../lib/parseMoneyInput';
 import { supabase } from '../../lib/supabase';
 import { FriendPicker } from '../../components/FriendPicker';
 import { invokeAuthedFunction } from '../../lib/functionAuth';
@@ -128,7 +129,7 @@ export default function CreateSplitBillScreen() {
         })();
     }, [viewerIsPro]);
 
-    const totalNum = parseFloat(total) || 0;
+    const totalNum = parseMoneyInput(total) || 0;
 
     const computedParticipants = useMemo(() => {
         if (!evenSplit) return participants;
@@ -169,7 +170,7 @@ export default function CreateSplitBillScreen() {
             );
 
             const sumManual = next.reduce(
-                (s, p) => s + (parseFloat(p.amount) || 0),
+                (s, p) => s + (parseMoneyInput(p.amount) || 0),
                 0,
             );
             const remaining = totalNum - sumManual;
@@ -197,7 +198,7 @@ export default function CreateSplitBillScreen() {
             // blank so the user can decide how to redistribute.
             if (!evenSplit && totalNum > 0) {
                 const sumExisting = prev.reduce(
-                    (s, p) => s + (parseFloat(p.amount) || 0),
+                    (s, p) => s + (parseMoneyInput(p.amount) || 0),
                     0,
                 );
                 const remaining = totalNum - sumExisting;
@@ -241,7 +242,7 @@ export default function CreateSplitBillScreen() {
                 .filter((p) => p.contactName.trim())
                 .map((p) => ({
                     contactName: p.contactName.trim(),
-                    amountOwed: parseFloat(p.amount) || 0,
+                    amountOwed: parseMoneyInput(p.amount) || 0,
                     isSelf: p.isSelf === true,
                     userId: p.friendUserId ?? null,
                 }));

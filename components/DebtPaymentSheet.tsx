@@ -8,6 +8,7 @@ import type { CurrencyCode } from '../constants/Currencies';
 import { formatMoney } from '../constants/Currencies';
 import { useAuth } from '../context/AuthContext';
 import { payDebt } from '../lib/debtPayments';
+import { parseMoneyInput } from '../lib/parseMoneyInput';
 import { supabase } from '../lib/supabase';
 import { invalidate, buildKey } from '../lib/cache/persistentCache';
 
@@ -98,7 +99,7 @@ export const DebtPaymentSheet = forwardRef<DebtPaymentSheetRef, DebtPaymentSheet
         }, [onClose]);
 
         const canSubmit = useMemo(() => {
-            const n = parseFloat(amount);
+            const n = parseMoneyInput(amount);
             return (
                 !submitting && Number.isFinite(n) && n > 0 && !!debt && (debt.balance ?? 0) > 0
             );
@@ -106,7 +107,7 @@ export const DebtPaymentSheet = forwardRef<DebtPaymentSheetRef, DebtPaymentSheet
 
         const handleSubmit = useCallback(async () => {
             if (!user?.id || !debt) return;
-            const n = parseFloat(amount);
+            const n = parseMoneyInput(amount);
             if (!Number.isFinite(n) || n <= 0) return;
 
             // Optimistic: project the new balance, close sheet, fire onPaid

@@ -12,6 +12,7 @@ import {
   poundsToPence,
 } from '../lib/tax/ukTaxCalculator';
 import type { EmploymentType, StudentLoanPlan, TaxRegion } from '../lib/tax/types';
+import { parseMoneyInput } from '../lib/parseMoneyInput';
 
 const TAX_REGION_OPTIONS: { label: string; value: TaxRegion }[] = [
   { label: 'England, Wales or NI', value: 'england_wales_ni' },
@@ -45,7 +46,8 @@ const STUDENT_LOAN_OPTIONS: { label: string; value: StudentLoanPlan }[] = [
 ];
 
 function parsePositiveNumber(value: string): number {
-  const parsed = Number(value.replace(/,/g, '').trim());
+  // Locale-aware: "1.234,56" / "12,50" parse correctly. See parseMoneyInput.
+  const parsed = parseMoneyInput(value);
   return Number.isFinite(parsed) ? Math.max(0, parsed) : 0;
 }
 

@@ -4,6 +4,7 @@ import { ActivityIndicator, Alert, Modal, Platform, Pressable, ScrollView, Style
 import { Text } from './Text';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { supabase } from '../lib/supabase';
+import { parseMoneyInput } from '../lib/parseMoneyInput';
 import { confirmAction } from '../lib/webConfirm';
 import type { DebtRow } from '../hooks/useDashboardData';
 
@@ -43,17 +44,17 @@ export function EditDebtModal({ visible, debt, onClose, onSaved, onDeleted }: Ed
             Alert.alert('Missing name', 'Give this debt a name.');
             return;
         }
-        const balanceValue = parseFloat(balance);
+        const balanceValue = parseMoneyInput(balance);
         if (!Number.isFinite(balanceValue) || balanceValue < 0) {
             Alert.alert('Invalid balance', 'Balance must be zero or greater.');
             return;
         }
-        const rateValue = parseFloat(rate);
+        const rateValue = parseMoneyInput(rate);
         if (!Number.isFinite(rateValue) || rateValue < 0 || rateValue > 200) {
             Alert.alert('Invalid rate', 'APR must be between 0 and 200.');
             return;
         }
-        const minValue = parseFloat(minPayment);
+        const minValue = parseMoneyInput(minPayment);
         if (!Number.isFinite(minValue) || minValue < 0) {
             Alert.alert('Invalid minimum payment', 'Minimum payment must be zero or greater.');
             return;

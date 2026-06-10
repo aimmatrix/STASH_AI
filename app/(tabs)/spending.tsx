@@ -15,6 +15,7 @@ import { formatMoney, type CurrencyCode } from '../../constants/Currencies';
 import { useAuth } from '../../context/AuthContext';
 import { useCurrency } from '../../context/CurrencyContext';
 import { Analytics } from '../../lib/analytics';
+import { parseMoneyInput } from '../../lib/parseMoneyInput';
 import { confirmAction } from '../../lib/webConfirm';
 import { canCreatePot, FREE_LIMITS } from '../../lib/subscription';
 import { supabase } from '../../lib/supabase';
@@ -335,7 +336,7 @@ export default function SpendingScreen() {
     };
 
     const handleAmountSubmit = async () => {
-        const amount = parseFloat(amountInput);
+        const amount = parseMoneyInput(amountInput);
         if (isNaN(amount) || amount <= 0) {
             Alert.alert('Error', 'Please enter a valid amount');
             return;

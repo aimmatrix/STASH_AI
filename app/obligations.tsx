@@ -16,6 +16,7 @@
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { Stack } from 'expo-router';
 import { HOME_ROUTE, safeGoBack } from '../lib/navigation';
+import { parseMoneyInput } from '../lib/parseMoneyInput';
 import { currencyFractionDigits } from '../constants/Currencies';
 import { AlertTriangle, ArrowLeft, Bell, Calendar, Crown, Plus, Trash2, X } from 'lucide-react-native';
 import { useMemo, useState } from 'react';
@@ -176,7 +177,7 @@ export default function ObligationsScreen() {
 
     const handleSave = async () => {
         const name = form.name.trim();
-        const amount = Number.parseFloat(form.amount);
+        const amount = parseMoneyInput(form.amount);
         if (!name) { Alert.alert('Name required', 'Give this bill a name.'); return; }
         if (!(amount > 0)) { Alert.alert('Invalid amount', 'Total amount must be greater than zero.'); return; }
         if (form.remindersEnabled && form.reminderLeadDays.length === 0) {

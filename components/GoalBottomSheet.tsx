@@ -8,6 +8,7 @@ import { Text } from './Text';
 import { useAuth } from '../context/AuthContext';
 import { emitGoalsChanged, generateInviteCodeFallback } from '../lib/goals';
 import { buildInviteUrl } from '../lib/inviteLinks';
+import { parseMoneyInput } from '../lib/parseMoneyInput';
 import { getSubscriptionStatus } from '../lib/subscription';
 import { supabase } from '../lib/supabase';
 import { KeyboardDoneBar } from './KeyboardDoneBar';
@@ -58,7 +59,7 @@ export const GoalBottomSheet = forwardRef<BottomSheet, GoalBottomSheetProps>(
         };
 
         const handleSubmit = async () => {
-            const target = parseFloat(targetAmount);
+            const target = parseMoneyInput(targetAmount);
             if (isNaN(target) || target <= 0) {
                 Alert.alert('Invalid Amount', 'Please enter a target amount greater than 0.');
                 return;

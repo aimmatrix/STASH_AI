@@ -1,5 +1,6 @@
 import type { CurrencyCode } from '../constants/Currencies';
 import { sanitizeCardColor } from './manualCreditCards';
+import { parseMoneyInput } from './parseMoneyInput';
 
 export type ManualBankAccountType = 'TRANSACTION' | 'SAVINGS';
 
@@ -45,7 +46,8 @@ export interface ManualBankAccountPayload {
 export function parseMajorToMinor(value: string): number | null {
     const trimmed = value.trim();
     if (!trimmed) return null;
-    const parsed = Number(trimmed.replace(/,/g, ''));
+    // Locale-aware: "12,50" (EU) must parse as 12.50, not 1250. See parseMoneyInput.
+    const parsed = parseMoneyInput(trimmed);
     if (!Number.isFinite(parsed)) return null;
     return Math.round(parsed * 100);
 }

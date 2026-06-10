@@ -5,6 +5,7 @@ import { ActivityIndicator, Alert, Keyboard, Platform, Pressable, StyleSheet } f
 import { Text } from './Text';
 import { useSubGoals } from '../hooks/useSubGoals';
 import { KeyboardDoneBar } from './KeyboardDoneBar';
+import { parseMoneyInput } from '../lib/parseMoneyInput';
 
 const SUB_GOAL_INPUT_ACCESSORY_ID = 'subGoalBottomSheetInputs';
 
@@ -50,7 +51,7 @@ export const SubGoalBottomSheet = forwardRef<SubGoalBottomSheetRef, SubGoalBotto
 
             let parsedTarget: number | null = null;
             if (targetAmount.trim() !== '') {
-                const v = parseFloat(targetAmount);
+                const v = parseMoneyInput(targetAmount);
                 if (isNaN(v) || v < 0) {
                     Alert.alert('Invalid target', 'Target must be a number greater than or equal to 0.');
                     return;

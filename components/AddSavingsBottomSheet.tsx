@@ -13,6 +13,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { formatMoney, type CurrencyCode } from '../constants/Currencies';
 import { Goal } from '../hooks/useGoals';
+import { parseMoneyInput } from '../lib/parseMoneyInput';
 import { KeyboardDoneBar } from './KeyboardDoneBar';
 
 interface AddSavingsBottomSheetProps {
@@ -174,7 +175,7 @@ export const AddSavingsBottomSheet = forwardRef<AddSavingsBottomSheetRef, AddSav
         }));
 
         const handleSubmit = async () => {
-            const amountValue = parseFloat(amount);
+            const amountValue = parseMoneyInput(amount);
             if (isNaN(amountValue) || amountValue <= 0) {
                 Alert.alert('Error', 'Please enter a valid amount');
                 return;

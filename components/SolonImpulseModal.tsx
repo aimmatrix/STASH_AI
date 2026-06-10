@@ -15,6 +15,7 @@ import { Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView,
 import { Text } from './Text';
 import { useRouter } from 'expo-router';
 import { CATEGORIES } from '../constants/Categories';
+import { parseMoneyInput } from '../lib/parseMoneyInput';
 import { useSolonPreCheck } from '../lib/solon/useSolonPreCheck';
 import type { SolonVerdictData } from '../lib/solon/verdictTypes';
 import { SolonVerdictCard } from './SolonVerdictCard';
@@ -37,7 +38,7 @@ export function SolonImpulseModal({ visible, onClose, currencySymbol = '$' }: So
     const [category, setCategory] = useState('Shopping');
     const [showResult, setShowResult] = useState(false);
 
-    const amountNum = parseFloat(amountStr);
+    const amountNum = parseMoneyInput(amountStr);
     const amountSafe = Number.isFinite(amountNum) && amountNum > 0 ? amountNum : 0;
 
     const preCheck = useSolonPreCheck(amountSafe, category);

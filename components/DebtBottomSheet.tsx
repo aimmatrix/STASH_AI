@@ -15,6 +15,7 @@ import { ActivityIndicator, Alert, Keyboard, Pressable, StyleSheet, View } from 
 import { Text } from './Text';
 import { useAuth } from '../context/AuthContext';
 import { supabase } from '../lib/supabase';
+import { parseMoneyInput } from '../lib/parseMoneyInput';
 import { KeyboardDoneBar } from './KeyboardDoneBar';
 
 interface DebtBottomSheetProps {
@@ -65,19 +66,19 @@ export const DebtBottomSheet = forwardRef<BottomSheet, DebtBottomSheetProps>(
                 return;
             }
 
-            const balanceValue = parseFloat(balance);
+            const balanceValue = parseMoneyInput(balance);
             if (!Number.isFinite(balanceValue) || balanceValue <= 0) {
                 Alert.alert('Invalid balance', 'Outstanding balance must be greater than 0.');
                 return;
             }
 
-            const rateValue = parseFloat(interestRate);
+            const rateValue = parseMoneyInput(interestRate);
             if (!Number.isFinite(rateValue) || rateValue < 0 || rateValue > 200) {
                 Alert.alert('Invalid rate', 'Annual interest rate must be a percentage between 0 and 200.');
                 return;
             }
 
-            const minPaymentValue = parseFloat(minimumPayment);
+            const minPaymentValue = parseMoneyInput(minimumPayment);
             if (!Number.isFinite(minPaymentValue) || minPaymentValue < 0) {
                 Alert.alert('Invalid minimum payment', 'Minimum payment must be 0 or greater.');
                 return;

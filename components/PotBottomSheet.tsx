@@ -7,6 +7,7 @@ import { useAuth } from '../context/AuthContext';
 import { canCreatePot } from '../lib/subscription';
 import { supabase } from '../lib/supabase';
 import { getManualWalletBalance, moveMoneyToPot } from '../lib/wallet';
+import { parseMoneyInput } from '../lib/parseMoneyInput';
 import { Analytics } from '../lib/analytics';
 import { ProPaywallModal } from './ProPaywallModal';
 import { KeyboardDoneBar } from './KeyboardDoneBar';
@@ -34,7 +35,7 @@ export const PotBottomSheet = forwardRef<BottomSheet, PotBottomSheetProps>(
         }, [initialName, initialAmount]);
 
         const handleSubmit = async () => {
-            const amountValue = parseFloat(amount);
+            const amountValue = parseMoneyInput(amount);
             if (isNaN(amountValue) || amountValue <= 0) {
                 Alert.alert('Error', 'Please enter a valid amount');
                 return;

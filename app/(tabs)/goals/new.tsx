@@ -15,6 +15,7 @@ import { supabase } from '../../../lib/supabase';
 import { Analytics } from '../../../lib/analytics';
 import { emitGoalsChanged, generateInviteCodeFallback } from '../../../lib/goals';
 import { buildInviteUrl } from '../../../lib/inviteLinks';
+import { parseMoneyInput } from '../../../lib/parseMoneyInput';
 
 const INPUT_ACCESSORY_ID = 'newGoalInputs';
 
@@ -74,7 +75,7 @@ export default function NewGoalScreen() {
             return;
         }
 
-        const amount = parseFloat(targetAmount);
+        const amount = parseMoneyInput(targetAmount);
         if (isNaN(amount) || amount <= 0) {
             Alert.alert('Error', 'Please enter a valid target amount');
             return;

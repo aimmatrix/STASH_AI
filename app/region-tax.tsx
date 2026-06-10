@@ -13,6 +13,7 @@ import {
   formatRegionMoney,
 } from '../lib/tax/regions/engine';
 import type { RegionTaxModel } from '../lib/tax/regions/types';
+import { parseMoneyInput } from '../lib/parseMoneyInput';
 
 function openSource(url: string) {
   Linking.openURL(url).catch(() => {
@@ -22,7 +23,8 @@ function openSource(url: string) {
 }
 
 function parsePositiveNumber(value: string): number {
-  const parsed = Number(value.replace(/,/g, '').trim());
+  // Locale-aware: "1.234,56" / "12,50" parse correctly. See parseMoneyInput.
+  const parsed = parseMoneyInput(value);
   return Number.isFinite(parsed) ? Math.max(0, parsed) : 0;
 }
 

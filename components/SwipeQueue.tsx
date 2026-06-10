@@ -4,6 +4,7 @@ import { ActivityIndicator, Animated, Dimensions, PanResponder, Pressable, Scrol
 import { Text } from './Text';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { CATEGORIES } from '../constants/Categories';
+import { parseMoneyInput } from '../lib/parseMoneyInput';
 import { supabase } from '../lib/supabase';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
@@ -151,7 +152,7 @@ export default function SwipeQueue({ onClose, onAddTransaction, currencySymbol =
     const handleSaveEdit = async () => {
         if (!editingTransaction) return;
         setIsSaving(true);
-        const parsedAmount = parseFloat(editAmount);
+        const parsedAmount = parseMoneyInput(editAmount);
         const newAmount = !isNaN(parsedAmount) && parsedAmount > 0
             ? -Math.abs(parsedAmount)
             : editingTransaction.amount;

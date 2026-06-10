@@ -9,6 +9,7 @@ import { useAuth } from '../context/AuthContext';
 import { useCurrency } from '../context/CurrencyContext';
 import { useFeatureNudge } from '../hooks/useFeatureNudge';
 import { NUDGE_KEYS } from '../lib/featureNudges';
+import { parseMoneyInput } from '../lib/parseMoneyInput';
 import { confirmSubscription } from '../lib/subscriptionDetector';
 import { notifySubscriptionsChanged } from '../lib/subscriptionEvents';
 import { invalidate, buildKey } from '../lib/cache/persistentCache';
@@ -78,7 +79,7 @@ export function QuickSubscriptionModal({ visible, onClose }: QuickSubscriptionMo
     };
 
     const handleSave = async () => {
-        const amountValue = parseFloat(amount);
+        const amountValue = parseMoneyInput(amount);
         if (!merchant.trim()) {
             Alert.alert('Missing Name', 'Please enter the subscription name.');
             return;
