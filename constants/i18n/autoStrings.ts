@@ -11,6 +11,7 @@ import { LANGUAGES, type LanguageCode } from './languages';
 import { EN_STRINGS, STRINGS } from './strings';
 import { BULK_TRANSLATIONS } from './bulkStrings';
 import { SUPPLEMENTAL_TRANSLATIONS } from './supplementalStrings';
+import { DIALOG_TRANSLATIONS } from './dialogStrings';
 
 function buildAutoTranslations(): Record<LanguageCode, Record<string, string>> {
     const out = {} as Record<LanguageCode, Record<string, string>>;
@@ -40,6 +41,12 @@ function buildAutoTranslations(): Record<LanguageCode, Record<string, string>> {
         // interpolation fragments + UI strings the bulk extraction missed.
         const supp = SUPPLEMENTAL_TRANSLATIONS[code];
         if (supp) Object.assign(table, supp);
+
+        // 4. Dialog & placeholder translations (Alert titles/messages/buttons +
+        // TextInput placeholders) — same exact-match lookup, translated at the
+        // Alert call site / placeholder prop instead of <Text>.
+        const dialog = DIALOG_TRANSLATIONS[code];
+        if (dialog) Object.assign(table, dialog);
 
         out[code] = table;
     }
