@@ -57,11 +57,11 @@ export const DEMO_TRANSACTIONS: Transaction[] = [
 // ─── Demo Category Budgets (weekly = monthly / 4) ──────────────────────────
 
 export const DEMO_CATEGORY_BUDGETS: CategoryBudgetStatus[] = [
-    { category: 'Food',          limit: 300 / 4, spent: 187 / 4, emoji: '🍔' },
-    { category: 'Entertainment', limit: 150 / 4, spent: 89 / 4,  emoji: '🎬' },
-    { category: 'Transport',     limit: 200 / 4, spent: 142 / 4, emoji: '🚆' },
-    { category: 'Shopping',      limit: 200 / 4, spent: 163 / 4, emoji: '🛍️' },
-    { category: 'Subscriptions', limit: 80 / 4,  spent: 71 / 4,  emoji: '🔁' },
+    { category: 'Food',          limit: 300 / 4, spent: 187 / 4, emoji: '🍔', monthlyLimit: 300 },
+    { category: 'Entertainment', limit: 150 / 4, spent: 89 / 4,  emoji: '🎬', monthlyLimit: 150 },
+    { category: 'Transport',     limit: 200 / 4, spent: 142 / 4, emoji: '🚆', monthlyLimit: 200 },
+    { category: 'Shopping',      limit: 200 / 4, spent: 163 / 4, emoji: '🛍️', monthlyLimit: 200 },
+    { category: 'Subscriptions', limit: 80 / 4,  spent: 71 / 4,  emoji: '🔁', monthlyLimit: 80 },
 ];
 
 // ─── Demo Subscriptions ────────────────────────────────────────────────────
@@ -242,6 +242,15 @@ export const DEMO_DASHBOARD_DATA: DashboardData = {
     monthlyBudget,
     weeklySpending: 107.89,
     categoryBudgets: DEMO_CATEGORY_BUDGETS,
+    weeklyBudget: {
+        limit: DEMO_CATEGORY_BUDGETS.reduce((s, b) => s + b.limit, 0),
+        spent: DEMO_CATEGORY_BUDGETS.reduce((s, b) => s + b.spent, 0),
+        totalSpent: 107.89,
+        weekStartISO: new Date().toISOString(),
+        weekEndISO: new Date().toISOString(),
+        daysLeft: 3,
+        dayFraction: 4 / 7,
+    },
     todayWindfall: 0,
     upcomingSubsTotal: DEMO_SUBSCRIPTIONS
         .filter(s => {

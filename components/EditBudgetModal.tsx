@@ -7,7 +7,9 @@ import { formatMoney, type CurrencyCode } from '../constants/Currencies';
 import { useAuth } from '../context/AuthContext';
 import { supabase } from '../lib/supabase';
 import { auditSpending, buildBudgetFromAudit, budgetToCategoryLimits, type AuditTransaction } from '../lib/spendingAudit';
+import { weeklyFromMonthly } from '../lib/budgetPeriod';
 import { KeyboardDoneBar } from './KeyboardDoneBar';
+import { parseMoneyInput } from '../lib/parseMoneyInput';
 
 interface EditBudgetModalProps {
     visible: boolean;
@@ -147,8 +149,10 @@ export function EditBudgetModal({ visible, onClose, monthlyBudget, currencySymbo
     };
 
     const handleLimitChange = (category: string, text: string) => {
-        const cleanText = text.replace(/[^0-9.]/g, '');
-        const value = parseFloat(cleanText);
+        // Allow a comma so EU-locale decimal keys aren't dropped; parseMoneyInput
+        // resolves "12,50" -> 12.5 (not 1250). See parseMoneyInput.
+        const cleanText = text.replace(/[^0-9.,]/g, '');
+        const value = parseMoneyInput(cleanText);
         setCategoryLimits(prev => ({
             ...prev,
             [category]: isNaN(value) ? 0 : value
@@ -161,7 +165,7 @@ export function EditBudgetModal({ visible, onClose, monthlyBudget, currencySymbo
 
     const calculateWeekly = (amount: number) => {
         if (!amount) return '0';
-        return (amount / 4).toFixed(0);
+        return weeklyFromMonthly(amount).toFixed(0);
     };
 
     const handleSaveAll = async () => {

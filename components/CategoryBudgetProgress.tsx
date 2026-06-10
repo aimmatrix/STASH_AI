@@ -3,35 +3,114 @@ import React from 'react';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { Text } from './Text';
 import { formatMoney, type CurrencyCode } from '../constants/Currencies';
-import { CategoryBudgetStatus } from '../hooks/useDashboardData';
+import { budgetPace } from '../lib/budgetPeriod';
+import { CategoryBudgetStatus, WeeklyBudgetSummary } from '../hooks/useDashboardData';
 
 interface CategoryBudgetProgressProps {
     budgets: CategoryBudgetStatus[];
     currencySymbol: string;
     currencyCode: string;
+    /** Whole-week context for the header + pace bar. */
+    summary?: WeeklyBudgetSummary;
     onEditPress?: () => void;
 }
 
-export function CategoryBudgetProgress({ budgets, currencySymbol, currencyCode, onEditPress }: CategoryBudgetProgressProps) {
+const COLORS = {
+    under: '#10B981',
+    on: '#F59E0B',
+    over: '#EF4444',
+};
+
+function paceColor(spent: number, limit: number, dayFraction: number): string {
+    return COLORS[budgetPace(spent, limit, dayFraction)];
+}
+
+/** "Mon 9 – Sun 15 Jun" range label for the active week. */
+function weekRangeLabel(startISO?: string, endISO?: string): string | null {
+    if (!startISO || !endISO) return null;
+    try {
+        const start = new Date(startISO);
+        const end = new Date(endISO);
+        end.setDate(end.getDate() - 1); // end is exclusive (next Monday) → last day is Sunday
+        const opts: Intl.DateTimeFormatOptions = { weekday: 'short', day: 'numeric' };
+        const startStr = start.toLocaleDateString('en-GB', opts);
+        const endStr = end.toLocaleDateString('en-GB', { ...opts, month: 'short' });
+        return `${startStr} – ${endStr}`;
+    } catch {
+        return null;
+    }
+}
+
+export function CategoryBudgetProgress({ budgets, currencySymbol, currencyCode, summary, onEditPress }: CategoryBudgetProgressProps) {
     if (!budgets || budgets.length === 0) return null;
 
-    const getProgressColor = (percent: number) => {
-        if (percent >= 90) return '#EF4444';
-        if (percent >= 70) return '#F59E0B';
-        return '#10B981';
-    };
+    const dayFraction = summary?.dayFraction ?? 1;
+    const range = weekRangeLabel(summary?.weekStartISO, summary?.weekEndISO);
+    const daysLeft = summary?.daysLeft;
+
+    // Whole-week totals (fall back to summing the chips if no summary passed).
+    const totalLimit = summary?.limit ?? budgets.reduce((s, b) => s + b.limit, 0);
+    const totalSpent = summary?.spent ?? budgets.reduce((s, b) => s + b.spent, 0);
+    const totalPct = totalLimit > 0 ? Math.min((totalSpent / totalLimit) * 100, 100) : 0;
+    const expectedPct = Math.min(dayFraction * 100, 100);
+    const totalColor = paceColor(totalSpent, totalLimit, dayFraction);
+    const remaining = totalLimit - totalSpent;
 
     return (
         <View style={styles.container}>
             <View style={styles.headerRow}>
-                <Text style={styles.headerTitle}>Weekly Budgets</Text>
+                <View style={styles.headerLeft}>
+                    <Text style={styles.headerTitle}>Weekly Budgets</Text>
+                    {range && <Text style={styles.headerRange}>{range}</Text>}
+                </View>
                 {onEditPress && (
-                    <Pressable onPress={onEditPress} style={styles.editBtn} hitSlop={8}>
+                    <Pressable onPress={onEditPress} style={styles.editBtn} hitSlop={8} accessibilityRole="button" accessibilityLabel="Edit budgets">
                         <Pencil size={14} color="#10B981" />
                         <Text style={styles.editBtnText}>Edit</Text>
                     </Pressable>
                 )}
             </View>
+
+            {/* Whole-week summary card with a pace marker */}
+            {totalLimit > 0 && (
+                <View style={styles.summaryCard}>
+                    <View style={styles.summaryTopRow}>
+                        <View>
+                            <Text style={styles.summarySpent}>
+                                {formatMoney(totalSpent, currencyCode as CurrencyCode)}
+                                <Text style={styles.summaryOf}> of {formatMoney(totalLimit, currencyCode as CurrencyCode)}</Text>
+                            </Text>
+                            <Text style={styles.summaryCaption}>
+                                {remaining >= 0
+                                    ? `${formatMoney(remaining, currencyCode as CurrencyCode)} left this week`
+                                    : `${formatMoney(Math.abs(remaining), currencyCode as CurrencyCode)} over budget`}
+                            </Text>
+                        </View>
+                        {typeof daysLeft === 'number' && (
+                            <View style={styles.daysPill}>
+                                <Text style={styles.daysPillNum}>{daysLeft}</Text>
+                                <Text style={styles.daysPillLabel}>{daysLeft === 1 ? 'day left' : 'days left'}</Text>
+                            </View>
+                        )}
+                    </View>
+
+                    <View style={styles.summaryTrack}>
+                        <View style={[styles.summaryFill, { width: `${totalPct}%`, backgroundColor: totalColor }]} />
+                        {/* "Expected by today" pace marker — past it = trending over. */}
+                        {expectedPct > 1 && expectedPct < 99 && (
+                            <View style={[styles.paceMarker, { left: `${expectedPct}%` }]} />
+                        )}
+                    </View>
+                    <Text style={styles.paceHint}>
+                        {budgetPace(totalSpent, totalLimit, dayFraction) === 'over'
+                            ? 'Over your weekly budget'
+                            : budgetPace(totalSpent, totalLimit, dayFraction) === 'on'
+                                ? 'Ahead of pace — ease off to stay on track'
+                                : 'On track for the week'}
+                    </Text>
+                </View>
+            )}
+
             <ScrollView
                 horizontal
                 showsHorizontalScrollIndicator={false}
@@ -39,7 +118,7 @@ export function CategoryBudgetProgress({ budgets, currencySymbol, currencyCode, 
             >
                 {budgets.map((budget) => {
                     const progress = Math.min(Math.max((budget.spent / budget.limit) * 100, 0), 100);
-                    const color = getProgressColor(progress);
+                    const color = paceColor(budget.spent, budget.limit, dayFraction);
                     const isOverspent = budget.spent > budget.limit;
                     const overage = budget.spent - budget.limit;
 
@@ -50,7 +129,7 @@ export function CategoryBudgetProgress({ budgets, currencySymbol, currencyCode, 
                             onPress={onEditPress}
                             accessible={true}
                             accessibilityRole="button"
-                            accessibilityLabel={`${budget.category} budget. Tap to edit`}
+                            accessibilityLabel={`${budget.category}: ${formatMoney(budget.spent, currencyCode as CurrencyCode)} of ${formatMoney(budget.limit, currencyCode as CurrencyCode)} weekly. Tap to edit`}
                         >
                             <View style={styles.chipHeader}>
                                 <Text style={styles.emoji}>{budget.emoji}</Text>
@@ -61,13 +140,17 @@ export function CategoryBudgetProgress({ budgets, currencySymbol, currencyCode, 
                             <View style={styles.track}>
                                 <View style={[styles.fill, { width: `${progress}%`, backgroundColor: color }]} />
                             </View>
-                            <Text style={[styles.amountText, isOverspent && { color: '#F59E0B' }]} numberOfLines={1}>
+                            <Text style={[styles.amountText, isOverspent && { color: COLORS.over }]} numberOfLines={1}>
                                 {formatMoney(budget.spent, currencyCode as CurrencyCode)}
                                 <Text style={styles.dimmed}> / {formatMoney(budget.limit, currencyCode as CurrencyCode)}</Text>
                             </Text>
-                            {isOverspent && (
+                            {isOverspent ? (
                                 <Text style={styles.overageText}>
-                                    +{formatMoney(overage, currencyCode as CurrencyCode)} over weekly limit
+                                    +{formatMoney(overage, currencyCode as CurrencyCode)} over
+                                </Text>
+                            ) : (
+                                <Text style={styles.leftText}>
+                                    {formatMoney(budget.limit - budget.spent, currencyCode as CurrencyCode)} left
                                 </Text>
                             )}
                         </Pressable>
@@ -87,13 +170,24 @@ const styles = StyleSheet.create({
         alignItems: 'center',
         justifyContent: 'space-between',
         paddingHorizontal: 20,
-        marginBottom: 10,
+        marginBottom: 12,
+    },
+    headerLeft: {
+        flexDirection: 'row',
+        alignItems: 'baseline',
+        gap: 10,
+        flex: 1,
     },
     headerTitle: {
         fontSize: 16,
         fontWeight: '600',
         color: '#FFFFFF',
         fontFamily: 'Inter_600SemiBold',
+    },
+    headerRange: {
+        fontSize: 12,
+        color: '#6B7280',
+        fontFamily: 'Inter_400Regular',
     },
     editBtn: {
         flexDirection: 'row',
@@ -105,16 +199,104 @@ const styles = StyleSheet.create({
         color: '#10B981',
         fontFamily: 'Inter_500Medium',
     },
+
+    // Summary card
+    summaryCard: {
+        marginHorizontal: 20,
+        marginBottom: 14,
+        backgroundColor: '#1F2937',
+        borderRadius: 16,
+        borderWidth: 1,
+        borderColor: '#374151',
+        padding: 16,
+        gap: 10,
+    },
+    summaryTopRow: {
+        flexDirection: 'row',
+        justifyContent: 'space-between',
+        alignItems: 'flex-start',
+    },
+    summarySpent: {
+        fontSize: 20,
+        fontWeight: '700',
+        color: '#FFFFFF',
+        fontFamily: 'Inter_700Bold',
+        letterSpacing: -0.3,
+    },
+    summaryOf: {
+        fontSize: 14,
+        fontWeight: '400',
+        color: '#6B7280',
+        fontFamily: 'Inter_400Regular',
+    },
+    summaryCaption: {
+        fontSize: 12.5,
+        color: '#9CA3AF',
+        fontFamily: 'Inter_400Regular',
+        marginTop: 3,
+    },
+    daysPill: {
+        alignItems: 'center',
+        backgroundColor: '#111827',
+        borderRadius: 12,
+        borderWidth: 1,
+        borderColor: '#374151',
+        paddingVertical: 6,
+        paddingHorizontal: 12,
+        minWidth: 56,
+    },
+    daysPillNum: {
+        fontSize: 18,
+        fontWeight: '700',
+        color: '#10B981',
+        fontFamily: 'Inter_700Bold',
+        lineHeight: 20,
+    },
+    daysPillLabel: {
+        fontSize: 9.5,
+        color: '#6B7280',
+        fontFamily: 'Inter_500Medium',
+        marginTop: 1,
+    },
+    summaryTrack: {
+        height: 8,
+        backgroundColor: '#111827',
+        borderRadius: 4,
+        overflow: 'visible',
+        justifyContent: 'center',
+    },
+    summaryFill: {
+        position: 'absolute',
+        left: 0,
+        height: 8,
+        borderRadius: 4,
+    },
+    paceMarker: {
+        position: 'absolute',
+        width: 2,
+        height: 14,
+        borderRadius: 1,
+        backgroundColor: '#E5E7EB',
+        top: -3,
+        opacity: 0.7,
+    },
+    paceHint: {
+        fontSize: 11.5,
+        color: '#9CA3AF',
+        fontFamily: 'Inter_400Regular',
+    },
+
+    // Per-category chips
     scrollContent: {
         paddingHorizontal: 20,
         gap: 10,
     },
     chip: {
-        width: 140,
+        width: 144,
         backgroundColor: '#1F2937',
-        borderRadius: 12,
+        borderRadius: 14,
         padding: 12,
-        gap: 6,
+        gap: 7,
         borderWidth: 1,
         borderColor: '#374151',
     },
@@ -137,17 +319,17 @@ const styles = StyleSheet.create({
         fontFamily: 'Inter_500Medium',
     },
     track: {
-        height: 4,
-        backgroundColor: '#374151',
-        borderRadius: 2,
+        height: 5,
+        backgroundColor: '#111827',
+        borderRadius: 3,
         overflow: 'hidden',
     },
     fill: {
         height: '100%',
-        borderRadius: 2,
+        borderRadius: 3,
     },
     amountText: {
-        fontSize: 11,
+        fontSize: 11.5,
         color: '#FFFFFF',
         fontFamily: 'Inter_600SemiBold',
     },
@@ -159,7 +341,11 @@ const styles = StyleSheet.create({
     overageText: {
         fontSize: 10,
         color: '#F59E0B',
+        fontFamily: 'Inter_500Medium',
+    },
+    leftText: {
+        fontSize: 10,
+        color: '#6B7280',
         fontFamily: 'Inter_400Regular',
-        marginTop: 2,
     },
 });

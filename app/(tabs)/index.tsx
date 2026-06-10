@@ -1246,6 +1246,7 @@ export default function DashboardScreen() {
                 budgets={data.categoryBudgets || []}
                 currencySymbol={currencySymbol}
                 currencyCode={currencyCode}
+                summary={data.weeklyBudget}
                 onEditPress={() => setBudgetModalVisible(true)}
               />
             )}

@@ -2,6 +2,8 @@ import React, { useEffect, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, TextInput, View } from 'react-native';
 import { Text } from './Text';
 import { KeyboardDoneBar } from './KeyboardDoneBar';
+import { parseMoneyInput } from '../lib/parseMoneyInput';
+import { weeklyFromMonthly } from '../lib/budgetPeriod';
 
 const INPUT_ACCESSORY_ID = 'budgetWidgetInput';
 
@@ -25,7 +27,7 @@ export function BudgetWidget({ monthlyBudget, monthlyIncome, currencySymbol, onU
     // Calculation for the Weekly Breakdown
     const calculateWeekly = (monthly: number) => {
         if (!monthly || monthly <= 0) return "0.00";
-        return (monthly / 4).toFixed(2);
+        return weeklyFromMonthly(monthly).toFixed(2);
     };
 
     const handleGenerateBasicBudget = async () => {
@@ -39,8 +41,10 @@ export function BudgetWidget({ monthlyBudget, monthlyIncome, currencySymbol, onU
     };
 
     const handleTextChange = (text: string) => {
-        const cleanText = text.replace(/[^0-9.]/g, '');
-        const value = parseFloat(cleanText);
+        // Allow a comma so EU-locale decimal keys aren't dropped; parseMoneyInput
+        // resolves "12,50" -> 12.5 (not 1250). See parseMoneyInput.
+        const cleanText = text.replace(/[^0-9.,]/g, '');
+        const value = parseMoneyInput(cleanText);
 
         if (!isNaN(value)) {
             setTempMonthlyBudget(value);
