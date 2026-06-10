@@ -6,7 +6,8 @@ import * as Haptics from 'expo-haptics';
 import { LinearGradient } from 'expo-linear-gradient';
 import { AlertTriangle, Check, ChevronDown, ChevronLeft, ChevronRight, FileText, Lightbulb, Pencil, Sparkles, Trash2 } from 'lucide-react-native';
 import React, { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, Keyboard, KeyboardAvoidingView, LayoutAnimation, Platform, Pressable, ScrollView, StyleSheet, Switch, TextInput, UIManager, View } from 'react-native';
+import { ActivityIndicator, Alert, Keyboard, KeyboardAvoidingView, LayoutAnimation, Platform, Pressable, ScrollView, StyleSheet, Switch, UIManager, View } from 'react-native';
+import { TextInput } from '../TextInput';
 import { Text } from '../Text';
 import { BuildingFinancialDNA } from '../animations/BuildingFinancialDNA';
 import Animated, {

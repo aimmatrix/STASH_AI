@@ -1,7 +1,8 @@
 import { LinearGradient } from 'expo-linear-gradient';
 import { ArrowRight, ChevronLeft, Info, Plus } from 'lucide-react-native';
 import React, { useEffect, useState } from 'react';
-import { Keyboard, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import { Keyboard, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { TextInput } from './TextInput';
 import { Text } from './Text';
 import { SimulatorForecast } from './animations/SimulatorForecast';
 import { KeyboardDoneBar } from './KeyboardDoneBar';

@@ -13,7 +13,8 @@ import {
     Receipt,
     Users,
 } from 'lucide-react-native';
-import { ActivityIndicator, Alert, FlatList, Pressable, RefreshControl, StyleSheet, TextInput, View } from 'react-native';
+import { ActivityIndicator, Alert, FlatList, Pressable, RefreshControl, StyleSheet, View } from 'react-native';
+import { TextInput } from '../../components/TextInput';
 import { Text } from '../../components/Text';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useProStatus } from '../../context/ProStatusContext';

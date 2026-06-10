@@ -12,10 +12,8 @@ import {
     ScanLine, ShieldCheck, Sparkles, TriangleAlert, Users, X,
 } from 'lucide-react-native';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import {
-    ActivityIndicator, Alert, Keyboard, Modal, Platform, Pressable,
-    ScrollView, StyleSheet, TextInput, View,
-} from 'react-native';
+import { ActivityIndicator, Alert, Keyboard, Modal, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { TextInput } from '../components/TextInput';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { ProGate } from '../components/ProGate';
 import { Text } from '../components/Text';

@@ -20,7 +20,8 @@ import { parseMoneyInput } from '../lib/parseMoneyInput';
 import { currencyFractionDigits } from '../constants/Currencies';
 import { AlertTriangle, ArrowLeft, Bell, Calendar, Crown, Plus, Trash2, X } from 'lucide-react-native';
 import { useMemo, useState } from 'react';
-import { Alert, FlatList, Modal, Platform, Pressable, RefreshControl, StyleSheet, Switch, TextInput, View } from 'react-native';
+import { Alert, FlatList, Modal, Platform, Pressable, RefreshControl, StyleSheet, Switch, View } from 'react-native';
+import { TextInput } from '../components/TextInput';
 import { Text } from '../components/Text';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import {

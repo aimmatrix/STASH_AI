@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, TextInput, View } from 'react-native';
+import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native';
+import { TextInput } from './TextInput';
 import { Text } from './Text';
 import { KeyboardDoneBar } from './KeyboardDoneBar';
 import { parseMoneyInput } from '../lib/parseMoneyInput';

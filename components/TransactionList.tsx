@@ -1,6 +1,7 @@
 import { CheckCircle, Circle, MessageSquare, Tag } from 'lucide-react-native';
 import React, { useState } from 'react';
-import { FlatList, Pressable, StyleSheet, Switch, TextInput, View } from 'react-native';
+import { FlatList, Pressable, StyleSheet, Switch, View } from 'react-native';
+import { TextInput } from './TextInput';
 import { Text } from './Text';
 import { KeyboardDoneBar } from './KeyboardDoneBar';
 

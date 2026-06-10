@@ -1,4 +1,5 @@
 import '../lib/web/bottomSheetShim';
+import '../lib/i18n/alertTranslator';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Inter_400Regular, Inter_600SemiBold, Inter_700Bold, useFonts } from '@expo-google-fonts/inter';
 import { DarkTheme, ThemeProvider } from '@react-navigation/native';

@@ -61,3 +61,7 @@ artifacts/
 
 # Supabase CLI local state
 supabase/.temp/
+
+# i18n workflow intermediates (the generated constants/i18n/*Strings.ts are the artifacts)
+scripts/i18n/missing*.json
+scripts/i18n/out/

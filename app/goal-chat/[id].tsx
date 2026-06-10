@@ -1,7 +1,8 @@
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { CornerUpLeft, Crown, Plus, Send, Sparkles, X } from 'lucide-react-native';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, FlatList, KeyboardAvoidingView, NativeSyntheticEvent, Platform, Pressable, StyleSheet, TextInput, TextInputSelectionChangeEventData, View } from 'react-native';
+import { ActivityIndicator, Alert, FlatList, KeyboardAvoidingView, NativeSyntheticEvent, Platform, Pressable, StyleSheet, TextInputSelectionChangeEventData, View } from 'react-native';
+import { TextInput } from '../../components/TextInput';
 import { Text } from '../../components/Text';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useAuth } from '../../context/AuthContext';
