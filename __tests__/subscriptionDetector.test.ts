@@ -30,6 +30,13 @@ jest.mock('../lib/subscriptionNotifications', () => ({
   scheduleSubscriptionReminder: jest.fn().mockResolvedValue(undefined),
 }));
 
+// analytics → posthog → expo-constants pulls in expo native modules, which
+// crash on import under jest. Mock at the lib boundary.
+jest.mock('../lib/analytics', () => ({
+  track: jest.fn(),
+  Analytics: { subscriptionDetected: jest.fn() },
+}));
+
 const { supabase } = require('../lib/supabase') as {
   supabase: {
     from: jest.MockedFunction<any>;
