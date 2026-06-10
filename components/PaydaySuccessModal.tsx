@@ -1,7 +1,7 @@
-import LottieView from 'lottie-react-native';
 import React, { useEffect, useRef, useState } from 'react';
 import { Animated, Dimensions, Modal, Pressable, StyleSheet, View } from 'react-native';
 import { Text } from './Text';
+import { PaydayReveal } from './animations/PaydayReveal';
 import { maybeRequestReview } from '../lib/reviewPrompt';
 
 const { width } = Dimensions.get('window');
@@ -23,7 +23,6 @@ export function PaydaySuccessModal({
 }: PaydaySuccessModalProps) {
     const fadeAnim = useRef(new Animated.Value(0)).current;
     const slideAnim = useRef(new Animated.Value(50)).current;
-    const lottieRef = useRef<LottieView>(null);
     const [, setShowContent] = useState(false);
 
     // Wrap onDismiss so we can ask for an App Store review on the way out.
@@ -52,9 +51,7 @@ export function PaydaySuccessModal({
                     stiffness: 100,
                     useNativeDriver: true,
                 }),
-            ]).start(() => {
-                lottieRef.current?.play();
-            });
+            ]).start();
         } else {
             Animated.timing(fadeAnim, {
                 toValue: 0,
@@ -90,29 +87,17 @@ export function PaydaySuccessModal({
                         },
                     ]}
                 >
-                    {/* Lottie Animation */}
-                    <View style={styles.animationContainer}>
-                        <LottieView
-                            ref={lottieRef}
-                            source={require('../assets/animations/payday-success.json')}
-                            style={styles.lottie}
-                            loop={false}
-                            autoPlay={false}
-                        />
-                    </View>
-
                     {/* Header */}
                     <Text style={styles.title}>Income Detected! 🎉</Text>
 
-                    {/* Amount */}
-                    <View style={styles.amountContainer}>
-                        <Text style={styles.amountText}>
-                            {currencySymbol}{formattedAmount}
-                        </Text>
-                        <Text style={styles.amountSubtext}>
-                            has been added to your Safe-to-Spend
-                        </Text>
+                    {/* B7 — the bill folds into Spend + Stash coins; amount ticks up */}
+                    <View style={styles.b7Zone}>
+                        {visible && <PaydayReveal amount={amount} currencySymbol={currencySymbol} />}
                     </View>
+
+                    <Text style={styles.amountSubtext}>
+                        {currencySymbol}{formattedAmount} added to your Safe-to-Spend
+                    </Text>
 
                     {/* Divider */}
                     <View style={styles.divider} />
@@ -159,14 +144,11 @@ const styles = StyleSheet.create({
         shadowRadius: 30,
         elevation: 10,
     },
-    animationContainer: {
-        width: 140,
-        height: 140,
-        marginBottom: 16,
-    },
-    lottie: {
-        width: '100%',
-        height: '100%',
+    b7Zone: {
+        width: 340,
+        height: 290,
+        alignItems: 'center',
+        marginBottom: 4,
     },
     title: {
         fontSize: 22,

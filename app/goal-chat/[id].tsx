@@ -24,6 +24,7 @@ import {
 } from '../../lib/groupChatMentions';
 import { getGroupChatAdvice, type AssistantPersona } from '../../lib/gemini_v2';
 import { GroupTypingIndicator } from '../../components/GroupTypingIndicator';
+import { AiThinkingDots } from '../../components/animations/AiThinkingDots';
 import { SwipeToReply } from '../../components/SwipeToReply';
 import { ProBadge } from '../../components/ProBadge';
 import { VerifiedBadge } from '../../components/VerifiedBadge';
@@ -1070,7 +1071,13 @@ export default function GoalChatScreen() {
                     />
                 )}
 
-                {typingLine ? (
+                {aiThinking ? (
+                    // B9 — three-coin "thinking" wave in the persona's accent.
+                    <View style={styles.aiThinkingRow}>
+                        <AiThinkingDots persona={aiThinking} />
+                        <Text style={styles.aiThinkingLabel}>{typingLine}</Text>
+                    </View>
+                ) : typingLine ? (
                     <GroupTypingIndicator typers={typers} label={typingLine} />
                 ) : null}
 
@@ -1088,23 +1095,13 @@ export default function GoalChatScreen() {
                                 accessibilityLabel={`Insert ${opt.label} mention`}
                                 testID={`mention-option-${opt.persona}`}
                             >
-                                <View
-                                    style={[
-                                        styles.mentionAvatar,
-                                        { backgroundColor: opt.persona === 'atlas' ? 'rgba(124,58,237,0.24)' : opt.persona === 'simulator' ? 'rgba(34,211,238,0.18)' : 'rgba(245,158,11,0.18)' },
-                                    ]}
-                                >
-                                    <Text style={styles.mentionAvatarEmoji}>{opt.avatar}</Text>
-                                </View>
-                                <View style={{ flex: 1 }}>
-                                    <View style={styles.mentionNameRow}>
-                                        <Text style={styles.mentionName}>{opt.label}</Text>
-                                        <Text style={styles.mentionHandle}>@{opt.persona}</Text>
-                                    </View>
-                                    <Text style={styles.mentionHint} numberOfLines={1}>
-                                        {opt.hint}
-                                    </Text>
-                                </View>
+                                {/* Pivot: every composite layout (avatar circle +
+                                    text column / nested spans) rendered blank on
+                                    device — only plain emoji Texts survived. So:
+                                    ONE Text, ONE plain string, no siblings. */}
+                                <Text style={styles.mentionRowText} translate={false} numberOfLines={1}>
+                                    {`${opt.avatar}  ${opt.label} · @${opt.persona}`}
+                                </Text>
                             </Pressable>
                         ))}
                     </View>
@@ -1444,6 +1441,18 @@ const styles = StyleSheet.create({
     },
     attachThumbLabel: { color: C.onSurface, fontSize: 13, flexShrink: 1 },
 
+    aiThinkingRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 9,
+        paddingHorizontal: 14,
+        paddingBottom: 8,
+    },
+    aiThinkingLabel: {
+        color: '#9CA3AF',
+        fontSize: 13,
+        fontFamily: 'Inter_400Regular',
+    },
     mentionPopup: {
         marginHorizontal: 10,
         marginBottom: 6,
@@ -1454,24 +1463,16 @@ const styles = StyleSheet.create({
         overflow: 'hidden',
     },
     mentionRow: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 10,
-        paddingHorizontal: 12,
-        paddingVertical: 10,
+        paddingHorizontal: 14,
+        paddingVertical: 12,
     },
-    mentionAvatar: {
-        width: 32,
-        height: 32,
-        borderRadius: 16,
-        alignItems: 'center',
-        justifyContent: 'center',
+    mentionRowText: {
+        fontSize: 15,
+        lineHeight: 22,
+        color: C.onSurface,
+        fontFamily: 'Inter_600SemiBold',
+        fontWeight: '600',
     },
-    mentionAvatarEmoji: { fontSize: 16, lineHeight: 18 },
-    mentionNameRow: { flexDirection: 'row', alignItems: 'baseline', gap: 8 },
-    mentionName: { color: C.onSurface, fontSize: 15, fontWeight: '700' },
-    mentionHandle: { color: C.muted, fontSize: 12, fontWeight: '500' },
-    mentionHint: { color: C.muted, fontSize: 12, marginTop: 2 },
 
     replyChip: {
         flexDirection: 'row',

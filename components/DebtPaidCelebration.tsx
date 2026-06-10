@@ -1,10 +1,11 @@
 import * as Haptics from 'expo-haptics';
-import { CheckCircle2, X } from 'lucide-react-native';
+import { X } from 'lucide-react-native';
 import { useEffect } from 'react';
 import { Modal, Platform, Pressable, StyleSheet, View } from 'react-native';
 import { Text } from './Text';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { ConfettiOverlay } from './ConfettiOverlay';
+import { DebtPaidReveal } from './animations/DebtPaidReveal';
 
 interface DebtPaidCelebrationProps {
     visible: boolean;
@@ -43,9 +44,8 @@ export function DebtPaidCelebration({ visible, debtName, onClose }: DebtPaidCele
                     </View>
 
                     <View style={styles.body}>
-                        <View style={styles.iconCircle}>
-                            <CheckCircle2 color="#10B981" size={64} strokeWidth={2.2} />
-                        </View>
+                        {/* B8 — red bar takes its final hit and sweeps to emerald */}
+                        {visible && <DebtPaidReveal key={debtName} />}
                         <Text style={styles.emoji}>🎉</Text>
                         <Text style={styles.title}>Debt cleared!</Text>
                         <Text style={styles.subtitle}>

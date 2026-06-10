@@ -8,13 +8,13 @@ import { AlertTriangle, Check, ChevronDown, ChevronLeft, ChevronRight, FileText,
 import React, { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Keyboard, KeyboardAvoidingView, LayoutAnimation, Platform, Pressable, ScrollView, StyleSheet, Switch, TextInput, UIManager, View } from 'react-native';
 import { Text } from '../Text';
+import { BuildingFinancialDNA } from '../animations/BuildingFinancialDNA';
 import Animated, {
     FadeIn,
     FadeInRight,
     FadeOutLeft,
     useAnimatedStyle,
     useSharedValue,
-    withRepeat,
     withSpring,
     withTiming,
 } from 'react-native-reanimated';
@@ -322,26 +322,21 @@ const PLAN_LOADING_MESSAGES = [
     'Tailoring it to your life stage…',
     'Finalising your plan…',
 ];
-const PLAN_SKELETON_COLORS = ['#10B981', '#F59E0B', '#3B82F6'];
 
 function BudgetGeneratingLoader() {
     const [msgIndex, setMsgIndex] = useState(0);
-    const pulse = useSharedValue(0.45);
 
     useEffect(() => {
-        pulse.value = withRepeat(withTiming(1, { duration: 750 }), -1, true);
         const id = setInterval(() => {
             setMsgIndex((i) => (i + 1) % PLAN_LOADING_MESSAGES.length);
         }, 1500);
         return () => clearInterval(id);
-        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
-
-    const pulseStyle = useAnimatedStyle(() => ({ opacity: pulse.value }));
 
     return (
         <View style={styles.loadingContainer}>
-            <ActivityIndicator size="large" color="#10B981" />
+            {/* B1 — bills → scanline → data dots → budget bars → reward pulse */}
+            <BuildingFinancialDNA />
             <Text style={styles.loadingText}>Building your financial DNA…</Text>
             <Animated.Text
                 key={msgIndex}
@@ -350,17 +345,6 @@ function BudgetGeneratingLoader() {
             >
                 {PLAN_LOADING_MESSAGES[msgIndex]}
             </Animated.Text>
-            <View style={styles.skeletonWrap}>
-                {PLAN_SKELETON_COLORS.map((c, i) => (
-                    <Animated.View key={i} style={[styles.skeletonCard, pulseStyle]}>
-                        <View style={[styles.skeletonDot, { backgroundColor: c }]} />
-                        <View style={styles.skeletonLines}>
-                            <View style={[styles.skeletonLine, { width: '55%' }]} />
-                            <View style={[styles.skeletonLine, { width: '32%', marginTop: 8 }]} />
-                        </View>
-                    </Animated.View>
-                ))}
-            </View>
         </View>
     );
 }

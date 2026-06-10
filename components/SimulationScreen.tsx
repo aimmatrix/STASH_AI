@@ -1,8 +1,9 @@
 import { LinearGradient } from 'expo-linear-gradient';
 import { ArrowRight, ChevronLeft, Info, Plus } from 'lucide-react-native';
 import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, Keyboard, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import { Keyboard, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import { Text } from './Text';
+import { SimulatorForecast } from './animations/SimulatorForecast';
 import { KeyboardDoneBar } from './KeyboardDoneBar';
 
 const SIMULATION_INPUT_ACCESSORY_ID = 'simulationInput';
@@ -153,23 +154,16 @@ export function SimulationScreen() {
                 {/* Whole feature is Pro-only */}
                 {!viewerIsPro && <ProGate featureKey="simulator" />}
 
-                {/* Loading State */}
+                {/* Loading State — B5 coin hops the timeline into the cyan portal */}
                 {viewerIsPro && isSimulating && (
                     <Animated.View
                         entering={FadeIn}
                         exiting={FadeOut}
                         style={styles.loadingContainer}
                     >
-                        {/* Simple Skeleton Loader Blocks */}
-                        <View style={styles.skeletonHeader} />
-                        <View style={styles.skeletonLineItem} />
-                        <View style={styles.skeletonLineItem} />
-                        <View style={[styles.skeletonLineItem, { width: '60%' }]} />
-
-                        <View style={styles.loadingTextContainer}>
-                            <ActivityIndicator color="#10B981" />
-                            <Text style={styles.loadingText}>{loadingText}</Text>
-                        </View>
+                        <SimulatorForecast />
+                        <Text style={styles.simLoadingTitle}>Simulating your future…</Text>
+                        <Text style={styles.loadingText}>{loadingText}</Text>
                     </Animated.View>
                 )}
 
@@ -310,8 +304,17 @@ const styles = StyleSheet.create({
     // Loading State
     loadingContainer: {
         flex: 1,
-        marginTop: 40,
-        gap: 16,
+        marginTop: 56,
+        alignItems: 'center',
+        gap: 12,
+    },
+    simLoadingTitle: {
+        color: '#FFFFFF',
+        fontSize: 20,
+        fontWeight: '700',
+        fontFamily: 'Inter_700Bold',
+        letterSpacing: -0.2,
+        marginTop: 8,
     },
     skeletonHeader: {
         height: 32,

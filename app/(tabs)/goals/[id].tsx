@@ -6,6 +6,7 @@ import { ArrowDownToLine, Check, ChevronLeft, Copy, Crown, LogOut, MessageSquare
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Keyboard, Platform, Pressable, RefreshControl, ScrollView, Share, StyleSheet, View } from 'react-native';
 import { Text } from '../../../components/Text';
+import { GoalReachedCelebration } from '../../../components/animations/GoalReachedCelebration';
 // NOTE (bug-244): no nested GestureHandlerRootView — see app/(tabs)/index.tsx.
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { GoalWithdrawModal, type GoalWithdrawModalRef } from '../../../components/GoalWithdrawModal';
@@ -34,6 +35,7 @@ import {
 import { RetentionInlineRow, RetentionPickerModal } from '../../../components/RetentionPicker';
 import { buildInviteUrl } from '../../../lib/inviteLinks';
 import { maybeRequestReview } from '../../../lib/reviewPrompt';
+import { parseMoneyInput } from '../../../lib/parseMoneyInput';
 import { contributionAmountLabel, sharedWithdrawAvailable } from '../../../lib/sharedGoalWithdraw';
 import { supabase } from '../../../lib/supabase';
 
@@ -315,6 +317,8 @@ function SharedGoalDetailScreen() {
     const [retentionDays, setRetentionDays] = useState<RetentionDays>(30);
     const [completedAt, setCompletedAt] = useState<string | null>(null);
     const [retentionPickerOpen, setRetentionPickerOpen] = useState(false);
+    // Name of the goal that JUST hit its target → drives the B6 celebration overlay (shared screen).
+    const [goalReachedName, setGoalReachedName] = useState<string | null>(null);
 
     // Goal's denominated currency, with a safe fallback for stale rows.
     const goalCurrency: CurrencyCode = (goal?.currency_code as CurrencyCode) || viewerCurrency;
@@ -554,7 +558,7 @@ function SharedGoalDetailScreen() {
     };
 
     const handleAddContribution = async () => {
-        const sourceAmt = parseFloat(amount);
+        const sourceAmt = parseMoneyInput(amount);
         if (isNaN(sourceAmt) || sourceAmt <= 0) {
             Alert.alert('Invalid Amount', 'Please enter an amount greater than zero.');
             return;
@@ -672,7 +676,7 @@ function SharedGoalDetailScreen() {
 
             if (goalJustReached) {
                 await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
-                Alert.alert('🎉 Goal Reached!', `"${goal.name}" has hit its target! Amazing work team.`);
+                setGoalReachedName(goal.name);
                 // Wait for the celebration alert to settle before asking for a
                 // review — gated internally to first-completion + 90-day cap.
                 setTimeout(() => {
@@ -767,7 +771,7 @@ function SharedGoalDetailScreen() {
 
     // Live converted-preview line shown beneath the amount input in the sheet.
     // E.g. typing "100" with USD entry on a GBP goal shows "≈ £73.20 added to goal".
-    const sourceAmtNumeric = parseFloat(amount);
+    const sourceAmtNumeric = parseMoneyInput(amount);
     const previewGoalAmount = useMemo(() => {
         if (!isCrossCurrency || liveRate === null) return null;
         if (isNaN(sourceAmtNumeric) || sourceAmtNumeric <= 0) return null;
@@ -1315,6 +1319,12 @@ function SharedGoalDetailScreen() {
                 {/* Done bar lives outside <BottomSheet> so its absolute */}
                 {/* positioning pins to the screen root, not the sheet portal. */}
                 <KeyboardDoneBar nativeID={CONTRIBUTION_INPUT_ID} />
+
+                <GoalReachedCelebration
+                    visible={!!goalReachedName}
+                    goalName={goalReachedName}
+                    onDone={() => setGoalReachedName(null)}
+                />
         </SafeAreaView>
     );
 }
@@ -1385,6 +1395,8 @@ function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: 
     // Retention picker state. Personal goals are always single-owner so the
     // current user is always allowed to change this.
     const [retentionPickerOpen, setRetentionPickerOpen] = useState(false);
+    // Name of the goal that JUST hit its target → drives the B6 celebration overlay (personal screen).
+    const [goalReachedName, setGoalReachedName] = useState<string | null>(null);
 
     // Auto-open the withdraw modal when the goals list deep-links with ?withdraw=1
     useEffect(() => {
@@ -1452,7 +1464,7 @@ function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: 
 
     const handleAddSavings = async () => {
         if (!goalRow) return;
-        const value = parseFloat(saveAmount);
+        const value = parseMoneyInput(saveAmount);
         if (isNaN(value) || value <= 0) {
             Alert.alert('Invalid Amount', 'Please enter an amount greater than zero.');
             return;
@@ -1494,7 +1506,7 @@ function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: 
 
             if (justReached) {
                 await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
-                Alert.alert('🎉 Goal Reached!', `"${goalRow.name}" has hit its target! Amazing work.`);
+                setGoalReachedName(goalRow.name);
                 setTimeout(() => { maybeRequestReview('goal_completed').catch(() => {}); }, 2000);
             }
 
@@ -1934,6 +1946,12 @@ function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: 
                     }
                     onSelect={handlePersonalRetentionSelect}
                     onClose={() => setRetentionPickerOpen(false)}
+                />
+
+                <GoalReachedCelebration
+                    visible={!!goalReachedName}
+                    goalName={goalReachedName}
+                    onDone={() => setGoalReachedName(null)}
                 />
         </SafeAreaView>
     );

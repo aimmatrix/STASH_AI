@@ -14,7 +14,7 @@ import ConversationDrawer, { Conversation } from '../../components/ConversationD
 import { KeyboardDoneBar } from '../../components/KeyboardDoneBar';
 import { GoalBottomSheet } from '../../components/GoalBottomSheet';
 import { SimulationCard } from '../../components/SimulationCard';
-import TypingDots from '../../components/TypingDots';
+import { AiThinkingDots } from '../../components/animations/AiThinkingDots';
 import { VoiceInputButton } from '../../components/VoiceInputButton';
 import { VoicePlaybackButton } from '../../components/VoicePlaybackButton';
 import { useAuth } from '../../context/AuthContext';
@@ -1743,7 +1743,8 @@ export default function Chat() {
                 ListHeaderComponent={
                     sending ? (
                         <View style={styles.typingIndicator} testID="assistant-typing-indicator">
-                            <TypingDots />
+                            {/* B9 — branded three-coin thinking wave (persona accent) */}
+                            <AiThinkingDots persona={persona} />
                             <ThinkingLabel labels={personaMeta.thinkingLabels} />
                         </View>
                     ) : null
