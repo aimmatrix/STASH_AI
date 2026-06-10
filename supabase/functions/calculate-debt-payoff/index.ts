@@ -5,7 +5,7 @@
 // Snowball (lowest balance first) or Avalanche (highest rate first) strategy.
 // Returns an exact payoff timeline for every debt + total interest saved.
 
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { requireProUser, authErrorResponse } from '../_shared/auth.ts';
 
 const ALLOWED_ORIGINS = [
     'https://stashai.app',
@@ -189,48 +189,20 @@ Deno.serve(async (req: Request) => {
     }
 
     try {
-        // ── 1. Authenticate ──────────────────────────────────────────────
-        const authHeader = req.headers.get('Authorization');
-        if (!authHeader) {
-            return new Response(
-                JSON.stringify({ error: 'Missing Authorization header' }),
-                { status: 401, headers: { ...getCorsHeaders(req), 'Content-Type': 'application/json' } },
-            );
-        }
-
-        const supabaseUrl     = Deno.env.get('SUPABASE_URL')!;
-        const supabaseAnon    = Deno.env.get('SUPABASE_ANON_KEY')!;
-        const supabaseService = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
-
-        // Validate the caller's JWT
-        const userClient = createClient(supabaseUrl, supabaseAnon, {
-            global: { headers: { Authorization: authHeader } },
-        });
-        const { data: { user }, error: authError } = await userClient.auth.getUser();
-        if (authError || !user) {
-            return new Response(
-                JSON.stringify({ error: 'Invalid or expired session' }),
-                { status: 401, headers: { ...getCorsHeaders(req), 'Content-Type': 'application/json' } },
-            );
-        }
-
-        // ── 1b. Require Pro ──────────────────────────────────────────────
+        // ── 1. Authenticate + require an ACTIVE Pro entitlement ──────────
         // The AI debt planner (snowball/avalanche optimization + payoff
-        // projections) is a Stash Pro feature. Basic debt tracking (add/view/
-        // edit debts) stays free and does not call this function. profiles.is_pro
-        // is the canonical entitlement flag, kept current by the RevenueCat/
-        // Stripe webhooks. RLS lets the user read their own row.
-        const { data: profileRow } = await userClient
-            .from('profiles')
-            .select('is_pro')
-            .eq('id', user.id)
-            .maybeSingle();
-        if (!profileRow?.is_pro) {
-            return new Response(
-                JSON.stringify({ error: 'pro_required', message: 'The AI debt planner is a Stash Pro feature.' }),
-                { status: 402, headers: { ...getCorsHeaders(req), 'Content-Type': 'application/json' } },
-            );
+        // projections) is a Stash Pro feature; basic debt tracking stays free
+        // and never calls this function. requireProUser honours
+        // subscription_status + subscription_current_period_end (not just a bare
+        // is_pro read), so a lapsed-but-stale is_pro flag can no longer keep
+        // using it. See _shared/auth.ts.
+        let ctx;
+        try {
+            ctx = await requireProUser(req);
+        } catch (err) {
+            return authErrorResponse(err, getCorsHeaders(req));
         }
+        const { user, serviceClient } = ctx;
 
         // ── 2. Parse and validate request body ───────────────────────────
         const body = await req.json();
@@ -251,7 +223,6 @@ Deno.serve(async (req: Request) => {
         }
 
         // ── 3. Fetch all debt pots for this user ─────────────────────────
-        const serviceClient = createClient(supabaseUrl, supabaseService);
         const { data: potRows, error: potsError } = await serviceClient
             .from('pots')
             .select('id, name, amount_locked, interest_rate, minimum_payment')

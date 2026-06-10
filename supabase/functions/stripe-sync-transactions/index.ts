@@ -92,9 +92,48 @@ Deno.serve(async (req: Request) => {
             );
         }
 
-        // ── 4. Fetch transactions from Stripe (paginated) ────────────────
         const stripe = new Stripe(stripeSecretKey, { apiVersion: '2023-10-16' });
 
+        // ── 3b. Verify the FC account belongs to THIS caller (anti-IDOR) ──
+        // Every Financial Connections account is bound at connect time to the
+        // caller's own Stripe customer (stripe-bank-connect creates the FC
+        // session with account_holder.customer = the user's stripe_customers
+        // row). Without re-checking that binding, a caller could pass another
+        // user's `fca_…` id and import THEIR bank transactions as their own.
+        const { data: customerRow } = await serviceClient
+            .from('stripe_customers')
+            .select('stripe_customer_id')
+            .eq('user_id', userId)
+            .maybeSingle();
+
+        if (!customerRow?.stripe_customer_id) {
+            return new Response(
+                JSON.stringify({ error: 'No linked bank connection for this account.' }),
+                { status: 403, headers: { ...getCorsHeaders(req), 'Content-Type': 'application/json' } }
+            );
+        }
+
+        let fcAccount: any;
+        try {
+            fcAccount = await stripe.financialConnections.accounts.retrieve(accountId);
+        } catch (_e) {
+            return new Response(
+                JSON.stringify({ error: 'Unknown or inaccessible account.' }),
+                { status: 400, headers: { ...getCorsHeaders(req), 'Content-Type': 'application/json' } }
+            );
+        }
+
+        const holder = fcAccount?.account_holder?.customer;
+        const ownerCustomerId = typeof holder === 'string' ? holder : (holder?.id ?? null);
+
+        if (!ownerCustomerId || ownerCustomerId !== customerRow.stripe_customer_id) {
+            return new Response(
+                JSON.stringify({ error: 'This account is not linked to your profile.' }),
+                { status: 403, headers: { ...getCorsHeaders(req), 'Content-Type': 'application/json' } }
+            );
+        }
+
+        // ── 4. Fetch transactions from Stripe (paginated) ────────────────
         let allTransactions: any[] = [];
         let hasMore = true;
         let startingAfter: string | undefined;
