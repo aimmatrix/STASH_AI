@@ -502,6 +502,12 @@ async function syncToSupabase(customerInfo: CustomerInfo): Promise<boolean> {
       ? detectCycle((entitlement as any)?.productIdentifier ?? '')
       : 'monthly';
 
+    // NOTE: is_pro / subscription_* are SERVER-OWNED columns. As of migration
+    // 20260610000000 a BEFORE UPDATE trigger (guard_profile_entitlement_columns)
+    // silently no-ops client writes to them so a user can't self-promote to Pro.
+    // The authoritative writer is the RevenueCat webhook (service_role). This
+    // client write is kept as a harmless best-effort hint and is reconciled by
+    // the webhook; do NOT rely on it to set entitlement state.
     const runProfileUpdate = async () =>
       await supabase
         .from('profiles')
@@ -613,6 +619,10 @@ export async function syncStashProSubscription(
         // units of the user's storefront currency, so we can store it
         // directly without FX conversion.
         let amount = isAnnual ? 49.99 : 4.99; // fallback if RC offerings unavailable
+        // Storefront currency of the price above. Stays NULL when we couldn't
+        // read live offerings (the GBP-ish fallback) — NULL means "display
+        // currency" to the readers, which is the legacy behaviour.
+        let storeCurrency: string | null = null;
         if (!isExpoGo) {
           try {
             const offerings = await Purchases.getOfferings();
@@ -634,6 +644,13 @@ export async function syncStashProSubscription(
               // minor units here, see RC SDK docs). Rounding to 2 decimals
               // avoids ugly floating-point trailing digits.
               amount = Math.round(livePrice * 100) / 100;
+              // Keep the currency WITH the number. Without it, a Nigeria
+              // storefront price (₦9,900) rendered with the user's display
+              // currency symbol ("£9,900") whenever the two differ.
+              const liveCurrency = matchByCycle?.product?.currencyCode;
+              if (typeof liveCurrency === 'string' && liveCurrency.trim().length === 3) {
+                storeCurrency = liveCurrency.trim().toUpperCase();
+              }
             }
           } catch (priceErr) {
             console.warn('[subscription-sync] Could not read RC offering price:', priceErr);
@@ -658,6 +675,7 @@ export async function syncStashProSubscription(
             user_id: userId,
             name: STASH_PRO_NAME,
             amount,
+            currency_code: storeCurrency,
             frequency,
             next_due_date: nextDueDate,
             source: 'stash_pro',
@@ -682,6 +700,7 @@ export async function syncStashProSubscription(
             name: STASH_PRO_NAME,
             merchant: STASH_PRO_NAME,
             amount,
+            currency_code: storeCurrency,
             cycle,
             category: 'Subscriptions',
             billing_day: new Date().getDate(),

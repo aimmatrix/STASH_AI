@@ -266,13 +266,18 @@ export const CurrencyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         }
 
         // Helper to fan out updates for a simple `id + numeric column` table.
+        // `skipCurrencyTagged` excludes rows that carry their own currency_code
+        // (store-billed rows like Stash Pro — their price is fixed by the App
+        // Store storefront, so converting them would corrupt the real amount).
         const convertSimple = async (
             table: string,
             column: string,
             extraEq?: { col: string; val: any },
+            skipCurrencyTagged = false,
         ) => {
             let q = supabase.from(table).select(`id, ${column}`).eq('user_id', userId);
             if (extraEq) q = q.eq(extraEq.col, extraEq.val);
+            if (skipCurrencyTagged) q = q.is('currency_code', null);
             const { data } = await q;
             if (!data || data.length === 0) return;
             await Promise.all(
@@ -367,9 +372,9 @@ export const CurrencyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             convertGoals(),
             convertSimple('category_budgets', 'monthly_limit'),
             convertSimple('obligations', 'total_amount'),
-            convertSimple('subscriptions', 'amount'),
+            convertSimple('subscriptions', 'amount', undefined, true),
             // recurring_payments may not exist on older deployments — tolerate it.
-            convertSimple('recurring_payments', 'amount').catch(() => { /* table may be absent */ }),
+            convertSimple('recurring_payments', 'amount', undefined, true).catch(() => { /* table may be absent */ }),
             convertTransactions(),
             convertManualAccounts(),
         ]);

@@ -60,10 +60,22 @@ Deno.serve(async (req) => {
           return d.toISOString().split('T')[0];
         })();
 
+    // Use the user's ACTUAL paid price from the RC event (storefront currency,
+    // major units) rather than a hardcoded GBP figure — otherwise a ₦/$/€
+    // subscriber's auto-added "Stash AI Pro" recurring payment (which feeds their
+    // spending math + subscription audit) always shows £4.99/£49.99. Falls back
+    // to the GBP constants only when the event omits a price.
+    const rcPrice = typeof event.event?.price_in_purchased_currency === 'number'
+      ? event.event.price_in_purchased_currency
+      : (typeof event.event?.price === 'number' ? event.event.price : null);
+    const proAmount = (rcPrice != null && Number.isFinite(rcPrice) && rcPrice > 0)
+      ? Math.round(rcPrice * 100) / 100
+      : (isAnnual ? 49.99 : 4.99);
+
     await supabase.from('recurring_payments').upsert({
       user_id: userId,
       name: 'Stash AI Pro',
-      amount: isAnnual ? 49.99 : 4.99,
+      amount: proAmount,
       frequency,
       next_due_date: nextDueDate,
       source: 'stash_pro',

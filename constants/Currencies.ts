@@ -168,3 +168,21 @@ export const formatMoney = (amount: number, currencyCode: CurrencyCode) => {
 
     return getCurrencyFormatter(config.locale, config.code).format(safeAmount);
 };
+
+/**
+ * Format an amount in an arbitrary ISO 4217 code — including storefront
+ * currencies outside SUPPORTED_CURRENCIES (App Store-priced rows like Stash
+ * Pro can be billed in any storefront currency). Falls back to a generic
+ * Intl formatter, then to "<amount> CODE" if the engine rejects the code.
+ */
+export const formatMoneyAnyCurrency = (amount: number, code: string) => {
+    const safeAmount = Number.isFinite(amount) ? amount : 0;
+    const normalized = (code || '').toUpperCase();
+    const config = SUPPORTED_CURRENCIES[normalized as CurrencyCode];
+    if (config) return getCurrencyFormatter(config.locale, config.code).format(safeAmount);
+    try {
+        return getCurrencyFormatter('en', normalized).format(safeAmount);
+    } catch {
+        return `${safeAmount.toFixed(2)} ${normalized}`;
+    }
+};

@@ -20,8 +20,10 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Alert, FlatList, Modal, Platform, Pressable, ScrollView, StyleSheet, Switch, TextInput, View } from 'react-native';
 import { Text } from './Text';
 import { translateUiString } from '../lib/i18n/translationStore';
+import { parseMoneyInput } from '../lib/parseMoneyInput';
 import { CATEGORY_NAMES } from '../constants/Categories';
-import { formatMoney, type CurrencyCode } from '../constants/Currencies';
+import { formatMoney, formatMoneyAnyCurrency, type CurrencyCode } from '../constants/Currencies';
+import { CoinFlipSpinner } from './animations/CoinFlipSpinner';
 import { requestImportHistoryOpen } from '../lib/dashboardEvents';
 import { DEMO_SUBSCRIPTIONS, USE_DEMO_DATA } from '../lib/demoData';
 import { NUDGE_KEYS } from '../lib/featureNudges';
@@ -132,7 +134,10 @@ const SubRow = React.memo(function SubRow({
             </View>
             <View style={styles.subRowRight}>
                 <Text style={styles.subRowAmount}>
-                    {formatMoney(Number(sub.amount), currencyCode as CurrencyCode)}
+                    {/* Store-billed rows (Stash Pro) are priced in the App
+                        Store's storefront currency — render in THAT currency,
+                        not the display one (₦9,900 must never show as £9,900). */}
+                    {formatMoneyAnyCurrency(Number(sub.amount), sub.currency_code || currencyCode)}
                 </Text>
                 <Pressable
                     style={({ pressed }) => [styles.inlineDeleteBtn, pressed && { opacity: 0.7 }]}
@@ -290,7 +295,7 @@ function SubscriptionCarouselBase({ currencySymbol, currencyCode, onUpdate, comp
     const handleSaveEdit = async () => {
         if (!selectedSub) return;
         const merchant = editMerchant.trim();
-        const newAmount = parseFloat(editAmount);
+        const newAmount = parseMoneyInput(editAmount);
         const billingDay = editNextDate.getDate();
 
         if (!merchant) {
@@ -380,7 +385,7 @@ function SubscriptionCarouselBase({ currencySymbol, currencyCode, onUpdate, comp
 
     const handleAddSubscription = async () => {
         const merchant = addMerchant.trim();
-        const amount = parseFloat(addAmount);
+        const amount = parseMoneyInput(addAmount);
         const trialAnchor = addIsFreeTrial ? addTrialEndDate : addNextDate;
         const billingDay = trialAnchor.getDate();
 
@@ -421,18 +426,38 @@ function SubscriptionCarouselBase({ currencySymbol, currencyCode, onUpdate, comp
         setModalMode('list');
     };
 
-    const monthlyTotal = subscriptions.reduce((sum, s) => {
+    const monthlyOf = (s: Subscription) => {
         const amt = Number(s.amount);
-        if (s.cycle === 'weekly') return sum + amt * 4.33;
-        if (s.cycle === 'biweekly') return sum + amt * 2.17;
-        if (s.cycle === 'yearly') return sum + amt / 12;
-        return sum + amt;
-    }, 0);
+        if (s.cycle === 'weekly') return amt * 4.33;
+        if (s.cycle === 'biweekly') return amt * 2.17;
+        if (s.cycle === 'yearly') return amt / 12;
+        return amt;
+    };
+    // Store-billed rows (Stash Pro) carry their own currency_code; adding
+    // their raw number into a display-currency sum is how ₦9,900 inflated a
+    // GBP total by "£9,900". Sum display-currency rows, and append each
+    // foreign currency as its own formatted term instead of fake-converting.
+    const isForeignRow = (s: Subscription) => !!s.currency_code && s.currency_code !== currencyCode;
+    const monthlyTotal = subscriptions.filter((s) => !isForeignRow(s)).reduce((sum, s) => sum + monthlyOf(s), 0);
+    const foreignMonthly = subscriptions.filter(isForeignRow).reduce<Record<string, number>>((acc, s) => {
+        const code = (s.currency_code as string).toUpperCase();
+        acc[code] = (acc[code] ?? 0) + monthlyOf(s);
+        return acc;
+    }, {});
+    const foreignNote = Object.entries(foreignMonthly)
+        .map(([code, amt]) => formatMoneyAnyCurrency(amt, code))
+        .join(' + ');
+    const monthlyTotalLabel = subscriptions.length === 0
+        ? '—'
+        : monthlyTotal > 0 && foreignNote
+            ? `${formatMoney(monthlyTotal, currencyCode as CurrencyCode)} + ${foreignNote}`
+            : foreignNote || formatMoney(monthlyTotal, currencyCode as CurrencyCode);
 
     if (loading) {
         return (
             <View style={styles.loadingContainer}>
-                <ActivityIndicator size="small" color="#10B981" />
+                {/* B12 — coin-flip spinner */}
+                <CoinFlipSpinner />
             </View>
         );
     }
@@ -459,7 +484,7 @@ function SubscriptionCarouselBase({ currencySymbol, currencyCode, onUpdate, comp
 
                     {/* Hero amount */}
                     <Text style={styles.summaryAmount} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.5}>
-                        {subscriptions.length > 0 ? formatMoney(monthlyTotal, currencyCode as CurrencyCode) : '—'}
+                        {monthlyTotalLabel}
                     </Text>
 
                     {/* Sub label */}
@@ -507,7 +532,7 @@ function SubscriptionCarouselBase({ currencySymbol, currencyCode, onUpdate, comp
                                     <View>
                                         <Text style={styles.sheetTotalLabel}>Est. Monthly Total</Text>
                                         <Text style={styles.sheetTotalAmount}>
-                                            {formatMoney(monthlyTotal, currencyCode as CurrencyCode)}
+                                            {monthlyTotalLabel}
                                         </Text>
                                     </View>
                                     <View style={styles.sheetTotalBadge}>
@@ -607,7 +632,14 @@ function SubscriptionCarouselBase({ currencySymbol, currencyCode, onUpdate, comp
 
                                 <Text style={styles.addLabel}>Amount</Text>
                                 <View style={styles.editInputContainer}>
-                                    <Text style={styles.editPrefix}>{currencySymbol}</Text>
+                                    {/* Store-billed rows keep their own currency —
+                                        show its code so editing ₦9,900 doesn't look
+                                        like editing £9,900. */}
+                                    <Text style={styles.editPrefix}>
+                                        {selectedSub?.currency_code && selectedSub.currency_code !== currencyCode
+                                            ? selectedSub.currency_code.toUpperCase()
+                                            : currencySymbol}
+                                    </Text>
                                     <TextInput
                                         style={styles.editInput}
                                         value={editAmount}

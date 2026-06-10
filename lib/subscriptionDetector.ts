@@ -29,6 +29,12 @@ export interface Subscription {
     created_at: string;
     is_free_trial?: boolean;
     trial_end_date?: string | null;
+    /**
+     * ISO 4217 code when the row is priced in its OWN currency (store-billed
+     * rows like Stash Pro, fixed by the App Store storefront). NULL/absent =
+     * the user's display currency (every manually tracked row).
+     */
+    currency_code?: string | null;
 }
 
 export interface ConfirmSubscriptionTrial {
