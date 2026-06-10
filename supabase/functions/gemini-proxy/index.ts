@@ -76,6 +76,7 @@ const PRO_ACTIONS = new Set<string>([
     'subscription_audit',
     'simulate',
     'budget',
+    'scan_transactions',       // Screenshot scan — Gemini vision extracts transactions from bank-app screenshots
 ]);
 
 const ALLOWED_ORIGINS = [
@@ -881,6 +882,89 @@ ${merchantList}`;
 
                 const res = await model.generateContent(prompt);
                 result = res.response.text();
+                break;
+            }
+
+            // ── Scan Transactions (bank-app screenshots → structured rows) ────
+            case 'scan_transactions': {
+                const { images, currencyCode = 'GBP', todayISO } = payload as {
+                    images?: { data?: string; mimeType?: string }[];
+                    currencyCode?: string;
+                    todayISO?: string;
+                };
+
+                const ALLOWED_SCAN_MIMES = new Set(['image/jpeg', 'image/jpg', 'image/png', 'image/webp', 'image/heic', 'image/heif']);
+                const MAX_SCAN_IMAGES = 6;
+                // ~5 MB binary per image once base64-decoded (base64 inflates 4/3).
+                const MAX_SCAN_IMAGE_B64_CHARS = 7_000_000;
+
+                if (!Array.isArray(images) || images.length === 0) {
+                    return json({ error: 'No images provided' }, 400, req);
+                }
+                if (images.length > MAX_SCAN_IMAGES) {
+                    return json({ error: `Too many images (max ${MAX_SCAN_IMAGES})` }, 400, req);
+                }
+
+                const imageParts: { inlineData: { mimeType: string; data: string } }[] = [];
+                for (const img of images) {
+                    const mime = (img?.mimeType ?? '').toLowerCase().trim();
+                    // Strip a data-URL prefix if the client passed one.
+                    const data = typeof img?.data === 'string' ? img.data.replace(/^data:[^;]+;base64,/, '').trim() : '';
+                    if (!ALLOWED_SCAN_MIMES.has(mime)) {
+                        return json({ error: `Unsupported image type: ${mime || 'unknown'}` }, 400, req);
+                    }
+                    if (!data || data.length > MAX_SCAN_IMAGE_B64_CHARS) {
+                        return json({ error: 'Image missing or too large (max ~5MB each)' }, 400, req);
+                    }
+                    imageParts.push({ inlineData: { mimeType: mime, data } });
+                }
+
+                const today = typeof todayISO === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(todayISO)
+                    ? todayISO
+                    : new Date().toISOString().slice(0, 10);
+                const scanCurrency = String(currencyCode).toUpperCase().slice(0, 3);
+                const scanCategories = ['Food', 'Transport', 'Housing', 'Bills', 'Shopping', 'Entertainment', 'Health', 'Subscriptions', 'Savings', 'Other'];
+
+                const scanPrompt = `You are a precise financial OCR engine. The user has uploaded screenshot(s) of their banking app / payment app transaction list or receipts. Extract every individual transaction visible.
+
+TODAY'S DATE: ${today}
+USER'S CURRENCY: ${scanCurrency}
+
+Rules:
+- Return ONLY a valid JSON object, no markdown fences, exactly: {"transactions":[...]}
+- Each transaction: {"merchant": string, "amount": number, "currency": string, "date": "YYYY-MM-DD" or null, "direction": "expense" or "income", "category": string, "confidence": number}
+- "amount" is always a POSITIVE number (the direction field carries the sign).
+- "direction": money leaving the account (purchases, payments out, transfers out) = "expense"; money arriving (salary, refunds, transfers in) = "income". Bank apps usually show incoming amounts with a + sign or in green.
+- "merchant": clean human-readable name — strip card numbers, reference codes, "POS", "DD", store numbers (e.g. "TESCO STORES 3492" → "Tesco").
+- "date": resolve relative labels using today's date ("Today" → ${today}, "Yesterday" → the day before). Section headers like "Monday 9 June" apply to the rows beneath them. Use null only if no date is visible.
+- "category": exactly one of: ${scanCategories.join(', ')}.
+- "currency": ISO code if a symbol/code is visible, otherwise "${scanCurrency}".
+- "confidence": 0 to 1 — lower it when the amount or merchant is blurry, cropped, or ambiguous.
+- If the same transaction appears in more than one screenshot (overlapping scrolls), include it ONCE.
+- Skip non-transaction rows: balances, "pending" headers without amounts, ads, totals, summary lines.
+- Skip transactions that are clearly declined or reversed.
+- If no transactions are readable, return {"transactions":[]}.`;
+
+                const scanModel = genAI.getGenerativeModel({
+                    model: DEFAULT_GEMINI_MODEL,
+                    generationConfig: {
+                        temperature: 0.1,
+                        // Long screenshot lists → generous output; suppress hidden
+                        // thinking so the budget isn't burned before the JSON
+                        // (same MAX_TOKENS failure mode as monthly_audit).
+                        maxOutputTokens: 8192,
+                        responseMimeType: 'application/json',
+                        ...({ thinkingConfig: { thinkingBudget: 0 } } as any),
+                    },
+                });
+
+                const scanRes = await scanModel.generateContent([...imageParts, { text: scanPrompt }]);
+                let scanRaw = scanRes.response.text()?.trim() ?? '';
+                scanRaw = scanRaw.replace(/```json?\s*/g, '').replace(/```/g, '').trim();
+                const sFirst = scanRaw.indexOf('{');
+                const sLast = scanRaw.lastIndexOf('}');
+                if (sFirst !== -1 && sLast > sFirst) scanRaw = scanRaw.slice(sFirst, sLast + 1);
+                result = scanRaw || '{"transactions":[]}';
                 break;
             }
 

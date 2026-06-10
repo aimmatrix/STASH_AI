@@ -1,0 +1,243 @@
+// lib/scanTransactions.ts
+//
+// IO layer for the end-of-day screenshot scanner: pick screenshots from the
+// photo library, send them to gemini-proxy's `scan_transactions` vision action,
+// and batch-apply the reviewed rows the same way TransactionBottomSheet logs a
+// single expense (transactions insert + apply_transaction_to_account RPC for
+// card/account spends, manual wallet balance update otherwise).
+//
+// Screenshots are sent inline to the AI and never uploaded to storage.
+
+import * as FileSystem from 'expo-file-system/legacy';
+import { Analytics, markActivatedOnce } from './analytics';
+import { buildKey, invalidate } from './cache/persistentCache';
+import { invokeGeminiProxy } from './gemini_v2';
+import { flagDuplicates, parseScanResult, type ScanDirection, type ScannedTransaction } from './scanParsing';
+import { advanceSubscriptionIfMatch } from './subscriptionBilling';
+import { supabase } from './supabase';
+import { getManualWalletBalance } from './wallet';
+
+export const MAX_SCAN_SCREENSHOTS = 6;
+// gemini-proxy rejects images over ~5MB binary (7M base64 chars).
+const MAX_IMAGE_B64_CHARS = 7_000_000;
+
+export interface PickedScreenshot {
+    uri: string;
+    base64: string;
+    mimeType: string;
+}
+
+// expo-image-picker is a native module — load lazily so a dev client that
+// hasn't been rebuilt since install degrades gracefully (same guard as
+// lib/chatAttachments.ts / AvatarPicker).
+type ImagePickerModule = typeof import('expo-image-picker');
+function loadImagePicker(): ImagePickerModule | null {
+    try {
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        return require('expo-image-picker') as ImagePickerModule;
+    } catch {
+        return null;
+    }
+}
+
+async function readBase64(uri: string): Promise<string> {
+    return FileSystem.readAsStringAsync(uri, { encoding: FileSystem.EncodingType.Base64 });
+}
+
+/**
+ * Multi-select screenshots from the photo library. Returns [] when cancelled
+ * or permission is denied; throws when an image can't be read or is too large.
+ */
+export async function pickTransactionScreenshots(): Promise<PickedScreenshot[]> {
+    const ImagePicker = loadImagePicker();
+    if (!ImagePicker) return [];
+
+    const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (!perm.granted) return [];
+
+    const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ImagePicker.MediaTypeOptions.Images,
+        quality: 0.6,
+        base64: true,
+        allowsMultipleSelection: true,
+        selectionLimit: MAX_SCAN_SCREENSHOTS,
+    });
+    if (result.canceled || !result.assets?.length) return [];
+
+    const picked: PickedScreenshot[] = [];
+    for (const asset of result.assets.slice(0, MAX_SCAN_SCREENSHOTS)) {
+        const base64 = asset.base64 ?? await readBase64(asset.uri);
+        if (!base64) throw new Error('Could not read a selected screenshot.');
+        if (base64.length > MAX_IMAGE_B64_CHARS) {
+            throw new Error('One of the screenshots is too large (max ~5MB each).');
+        }
+        picked.push({
+            uri: asset.uri,
+            base64,
+            mimeType: asset.mimeType ?? 'image/jpeg',
+        });
+    }
+    return picked;
+}
+
+function localTodayISO(): string {
+    const now = new Date();
+    const y = now.getFullYear();
+    const m = String(now.getMonth() + 1).padStart(2, '0');
+    const d = String(now.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+}
+
+/**
+ * Send the screenshots through gemini-proxy and return validated rows with
+ * duplicate flags against the user's last 14 days of transactions.
+ * Throws gemini_v2 sentinel errors (PRO_REQUIRED / RATE_LIMIT / AUTH_ERROR…)
+ * for the screen to map to copy.
+ */
+export async function scanTransactionScreenshots(
+    userId: string,
+    images: PickedScreenshot[],
+    currencyCode: string,
+): Promise<ScannedTransaction[]> {
+    const todayISO = localTodayISO();
+    const raw = await invokeGeminiProxy('scan_transactions', {
+        images: images.map((img) => ({ data: img.base64, mimeType: img.mimeType })),
+        currencyCode,
+        todayISO,
+    });
+
+    const rows = parseScanResult(raw, todayISO);
+    if (rows.length === 0) return rows;
+
+    // Best-effort duplicate check against recent history — a fetch failure
+    // should never block the scan, it just means no history flags.
+    try {
+        const since = new Date(Date.now() - 14 * 24 * 60 * 60 * 1000).toISOString();
+        const { data } = await supabase
+            .from('transactions')
+            .select('merchant, amount, created_at')
+            .eq('user_id', userId)
+            .gte('created_at', since)
+            .order('created_at', { ascending: false })
+            .limit(200);
+        return flagDuplicates(rows, data ?? []);
+    } catch {
+        return rows;
+    }
+}
+
+export interface ApplyRow extends ScannedTransaction {
+    /** bank_accounts.id, or null for the manual wallet. */
+    bankAccountId: string | null;
+}
+
+export interface SavedScanRow {
+    merchant: string;
+    amount: number;
+    direction: ScanDirection;
+}
+
+export interface ApplyResult {
+    inserted: number;
+    failed: number;
+    /** Net amount deducted from the manual wallet (negative = wallet grew). */
+    walletDelta: number;
+    /** Rows that actually persisted — drives the post-save split-bill offers. */
+    savedRows: SavedScanRow[];
+}
+
+/**
+ * Persist the reviewed rows. Mirrors TransactionBottomSheet per row:
+ *   1. insert into transactions (type set explicitly — the balance trigger
+ *      keys off `type`, not the sign of amount)
+ *   2. expenses on a bank account → apply_transaction_to_account RPC
+ *      (rolls the insert back if the RPC fails)
+ *   3. wallet rows → one aggregate manual_wallet_balance update at the end
+ * Income rows always settle against the wallet (the account RPC only debits).
+ */
+export async function applyScannedTransactions(
+    userId: string,
+    rows: ApplyRow[],
+    currencySymbol: string,
+): Promise<ApplyResult> {
+    let inserted = 0;
+    let failed = 0;
+    let walletDelta = 0;
+    const insertedMerchants = new Set<string>();
+    const savedRows: SavedScanRow[] = [];
+
+    for (const row of rows) {
+        const isExpense = row.direction === 'expense';
+        const signedAmount = isExpense ? -row.amount : row.amount;
+        // Use midday local time so the row sorts inside the right day
+        // regardless of timezone.
+        const createdAt = new Date(`${row.dateISO}T12:00:00`).toISOString();
+        const accountId = isExpense ? row.bankAccountId : null;
+
+        const { data: insertedRow, error } = await supabase
+            .from('transactions')
+            .insert({
+                user_id: userId,
+                amount: signedAmount,
+                merchant: row.merchant,
+                category: row.category,
+                type: row.direction,
+                created_at: createdAt,
+                ...(accountId ? { bank_account_id: accountId } : {}),
+            })
+            .select('id')
+            .single();
+
+        if (error || !insertedRow) {
+            failed += 1;
+            continue;
+        }
+
+        if (accountId) {
+            const { error: accountError } = await supabase.rpc('apply_transaction_to_account', {
+                p_account_id: accountId,
+                p_amount_minor: Math.round(row.amount * 100),
+            });
+            if (accountError) {
+                await supabase.from('transactions').delete().eq('id', insertedRow.id).eq('user_id', userId);
+                failed += 1;
+                continue;
+            }
+        } else {
+            walletDelta += isExpense ? row.amount : -row.amount;
+        }
+
+        inserted += 1;
+        insertedMerchants.add(row.merchant);
+        savedRows.push({ merchant: row.merchant, amount: row.amount, direction: row.direction });
+        Analytics.transactionLogged({ category: row.category, amount: row.amount, currency: currencySymbol });
+    }
+
+    walletDelta = Math.round(walletDelta * 100) / 100;
+
+    if (walletDelta !== 0) {
+        try {
+            const current = await getManualWalletBalance(userId);
+            const newBalance = current - walletDelta;
+            await supabase
+                .from('profiles')
+                .update({ manual_wallet_balance: newBalance, wallet_balance: newBalance })
+                .eq('id', userId);
+        } catch (e) {
+            if (__DEV__) console.warn('[scan] wallet balance update failed:', e);
+        }
+    }
+
+    if (inserted > 0) {
+        markActivatedOnce('transaction_logged').catch(() => {});
+        void invalidate(buildKey(userId, 'cashflow'));
+        void invalidate(buildKey(userId, 'spending'));
+        // Nudge next_billing_date forward for any merchant that matches a
+        // tracked subscription — fire-and-forget.
+        for (const merchant of insertedMerchants) {
+            advanceSubscriptionIfMatch(userId, merchant).catch(() => {});
+        }
+    }
+
+    return { inserted, failed, walletDelta, savedRows };
+}

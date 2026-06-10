@@ -1,17 +1,23 @@
 import * as Haptics from 'expo-haptics';
-import { WifiOff, X, Zap } from 'lucide-react-native';
-import { useEffect, useRef, useState } from 'react';
+import { useRouter } from 'expo-router';
+import { Check, WifiOff, X, Zap } from 'lucide-react-native';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, InputAccessoryView, Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import { Text } from './Text';
+import { FeatureNudgeCard } from './FeatureNudgeCard';
 import { CATEGORIES } from '../constants/Categories';
 import { useAuth } from '../context/AuthContext';
 import { useCurrency } from '../context/CurrencyContext';
 import { useNetwork } from '../context/NetworkContext';
+import { useFeatureNudge } from '../hooks/useFeatureNudge';
+import { accountDisplayLabel, fetchBankAccountOptions, type BankAccountOption } from '../lib/accountOptions';
+import { NUDGE_KEYS } from '../lib/featureNudges';
 import { supabase } from '../lib/supabase';
 import { cancelDailyCheckInReminder } from '../lib/notificationService';
 import { enqueue, OfflineTransaction } from '../lib/offlineQueue';
 import { evaluateTransactionForSolon } from '../lib/solonTrigger';
 import { invalidate, buildKey } from '../lib/cache/persistentCache';
+import { parseMoneyInput } from '../lib/parseMoneyInput';
 import { Analytics, markActivatedOnce } from '../lib/analytics';
 import 'react-native-get-random-values';
 import { v4 as uuidv4 } from 'uuid';
@@ -27,11 +33,19 @@ export function QuickExpenseModal({ visible, onClose }: QuickExpenseModalProps) 
     const { user } = useAuth();
     const { currencySymbol } = useCurrency();
     const { isOnline, refreshPendingCount } = useNetwork();
+    const router = useRouter();
 
     const [merchant, setMerchant] = useState('');
     const [amount, setAmount] = useState('');
     const [category, setCategory] = useState('Food');
     const [loading, setLoading] = useState(false);
+    const [bankAccounts, setBankAccounts] = useState<BankAccountOption[]>([]);
+    const [selectedBankAccountId, setSelectedBankAccountId] = useState<string | null>(null);
+
+    const scanNudge = useFeatureNudge(NUDGE_KEYS.scanScreenshots, {
+        surface: 'quick_expense_modal',
+        enabled: visible,
+    });
 
     const merchantRef = useRef<TextInput>(null);
 
@@ -41,11 +55,27 @@ export function QuickExpenseModal({ visible, onClose }: QuickExpenseModalProps) 
             setMerchant('');
             setAmount('');
             setCategory('Food');
+            setSelectedBankAccountId(null);
             setLoading(false);
             // Give the modal animation time to finish before focusing
             setTimeout(() => merchantRef.current?.focus(), 350);
         }
     }, [visible]);
+
+    // Same "Pay from" options as the Add Transaction sheet — Quick Expense
+    // used to silently spend from the wallet only, which made the two
+    // logging surfaces behave differently for multi-account users.
+    const loadBankAccounts = useCallback(async () => {
+        if (!user?.id) {
+            setBankAccounts([]);
+            return;
+        }
+        setBankAccounts(await fetchBankAccountOptions(user.id));
+    }, [user?.id]);
+
+    useEffect(() => {
+        if (visible) void loadBankAccounts();
+    }, [visible, loadBankAccounts]);
 
     const handleClose = () => {
         Keyboard.dismiss();
@@ -53,7 +83,7 @@ export function QuickExpenseModal({ visible, onClose }: QuickExpenseModalProps) 
     };
 
     const handleSave = async () => {
-        const amountValue = parseFloat(amount);
+        const amountValue = parseMoneyInput(amount);
         if (isNaN(amountValue) || amountValue <= 0) {
             Alert.alert('Invalid Amount', 'Please enter an amount greater than zero.');
             return;
@@ -68,6 +98,13 @@ export function QuickExpenseModal({ visible, onClose }: QuickExpenseModalProps) 
 
         // ── Offline path: queue locally (keeps current await-then-close flow) ──
         if (!isOnline) {
+            if (selectedBankAccountId) {
+                Alert.alert(
+                    'Account unavailable offline',
+                    'Choose Wallet to save offline, or reconnect before logging this expense to a card.',
+                );
+                return;
+            }
             setLoading(true);
             try {
                 const offlineTxn: OfflineTransaction = {
@@ -97,7 +134,7 @@ export function QuickExpenseModal({ visible, onClose }: QuickExpenseModalProps) 
         // ── Online path: optimistic — close modal instantly, run insert in
         // background, invalidate caches so the next focus refetches with
         // the new expense included. Failure → alert + restore caches.
-        const expenseSnapshot = { merchant: merchant.trim(), amount, category };
+        const expenseSnapshot = { merchant: merchant.trim(), amount, category, bankAccountId: selectedBankAccountId };
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
         handleClose();
 
@@ -114,6 +151,7 @@ export function QuickExpenseModal({ visible, onClose }: QuickExpenseModalProps) 
                 merchant: expenseSnapshot.merchant,
                 category: expenseSnapshot.category,
                 created_at: new Date().toISOString(),
+                ...(expenseSnapshot.bankAccountId ? { bank_account_id: expenseSnapshot.bankAccountId } : {}),
             }).select('id').single();
 
             if (error || !inserted) {
@@ -122,6 +160,24 @@ export function QuickExpenseModal({ visible, onClose }: QuickExpenseModalProps) 
                     `${expenseSnapshot.merchant} (${currencySymbol}${expenseSnapshot.amount}) failed to save. Tap Quick Expense to retry.`,
                 );
                 return;
+            }
+
+            // Deduct from the chosen account (row-locked RPC, same as the Add
+            // Transaction sheet). If the account update fails, roll the insert
+            // back so balances never drift from the activity feed.
+            if (expenseSnapshot.bankAccountId) {
+                const { error: accountError } = await supabase.rpc('apply_transaction_to_account', {
+                    p_account_id: expenseSnapshot.bankAccountId,
+                    p_amount_minor: Math.round(Math.abs(amountValue) * 100),
+                });
+                if (accountError) {
+                    await supabase.from('transactions').delete().eq('id', inserted.id).eq('user_id', user.id);
+                    Alert.alert(
+                        "Couldn't save expense",
+                        `The account update failed for ${expenseSnapshot.merchant}. Tap Quick Expense to retry.`,
+                    );
+                    return;
+                }
             }
 
             Analytics.transactionLogged({ category: expenseSnapshot.category, amount: amountValue, currency: currencySymbol });
@@ -182,6 +238,23 @@ export function QuickExpenseModal({ visible, onClose }: QuickExpenseModalProps) 
                         </Pressable>
                     </View>
 
+                    {/* Screenshot-scan tip — shows once, suggests scanning a
+                        whole day instead of typing entries one by one. */}
+                    {scanNudge.visible && (
+                        <FeatureNudgeCard
+                            emoji="📸"
+                            body="Logging a whole day? Screenshot your bank app and scan everything at once instead"
+                            ctaLabel="Scan screenshots"
+                            onPressCta={() => {
+                                scanNudge.markActed();
+                                handleClose();
+                                router.push('/scan-expenses' as never);
+                            }}
+                            onDismiss={scanNudge.dismiss}
+                            variant="inline-strip"
+                        />
+                    )}
+
                     {/* Name */}
                     <View style={styles.inputGroup}>
                         <Text style={styles.label}>Name</Text>
@@ -216,6 +289,54 @@ export function QuickExpenseModal({ visible, onClose }: QuickExpenseModalProps) 
                             />
                         </View>
                     </View>
+
+                    {/* Pay from — wallet or a linked/manual account, matching
+                        the Add Transaction sheet so both surfaces can spend
+                        from the right balance. Hidden when there are no
+                        accounts (wallet is the only option anyway). */}
+                    {bankAccounts.length > 0 && (
+                        <View style={styles.inputGroup}>
+                            <Text style={styles.label}>Pay from</Text>
+                            <ScrollView
+                                horizontal
+                                showsHorizontalScrollIndicator={false}
+                                keyboardShouldPersistTaps="handled"
+                                contentContainerStyle={styles.accountChipRow}
+                            >
+                                <Pressable
+                                    onPress={() => setSelectedBankAccountId(null)}
+                                    style={[styles.accountChip, selectedBankAccountId === null && styles.accountChipSelected]}
+                                    accessibilityRole="button"
+                                    accessibilityState={{ selected: selectedBankAccountId === null }}
+                                >
+                                    {selectedBankAccountId === null ? <Check size={13} color="#FFFFFF" /> : null}
+                                    <Text style={[styles.accountChipText, selectedBankAccountId === null && styles.accountChipTextSelected]}>
+                                        Wallet
+                                    </Text>
+                                </Pressable>
+                                {bankAccounts.map((account) => {
+                                    const active = selectedBankAccountId === account.id;
+                                    return (
+                                        <Pressable
+                                            key={account.id}
+                                            onPress={() => setSelectedBankAccountId(account.id)}
+                                            style={[styles.accountChip, active && styles.accountChipSelected]}
+                                            accessibilityRole="button"
+                                            accessibilityState={{ selected: active }}
+                                        >
+                                            {active ? <Check size={13} color="#FFFFFF" /> : null}
+                                            <Text
+                                                style={[styles.accountChipText, active && styles.accountChipTextSelected]}
+                                                numberOfLines={1}
+                                            >
+                                                {accountDisplayLabel(account)}
+                                            </Text>
+                                        </Pressable>
+                                    );
+                                })}
+                            </ScrollView>
+                        </View>
+                    )}
 
                     {/* Category chips */}
                     <View style={styles.inputGroup}>
@@ -362,6 +483,36 @@ const styles = StyleSheet.create({
         flexDirection: 'row',
         flexWrap: 'wrap',
         gap: 8,
+    },
+    accountChipRow: {
+        gap: 8,
+        paddingRight: 20,
+    },
+    accountChip: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 6,
+        maxWidth: 220,
+        backgroundColor: '#111827',
+        borderRadius: 999,
+        paddingHorizontal: 12,
+        paddingVertical: 9,
+        borderWidth: 1,
+        borderColor: '#374151',
+    },
+    accountChipSelected: {
+        backgroundColor: '#10B981',
+        borderColor: '#10B981',
+    },
+    accountChipText: {
+        flexShrink: 1,
+        color: '#9CA3AF',
+        fontSize: 13,
+        fontWeight: '700',
+        fontFamily: 'Inter_600SemiBold',
+    },
+    accountChipTextSelected: {
+        color: '#FFFFFF',
     },
     chip: {
         flexDirection: 'row',

@@ -3,7 +3,7 @@ import BottomSheet, { BottomSheetModalProvider } from '@gorhom/bottom-sheet';
 import { useFocusEffect } from '@react-navigation/native';
 import * as Haptics from 'expo-haptics';
 import { useRouter, type Href } from 'expo-router';
-import { AlertCircle, AlertTriangle, ChevronDown, ChevronRight, ChevronUp, Coins, CreditCard, FileText, Info, Lock, Pencil, Plus, Target, TrendingUp, Upload, Wallet, X, Zap } from 'lucide-react-native';
+import { AlertCircle, AlertTriangle, ChevronDown, ChevronRight, ChevronUp, Coins, CreditCard, FileText, Info, Lock, Pencil, Plus, ScanLine, Target, TrendingUp, Upload, Wallet, X, Zap } from 'lucide-react-native';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Animated, InteractionManager, Modal, Pressable, RefreshControl, ScrollView, StyleSheet, View, type GestureResponderEvent } from 'react-native';
 import { Text } from '../../components/Text';
@@ -1317,13 +1317,19 @@ export default function DashboardScreen() {
             </Pressable>
 
 
-            {/* Recent Activity header with Import History button */}
+            {/* Recent Activity header with Scan + Import History buttons */}
             <View style={styles.sectionHeaderRow}>
               <Text style={styles.sectionHeaderTitle}>Recent Activity</Text>
-              <Pressable style={styles.importPillBtn} onPress={handleOpenImportSheet} accessible={true} accessibilityRole="button" accessibilityLabel="Import transaction history">
-                <Upload size={13} color="#AAAAAA" />
-                <Text style={styles.importBtnText}>Import History</Text>
-              </Pressable>
+              <View style={styles.sectionHeaderActions}>
+                <Pressable style={styles.importPillBtn} onPress={() => router.push('/scan-expenses' as Href)} accessible={true} accessibilityRole="button" accessibilityLabel="Scan transaction screenshots">
+                  <ScanLine size={13} color="#10B981" />
+                  <Text style={[styles.importBtnText, { color: '#10B981' }]}>Scan</Text>
+                </Pressable>
+                <Pressable style={styles.importPillBtn} onPress={handleOpenImportSheet} accessible={true} accessibilityRole="button" accessibilityLabel="Import transaction history">
+                  <Upload size={13} color="#AAAAAA" />
+                  <Text style={styles.importBtnText}>Import History</Text>
+                </Pressable>
+              </View>
             </View>
 
             {/* Cashflow card — pay-cycle spend vs income summary,
@@ -2394,6 +2400,11 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     color: '#FFFFFF',
     fontFamily: 'Inter_600SemiBold',
+  },
+  sectionHeaderActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
   },
   importPillBtn: {
     flexDirection: 'row',

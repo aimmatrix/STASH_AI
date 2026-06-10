@@ -196,6 +196,15 @@ function handleTypedNotificationTap(data: unknown): void {
   }
 }
 
+/** Deep-link target for the daily check-in reminder (`action: 'scan_expenses'`). */
+function navigateToScanExpenses(): void {
+  try {
+    router.push('/scan-expenses' as Href);
+  } catch {
+    try { Linking.openURL('stashai:///scan-expenses').catch(() => {}); } catch {}
+  }
+}
+
 // Initialize Sentry for crash reporting (no-op if DSN is empty)
 const SENTRY_DSN = process.env.EXPO_PUBLIC_SENTRY_DSN ?? '';
 if (SENTRY_DSN) {
@@ -398,6 +407,8 @@ function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
         const data = response.notification.request.content.data;
         if (data?.action === 'quick_expense' && !quickExpenseVisibleRef.current) {
           openQuickExpense();
+        } else if (data?.action === 'scan_expenses') {
+          navigateToScanExpenses();
         }
       }).catch(() => {});
     } catch {
@@ -409,6 +420,8 @@ function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
         const data = response.notification.request.content.data;
         if (data?.action === 'quick_expense' && !quickExpenseVisibleRef.current) {
           openQuickExpense();
+        } else if (data?.action === 'scan_expenses') {
+          navigateToScanExpenses();
         } else if (data?.action === 'weekly_summary') {
           // Signal the dashboard to open the weekly recap modal
           AsyncStorage.setItem('pending_weekly_recap_open', '1').catch(() => {});
@@ -486,6 +499,7 @@ function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
       <Stack.Screen name="net-worth" />
       <Stack.Screen name="quick-expense" />
       <Stack.Screen name="quick-subscription" />
+      <Stack.Screen name="scan-expenses" />
       <Stack.Screen name="goal-chat/[id]" options={{ headerShown: false }} />
       <Stack.Screen name="goal-journal/[id]" options={{ headerShown: false }} />
       <Stack.Screen name="assistant/[id]" options={{ headerShown: false }} />

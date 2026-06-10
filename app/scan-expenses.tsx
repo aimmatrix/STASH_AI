@@ -1,0 +1,773 @@
+// app/scan-expenses.tsx — End-of-day screenshot scanner.
+//
+// Upload screenshots of a banking app's transaction list, let Gemini extract
+// the rows, review/edit them (merchant, amount, category, which account each
+// was paid from), then log everything in one tap. Duplicate-looking rows are
+// flagged and excluded by default. Pro-gated (scanReceipts).
+
+import * as Haptics from 'expo-haptics';
+import { useRouter } from 'expo-router';
+import {
+    ArrowLeft, Camera, Check, CheckCircle2, ChevronDown, Images,
+    ScanLine, ShieldCheck, Sparkles, TriangleAlert, Users, X,
+} from 'lucide-react-native';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+    ActivityIndicator, Alert, Keyboard, Modal, Platform, Pressable,
+    ScrollView, StyleSheet, TextInput, View,
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { ProGate } from '../components/ProGate';
+import { Text } from '../components/Text';
+import { CATEGORIES } from '../constants/Categories';
+import { useAuth } from '../context/AuthContext';
+import { useCurrency } from '../context/CurrencyContext';
+import { useNetwork } from '../context/NetworkContext';
+import { accountDisplayLabel, fetchBankAccountOptions, type BankAccountOption } from '../lib/accountOptions';
+import { parseMoneyInput } from '../lib/parseMoneyInput';
+import { type ScannedTransaction, totalOutgoing } from '../lib/scanParsing';
+import {
+    applyScannedTransactions, MAX_SCAN_SCREENSHOTS, pickTransactionScreenshots,
+    scanTransactionScreenshots, type ApplyResult, type PickedScreenshot,
+} from '../lib/scanTransactions';
+import { ReadingTransactions } from '../components/animations/ReadingTransactions';
+import { ScanSuccess } from '../components/animations/ScanSuccess';
+
+const COLORS = {
+    bg: '#111827',
+    surface: '#1F2937',
+    field: '#111827',
+    border: '#374151',
+    borderSoft: '#222222',
+    text: '#FFFFFF',
+    textMuted: '#9CA3AF',
+    textFaint: '#666666',
+    emerald: '#10B981',
+    amber: '#F59E0B',
+    rose: '#EF4444',
+};
+
+type Step = 'pick' | 'scanning' | 'review' | 'saving' | 'done';
+
+/** A scanned row plus the review screen's editable state. */
+interface ReviewRow extends ScannedTransaction {
+    included: boolean;
+    bankAccountId: string | null;
+    /** Amount as text while the user edits it. */
+    amountText: string;
+}
+
+function scanErrorMessage(err: unknown): string {
+    const msg = err instanceof Error ? err.message : '';
+    if (msg === 'PRO_REQUIRED') return 'Screenshot scanning requires Stash Pro.';
+    if (msg === 'RATE_LIMIT' || msg.includes('429')) return 'The AI is a bit busy right now — try again in a minute.';
+    if (msg === 'AUTH_ERROR') return 'Session expired — please sign out and back in.';
+    if (msg === 'SERVER_CONFIG') return 'AI service is not configured on the server.';
+    if (msg.includes('too large')) return msg;
+    return 'Could not read those screenshots. Check your connection and try again.';
+}
+
+export default function ScanExpensesScreen() {
+    const router = useRouter();
+    const { user } = useAuth();
+    const { currencyCode, currencySymbol } = useCurrency();
+    const { isOnline } = useNetwork();
+
+    const [step, setStep] = useState<Step>('pick');
+    const [screenshots, setScreenshots] = useState<PickedScreenshot[]>([]);
+    const [rows, setRows] = useState<ReviewRow[]>([]);
+    const [bankAccounts, setBankAccounts] = useState<BankAccountOption[]>([]);
+    const [result, setResult] = useState<ApplyResult | null>(null);
+    // Which row's picker sheet is open (id), and which kind.
+    const [pickerRow, setPickerRow] = useState<{ id: string; kind: 'account' | 'category' } | null>(null);
+
+    useEffect(() => {
+        if (!user?.id) return;
+        let cancelled = false;
+        fetchBankAccountOptions(user.id).then((rows) => {
+            if (!cancelled) setBankAccounts(rows);
+        });
+        return () => { cancelled = true; };
+    }, [user?.id]);
+
+    const accountLabelFor = useCallback((id: string | null): string => {
+        if (!id) return 'Wallet';
+        const account = bankAccounts.find((a) => a.id === id);
+        return account ? accountDisplayLabel(account) : 'Wallet';
+    }, [bankAccounts]);
+
+    const handlePickAndScan = useCallback(async () => {
+        if (!user) return;
+        if (!isOnline) {
+            Alert.alert('You’re offline', 'Scanning needs an internet connection — reconnect and try again.');
+            return;
+        }
+        try {
+            const picked = await pickTransactionScreenshots();
+            if (picked.length === 0) return;
+            setScreenshots(picked);
+            setStep('scanning');
+            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+
+            const scanned = await scanTransactionScreenshots(user.id, picked, currencyCode);
+            if (scanned.length === 0) {
+                setStep('pick');
+                setScreenshots([]);
+                Alert.alert(
+                    'No transactions found',
+                    'We couldn’t read any transactions in those screenshots. Make sure the amounts and names are visible and try again.',
+                );
+                return;
+            }
+            setRows(scanned.map((row) => ({
+                ...row,
+                included: !row.duplicate,
+                bankAccountId: null,
+                amountText: row.amount.toFixed(2),
+            })));
+            setStep('review');
+            Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+        } catch (err) {
+            setStep('pick');
+            setScreenshots([]);
+            Alert.alert('Scan failed', scanErrorMessage(err));
+        }
+    }, [user, isOnline, currencyCode]);
+
+    const updateRow = useCallback((id: string, patch: Partial<ReviewRow>) => {
+        setRows((prev) => prev.map((row) => (row.id === id ? { ...row, ...patch } : row)));
+    }, []);
+
+    const setAllAccounts = useCallback((accountId: string | null) => {
+        setRows((prev) => prev.map((row) => (
+            row.direction === 'expense' ? { ...row, bankAccountId: accountId } : row
+        )));
+        Haptics.selectionAsync().catch(() => {});
+    }, []);
+
+    const includedRows = useMemo(() => rows.filter((r) => r.included), [rows]);
+
+    const includedTotal = useMemo(() => totalOutgoing(includedRows), [includedRows]);
+
+    const handleSave = useCallback(async () => {
+        if (!user || includedRows.length === 0) return;
+
+        // Validate edited amounts before committing anything.
+        const prepared = [];
+        for (const row of includedRows) {
+            const amount = parseMoneyInput(row.amountText);
+            if (isNaN(amount) || amount <= 0) {
+                Alert.alert('Invalid amount', `"${row.merchant}" has an invalid amount — fix it or exclude the row.`);
+                return;
+            }
+            if (!row.merchant.trim()) {
+                Alert.alert('Missing name', 'One of the included rows has no name — fix it or exclude the row.');
+                return;
+            }
+            prepared.push({ ...row, amount, merchant: row.merchant.trim() });
+        }
+
+        Keyboard.dismiss();
+        setStep('saving');
+        try {
+            const applied = await applyScannedTransactions(user.id, prepared, currencySymbol);
+            setResult(applied);
+            setStep('done');
+            Haptics.notificationAsync(
+                applied.failed > 0 ? Haptics.NotificationFeedbackType.Warning : Haptics.NotificationFeedbackType.Success,
+            ).catch(() => {});
+        } catch (err) {
+            setStep('review');
+            const msg = err instanceof Error ? err.message : '';
+            Alert.alert('Could not save', msg || 'Something went wrong while saving — nothing may have been logged. Try again.');
+        }
+    }, [user, includedRows, currencySymbol]);
+
+    const resetForAnotherScan = useCallback(() => {
+        setScreenshots([]);
+        setRows([]);
+        setResult(null);
+        setStep('pick');
+    }, []);
+
+    const activePickerRow = pickerRow ? rows.find((r) => r.id === pickerRow.id) ?? null : null;
+
+    return (
+        <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
+            {/* Header */}
+            <View style={styles.header}>
+                <Pressable
+                    onPress={() => router.back()}
+                    style={styles.headerBtn}
+                    hitSlop={10}
+                    accessibilityRole="button"
+                    accessibilityLabel="Go back"
+                >
+                    <ArrowLeft color={COLORS.text} size={22} />
+                </Pressable>
+                <View style={styles.headerTitleWrap}>
+                    <ScanLine color={COLORS.emerald} size={18} />
+                    <Text style={styles.headerTitle}>Scan Transactions</Text>
+                </View>
+                <View style={styles.headerBtn} />
+            </View>
+
+            <ProGate featureKey="scanReceipts">
+                {step === 'pick' && (
+                    <ScrollView contentContainerStyle={styles.pickContent} showsVerticalScrollIndicator={false}>
+                        <View style={styles.heroRing}>
+                            <Camera color={COLORS.emerald} size={34} strokeWidth={1.6} />
+                        </View>
+                        <Text style={styles.heroTitle}>Catch up in one scan</Text>
+                        <Text style={styles.heroBody}>
+                            Upload screenshots of your bank app’s transaction list at the end of the day.
+                            The AI reads them, you review, and everything lands in your activity with
+                            balances updated.
+                        </Text>
+
+                        <View style={styles.tipCard}>
+                            <View style={styles.tipRow}>
+                                <Images size={15} color={COLORS.emerald} />
+                                <Text style={styles.tipText}>Up to {MAX_SCAN_SCREENSHOTS} screenshots per scan — overlapping scrolls are fine, repeats get spotted.</Text>
+                            </View>
+                            <View style={styles.tipRow}>
+                                <Sparkles size={15} color={COLORS.emerald} />
+                                <Text style={styles.tipText}>Names, amounts and dates are picked out automatically — you can edit anything before saving.</Text>
+                            </View>
+                            <View style={styles.tipRow}>
+                                <ShieldCheck size={15} color={COLORS.emerald} />
+                                <Text style={styles.tipText}>Screenshots are analyzed and discarded — never stored.</Text>
+                            </View>
+                        </View>
+
+                        <Pressable style={styles.primaryBtn} onPress={handlePickAndScan} accessibilityRole="button" accessibilityLabel="Choose screenshots to scan">
+                            <Images size={18} color="#000000" />
+                            <Text style={styles.primaryBtnText}>Choose Screenshots</Text>
+                        </Pressable>
+                        {!isOnline && (
+                            <Text style={styles.offlineHint}>You’re offline — scanning needs a connection.</Text>
+                        )}
+                    </ScrollView>
+                )}
+
+                {step === 'scanning' && (
+                    <View style={styles.centerWrap}>
+                        {/* B2 — emerald beam reads the screenshot, chips detach */}
+                        <ReadingTransactions />
+                        <Text style={styles.scanningTitle}>Reading your transactions…</Text>
+                        <Text style={styles.scanningHint}>
+                            {screenshots.length === 1 ? '1 screenshot' : `${screenshots.length} screenshots`} · usually takes a few seconds
+                        </Text>
+                    </View>
+                )}
+
+                {(step === 'review' || step === 'saving') && (
+                    <>
+                        <ScrollView
+                            contentContainerStyle={styles.reviewContent}
+                            keyboardShouldPersistTaps="handled"
+                            showsVerticalScrollIndicator={false}
+                        >
+                            <Text style={styles.reviewCount}>
+                                Found {rows.length} transaction{rows.length === 1 ? '' : 's'} — tap any detail to edit.
+                            </Text>
+
+                            {/* Default account applied to all expense rows */}
+                            {bankAccounts.length > 0 && (
+                                <View style={styles.allAccountsBlock}>
+                                    <Text style={styles.label}>Pay everything from</Text>
+                                    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.accountChipRow} keyboardShouldPersistTaps="handled">
+                                        <Pressable style={styles.accountChip} onPress={() => setAllAccounts(null)} accessibilityRole="button">
+                                            <Text style={styles.accountChipText}>Wallet</Text>
+                                        </Pressable>
+                                        {bankAccounts.map((account) => (
+                                            <Pressable key={account.id} style={styles.accountChip} onPress={() => setAllAccounts(account.id)} accessibilityRole="button">
+                                                <Text style={styles.accountChipText} numberOfLines={1}>{accountDisplayLabel(account)}</Text>
+                                            </Pressable>
+                                        ))}
+                                    </ScrollView>
+                                    <Text style={styles.allAccountsHint}>Sets every expense at once — you can still change rows individually below.</Text>
+                                </View>
+                            )}
+
+                            {rows.map((row) => {
+                                const categoryDef = CATEGORIES.find((c) => c.name === row.category);
+                                return (
+                                    <View key={row.id} style={[styles.rowCard, !row.included && styles.rowCardExcluded]}>
+                                        <View style={styles.rowTop}>
+                                            <Pressable
+                                                onPress={() => {
+                                                    updateRow(row.id, { included: !row.included });
+                                                    Haptics.selectionAsync().catch(() => {});
+                                                }}
+                                                style={[styles.includeToggle, row.included && styles.includeToggleOn]}
+                                                accessibilityRole="checkbox"
+                                                accessibilityState={{ checked: row.included }}
+                                                accessibilityLabel={`Include ${row.merchant}`}
+                                                hitSlop={8}
+                                            >
+                                                {row.included && <Check size={14} color="#000000" strokeWidth={3} />}
+                                            </Pressable>
+                                            <TextInput
+                                                style={styles.merchantInput}
+                                                value={row.merchant}
+                                                onChangeText={(text) => updateRow(row.id, { merchant: text })}
+                                                maxLength={60}
+                                                placeholder="Name"
+                                                placeholderTextColor={COLORS.textFaint}
+                                                editable={step === 'review'}
+                                            />
+                                            <View style={styles.amountWrap}>
+                                                <Text style={[styles.amountSign, row.direction === 'income' && styles.amountSignIncome]}>
+                                                    {row.direction === 'income' ? '+' : '−'}{currencySymbol}
+                                                </Text>
+                                                <TextInput
+                                                    style={styles.amountInput}
+                                                    value={row.amountText}
+                                                    onChangeText={(text) => updateRow(row.id, { amountText: text })}
+                                                    keyboardType="decimal-pad"
+                                                    editable={step === 'review'}
+                                                />
+                                            </View>
+                                        </View>
+
+                                        <View style={styles.rowMeta}>
+                                            <Pressable
+                                                style={styles.metaPill}
+                                                onPress={() => setPickerRow({ id: row.id, kind: 'category' })}
+                                                accessibilityRole="button"
+                                                accessibilityLabel={`Category: ${row.category}. Tap to change`}
+                                            >
+                                                <Text style={styles.metaPillText}>{categoryDef?.emoji ?? '📦'} {row.category}</Text>
+                                                <ChevronDown size={12} color={COLORS.textMuted} />
+                                            </Pressable>
+                                            {row.direction === 'expense' && (
+                                                <Pressable
+                                                    style={styles.metaPill}
+                                                    onPress={() => setPickerRow({ id: row.id, kind: 'account' })}
+                                                    accessibilityRole="button"
+                                                    accessibilityLabel={`Pay from: ${accountLabelFor(row.bankAccountId)}. Tap to change`}
+                                                >
+                                                    <Text style={styles.metaPillText} numberOfLines={1}>{accountLabelFor(row.bankAccountId)}</Text>
+                                                    <ChevronDown size={12} color={COLORS.textMuted} />
+                                                </Pressable>
+                                            )}
+                                            <Text style={styles.metaDate}>{row.dateISO}</Text>
+                                        </View>
+
+                                        {row.duplicate && (
+                                            <View style={styles.dupeStrip}>
+                                                <TriangleAlert size={13} color={COLORS.amber} />
+                                                <Text style={styles.dupeText}>
+                                                    {row.duplicateReason === 'history'
+                                                        ? 'Looks like something you already logged — excluded for now.'
+                                                        : 'Appears twice in your screenshots — excluded for now.'}
+                                                </Text>
+                                            </View>
+                                        )}
+                                        {!row.duplicate && row.confidence < 0.6 && (
+                                            <View style={styles.dupeStrip}>
+                                                <TriangleAlert size={13} color={COLORS.amber} />
+                                                <Text style={styles.dupeText}>Hard to read — double-check the name and amount.</Text>
+                                            </View>
+                                        )}
+                                    </View>
+                                );
+                            })}
+                        </ScrollView>
+
+                        {/* Sticky footer CTA */}
+                        <View style={styles.footer}>
+                            <View style={styles.footerSummary}>
+                                <Text style={styles.footerCount}>
+                                    {includedRows.length} of {rows.length} selected
+                                </Text>
+                                <Text style={[styles.footerTotal, includedTotal < 0 && { color: COLORS.emerald }]}>
+                                    {includedTotal >= 0 ? '−' : '+'}{currencySymbol}{Math.abs(includedTotal).toFixed(2)}
+                                </Text>
+                            </View>
+                            <Pressable
+                                style={[styles.primaryBtn, (includedRows.length === 0 || step === 'saving') && styles.primaryBtnDisabled]}
+                                onPress={handleSave}
+                                disabled={includedRows.length === 0 || step === 'saving'}
+                                accessibilityRole="button"
+                                accessibilityLabel={`Add ${includedRows.length} transactions`}
+                            >
+                                {step === 'saving' ? (
+                                    <ActivityIndicator color="#000000" />
+                                ) : (
+                                    <Text style={styles.primaryBtnText}>
+                                        Add {includedRows.length} Transaction{includedRows.length === 1 ? '' : 's'}
+                                    </Text>
+                                )}
+                            </Pressable>
+                        </View>
+                    </>
+                )}
+
+                {step === 'done' && result && (
+                    <ScrollView contentContainerStyle={styles.doneContent} showsVerticalScrollIndicator={false}>
+                        {/* B3 — chips land, count ticks up, emerald reward + check.
+                            Falls back to a static check when nothing inserted. */}
+                        {result.inserted > 0 ? (
+                            <ScanSuccess count={result.inserted} />
+                        ) : (
+                            <>
+                                <CheckCircle2 size={56} color={COLORS.amber} strokeWidth={1.5} />
+                                <Text style={styles.doneTitle}>Nothing added</Text>
+                            </>
+                        )}
+                        <Text style={styles.doneBody}>
+                            {result.walletDelta > 0
+                                ? `${currencySymbol}${result.walletDelta.toFixed(2)} deducted from your wallet balance.`
+                                : result.walletDelta < 0
+                                    ? `${currencySymbol}${Math.abs(result.walletDelta).toFixed(2)} added to your wallet balance.`
+                                    : 'Account balances updated.'}
+                            {result.failed > 0 ? `\n${result.failed} row${result.failed === 1 ? '' : 's'} couldn’t be saved — you can re-scan or add them manually.` : ''}
+                        </Text>
+
+                        {/* Split-bill handoff — same prefilled create flow the
+                            Add Transaction sheet uses, offered per saved expense. */}
+                        {result.savedRows.some((r) => r.direction === 'expense') && (
+                            <View style={styles.splitCard}>
+                                <View style={styles.splitCardHeader}>
+                                    <Users size={15} color={COLORS.emerald} />
+                                    <Text style={styles.splitCardTitle}>Shared something? Split it</Text>
+                                </View>
+                                {result.savedRows.filter((r) => r.direction === 'expense').map((row, i) => (
+                                    <View key={`${row.merchant}-${i}`} style={styles.splitRow}>
+                                        <Text style={styles.splitRowMerchant} numberOfLines={1}>{row.merchant}</Text>
+                                        <Text style={styles.splitRowAmount}>−{currencySymbol}{row.amount.toFixed(2)}</Text>
+                                        <Pressable
+                                            style={styles.splitRowBtn}
+                                            onPress={() => router.push({
+                                                pathname: '/split-bill/create',
+                                                params: { merchant: row.merchant, amount: row.amount.toFixed(2) },
+                                            } as never)}
+                                            accessibilityRole="button"
+                                            accessibilityLabel={`Split ${row.merchant} with friends`}
+                                        >
+                                            <Text style={styles.splitRowBtnText}>Split</Text>
+                                        </Pressable>
+                                    </View>
+                                ))}
+                            </View>
+                        )}
+
+                        <Pressable style={styles.primaryBtn} onPress={() => router.back()} accessibilityRole="button">
+                            <Text style={styles.primaryBtnText}>Done</Text>
+                        </Pressable>
+                        <Pressable style={styles.secondaryBtn} onPress={resetForAnotherScan} accessibilityRole="button">
+                            <Text style={styles.secondaryBtnText}>Scan more screenshots</Text>
+                        </Pressable>
+                    </ScrollView>
+                )}
+            </ProGate>
+
+            {/* Per-row category / account picker */}
+            <Modal
+                visible={pickerRow !== null}
+                transparent
+                animationType="fade"
+                statusBarTranslucent
+                onRequestClose={() => setPickerRow(null)}
+            >
+                <Pressable style={styles.pickerBackdrop} onPress={() => setPickerRow(null)} />
+                <View style={styles.pickerSheet}>
+                    <View style={styles.pickerHeader}>
+                        <Text style={styles.pickerTitle}>
+                            {pickerRow?.kind === 'category' ? 'Category' : 'Pay from'}
+                        </Text>
+                        <Pressable onPress={() => setPickerRow(null)} hitSlop={8} accessibilityRole="button" accessibilityLabel="Close picker">
+                            <X size={20} color={COLORS.textMuted} />
+                        </Pressable>
+                    </View>
+                    <ScrollView style={{ maxHeight: 380 }} showsVerticalScrollIndicator={false}>
+                        {pickerRow?.kind === 'category' && (
+                            <View style={styles.pickerChipsWrap}>
+                                {CATEGORIES.map((cat) => {
+                                    const active = activePickerRow?.category === cat.name;
+                                    return (
+                                        <Pressable
+                                            key={cat.name}
+                                            style={[styles.pickerChip, active && { backgroundColor: cat.color + '22', borderColor: cat.color }]}
+                                            onPress={() => {
+                                                if (pickerRow) updateRow(pickerRow.id, { category: cat.name });
+                                                setPickerRow(null);
+                                            }}
+                                        >
+                                            <Text style={styles.pickerChipEmoji}>{cat.emoji}</Text>
+                                            <Text style={[styles.pickerChipText, active && { color: cat.color }]}>{cat.name}</Text>
+                                        </Pressable>
+                                    );
+                                })}
+                            </View>
+                        )}
+                        {pickerRow?.kind === 'account' && (
+                            <View style={styles.pickerListWrap}>
+                                {[null, ...bankAccounts.map((a) => a.id)].map((accountId) => {
+                                    const active = activePickerRow?.bankAccountId === accountId;
+                                    return (
+                                        <Pressable
+                                            key={accountId ?? 'wallet'}
+                                            style={[styles.pickerListItem, active && styles.pickerListItemActive]}
+                                            onPress={() => {
+                                                if (pickerRow) updateRow(pickerRow.id, { bankAccountId: accountId });
+                                                setPickerRow(null);
+                                                Haptics.selectionAsync().catch(() => {});
+                                            }}
+                                        >
+                                            <Text style={[styles.pickerListText, active && { color: COLORS.emerald }]} numberOfLines={1}>
+                                                {accountLabelFor(accountId)}
+                                            </Text>
+                                            {active && <Check size={16} color={COLORS.emerald} />}
+                                        </Pressable>
+                                    );
+                                })}
+                            </View>
+                        )}
+                    </ScrollView>
+                </View>
+            </Modal>
+        </SafeAreaView>
+    );
+}
+
+const styles = StyleSheet.create({
+    safe: { flex: 1, backgroundColor: COLORS.bg },
+    header: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        paddingHorizontal: 16,
+        paddingVertical: 10,
+    },
+    headerBtn: { width: 40, alignItems: 'flex-start', justifyContent: 'center' },
+    headerTitleWrap: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+    headerTitle: { fontSize: 17, fontWeight: '700', color: COLORS.text, fontFamily: 'Inter_700Bold' },
+
+    // ── Pick step ────────────────────────────────────────────────────────────
+    pickContent: { padding: 24, paddingTop: 36, alignItems: 'center', gap: 16 },
+    heroRing: {
+        width: 84,
+        height: 84,
+        borderRadius: 42,
+        backgroundColor: COLORS.emerald + '15',
+        borderWidth: 1,
+        borderColor: COLORS.emerald + '40',
+        alignItems: 'center',
+        justifyContent: 'center',
+        marginBottom: 4,
+    },
+    heroTitle: { fontSize: 22, fontWeight: '700', color: COLORS.text, fontFamily: 'Inter_700Bold', textAlign: 'center' },
+    heroBody: { fontSize: 14, color: COLORS.textMuted, fontFamily: 'Inter_400Regular', textAlign: 'center', lineHeight: 21 },
+    tipCard: {
+        alignSelf: 'stretch',
+        backgroundColor: COLORS.surface,
+        borderRadius: 16,
+        borderWidth: 1,
+        borderColor: COLORS.border,
+        padding: 16,
+        gap: 12,
+        marginTop: 8,
+    },
+    tipRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 10 },
+    tipText: { flex: 1, fontSize: 13, color: COLORS.textMuted, fontFamily: 'Inter_400Regular', lineHeight: 19 },
+    offlineHint: { fontSize: 13, color: COLORS.amber, fontFamily: 'Inter_400Regular' },
+
+    primaryBtn: {
+        alignSelf: 'stretch',
+        flexDirection: 'row',
+        gap: 8,
+        backgroundColor: COLORS.emerald,
+        borderRadius: 12,
+        paddingVertical: 16,
+        alignItems: 'center',
+        justifyContent: 'center',
+        marginTop: 8,
+    },
+    primaryBtnDisabled: { opacity: 0.5 },
+    primaryBtnText: { fontSize: 16, fontWeight: '700', color: '#000000', fontFamily: 'Inter_700Bold' },
+    secondaryBtn: { paddingVertical: 12, paddingHorizontal: 16 },
+    secondaryBtnText: { fontSize: 14, color: COLORS.emerald, fontWeight: '600', fontFamily: 'Inter_600SemiBold' },
+
+    // ── Scanning step ────────────────────────────────────────────────────────
+    centerWrap: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24, gap: 14 },
+    thumbRow: { flexDirection: 'row', gap: 8, marginBottom: 10 },
+    thumb: {
+        width: 52,
+        height: 92,
+        borderRadius: 8,
+        backgroundColor: COLORS.surface,
+        borderWidth: 1,
+        borderColor: COLORS.border,
+    },
+    scanningTitle: { fontSize: 17, fontWeight: '700', color: COLORS.text, fontFamily: 'Inter_700Bold' },
+    scanningHint: { fontSize: 13, color: COLORS.textMuted, fontFamily: 'Inter_400Regular' },
+
+    // ── Review step ──────────────────────────────────────────────────────────
+    reviewContent: { padding: 16, gap: 12, paddingBottom: 24 },
+    reviewCount: { fontSize: 13, color: COLORS.textMuted, fontFamily: 'Inter_400Regular', marginLeft: 4 },
+    label: { fontSize: 13, color: COLORS.text, fontWeight: '600', fontFamily: 'Inter_600SemiBold', marginLeft: 4 },
+    allAccountsBlock: { gap: 8 },
+    accountChipRow: { gap: 8, paddingRight: 16 },
+    accountChip: {
+        maxWidth: 220,
+        backgroundColor: COLORS.surface,
+        borderRadius: 999,
+        paddingHorizontal: 12,
+        paddingVertical: 8,
+        borderWidth: 1,
+        borderColor: COLORS.border,
+    },
+    accountChipText: { color: COLORS.textMuted, fontSize: 13, fontWeight: '600', fontFamily: 'Inter_600SemiBold' },
+    allAccountsHint: { fontSize: 11, color: COLORS.textFaint, fontFamily: 'Inter_400Regular', marginLeft: 4 },
+
+    rowCard: {
+        backgroundColor: COLORS.surface,
+        borderRadius: 14,
+        borderWidth: 1,
+        borderColor: COLORS.border,
+        padding: 12,
+        gap: 10,
+    },
+    rowCardExcluded: { opacity: 0.55 },
+    rowTop: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+    includeToggle: {
+        width: 24,
+        height: 24,
+        borderRadius: 7,
+        borderWidth: 1.5,
+        borderColor: COLORS.border,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    includeToggleOn: { backgroundColor: COLORS.emerald, borderColor: COLORS.emerald },
+    merchantInput: {
+        flex: 1,
+        fontSize: 15,
+        color: COLORS.text,
+        fontFamily: 'Inter_600SemiBold',
+        fontWeight: '600',
+        paddingVertical: Platform.OS === 'ios' ? 4 : 0,
+    },
+    amountWrap: { flexDirection: 'row', alignItems: 'center' },
+    amountSign: { fontSize: 15, color: COLORS.rose, fontFamily: 'Inter_600SemiBold', fontWeight: '600' },
+    amountSignIncome: { color: COLORS.emerald },
+    amountInput: {
+        minWidth: 56,
+        fontSize: 15,
+        color: COLORS.text,
+        fontFamily: 'Inter_600SemiBold',
+        fontWeight: '600',
+        textAlign: 'right',
+        paddingVertical: Platform.OS === 'ios' ? 4 : 0,
+    },
+    rowMeta: { flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' },
+    metaPill: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 4,
+        maxWidth: 180,
+        backgroundColor: COLORS.field,
+        borderRadius: 999,
+        paddingHorizontal: 10,
+        paddingVertical: 6,
+        borderWidth: 1,
+        borderColor: COLORS.borderSoft,
+    },
+    metaPillText: { fontSize: 12, color: COLORS.textMuted, fontFamily: 'Inter_500Medium', fontWeight: '500', flexShrink: 1 },
+    metaDate: { fontSize: 12, color: COLORS.textFaint, fontFamily: 'Inter_400Regular', marginLeft: 'auto' },
+    dupeStrip: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 7,
+        backgroundColor: COLORS.amber + '15',
+        borderRadius: 8,
+        paddingHorizontal: 10,
+        paddingVertical: 7,
+    },
+    dupeText: { flex: 1, fontSize: 12, color: COLORS.amber, fontFamily: 'Inter_400Regular' },
+
+    footer: {
+        borderTopWidth: 1,
+        borderTopColor: COLORS.border,
+        backgroundColor: COLORS.bg,
+        paddingHorizontal: 16,
+        paddingTop: 10,
+        paddingBottom: Platform.OS === 'ios' ? 4 : 10,
+        gap: 8,
+    },
+    footerSummary: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+    footerCount: { fontSize: 13, color: COLORS.textMuted, fontFamily: 'Inter_400Regular' },
+    footerTotal: { fontSize: 15, color: COLORS.text, fontWeight: '700', fontFamily: 'Inter_700Bold' },
+
+    // ── Done step ────────────────────────────────────────────────────────────
+    doneContent: { padding: 24, paddingTop: 48, alignItems: 'center', gap: 14 },
+    doneTitle: { fontSize: 21, fontWeight: '700', color: COLORS.text, fontFamily: 'Inter_700Bold', textAlign: 'center' },
+    doneBody: { fontSize: 14, color: COLORS.textMuted, fontFamily: 'Inter_400Regular', textAlign: 'center', lineHeight: 21 },
+    splitCard: {
+        alignSelf: 'stretch',
+        backgroundColor: COLORS.surface,
+        borderRadius: 16,
+        borderWidth: 1,
+        borderColor: COLORS.border,
+        padding: 14,
+        gap: 10,
+        marginTop: 6,
+    },
+    splitCardHeader: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+    splitCardTitle: { fontSize: 14, fontWeight: '600', color: COLORS.text, fontFamily: 'Inter_600SemiBold' },
+    splitRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+    splitRowMerchant: { flex: 1, fontSize: 13, color: COLORS.textMuted, fontFamily: 'Inter_500Medium', fontWeight: '500' },
+    splitRowAmount: { fontSize: 13, color: COLORS.text, fontFamily: 'Inter_600SemiBold', fontWeight: '600' },
+    splitRowBtn: {
+        backgroundColor: COLORS.emerald + '1A',
+        borderWidth: 1,
+        borderColor: COLORS.emerald + '55',
+        borderRadius: 999,
+        paddingHorizontal: 14,
+        paddingVertical: 6,
+    },
+    splitRowBtnText: { fontSize: 12, fontWeight: '700', color: COLORS.emerald, fontFamily: 'Inter_700Bold' },
+
+    // ── Picker modal ─────────────────────────────────────────────────────────
+    pickerBackdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.6)' },
+    pickerSheet: {
+        backgroundColor: COLORS.surface,
+        borderTopLeftRadius: 20,
+        borderTopRightRadius: 20,
+        padding: 20,
+        paddingBottom: Platform.OS === 'ios' ? 34 : 20,
+        gap: 14,
+    },
+    pickerHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+    pickerTitle: { fontSize: 17, fontWeight: '700', color: COLORS.text, fontFamily: 'Inter_700Bold' },
+    pickerChipsWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+    pickerChip: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 5,
+        paddingVertical: 8,
+        paddingHorizontal: 12,
+        borderRadius: 20,
+        borderWidth: 1,
+        borderColor: COLORS.border,
+    },
+    pickerChipEmoji: { fontSize: 14 },
+    pickerChipText: { fontSize: 13, color: COLORS.textMuted, fontFamily: 'Inter_500Medium', fontWeight: '500' },
+    pickerListWrap: { gap: 6 },
+    pickerListItem: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        backgroundColor: COLORS.field,
+        borderRadius: 12,
+        borderWidth: 1,
+        borderColor: COLORS.borderSoft,
+        paddingHorizontal: 14,
+        paddingVertical: 13,
+    },
+    pickerListItemActive: { borderColor: COLORS.emerald },
+    pickerListText: { fontSize: 14, color: COLORS.text, fontFamily: 'Inter_500Medium', fontWeight: '500', flexShrink: 1 },
+});

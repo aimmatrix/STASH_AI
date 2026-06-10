@@ -319,8 +319,11 @@ export async function scheduleDailyCheckInReminder(): Promise<void> {
             identifier: ID.DAILY_CHECKIN,
             content: {
                 title: 'Stash AI',
-                body: "🕐 Day's nearly done — have you logged your spending? A quick log keeps your budget on track.",
+                body: "🕐 Day's nearly done — caught up on today's spending? Screenshot your bank app and scan it in 30 seconds.",
                 sound: 'default',
+                // Tapping lands the user straight in the screenshot scanner —
+                // the fastest way to catch up on a whole day at once.
+                data: { action: 'scan_expenses' },
                 ...(Platform.OS === 'android' ? { color: '#10B981' } : {}),
             },
             trigger: {

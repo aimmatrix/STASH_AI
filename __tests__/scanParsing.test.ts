@@ -1,0 +1,141 @@
+// __tests__/scanParsing.test.ts
+//
+// Pure-logic tests for the screenshot transaction scanner. lib/scanParsing has
+// no RN/expo imports, so no native-module mocking is needed.
+
+import {
+    flagDuplicates,
+    normalizeMerchant,
+    parseScanResult,
+    totalOutgoing,
+    type RecentTransactionLike,
+} from '../lib/scanParsing';
+
+const TODAY = '2026-06-10';
+
+describe('parseScanResult', () => {
+    it('parses a well-formed {"transactions":[...]} payload', () => {
+        const raw = JSON.stringify({
+            transactions: [
+                { merchant: 'Tesco', amount: 12.5, currency: 'GBP', date: '2026-06-09', direction: 'expense', category: 'Food', confidence: 0.95 },
+                { merchant: 'Payroll Ltd', amount: 2100, currency: 'GBP', date: '2026-06-08', direction: 'income', category: 'Other', confidence: 0.9 },
+            ],
+        });
+        const rows = parseScanResult(raw, TODAY);
+        expect(rows).toHaveLength(2);
+        expect(rows[0]).toMatchObject({ merchant: 'Tesco', amount: 12.5, direction: 'expense', dateISO: '2026-06-09', category: 'Food', duplicate: false });
+        expect(rows[1]).toMatchObject({ merchant: 'Payroll Ltd', amount: 2100, direction: 'income' });
+    });
+
+    it('tolerates markdown fences and a bare array', () => {
+        const raw = '```json\n[{"merchant":"Uber","amount":8.4,"date":"2026-06-10","direction":"expense","category":"Transport","confidence":1}]\n```';
+        const rows = parseScanResult(raw, TODAY);
+        expect(rows).toHaveLength(1);
+        expect(rows[0].merchant).toBe('Uber');
+    });
+
+    it('salvages JSON when prose leaks around it', () => {
+        const raw = 'Here you go: {"transactions":[{"merchant":"Boots","amount":4,"date":null,"direction":"expense","category":"Health","confidence":0.8}]} hope that helps';
+        const rows = parseScanResult(raw, TODAY);
+        expect(rows).toHaveLength(1);
+        expect(rows[0].dateISO).toBe(TODAY); // null date → today
+    });
+
+    it('drops rows with invalid amounts or missing merchants', () => {
+        const raw = JSON.stringify({
+            transactions: [
+                { merchant: 'Free thing', amount: 0, date: TODAY, direction: 'expense', category: 'Other' },
+                { merchant: '', amount: 5, date: TODAY, direction: 'expense', category: 'Other' },
+                { merchant: 'Way too big', amount: 99_999_999, date: TODAY, direction: 'expense', category: 'Other' },
+                { merchant: 'Valid', amount: 5, date: TODAY, direction: 'expense', category: 'Other' },
+            ],
+        });
+        const rows = parseScanResult(raw, TODAY);
+        expect(rows).toHaveLength(1);
+        expect(rows[0].merchant).toBe('Valid');
+    });
+
+    it('normalizes negative amounts, bad categories, and future/ancient dates', () => {
+        const raw = JSON.stringify({
+            transactions: [
+                { merchant: 'Refundy', amount: -9.99, date: '2030-01-01', direction: 'expense', category: 'Crypto Gambling', confidence: 3 },
+                { merchant: 'Old Shop', amount: 3, date: '2019-01-01', direction: 'expense', category: 'Food', confidence: -1 },
+            ],
+        });
+        const rows = parseScanResult(raw, TODAY);
+        expect(rows[0]).toMatchObject({ amount: 9.99, dateISO: TODAY, category: 'Other', confidence: 1 });
+        expect(rows[1]).toMatchObject({ dateISO: TODAY, confidence: 0 });
+    });
+
+    it('flags exact in-batch repeats (overlapping screenshots) as duplicates', () => {
+        const raw = JSON.stringify({
+            transactions: [
+                { merchant: 'Pret', amount: 4.5, date: TODAY, direction: 'expense', category: 'Food' },
+                { merchant: 'Pret', amount: 4.5, date: TODAY, direction: 'expense', category: 'Food' },
+            ],
+        });
+        const rows = parseScanResult(raw, TODAY);
+        expect(rows).toHaveLength(2);
+        expect(rows[0].duplicate).toBe(false);
+        expect(rows[1]).toMatchObject({ duplicate: true, duplicateReason: 'batch' });
+    });
+
+    it('returns [] for garbage input', () => {
+        expect(parseScanResult('', TODAY)).toEqual([]);
+        expect(parseScanResult('total nonsense', TODAY)).toEqual([]);
+        expect(parseScanResult('{"transactions": "nope"}', TODAY)).toEqual([]);
+    });
+});
+
+describe('flagDuplicates', () => {
+    const scanned = parseScanResult(JSON.stringify({
+        transactions: [
+            { merchant: 'Tesco Stores 3492', amount: 12.5, date: '2026-06-09', direction: 'expense', category: 'Food' },
+            { merchant: 'Netflix', amount: 9.99, date: '2026-06-09', direction: 'expense', category: 'Subscriptions' },
+        ],
+    }), TODAY);
+
+    it('flags rows matching a recent transaction (amount + similar merchant + ±3 days)', () => {
+        const recent: RecentTransactionLike[] = [
+            { merchant: 'Tesco', amount: -12.5, created_at: '2026-06-09T18:30:00Z' },
+        ];
+        const flagged = flagDuplicates(scanned, recent);
+        expect(flagged[0]).toMatchObject({ duplicate: true, duplicateReason: 'history' });
+        expect(flagged[1].duplicate).toBe(false);
+    });
+
+    it('does not flag when the amount differs or the date is far away', () => {
+        const recent: RecentTransactionLike[] = [
+            { merchant: 'Tesco', amount: -11.5, created_at: '2026-06-09T18:30:00Z' },
+            { merchant: 'Netflix', amount: -9.99, created_at: '2026-05-20T10:00:00Z' },
+        ];
+        const flagged = flagDuplicates(scanned, recent);
+        expect(flagged[0].duplicate).toBe(false);
+        expect(flagged[1].duplicate).toBe(false);
+    });
+
+    it('does not mutate the input rows', () => {
+        const recent: RecentTransactionLike[] = [
+            { merchant: 'Tesco', amount: -12.5, created_at: '2026-06-09T18:30:00Z' },
+        ];
+        flagDuplicates(scanned, recent);
+        expect(scanned[0].duplicate).toBe(false);
+    });
+});
+
+describe('normalizeMerchant', () => {
+    it('strips punctuation, case, and collapses whitespace', () => {
+        expect(normalizeMerchant('  TESCO-Stores #3492 ')).toBe('tesco stores 3492');
+        expect(normalizeMerchant("McDonald's")).toBe('mcdonald s');
+    });
+});
+
+describe('totalOutgoing', () => {
+    it('nets expenses against income, rounded to pennies', () => {
+        expect(totalOutgoing([
+            { amount: 10.1, direction: 'expense' },
+            { amount: 0.2, direction: 'expense' },
+            { amount: 5, direction: 'income' },
+        ])).toBe(5.3);
+    });
+});

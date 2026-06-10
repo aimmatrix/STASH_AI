@@ -41,6 +41,7 @@ export const PRO_FEATURES: ProFeature[] = [
   { key: 'obligations', title: 'Bills & obligations', blurb: 'Track recurring bills, reminders and sinking funds.', icon: 'CalendarClock', category: 'planning' },
   { key: 'splitBills', title: 'Split bills', blurb: 'Split and settle expenses with friends.', icon: 'Users', category: 'social' },
   { key: 'sharedGoals', title: 'Shared goals + sub-goals', blurb: 'Save together, with group chat and milestone sub-goals.', icon: 'Target', category: 'social' },
+  { key: 'scanReceipts', title: 'Screenshot scan', blurb: 'Snap your bank app — AI logs every transaction for you.', icon: 'Camera', category: 'ai' },
   { key: 'insights', title: 'Live AI insights & audits', blurb: 'Monthly audits, reports and subscription audits, on demand.', icon: 'ScanLine', category: 'ai' },
   { key: 'unlimited', title: 'Unlimited pots & goals', blurb: 'No 3-pot / 3-goal limit, plus CSV/PDF export.', icon: 'Infinity', category: 'core' },
 ];
@@ -62,6 +63,7 @@ export const FREE_VS_PRO: { label: string; free: string; pro: string }[] = [
   { label: 'Shared goals + sub-goals', free: '—', pro: '✓' },
   { label: 'Group chat history', free: 'Last 50', pro: 'Unlimited' },
   { label: 'CSV / PDF export', free: '—', pro: '✓' },
+  { label: 'Screenshot transaction scan', free: '—', pro: '✓' },
 ];
 
 /** Per-feature copy for ProGate lock screens. */
@@ -76,6 +78,7 @@ export const GATE_COPY: Record<string, { title: string; description: string }> =
   subGoals: { title: 'Sub-goals', description: 'Break a goal into milestones — with Stash Pro.' },
   chatHistory: { title: 'Full chat history', description: 'Read your group goal chat beyond the last 50 messages — with Stash Pro.' },
   banking: { title: 'Bank Sync', description: 'Auto-import transactions and link multiple accounts — with Stash Pro.' },
+  scanReceipts: { title: 'Screenshot Scan', description: 'Upload screenshots of your bank app and let the AI log every transaction — reviewed by you, deducted from the right account — with Stash Pro.' },
 };
 
 export function getGateCopy(key?: string): { title: string; description: string } | null {

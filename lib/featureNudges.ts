@@ -24,6 +24,7 @@ export const NUDGE_KEYS = {
     importSubsToFindThem: 'importSubsToFindThem',
     siriQuickExpense: 'siriQuickExpense',
     shareGoalsWithFriends: 'shareGoalsWithFriends',
+    scanScreenshots: 'scanScreenshots',
 } as const;
 
 export type NudgeKey = typeof NUDGE_KEYS[keyof typeof NUDGE_KEYS];
