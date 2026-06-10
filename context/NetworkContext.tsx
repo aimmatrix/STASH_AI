@@ -48,6 +48,7 @@ export function NetworkProvider({ children }: { children: React.ReactNode }) {
     const offlineTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const inResumeGraceRef = useRef(false);
     const resumeGraceTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const probeIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
     // Listen for connectivity changes
     useEffect(() => {
@@ -110,14 +111,23 @@ export function NetworkProvider({ children }: { children: React.ReactNode }) {
                 // Entering foreground — start grace period
                 inResumeGraceRef.current = true;
                 if (resumeGraceTimeoutRef.current) clearTimeout(resumeGraceTimeoutRef.current);
+                // Clear any probe interval still running from a previous resume.
+                // Without this, re-foregrounding within RESUME_GRACE_MS orphans the
+                // prior setInterval (its only clearer was the grace timeout we just
+                // cancelled above), leaking a 1s Supabase HEAD probe forever — one
+                // more leaked per rapid re-foreground.
+                if (probeIntervalRef.current) clearInterval(probeIntervalRef.current);
 
                 // Probe immediately and every 1s while grace is active
                 probe();
-                const probeInterval = setInterval(probe, 1000);
+                probeIntervalRef.current = setInterval(probe, 1000);
 
                 resumeGraceTimeoutRef.current = setTimeout(() => {
                     inResumeGraceRef.current = false;
-                    clearInterval(probeInterval);
+                    if (probeIntervalRef.current) {
+                        clearInterval(probeIntervalRef.current);
+                        probeIntervalRef.current = null;
+                    }
                     resumeGraceTimeoutRef.current = null;
                 }, RESUME_GRACE_MS);
             }
@@ -126,6 +136,10 @@ export function NetworkProvider({ children }: { children: React.ReactNode }) {
         return () => {
             sub.remove();
             if (resumeGraceTimeoutRef.current) clearTimeout(resumeGraceTimeoutRef.current);
+            if (probeIntervalRef.current) {
+                clearInterval(probeIntervalRef.current);
+                probeIntervalRef.current = null;
+            }
         };
     }, []);
 
