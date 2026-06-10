@@ -49,6 +49,7 @@ yarn-error.*
 .env.production.local
 
 # Dev tooling artifacts (local-only, not for VCS)
+.cursor/
 .obsidian/
 .graphify-input-subgoals/
 graphify-out/

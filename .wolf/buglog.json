@@ -17376,6 +17376,1654 @@
       "related_bugs": [],
       "occurrences": 1,
       "last_seen": "2026-06-05T06:25:39.932Z"
+    },
+    {
+      "id": "bug-1061",
+      "timestamp": "2026-06-05T09:20:36.461Z",
+      "error_message": "CSS fix: href",
+      "file": "app/(tabs)/_layout.tsx",
+      "root_cause": "href: null, // Hidden from tab bar — accessible from Chat/Dashboard → null, // Hidden from tab bar — opened from the Chat hub",
+      "fix": "Changed href: null, // Hidden from tab bar — accessible from Chat/Dashboard → null, // Hidden from tab bar — opened from the Chat hub",
+      "tags": [
+        "auto-detected",
+        "style-fix",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-06-05T09:20:36.461Z"
+    },
+    {
+      "id": "bug-1062",
+      "timestamp": "2026-06-05T09:20:42.883Z",
+      "error_message": "Type error",
+      "file": "components/SimulationScreen.tsx",
+      "root_cause": "Missing or incorrect type annotation",
+      "fix": "Added type assertion/annotation | Also: {/* Back button — this screen is pushed from the Chat hub */; <Pressable",
+      "tags": [
+        "auto-detected",
+        "type-fix",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 2,
+      "last_seen": "2026-06-05T09:20:45.918Z"
+    },
+    {
+      "id": "bug-1063",
+      "timestamp": "2026-06-05T09:20:47.774Z",
+      "error_message": "CSS fix: marginTop",
+      "file": "components/SimulationScreen.tsx",
+      "root_cause": "marginTop: Platform.OS === 'ios' ? 20 : 0, → 8,",
+      "fix": "Changed marginTop: Platform.OS === 'ios' ? 20 : 0, → 8,",
+      "tags": [
+        "auto-detected",
+        "style-fix",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-06-05T09:20:47.774Z"
+    },
+    {
+      "id": "bug-1064",
+      "timestamp": "2026-06-10T09:56:48.079Z",
+      "error_message": "Type error",
+      "file": "lib/manualBankAccounts.ts",
+      "root_cause": "Missing or incorrect type annotation",
+      "fix": "Added type assertion/annotation",
+      "tags": [
+        "auto-detected",
+        "type-fix",
+        "ts"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-06-10T09:56:48.079Z"
+    },
+    {
+      "id": "bug-1065",
+      "timestamp": "2026-06-10T09:56:52.229Z",
+      "error_message": "Type error",
+      "file": "lib/manualCreditCards.ts",
+      "root_cause": "Missing or incorrect type annotation",
+      "fix": "Added type assertion/annotation",
+      "tags": [
+        "auto-detected",
+        "type-fix",
+        "ts"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-06-10T09:56:52.229Z"
+    },
+    {
+      "id": "bug-1066",
+      "timestamp": "2026-06-10T09:56:56.923Z",
+      "error_message": "Type error",
+      "file": "lib/manualDebitCards.ts",
+      "root_cause": "Missing or incorrect type annotation",
+      "fix": "Added type assertion/annotation",
+      "tags": [
+        "auto-detected",
+        "type-fix",
+        "ts"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-06-10T09:56:56.923Z"
+    },
+    {
+      "id": "bug-1067",
+      "timestamp": "2026-06-10T09:58:18.028Z",
+      "error_message": "Wrong reference: parseFloat should be parseMoneyInput",
+      "file": "components/TransactionBottomSheet.tsx",
+      "root_cause": "Used \"parseFloat\" instead of \"parseMoneyInput\"",
+      "fix": "Changed parseFloat → parseMoneyInput",
+      "tags": [
+        "auto-detected",
+        "wrong-reference",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-06-10T09:58:18.028Z"
+    },
+    {
+      "id": "bug-1068",
+      "timestamp": "2026-06-10T09:58:20.327Z",
+      "error_message": "Incorrect value in code",
+      "file": "components/EditDebtModal.tsx",
+      "root_cause": "Had '../lib/webConfirm'",
+      "fix": "Changed to '../lib/parseMoneyInput'",
+      "tags": [
+        "auto-detected",
+        "wrong-value",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-06-10T09:58:20.327Z"
+    },
+    {
+      "id": "bug-1069",
+      "timestamp": "2026-06-10T09:58:20.375Z",
+      "error_message": "Wrong reference: parseFloat should be parseMoneyInput",
+      "file": "components/QuickExpenseModal.tsx",
+      "root_cause": "Used \"parseFloat\" instead of \"parseMoneyInput\"",
+      "fix": "Changed parseFloat → parseMoneyInput",
+      "tags": [
+        "auto-detected",
+        "wrong-reference",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-06-10T09:58:20.375Z"
+    },
+    {
+      "id": "bug-1070",
+      "timestamp": "2026-06-10T09:58:20.569Z",
+      "error_message": "Wrong reference: parseFloat should be parseMoneyInput",
+      "file": "components/SolonImpulseModal.tsx",
+      "root_cause": "Used \"parseFloat\" instead of \"parseMoneyInput\"",
+      "fix": "Changed parseFloat → parseMoneyInput",
+      "tags": [
+        "auto-detected",
+        "wrong-reference",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-06-10T09:58:20.569Z"
+    },
+    {
+      "id": "bug-1071",
+      "timestamp": "2026-06-10T09:58:20.978Z",
+      "error_message": "Wrong reference: parseFloat should be parseMoneyInput",
+      "file": "components/AddSavingsBottomSheet.tsx",
+      "root_cause": "Used \"parseFloat\" instead of \"parseMoneyInput\"",
+      "fix": "Changed parseFloat → parseMoneyInput",
+      "tags": [
+        "auto-detected",
+        "wrong-reference",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-06-10T09:58:20.978Z"
+    },
+    {
+      "id": "bug-1072",
+      "timestamp": "2026-06-10T09:58:21.402Z",
+      "error_message": "Wrong reference: parseFloat should be parseMoneyInput",
+      "file": "components/AddCashModal.tsx",
+      "root_cause": "Used \"parseFloat\" instead of \"parseMoneyInput\"",
+      "fix": "Changed parseFloat → parseMoneyInput",
+      "tags": [
+        "auto-detected",
+        "wrong-reference",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-06-10T09:58:21.402Z"
+    },
+    {
+      "id": "bug-1073",
+      "timestamp": "2026-06-10T09:58:21.796Z",
+      "error_message": "Incorrect value in code",
+      "file": "components/AddCashModal.tsx",
+      "root_cause": "Had '../lib/supabase'",
+      "fix": "Changed to '../lib/parseMoneyInput'",
+      "tags": [
+        "auto-detected",
+        "wrong-value",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-06-10T09:58:21.796Z"
+    },
+    {
+      "id": "bug-1074",
+      "timestamp": "2026-06-10T09:58:22.078Z",
+      "error_message": "Incorrect value in code",
+      "file": "components/SolonImpulseModal.tsx",
+      "root_cause": "Had '../lib/solon/useSolonPreCheck'",
+      "fix": "Changed to '../lib/parseMoneyInput'",
+      "tags": [
+        "auto-detected",
+        "wrong-value",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-06-10T09:58:22.078Z"
+    },
+    {
+      "id": "bug-1075",
+      "timestamp": "2026-06-10T09:58:22.274Z",
+      "error_message": "Wrong reference: parseFloat should be parseMoneyInput",
+      "file": "components/QuickSubscriptionModal.tsx",
+      "root_cause": "Used \"parseFloat\" instead of \"parseMoneyInput\"",
+      "fix": "Changed parseFloat → parseMoneyInput",
+      "tags": [
+        "auto-detected",
+        "wrong-reference",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-06-10T09:58:22.274Z"
+    },
+    {
+      "id": "bug-1076",
+      "timestamp": "2026-06-10T09:58:23.460Z",
+      "error_message": "Wrong reference: parseFloat should be parseMoneyInput",
+      "file": "components/EditDebtModal.tsx",
+      "root_cause": "Used \"parseFloat\" instead of \"parseMoneyInput\"",
+      "fix": "Changed parseFloat → parseMoneyInput",
+      "tags": [
+        "auto-detected",
+        "wrong-reference",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 3,
+      "last_seen": "2026-06-10T09:58:25.797Z"
+    },
+    {
+      "id": "bug-1077",
+      "timestamp": "2026-06-10T09:58:24.050Z",
+      "error_message": "Wrong reference: parseFloat should be parseMoneyInput",
+      "file": "components/GoalWithdrawModal.tsx",
+      "root_cause": "Used \"parseFloat\" instead of \"parseMoneyInput\"",
+      "fix": "Changed parseFloat → parseMoneyInput",
+      "tags": [
+        "auto-detected",
+        "wrong-reference",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-06-10T09:58:24.050Z"
+    },
+    {
+      "id": "bug-1078",
+      "timestamp": "2026-06-10T09:58:24.455Z",
+      "error_message": "Incorrect value in code",
+      "file": "components/PotBottomSheet.tsx",
+      "root_cause": "Had '../lib/analytics'",
+      "fix": "Changed to '../lib/parseMoneyInput'",
+      "tags": [
+        "auto-detected",
+        "wrong-value",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-06-10T09:58:24.455Z"
+    },
+    {
+      "id": "bug-1079",
+      "timestamp": "2026-06-10T09:58:25.318Z",
+      "error_message": "Wrong reference: parseFloat should be parseMoneyInput",
+      "file": "components/PotBottomSheet.tsx",
+      "root_cause": "Used \"parseFloat\" instead of \"parseMoneyInput\"",
+      "fix": "Changed parseFloat → parseMoneyInput",
+      "tags": [
+        "auto-detected",
+        "wrong-reference",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-06-10T09:58:25.318Z"
+    },
+    {
+      "id": "bug-1080",
+      "timestamp": "2026-06-10T09:58:25.460Z",
+      "error_message": "Wrong reference: parseFloat should be parseMoneyInput",
+      "file": "components/DebtBottomSheet.tsx",
+      "root_cause": "Used \"parseFloat\" instead of \"parseMoneyInput\"",
+      "fix": "Changed parseFloat → parseMoneyInput",
+      "tags": [
+        "auto-detected",
+        "wrong-reference",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 3,
+      "last_seen": "2026-06-10T09:58:27.983Z"
+    },
+    {
+      "id": "bug-1081",
+      "timestamp": "2026-06-10T09:58:29.544Z",
+      "error_message": "Incorrect value in code",
+      "file": "components/DebtBottomSheet.tsx",
+      "root_cause": "Had './KeyboardDoneBar'",
+      "fix": "Changed to '../lib/parseMoneyInput'",
+      "tags": [
+        "auto-detected",
+        "wrong-value",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-06-10T09:58:29.544Z"
+    },
+    {
+      "id": "bug-1082",
+      "timestamp": "2026-06-10T09:58:30.513Z",
+      "error_message": "Missing error handling in unknown",
+      "file": "supabase/functions/stripe-sync-transactions/index.ts",
+      "root_cause": "Code path had no error handling — exceptions would propagate uncaught",
+      "fix": "Added try/catch block",
+      "tags": [
+        "auto-detected",
+        "error-handling",
+        "ts"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-06-10T09:58:30.513Z"
+    },
+    {
+      "id": "bug-1083",
+      "timestamp": "2026-06-10T09:58:41.196Z",
+      "error_message": "Wrong reference: parseFloat should be parseMoneyInput",
+      "file": "components/SubGoalBottomSheet.tsx",
+      "root_cause": "Used \"parseFloat\" instead of \"parseMoneyInput\"",
+      "fix": "Changed parseFloat → parseMoneyInput",
+      "tags": [
+        "auto-detected",
+        "wrong-reference",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-06-10T09:58:41.196Z"
+    },
+    {
+      "id": "bug-1084",
+      "timestamp": "2026-06-10T09:58:45.082Z",
+      "error_message": "Wrong reference: parseFloat should be parseMoneyInput",
+      "file": "components/DebtPaymentSheet.tsx",
+      "root_cause": "Used \"parseFloat\" instead of \"parseMoneyInput\"",
+      "fix": "Changed parseFloat → parseMoneyInput",
+      "tags": [
+        "auto-detected",
+        "wrong-reference",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 2,
+      "last_seen": "2026-06-10T09:58:48.581Z"
+    },
+    {
+      "id": "bug-1085",
+      "timestamp": "2026-06-10T09:58:45.654Z",
+      "error_message": "Wrong reference: parseFloat should be parseMoneyInput",
+      "file": "components/SubscriptionCarousel.tsx",
+      "root_cause": "Used \"parseFloat\" instead of \"parseMoneyInput\"",
+      "fix": "Changed parseFloat → parseMoneyInput",
+      "tags": [
+        "auto-detected",
+        "wrong-reference",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 2,
+      "last_seen": "2026-06-10T09:58:47.083Z"
+    },
+    {
+      "id": "bug-1086",
+      "timestamp": "2026-06-10T09:58:46.804Z",
+      "error_message": "Wrong reference: parseFloat should be parseMoneyInput",
+      "file": "components/GoalBottomSheet.tsx",
+      "root_cause": "Used \"parseFloat\" instead of \"parseMoneyInput\"",
+      "fix": "Changed parseFloat → parseMoneyInput",
+      "tags": [
+        "auto-detected",
+        "wrong-reference",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-06-10T09:58:46.804Z"
+    },
+    {
+      "id": "bug-1087",
+      "timestamp": "2026-06-10T09:58:48.524Z",
+      "error_message": "Incorrect value in code",
+      "file": "components/GoalBottomSheet.tsx",
+      "root_cause": "Had '../lib/subscription'",
+      "fix": "Changed to '../lib/parseMoneyInput'",
+      "tags": [
+        "auto-detected",
+        "wrong-value",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-06-10T09:58:48.524Z"
+    },
+    {
+      "id": "bug-1088",
+      "timestamp": "2026-06-10T09:58:50.686Z",
+      "error_message": "Incorrect value in code",
+      "file": "components/EditWalletModal.tsx",
+      "root_cause": "Had './KeyboardDoneBar'",
+      "fix": "Changed to '../lib/parseMoneyInput'",
+      "tags": [
+        "auto-detected",
+        "wrong-value",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-06-10T09:58:50.686Z"
+    },
+    {
+      "id": "bug-1089",
+      "timestamp": "2026-06-10T09:58:52.527Z",
+      "error_message": "Incorrect value in code",
+      "file": "components/DebtPaymentSheet.tsx",
+      "root_cause": "Had '../lib/supabase'",
+      "fix": "Changed to '../lib/parseMoneyInput'",
+      "tags": [
+        "auto-detected",
+        "wrong-value",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-06-10T09:58:52.527Z"
+    },
+    {
+      "id": "bug-1090",
+      "timestamp": "2026-06-10T09:58:53.080Z",
+      "error_message": "Wrong reference: parseFloat should be parseMoneyInput",
+      "file": "components/SwipeQueue.tsx",
+      "root_cause": "Used \"parseFloat\" instead of \"parseMoneyInput\"",
+      "fix": "Changed parseFloat → parseMoneyInput",
+      "tags": [
+        "auto-detected",
+        "wrong-reference",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-06-10T09:58:53.080Z"
+    },
+    {
+      "id": "bug-1091",
+      "timestamp": "2026-06-10T09:58:53.797Z",
+      "error_message": "Wrong reference: parseFloat should be parseMoneyInput",
+      "file": "app/(tabs)/spending.tsx",
+      "root_cause": "Used \"parseFloat\" instead of \"parseMoneyInput\"",
+      "fix": "Changed parseFloat → parseMoneyInput",
+      "tags": [
+        "auto-detected",
+        "wrong-reference",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-06-10T09:58:53.797Z"
+    },
+    {
+      "id": "bug-1092",
+      "timestamp": "2026-06-10T09:58:54.475Z",
+      "error_message": "Incorrect value in code",
+      "file": "components/SwipeQueue.tsx",
+      "root_cause": "Had '../lib/supabase'",
+      "fix": "Changed to '../lib/parseMoneyInput'",
+      "tags": [
+        "auto-detected",
+        "wrong-value",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-06-10T09:58:54.475Z"
+    },
+    {
+      "id": "bug-1093",
+      "timestamp": "2026-06-10T09:58:54.511Z",
+      "error_message": "Wrong reference: parseFloat should be parseMoneyInput",
+      "file": "components/EditWalletModal.tsx",
+      "root_cause": "Used \"parseFloat\" instead of \"parseMoneyInput\"",
+      "fix": "Changed parseFloat → parseMoneyInput",
+      "tags": [
+        "auto-detected",
+        "wrong-reference",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-06-10T09:58:54.511Z"
+    },
+    {
+      "id": "bug-1094",
+      "timestamp": "2026-06-10T09:58:55.373Z",
+      "error_message": "Incorrect value in code",
+      "file": "app/(tabs)/spending.tsx",
+      "root_cause": "Had '../../lib/webConfirm'",
+      "fix": "Changed to '../../lib/parseMoneyInput'",
+      "tags": [
+        "auto-detected",
+        "wrong-value",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-06-10T09:58:55.373Z"
+    },
+    {
+      "id": "bug-1095",
+      "timestamp": "2026-06-10T09:58:57.104Z",
+      "error_message": "Incorrect value in code",
+      "file": "app/obligations.tsx",
+      "root_cause": "Had '../constants/Currencies'",
+      "fix": "Changed to '../lib/parseMoneyInput'",
+      "tags": [
+        "auto-detected",
+        "wrong-value",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-06-10T09:58:57.104Z"
+    },
+    {
+      "id": "bug-1096",
+      "timestamp": "2026-06-10T09:59:09.532Z",
+      "error_message": "Incorrect value in code",
+      "file": "app/split-bill/create.tsx",
+      "root_cause": "Had '../../lib/supabase'",
+      "fix": "Changed to '../../lib/parseMoneyInput'",
+      "tags": [
+        "auto-detected",
+        "wrong-value",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-06-10T09:59:09.532Z"
+    },
+    {
+      "id": "bug-1097",
+      "timestamp": "2026-06-10T09:59:12.581Z",
+      "error_message": "Wrong reference: parseFloat should be parseMoneyInput",
+      "file": "app/split-bill/create.tsx",
+      "root_cause": "Used \"parseFloat\" instead of \"parseMoneyInput\"",
+      "fix": "Changed parseFloat → parseMoneyInput",
+      "tags": [
+        "auto-detected",
+        "wrong-reference",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 3,
+      "last_seen": "2026-06-10T09:59:19.403Z"
+    },
+    {
+      "id": "bug-1098",
+      "timestamp": "2026-06-10T09:59:21.640Z",
+      "error_message": "Wrong reference: parseFloat should be parseMoneyInput",
+      "file": "app/(tabs)/goals/[id].tsx",
+      "root_cause": "Used \"parseFloat\" instead of \"parseMoneyInput\"",
+      "fix": "Changed parseFloat → parseMoneyInput",
+      "tags": [
+        "auto-detected",
+        "wrong-reference",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 4,
+      "last_seen": "2026-06-10T10:01:42.508Z"
+    },
+    {
+      "id": "bug-1099",
+      "timestamp": "2026-06-10T09:59:32.641Z",
+      "error_message": "Wrong reference: parseFloat should be parseMoneyInput",
+      "file": "app/(tabs)/goals/new.tsx",
+      "root_cause": "Used \"parseFloat\" instead of \"parseMoneyInput\"",
+      "fix": "Changed parseFloat → parseMoneyInput",
+      "tags": [
+        "auto-detected",
+        "wrong-reference",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-06-10T09:59:32.641Z"
+    },
+    {
+      "id": "bug-1100",
+      "timestamp": "2026-06-10T09:59:39.181Z",
+      "error_message": "Type error",
+      "file": "lib/subscription.ts",
+      "root_cause": "Missing or incorrect type annotation",
+      "fix": "Added type assertion/annotation",
+      "tags": [
+        "auto-detected",
+        "type-fix",
+        "ts"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-06-10T09:59:39.181Z"
+    },
+    {
+      "id": "bug-1101",
+      "timestamp": "2026-06-10T10:01:45.874Z",
+      "error_message": "Significant refactor of ",
+      "file": "components/EditBudgetModal.tsx",
+      "root_cause": "2 lines replaced/restructured",
+      "fix": "Rewrote 3→5 lines (2 removed)",
+      "tags": [
+        "auto-detected",
+        "refactor",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-06-10T10:01:45.874Z"
+    },
+    {
+      "id": "bug-1102",
+      "timestamp": "2026-06-10T10:01:47.843Z",
+      "error_message": "Significant refactor of ",
+      "file": "components/BudgetWidget.tsx",
+      "root_cause": "2 lines replaced/restructured",
+      "fix": "Rewrote 3→5 lines (2 removed)",
+      "tags": [
+        "auto-detected",
+        "refactor",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-06-10T10:01:47.843Z"
+    },
+    {
+      "id": "bug-1103",
+      "timestamp": "2026-06-10T10:18:20.581Z",
+      "error_message": "Missing error handling in unknown",
+      "file": "app/_layout.tsx",
+      "root_cause": "Code path had no error handling — exceptions would propagate uncaught",
+      "fix": "Added try/catch block",
+      "tags": [
+        "auto-detected",
+        "error-handling",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-06-10T10:18:20.581Z"
+    },
+    {
+      "id": "bug-1104",
+      "timestamp": "2026-06-10T10:18:24.154Z",
+      "error_message": "Type error",
+      "file": "context/AuthContext.tsx",
+      "root_cause": "Missing or incorrect type annotation",
+      "fix": "Added type assertion/annotation",
+      "tags": [
+        "auto-detected",
+        "type-fix",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-06-10T10:18:24.154Z"
+    },
+    {
+      "id": "bug-1105",
+      "timestamp": "2026-06-10T10:18:32.003Z",
+      "error_message": "Incorrect value in code",
+      "file": "app/(auth)/_layout.tsx",
+      "root_cause": "Had \"onboarding\"",
+      "fix": "Changed to \"reset-password\"",
+      "tags": [
+        "auto-detected",
+        "wrong-value",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-06-10T10:18:32.003Z"
+    },
+    {
+      "id": "bug-1106",
+      "timestamp": "2026-06-10T10:19:11.541Z",
+      "error_message": "Incorrect value in code",
+      "file": "supabase/functions/calculate-debt-payoff/index.ts",
+      "root_cause": "Had 'https://esm.sh/@supabase/supabase-js@2'",
+      "fix": "Changed to '../_shared/auth.ts'",
+      "tags": [
+        "auto-detected",
+        "wrong-value",
+        "ts"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-06-10T10:19:11.541Z"
+    },
+    {
+      "id": "bug-1107",
+      "timestamp": "2026-06-10T10:19:22.858Z",
+      "error_message": "Missing error handling in unknown",
+      "file": "supabase/functions/calculate-debt-payoff/index.ts",
+      "root_cause": "Code path had no error handling — exceptions would propagate uncaught",
+      "fix": "Added try/catch block",
+      "tags": [
+        "auto-detected",
+        "error-handling",
+        "ts"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-06-10T10:19:22.858Z"
+    },
+    {
+      "id": "bug-1108",
+      "timestamp": "2026-06-10T10:19:34.929Z",
+      "error_message": "Type error",
+      "file": "supabase/functions/gemini-proxy/index.ts",
+      "root_cause": "Missing or incorrect type annotation",
+      "fix": "Added type assertion/annotation",
+      "tags": [
+        "auto-detected",
+        "type-fix",
+        "ts"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-06-10T10:19:34.929Z"
+    },
+    {
+      "id": "bug-1109",
+      "timestamp": "2026-06-10T10:39:15.633Z",
+      "error_message": "Significant refactor of ",
+      "file": "context/NetworkContext.tsx",
+      "root_cause": "2 lines replaced/restructured",
+      "fix": "Rewrote 12→21 lines (2 removed)",
+      "tags": [
+        "auto-detected",
+        "refactor",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-06-10T10:39:15.633Z"
+    },
+    {
+      "id": "bug-1110",
+      "timestamp": "2026-06-10T10:39:24.066Z",
+      "error_message": "Null/undefined access in ",
+      "file": "supabase/functions/revenuecat-webhook/index.ts",
+      "root_cause": "Property access on potentially null/undefined value",
+      "fix": "Added null safety (optional chaining or null check)",
+      "tags": [
+        "auto-detected",
+        "null-safety",
+        "ts"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-06-10T10:39:24.066Z"
+    },
+    {
+      "id": "bug-1111",
+      "timestamp": "2026-06-10T10:40:41.957Z",
+      "error_message": "Type error",
+      "file": "supabase/functions/gemini-proxy/index.ts",
+      "root_cause": "Missing or incorrect type annotation",
+      "fix": "Added type assertion/annotation | Also: const model = genAI.getGenerativeModel({; model: DEFAULT_GEMINI_MODEL, | Also: generationConfig: {; maxOutputTokens: 8192,",
+      "tags": [
+        "auto-detected",
+        "type-fix",
+        "ts"
+      ],
+      "related_bugs": [],
+      "occurrences": 4,
+      "last_seen": "2026-06-10T10:40:55.339Z"
+    },
+    {
+      "id": "bug-1112",
+      "timestamp": "2026-06-10T10:41:21.483Z",
+      "error_message": "Significant refactor of ",
+      "file": "supabase/functions/splitbill-respond/index.ts",
+      "root_cause": "5 lines replaced/restructured",
+      "fix": "Rewrote 9→15 lines (5 removed)",
+      "tags": [
+        "auto-detected",
+        "refactor",
+        "ts"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-06-10T10:41:21.483Z"
+    },
+    {
+      "id": "bug-1113",
+      "timestamp": "2026-06-10T15:07:26.752Z",
+      "error_message": "Null/undefined access in ",
+      "file": "supabase/functions/gemini-proxy/index.ts",
+      "root_cause": "Property access on potentially null/undefined value",
+      "fix": "Added null safety (optional chaining or null check)",
+      "tags": [
+        "auto-detected",
+        "null-safety",
+        "ts"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-06-10T15:07:26.752Z"
+    },
+    {
+      "id": "bug-1114",
+      "timestamp": "2026-06-10T15:11:29.775Z",
+      "error_message": "Incorrect value in code",
+      "file": "lib/proFeatures.ts",
+      "root_cause": "Had 'insights'",
+      "fix": "Changed to 'scanReceipts'",
+      "tags": [
+        "auto-detected",
+        "wrong-value",
+        "ts"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-06-10T15:11:29.775Z"
+    },
+    {
+      "id": "bug-1115",
+      "timestamp": "2026-06-10T15:11:56.292Z",
+      "error_message": "Type error",
+      "file": "app/(tabs)/index.tsx",
+      "root_cause": "Missing or incorrect type annotation",
+      "fix": "Added type assertion/annotation",
+      "tags": [
+        "auto-detected",
+        "type-fix",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-06-10T15:11:56.292Z"
+    },
+    {
+      "id": "bug-1116",
+      "timestamp": "2026-06-10T16:28:38.715Z",
+      "error_message": "Missing error handling in unknown",
+      "file": "lib/notificationService.ts",
+      "root_cause": "Code path had no error handling — exceptions would propagate uncaught",
+      "fix": "Added try/catch block",
+      "tags": [
+        "auto-detected",
+        "error-handling",
+        "ts"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-06-10T16:28:38.715Z"
+    },
+    {
+      "id": "bug-1117",
+      "timestamp": "2026-06-10T16:28:49.486Z",
+      "error_message": "CSS fix: stashai",
+      "file": "app/_layout.tsx",
+      "root_cause": "stashai: ///obligations').catch(() => { → ///scan-expenses').catch(() => {",
+      "fix": "Changed stashai: ///obligations').catch(() => { → ///scan-expenses').catch(() => {",
+      "tags": [
+        "auto-detected",
+        "style-fix",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-06-10T16:28:49.486Z"
+    },
+    {
+      "id": "bug-1118",
+      "timestamp": "2026-06-10T16:29:11.183Z",
+      "error_message": "Type error",
+      "file": "components/TransactionBottomSheet.tsx",
+      "root_cause": "Missing or incorrect type annotation",
+      "fix": "Added type assertion/annotation",
+      "tags": [
+        "auto-detected",
+        "type-fix",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-06-10T16:29:11.183Z"
+    },
+    {
+      "id": "bug-1119",
+      "timestamp": "2026-06-10T16:29:45.680Z",
+      "error_message": "Incorrect value in code",
+      "file": "components/TransactionBottomSheet.tsx",
+      "root_cause": "Had '../lib/subscriptionDetector'",
+      "fix": "Changed to '../lib/accountOptions'",
+      "tags": [
+        "auto-detected",
+        "wrong-value",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-06-10T16:29:45.680Z"
+    },
+    {
+      "id": "bug-1120",
+      "timestamp": "2026-06-10T16:29:48.705Z",
+      "error_message": "Significant refactor of ",
+      "file": "components/TransactionBottomSheet.tsx",
+      "root_cause": "15 lines replaced/restructured",
+      "fix": "Rewrote 19→3 lines (15 removed)",
+      "tags": [
+        "auto-detected",
+        "refactor",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-06-10T16:29:48.705Z"
+    },
+    {
+      "id": "bug-1121",
+      "timestamp": "2026-06-10T16:30:04.431Z",
+      "error_message": "Significant refactor of ",
+      "file": "app/scan-expenses.tsx",
+      "root_cause": "10 lines replaced/restructured",
+      "fix": "Rewrote 12→5 lines (10 removed)",
+      "tags": [
+        "auto-detected",
+        "refactor",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-06-10T16:30:04.431Z"
+    },
+    {
+      "id": "bug-1122",
+      "timestamp": "2026-06-10T16:30:26.320Z",
+      "error_message": "Significant refactor of ",
+      "file": "components/QuickExpenseModal.tsx",
+      "root_cause": "2 lines replaced/restructured",
+      "fix": "Rewrote 10→15 lines (2 removed)",
+      "tags": [
+        "auto-detected",
+        "refactor",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-06-10T16:30:26.320Z"
+    },
+    {
+      "id": "bug-1123",
+      "timestamp": "2026-06-10T16:30:35.526Z",
+      "error_message": "Missing await",
+      "file": "components/QuickExpenseModal.tsx",
+      "root_cause": "Async call without await — returned Promise instead of value",
+      "fix": "Added await to async call",
+      "tags": [
+        "auto-detected",
+        "async-fix",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-06-10T16:30:35.526Z"
+    },
+    {
+      "id": "bug-1124",
+      "timestamp": "2026-06-10T16:30:49.110Z",
+      "error_message": "CSS fix: merchant",
+      "file": "components/QuickExpenseModal.tsx",
+      "root_cause": "merchant: merchant.trim(), amount, category → merchant.trim(), amount, category, bankAccountId: selectedBankAccountId",
+      "fix": "Changed merchant: merchant.trim(), amount, category → merchant.trim(), amount, category, bankAccountId: selectedBankAccountId",
+      "tags": [
+        "auto-detected",
+        "style-fix",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 2,
+      "last_seen": "2026-06-10T16:31:22.842Z"
+    },
+    {
+      "id": "bug-1125",
+      "timestamp": "2026-06-10T16:30:56.559Z",
+      "error_message": "Type error",
+      "file": "components/QuickExpenseModal.tsx",
+      "root_cause": "Missing or incorrect type annotation",
+      "fix": "Added type assertion/annotation | Also: {/* Screenshot-scan tip — shows once, suggests scanning a; whole day instead of typing entries one by one. */} | Also: {/* Pay from — wallet or a linked/manual account, matching; the Add Transaction sheet so both surfaces can spend",
+      "tags": [
+        "auto-detected",
+        "type-fix",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 3,
+      "last_seen": "2026-06-10T16:31:16.274Z"
+    },
+    {
+      "id": "bug-1126",
+      "timestamp": "2026-06-10T16:31:42.848Z",
+      "error_message": "Wrong return value",
+      "file": "lib/scanTransactions.ts",
+      "root_cause": "Was returning: { inserted, failed, walletDelta };",
+      "fix": "Now returns: { inserted, failed, walletDelta, savedRows };",
+      "tags": [
+        "auto-detected",
+        "return-value",
+        "ts"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-06-10T16:31:42.848Z"
+    },
+    {
+      "id": "bug-1127",
+      "timestamp": "2026-06-10T16:32:08.679Z",
+      "error_message": "Type error",
+      "file": "app/scan-expenses.tsx",
+      "root_cause": "Missing or incorrect type annotation",
+      "fix": "Added type assertion/annotation",
+      "tags": [
+        "auto-detected",
+        "type-fix",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-06-10T16:32:08.679Z"
+    },
+    {
+      "id": "bug-1128",
+      "timestamp": "2026-06-10T16:40:05.817Z",
+      "error_message": "Significant refactor of ",
+      "file": "supabase/migrations/20260610100000_add_income_to_account_rpc.sql",
+      "root_cause": "3 lines replaced/restructured",
+      "fix": "Rewrote 6→9 lines (3 removed)",
+      "tags": [
+        "auto-detected",
+        "refactor",
+        "sql"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-06-10T16:40:05.817Z"
+    },
+    {
+      "id": "bug-1129",
+      "timestamp": "2026-06-10T16:40:57.280Z",
+      "error_message": "Null/undefined access in ",
+      "file": "components/AddCashModal.tsx",
+      "root_cause": "Property access on potentially null/undefined value",
+      "fix": "Added null safety (optional chaining or null check) | Also: if (moveToPot && !selectedAccountId && !selectedPot) {; // Source is optional — \"Income\" is a fine label when you ju",
+      "tags": [
+        "auto-detected",
+        "null-safety",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 2,
+      "last_seen": "2026-06-10T16:41:24.787Z"
+    },
+    {
+      "id": "bug-1130",
+      "timestamp": "2026-06-10T16:41:50.702Z",
+      "error_message": "Missing error handling in unknown",
+      "file": "components/AddCashModal.tsx",
+      "root_cause": "Code path had no error handling — exceptions would propagate uncaught",
+      "fix": "Added try/catch block",
+      "tags": [
+        "auto-detected",
+        "error-handling",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-06-10T16:41:50.702Z"
+    },
+    {
+      "id": "bug-1131",
+      "timestamp": "2026-06-10T16:42:16.196Z",
+      "error_message": "Type error",
+      "file": "app/(tabs)/profile.tsx",
+      "root_cause": "Missing or incorrect type annotation",
+      "fix": "Added type assertion/annotation",
+      "tags": [
+        "auto-detected",
+        "type-fix",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-06-10T16:42:16.196Z"
+    },
+    {
+      "id": "bug-1132",
+      "timestamp": "2026-06-10T16:42:55.344Z",
+      "error_message": "CSS fix: color, fontSize, fontFamily",
+      "file": "app/(tabs)/profile.tsx",
+      "root_cause": "color: '#000', → '#064E3B',; fontSize: 16, → 12,; fontFamily: 'Inter_700Bold', → 'Inter_500Medium',",
+      "fix": "Changed color: '#000', → '#064E3B',; fontSize: 16, → 12,; fontFamily: 'Inter_700Bold', → 'Inter_500Medium',",
+      "tags": [
+        "auto-detected",
+        "style-fix",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-06-10T16:42:55.344Z"
+    },
+    {
+      "id": "bug-1133",
+      "timestamp": "2026-06-10T16:56:42.872Z",
+      "error_message": "Significant refactor of ",
+      "file": "app/goal-chat/[id].tsx",
+      "root_cause": "4 lines replaced/restructured",
+      "fix": "Rewrote 9→12 lines (4 removed)",
+      "tags": [
+        "auto-detected",
+        "refactor",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-06-10T16:56:42.872Z"
+    },
+    {
+      "id": "bug-1134",
+      "timestamp": "2026-06-10T16:56:45.304Z",
+      "error_message": "Incorrect value in code",
+      "file": "app/goal-chat/[id].tsx",
+      "root_cause": "Had 'row'",
+      "fix": "Changed to '700'",
+      "tags": [
+        "auto-detected",
+        "wrong-value",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-06-10T16:56:45.304Z"
+    },
+    {
+      "id": "bug-1135",
+      "timestamp": "2026-06-10T16:57:00.364Z",
+      "error_message": "Significant refactor of ",
+      "file": "supabase/functions/gemini-proxy/index.ts",
+      "root_cause": "4 lines replaced/restructured",
+      "fix": "Rewrote 8→11 lines (4 removed)",
+      "tags": [
+        "auto-detected",
+        "refactor",
+        "ts"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-06-10T16:57:00.364Z"
+    },
+    {
+      "id": "bug-1136",
+      "timestamp": "2026-06-10T17:18:07.347Z",
+      "error_message": "CSS fix: mentionName, mentionHandle, mentionHint",
+      "file": "app/goal-chat/[id].tsx",
+      "root_cause": "mentionName: { color: C.onSurface, fontSize: 15, fontWeight: '700' → { color: C.onSurface, fontSize: 15, fontWeight: '700', fontFamily: 'Inter_700Bold'; mentionHandle: { color: C.muted, fontSize: 12, fontWeight: '500' → { color: C.muted, fontSize: 12, fontWeight: '500', fontFamily: 'Inter_500Medium'; mentionHint: { color: C.muted, fontSize: 12, marginTop: 2 → { color: C.muted, fontSize: 12, fontFamily: 'Inter_400Regular'",
+      "fix": "Changed mentionName: { color: C.onSurface, fontSize: 15, fontWeight: '700' → { color: C.onSurface, fontSize: 15, fontWeight: '700', fontFamily: 'Inter_700Bold'; mentionHandle: { color: C.muted, fontSize: 12, fontWeight: '500' → { color: C.muted, fontSize: 12, fontWeight: '500', fontFamily: 'Inter_500Medium'; mentionHint: { color: C.muted, fontSize: 12, marginTop: 2 → { color: C.muted, fontSize: 12, fontFamily: 'Inter_400Regular'",
+      "tags": [
+        "auto-detected",
+        "style-fix",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-06-10T17:18:07.347Z"
+    },
+    {
+      "id": "bug-1137",
+      "timestamp": "2026-06-10T17:36:33.530Z",
+      "error_message": "Significant refactor of ",
+      "file": "app/goal-chat/[id].tsx",
+      "root_cause": "19 lines replaced/restructured",
+      "fix": "Rewrote 20→7 lines (19 removed) | Also: mentionAvatar: {; width: 32,",
+      "tags": [
+        "auto-detected",
+        "refactor",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 2,
+      "last_seen": "2026-06-10T17:36:36.926Z"
+    },
+    {
+      "id": "bug-1138",
+      "timestamp": "2026-06-10T17:36:48.835Z",
+      "error_message": "CSS fix: paddingHorizontal, paddingVertical",
+      "file": "app/goal-chat/[id].tsx",
+      "root_cause": "paddingHorizontal: 12, → 14,; paddingVertical: 10, → 12,",
+      "fix": "Changed paddingHorizontal: 12, → 14,; paddingVertical: 10, → 12,",
+      "tags": [
+        "auto-detected",
+        "style-fix",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-06-10T17:36:48.835Z"
+    },
+    {
+      "id": "bug-1139",
+      "timestamp": "2026-06-10T17:37:21.336Z",
+      "error_message": "Incorrect value in code",
+      "file": "../../../.claude/projects/-Users-ammad-Downloads-Projects-STASH-AI-main/memory/project_chat_fixes_2026-06-10.md",
+      "root_cause": "Had `alignItems:'",
+      "fix": "Changed to '\\n'",
+      "tags": [
+        "auto-detected",
+        "wrong-value",
+        "md"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-06-10T17:37:21.336Z"
+    },
+    {
+      "id": "bug-1140",
+      "timestamp": "2026-06-10T17:57:52.264Z",
+      "error_message": "Missing error handling in unknown",
+      "file": "constants/Currencies.ts",
+      "root_cause": "Code path had no error handling — exceptions would propagate uncaught",
+      "fix": "Added try/catch block",
+      "tags": [
+        "auto-detected",
+        "error-handling",
+        "ts"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-06-10T17:57:52.264Z"
+    },
+    {
+      "id": "bug-1141",
+      "timestamp": "2026-06-10T17:58:43.424Z",
+      "error_message": "Null/undefined access in ",
+      "file": "components/SubscriptionCarousel.tsx",
+      "root_cause": "Property access on potentially null/undefined value",
+      "fix": "Added null safety (optional chaining or null check) | Also: {/* Store-billed rows keep their own currency —; show its code so editing ₦9,900 doesn't look",
+      "tags": [
+        "auto-detected",
+        "null-safety",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 2,
+      "last_seen": "2026-06-10T17:59:46.837Z"
+    },
+    {
+      "id": "bug-1142",
+      "timestamp": "2026-06-10T18:09:08.737Z",
+      "error_message": "Null/undefined access in ",
+      "file": "supabase/functions/notify-goal-chat-message/index.ts",
+      "root_cause": "Property access on potentially null/undefined value",
+      "fix": "Added null safety (optional chaining or null check)",
+      "tags": [
+        "auto-detected",
+        "null-safety",
+        "ts"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-06-10T18:09:08.737Z"
+    },
+    {
+      "id": "bug-1143",
+      "timestamp": "2026-06-10T18:14:20.194Z",
+      "error_message": "Significant refactor of ",
+      "file": "supabase/functions/gemini-proxy/index.ts",
+      "root_cause": "15 lines replaced/restructured",
+      "fix": "Rewrote 37→56 lines (15 removed)",
+      "tags": [
+        "auto-detected",
+        "refactor",
+        "ts"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-06-10T18:14:20.194Z"
+    },
+    {
+      "id": "bug-1144",
+      "timestamp": "2026-06-10T18:14:46.709Z",
+      "error_message": "Null/undefined access in ",
+      "file": "lib/gemini_v2.ts",
+      "root_cause": "Property access on potentially null/undefined value",
+      "fix": "Added null safety (optional chaining or null check)",
+      "tags": [
+        "auto-detected",
+        "null-safety",
+        "ts"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-06-10T18:14:46.709Z"
+    },
+    {
+      "id": "bug-1145",
+      "timestamp": "2026-06-10T18:16:25.252Z",
+      "error_message": "Null/undefined access in ",
+      "file": "app/(tabs)/audit.tsx",
+      "root_cause": "Property access on potentially null/undefined value",
+      "fix": "Added null safety (optional chaining or null check)",
+      "tags": [
+        "auto-detected",
+        "null-safety",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-06-10T18:16:25.253Z"
+    },
+    {
+      "id": "bug-1146",
+      "timestamp": "2026-06-10T18:16:41.713Z",
+      "error_message": "CSS fix: opacity",
+      "file": "app/(tabs)/audit.tsx",
+      "root_cause": "opacity: pulseAnim, width: '60%' → pulseAnim",
+      "fix": "Changed opacity: pulseAnim, width: '60%' → pulseAnim",
+      "tags": [
+        "auto-detected",
+        "style-fix",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-06-10T18:16:41.713Z"
+    },
+    {
+      "id": "bug-1147",
+      "timestamp": "2026-06-10T18:16:55.535Z",
+      "error_message": "Significant refactor of ",
+      "file": "app/(tabs)/audit.tsx",
+      "root_cause": "9 lines replaced/restructured",
+      "fix": "Rewrote 20→52 lines (9 removed)",
+      "tags": [
+        "auto-detected",
+        "refactor",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-06-10T18:16:55.535Z"
+    },
+    {
+      "id": "bug-1148",
+      "timestamp": "2026-06-10T18:32:38.800Z",
+      "error_message": "Type error",
+      "file": "hooks/useDashboardData.ts",
+      "root_cause": "Missing or incorrect type annotation",
+      "fix": "Added type assertion/annotation",
+      "tags": [
+        "auto-detected",
+        "type-fix",
+        "ts"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-06-10T18:32:38.800Z"
+    },
+    {
+      "id": "bug-1149",
+      "timestamp": "2026-06-10T18:32:52.400Z",
+      "error_message": "Incorrect value in code",
+      "file": "hooks/useDashboardData.ts",
+      "root_cause": "Had '../lib/demoData'",
+      "fix": "Changed to '../lib/budgetPeriod'",
+      "tags": [
+        "auto-detected",
+        "wrong-value",
+        "ts"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-06-10T18:32:52.400Z"
+    },
+    {
+      "id": "bug-1150",
+      "timestamp": "2026-06-10T22:34:13.285Z",
+      "error_message": "Significant refactor of ",
+      "file": "components/onboarding/OnboardingFlow.tsx",
+      "root_cause": "14 lines replaced/restructured",
+      "fix": "Rewrote 40→25 lines (14 removed)",
+      "tags": [
+        "auto-detected",
+        "refactor",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-06-10T22:34:13.285Z"
+    },
+    {
+      "id": "bug-1151",
+      "timestamp": "2026-06-10T22:34:25.125Z",
+      "error_message": "Wrong reference: Animated should be BuildingFinancialDNA",
+      "file": "components/onboarding/OnboardingFlow.tsx",
+      "root_cause": "Used \"Animated\" instead of \"BuildingFinancialDNA\"",
+      "fix": "Changed Animated → BuildingFinancialDNA",
+      "tags": [
+        "auto-detected",
+        "wrong-reference",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-06-10T22:34:25.125Z"
+    },
+    {
+      "id": "bug-1152",
+      "timestamp": "2026-06-10T22:40:00.734Z",
+      "error_message": "Significant refactor of ",
+      "file": "app/scan-expenses.tsx",
+      "root_cause": "4 lines replaced/restructured",
+      "fix": "Rewrote 7→13 lines (4 removed)",
+      "tags": [
+        "auto-detected",
+        "refactor",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-06-10T22:40:00.734Z"
+    },
+    {
+      "id": "bug-1153",
+      "timestamp": "2026-06-10T22:41:22.023Z",
+      "error_message": "Incorrect value in code",
+      "file": "app/assistant/[id].tsx",
+      "root_cause": "Had '../../components/TypingDots'",
+      "fix": "Changed to '../../components/animations/AiThinkingDots'",
+      "tags": [
+        "auto-detected",
+        "wrong-value",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-06-10T22:41:22.023Z"
+    },
+    {
+      "id": "bug-1154",
+      "timestamp": "2026-06-10T22:46:11.183Z",
+      "error_message": "Significant refactor of ",
+      "file": "app/(tabs)/audit.tsx",
+      "root_cause": "13 lines replaced/restructured",
+      "fix": "Rewrote 16→6 lines (13 removed)",
+      "tags": [
+        "auto-detected",
+        "refactor",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-06-10T22:46:11.183Z"
+    },
+    {
+      "id": "bug-1155",
+      "timestamp": "2026-06-10T22:48:37.833Z",
+      "error_message": "Significant refactor of ",
+      "file": "components/SimulationScreen.tsx",
+      "root_cause": "9 lines replaced/restructured",
+      "fix": "Rewrote 19→12 lines (9 removed)",
+      "tags": [
+        "auto-detected",
+        "refactor",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-06-10T22:48:37.833Z"
+    },
+    {
+      "id": "bug-1156",
+      "timestamp": "2026-06-10T22:48:56.138Z",
+      "error_message": "CSS fix: marginTop, gap",
+      "file": "components/SimulationScreen.tsx",
+      "root_cause": "marginTop: 40, → 8,; gap: 16, → 12,",
+      "fix": "Changed marginTop: 40, → 8,; gap: 16, → 12,",
+      "tags": [
+        "auto-detected",
+        "style-fix",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-06-10T22:48:56.138Z"
+    },
+    {
+      "id": "bug-1157",
+      "timestamp": "2026-06-10T22:53:10.011Z",
+      "error_message": "Significant refactor of ",
+      "file": "components/PaydaySuccessModal.tsx",
+      "root_cause": "14 lines replaced/restructured",
+      "fix": "Rewrote 23→11 lines (14 removed)",
+      "tags": [
+        "auto-detected",
+        "refactor",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-06-10T22:53:10.011Z"
+    },
+    {
+      "id": "bug-1158",
+      "timestamp": "2026-06-10T22:53:26.848Z",
+      "error_message": "CSS fix: width, height, marginBottom",
+      "file": "components/PaydaySuccessModal.tsx",
+      "root_cause": "width: '100%', → 300,; height: '100%', → 280,; marginBottom: 16, → 4,",
+      "fix": "Changed width: '100%', → 300,; height: '100%', → 280,; marginBottom: 16, → 4,",
+      "tags": [
+        "auto-detected",
+        "style-fix",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 2,
+      "last_seen": "2026-06-10T22:53:39.542Z"
+    },
+    {
+      "id": "bug-1159",
+      "timestamp": "2026-06-10T22:53:38.005Z",
+      "error_message": "Incorrect value in code",
+      "file": "components/animations/PaydayReveal.tsx",
+      "root_cause": "Had 'absolute'",
+      "fix": "Changed to 'center'",
+      "tags": [
+        "auto-detected",
+        "wrong-value",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-06-10T22:53:38.005Z"
+    },
+    {
+      "id": "bug-1160",
+      "timestamp": "2026-06-10T22:55:10.285Z",
+      "error_message": "Significant refactor of ",
+      "file": "../../../.claude/projects/-Users-ammad-Downloads-Projects-STASH-AI-main/memory/project_claude_design_animations_2026-06-10.md",
+      "root_cause": "3 lines replaced/restructured",
+      "fix": "Rewrote 4→19 lines (3 removed)",
+      "tags": [
+        "auto-detected",
+        "refactor",
+        "md"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-06-10T22:55:10.285Z"
+    },
+    {
+      "id": "bug-1161",
+      "timestamp": "2026-06-10T22:56:26.716Z",
+      "error_message": "Null/undefined access in ",
+      "file": "components/AddCashModal.tsx",
+      "root_cause": "Property access on potentially null/undefined value",
+      "fix": "Added null safety (optional chaining or null check)",
+      "tags": [
+        "auto-detected",
+        "null-safety",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-06-10T22:56:26.716Z"
+    },
+    {
+      "id": "bug-1162",
+      "timestamp": "2026-06-10T22:56:35.363Z",
+      "error_message": "Type error",
+      "file": "components/AddCashModal.tsx",
+      "root_cause": "Missing or incorrect type annotation",
+      "fix": "Added type assertion/annotation",
+      "tags": [
+        "auto-detected",
+        "type-fix",
+        "tsx"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-06-10T22:56:35.363Z"
+    },
+    {
+      "id": "bug-1163",
+      "timestamp": "2026-06-10T23:12:25.012Z",
+      "error_message": "Wrong reference: obsidian should be cursor",
+      "file": ".gitignore",
+      "root_cause": "Used \"obsidian\" instead of \"cursor\"",
+      "fix": "Changed obsidian → cursor",
+      "tags": [
+        "auto-detected",
+        "wrong-reference",
+        "unknown"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-06-10T23:12:25.012Z"
     }
   ]
 }
