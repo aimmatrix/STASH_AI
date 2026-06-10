@@ -967,6 +967,8 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                 savings: { amount: budgetToSave.savings.amount, percentage: budgetToSave.savings.percentage, breakdown: budgetToSave.savings.breakdown },
             } : undefined;
 
+            const regionCode = regionCodeForCurrency(formData.currency_code);
+
             const { error: profileError } = await supabase
                 .from('profiles')
                 .update({
@@ -980,6 +982,12 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                         : (formData.next_payday instanceof Date
                             ? formData.next_payday.getDate()
                             : new Date(formData.next_payday).getDate()),
+                    // UK/EU salaried payrolls pay early when payday lands on a
+                    // weekend/holiday; without this flag, safe-to-spend assumes the
+                    // nominal date and miscounts the days until money arrives.
+                    // Onboarding doesn't ask, so derive the regional default here —
+                    // the Profile → Income "Only on Working Days" toggle overrides it.
+                    working_days_only: isIrregular ? false : (regionCode === 'GB' || regionCode === 'EU'),
                     stretch_horizon_days: formData.stretch_horizon_days ?? 30,
                     manual_wallet_balance: currentBalance,
                     primary_goal,
@@ -987,7 +995,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                     currency_symbol: formData.currency_symbol,
                     // Persist the tax jurisdiction derived from the chosen currency so the
                     // tax card resolves to the right region (or hides) from first launch.
-                    region_code: regionCodeForCurrency(formData.currency_code),
+                    region_code: regionCode,
                     region_source: 'user_selected',
                     region_updated_at: new Date().toISOString(),
                     has_completed_onboarding: true,
