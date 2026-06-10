@@ -1126,6 +1126,25 @@ export default function Profile() {
                         </View>
                     </View>
 
+                    {/* Irregular earners log money as it lands — one tap from
+                        the place they already come to manage income. Opens the
+                        same Add Cash sheet as Found Money & Gifts. */}
+                    {isIrregularFrequency(payFrequency) && (
+                        <Pressable
+                            style={styles.gotPaidBtn}
+                            onPress={() => setAddCashModalVisible(true)}
+                            accessible={true}
+                            accessibilityRole="button"
+                            accessibilityLabel="Log a payment you just received"
+                        >
+                            <Plus size={18} color="#000" />
+                            <View style={{ flex: 1 }}>
+                                <Text style={styles.gotPaidBtnText}>I just got paid</Text>
+                                <Text style={styles.gotPaidBtnHint}>Log it in seconds — straight to your wallet or bank</Text>
+                            </View>
+                        </Pressable>
+                    )}
+
                     {/* Amount Input — label + placeholder change for irregular users */}
                     <View style={styles.inputGroup}>
                         <Text style={styles.label}>
@@ -2335,6 +2354,28 @@ const styles = StyleSheet.create({
         fontSize: 16,
         fontWeight: '700',
         fontFamily: 'Inter_700Bold',
+    },
+    gotPaidBtn: {
+        backgroundColor: '#10B981',
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 10,
+        paddingVertical: 14,
+        paddingHorizontal: 16,
+        borderRadius: 12,
+        marginBottom: 4,
+    },
+    gotPaidBtnText: {
+        color: '#000',
+        fontSize: 15,
+        fontWeight: '700',
+        fontFamily: 'Inter_700Bold',
+    },
+    gotPaidBtnHint: {
+        color: '#064E3B',
+        fontSize: 12,
+        fontFamily: 'Inter_500Medium',
+        marginTop: 1,
     },
     frequencyRow: {
         flexDirection: 'row',

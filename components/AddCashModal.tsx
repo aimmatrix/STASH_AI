@@ -5,7 +5,11 @@ import { ActivityIndicator, FlatList, Keyboard, KeyboardAvoidingView, Modal, Pla
 import { Text } from './Text';
 import { KeyboardDoneBar } from './KeyboardDoneBar';
 import { useAuth } from '../context/AuthContext';
+import { accountDisplayLabel, fetchBankAccountOptions, type BankAccountOption } from '../lib/accountOptions';
+import { parseMoneyInput } from '../lib/parseMoneyInput';
 import { supabase } from '../lib/supabase';
+import { AddCashReveal } from './animations/AddCashReveal';
+import { PotLockedReveal } from './animations/PotLockedReveal';
 
 interface AddCashModalProps {
     visible: boolean;
@@ -32,14 +36,28 @@ export function AddCashModal({ visible, onClose, currencySymbol, onSuccess }: Ad
     const [selectedPot, setSelectedPot] = useState<Pot | null>(null);
     const [potDropdownVisible, setPotDropdownVisible] = useState(false);
     const [, setKeyboardVisible] = useState(false);
+    // Destination: null = manual wallet, otherwise a bank_accounts.id.
+    // Credit cards are excluded — their balance_minor is debt owed, so a
+    // deposit means a payment, which is the debt flow's job.
+    const [bankAccounts, setBankAccounts] = useState<BankAccountOption[]>([]);
+    const [selectedAccountId, setSelectedAccountId] = useState<string | null>(null);
+    // Brief success animation (B10 coin-into-pocket / B11 pot lock) before close.
+    const [success, setSuccess] = useState<{ kind: 'cash' | 'pot'; amountLabel: string; destinationLabel: string; potEmoji: string } | null>(null);
+    // Recent income amounts → one-tap chips for irregular earners who get
+    // the same gigs repeatedly (£20 this week, £30 the next).
+    const [recentAmounts, setRecentAmounts] = useState<number[]>([]);
 
     useEffect(() => {
         if (visible) {
             fetchPots();
+            fetchDestinations();
+            fetchRecentAmounts();
             setAmount('');
             setSource('');
             setMoveToPot(false);
             setSelectedPot(null);
+            setSelectedAccountId(null);
+            setSuccess(null);
         }
     // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [visible]);
@@ -70,94 +88,143 @@ export function AddCashModal({ visible, onClose, currencySymbol, onSuccess }: Ad
         }
     };
 
+    const fetchDestinations = async () => {
+        if (!user) return;
+        const accounts = await fetchBankAccountOptions(user.id);
+        setBankAccounts(accounts.filter(a => (a.account_type ?? '').toUpperCase() !== 'CREDIT_CARD'));
+    };
+
+    const fetchRecentAmounts = async () => {
+        if (!user) return;
+        const { data } = await supabase
+            .from('transactions')
+            .select('amount')
+            .eq('user_id', user.id)
+            .eq('type', 'income')
+            .gt('amount', 0)
+            .order('created_at', { ascending: false })
+            .limit(12);
+        const distinct: number[] = [];
+        for (const row of data ?? []) {
+            const v = Math.round(Number(row.amount) * 100) / 100;
+            if (v > 0 && !distinct.includes(v)) distinct.push(v);
+            if (distinct.length >= 3) break;
+        }
+        setRecentAmounts(distinct);
+    };
+
     const handleSave = async () => {
         if (!user) return;
 
-        const value = parseFloat(amount);
+        const value = parseMoneyInput(amount);
         if (isNaN(value) || value <= 0) {
             alert('Please enter a valid amount');
             return;
         }
-        if (!source.trim()) {
-            alert('Please enter a source (e.g., Gift, Sold Item)');
-            return;
-        }
-        if (moveToPot && !selectedPot) {
+        if (moveToPot && !selectedAccountId && !selectedPot) {
             alert('Please select a pot to move money to');
             return;
         }
 
+        // Source is optional — "Income" is a fine label when you just want the
+        // money logged with zero typing (irregular earners do this weekly).
+        const sourceLabel = source.trim() || 'Income';
+        const toAccount = selectedAccountId !== null;
+
         setLoading(true);
         try {
-            // 1. Create Transaction
-            // If moving to pot, description changes
-            const description = moveToPot
-                ? `Added to Pot: ${selectedPot?.name} (${source})`
-                : source;
+            // 1. Create the income transaction. `type` MUST be explicit:
+            // the column defaults to 'expense', which made the balance
+            // trigger SUBTRACT added cash before this was fixed.
+            const description = !toAccount && moveToPot
+                ? `Added to Pot: ${selectedPot?.name} (${sourceLabel})`
+                : sourceLabel;
 
-            // Important: one-off income is stored as POSITIVE amount in transactions?
-            // Existing transactions seem to be negative for spending.
-            // Income is usually not in transactions but in 'profiles'. 
-            // EXCEPT for this new feature.
-            // Let's assume POSITIVE amount implies income/injection.
-
-            const { error: txError } = await supabase
+            const { data: inserted, error: txError } = await supabase
                 .from('transactions')
                 .insert({
                     user_id: user.id,
                     amount: value, // Positive for income
                     merchant: description,
                     category: 'Income',
-                    is_one_off: !moveToPot,
-                    created_at: new Date().toISOString()
-                });
-
-            if (txError) throw txError;
-
-            // 2. Add to manual_wallet_balance (and legacy wallet_balance)
-            const { data: profile } = await supabase
-                .from('profiles')
-                .select('manual_wallet_balance, wallet_balance')
-                .eq('id', user.id)
+                    type: 'income',
+                    is_one_off: !(moveToPot && !toAccount),
+                    created_at: new Date().toISOString(),
+                    ...(toAccount ? { bank_account_id: selectedAccountId } : {}),
+                })
+                .select('id')
                 .single();
 
-            const currentWallet = Number(profile?.manual_wallet_balance) || Number(profile?.wallet_balance) || 0;
+            if (txError || !inserted) throw txError ?? new Error('Insert failed');
 
-            if (moveToPot && selectedPot) {
-                // Moving to pot: add to wallet then immediately move to pot
-                // Net effect on wallet: 0 (money goes straight to pot)
-                const newPotAmount = (Number(selectedPot.amount_locked) || 0) + value;
-
-                const { error: potError } = await supabase
-                    .from('pots')
-                    .update({ amount_locked: newPotAmount })
-                    .eq('id', selectedPot.id);
-
-                if (potError) throw potError;
-
-                // wallet stays the same (cash came in and went to pot)
+            // 2. Land the money in the chosen place.
+            if (toAccount) {
+                // Credit the bank account (row-locked RPC). Roll the insert
+                // back if it fails so activity and balances never disagree.
+                const { error: accountError } = await supabase.rpc('add_income_to_account', {
+                    p_account_id: selectedAccountId,
+                    p_amount_minor: Math.round(value * 100),
+                });
+                if (accountError) {
+                    await supabase.from('transactions').delete().eq('id', inserted.id).eq('user_id', user.id);
+                    throw accountError;
+                }
             } else {
-                // Cash stays in wallet
-                const newBalance = currentWallet + value;
-                await supabase
+                // Wallet path (and optional straight-to-pot move).
+                const { data: profile } = await supabase
                     .from('profiles')
-                    .update({
-                        manual_wallet_balance: newBalance,
-                        wallet_balance: newBalance,
-                    })
-                    .eq('id', user.id);
+                    .select('manual_wallet_balance, wallet_balance')
+                    .eq('id', user.id)
+                    .single();
+
+                const currentWallet = Number(profile?.manual_wallet_balance) || Number(profile?.wallet_balance) || 0;
+
+                if (moveToPot && selectedPot) {
+                    // Money goes straight to the pot — wallet net effect is 0.
+                    const newPotAmount = (Number(selectedPot.amount_locked) || 0) + value;
+
+                    const { error: potError } = await supabase
+                        .from('pots')
+                        .update({ amount_locked: newPotAmount })
+                        .eq('id', selectedPot.id);
+
+                    if (potError) throw potError;
+                } else {
+                    const newBalance = currentWallet + value;
+                    await supabase
+                        .from('profiles')
+                        .update({
+                            manual_wallet_balance: newBalance,
+                            wallet_balance: newBalance,
+                        })
+                        .eq('id', user.id);
+                }
             }
 
             await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-            onSuccess();
-            onClose();
+            // B10/B11 — play a brief success beat, THEN refresh + close. Moving
+            // to a pot shows the "vault clicks shut" (B11); cash to wallet/bank
+            // shows the snappy coin-into-pocket (B10).
+            setLoading(false);
+            setSuccess({
+                kind: (moveToPot && !toAccount) ? 'pot' : 'cash',
+                amountLabel: `${currencySymbol}${value.toLocaleString(undefined, { maximumFractionDigits: 2 })}`,
+                destinationLabel: toAccount ? 'Bank' : moveToPot ? (selectedPot?.name ?? 'Pot') : 'Wallet',
+                potEmoji: selectedPot?.icon || '🏖️',
+            });
+            return;
 
         } catch (error) {
             console.error('Error adding cash:', error);
             alert('Failed to add cash. Please try again.');
-        } finally {
             setLoading(false);
         }
+    };
+
+    const finishSuccess = () => {
+        setSuccess(null);
+        onSuccess();
+        onClose();
     };
 
     return (
@@ -184,42 +251,116 @@ export function AddCashModal({ visible, onClose, currencySymbol, onSuccess }: Ad
                         keyboardShouldPersistTaps="handled"
                         showsVerticalScrollIndicator={false}
                     >
-                        <Text style={styles.label}>Amount</Text>
-                        <View style={styles.inputWrapper}>
-                            <Text style={styles.currencyPrefix}>{currencySymbol}</Text>
+                        <View>
+                            <Text style={styles.label}>Amount</Text>
+                            <View style={styles.inputWrapper}>
+                                <Text style={styles.currencyPrefix}>{currencySymbol}</Text>
+                                <TextInput
+                                    style={styles.amountInput}
+                                    value={amount}
+                                    onChangeText={setAmount}
+                                    placeholder="0.00"
+                                    placeholderTextColor="#444"
+                                    keyboardType="decimal-pad"
+                                    autoFocus
+                                    inputAccessoryViewID="addCashDone"
+                                />
+                            </View>
+                            {/* One-tap repeats of recent income amounts — the
+                                irregular-income fast path (same gig, same pay). */}
+                            {recentAmounts.length > 0 && (
+                                <View style={styles.quickAmountRow}>
+                                    {recentAmounts.map((value) => (
+                                        <Pressable
+                                            key={value}
+                                            style={styles.quickAmountChip}
+                                            onPress={() => {
+                                                setAmount(value.toFixed(2));
+                                                Haptics.selectionAsync().catch(() => {});
+                                            }}
+                                            accessibilityRole="button"
+                                            accessibilityLabel={`Use amount ${currencySymbol}${value.toFixed(2)}`}
+                                        >
+                                            <Text style={styles.quickAmountText}>{currencySymbol}{value.toFixed(2)}</Text>
+                                        </Pressable>
+                                    ))}
+                                </View>
+                            )}
+                        </View>
+
+                        {/* Destination — wallet by default; bank accounts when the
+                            user has any (credit cards excluded). */}
+                        {bankAccounts.length > 0 && (
+                            <View>
+                                <Text style={styles.label}>Add to</Text>
+                                <ScrollView
+                                    horizontal
+                                    showsHorizontalScrollIndicator={false}
+                                    keyboardShouldPersistTaps="handled"
+                                    contentContainerStyle={styles.destinationRow}
+                                >
+                                    <Pressable
+                                        onPress={() => setSelectedAccountId(null)}
+                                        style={[styles.destinationChip, selectedAccountId === null && styles.destinationChipSelected]}
+                                        accessibilityRole="button"
+                                        accessibilityState={{ selected: selectedAccountId === null }}
+                                    >
+                                        {selectedAccountId === null ? <Check size={13} color="#000" /> : null}
+                                        <Text style={[styles.destinationChipText, selectedAccountId === null && styles.destinationChipTextSelected]}>
+                                            Wallet
+                                        </Text>
+                                    </Pressable>
+                                    {bankAccounts.map((account) => {
+                                        const active = selectedAccountId === account.id;
+                                        return (
+                                            <Pressable
+                                                key={account.id}
+                                                onPress={() => setSelectedAccountId(account.id)}
+                                                style={[styles.destinationChip, active && styles.destinationChipSelected]}
+                                                accessibilityRole="button"
+                                                accessibilityState={{ selected: active }}
+                                            >
+                                                {active ? <Check size={13} color="#000" /> : null}
+                                                <Text
+                                                    style={[styles.destinationChipText, active && styles.destinationChipTextSelected]}
+                                                    numberOfLines={1}
+                                                >
+                                                    {accountDisplayLabel(account)}
+                                                </Text>
+                                            </Pressable>
+                                        );
+                                    })}
+                                </ScrollView>
+                            </View>
+                        )}
+
+                        <View>
+                            <Text style={styles.label}>Source (optional)</Text>
                             <TextInput
-                                style={styles.amountInput}
-                                value={amount}
-                                onChangeText={setAmount}
-                                placeholder="0.00"
+                                style={styles.textInput}
+                                value={source}
+                                onChangeText={setSource}
+                                placeholder="e.g. Babysitting, Sold Bike — or leave blank"
                                 placeholderTextColor="#444"
-                                keyboardType="decimal-pad"
-                                autoFocus
                                 inputAccessoryViewID="addCashDone"
                             />
                         </View>
 
-                        <Text style={styles.label}>Source</Text>
-                        <TextInput
-                            style={styles.textInput}
-                            value={source}
-                            onChangeText={setSource}
-                            placeholder="e.g. Birthday Gift, Sold Bike"
-                            placeholderTextColor="#444"
-                            inputAccessoryViewID="addCashDone"
-                        />
+                        {/* Pots hold wallet money — hide the option when the cash
+                            is landing in a bank account. */}
+                        {selectedAccountId === null && (
+                            <View style={styles.switchRow}>
+                                <Text style={styles.switchLabel}>Move straight to Pot?</Text>
+                                <Switch
+                                    value={moveToPot}
+                                    onValueChange={setMoveToPot}
+                                    trackColor={{ false: '#333', true: '#FBBF24' }}
+                                    thumbColor={moveToPot ? '#fff' : '#f4f3f4'}
+                                />
+                            </View>
+                        )}
 
-                        <View style={styles.switchRow}>
-                            <Text style={styles.switchLabel}>Move straight to Pot?</Text>
-                            <Switch
-                                value={moveToPot}
-                                onValueChange={setMoveToPot}
-                                trackColor={{ false: '#333', true: '#FBBF24' }}
-                                thumbColor={moveToPot ? '#fff' : '#f4f3f4'}
-                            />
-                        </View>
-
-                        {moveToPot && (
+                        {moveToPot && selectedAccountId === null && (
                             <View>
                                 <Text style={styles.label}>Select Pot</Text>
                                 <Pressable
@@ -282,6 +423,17 @@ export function AddCashModal({ visible, onClose, currencySymbol, onSuccess }: Ad
                 </Modal>
 
                 <KeyboardDoneBar nativeID="addCashDone" />
+
+                {/* B10 / B11 — success beat, then refresh + close */}
+                {success && (
+                    <View style={styles.successOverlay}>
+                        {success.kind === 'pot' ? (
+                            <PotLockedReveal emoji={success.potEmoji} onDone={finishSuccess} />
+                        ) : (
+                            <AddCashReveal amountLabel={success.amountLabel} destinationLabel={success.destinationLabel} onDone={finishSuccess} />
+                        )}
+                    </View>
+                )}
             </View>
         </Modal>
     );
@@ -291,6 +443,12 @@ const styles = StyleSheet.create({
     container: {
         flex: 1,
         backgroundColor: '#1F2937',
+    },
+    successOverlay: {
+        ...StyleSheet.absoluteFillObject,
+        backgroundColor: '#1F2937',
+        alignItems: 'center',
+        justifyContent: 'center',
     },
     header: {
         flexDirection: 'row',
@@ -349,6 +507,55 @@ const styles = StyleSheet.create({
         color: '#fff',
         fontSize: 16,
         fontFamily: 'Inter_400Regular',
+    },
+    quickAmountRow: {
+        flexDirection: 'row',
+        gap: 8,
+        marginTop: 10,
+    },
+    quickAmountChip: {
+        backgroundColor: '#FBBF2415',
+        borderWidth: 1,
+        borderColor: '#FBBF2455',
+        borderRadius: 999,
+        paddingHorizontal: 14,
+        paddingVertical: 7,
+    },
+    quickAmountText: {
+        color: '#FBBF24',
+        fontSize: 13,
+        fontWeight: '700',
+        fontFamily: 'Inter_700Bold',
+    },
+    destinationRow: {
+        gap: 8,
+        paddingRight: 20,
+    },
+    destinationChip: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 6,
+        maxWidth: 220,
+        backgroundColor: '#000',
+        borderRadius: 999,
+        paddingHorizontal: 12,
+        paddingVertical: 9,
+        borderWidth: 1,
+        borderColor: '#333',
+    },
+    destinationChipSelected: {
+        backgroundColor: '#FBBF24',
+        borderColor: '#FBBF24',
+    },
+    destinationChipText: {
+        flexShrink: 1,
+        color: '#888',
+        fontSize: 13,
+        fontWeight: '700',
+        fontFamily: 'Inter_600SemiBold',
+    },
+    destinationChipTextSelected: {
+        color: '#000',
     },
     switchRow: {
         flexDirection: 'row',

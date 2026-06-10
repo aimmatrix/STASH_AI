@@ -13,6 +13,8 @@ import { useAuth } from '../context/AuthContext';
 import { useNetwork } from '../context/NetworkContext';
 import { useFeatureNudge } from '../hooks/useFeatureNudge';
 import { NUDGE_KEYS } from '../lib/featureNudges';
+import { parseMoneyInput } from '../lib/parseMoneyInput';
+import { accountDisplayLabel, fetchBankAccountOptions, type BankAccountOption } from '../lib/accountOptions';
 import { confirmSubscription } from '../lib/subscriptionDetector';
 import { advanceSubscriptionIfMatch } from '../lib/subscriptionBilling';
 import { supabase } from '../lib/supabase';
@@ -30,26 +32,8 @@ interface TransactionBottomSheetProps {
     currencySymbol?: string;
 }
 
-type BankAccountOption = {
-    id: string;
-    account_name: string | null;
-    account_type: string | null;
-    card_name: string | null;
-};
-
-function accountKindLabel(accountType: string | null): string {
-    const normalized = (accountType ?? '').toUpperCase();
-    if (normalized === 'CREDIT_CARD') return 'credit';
-    if (normalized === 'TRANSACTION') return 'debit';
-    if (normalized === 'SAVINGS') return 'savings';
-    if (normalized === 'LOAN') return 'loan';
-    return 'account';
-}
-
-function accountDisplayLabel(account: BankAccountOption): string {
-    const name = account.card_name || account.account_name || 'Account';
-    return `${name} · ${accountKindLabel(account.account_type)}`;
-}
+// Account option shape + labels + fetch live in lib/accountOptions.ts,
+// shared with QuickExpenseModal and the screenshot scanner.
 
 export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomSheetProps>(
     function TransactionBottomSheet({ onTransactionAdded, currencySymbol = '$' }, ref) {
@@ -68,6 +52,9 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
             enabled: Platform.OS === 'ios',
             surface: 'transaction_sheet',
         });
+        const scanNudge = useFeatureNudge(NUDGE_KEYS.scanScreenshots, {
+            surface: 'transaction_sheet',
+        });
         const { isOnline, refreshPendingCount } = useNetwork();
 
         const loadBankAccounts = useCallback(async () => {
@@ -79,23 +66,7 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
             }
 
             setAccountsLoading(true);
-            const { data, error } = await supabase
-                .from('bank_accounts')
-                .select('id, account_name, account_type, card_name')
-                .eq('user_id', user.id)
-                .eq('is_hidden', false)
-                .order('is_manual', { ascending: true })
-                .order('account_name', { ascending: true });
-
-            if (error) {
-                console.warn('[TxnSheet] bank account picker fetch failed:', error.message);
-                setBankAccounts([]);
-                setSelectedBankAccountId(null);
-                setAccountsLoading(false);
-                return;
-            }
-
-            const rows = (data ?? []) as BankAccountOption[];
+            const rows = await fetchBankAccountOptions(user.id);
             setBankAccounts(rows);
             setSelectedBankAccountId((current) => (
                 current && rows.some(account => account.id === current) ? current : null
@@ -108,7 +79,7 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
         }, [loadBankAccounts]);
 
         const handleSubmit = async () => {
-            const amountValue = parseFloat(amount);
+            const amountValue = parseMoneyInput(amount);
             if (isNaN(amountValue) || amountValue <= 0) {
                 Alert.alert('Error', 'Please enter a valid amount');
                 return;
@@ -419,8 +390,26 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
                 android_keyboardInputMode="adjustResize"
             >
                 <BottomSheetScrollView style={styles.scrollContent} contentContainerStyle={styles.content}>
+                    {/* Screenshot-scan tip — adding several at once? Scan them
+                        instead. Shows once; suppresses the Siri tip so the two
+                        strips never stack. */}
+                    {scanNudge.visible && (
+                        <FeatureNudgeCard
+                            emoji="📸"
+                            body="Logging a whole day? Screenshot your bank app and scan everything at once instead"
+                            ctaLabel="Scan screenshots"
+                            onPressCta={() => {
+                                scanNudge.markActed();
+                                Keyboard.dismiss();
+                                if (ref && typeof ref !== 'function' && ref.current) ref.current.close();
+                                router.push('/scan-expenses' as never);
+                            }}
+                            onDismiss={scanNudge.dismiss}
+                            variant="inline-strip"
+                        />
+                    )}
                     {/* Siri Shortcut tip — iOS only, dismissible, shows once */}
-                    {siriNudge.visible && (
+                    {!scanNudge.visible && siriNudge.visible && (
                         <FeatureNudgeCard
                             emoji="💡"
                             body="Say 'Hey Siri, log expense' from anywhere — set it up in 30 seconds"
