@@ -17,6 +17,10 @@ import { parseInviteUrl } from '../lib/inviteLinks';
 // Storage key for a pending split-bill invite. Read by app/join-split/[code]
 // or the split-bill list screen after auth completes.
 export const PENDING_SPLIT_INVITE_KEY = 'pending_split_invite_code';
+// Full deep-link URL (incl. the recovery token fragment) for the password-reset
+// flow. Stashed here because the `url` event can fire before the reset-password
+// screen mounts; the screen reads + clears this key. See (auth)/reset-password.
+export const PENDING_RECOVERY_KEY = 'pending_recovery_url';
 
 // Show incoming push notifications as foreground banners (in-app toast)
 // so users see goal-chat messages, card alerts, etc. without having to
@@ -576,6 +580,14 @@ export default function RootLayout() {
   useEffect(() => {
     const handleDeepLink = (event: { url: string }) => {
       const { url } = event;
+
+      // Password recovery: stash the full URL (carries the recovery token in its
+      // hash/query) so (auth)/reset-password can establish the session. Expo
+      // Router navigates to the route on its own via its Linking listener.
+      if (/reset-password(?:[#?/]|$)/i.test(url)) {
+        AsyncStorage.setItem(PENDING_RECOVERY_KEY, url).catch(() => {});
+        return;
+      }
 
       // Universal invite links — both the new https://stashai.app/join/<CODE>
       // form and the legacy stashai://join-{split,goal}/<CODE> schemes. The

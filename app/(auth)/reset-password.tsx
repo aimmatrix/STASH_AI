@@ -1,0 +1,377 @@
+// app/(auth)/reset-password.tsx
+//
+// Password-recovery destination for the `stashai://reset-password` deep link
+// sent by supabase.auth.resetPasswordForEmail (forgot-password.tsx). The email
+// link lands here with the recovery session token in the URL (implicit flow:
+// `#access_token=…&refresh_token=…&type=recovery`; PKCE: `?code=…`). We
+// establish that session, let the user set a new password via
+// supabase.auth.updateUser, then sign out and send them back to login.
+//
+// The root deep-link handler (app/_layout.tsx) stashes the full URL in
+// AsyncStorage under PENDING_RECOVERY_KEY so this screen can read the token even
+// on a warm start (where the `url` event fires before this screen mounts).
+// useProtectedRoute (AuthContext) is told NOT to auto-redirect this route so the
+// recovery session doesn't bounce the user to the dashboard mid-flow.
+
+import { useRouter } from 'expo-router';
+import { useEffect, useState } from 'react';
+import { ActivityIndicator, Image, KeyboardAvoidingView, Linking, Platform, Pressable, StyleSheet, TextInput, View } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { Text } from '../../components/Text';
+import { KeyboardDoneBar } from '../../components/KeyboardDoneBar';
+import { supabase } from '../../lib/supabase';
+import { PENDING_RECOVERY_KEY } from '../_layout';
+
+const INPUT_ACCESSORY_ID = 'resetPasswordInput';
+const MIN_PASSWORD_LENGTH = 6;
+
+type Phase = 'verifying' | 'ready' | 'invalid' | 'done';
+
+/** Pull auth params from either the URL hash (implicit flow) or query (PKCE). */
+function extractAuthParams(url: string): Record<string, string> {
+    const out: Record<string, string> = {};
+    const hashIndex = url.indexOf('#');
+    const queryIndex = url.indexOf('?');
+    const segments: string[] = [];
+    if (queryIndex >= 0) {
+        segments.push(url.slice(queryIndex + 1, hashIndex >= 0 ? hashIndex : undefined));
+    }
+    if (hashIndex >= 0) {
+        segments.push(url.slice(hashIndex + 1));
+    }
+    for (const segment of segments) {
+        for (const pair of segment.split('&')) {
+            if (!pair) continue;
+            const eq = pair.indexOf('=');
+            const key = eq >= 0 ? pair.slice(0, eq) : pair;
+            const value = eq >= 0 ? pair.slice(eq + 1) : '';
+            try {
+                out[decodeURIComponent(key)] = decodeURIComponent(value);
+            } catch {
+                out[key] = value;
+            }
+        }
+    }
+    return out;
+}
+
+export default function ResetPasswordScreen() {
+    const router = useRouter();
+    const [phase, setPhase] = useState<Phase>('verifying');
+    const [password, setPassword] = useState('');
+    const [confirm, setConfirm] = useState('');
+    const [error, setError] = useState('');
+    const [saving, setSaving] = useState(false);
+
+    // Establish the recovery session from the deep-link token.
+    useEffect(() => {
+        let active = true;
+
+        const establish = async (url: string | null): Promise<boolean> => {
+            if (!url) return false;
+            const params = extractAuthParams(url);
+
+            if (params.access_token && params.refresh_token) {
+                const { error: sessErr } = await supabase.auth.setSession({
+                    access_token: params.access_token,
+                    refresh_token: params.refresh_token,
+                });
+                if (!sessErr) return true;
+                console.warn('[reset-password] setSession failed:', sessErr.message);
+            }
+
+            if (params.code) {
+                const { error: codeErr } = await supabase.auth.exchangeCodeForSession(params.code);
+                if (!codeErr) return true;
+                console.warn('[reset-password] exchangeCodeForSession failed:', codeErr.message);
+            }
+
+            if (params.error_description || params.error) {
+                console.warn('[reset-password] link error:', params.error_description || params.error);
+            }
+            return false;
+        };
+
+        (async () => {
+            // 1) The URL the root handler stashed (covers warm + cold start).
+            let recovered = false;
+            try {
+                const pending = await AsyncStorage.getItem(PENDING_RECOVERY_KEY);
+                if (pending) {
+                    await AsyncStorage.removeItem(PENDING_RECOVERY_KEY).catch(() => {});
+                    recovered = await establish(pending);
+                }
+            } catch {
+                // fall through to the live URL
+            }
+
+            // 2) Fallback: the cold-start launch URL.
+            if (!recovered) {
+                const initial = await Linking.getInitialURL().catch(() => null);
+                recovered = await establish(initial);
+            }
+
+            // 3) Last resort: an already-present recovery session (e.g. Supabase
+            //    fired PASSWORD_RECOVERY before we got here).
+            if (!recovered) {
+                const { data } = await supabase.auth.getSession();
+                recovered = !!data.session;
+            }
+
+            if (!active) return;
+            setPhase(recovered ? 'ready' : 'invalid');
+        })();
+
+        // Warm start: a `url` event may arrive after mount.
+        const sub = Linking.addEventListener('url', ({ url }) => {
+            void establish(url).then((ok) => {
+                if (active && ok) setPhase('ready');
+            });
+        });
+
+        return () => {
+            active = false;
+            sub.remove();
+        };
+    }, []);
+
+    const handleSave = async () => {
+        setError('');
+        if (password.length < MIN_PASSWORD_LENGTH) {
+            setError(`Password must be at least ${MIN_PASSWORD_LENGTH} characters`);
+            return;
+        }
+        if (password !== confirm) {
+            setError('Passwords do not match');
+            return;
+        }
+
+        setSaving(true);
+        const { error: updateErr } = await supabase.auth.updateUser({ password });
+        setSaving(false);
+
+        if (updateErr) {
+            setError(updateErr.message);
+            return;
+        }
+
+        // Sign out so the user logs in fresh with the new password (and so the
+        // recovery session doesn't drop them into the app half-authenticated).
+        await supabase.auth.signOut().catch(() => {});
+        setPhase('done');
+    };
+
+    const renderBody = () => {
+        if (phase === 'verifying') {
+            return (
+                <View style={styles.centerBlock}>
+                    <ActivityIndicator color="#10B981" />
+                    <Text style={styles.subtitle}>Verifying your reset link…</Text>
+                </View>
+            );
+        }
+
+        if (phase === 'invalid') {
+            return (
+                <View style={styles.centerBlock}>
+                    <Text style={styles.successEmoji}>⏰</Text>
+                    <Text style={styles.successText}>
+                        This reset link is invalid or has expired.
+                    </Text>
+                    <Pressable
+                        style={styles.button}
+                        onPress={() => router.replace('/(auth)/forgot-password')}
+                        accessibilityRole="button"
+                        accessibilityLabel="Request a new reset link"
+                    >
+                        <Text style={styles.buttonText}>Request a New Link</Text>
+                    </Pressable>
+                </View>
+            );
+        }
+
+        if (phase === 'done') {
+            return (
+                <View style={styles.centerBlock}>
+                    <Text style={styles.successEmoji}>✅</Text>
+                    <Text style={styles.successText}>
+                        Your password has been updated.{'\n'}You can now sign in with it.
+                    </Text>
+                    <Pressable
+                        style={styles.button}
+                        onPress={() => router.replace('/(auth)/login')}
+                        accessibilityRole="button"
+                        accessibilityLabel="Back to sign in"
+                    >
+                        <Text style={styles.buttonText}>Sign In</Text>
+                    </Pressable>
+                </View>
+            );
+        }
+
+        // phase === 'ready'
+        return (
+            <View style={styles.form}>
+                <TextInput
+                    style={styles.input}
+                    placeholder="New password"
+                    placeholderTextColor="#666666"
+                    value={password}
+                    onChangeText={setPassword}
+                    secureTextEntry
+                    autoCapitalize="none"
+                    autoComplete="password-new"
+                    textContentType="newPassword"
+                    inputAccessoryViewID={INPUT_ACCESSORY_ID}
+                    accessibilityLabel="New password"
+                />
+                <TextInput
+                    style={styles.input}
+                    placeholder="Confirm new password"
+                    placeholderTextColor="#666666"
+                    value={confirm}
+                    onChangeText={setConfirm}
+                    secureTextEntry
+                    autoCapitalize="none"
+                    autoComplete="password-new"
+                    textContentType="newPassword"
+                    inputAccessoryViewID={INPUT_ACCESSORY_ID}
+                    accessibilityLabel="Confirm new password"
+                />
+
+                {error ? (
+                    <View style={styles.errorContainer}>
+                        <Text style={styles.errorText}>{error}</Text>
+                    </View>
+                ) : null}
+
+                <Pressable
+                    style={[styles.button, saving && styles.buttonDisabled]}
+                    onPress={handleSave}
+                    disabled={saving}
+                    accessibilityRole="button"
+                    accessibilityLabel="Update password"
+                >
+                    {saving ? (
+                        <ActivityIndicator color="#000000" />
+                    ) : (
+                        <Text style={styles.buttonText}>Update Password</Text>
+                    )}
+                </Pressable>
+            </View>
+        );
+    };
+
+    return (
+        <KeyboardAvoidingView
+            behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+            style={styles.container}
+        >
+            <View style={styles.inner}>
+                <View style={styles.logoContainer}>
+                    <Image
+                        source={require('../../assets/images/logo-mark.png')}
+                        style={styles.logo}
+                    />
+                    <Text style={styles.title}>New Password</Text>
+                    <Text style={styles.subtitle}>
+                        {phase === 'ready' ? 'Choose a new password for your account' : ' '}
+                    </Text>
+                </View>
+
+                {renderBody()}
+            </View>
+            <KeyboardDoneBar nativeID={INPUT_ACCESSORY_ID} />
+        </KeyboardAvoidingView>
+    );
+}
+
+const styles = StyleSheet.create({
+    container: {
+        flex: 1,
+        backgroundColor: '#111827',
+    },
+    inner: {
+        flex: 1,
+        justifyContent: 'center',
+        paddingHorizontal: 24,
+    },
+    logoContainer: {
+        alignItems: 'center',
+        marginBottom: 48,
+    },
+    logo: {
+        width: 80,
+        height: 80,
+        borderRadius: 20,
+        marginBottom: 16,
+    },
+    title: {
+        fontSize: 28,
+        fontWeight: 'bold',
+        color: '#FFFFFF',
+        textAlign: 'center',
+    },
+    subtitle: {
+        fontSize: 15,
+        color: '#666666',
+        marginTop: 8,
+        textAlign: 'center',
+        lineHeight: 22,
+    },
+    form: {
+        gap: 16,
+    },
+    centerBlock: {
+        alignItems: 'center',
+        gap: 16,
+    },
+    input: {
+        backgroundColor: '#1F2937',
+        borderRadius: 12,
+        paddingHorizontal: 16,
+        paddingVertical: 16,
+        fontSize: 16,
+        color: '#FFFFFF',
+        borderWidth: 1,
+        borderColor: '#222222',
+    },
+    button: {
+        backgroundColor: '#10B981',
+        borderRadius: 12,
+        paddingVertical: 16,
+        alignItems: 'center',
+        marginTop: 8,
+        alignSelf: 'stretch',
+    },
+    buttonDisabled: {
+        opacity: 0.7,
+    },
+    buttonText: {
+        color: '#000000',
+        fontSize: 16,
+        fontWeight: '600',
+    },
+    successEmoji: {
+        fontSize: 48,
+        marginBottom: 8,
+    },
+    successText: {
+        fontSize: 15,
+        color: '#FFFFFF',
+        textAlign: 'center',
+        lineHeight: 22,
+    },
+    errorContainer: {
+        backgroundColor: 'rgba(239, 68, 68, 0.2)',
+        borderWidth: 1,
+        borderColor: '#EF4444',
+        borderRadius: 8,
+        padding: 12,
+    },
+    errorText: {
+        color: '#EF4444',
+        textAlign: 'center',
+        fontSize: 14,
+    },
+});

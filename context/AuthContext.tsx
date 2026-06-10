@@ -96,6 +96,15 @@ function useProtectedRoute(user: User | null, isLoading: boolean, hasCompletedOn
         // Wait for the navigation tree to be ready before redirecting
         if (!navigationState?.key) return;
         if (isLoading) return;
+
+        // Password-recovery screen manages its own session + navigation. The
+        // recovery deep link establishes a real session, which would otherwise
+        // trip the "user && inAuthGroup -> /(tabs)" redirect below and bounce
+        // the user off the screen before they can set a new password.
+        if ((segments as string[])[0] === '(auth)' && (segments as string[])[1] === 'reset-password') {
+            return;
+        }
+
         if (user && hasCompletedOnboarding === null) return; // Wait until profile loads to route
 
         const inAuthGroup = segments[0] === '(auth)';
