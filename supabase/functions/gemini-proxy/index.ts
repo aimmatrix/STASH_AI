@@ -608,30 +608,57 @@ OUTPUT (always this exact shape):
                 break;
             }
 
-            // ── AI Insights (dashboard cards) ────────────────────────────────
+            // ── AI Insights → Strategic Audit (scored audit + insight cards) ──
             case 'ai_insights': {
-                const { transactions, currentBalance } = payload;
-                const model = genAI.getGenerativeModel({ model: DEFAULT_GEMINI_MODEL });
+                const { transactions, currentBalance, currencyCode: aiCurrency = 'GBP' } = payload;
+                const model = genAI.getGenerativeModel({
+                    model: DEFAULT_GEMINI_MODEL,
+                    generationConfig: {
+                        temperature: 0.4,
+                        maxOutputTokens: 8192,
+                        responseMimeType: 'application/json',
+                        // Suppress the default thinking budget so larger inputs don't
+                        // truncate the JSON (MAX_TOKENS) and break the client parse.
+                        ...({ thinkingConfig: { thinkingBudget: 0 } } as any),
+                    },
+                });
+
+                const auditCurrencySymbol = formatAuditMoney(0, aiCurrency).replace(/[\d.,\s]/g, '') || aiCurrency;
 
                 const prompt = `${languageDirective(await getProfileLanguage())}
-    You are Atlas, a zero-fluff, highly analytical AI financial coach.
-    Analyze the following recent transactions and current balance:
-    Balance: ${currentBalance}
-    Transactions: ${JSON.stringify(transactions)}
+You are Atlas, an elite, zero-fluff financial strategist auditing a user's last 30 days.
 
-    Generate exactly 3 to 4 distinct, actionable financial insights based on this data.
+DATA
+- Current balance: ${currentBalance}
+- Currency: ${aiCurrency} (symbol "${auditCurrencySymbol}")
+- Transactions (newest first): ${JSON.stringify(transactions)}
 
-    You MUST respond strictly with a valid JSON array of objects.
-    Do not include markdown tags like \`\`\`json. Return ONLY the raw JSON array.
+TASK
+Produce a STRATEGIC AUDIT: one overall financial-health score, a one-line verdict, and 3–5 prioritised, specific insights. Lead every insight with a real number derived from the data (a total, an average, a count, a %). No vague "consider budgeting" filler — reference actual merchants/categories and quantify the opportunity.
 
-    Follow this exact schema for each object in the array:
+OUTPUT — respond with ONLY this JSON object (no markdown fences):
+{
+  "score": <integer 0-100, holistic financial health for the period>,
+  "grade": "<one of: Excellent, Strong, Steady, Fragile, At Risk>",
+  "headline": "<≤12 words, the single most important takeaway>",
+  "insights": [
     {
-      "id": "A unique string (e.g., 'insight_1')",
-      "icon": "A single relevant emoji (e.g., '\u{1f6a8}', '\u{1f4c9}', '\u{1f525}')",
-      "title": "A short, punchy title (maximum 4 words)",
-      "summary": "A 1-to-2 sentence direct, actionable insight."
+      "id": "insight_1",
+      "icon": "<one relevant emoji>",
+      "severity": "<good | watch | risk>",
+      "title": "<≤4 words, punchy>",
+      "metric": "<the headline figure, formatted in ${aiCurrency} like ${formatAuditMoney(420, aiCurrency)}, or a % / count — short>",
+      "summary": "<1-2 sentences: what the number means, grounded in their actual data>",
+      "action": "<one concrete next step, imperative, ≤10 words>"
     }
-  `;
+  ]
+}
+
+RULES
+- score: reward positive cashflow, savings, low discretionary leakage; penalise overspend vs balance, fee/subscription bloat, volatility.
+- Order insights by importance: risks first, then watch, then good. Include at least one "good" if anything is going well.
+- Every "metric" MUST be a number from the data, formatted with the ${aiCurrency} symbol where it's money. Never invent figures.
+- Keep all text in the user's language; keep currency symbols/amounts as-is.`;
 
                 const res = await model.generateContent(prompt);
                 result = res.response.text();

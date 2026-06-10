@@ -1,15 +1,17 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useFocusEffect } from '@react-navigation/native';
 import { FileText, PartyPopper, RefreshCw } from 'lucide-react-native';
-import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Animated, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import React, { useCallback, useEffect, useState } from 'react';
+import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { Text } from '../../components/Text';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import AIAuditCarousel from '../../components/AIAuditCarousel';
+import { MonthlyAuditScan } from '../../components/animations/MonthlyAuditScan';
 import { SubscriptionAuditCard } from '../../components/SubscriptionAuditCard';
 import { WealthGrowthChart } from '../../components/WealthGrowthChart';
 import { useCurrency } from '../../context/CurrencyContext';
-import { AIInsight, generateAIInsights } from '../../lib/gemini_v2';
+import { AIAudit, generateAIInsights } from '../../lib/gemini_v2';
+import type { CurrencyCode } from '../../constants/Currencies';
 import { ensureStashProSync, getSubscriptionStatus } from '../../lib/subscription';
 import { supabase } from '../../lib/supabase';
 
@@ -22,37 +24,10 @@ interface PaydayBannerState {
 export default function AuditScreen() {
     const { currencySymbol, currencyCode } = useCurrency();
     const [loading, setLoading] = useState(true);
-    const [insights, setInsights] = useState<AIInsight[] | null>(null);
+    const [audit, setAudit] = useState<AIAudit | null>(null);
     const [allTransactions, setAllTransactions] = useState<any[]>([]);
     const [subAuditRefreshKey, setSubAuditRefreshKey] = useState(0);
     const [paydayBanner, setPaydayBanner] = useState<PaydayBannerState | null>(null);
-
-
-    // Animation for skeleton
-    const pulseAnim = useRef(new Animated.Value(0.3)).current;
-
-    useEffect(() => {
-        // Only run the skeleton pulse while the screen is actually loading, and
-        // stop the loop on unmount so it doesn't animate an offscreen view (and
-        // burn frames/battery) for the rest of the session.
-        if (!loading) return;
-        const loop = Animated.loop(
-            Animated.sequence([
-                Animated.timing(pulseAnim, {
-                    toValue: 0.6,
-                    duration: 1000,
-                    useNativeDriver: true,
-                }),
-                Animated.timing(pulseAnim, {
-                    toValue: 0.3,
-                    duration: 1000,
-                    useNativeDriver: true,
-                }),
-            ])
-        );
-        loop.start();
-        return () => loop.stop();
-    }, [pulseAnim, loading]);
 
     const fetchReportData = async (forceRefresh = false) => {
         setLoading(true);
@@ -134,14 +109,16 @@ export default function AuditScreen() {
                 // Create a cache key based on Month + Year + LastTransactionID (to detect new data)
                 const reportMonth = now.toLocaleString('default', { month: 'long', year: 'numeric' });
                 const lastTxId = recentTransactions[0]?.id || 'none';
-                const cacheKey = `monthly_audit_insights_v2_${reportMonth}_${lastTxId}`;
+                // v3 = scored Strategic Audit shape ({score,grade,headline,insights}).
+                // Bumped so the richer payload isn't shadowed by a stale v2 array.
+                const cacheKey = `strategic_audit_v3_${reportMonth}_${currencyCode}_${lastTxId}`;
 
                 // ALWAYS try to load from cache first (free and pro users get cached results)
                 if (!forceRefresh) {
-                    const cachedInsights = await AsyncStorage.getItem(cacheKey);
-                    if (cachedInsights) {
+                    const cachedAudit = await AsyncStorage.getItem(cacheKey);
+                    if (cachedAudit) {
                         try {
-                            setInsights(JSON.parse(cachedInsights));
+                            setAudit(JSON.parse(cachedAudit));
                             setLoading(false);
                             return; // Stop here if we have a cache hit
                         } catch { /* ignore parse error and re-fetch */ }
@@ -152,48 +129,60 @@ export default function AuditScreen() {
                 // server-side AI gate sees the upgraded profile immediately.
                 const { isPro } = await getSubscriptionStatus({ forceSync: true });
                 if (!isPro && forceRefresh) {
-                    setInsights([{
-                        id: 'upgrade',
-                        icon: '⭐',
-                        title: 'Upgrade for Live Insights',
-                        summary: 'Free users get monthly AI insights. Upgrade to Stash Pro to refresh anytime.',
-                    }]);
+                    setAudit({
+                        score: null,
+                        grade: null,
+                        headline: null,
+                        insights: [{
+                            id: 'upgrade',
+                            icon: '⭐',
+                            title: 'Upgrade for Live Insights',
+                            summary: 'Free users get a monthly Strategic Audit. Upgrade to Stash Pro to refresh anytime.',
+                            severity: 'watch',
+                        }],
+                    });
                     setLoading(false);
                     return;
                 }
 
                 // If no cache, generate for everyone (first load)
-                const generatedInsights = await generateAIInsights(recentTransactions, balance);
+                const generated = await generateAIInsights(recentTransactions, balance, currencyCode as CurrencyCode);
 
                 // Detect the "still paywalled even though RC says Pro" edge
                 // case: the API returned the PRO_REQUIRED marker string. Retry
                 // once after a short delay — the sync we just awaited may
                 // still be propagating through Supabase's write-replicas.
-                const isPaywalledSingle = generatedInsights
-                    && generatedInsights.length === 1
-                    && typeof generatedInsights[0]?.summary === 'string'
-                    && generatedInsights[0].summary.toLowerCase().includes('pro');
-                let finalInsights = generatedInsights;
+                const onlyInsight = generated.insights.length === 1 ? generated.insights[0] : null;
+                const isPaywalledSingle = !!onlyInsight
+                    && typeof onlyInsight.summary === 'string'
+                    && onlyInsight.summary.toLowerCase().includes('pro');
+                let finalAudit = generated;
                 if (isPro && isPaywalledSingle) {
                     await new Promise(r => setTimeout(r, 1500));
                     try {
                         await ensureStashProSync();
                     } catch { /* ignore */ }
-                    finalInsights = await generateAIInsights(recentTransactions, balance);
+                    finalAudit = await generateAIInsights(recentTransactions, balance, currencyCode as CurrencyCode);
                 }
 
-                setInsights(finalInsights);
-                // Cache successful insights if they don't have the error ID
-                if (finalInsights && finalInsights.length > 0 && finalInsights[0].id !== 'error') {
-                    await AsyncStorage.setItem(cacheKey, JSON.stringify(finalInsights));
+                setAudit(finalAudit);
+                // Cache only a genuinely-generated audit (not the error fallback).
+                const isErrorFallback = finalAudit.insights.length === 1 && finalAudit.insights[0].id === 'error';
+                if (!isErrorFallback && (finalAudit.score !== null || finalAudit.insights.length > 0)) {
+                    await AsyncStorage.setItem(cacheKey, JSON.stringify(finalAudit));
                 }
             } else {
-                setInsights([]);
+                setAudit({ score: null, grade: null, headline: null, insights: [] });
             }
 
         } catch {
             // REMOVED console.error to prevent spamming
-            setInsights([{ id: 'error', icon: '⚠️', title: 'Error', summary: 'Failed to generate report. Please try again.' }]);
+            setAudit({
+                score: null,
+                grade: null,
+                headline: null,
+                insights: [{ id: 'error', icon: '⚠️', title: 'Error', summary: 'Failed to generate report. Please try again.' }],
+            });
         } finally {
             setLoading(false);
         }
@@ -212,13 +201,14 @@ export default function AuditScreen() {
         return (
             <SafeAreaView style={styles.container}>
                 <View style={styles.header}>
-                    <Text style={styles.headerTitle}>Monthly Audit</Text>
+                    <FileText color="#10B981" size={24} />
+                    <Text style={styles.headerTitle}>Strategic Audit</Text>
                 </View>
-                <View style={styles.skeletonContainer}>
-                    <Text style={styles.loadingText}>Analysing Financial Data...</Text>
-                    <Animated.View style={[styles.skeletonBlock, { opacity: pulseAnim }]} />
-                    <Animated.View style={[styles.skeletonLine, { opacity: pulseAnim, width: '80%' }]} />
-                    <Animated.View style={[styles.skeletonLine, { opacity: pulseAnim, width: '60%' }]} />
+                {/* B4 — lens glides the month grid, leaks dock into the row */}
+                <View style={styles.auditScanWrap}>
+                    <MonthlyAuditScan />
+                    <Text style={styles.auditScanTitle}>Analysing Financial Data…</Text>
+                    <Text style={styles.auditScanSub}>Finding leaks, scoring your month</Text>
                 </View>
             </SafeAreaView>
         );
@@ -229,12 +219,12 @@ export default function AuditScreen() {
             <ScrollView contentContainerStyle={styles.content}>
                 <View style={styles.header}>
                     <FileText color="#10B981" size={24} />
-                    <Text style={styles.headerTitle}>Monthly Report</Text>
+                    <Text style={styles.headerTitle}>Strategic Audit</Text>
                     <Pressable
                         style={styles.refreshBtn}
                         onPress={() => fetchReportData(true)}
                         hitSlop={10}
-                     accessibilityRole="button" accessibilityLabel="Refresh monthly report">
+                     accessibilityRole="button" accessibilityLabel="Refresh strategic audit">
                         <RefreshCw size={16} color="#666" />
                     </Pressable>
                 </View>
@@ -265,8 +255,8 @@ export default function AuditScreen() {
                     currencySymbol={currencySymbol}
                 />
 
-                {/* Audit Card — Swipeable carousel */}
-                <AIAuditCarousel audits={insights || []} />
+                {/* Strategic Audit — scored hero + severity-coded insight deck */}
+                <AIAuditCarousel audit={audit} />
 
                 {/* AI Subscription Audit */}
                 <SubscriptionAuditCard currencySymbol={currencySymbol} currencyCode={currencyCode} refreshKey={subAuditRefreshKey} />
@@ -296,25 +286,77 @@ const styles = StyleSheet.create({
         color: '#FFFFFF',
         fontFamily: 'Inter_700Bold',
     },
+    auditScanWrap: {
+        flex: 1,
+        alignItems: 'center',
+        justifyContent: 'center',
+        paddingBottom: 60,
+    },
+    auditScanTitle: {
+        color: '#FFFFFF',
+        fontSize: 20,
+        fontWeight: '700',
+        fontFamily: 'Inter_700Bold',
+        letterSpacing: -0.2,
+        marginTop: 8,
+    },
+    auditScanSub: {
+        color: '#9CA3AF',
+        fontSize: 14,
+        fontFamily: 'Inter_400Regular',
+        marginTop: 10,
+    },
+    loadingRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 8,
+        marginBottom: 16,
+    },
+    loadingDot: {
+        width: 8,
+        height: 8,
+        borderRadius: 4,
+        backgroundColor: '#10B981',
+    },
     loadingText: {
         color: '#10B981',
-        marginBottom: 20,
-        fontSize: 16,
+        fontSize: 15,
         fontFamily: 'Inter_600SemiBold',
     },
     skeletonContainer: {
-        padding: 20,
-        gap: 15,
+        paddingHorizontal: 20,
+        gap: 18,
     },
-    skeletonBlock: {
-        height: 150,
-        backgroundColor: '#10B981',
-        borderRadius: 16,
+    skelHero: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 20,
+        backgroundColor: '#1F2937',
+        borderRadius: 20,
+        borderWidth: 1,
+        borderColor: '#374151',
+        padding: 20,
+    },
+    skelRing: {
+        width: 110,
+        height: 110,
+        borderRadius: 55,
+        borderWidth: 10,
+        borderColor: 'rgba(255,255,255,0.07)',
+        backgroundColor: 'transparent',
+    },
+    skelHeroText: { flex: 1, gap: 10 },
+    skelCard: {
+        height: 188,
+        backgroundColor: '#1F2937',
+        borderRadius: 18,
+        borderWidth: 1,
+        borderColor: '#374151',
     },
     skeletonLine: {
-        height: 20,
-        backgroundColor: '#161616',
-        borderRadius: 4,
+        height: 13,
+        backgroundColor: '#374151',
+        borderRadius: 6,
     },
     refreshBtn: {
         backgroundColor: '#1A1A1A',

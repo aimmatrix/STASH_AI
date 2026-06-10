@@ -269,26 +269,90 @@ export const categorizeMerchantsWithAI = async (
     }
 };
 
-// ── AI Insights ─────────────────────────────────────────────────────────────
+// ── Strategic Audit (scored audit + insight cards) ──────────────────────────
+
+export type InsightSeverity = 'good' | 'watch' | 'risk';
 
 export interface AIInsight {
     id: string;
     icon: string;
     title: string;
     summary: string;
+    /** New strategic-audit fields — optional so legacy cached payloads still render. */
+    severity?: InsightSeverity;
+    /** Headline figure for the card (e.g. "£420", "12%", "8 subs"). */
+    metric?: string | null;
+    /** One concrete next step. */
+    action?: string | null;
 }
 
+export interface AIAudit {
+    /** 0–100 financial-health score for the period, or null when unavailable. */
+    score: number | null;
+    /** Word grade (Excellent…At Risk) or null. */
+    grade: string | null;
+    /** One-line verdict. */
+    headline: string | null;
+    insights: AIInsight[];
+}
+
+const SEVERITY_SET = new Set<InsightSeverity>(['good', 'watch', 'risk']);
+
+function coerceInsight(raw: any, idx: number): AIInsight | null {
+    if (!raw || typeof raw !== 'object') return null;
+    const title = typeof raw.title === 'string' ? raw.title.trim() : '';
+    const summary = typeof raw.summary === 'string' ? raw.summary.trim() : '';
+    if (!title && !summary) return null;
+    const severity: InsightSeverity | undefined = SEVERITY_SET.has(raw.severity) ? raw.severity : undefined;
+    return {
+        id: typeof raw.id === 'string' && raw.id ? raw.id : `insight_${idx}`,
+        icon: typeof raw.icon === 'string' && raw.icon ? raw.icon : '\u{1f4ca}',
+        title: title || 'Insight',
+        summary,
+        severity,
+        metric: typeof raw.metric === 'string' && raw.metric.trim() ? raw.metric.trim() : null,
+        action: typeof raw.action === 'string' && raw.action.trim() ? raw.action.trim() : null,
+    };
+}
+
+const EMPTY_AUDIT: AIAudit = { score: null, grade: null, headline: null, insights: [] };
+
+/**
+ * Strategic audit for the audit screen. Tolerates the new object shape
+ * ({score, grade, headline, insights}) AND the legacy bare array so any
+ * cached/old payloads still parse.
+ */
 export const generateAIInsights = async (
     transactions: any[],
     currentBalance: number,
-): Promise<AIInsight[]> => {
+    currencyCode: CurrencyCode = 'GBP',
+): Promise<AIAudit> => {
     try {
-        const raw = await invokeGeminiProxy('ai_insights', { transactions, currentBalance });
+        const raw = await invokeGeminiProxy('ai_insights', { transactions, currentBalance, currencyCode });
         const jsonStr = raw.replace(/```json?\s*/g, '').replace(/```/g, '').trim();
-        return JSON.parse(jsonStr) as AIInsight[];
+        const parsed = JSON.parse(jsonStr);
+
+        const rawInsights: any[] = Array.isArray(parsed)
+            ? parsed
+            : Array.isArray(parsed?.insights)
+                ? parsed.insights
+                : [];
+        const insights = rawInsights
+            .map((r, i) => coerceInsight(r, i + 1))
+            .filter((x): x is AIInsight => x !== null);
+
+        const scoreRaw = Array.isArray(parsed) ? NaN : Number(parsed?.score);
+        const score = Number.isFinite(scoreRaw) ? Math.max(0, Math.min(100, Math.round(scoreRaw))) : null;
+        const grade = !Array.isArray(parsed) && typeof parsed?.grade === 'string' ? parsed.grade.trim() : null;
+        const headline = !Array.isArray(parsed) && typeof parsed?.headline === 'string' ? parsed.headline.trim() : null;
+
+        return { score, grade, headline, insights };
     } catch (error: any) {
-        if (__DEV__) console.error('[Atlas] Failed to generate/parse AI insights:', error.message);
-        return [{ id: 'error', icon: '\u{1f916}', title: 'Thinking...', summary: 'Atlas is analyzing your data.' }];
+        if (__DEV__) console.error('[Atlas] Failed to generate/parse strategic audit:', error.message);
+        return {
+            ...EMPTY_AUDIT,
+            insights: [{ id: 'error', icon: '\u{1f916}', title: 'Thinking…', summary: 'Atlas is analyzing your data.' }],
+        };
     }
 };
 
