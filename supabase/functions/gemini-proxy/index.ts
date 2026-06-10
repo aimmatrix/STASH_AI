@@ -477,6 +477,12 @@ OUTPUT (always this exact shape):
                         temperature: 0.4,
                         maxOutputTokens: 2048,
                         responseMimeType: 'application/json',
+                        // gemini-2.5-flash spends output tokens on hidden thinking
+                        // first; with a JSON cap + large Atlas prompt it can hit
+                        // MAX_TOKENS mid-reasoning and return empty/truncated JSON.
+                        // Disable the thinking budget (matches uk_tax_chat/tax_chat/
+                        // categorize). See validate-avatar gotcha.
+                        ...({ thinkingConfig: { thinkingBudget: 0 } } as any),
                     },
                 });
                 const chat = model.startChat({ history });
@@ -558,7 +564,16 @@ OUTPUT (always this exact shape):
         TONE: Encouraging but firm. Use "Wealth Building" and "Future Stash" terms. All amounts MUST use ${currencyCode} formatting exactly as shown above — never use a different currency symbol.
     `;
 
-                const model = genAI.getGenerativeModel({ model: DEFAULT_GEMINI_MODEL });
+                const model = genAI.getGenerativeModel({
+                    model: DEFAULT_GEMINI_MODEL,
+                    generationConfig: {
+                        maxOutputTokens: 8192,
+                        // gemini-2.5-flash otherwise spends its default token budget
+                        // on hidden thinking and truncates this JSON on larger inputs
+                        // (MAX_TOKENS) → the client JSON.parse then fails.
+                        ...({ thinkingConfig: { thinkingBudget: 0 } } as any),
+                    },
+                });
                 const res = await model.generateContent(prompt);
                 result = res.response.text();
                 break;
@@ -668,7 +683,15 @@ RULES
             // ── Subscription Audit ───────────────────────────────────────────
             case 'subscription_audit': {
                 const { subscriptions, goals, currencySymbol, monthlyIncome = 0 } = payload;
-                const model = genAI.getGenerativeModel({ model: DEFAULT_GEMINI_MODEL });
+                const model = genAI.getGenerativeModel({
+                    model: DEFAULT_GEMINI_MODEL,
+                    generationConfig: {
+                        maxOutputTokens: 8192,
+                        // Suppress the default thinking budget so larger inputs don't
+                        // truncate the JSON (MAX_TOKENS) and break the client parse.
+                        ...({ thinkingConfig: { thinkingBudget: 0 } } as any),
+                    },
+                });
 
                 const subsBreakdown = (subscriptions as any[])
                     .map((s: any) => `- ${s.merchant}: ${currencySymbol}${s.amount.toFixed(2)}/month (Category: ${s.category || 'General'})`)
@@ -779,7 +802,12 @@ RULES
                     systemInstruction: systemInstruction as string,
                     generationConfig: {
                         temperature: 0.3,
-                        maxOutputTokens: 512,
+                        maxOutputTokens: 1024,
+                        // Without thinkingBudget:0, gemini-2.5-flash burns the
+                        // token cap on hidden reasoning and truncates (MAX_TOKENS),
+                        // so simulator.ts JSON.parse throws and every simulation
+                        // falls back to the generic "unable to run" result.
+                        ...({ thinkingConfig: { thinkingBudget: 0 } } as any),
                     },
                 });
                 const res = await model.generateContent(prompt as string);
@@ -802,6 +830,12 @@ RULES
         5. All monetary amounts in the JSON must be numbers (not strings with currency symbols).
         6. If an "ACTUAL SPENDING" section is provided, GROUND the budget in how the user really spends: keep essentials close to their real cost, trim only excessive discretionary spending, and guarantee a meaningful savings amount (~15-20% of income). Reference 1-2 of their real categories in "advice". Do not blindly force 50/30/20 when real data contradicts it.
         `,
+                    generationConfig: {
+                        maxOutputTokens: 8192,
+                        // Suppress the default thinking budget so larger inputs don't
+                        // truncate the JSON (MAX_TOKENS) and break the client parse.
+                        ...({ thinkingConfig: { thinkingBudget: 0 } } as any),
+                    },
                 });
 
                 const recentSpending = Array.isArray(profile.recent_spending) ? profile.recent_spending : [];
