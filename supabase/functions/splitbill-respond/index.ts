@@ -140,11 +140,17 @@ Deno.serve(async (req: Request) => {
 
         const newStatus = response === 'accept' ? 'accepted' : 'declined';
 
-        // Build the update. Decline path doesn't touch the currency snapshot.
-        const update: Record<string, unknown> = {
-            user_id: ctx.user.id,
-            status: newStatus,
-        };
+        // Build the update.
+        // - accept: claim the slot for the caller (FX snapshot locked below).
+        // - decline: RELEASE the slot back to the open pool (user_id NULL, status
+        //   'pending') rather than stamping the decliner onto it. The previous
+        //   code set user_id = caller + status 'declined', which removed the slot
+        //   from get_split_bill_open_slots (filters user_id IS NULL AND
+        //   status='pending') forever — permanently locking out the intended
+        //   invitee, who could then never claim their own slot.
+        const update: Record<string, unknown> = newStatus === 'accepted'
+            ? { user_id: ctx.user.id, status: 'accepted' }
+            : { user_id: null, status: 'pending' };
 
         if (newStatus === 'accepted') {
             // Look up the accepting user's profile currency. If we can't read
