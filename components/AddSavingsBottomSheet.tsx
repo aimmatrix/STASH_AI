@@ -1,17 +1,10 @@
 import BottomSheet, { BottomSheetScrollView, BottomSheetTextInput } from '@gorhom/bottom-sheet';
 import * as Haptics from 'expo-haptics';
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, Keyboard, Modal, Pressable, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Alert, Keyboard, Pressable, StyleSheet, View } from 'react-native';
 import { Text } from './Text';
-import Animated, {
-    useAnimatedStyle,
-    useSharedValue,
-    withRepeat,
-    withSequence,
-    withSpring,
-    withTiming,
-} from 'react-native-reanimated';
 import { formatMoney, type CurrencyCode } from '../constants/Currencies';
+import { GoalReachedCelebration } from './animations/GoalReachedCelebration';
 import { Goal } from '../hooks/useGoals';
 import { parseMoneyInput } from '../lib/parseMoneyInput';
 import { KeyboardDoneBar } from './KeyboardDoneBar';
@@ -29,130 +22,6 @@ export interface AddSavingsBottomSheetRef {
     open: (goal: Goal) => void;
     close: () => void;
 }
-
-// Goal Reached Celebration Component
-function GoalReachedModal({
-    visible,
-    goalName,
-    emoji,
-    onClose
-}: {
-    visible: boolean;
-    goalName: string;
-    emoji: string;
-    onClose: () => void;
-}) {
-    const scale = useSharedValue(0);
-    const rotation = useSharedValue(0);
-
-    useEffect(() => {
-        if (visible) {
-            // Pop-in animation
-            scale.value = withSpring(1, { damping: 10, stiffness: 100 });
-            // Wiggle animation on the emoji
-            rotation.value = withSequence(
-                withTiming(-15, { duration: 100 }),
-                withRepeat(withTiming(15, { duration: 200 }), 3, true),
-                withTiming(0, { duration: 100 })
-            );
-        } else {
-            scale.value = 0;
-        }
-    }, [visible, scale, rotation]);
-
-    const animatedStyle = useAnimatedStyle(() => ({
-        transform: [
-            { scale: scale.value },
-            { rotate: `${rotation.value}deg` },
-        ],
-    }));
-
-    if (!visible) return null;
-
-    return (
-        <Modal
-            transparent
-            visible={visible}
-            animationType="fade"
-            onRequestClose={onClose}
-        >
-            <View style={celebrationStyles.overlay}>
-                <Animated.View style={[celebrationStyles.container, animatedStyle]}>
-                    <Text style={celebrationStyles.confetti}>🎉</Text>
-                    <Text style={celebrationStyles.emoji}>{emoji}</Text>
-                    <Text style={celebrationStyles.title}>Goal Reached!</Text>
-                    <Text style={celebrationStyles.goal}>{goalName}</Text>
-                    <Text style={celebrationStyles.subtitle}>
-                        Congratulations! You did it! 🎊
-                    </Text>
-                    <Pressable style={celebrationStyles.button} onPress={onClose}>
-                        <Text style={celebrationStyles.buttonText}>Celebrate!</Text>
-                    </Pressable>
-                </Animated.View>
-            </View>
-        </Modal>
-    );
-}
-
-const celebrationStyles = StyleSheet.create({
-    overlay: {
-        flex: 1,
-        backgroundColor: 'rgba(0, 0, 0, 0.85)',
-        justifyContent: 'center',
-        alignItems: 'center',
-    },
-    container: {
-        backgroundColor: '#1F2937',
-        borderRadius: 24,
-        padding: 32,
-        alignItems: 'center',
-        margin: 24,
-        borderWidth: 2,
-        borderColor: '#10B981',
-    },
-    confetti: {
-        fontSize: 48,
-        position: 'absolute',
-        top: -24,
-    },
-    emoji: {
-        fontSize: 64,
-        marginBottom: 16,
-    },
-    title: {
-        fontSize: 28,
-        fontWeight: '700',
-        color: '#10B981',
-        fontFamily: 'Inter_700Bold',
-        marginBottom: 8,
-    },
-    goal: {
-        fontSize: 20,
-        fontWeight: '600',
-        color: '#FFFFFF',
-        fontFamily: 'Inter_600SemiBold',
-        marginBottom: 8,
-    },
-    subtitle: {
-        fontSize: 16,
-        color: '#999999',
-        fontFamily: 'Inter_400Regular',
-        marginBottom: 24,
-        textAlign: 'center',
-    },
-    button: {
-        backgroundColor: '#10B981',
-        borderRadius: 12,
-        paddingVertical: 14,
-        paddingHorizontal: 48,
-    },
-    buttonText: {
-        color: '#000000',
-        fontSize: 16,
-        fontWeight: '600',
-        fontFamily: 'Inter_600SemiBold',
-    },
-});
 
 export const AddSavingsBottomSheet = forwardRef<AddSavingsBottomSheetRef, AddSavingsBottomSheetProps>(
     function AddSavingsBottomSheet({ onSavingsAdded, currencySymbol = '$', currencyCode, walletBalance }, ref) {
@@ -330,15 +199,12 @@ export const AddSavingsBottomSheet = forwardRef<AddSavingsBottomSheetRef, AddSav
                     <KeyboardDoneBar nativeID={SAVINGS_INPUT_ACCESSORY_ID} />
                 </BottomSheet>
 
-                {/* Goal Reached Celebration Modal */}
-                {currentGoal && (
-                    <GoalReachedModal
-                        visible={showCelebration}
-                        goalName={currentGoal.name}
-                        emoji={currentGoal.emoji}
-                        onClose={handleCloseCelebration}
-                    />
-                )}
+                {/* B6 — full Goal Reached celebration (same as the goal detail screen) */}
+                <GoalReachedCelebration
+                    visible={showCelebration}
+                    goalName={currentGoal?.name}
+                    onDone={handleCloseCelebration}
+                />
             </>
         );
     }

@@ -12,6 +12,7 @@ import { ActivityIndicator, Alert, FlatList, Pressable, RefreshControl, StyleShe
 import { Text } from '../../../components/Text';
 // NOTE (bug-244): no nested GestureHandlerRootView — see app/(tabs)/index.tsx.
 import { AddSavingsBottomSheet, AddSavingsBottomSheetRef } from '../../../components/AddSavingsBottomSheet';
+import { GoalReachedCelebration } from '../../../components/animations/GoalReachedCelebration';
 import { GoalProgressCard } from '../../../components/GoalProgressCard';
 import { JoinGoalSheet, JoinGoalSheetRef } from '../../../components/JoinGoalSheet';
 import { ProPaywallModal } from '../../../components/ProPaywallModal';
@@ -188,6 +189,10 @@ export default function GoalsScreen() {
     const { openInvites: openInvitesParam } = useLocalSearchParams<{ openInvites?: string }>();
     const [walletBalance, setWalletBalance] = useState<number | undefined>(undefined);
     const [paywallVisible, setPaywallVisible] = useState(false);
+    // Name of the goal that JUST hit its target via a quick-add chip → drives the
+    // B6 celebration overlay (the bottom-sheet path shows its own; the detail
+    // screen shows its own — this covers the one-tap chip on the goal card).
+    const [goalReachedName, setGoalReachedName] = useState<string | null>(null);
     const [firstName, setFirstName] = useState<string>('');
 
     useEffect(() => {
@@ -357,9 +362,15 @@ export default function GoalsScreen() {
     const handleQuickAdd = useCallback(async (goal: Goal, amount: number) => {
         const key = `${goal.id}-${amount}`;
         setQuickAddLoading(key);
+        // Capture pre-save state so we can tell if THIS add crosses the target.
+        const wasBelowTarget = goal.target_amount > 0 && goal.current_amount < goal.target_amount;
         const success = await addSavings(goal.id, amount);
         if (success) {
             await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+            if (wasBelowTarget && goal.current_amount + amount >= goal.target_amount) {
+                await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
+                setGoalReachedName(goal.name);
+            }
         }
         setQuickAddLoading(null);
     }, [addSavings]);
@@ -497,6 +508,13 @@ export default function GoalsScreen() {
                         currencyCode={currencyCode}
                         onSavingsAdded={handleSavingsAdded}
                         walletBalance={walletBalance}
+                    />
+
+                    {/* B6 — celebration for a goal completed via a one-tap quick-add chip */}
+                    <GoalReachedCelebration
+                        visible={!!goalReachedName}
+                        goalName={goalReachedName}
+                        onDone={() => setGoalReachedName(null)}
                     />
 
                     {/* Join Shared Goal Sheet */}
