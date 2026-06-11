@@ -1,0 +1,15 @@
+-- SECURITY: goal_contributors self-join bypassed invite/kick/entitlement gating.
+-- The INSERT policy was WITH CHECK (user_id = auth.uid()) with no membership,
+-- invite, or entitlement predicate. Contributor membership is what unlocks SELECT
+-- on goal_chat_messages / goal_contributions and full access to shared goal_journals
+-- (is_goal_member). A removed member — who still knows the goal_id — could simply
+-- re-INSERT their own row and silently regain the group's private chat, the full
+-- contribution history, and read/write/delete on the shared journal.
+--
+-- Legitimate joins never use a direct client INSERT: they go through the
+-- SECURITY DEFINER RPCs join_shared_goal() / respond_to_goal_invite() (both insert
+-- the contributor row as definer, bypassing RLS) and goal creation seeds the
+-- creator server-side. The only direct client writes to this table are SELECT and
+-- DELETE (leave/remove), so dropping the permissive INSERT closes the hole with no
+-- functional impact.
+DROP POLICY IF EXISTS goal_contributors_insert ON public.goal_contributors;
