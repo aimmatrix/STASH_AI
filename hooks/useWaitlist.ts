@@ -48,12 +48,11 @@ export function useWaitlist(feature: string): UseWaitlistReturn {
 
     // ── Fetch total people on the waitlist for this feature ───────────
     const fetchTotal = useCallback(async () => {
-        const { count } = await supabase
-            .from('waitlist')
-            .select('*', { count: 'exact', head: true })
-            .eq('feature', feature);
-
-        setTotalWaitlist(count ?? 0);
+        // Use the SECURITY DEFINER count RPC instead of a raw COUNT: the waitlist
+        // SELECT policy is own-rows-only (a broad SELECT exposed every user's email
+        // + auth id), so a direct count would only see the caller's own row.
+        const { data, error } = await supabase.rpc('waitlist_feature_count', { p_feature: feature });
+        setTotalWaitlist(!error && typeof data === 'number' ? data : 0);
     }, [feature]);
 
     // ── Check if the current user is already on the list ─────────────

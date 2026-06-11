@@ -333,7 +333,6 @@ export async function restorePurchases(): Promise<{
 // ─── Atlas message gating ────────────────────────────────────────────────────
 
 const FREE_ATLAS_LIMIT = 5;
-const ATLAS_WINDOW_MS = 24 * 60 * 60 * 1000;
 
 // Re-uses the existing atlas_messages_this_month / atlas_messages_reset_at
 // columns on profiles. Semantics: reset_at is the *end* of the current
@@ -391,18 +390,9 @@ export async function canUseAtlas(): Promise<{
   // migration `20260423000002_reset_stale_atlas_windows.sql` missed because
   // it only touched rows with count = 0.
   if (!resetAt || now >= resetAt) {
-    if (used > 0 || resetAt !== null) {
-      // Non-blocking self-heal — don't let a DB update failure block the UI.
-      supabase
-        .from('profiles')
-        .update({ atlas_messages_this_month: 0, atlas_messages_reset_at: null })
-        .eq('id', user.id)
-        .then(({ error }) => {
-          if (error && __DEV__) {
-            console.warn('[canUseAtlas] stale-row self-heal failed:', error.message);
-          }
-        });
-    }
+    // Expired/empty window → fresh quota. The window is (re)started server-side by
+    // consume_atlas_message() on the next send, so no client write here. (The
+    // atlas_messages_* columns are server-only; the RPC self-heals stale rows.)
     return { allowed: true, used: 0, limit: FREE_ATLAS_LIMIT, resetAt: null };
   }
 
@@ -439,34 +429,12 @@ export async function incrementAtlasCount(): Promise<void> {
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) return;
 
-  // Fetch current window state so we know whether to start a new 24h window
-  // or bump the counter within the active one.
-  const { data: profile } = await supabase
-    .from('profiles')
-    .select('atlas_messages_reset_at')
-    .eq('id', user.id)
-    .single();
-
-  const resetAt = profile?.atlas_messages_reset_at
-    ? new Date(profile.atlas_messages_reset_at)
-    : null;
-  const now = new Date();
-
-  if (!resetAt || now >= resetAt) {
-    // First message of a new window — stamp reset_at at now + 24h, count = 1.
-    const nextReset = new Date(now.getTime() + ATLAS_WINDOW_MS);
-    await supabase
-      .from('profiles')
-      .update({
-        atlas_messages_this_month: 1,
-        atlas_messages_reset_at: nextReset.toISOString(),
-      })
-      .eq('id', user.id);
-    return;
-  }
-
-  // Inside active window — atomic server-side increment (idempotent on retry).
-  await supabase.rpc('increment_atlas_count', { user_id: user.id });
+  // Server-authoritative quota: consume_atlas_message() owns the rolling-window
+  // logic (start window / increment / enforce cap), bound to auth.uid(). The
+  // atlas_messages_* columns are server-only, so this RPC is the single legitimate
+  // write path — a client can no longer reset its own quota. Pro users are a no-op
+  // inside the RPC too (we already early-return above to save a round-trip).
+  await supabase.rpc('consume_atlas_message');
 }
 
 // ─── New conversation gating ─────────────────────────────────────────────────
