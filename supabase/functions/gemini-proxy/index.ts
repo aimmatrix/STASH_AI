@@ -66,6 +66,13 @@ const FREE_ACTIONS = new Set<string>([
     'fetch_exchange_rate',     // Thin proxy over a free public API
     'categorize_transactions', // Activity feed auto-categorization (cached client-side)
 ]);
+// Free actions that count toward the 5/day Atlas message cap (consumed
+// server-side per request for non-Pro users). 'chat' (AI Whisper) and the utility
+// actions are deliberately excluded — they're automated, not user chat turns.
+const CAPPED_ATLAS_ACTIONS = new Set<string>([
+    'atlas_chat',  // Unified chat tab (text). Solon voice also uses this action but is Pro-gated, so consume no-ops.
+    'group_chat',  // @atlas / @solon in shared goal group chats.
+]);
 // Actions restricted to active Pro subscribers.
 const PRO_ACTIONS = new Set<string>([
     'uk_tax_chat',             // HMRC tax assistant — Pro (the tax calculator itself stays free)
@@ -123,6 +130,35 @@ Deno.serve(async (req: Request) => {
             authContext = await requireAuthenticatedUser(req);
         } else {
             return json({ error: `Unknown action: ${action}` }, 400, req);
+        }
+
+        // Free-tier Atlas quota — ENFORCED here, not just on the client. The client
+        // gate (canUseAtlas) is UX only; the anon key is trivially extractable from a
+        // release build, so the cap must hold at the call site. consume_atlas_message
+        // is the single authoritative consumer (the client no longer increments): it
+        // no-ops for Pro (unlimited) and for the uncapped 'chat'/utility actions we
+        // don't list here. It FAILS OPEN on any error so an infra hiccup never blocks
+        // a legitimate user — only an explicit allowed:false (quota spent) blocks.
+        if (CAPPED_ATLAS_ACTIONS.has(action)) {
+            try {
+                const { data, error } = await authContext.serviceClient
+                    .rpc('consume_atlas_message', { p_user_id: authContext.user.id });
+                const quota = Array.isArray(data) ? data[0] : data;
+                if (!error && quota && quota.allowed === false) {
+                    return json({
+                        error: 'atlas_quota_exceeded',
+                        reason: `You've used all ${quota.msg_limit} free Atlas messages. Upgrade to Pro for unlimited chat.`,
+                        used: quota.used,
+                        limit: quota.msg_limit,
+                        resetAt: quota.reset_at,
+                    }, 429, req);
+                }
+            } catch (e) {
+                console.error('[gemini-proxy] atlas quota consume failed (failing open)', {
+                    userId: authContext.user.id,
+                    message: e instanceof Error ? e.message : String(e),
+                });
+            }
         }
 
         let result: string;

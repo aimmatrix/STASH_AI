@@ -422,19 +422,14 @@ export function formatTimeUntilReset(resetAt: Date | null, now: Date = new Date(
   return `${minutes}m`;
 }
 
+// No-op: the free-Atlas quota is now consumed SERVER-SIDE by gemini-proxy (it
+// calls consume_atlas_message(p_user_id) for the capped chat actions before
+// generating). The client no longer writes the counter — the atlas_messages_*
+// columns are server-only — so this would double-count if it also consumed.
+// Kept as an exported no-op so call sites stay valid; canUseAtlas() remains the
+// optimistic pre-send display check, reading the server-maintained counters.
 export async function incrementAtlasCount(): Promise<void> {
-  const { isPro } = await getSubscriptionStatus();
-  if (isPro) return;
-
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) return;
-
-  // Server-authoritative quota: consume_atlas_message() owns the rolling-window
-  // logic (start window / increment / enforce cap), bound to auth.uid(). The
-  // atlas_messages_* columns are server-only, so this RPC is the single legitimate
-  // write path — a client can no longer reset its own quota. Pro users are a no-op
-  // inside the RPC too (we already early-return above to save a round-trip).
-  await supabase.rpc('consume_atlas_message');
+  // Intentionally empty. See note above.
 }
 
 // ─── New conversation gating ─────────────────────────────────────────────────
