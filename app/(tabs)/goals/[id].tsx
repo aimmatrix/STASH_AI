@@ -2,7 +2,7 @@ import BottomSheet, { BottomSheetScrollView, BottomSheetTextInput } from '@gorho
 import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { ArrowDownToLine, Check, ChevronLeft, Copy, Crown, LogOut, MessageSquare, Share2, Trash2, UserMinus, Users } from 'lucide-react-native';
+import { ArrowDownToLine, Check, ChevronLeft, Coins, Copy, Crown, History, LogOut, MessageSquare, Share2, Trash2, UserMinus, Users } from 'lucide-react-native';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Keyboard, Platform, Pressable, RefreshControl, ScrollView, Share, StyleSheet, View } from 'react-native';
 import { Text } from '../../../components/Text';
@@ -1666,13 +1666,18 @@ function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: 
 
                         <View style={styles.progressMeta}>
                             <Text style={styles.percentageText}>{percentage}% complete</Text>
-                            {goalRow.target_date && (
-                                <Text style={styles.targetDateText}>
-                                    🗓 {new Date(goalRow.target_date).toLocaleDateString('en-GB', {
-                                        day: 'numeric', month: 'short', year: 'numeric',
-                                    })}
-                                </Text>
-                            )}
+                            <View style={styles.progressMetaRight}>
+                                <View style={styles.goalCurrencyBadge}>
+                                    <Text style={styles.goalCurrencyBadgeText}>{viewerCurrency}</Text>
+                                </View>
+                                {goalRow.target_date && (
+                                    <Text style={styles.targetDateText}>
+                                        🗓 {new Date(goalRow.target_date).toLocaleDateString('en-GB', {
+                                            day: 'numeric', month: 'short', year: 'numeric',
+                                        })}
+                                    </Text>
+                                )}
+                            </View>
                         </View>
 
                         {percentage >= 100 && (
@@ -1733,7 +1738,10 @@ function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: 
 
                     <View style={styles.section}>
                         <View style={styles.sectionHeader}>
-                            <Text style={styles.sectionTitle}>Activity</Text>
+                            <View style={styles.sectionTitleRow}>
+                                <History color="#10B981" size={16} />
+                                <Text style={styles.sectionTitle}>Activity</Text>
+                            </View>
                         </View>
 
                         {personalActivity.length === 0 ? (
@@ -1769,7 +1777,10 @@ function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: 
                     {/* Saved entries list (spec 2.3) */}
                     <View style={styles.section}>
                         <View style={styles.sectionHeader}>
-                            <Text style={styles.sectionTitle}>Saved entries</Text>
+                            <View style={styles.sectionTitleRow}>
+                                <Coins color="#10B981" size={16} />
+                                <Text style={styles.sectionTitle}>Saved entries</Text>
+                            </View>
                         </View>
 
                         {activeContributions.length === 0 ? (
