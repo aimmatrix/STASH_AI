@@ -6,6 +6,7 @@
 -- waitlist_feature_count() RPC (migration 20260611120400, already applied), so this
 -- policy change must land together with that client binary.
 DROP POLICY IF EXISTS waitlist_select_authenticated ON public.waitlist;
+DROP POLICY IF EXISTS waitlist_select_own ON public.waitlist;
 
 CREATE POLICY waitlist_select_own
     ON public.waitlist
