@@ -14,6 +14,7 @@ import { Text } from '../../components/Text';
 // forwards it back up. Tab screens must NOT mount their own root.
 import { ActivityModal } from '../../components/ActivityModal';
 import { AIWhisper, AIWhisperRef } from '../../components/AIWhisper';
+import { CoinFlipSpinner } from '../../components/animations/CoinFlipSpinner';
 import { BalanceHeader } from '../../components/BalanceHeader';
 import { BankImportScreen } from '../../components/BankImportScreen';
 import { CategoryBudgetProgress } from '../../components/CategoryBudgetProgress';
@@ -1145,7 +1146,8 @@ export default function DashboardScreen() {
               )}
               {refreshing && (
                 <View style={styles.updatingContainer}>
-                  <ActivityIndicator size="small" color="#10B981" />
+                  {/* B12 — branded coin-flip refresh spinner (all-2/Pull To Refresh) */}
+                  <CoinFlipSpinner />
                   <Text style={styles.updatingText}>Updating...</Text>
                 </View>
               )}
