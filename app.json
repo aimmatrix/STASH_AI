@@ -18,7 +18,8 @@
       "infoPlist": {
         "NSFaceIDUsageDescription": "Stash AI uses Face ID to keep your financial data private and secure.",
         "NSCalendarsUsageDescription": "Stash AI analyzes your finance calendar to provide smarter budget insights.",
-        "ITSAppUsesNonExemptEncryption": false
+        "ITSAppUsesNonExemptEncryption": false,
+        "LSApplicationQueriesSchemes": ["instagram-stories", "snapchat"]
       },
       "bundleIdentifier": "com.ammadd04.stashai",
       "buildNumber": "2",
