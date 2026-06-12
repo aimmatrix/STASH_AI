@@ -9,6 +9,10 @@ import type { LanguageCode } from './languages';
 
 export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<string, string>>> = {
   "ar": {
+    // Weekly Budgets empty-state CTA — added 2026-06-12.
+    "No budgets yet": "لا ميزانيات بعد",
+    "Set a monthly limit per category — or let Stash build one from how you actually spend.": "حدّد حدًا شهريًا لكل فئة — أو دع Stash يبني ميزانية من طريقة إنفاقك الفعلية.",
+    "Set up budget": "إعداد الميزانية",
     // Category filter (activity feed + PDF export) — added 2026-06-12.
     "{amount} in {category} · last 30 days": "{amount} في {category} · آخر 30 يومًا",
     "All Categories": "كل الفئات",
@@ -639,6 +643,10 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Your virtual finance coach. Ask me anything.": "مدرّبك المالي الافتراضي. اسألني أي شيء.",
   },
   "de": {
+    // Weekly Budgets empty-state CTA — added 2026-06-12.
+    "No budgets yet": "Noch keine Budgets",
+    "Set a monthly limit per category — or let Stash build one from how you actually spend.": "Lege ein monatliches Limit pro Kategorie fest — oder lass Stash eines aus deinem tatsächlichen Ausgabeverhalten erstellen.",
+    "Set up budget": "Budget einrichten",
     // Category filter (activity feed + PDF export) — added 2026-06-12.
     "{amount} in {category} · last 30 days": "{amount} in {category} · letzte 30 Tage",
     "All Categories": "Alle Kategorien",
@@ -1263,6 +1271,10 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Your virtual finance coach. Ask me anything.": "Dein virtueller Finanzcoach. Frag mich alles.",
   },
   "fr": {
+    // Weekly Budgets empty-state CTA — added 2026-06-12.
+    "No budgets yet": "Pas encore de budget",
+    "Set a monthly limit per category — or let Stash build one from how you actually spend.": "Fixez une limite mensuelle par catégorie — ou laissez Stash en créer une à partir de vos dépenses réelles.",
+    "Set up budget": "Configurer le budget",
     // Category filter (activity feed + PDF export) — added 2026-06-12.
     "{amount} in {category} · last 30 days": "{amount} en {category} · 30 derniers jours",
     "All Categories": "Toutes les catégories",
@@ -1887,6 +1899,10 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Your virtual finance coach. Ask me anything.": "Ton coach financier virtuel. Pose-moi toutes tes questions.",
   },
   "es": {
+    // Weekly Budgets empty-state CTA — added 2026-06-12.
+    "No budgets yet": "Aún no hay presupuestos",
+    "Set a monthly limit per category — or let Stash build one from how you actually spend.": "Establece un límite mensual por categoría — o deja que Stash cree uno según cómo gastas realmente.",
+    "Set up budget": "Configurar presupuesto",
     // Category filter (activity feed + PDF export) — added 2026-06-12.
     "{amount} in {category} · last 30 days": "{amount} en {category} · últimos 30 días",
     "All Categories": "Todas las categorías",
@@ -2515,6 +2531,10 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Your virtual finance coach. Ask me anything.": "Tu coach financiero virtual. Pregúntame lo que quieras.",
   },
   "it": {
+    // Weekly Budgets empty-state CTA — added 2026-06-12.
+    "No budgets yet": "Ancora nessun budget",
+    "Set a monthly limit per category — or let Stash build one from how you actually spend.": "Imposta un limite mensile per categoria — o lascia che Stash ne crei uno da come spendi davvero.",
+    "Set up budget": "Configura il budget",
     // Category filter (activity feed + PDF export) — added 2026-06-12.
     "{amount} in {category} · last 30 days": "{amount} in {category} · ultimi 30 giorni",
     "All Categories": "Tutte le categorie",
@@ -3142,6 +3162,10 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Your virtual finance coach. Ask me anything.": "Il tuo coach finanziario virtuale. Chiedimi qualsiasi cosa.",
   },
   "nl": {
+    // Weekly Budgets empty-state CTA — added 2026-06-12.
+    "No budgets yet": "Nog geen budgetten",
+    "Set a monthly limit per category — or let Stash build one from how you actually spend.": "Stel een maandlimiet per categorie in — of laat Stash er een bouwen op basis van hoe je echt uitgeeft.",
+    "Set up budget": "Budget instellen",
     // Category filter (activity feed + PDF export) — added 2026-06-12.
     "{amount} in {category} · last 30 days": "{amount} in {category} · afgelopen 30 dagen",
     "All Categories": "Alle categorieën",
@@ -3764,6 +3788,10 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Your virtual finance coach. Ask me anything.": "Jouw virtuele financieel coach. Vraag me alles.",
   },
   "tr": {
+    // Weekly Budgets empty-state CTA — added 2026-06-12.
+    "No budgets yet": "Henüz bütçe yok",
+    "Set a monthly limit per category — or let Stash build one from how you actually spend.": "Her kategori için aylık bir limit belirle — ya da Stash gerçek harcamalarından bir bütçe oluştursun.",
+    "Set up budget": "Bütçe oluştur",
     // Category filter (activity feed + PDF export) — added 2026-06-12.
     "{amount} in {category} · last 30 days": "{amount} / {category} · son 30 gün",
     "All Categories": "Tüm kategoriler",

@@ -1,6 +1,7 @@
-import { Pencil } from 'lucide-react-native';
+import { Pencil, Sparkles } from 'lucide-react-native';
 import React from 'react';
-import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { ScrollView, StyleSheet, View } from 'react-native';
+import { Pressable } from './Pressable';
 import { Text } from './Text';
 import { formatMoney, type CurrencyCode } from '../constants/Currencies';
 import { budgetPace } from '../lib/budgetPeriod';
@@ -42,7 +43,35 @@ function weekRangeLabel(startISO?: string, endISO?: string): string | null {
 }
 
 export function CategoryBudgetProgress({ budgets, currencySymbol, currencyCode, summary, onEditPress }: CategoryBudgetProgressProps) {
-    if (!budgets || budgets.length === 0) return null;
+    // No budgets yet: don't vanish — EditBudgetModal is only reachable from
+    // this card, so without a CTA a new user has no way to create a budget.
+    if (!budgets || budgets.length === 0) {
+        if (!onEditPress) return null;
+        return (
+            <View style={styles.container}>
+                <View style={styles.headerRow}>
+                    <View style={styles.headerLeft}>
+                        <Text style={styles.headerTitle}>Weekly Budgets</Text>
+                    </View>
+                </View>
+                <View style={styles.emptyCard}>
+                    <Text style={styles.emptyTitle}>No budgets yet</Text>
+                    <Text style={styles.emptyBody}>
+                        Set a monthly limit per category — or let Stash build one from how you actually spend.
+                    </Text>
+                    <Pressable
+                        onPress={onEditPress}
+                        style={({ pressed }) => [styles.emptyBtn, pressed && styles.emptyBtnPressed]}
+                        accessibilityRole="button"
+                        accessibilityLabel="Set up budget"
+                    >
+                        <Sparkles size={16} color="#000" />
+                        <Text style={styles.emptyBtnText}>Set up budget</Text>
+                    </Pressable>
+                </View>
+            </View>
+        );
+    }
 
     const dayFraction = summary?.dayFraction ?? 1;
     const range = weekRangeLabel(summary?.weekStartISO, summary?.weekEndISO);
@@ -198,6 +227,48 @@ const styles = StyleSheet.create({
         fontSize: 13,
         color: '#10B981',
         fontFamily: 'Inter_500Medium',
+    },
+
+    // Empty state
+    emptyCard: {
+        marginHorizontal: 20,
+        backgroundColor: '#1F2937',
+        borderRadius: 16,
+        borderWidth: 1,
+        borderColor: '#374151',
+        padding: 16,
+        gap: 8,
+    },
+    emptyTitle: {
+        fontSize: 15,
+        fontWeight: '600',
+        color: '#FFFFFF',
+        fontFamily: 'Inter_600SemiBold',
+    },
+    emptyBody: {
+        fontSize: 13,
+        color: '#9CA3AF',
+        lineHeight: 19,
+        fontFamily: 'Inter_400Regular',
+    },
+    emptyBtn: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 6,
+        backgroundColor: '#10B981',
+        borderRadius: 12,
+        paddingVertical: 12,
+        marginTop: 6,
+    },
+    emptyBtnPressed: {
+        opacity: 0.8,
+    },
+    emptyBtnText: {
+        color: '#000000',
+        fontSize: 14,
+        fontWeight: '600',
+        fontFamily: 'Inter_600SemiBold',
     },
 
     // Summary card
