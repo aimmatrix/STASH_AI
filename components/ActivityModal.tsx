@@ -1,13 +1,17 @@
 import { useRouter } from 'expo-router';
 import { Pin, Sparkles, Users, X } from 'lucide-react-native';
-import React, { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, Alert, Dimensions, FlatList, Modal, Pressable, StyleSheet, View } from 'react-native';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, Alert, Dimensions, FlatList, Modal, ScrollView, StyleSheet, View } from 'react-native';
+import { Pressable } from './Pressable';
 import { Text } from './Text';
 import { PieChart } from 'react-native-chart-kit';
 import { formatMoney, type CurrencyCode } from '../constants/Currencies';
+import { CATEGORY_EMOJIS } from '../constants/Categories';
 import { ActivityItem, CategorySpending } from '../hooks/useActivityFeed';
 import { useTransactionRules } from '../hooks/useTransactionRules';
 import { TidyUpSheet } from './TidyUpSheet';
+import { filterActivitiesByCategory, categoryOutflowTotal } from '../lib/activityFilter';
+import { translateUiString } from '../lib/i18n/translationStore';
 
 interface ActivityModalProps {
     visible: boolean;
@@ -109,6 +113,8 @@ export function ActivityModal({
     const { categories, createRule, applyRuleToHistory, getUncategorizedClusters } = useTransactionRules();
     const [tidyOpen, setTidyOpen] = useState(false);
     const [tidyCount, setTidyCount] = useState<number | null>(null);
+    const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
+    const listRef = useRef<FlatList<ActivityItem>>(null);
 
     // Probe how many merchant clusters are waiting to be categorised. We only
     // surface the Tidy-Up CTA when there are ≥3 — the same threshold the hook
@@ -124,6 +130,14 @@ export function ActivityModal({
         })();
         return () => { cancelled = true; };
     }, [visible, getUncategorizedClusters]);
+
+    // Reset the category filter each time the modal opens, so a fresh view is
+    // always presented — mirrors the tidyCount reset pattern above.
+    useEffect(() => {
+        if (visible) {
+            setSelectedCategory(null);
+        }
+    }, [visible]);
 
     // Build a sensible auto-categorisation pattern from the item's description.
     // Strategy: take the first significant word and append a wildcard. Falls
@@ -197,6 +211,20 @@ export function ActivityModal({
         } as never);
     }, [onClose, router]);
 
+    // Select a category chip; tap the same one again to deselect ("All").
+    const handleChipPress = useCallback((name: string | null) => {
+        setSelectedCategory(prev => (name === null || prev === name ? null : name));
+        listRef.current?.scrollToOffset({ offset: 0, animated: true });
+    }, []);
+
+    // Tap a legend row to jump to that category filter.
+    const handleLegendPress = useCallback((name: string) => {
+        setSelectedCategory(name);
+        listRef.current?.scrollToOffset({ offset: 0, animated: true });
+    }, []);
+
+    const filteredActivities = filterActivitiesByCategory(activities, selectedCategory);
+
     const renderActivityItem = useCallback(({ item }: { item: ActivityItem }) => (
         <ActivityRow item={item} currencyCode={currencyCode} onPin={handlePin} onSplit={handleSplit} />
     ), [currencyCode, handlePin, handleSplit]);
@@ -207,6 +235,15 @@ export function ActivityModal({
         color: (opacity = 1) => `rgba(16, 185, 129, ${opacity})`,
         labelColor: (opacity = 1) => `rgba(255, 255, 255, ${opacity})`,
     };
+
+    // Summary line text for the selected category. Template format mirrors the
+    // SubscriptionCarousel pattern (split/join to keep placeholder substitution
+    // compatible with translateUiString).
+    const summaryText = selectedCategory
+        ? translateUiString('{amount} in {category} · last 30 days')
+            .split('{amount}').join(formatMoney(categoryOutflowTotal(activities, selectedCategory), currencyCode as CurrencyCode))
+            .split('{category}').join(translateUiString(selectedCategory))
+        : null;
 
     return (
         <Modal
@@ -229,6 +266,59 @@ export function ActivityModal({
                     </Pressable>
                 </View>
 
+                {/* Category filter chips — pinned between header and list, hidden while
+                    loading or when there's nothing to filter by. */}
+                {!loading && categorySpending.length > 0 ? (
+                    <View style={styles.filterBar}>
+                        <ScrollView
+                            horizontal
+                            showsHorizontalScrollIndicator={false}
+                            contentContainerStyle={styles.chipRow}
+                        >
+                            {/* "All" chip */}
+                            <Pressable
+                                onPress={() => handleChipPress(null)}
+                                style={[styles.chip, selectedCategory === null && styles.chipActive]}
+                                accessibilityRole="button"
+                                accessibilityLabel="Show all categories"
+                            >
+                                <Text style={[styles.chipText, selectedCategory === null && styles.chipTextActive]}>
+                                    All
+                                </Text>
+                            </Pressable>
+
+                            {categorySpending.map((cat) => {
+                                const isActive = selectedCategory === cat.name;
+                                const emoji = CATEGORY_EMOJIS[cat.name];
+                                return (
+                                    <Pressable
+                                        key={cat.name}
+                                        onPress={() => handleChipPress(cat.name)}
+                                        style={[styles.chip, isActive && styles.chipActive]}
+                                        accessibilityRole="button"
+                                        accessibilityLabel={`Filter by ${cat.name}`}
+                                    >
+                                        {/* Emoji + name concatenated would defeat exact-match
+                                            auto-translation, so translate the name explicitly. */}
+                                        <Text style={[styles.chipText, isActive && styles.chipTextActive]} translate={false}>
+                                            {emoji ? `${emoji} ` : ''}{translateUiString(cat.name)}
+                                        </Text>
+                                    </Pressable>
+                                );
+                            })}
+                        </ScrollView>
+
+                        {/* Summary line — shown only when a filter is active */}
+                        {summaryText ? (
+                            <View style={styles.summaryLine}>
+                                <Text style={styles.summaryText} translate={false}>
+                                    {summaryText}
+                                </Text>
+                            </View>
+                        ) : null}
+                    </View>
+                ) : null}
+
                 {loading ? (
                     <View style={styles.loadingContainer}>
                         <ActivityIndicator size="large" color="#10B981" />
@@ -236,7 +326,8 @@ export function ActivityModal({
                     </View>
                 ) : (
                     <FlatList
-                        data={activities}
+                        ref={listRef}
+                        data={filteredActivities}
                         renderItem={renderActivityItem}
                         keyExtractor={(item) => item.id}
                         contentContainerStyle={styles.listContent}
@@ -271,7 +362,9 @@ export function ActivityModal({
                             </View>
                         }
                         ListFooterComponent={
-                            categorySpending.length > 0 ? (
+                            // Hide the chart while a category filter is active — it's
+                            // redundant when viewing a single category slice.
+                            categorySpending.length > 0 && selectedCategory === null ? (
                                 <View style={styles.chartSection}>
                                     <Text style={styles.chartTitle}>Spending by Category</Text>
                                     <Text style={styles.chartSubtitle}>Last 30 days</Text>
@@ -287,16 +380,22 @@ export function ActivityModal({
                                             absolute
                                         />
                                     </View>
-                                    {/* Legend */}
+                                    {/* Legend — each row is tappable to activate that category filter */}
                                     <View style={styles.legendContainer}>
                                         {categorySpending.map((item, index) => (
-                                            <View key={index} style={styles.legendItem}>
+                                            <Pressable
+                                                key={index}
+                                                onPress={() => handleLegendPress(item.name)}
+                                                style={styles.legendItem}
+                                                accessibilityRole="button"
+                                                accessibilityLabel={`Filter by ${item.name}`}
+                                            >
                                                 <View style={[styles.legendDot, { backgroundColor: item.color }]} />
                                                 <Text style={styles.legendText}>{item.name}</Text>
                                                 <Text style={styles.legendAmount}>
                                                     {formatMoney(item.amount, currencyCode as CurrencyCode)}
                                                 </Text>
-                                            </View>
+                                            </Pressable>
                                         ))}
                                     </View>
                                 </View>
@@ -355,6 +454,49 @@ const styles = StyleSheet.create({
         alignItems: 'center',
         justifyContent: 'center',
     },
+    // ── Category filter bar ───────────────────────────────────────────────────
+    filterBar: {
+        borderBottomWidth: 1,
+        borderBottomColor: '#1a1a1a',
+        paddingBottom: 8,
+    },
+    chipRow: {
+        flexDirection: 'row',
+        paddingHorizontal: 16,
+        paddingTop: 12,
+        gap: 8,
+    },
+    chip: {
+        paddingHorizontal: 12,
+        paddingVertical: 6,
+        borderRadius: 20,
+        backgroundColor: '#1A1A1A',
+        borderWidth: 1,
+        borderColor: '#2A2A2A',
+    },
+    chipActive: {
+        backgroundColor: '#10B98120',
+        borderColor: '#10B981',
+    },
+    chipText: {
+        fontSize: 13,
+        color: '#9CA3AF',
+        fontFamily: 'Inter_500Medium',
+    },
+    chipTextActive: {
+        color: '#10B981',
+        fontFamily: 'Inter_600SemiBold',
+    },
+    summaryLine: {
+        paddingHorizontal: 20,
+        paddingTop: 8,
+    },
+    summaryText: {
+        fontSize: 13,
+        color: '#9CA3AF',
+        fontFamily: 'Inter_400Regular',
+    },
+    // ─────────────────────────────────────────────────────────────────────────
     loadingContainer: {
         flex: 1,
         alignItems: 'center',
