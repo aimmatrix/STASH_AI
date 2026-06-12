@@ -1,9 +1,9 @@
 // Shared contract for the share-profile story cards.
 //
-// Three card designs (noir / memberPass / aurora) render the same data at a
-// fixed 360x640 layout size (exact 9:16). ShareProfileSheet scales that down
-// for preview and captures it with react-native-view-shot at 1080x1920 px for
-// Instagram/Snapchat stories and iMessage.
+// Three card designs (noir / memberPass / aurora) render the same identity data
+// at a fixed 360x640 layout size (exact 9:16). ShareProfileSheet scales that
+// down for preview and captures it with react-native-view-shot at story
+// resolution for Instagram/Snapchat stories and iMessage.
 
 export const CARD_WIDTH = 360;
 export const CARD_HEIGHT = 640;
@@ -18,15 +18,10 @@ export interface ShareCardData {
     /** Username without the @. Never empty — the sheet guards on it. */
     username: string;
     avatarUrl: string | null;
+    /** Renders the emerald FOUNDER pill (profiles.is_verified). */
     isVerified: boolean;
+    /** Renders the gold PRO pill. */
     isPro: boolean;
-    achievementsUnlocked: number;
-    achievementsTotal: number;
-    goalsCrushed: number;
-    /** Whole days since the account was created (>= 1). */
-    daysSaving: number;
-    /** e.g. "Mar 2026" — locale-formatted month + year of account creation. */
-    memberSince: string;
     /** Public profile URL, e.g. stash.astraai.co.uk/u/ammad (no scheme). */
     profileUrl: string;
 }
@@ -50,6 +45,7 @@ export const shareCardTokens = {
     accent: '#10B981',
     accentBright: '#34D399',
     accentDeep: '#06281D',
+    gold: '#FBBF24',
     avatarGradient: ['#134E3A', '#0E3D2E', '#0B2B21'] as const,
     fontDisplay: 'Inter_800ExtraBold',
     fontBlack: 'Inter_900Black',

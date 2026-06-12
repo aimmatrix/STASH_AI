@@ -1,13 +1,13 @@
+// "Aurora" share card — typography-led poster: "I'M SAVING SMARTER WITH STASH"
+// with the avatar inline at type height, soft corner glows. Identity only:
+// avatar, name, @handle, PRO/FOUNDER pills.
+
 import React from 'react';
-import { View, Text, Image, StyleSheet } from 'react-native';
+import { Image, StyleSheet, Text, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
-import Svg, { Circle, Defs, Path, RadialGradient, Stop } from 'react-native-svg';
-import {
-    CARD_WIDTH,
-    CARD_HEIGHT,
-    ShareCardProps,
-    shareCardTokens,
-} from './shareCardTypes';
+import Svg, { Circle, Defs, RadialGradient, Stop } from 'react-native-svg';
+import { CARD_HEIGHT, CARD_WIDTH, ShareCardProps, shareCardTokens } from './shareCardTypes';
+import { ShareCardBadges } from './ShareCardBadges';
 
 const T = shareCardTokens;
 
@@ -41,10 +41,7 @@ export function ShareCardAurora({ data, tr }: ShareCardProps): React.JSX.Element
             {/* Brand row */}
             <View style={styles.brandRow}>
                 <View style={styles.brandLeft}>
-                    <Image
-                        source={require('../../assets/images/logo-mark.png')}
-                        style={styles.logo}
-                    />
+                    <Image source={require('../../assets/images/logo-mark.png')} style={styles.logo} />
                     <Text style={styles.wordmark}>STASH</Text>
                 </View>
                 <View style={styles.handleChip}>
@@ -56,13 +53,9 @@ export function ShareCardAurora({ data, tr }: ShareCardProps): React.JSX.Element
 
             {/* Hero typography block */}
             <View style={styles.hero}>
-                {/* Line 1: avatar + "I'M SAVING" */}
                 <View style={styles.heroLine}>
                     {data.avatarUrl ? (
-                        <Image
-                            source={{ uri: data.avatarUrl }}
-                            style={styles.inlineAvatar}
-                        />
+                        <Image source={{ uri: data.avatarUrl }} style={styles.inlineAvatar} />
                     ) : (
                         <LinearGradient
                             colors={['#134E3A', '#0E3D2E', '#0B2B21']}
@@ -73,90 +66,35 @@ export function ShareCardAurora({ data, tr }: ShareCardProps): React.JSX.Element
                             <Text style={styles.inlineAvatarInitial}>{initial}</Text>
                         </LinearGradient>
                     )}
-                    <Text style={styles.heroText}>
-                        {tr("I'm saving").toUpperCase()}
-                    </Text>
+                    <Text style={styles.heroText}>{tr("I'm saving").toUpperCase()}</Text>
                 </View>
 
-                {/* Line 2: SMARTER */}
                 <View style={styles.heroLine}>
-                    <Text style={styles.heroText}>
-                        {tr('smarter').toUpperCase()}
-                    </Text>
+                    <Text style={styles.heroText}>{tr('smarter').toUpperCase()}</Text>
                 </View>
 
-                {/* Line 3: WITH STASH */}
                 <View style={styles.heroLine}>
-                    <Text style={styles.heroTextMuted}>
-                        {tr('with').toUpperCase()}
-                    </Text>
+                    <Text style={styles.heroTextMuted}>{tr('with').toUpperCase()}</Text>
                     <Text style={styles.heroTextAccent}>{' STASH'}</Text>
                 </View>
 
-                {/* Name + verified */}
+                {/* Name + badges */}
                 <View style={styles.whoRow}>
                     <Text style={styles.whoName} numberOfLines={1} adjustsFontSizeToFit>
                         {data.displayName}
                     </Text>
-                    {data.isVerified && (
-                        <View style={styles.tick}>
-                            <Svg width={8} height={8} viewBox="0 0 24 24">
-                                <Path
-                                    d="M4 12.5L9.5 18L20 6.5"
-                                    stroke={T.accentDeep}
-                                    strokeWidth={3.4}
-                                    strokeLinecap="round"
-                                    strokeLinejoin="round"
-                                    fill="none"
-                                />
-                            </Svg>
-                        </View>
-                    )}
                 </View>
-            </View>
-
-            {/* Stats grid: 2 cells top, 1 wide below */}
-            <View style={styles.statsGrid}>
-                {/* Achievements cell */}
-                <View style={styles.cell}>
-                    <Text style={styles.cellNum} numberOfLines={1}>
-                        {data.achievementsUnlocked}
-                        <Text style={styles.cellNumFaint}>
-                            {' / ' + data.achievementsTotal}
-                        </Text>
-                    </Text>
-                    <Text style={styles.cellLabel}>
-                        {tr('Achievements').toUpperCase()}
-                    </Text>
-                </View>
-
-                {/* Goals crushed cell */}
-                <View style={styles.cell}>
-                    <Text style={[styles.cellNum, styles.cellNumGreen]} numberOfLines={1}>
-                        {data.goalsCrushed}
-                    </Text>
-                    <Text style={styles.cellLabel}>
-                        {tr('Goals crushed').toUpperCase()}
-                    </Text>
-                </View>
-
-                {/* Days saving — wide cell */}
-                <View style={[styles.cell, styles.cellWide]}>
-                    <Text style={styles.cellLabel}>
-                        {tr('Days saving').toUpperCase()}
-                    </Text>
-                    <Text style={styles.cellNum} numberOfLines={1}>
-                        {data.daysSaving}
-                    </Text>
-                </View>
+                {(data.isPro || data.isVerified) && (
+                    <View style={styles.badges}>
+                        <ShareCardBadges isPro={data.isPro} isVerified={data.isVerified} />
+                    </View>
+                )}
             </View>
 
             {/* Footer */}
             <View style={styles.footer}>
                 <View style={styles.ctaPill}>
-                    <Text style={styles.ctaText}>
-                        {tr('Add me on Stash')}
-                    </Text>
+                    <Text style={styles.ctaText}>{tr('Add me on Stash')}</Text>
                 </View>
                 <Text style={styles.urlText} numberOfLines={1}>
                     {data.profileUrl}
@@ -170,7 +108,6 @@ const styles = StyleSheet.create({
     root: {
         width: CARD_WIDTH,
         height: CARD_HEIGHT,
-        borderRadius: 0,
         overflow: 'hidden',
         backgroundColor: T.canvas,
         flexDirection: 'column',
@@ -178,7 +115,6 @@ const styles = StyleSheet.create({
         paddingHorizontal: 29,
         paddingBottom: 31,
     },
-    // Glow positions — size/falloff live in the Svg radial gradients above
     aurora1: {
         position: 'absolute',
         top: -60,
@@ -211,11 +147,12 @@ const styles = StyleSheet.create({
         color: T.text,
     },
     handleChip: {
-        borderWidth: 1.5,
+        borderWidth: 1,
         borderColor: 'rgba(52,211,153,0.4)',
         paddingVertical: 6,
-        paddingHorizontal: 11,
+        paddingHorizontal: 12,
         borderRadius: 16,
+        maxWidth: 170,
     },
     handleChipText: {
         fontFamily: T.fontMonoBold,
@@ -224,37 +161,16 @@ const styles = StyleSheet.create({
         color: T.accentBright,
     },
     hero: {
-        marginTop: 43,
+        marginTop: 96,
     },
     heroLine: {
         flexDirection: 'row',
         alignItems: 'center',
         gap: 11,
     },
-    heroText: {
-        fontFamily: T.fontBlack,
-        fontSize: 47,
-        letterSpacing: -2,
-        lineHeight: 49,
-        color: T.text,
-    },
-    heroTextMuted: {
-        fontFamily: T.fontBlack,
-        fontSize: 47,
-        letterSpacing: -2,
-        lineHeight: 49,
-        color: '#44514F',
-    },
-    heroTextAccent: {
-        fontFamily: T.fontBlack,
-        fontSize: 47,
-        letterSpacing: -2,
-        lineHeight: 49,
-        color: T.accentBright,
-    },
     inlineAvatar: {
-        width: 47,
-        height: 47,
+        width: 48,
+        height: 48,
         borderRadius: 24,
         borderWidth: 1,
         borderColor: 'rgba(52,211,153,0.55)',
@@ -266,72 +182,42 @@ const styles = StyleSheet.create({
         fontSize: 20,
         color: '#6EE7B7',
     },
+    heroText: {
+        fontFamily: T.fontBlack,
+        fontSize: 47,
+        lineHeight: 49,
+        letterSpacing: -2,
+        color: T.text,
+    },
+    heroTextMuted: {
+        fontFamily: T.fontBlack,
+        fontSize: 47,
+        lineHeight: 49,
+        letterSpacing: -2,
+        color: '#44514F',
+    },
+    heroTextAccent: {
+        fontFamily: T.fontBlack,
+        fontSize: 47,
+        lineHeight: 49,
+        letterSpacing: -2,
+        color: T.accentBright,
+    },
     whoRow: {
-        marginTop: 20,
+        marginTop: 26,
         flexDirection: 'row',
         alignItems: 'center',
-        gap: 7,
     },
     whoName: {
         fontFamily: T.fontBold,
-        fontSize: 15,
+        fontSize: 16,
         letterSpacing: -0.3,
         color: T.text,
-        flexShrink: 1,
+        maxWidth: 280,
     },
-    tick: {
-        width: 14,
-        height: 14,
-        borderRadius: 7,
-        backgroundColor: T.accent,
-        alignItems: 'center',
-        justifyContent: 'center',
-        flexShrink: 0,
-    },
-    statsGrid: {
-        marginTop: 37,
+    badges: {
+        marginTop: 12,
         flexDirection: 'row',
-        flexWrap: 'wrap',
-        gap: 9,
-    },
-    cell: {
-        flex: 1,
-        borderWidth: 1,
-        borderColor: 'rgba(255,255,255,0.09)',
-        backgroundColor: 'rgba(255,255,255,0.025)',
-        borderRadius: 16,
-        paddingVertical: 15,
-        paddingHorizontal: 16,
-    },
-    cellWide: {
-        flexBasis: '100%',
-        flex: 0,
-        flexDirection: 'row',
-        alignItems: 'baseline',
-        justifyContent: 'space-between',
-    },
-    cellNum: {
-        fontFamily: T.fontDisplay,
-        fontSize: 37,
-        letterSpacing: -1.3,
-        color: T.text,
-        fontVariant: ['tabular-nums'],
-    },
-    cellNumFaint: {
-        fontFamily: T.fontSemi,
-        fontSize: 14,
-        color: T.textFaint,
-        letterSpacing: -0.3,
-    },
-    cellNumGreen: {
-        color: T.accentBright,
-    },
-    cellLabel: {
-        marginTop: 5,
-        fontFamily: T.fontSemi,
-        fontSize: 9,
-        letterSpacing: 1.8,
-        color: T.textMuted,
     },
     footer: {
         marginTop: 'auto',
@@ -355,7 +241,7 @@ const styles = StyleSheet.create({
         fontSize: 9,
         color: '#707D7B',
         flexShrink: 1,
-        marginLeft: 8,
+        marginLeft: 12,
         textAlign: 'right',
     },
 });

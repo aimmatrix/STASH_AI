@@ -1,13 +1,12 @@
+// "Member Pass" share card — private-banking membership ticket: card head with
+// tier chip, identity row, perforation divider, decorative barcode + profile
+// URL. Identity only: avatar, name, @handle, PRO/FOUNDER pills.
+
 import React from 'react';
-import { View, Text, Image, StyleSheet } from 'react-native';
+import { Image, StyleSheet, Text, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
-import Svg, { Path } from 'react-native-svg';
-import {
-    CARD_WIDTH,
-    CARD_HEIGHT,
-    ShareCardProps,
-    shareCardTokens,
-} from './shareCardTypes';
+import { CARD_HEIGHT, CARD_WIDTH, ShareCardProps, shareCardTokens } from './shareCardTypes';
+import { ShareCardBadges } from './ShareCardBadges';
 
 const T = shareCardTokens;
 
@@ -15,7 +14,7 @@ const T = shareCardTokens;
 const BAR_SEQ = [3,1,2,1,4,1,1,2,3,1,2,4,1,1,3,2,1,1,4,2,1,3,1,2,1,1,4,1,2,3,1,2,1,4,1,1,3,1,2,1,4,2,1,3,1,1,2,1,4,1,2,3,1,1,2,4,1,3,1,2];
 
 function buildBarcode() {
-    const bars: Array<{ width: number; marginRight: number }> = [];
+    const bars: { width: number; marginRight: number }[] = [];
     let totalWidth = 0;
     const maxWidth = 237; // card inner width: 293 - 2*28 = 237pt
     for (let i = 0; i < BAR_SEQ.length; i++) {
@@ -32,10 +31,7 @@ const BARS = buildBarcode();
 
 export function ShareCardMemberPass({ data, tr }: ShareCardProps): React.JSX.Element {
     const initial = data.displayName.charAt(0).toUpperCase();
-    const tierLabel = data.isPro
-        ? tr('Pro').toUpperCase()
-        : tr('Member').toUpperCase();
-    const savingSince = tr('Saving since {date}').replace('{date}', data.memberSince);
+    const tierLabel = data.isPro ? tr('Pro').toUpperCase() : tr('Member').toUpperCase();
     const codeLeft = ('@' + data.username).toUpperCase();
 
     return (
@@ -65,10 +61,7 @@ export function ShareCardMemberPass({ data, tr }: ShareCardProps): React.JSX.Ele
                 {/* Member row */}
                 <View style={styles.memberRow}>
                     {data.avatarUrl ? (
-                        <Image
-                            source={{ uri: data.avatarUrl }}
-                            style={styles.avatar}
-                        />
+                        <Image source={{ uri: data.avatarUrl }} style={styles.avatar} />
                     ) : (
                         <LinearGradient
                             colors={['#134E3A', '#0E3D2E', '#0B2B21']}
@@ -80,81 +73,31 @@ export function ShareCardMemberPass({ data, tr }: ShareCardProps): React.JSX.Ele
                         </LinearGradient>
                     )}
                     <View style={styles.who}>
-                        <View style={styles.nameRow}>
-                            <Text
-                                style={styles.name}
-                                numberOfLines={1}
-                                adjustsFontSizeToFit
-                            >
-                                {data.displayName}
-                            </Text>
-                            {data.isVerified && (
-                                <View style={styles.tick}>
-                                    <Svg width={8} height={8} viewBox="0 0 24 24">
-                                        <Path
-                                            d="M4 12.5L9.5 18L20 6.5"
-                                            stroke={T.accentDeep}
-                                            strokeWidth={3.4}
-                                            strokeLinecap="round"
-                                            strokeLinejoin="round"
-                                            fill="none"
-                                        />
-                                    </Svg>
-                                </View>
-                            )}
-                        </View>
+                        <Text style={styles.name} numberOfLines={1} adjustsFontSizeToFit>
+                            {data.displayName}
+                        </Text>
                         <Text style={styles.handle} numberOfLines={1}>
                             {'@' + data.username}
-                        </Text>
-                        <Text style={styles.since} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7}>
-                            {savingSince.toUpperCase()}
                         </Text>
                     </View>
                 </View>
 
+                {/* Badge row */}
+                {(data.isPro || data.isVerified) && (
+                    <View style={styles.badges}>
+                        <ShareCardBadges isPro={data.isPro} isVerified={data.isVerified} />
+                    </View>
+                )}
+
                 {/* Perforation divider */}
                 <View style={styles.perforation}>
-                    {/* left notch */}
                     <View style={[styles.notch, styles.notchLeft]} />
-                    {/* dashes */}
                     <View style={styles.dashes}>
                         {Array.from({ length: 32 }).map((_, i) => (
                             <View key={i} style={styles.dash} />
                         ))}
                     </View>
-                    {/* right notch */}
                     <View style={[styles.notch, styles.notchRight]} />
-                </View>
-
-                {/* Ledger */}
-                <View style={styles.ledger}>
-                    <View style={styles.ledgerRow}>
-                        <Text style={styles.ledgerKey}>
-                            {tr('Achievements').toUpperCase()}
-                        </Text>
-                        <Text style={styles.ledgerValue} numberOfLines={1}>
-                            {data.achievementsUnlocked}
-                            <Text style={styles.ledgerValueFaint}>
-                                {'  / ' + data.achievementsTotal}
-                            </Text>
-                        </Text>
-                    </View>
-                    <View style={[styles.ledgerRow, styles.ledgerRowBorder]}>
-                        <Text style={styles.ledgerKey}>
-                            {tr('Goals crushed').toUpperCase()}
-                        </Text>
-                        <Text style={[styles.ledgerValue, styles.ledgerValueGreen]} numberOfLines={1}>
-                            {data.goalsCrushed}
-                        </Text>
-                    </View>
-                    <View style={[styles.ledgerRow, styles.ledgerRowBorder]}>
-                        <Text style={styles.ledgerKey}>
-                            {tr('Days saving').toUpperCase()}
-                        </Text>
-                        <Text style={styles.ledgerValue} numberOfLines={1}>
-                            {data.daysSaving}
-                        </Text>
-                    </View>
                 </View>
 
                 {/* Barcode */}
@@ -163,10 +106,7 @@ export function ShareCardMemberPass({ data, tr }: ShareCardProps): React.JSX.Ele
                         {BARS.map((bar, i) => (
                             <View
                                 key={i}
-                                style={[
-                                    styles.bar,
-                                    { width: bar.width, marginRight: bar.marginRight },
-                                ]}
+                                style={[styles.bar, { width: bar.width, marginRight: bar.marginRight }]}
                             />
                         ))}
                     </View>
@@ -179,12 +119,10 @@ export function ShareCardMemberPass({ data, tr }: ShareCardProps): React.JSX.Ele
                         </Text>
                     </View>
                 </View>
-
-                {/* Footer invite */}
-                <View style={styles.inviteRow}>
-                    <Text style={styles.inviteText}>{tr('Add me on Stash')}</Text>
-                </View>
             </LinearGradient>
+
+            {/* Footer invite — on the page, below the card */}
+            <Text style={styles.inviteText}>{tr('Add me on Stash')}</Text>
         </View>
     );
 }
@@ -195,7 +133,6 @@ const styles = StyleSheet.create({
     root: {
         width: CARD_WIDTH,
         height: CARD_HEIGHT,
-        borderRadius: 0,
         overflow: 'hidden',
         backgroundColor: T.canvasDeep,
         alignItems: 'center',
@@ -208,7 +145,7 @@ const styles = StyleSheet.create({
         borderColor: 'rgba(255,255,255,0.09)',
         paddingTop: 29,
         paddingHorizontal: 27,
-        paddingBottom: 25,
+        paddingBottom: 27,
         overflow: 'hidden',
     },
     cardHead: {
@@ -246,15 +183,15 @@ const styles = StyleSheet.create({
         color: T.accentBright,
     },
     memberRow: {
-        marginTop: 32,
+        marginTop: 34,
         flexDirection: 'row',
         alignItems: 'center',
         gap: 17,
     },
     avatar: {
-        width: 77,
-        height: 77,
-        borderRadius: 19,
+        width: 84,
+        height: 84,
+        borderRadius: 21,
         alignItems: 'center',
         justifyContent: 'center',
         borderWidth: 1,
@@ -262,50 +199,30 @@ const styles = StyleSheet.create({
     },
     avatarInitial: {
         fontFamily: T.fontBold,
-        fontSize: 32,
+        fontSize: 34,
         color: '#6EE7B7',
     },
     who: {
         flex: 1,
         flexDirection: 'column',
     },
-    nameRow: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 7,
-        flexShrink: 1,
-    },
     name: {
         fontFamily: T.fontDisplay,
-        fontSize: 25,
+        fontSize: 26,
         letterSpacing: -0.8,
         color: T.text,
-        flexShrink: 1,
-    },
-    tick: {
-        width: 15,
-        height: 15,
-        borderRadius: 8,
-        backgroundColor: T.accent,
-        alignItems: 'center',
-        justifyContent: 'center',
-        flexShrink: 0,
     },
     handle: {
-        marginTop: 5,
+        marginTop: 6,
         fontFamily: T.fontMono,
         fontSize: 13,
         color: T.accentBright,
     },
-    since: {
-        marginTop: 7,
-        fontFamily: T.fontSemi,
-        fontSize: 9,
-        letterSpacing: 1.5,
-        color: '#707D7B',
+    badges: {
+        marginTop: 18,
     },
     perforation: {
-        marginTop: 28,
+        marginTop: 26,
         height: 15,
         flexDirection: 'row',
         alignItems: 'center',
@@ -338,43 +255,8 @@ const styles = StyleSheet.create({
         height: 2,
         backgroundColor: 'rgba(255,255,255,0.22)',
     },
-    ledger: {
-        marginTop: 27,
-        flexDirection: 'column',
-    },
-    ledgerRow: {
-        flexDirection: 'row',
-        alignItems: 'baseline',
-        justifyContent: 'space-between',
-        paddingVertical: 13,
-    },
-    ledgerRowBorder: {
-        borderTopWidth: 1,
-        borderTopColor: 'rgba(255,255,255,0.07)',
-    },
-    ledgerKey: {
-        fontFamily: T.fontSemi,
-        fontSize: 10,
-        letterSpacing: 2,
-        color: T.textMuted,
-    },
-    ledgerValue: {
-        fontFamily: T.fontMonoBold,
-        fontSize: 21,
-        letterSpacing: -0.3,
-        color: T.text,
-        fontVariant: ['tabular-nums'],
-    },
-    ledgerValueFaint: {
-        fontFamily: T.fontMono,
-        fontSize: 10,
-        color: T.textFaint,
-    },
-    ledgerValueGreen: {
-        color: T.accentBright,
-    },
     barcodeSection: {
-        marginTop: 24,
+        marginTop: 26,
         flexDirection: 'column',
         gap: 9,
     },
@@ -400,6 +282,7 @@ const styles = StyleSheet.create({
         letterSpacing: 2,
         color: '#707D7B',
         flexShrink: 1,
+        marginRight: 10,
     },
     codeUrl: {
         fontFamily: T.fontMono,
@@ -408,13 +291,11 @@ const styles = StyleSheet.create({
         flexShrink: 1,
         textAlign: 'right',
     },
-    inviteRow: {
-        marginTop: 16,
-        alignItems: 'center',
-    },
     inviteText: {
+        position: 'absolute',
+        bottom: 36,
         fontFamily: T.fontSemi,
-        fontSize: 11,
+        fontSize: 12,
         letterSpacing: 0.2,
         color: '#93A09D',
         textAlign: 'center',

@@ -1,19 +1,18 @@
+// "Emerald Noir" share card — avatar-led identity card on a deep charcoal-green
+// gradient with a soft radial glow. Identity only: avatar, name, @handle,
+// PRO/FOUNDER pills, CTA + profile URL.
+
 import React from 'react';
-import { View, Text, Image, StyleSheet } from 'react-native';
+import { Image, StyleSheet, Text, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
-import Svg, { Circle, Defs, Path, RadialGradient, Stop } from 'react-native-svg';
-import {
-    CARD_WIDTH,
-    CARD_HEIGHT,
-    ShareCardProps,
-    shareCardTokens,
-} from './shareCardTypes';
+import Svg, { Circle, Defs, RadialGradient, Stop } from 'react-native-svg';
+import { CARD_HEIGHT, CARD_WIDTH, ShareCardProps, shareCardTokens } from './shareCardTypes';
+import { ShareCardBadges } from './ShareCardBadges';
 
 const T = shareCardTokens;
 
 export function ShareCardNoir({ data, tr }: ShareCardProps): React.JSX.Element {
     const initial = data.displayName.charAt(0).toUpperCase();
-    const handle = '@' + data.username;
 
     return (
         <LinearGradient
@@ -22,8 +21,8 @@ export function ShareCardNoir({ data, tr }: ShareCardProps): React.JSX.Element {
             end={{ x: 0.2, y: 1 }}
             style={styles.root}
         >
-            {/* soft emerald glow behind identity block — real radial falloff */}
-            <Svg width={307} height={307} style={styles.glow}>
+            {/* soft emerald glow behind the identity block — real radial falloff */}
+            <Svg width={340} height={340} style={styles.glow}>
                 <Defs>
                     <RadialGradient id="noirGlow" cx="50%" cy="50%" r="50%">
                         <Stop offset="0%" stopColor={T.accent} stopOpacity={0.13} />
@@ -31,29 +30,22 @@ export function ShareCardNoir({ data, tr }: ShareCardProps): React.JSX.Element {
                         <Stop offset="100%" stopColor={T.accent} stopOpacity={0} />
                     </RadialGradient>
                 </Defs>
-                <Circle cx={153.5} cy={153.5} r={153.5} fill="url(#noirGlow)" />
+                <Circle cx={170} cy={170} r={170} fill="url(#noirGlow)" />
             </Svg>
 
             {/* Brand row */}
             <View style={styles.brandRow}>
-                <Image
-                    source={require('../../assets/images/logo-mark.png')}
-                    style={styles.logo}
-                />
+                <Image source={require('../../assets/images/logo-mark.png')} style={styles.logo} />
                 <Text style={styles.wordmark}>
                     STASH<Text style={styles.dot}>.</Text>
                 </Text>
             </View>
 
-            {/* Identity */}
+            {/* Identity — centered, generous */}
             <View style={styles.identity}>
-                {/* Avatar ring */}
                 <View style={styles.avatarRing}>
                     {data.avatarUrl ? (
-                        <Image
-                            source={{ uri: data.avatarUrl }}
-                            style={styles.avatar}
-                        />
+                        <Image source={{ uri: data.avatarUrl }} style={styles.avatar} />
                     ) : (
                         <LinearGradient
                             colors={['#134E3A', '#0E3D2E', '#0B2B21']}
@@ -66,72 +58,24 @@ export function ShareCardNoir({ data, tr }: ShareCardProps): React.JSX.Element {
                     )}
                 </View>
 
-                <Text
-                    style={styles.name}
-                    numberOfLines={1}
-                    adjustsFontSizeToFit
-                >
+                <Text style={styles.name} numberOfLines={1} adjustsFontSizeToFit>
                     {data.displayName}
                 </Text>
+                <Text style={styles.handle} numberOfLines={1}>
+                    {'@' + data.username}
+                </Text>
 
-                <View style={styles.handleRow}>
-                    <Text style={styles.handle}>{handle}</Text>
-                    {data.isVerified && (
-                        <View style={styles.tick}>
-                            <Svg width={9} height={9} viewBox="0 0 24 24">
-                                <Path
-                                    d="M4 12.5L9.5 18L20 6.5"
-                                    stroke={T.accentDeep}
-                                    strokeWidth={3.4}
-                                    strokeLinecap="round"
-                                    strokeLinejoin="round"
-                                    fill="none"
-                                />
-                            </Svg>
-                        </View>
-                    )}
-                </View>
-            </View>
-
-            {/* Stats */}
-            <View style={styles.stats}>
-                <View style={styles.stat}>
-                    <Text style={styles.statLabel}>
-                        {tr('Achievements').toUpperCase()}
-                    </Text>
-                    <Text style={styles.statValue} numberOfLines={1}>
-                        {data.achievementsUnlocked}
-                        <Text style={styles.statValueFaint}>
-                            {'  / ' + data.achievementsTotal}
-                        </Text>
-                    </Text>
-                </View>
-
-                <View style={styles.stat}>
-                    <Text style={styles.statLabel}>
-                        {tr('Goals crushed').toUpperCase()}
-                    </Text>
-                    <Text style={[styles.statValue, styles.statValueGreen]} numberOfLines={1}>
-                        {data.goalsCrushed}
-                    </Text>
-                </View>
-
-                <View style={styles.stat}>
-                    <Text style={styles.statLabel}>
-                        {tr('Days saving').toUpperCase()}
-                    </Text>
-                    <Text style={styles.statValue} numberOfLines={1}>
-                        {data.daysSaving}
-                    </Text>
-                </View>
+                {(data.isPro || data.isVerified) && (
+                    <View style={styles.badges}>
+                        <ShareCardBadges isPro={data.isPro} isVerified={data.isVerified} />
+                    </View>
+                )}
             </View>
 
             {/* Footer */}
             <View style={styles.footer}>
                 <View style={styles.ctaPill}>
-                    <Text style={styles.ctaText}>
-                        {tr('Add me on Stash')}
-                    </Text>
+                    <Text style={styles.ctaText}>{tr('Add me on Stash')}</Text>
                 </View>
                 <Text style={styles.link} numberOfLines={1}>
                     {data.profileUrl}
@@ -145,20 +89,21 @@ const styles = StyleSheet.create({
     root: {
         width: CARD_WIDTH,
         height: CARD_HEIGHT,
-        borderRadius: 0,
         overflow: 'hidden',
         flexDirection: 'column',
+        alignItems: 'center',
         paddingTop: 32,
         paddingHorizontal: 29,
         paddingBottom: 29,
     },
     glow: {
         position: 'absolute',
-        top: 120,
+        top: 130,
         left: '50%',
-        marginLeft: -154,
+        marginLeft: -170,
     },
     brandRow: {
+        alignSelf: 'stretch',
         flexDirection: 'row',
         alignItems: 'center',
         gap: 9,
@@ -179,107 +124,63 @@ const styles = StyleSheet.create({
     },
     identity: {
         alignItems: 'center',
-        marginTop: 32,
+        marginTop: 92,
     },
     avatarRing: {
-        width: 132,
-        height: 132,
-        borderRadius: 66,
-        borderWidth: 1,
+        width: 172,
+        height: 172,
+        borderRadius: 86,
+        borderWidth: 1.5,
         borderColor: 'rgba(16,185,129,0.65)',
         alignItems: 'center',
         justifyContent: 'center',
     },
     avatar: {
-        width: 119,
-        height: 119,
-        borderRadius: 60,
+        width: 156,
+        height: 156,
+        borderRadius: 78,
         alignItems: 'center',
         justifyContent: 'center',
     },
     avatarInitial: {
         fontFamily: T.fontBold,
-        fontSize: 50,
+        fontSize: 64,
         color: '#6EE7B7',
         letterSpacing: -1,
     },
     name: {
-        marginTop: 17,
+        marginTop: 28,
         fontFamily: T.fontDisplay,
-        fontSize: 31,
+        fontSize: 36,
         letterSpacing: -1.2,
         color: T.text,
-    },
-    handleRow: {
-        marginTop: 6,
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 6,
+        maxWidth: 300,
     },
     handle: {
+        marginTop: 8,
         fontFamily: T.fontSemi,
-        fontSize: 15,
+        fontSize: 17,
         letterSpacing: -0.2,
         color: T.accentBright,
+        maxWidth: 300,
     },
-    tick: {
-        width: 16,
-        height: 16,
-        borderRadius: 8,
-        backgroundColor: T.accent,
-        alignItems: 'center',
-        justifyContent: 'center',
-    },
-    stats: {
-        marginTop: 37,
-        flexDirection: 'column',
-        gap: 13,
-    },
-    stat: {
-        flexDirection: 'row',
-        alignItems: 'baseline',
-        justifyContent: 'space-between',
-        borderTopWidth: 1,
-        borderTopColor: 'rgba(255,255,255,0.09)',
-        paddingTop: 12,
-    },
-    statLabel: {
-        fontFamily: T.fontSemi,
-        fontSize: 10,
-        letterSpacing: 2,
-        color: '#94A3A6',
-    },
-    statValue: {
-        fontFamily: T.fontDisplay,
-        fontSize: 32,
-        letterSpacing: -1,
-        color: T.text,
-        fontVariant: ['tabular-nums'],
-    },
-    statValueFaint: {
-        fontFamily: T.fontSemi,
-        fontSize: 13,
-        color: T.textFaint,
-        letterSpacing: 0,
-    },
-    statValueGreen: {
-        color: T.accentBright,
+    badges: {
+        marginTop: 18,
     },
     footer: {
         marginTop: 'auto',
-        flexDirection: 'column',
-        gap: 10,
+        alignItems: 'center',
+        gap: 12,
     },
     ctaPill: {
-        alignSelf: 'flex-start',
         backgroundColor: T.accent,
-        paddingVertical: 11,
-        paddingHorizontal: 19,
-        borderRadius: 20,
+        paddingVertical: 12,
+        paddingHorizontal: 21,
+        borderRadius: 22,
     },
     ctaText: {
         fontFamily: T.fontBold,
-        fontSize: 13,
+        fontSize: 14,
         letterSpacing: -0.2,
         color: T.accentDeep,
     },
@@ -288,5 +189,6 @@ const styles = StyleSheet.create({
         fontSize: 11,
         letterSpacing: 0.2,
         color: '#7C8A87',
+        maxWidth: 300,
     },
 });
