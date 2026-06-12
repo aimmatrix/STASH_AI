@@ -21,7 +21,6 @@ import { collectImportDuplicates, type DuplicateSubscriptionGroup } from '../lib
 import { auditFromCategoryAverages, buildBudgetFromAudit } from '../lib/spendingAudit';
 import { foldBudgetLinesToCanonical } from '../lib/budgetCategories';
 import type { StashBudgetResponse } from '../lib/aiService';
-import { CATEGORY_NAMES } from '../constants/Categories';
 import { StatementAccountPicker, type ImportableBankAccount } from './StatementAccountPicker';
 
 interface SubscriptionMatch {
@@ -77,10 +76,9 @@ const BUCKET_LABELS: Record<BucketKey, string> = {
 
 const MAX_FILES = 3;
 
-// Canonical spend categories that make up a budget. Savings is a goal/target,
-// not a spending ceiling, so it never becomes a category_budgets card — and
+// Note: Savings is a goal/target, not a spending ceiling, so it never becomes
+// a category_budgets card (foldBudgetLinesToCanonical excludeSavings) — and
 // monthly_budget (needs + wants) already excludes it.
-const SPENDABLE_BUDGET_CATEGORIES = CATEGORY_NAMES.filter((c) => c !== 'Savings' && c !== 'Income');
 
 /**
  * Convert a grounded StashBudgetResponse (lib/spendingAudit) into the
@@ -771,14 +769,20 @@ export function BankImportScreen() {
                     }));
 
                 // Applying an import REPLACES the spend budget (the user confirmed
-                // an override above). Prune any prior spend-category limit — and
-                // any stale Savings card — that this import doesn't set, so no
-                // orphaned cards or 80%-warnings linger for categories the user
-                // no longer budgets for. Only do this when we actually have a new
-                // budget to apply, so we never wipe the user's budget to nothing.
+                // an override above). Prune every existing row this import doesn't
+                // set — stale canonical limits, the Savings card, AND any legacy
+                // freeform rows ("Rent/Mortgage") which the dashboard would
+                // otherwise fold on top of the new canonical rows (double-count).
+                // Only do this when we actually have a new budget to apply, so we
+                // never wipe the user's budget to nothing.
                 if (categoryRows.length > 0) {
                     const keepNames = new Set(categoryRows.map((r) => r.category_name));
-                    const toDelete = [...SPENDABLE_BUDGET_CATEGORIES, 'Savings'].filter((c) => !keepNames.has(c));
+                    const { data: existingRows } = await supabase
+                        .from('category_budgets')
+                        .select('category_name')
+                        .eq('user_id', user.id);
+                    const toDelete = [...new Set((existingRows ?? []).map((r: any) => String(r.category_name)))]
+                        .filter((c) => !keepNames.has(c));
                     if (toDelete.length > 0) {
                         await supabase
                             .from('category_budgets')

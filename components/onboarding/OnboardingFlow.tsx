@@ -27,7 +27,6 @@ import { useLanguage } from '../../context/LanguageContext';
 import { LANGUAGES } from '../../constants/i18n/languages';
 import { generateStashBudget, StashBudgetResponse } from '../../lib/aiService';
 import { foldBudgetLinesToCanonical } from '../../lib/budgetCategories';
-import { CATEGORY_NAMES } from '../../constants/Categories';
 import { CURRENCY_LIST } from '../../constants/Currencies';
 import { detectDefaultCurrency } from '../../lib/regionDetector';
 import { regionCodeForCurrency } from '../../constants/Currencies';
@@ -1041,11 +1040,18 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                 }));
 
                 if (categoryRows.length > 0) {
-                    // Re-onboarding replaces the budget: prune canonical rows this
-                    // plan doesn't set (and any stale Savings card) so no orphaned
-                    // limits or 80%-warnings linger from a previous plan.
+                    // Re-onboarding replaces the budget: prune every existing row
+                    // this plan doesn't set — stale canonical limits, the Savings
+                    // card, AND legacy freeform rows ("Rent/Mortgage") which the
+                    // dashboard would otherwise fold on top of the new canonical
+                    // rows (double-count).
                     const keepNames = new Set(categoryRows.map(r => r.category_name));
-                    const toDelete = CATEGORY_NAMES.filter(c => !keepNames.has(c));
+                    const { data: existingBudgetRows } = await supabase
+                        .from('category_budgets')
+                        .select('category_name')
+                        .eq('user_id', activeUser!.id);
+                    const toDelete = [...new Set((existingBudgetRows ?? []).map((r: any) => String(r.category_name)))]
+                        .filter(c => !keepNames.has(c));
                     if (toDelete.length > 0) {
                         await supabase
                             .from('category_budgets')

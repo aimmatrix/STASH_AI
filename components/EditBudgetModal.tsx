@@ -189,7 +189,10 @@ export function EditBudgetModal({ visible, onClose, monthlyBudget, currencySymbo
         try {
             // 1. Prune legacy freeform rows BEFORE writing canonical values —
             // their amounts are already folded into categoryLimits, so leaving
-            // them behind would double-count on the next load.
+            // them behind would double-count on the next load. Delete-first
+            // ordering: if the upsert below then fails, retrying the save
+            // re-runs both steps (legacy state is only cleared on full success);
+            // upsert-first would instead persist doubled values on a re-save.
             if (legacyCategoryNames.length > 0) {
                 const { error: legacyError } = await supabase
                     .from('category_budgets')
@@ -197,7 +200,6 @@ export function EditBudgetModal({ visible, onClose, monthlyBudget, currencySymbo
                     .eq('user_id', user.id)
                     .in('category_name', legacyCategoryNames);
                 if (legacyError) throw legacyError;
-                setLegacyCategoryNames([]);
             }
 
             // 2. Upsert Category Budgets
@@ -212,6 +214,7 @@ export function EditBudgetModal({ visible, onClose, monthlyBudget, currencySymbo
                 .upsert(updates, { onConflict: 'user_id, category_name' });
 
             if (catError) throw catError;
+            setLegacyCategoryNames([]);
 
             // 3. Update Total Budget in Profile via props callback.
             // monthly_budget = spendable budget (needs + wants); Savings is a

@@ -21,13 +21,16 @@ const CANONICAL_BY_LOWER: Record<string, string> = Object.fromEntries(
  * Keyword rules, evaluated in order — first match wins. Ordering is load-
  * bearing for overlapping names:
  *  - Savings first: "Emergency Fund", "Retirement Contributions" etc. must be
- *    identified as savings so spend-budget writers can exclude them.
+ *    identified as savings so spend-budget writers can exclude them. The bare
+ *    `funds?` stem is deliberately greedy — every "* Fund" name observed in
+ *    prod is a genuine savings/sinking fund; a hypothetical spend-side "X
+ *    Fund" line folding into Savings is the accepted tradeoff.
  *  - Health before Bills: "Health Insurance" → Health, not Bills.
  *  - Bills before Housing: "Home/Contents Insurance" → Bills, not Housing.
  *  - Shopping before Entertainment: "Clothing & Grooming (… Social)" →
  *    Shopping despite the "social" keyword.
  */
-const KEYWORD_RULES: Array<[RegExp, string]> = [
+const KEYWORD_RULES: [RegExp, string][] = [
     [/\b(sav(e|ing)|invest|pension|retir|emergen|sinking|rainy|deposit|portfolio|nest egg)|\b(isa|lisa|funds?)\b/, 'Savings'],
     [/subscript|streaming/, 'Subscriptions'],
     [/health|medical|dental|gym|fitness|wellness|pharmacy|doctor|therapy/, 'Health'],
