@@ -864,7 +864,7 @@ RULES
         Rules:
         1. Return ONLY valid JSON. No markdown formatting.
         2. ALWAYS use the user's local currency symbol: ${profile.currency_symbol}. Never use £, $, or any other symbol unless it matches ${profile.currency_symbol}.
-        3. Break down the 50% (Needs), 30% (Wants), and 20% (Savings/Debt) into specific, realistic categories for their situation.
+        3. Break down the 50% (Needs), 30% (Wants), and 20% (Savings/Debt) into realistic amounts for their situation. Every breakdown "category" MUST be exactly one of these app categories (no other names, no renaming, at most one line per category): "Housing", "Bills", "Food", "Transport", "Health", "Shopping", "Entertainment", "Subscriptions", "Other" — plus "Savings" for the savings section. Map real-world lines onto them (rent/mortgage → Housing; groceries + dining out → Food; utilities/insurance/phone → Bills; clothing/personal care → Shopping; hobbies/social/travel → Entertainment; emergency fund/investments → Savings).
         4. "advice" should be a short, punchy, 2-sentence strategic summary tailored to their occupation and goal.
         5. All monetary amounts in the JSON must be numbers (not strings with currency symbols).
         6. If an "ACTUAL SPENDING" section is provided, GROUND the budget in how the user really spends: keep essentials close to their real cost, trim only excessive discretionary spending, and guarantee a meaningful savings amount (~15-20% of income). Reference 1-2 of their real categories in "advice". Do not blindly force 50/30/20 when real data contradicts it.
@@ -895,7 +895,7 @@ RULES
 ${spendingBlock}
     Output Structure (JSON):
     {
-      "needs": { "amount": 0, "percentage": 50, "breakdown": [{ "category": "Rent/Mortgage", "amount": 0 }, ...] },
+      "needs": { "amount": 0, "percentage": 50, "breakdown": [{ "category": "Housing", "amount": 0 }, { "category": "Food", "amount": 0 }, ...] },
       "wants": { "amount": 0, "percentage": 30, "breakdown": [...] },
       "savings": { "amount": 0, "percentage": 20, "breakdown": [...] },
       "advice": "..."
