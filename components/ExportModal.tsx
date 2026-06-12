@@ -3,11 +3,25 @@ import * as Print from 'expo-print';
 import * as Sharing from 'expo-sharing';
 import { Download, X } from 'lucide-react-native';
 import { useState } from 'react';
-import { ActivityIndicator, Alert, Modal, Pressable, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Alert, Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Pressable as FabricPressable } from './Pressable';
 import { Text } from './Text';
+import { CATEGORIES } from '../constants/Categories';
 import { useAuth } from '../context/AuthContext';
-import { supabase } from '../lib/supabase';
+import {
+    buildStatementHtml,
+    topCategories,
+    topMerchants,
+    type StatementAccount,
+    type StatementData,
+} from '../lib/statementPdf';
+import { isCountableIncome, isCountableSpend } from '../lib/transactionFilters';
+import { isForeignCurrencyRow, monthlyAmountOf, monthlyTotalInDisplayCurrency } from '../lib/subscriptionMath';
 import { getSubscriptionStatus } from '../lib/subscription';
+import { supabase } from '../lib/supabase';
+import { resolveDisplayName } from '../lib/userDisplay';
+import { calculateDailySafeToSpend, getPayCycle } from '../utils/payCycle';
+import { shouldUseStretchMode } from '../utils/paydayLogic';
 
 const RANGES = [
     { label: 'This Month', value: 'month' },
@@ -18,192 +32,32 @@ const RANGES = [
 
 type Range = typeof RANGES[number]['value'];
 
-function getDateRange(range: Range): { from: string | null; to: string; label: string } {
+// Very long ranges could produce a PDF with thousands of table rows; cap the
+// table and say how many were omitted instead of silently truncating.
+const MAX_PDF_TRANSACTIONS = 400;
+
+function getDateRange(range: Range): { from: string | null; to: string; label: string; titleLines: string[] } {
     const now = new Date();
     const to = now.toISOString();
 
     if (range === 'month') {
         const from = new Date(now.getFullYear(), now.getMonth(), 1).toISOString();
-        return { from, to, label: now.toLocaleString('default', { month: 'long', year: 'numeric' }) };
+        const month = now.toLocaleString('default', { month: 'long' });
+        return {
+            from, to,
+            label: `${month} ${now.getFullYear()}`,
+            titleLines: [month, String(now.getFullYear())],
+        };
     }
     if (range === '3months') {
         const from = new Date(now.getFullYear(), now.getMonth() - 3, now.getDate()).toISOString();
-        return { from, to, label: 'Last 3 Months' };
+        return { from, to, label: 'Last 3 Months', titleLines: ['Last 3', 'Months'] };
     }
     if (range === '6months') {
         const from = new Date(now.getFullYear(), now.getMonth() - 6, now.getDate()).toISOString();
-        return { from, to, label: 'Last 6 Months' };
+        return { from, to, label: 'Last 6 Months', titleLines: ['Last 6', 'Months'] };
     }
-    return { from: null, to, label: 'All Time' };
-}
-
-function buildPdfHtml(rows: any[], currencySymbol: string, rangeLabel: string): string {
-    const generatedOn = new Date().toLocaleDateString('en-GB', {
-        day: 'numeric', month: 'long', year: 'numeric',
-    });
-
-    // Summary totals
-    let totalIn = 0;
-    let totalOut = 0;
-    rows.forEach(r => {
-        const amt = Number(r.amount);
-        if (amt > 0) totalIn += amt;
-        else totalOut += Math.abs(amt);
-    });
-    const net = totalIn - totalOut;
-    const netColor = net >= 0 ? '#10B981' : '#EF4444';
-
-    const rowsHtml = rows.map(r => {
-        const amt = Number(r.amount);
-        const isIncome = amt >= 0;
-        const amtStr = `${isIncome ? '+' : '-'}${currencySymbol}${Math.abs(amt).toFixed(2)}`;
-        const color = isIncome ? '#10B981' : '#EF4444';
-        const date = new Date(r.created_at).toLocaleDateString('en-GB');
-        const merchant = (r.merchant || r.description || '—').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-        const category = (r.category || '—').replace(/</g, '&lt;');
-        return `
-      <tr>
-        <td class="date-text">${date}</td>
-        <td class="merchant-name">${merchant}</td>
-        <td><span class="chip">${category}</span></td>
-        <td style="color:${color};font-weight:700;text-align:right;white-space:nowrap">${amtStr}</td>
-      </tr>`;
-    }).join('');
-
-    const savingsRate = totalIn > 0 ? Math.max(0, ((totalIn - totalOut) / totalIn) * 100) : 0;
-    const savingsRateColor = savingsRate >= 20 ? '#10B981' : savingsRate >= 10 ? '#F59E0B' : '#EF4444';
-
-    return `<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="UTF-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<style>
-  * { box-sizing: border-box; margin: 0; padding: 0; }
-  body { font-family: -apple-system, Helvetica, Arial, sans-serif; background: #f0f2f5; color: #1a1a2e; }
-
-  .page { max-width: 820px; margin: 0 auto; background: #fff; box-shadow: 0 4px 24px rgba(0,0,0,0.08); }
-
-  /* Header */
-  .header { background: linear-gradient(135deg, #0d1117 0%, #1a2332 60%, #0f1f15 100%); padding: 44px 52px 36px; position: relative; overflow: hidden; }
-  .header::before { content: ''; position: absolute; top: -60px; right: -60px; width: 220px; height: 220px; background: radial-gradient(circle, rgba(16,185,129,0.12) 0%, transparent 70%); border-radius: 50%; }
-  .brand-row { display: flex; align-items: center; gap: 14px; margin-bottom: 28px; }
-  .logo-circle { width: 52px; height: 52px; background: linear-gradient(135deg, #10B981, #059669); border-radius: 14px;
-    display: flex; align-items: center; justify-content: center;
-    font-size: 24px; font-weight: 900; color: #000; box-shadow: 0 4px 12px rgba(16,185,129,0.35); }
-  .brand-name { font-size: 24px; font-weight: 800; color: #fff; letter-spacing: -0.5px; }
-  .brand-sub { font-size: 11px; color: #10B981; font-weight: 700; letter-spacing: 2.5px; text-transform: uppercase; margin-top: 2px; }
-  .header-divider { width: 40px; height: 3px; background: #10B981; border-radius: 2px; margin: 14px 0 12px; }
-  .report-title { font-size: 30px; font-weight: 800; color: #fff; margin-bottom: 8px; letter-spacing: -0.5px; }
-  .report-meta { font-size: 13px; color: #6B7280; display: flex; gap: 16px; align-items: center; }
-  .meta-dot { width: 4px; height: 4px; background: #374151; border-radius: 50%; }
-
-  /* Summary cards */
-  .summary { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; padding: 28px 52px; background: #f8fafc; border-bottom: 1px solid #e5e7eb; }
-  .card { background: #fff; border-radius: 14px; padding: 18px 20px;
-    border: 1px solid #e9ecf0; box-shadow: 0 2px 8px rgba(0,0,0,0.04); }
-  .card-label { font-size: 10px; text-transform: uppercase; letter-spacing: 1.2px; color: #9CA3AF; margin-bottom: 10px; font-weight: 700; }
-  .card-value { font-size: 20px; font-weight: 800; line-height: 1; }
-  .green { color: #10B981; }
-  .red { color: #EF4444; }
-
-  /* Table */
-  .table-wrap { padding: 28px 52px 44px; }
-  .table-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; }
-  .table-title { font-size: 15px; font-weight: 700; color: #111827; }
-  .table-count { font-size: 12px; color: #9CA3AF; background: #f3f4f6; padding: 4px 10px; border-radius: 20px; font-weight: 600; }
-  table { width: 100%; border-collapse: collapse; font-size: 13px; }
-  thead { }
-  thead tr { border-bottom: 2px solid #10B981; }
-  th { text-align: left; padding: 10px 12px; font-size: 10px; text-transform: uppercase;
-    letter-spacing: 1px; color: #6B7280; font-weight: 700; }
-  th:last-child { text-align: right; }
-  td { padding: 11px 12px; border-bottom: 1px solid #f3f4f6; color: #374151; vertical-align: middle; }
-  tbody tr:nth-child(even) td { background: #fafbfc; }
-  tbody tr:last-child td { border-bottom: none; }
-  .chip { background: #EFF6FF; color: #3B82F6; border-radius: 6px; padding: 3px 8px; font-size: 10px; font-weight: 700; white-space: nowrap; }
-  .merchant-name { font-weight: 600; color: #111827; }
-  .date-text { color: #6B7280; font-size: 12px; white-space: nowrap; }
-
-  /* Footer */
-  .footer { background: linear-gradient(135deg, #0d1117 0%, #1a2332 100%); padding: 22px 52px; display: flex; justify-content: space-between; align-items: center; }
-  .footer-brand { font-size: 13px; color: #4B5563; }
-  .footer-brand span { color: #10B981; font-weight: 700; }
-  .footer-note { font-size: 11px; color: #374151; display: flex; align-items: center; gap: 6px; }
-  .footer-dot { width: 3px; height: 3px; background: #374151; border-radius: 50%; }
-</style>
-</head>
-<body>
-<div class="page">
-  <!-- Header -->
-  <div class="header">
-    <div class="brand-row">
-      <div class="logo-circle">S</div>
-      <div>
-        <div class="brand-name">Stash AI</div>
-        <div class="brand-sub">Financial Report</div>
-      </div>
-    </div>
-    <div class="header-divider"></div>
-    <div class="report-title">Transaction Statement</div>
-    <div class="report-meta">
-      <span>${rangeLabel}</span>
-      <span class="meta-dot"></span>
-      <span>Generated ${generatedOn}</span>
-      <span class="meta-dot"></span>
-      <span>${rows.length} transactions</span>
-    </div>
-  </div>
-
-  <!-- Summary -->
-  <div class="summary">
-    <div class="card">
-      <div class="card-label">Money In</div>
-      <div class="card-value green">${currencySymbol}${totalIn.toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
-    </div>
-    <div class="card">
-      <div class="card-label">Money Out</div>
-      <div class="card-value red">${currencySymbol}${totalOut.toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
-    </div>
-    <div class="card">
-      <div class="card-label">Net</div>
-      <div class="card-value" style="color:${netColor}">${net >= 0 ? '+' : ''}${currencySymbol}${Math.abs(net).toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
-    </div>
-    <div class="card">
-      <div class="card-label">Savings Rate</div>
-      <div class="card-value" style="color:${savingsRateColor}">${savingsRate.toFixed(1)}%</div>
-    </div>
-  </div>
-
-  <!-- Table -->
-  <div class="table-wrap">
-    <div class="table-header">
-      <div class="table-title">Transactions</div>
-      <div class="table-count">${rows.length} records</div>
-    </div>
-    <table>
-      <thead>
-        <tr>
-          <th>Date</th>
-          <th>Merchant / Description</th>
-          <th>Category</th>
-          <th style="text-align:right">Amount</th>
-        </tr>
-      </thead>
-      <tbody>
-        ${rowsHtml}
-      </tbody>
-    </table>
-  </div>
-
-  <!-- Footer -->
-  <div class="footer">
-    <div class="footer-brand">Exported by <span>Stash AI</span></div>
-    <div class="footer-note">Confidential <span class="footer-dot"></span> Personal use only</div>
-  </div>
-</div>
-</body>
-</html>`;
+    return { from: null, to, label: 'All Time', titleLines: ['All', 'Time'] };
 }
 
 interface ExportModalProps {
@@ -215,6 +69,7 @@ interface ExportModalProps {
 export function ExportModal({ visible, onClose, currencySymbol }: ExportModalProps) {
     const { user } = useAuth();
     const [selectedRange, setSelectedRange] = useState<Range>('month');
+    const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
     const [exporting, setExporting] = useState(false);
 
     const handleExport = async () => {
@@ -230,26 +85,208 @@ export function ExportModal({ visible, onClose, currencySymbol }: ExportModalPro
         setExporting(true);
 
         try {
-            const { from, to, label } = getDateRange(selectedRange);
+            const now = new Date();
+            const { from, to, label, titleLines } = getDateRange(selectedRange);
 
-            let query = supabase
+            const { data: profile, error: profileError } = await supabase
+                .from('profiles')
+                .select('*')
+                .eq('id', user.id)
+                .single();
+            if (profileError) throw new Error(profileError.message);
+
+            const payCycle = getPayCycle(profile, now);
+
+            let rangeQuery = supabase
                 .from('transactions')
-                .select('created_at, merchant, description, category, amount, type, notes')
+                .select('created_at, merchant, description, category, amount')
                 .eq('user_id', user.id)
                 .neq('category', 'Initial Setup')
                 .order('created_at', { ascending: false });
+            if (from) rangeQuery = rangeQuery.gte('created_at', from).lte('created_at', to);
 
-            if (from) query = query.gte('created_at', from).lte('created_at', to);
+            const [
+                { data: rangeTx, error: txError },
+                { data: cycleTx },
+                { data: bankAccountsRaw },
+                { data: potsData },
+                { data: subsData },
+            ] = await Promise.all([
+                rangeQuery,
+                supabase
+                    .from('transactions')
+                    .select('amount, category, created_at')
+                    .eq('user_id', user.id)
+                    .gte('created_at', payCycle.cycleStart.toISOString()),
+                supabase
+                    .from('bank_accounts')
+                    .select('id, account_type, account_name, card_name, balance_minor, available_credit_minor, account_number_last4, is_manual')
+                    .eq('user_id', user.id)
+                    .eq('is_hidden', false),
+                supabase.from('pots').select('amount_locked, goal_type').eq('user_id', user.id),
+                supabase
+                    .from('subscriptions')
+                    .select('*')
+                    .eq('user_id', user.id)
+                    .eq('is_active', true),
+            ]);
 
-            const { data, error } = await query;
-
-            if (error) throw new Error(error.message);
-            if (!data || data.length === 0) {
+            if (txError) throw new Error(txError.message);
+            if (!rangeTx || rangeTx.length === 0) {
                 Alert.alert('No Transactions', 'No transactions found for the selected period.');
                 return;
             }
 
-            const html = buildPdfHtml(data, currencySymbol, label);
+            // Optional single-category scope. Filter the range rows BEFORE all the
+            // cash-flow / categories / table math, with the same normalization the
+            // table uses. The pay-cycle/accounts/pots snapshot data stays UNFILTERED.
+            const filteredTx = selectedCategory
+                ? rangeTx.filter(t => (t.category || 'Other') === selectedCategory)
+                : rangeTx;
+            if (filteredTx.length === 0) {
+                Alert.alert('No Transactions', `No ${selectedCategory} transactions found for the selected period.`);
+                return;
+            }
+
+            // ── Daily safe to spend — mirrors useDashboardData ────────
+            const isStretch = shouldUseStretchMode(profile);
+            const horizon = Math.max(1, Number((profile as any)?.stretch_horizon_days) || 30);
+            const daysDiv = isStretch ? horizon : Math.max(1, payCycle.daysRemaining);
+
+            const rawManualWallet = (profile as any)?.manual_wallet_balance;
+            const walletBalance =
+                rawManualWallet !== null && rawManualWallet !== undefined && !isNaN(Number(rawManualWallet))
+                    ? Number(rawManualWallet)
+                    : Number((profile as any)?.wallet_balance) || 0;
+            const totalLocked = (potsData ?? [])
+                .filter(p => p.goal_type !== 'debt_payoff')
+                .reduce((s, p) => s + Number(p.amount_locked || 0), 0);
+            const monthlyBudget = Number((profile as any)?.monthly_budget) || 0;
+
+            const cycleRows = cycleTx ?? [];
+            const totalSpentThisPayCycle = cycleRows
+                .filter(isCountableSpend)
+                .reduce((sum, t) => sum + Math.abs(Number(t.amount)), 0);
+            const todayStart = new Date(now);
+            todayStart.setHours(0, 0, 0, 0);
+            const todaySpending = cycleRows
+                .filter(t => new Date(t.created_at) >= todayStart && isCountableSpend(t))
+                .reduce((sum, t) => sum + Math.abs(Number(t.amount)), 0);
+
+            const baseSafeToSpend = isStretch
+                ? Math.max(0, (walletBalance - totalLocked) / horizon)
+                : calculateDailySafeToSpend(monthlyBudget, totalSpentThisPayCycle, todaySpending, payCycle.daysRemaining);
+
+            // ── Accounts ledger (credit cards first, like the dashboard pager) ──
+            type BankRow = {
+                account_type: string;
+                account_name: string | null;
+                card_name: string | null;
+                balance_minor: number | null;
+                available_credit_minor: number | null;
+                account_number_last4: string | null;
+                is_manual: boolean | null;
+            };
+            const bankRows = (bankAccountsRaw ?? []) as BankRow[];
+            const cards = bankRows.filter(a => a.account_type === 'CREDIT_CARD');
+            const cash = bankRows.filter(a => a.account_type === 'TRANSACTION' || a.account_type === 'SAVINGS');
+
+            let accountsStsSum = 0;
+            const accounts: StatementAccount[] = [...cards, ...cash].map(acc => {
+                const isCard = acc.account_type === 'CREDIT_CARD';
+                const minorBase = isCard
+                    ? Number(acc.available_credit_minor ?? 0)
+                    : Number(acc.balance_minor ?? 0);
+                const sts = Math.max(0, minorBase / 100 / daysDiv);
+                accountsStsSum += sts;
+                return {
+                    name: acc.account_name?.trim() || acc.card_name?.trim() || (isCard ? 'Card' : 'Account'),
+                    last4: acc.account_number_last4,
+                    kind: (isCard ? 'CREDIT_CARD' : acc.account_type) as StatementAccount['kind'],
+                    // balance_minor on credit rows is the amount owed — show it as negative.
+                    balance: (isCard ? -1 : 1) * Number(acc.balance_minor ?? 0) / 100,
+                    dailySafeToSpend: sts,
+                };
+            });
+            if (accounts.length === 0) {
+                accounts.push({
+                    name: 'Stash Wallet',
+                    kind: 'WALLET',
+                    balance: walletBalance,
+                    dailySafeToSpend: baseSafeToSpend,
+                });
+            }
+
+            const dailySafeToSpend = accountsStsSum > 0 ? accountsStsSum : baseSafeToSpend;
+            const cashTotal = cash.reduce((s, a) => s + Number(a.balance_minor ?? 0) / 100, 0);
+            const totalLiquidity = cash.length > 0 ? cashTotal : walletBalance;
+
+            const cycleTotalMs = payCycle.nextPayday.getTime() - payCycle.cycleStart.getTime();
+            const cycleProgress = isStretch || cycleTotalMs <= 0
+                ? 0
+                : (now.getTime() - payCycle.cycleStart.getTime()) / cycleTotalMs;
+
+            // ── Cash flow + categories over the export range ──────────
+            const inflows = filteredTx
+                .filter(isCountableIncome)
+                .reduce((sum, t) => sum + Number(t.amount), 0);
+            const outflows = filteredTx
+                .filter(isCountableSpend)
+                .reduce((sum, t) => sum + Math.abs(Number(t.amount)), 0);
+
+            // ── Subscriptions (display-currency rows only) ────────────
+            const currencyCode = (profile as any)?.currency_code || 'USD';
+            const subs = (subsData ?? []) as ({ name?: string | null; merchant?: string | null } & Parameters<typeof monthlyAmountOf>[0])[];
+            const localSubs = subs.filter(s => !isForeignCurrencyRow(s, currencyCode));
+            const subscriptions = localSubs
+                .map(s => ({ name: (s.name || s.merchant || 'Subscription').trim(), monthlyAmount: monthlyAmountOf(s) }))
+                .sort((a, b) => b.monthlyAmount - a.monthlyAmount)
+                .slice(0, 6);
+
+            const tableTx = filteredTx.slice(0, MAX_PDF_TRANSACTIONS).map(t => ({
+                date: t.created_at,
+                description: (t.merchant?.trim() || t.description?.trim() || '—'),
+                category: t.category || 'Other',
+                amount: Number(t.amount),
+            }));
+            const omitted = filteredTx.length - tableTx.length;
+            if (omitted > 0) {
+                tableTx.push({
+                    date: '',
+                    description: `… and ${omitted} earlier transactions`,
+                    category: '—',
+                    amount: 0,
+                });
+            }
+
+            const data: StatementData = {
+                ownerName: resolveDisplayName(profile, 'Stash Member'),
+                periodLabel: label,
+                titleLines,
+                statementRef: `ST-${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`,
+                generatedOn: now.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' }),
+                currencySymbol,
+                totalLiquidity,
+                netPosition: inflows - outflows,
+                dailySafeToSpend,
+                daysUntilPayday: isStretch ? null : payCycle.daysRemaining,
+                stretchHorizonDays: isStretch ? horizon : null,
+                cycleProgress,
+                accounts,
+                inflows,
+                outflows,
+                // Filtered statements show a merchant breakdown ("where it went")
+                // instead of one 100% category row — computed over the FULL
+                // filtered set, not the 400-row-capped table.
+                categories: selectedCategory ? topMerchants(filteredTx) : topCategories(filteredTx),
+                // A subscriptions block is noise in a single-category statement.
+                subscriptions: selectedCategory ? [] : subscriptions,
+                subscriptionsMonthlyTotal: selectedCategory ? 0 : monthlyTotalInDisplayCurrency(subs, currencyCode),
+                transactions: tableTx,
+                categoryFilter: selectedCategory,
+            };
+
+            const html = buildStatementHtml(data);
 
             // Generate PDF from HTML
             const { uri } = await Print.printToFileAsync({ html, base64: false });
@@ -261,7 +298,7 @@ export function ExportModal({ visible, onClose, currencySymbol }: ExportModalPro
             if (canShare) {
                 await Sharing.shareAsync(uri, {
                     mimeType: 'application/pdf',
-                    dialogTitle: `Stash AI — ${label}`,
+                    dialogTitle: selectedCategory ? `Stash AI — ${label} · ${selectedCategory}` : `Stash AI — ${label}`,
                     UTI: 'com.adobe.pdf',
                 });
             } else {
@@ -324,6 +361,47 @@ export function ExportModal({ visible, onClose, currencySymbol }: ExportModalPro
                             </Pressable>
                         ))}
                     </View>
+
+                    {/* Category Filter */}
+                    <Text style={styles.sectionLabel}>Category</Text>
+                    <ScrollView
+                        horizontal
+                        showsHorizontalScrollIndicator={false}
+                        contentContainerStyle={styles.pillRow}
+                        style={styles.pillScroll}
+                    >
+                        <FabricPressable
+                            style={[
+                                styles.pill,
+                                selectedCategory === null && styles.pillActive,
+                            ]}
+                            onPress={() => setSelectedCategory(null)}
+                        >
+                            <Text style={[
+                                styles.pillText,
+                                selectedCategory === null && styles.pillTextActive,
+                            ]}>
+                                All Categories
+                            </Text>
+                        </FabricPressable>
+                        {CATEGORIES.map(c => (
+                            <FabricPressable
+                                key={c.name}
+                                style={[
+                                    styles.pill,
+                                    selectedCategory === c.name && styles.pillActive,
+                                ]}
+                                onPress={() => setSelectedCategory(c.name)}
+                            >
+                                <Text style={[
+                                    styles.pillText,
+                                    selectedCategory === c.name && styles.pillTextActive,
+                                ]}>
+                                    {c.emoji} {c.name}
+                                </Text>
+                            </FabricPressable>
+                        ))}
+                    </ScrollView>
 
                     {/* Export Button */}
                     <Pressable
@@ -398,7 +476,44 @@ const styles = StyleSheet.create({
         flexDirection: 'row',
         flexWrap: 'wrap',
         gap: 10,
+        marginBottom: 20,
+    },
+    sectionLabel: {
+        fontSize: 11,
+        color: '#888',
+        fontFamily: 'Inter_600SemiBold',
+        letterSpacing: 0.6,
+        textTransform: 'uppercase',
+        marginBottom: 10,
+    },
+    pillScroll: {
         marginBottom: 28,
+    },
+    pillRow: {
+        flexDirection: 'row',
+        gap: 8,
+        paddingRight: 8,
+    },
+    pill: {
+        paddingVertical: 8,
+        paddingHorizontal: 14,
+        borderRadius: 999,
+        backgroundColor: '#1A1A1A',
+        borderWidth: 1,
+        borderColor: '#2A2A2A',
+    },
+    pillActive: {
+        backgroundColor: '#10B98120',
+        borderColor: '#10B981',
+    },
+    pillText: {
+        fontSize: 13,
+        color: '#888',
+        fontFamily: 'Inter_500Medium',
+    },
+    pillTextActive: {
+        color: '#10B981',
+        fontFamily: 'Inter_600SemiBold',
     },
     rangeBtn: {
         flex: 1,
