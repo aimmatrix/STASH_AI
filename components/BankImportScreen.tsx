@@ -19,6 +19,7 @@ import { invokeAuthedFunction } from '../lib/functionAuth';
 import { resolveBillingSchedule } from '../lib/importBillingSchedule';
 import { collectImportDuplicates, type DuplicateSubscriptionGroup } from '../lib/duplicateSubscriptions';
 import { auditFromCategoryAverages, buildBudgetFromAudit } from '../lib/spendingAudit';
+import { foldBudgetLinesToCanonical } from '../lib/budgetCategories';
 import type { StashBudgetResponse } from '../lib/aiService';
 import { CATEGORY_NAMES } from '../constants/Categories';
 import { StatementAccountPicker, type ImportableBankAccount } from './StatementAccountPicker';
@@ -752,22 +753,17 @@ export function BankImportScreen() {
                 // Spend categories only (needs + wants): Savings is a goal, not a
                 // spending ceiling, and monthly_budget already excludes it — a
                 // "Savings" card could never be "spent" and would skew the math.
-                // A category can appear in more than one bucket, so sum (and
-                // canonicalise casing) to avoid touching the same row twice.
-                const byCategory = new Map<string, number>();
-                for (const bucket of ['needs', 'wants'] as const) {
-                    const cats = suggestedBudget[bucket]?.categories || {};
-                    for (const [name, amount] of Object.entries(cats)) {
-                        const canon = SPENDABLE_BUDGET_CATEGORIES.find(
-                            (c) => c.toLowerCase() === String(name).trim().toLowerCase(),
-                        ) ?? String(name).trim();
-                        if (!canon || canon === 'Savings') continue;
-                        byCategory.set(canon, (byCategory.get(canon) || 0) + Math.round(Number(amount) || 0));
-                    }
-                }
+                // Fold every line onto the canonical categories (the analyzer is
+                // prompted to use them, but the model can still drift) — a raw
+                // freeform name here would never match spend on the budget card.
+                const folded = foldBudgetLinesToCanonical(
+                    (['needs', 'wants'] as const).flatMap((bucket) =>
+                        Object.entries(suggestedBudget[bucket]?.categories || {})
+                            .map(([category, amount]) => ({ category, amount: Number(amount) }))),
+                    { excludeSavings: true },
+                );
 
-                const categoryRows = [...byCategory.entries()]
-                    .filter(([, limit]) => limit > 0)
+                const categoryRows = Object.entries(folded)
                     .map(([category_name, monthly_limit]) => ({
                         user_id: user.id,
                         category_name,
