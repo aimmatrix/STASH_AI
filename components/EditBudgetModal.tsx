@@ -8,6 +8,7 @@ import { formatMoney, type CurrencyCode } from '../constants/Currencies';
 import { useAuth } from '../context/AuthContext';
 import { supabase } from '../lib/supabase';
 import { auditSpending, buildBudgetFromAudit, budgetToCategoryLimits, type AuditTransaction } from '../lib/spendingAudit';
+import { canonicalizeBudgetCategory, isCanonicalBudgetCategory } from '../lib/budgetCategories';
 import { weeklyFromMonthly } from '../lib/budgetPeriod';
 import { KeyboardDoneBar } from './KeyboardDoneBar';
 import { parseMoneyInput } from '../lib/parseMoneyInput';
@@ -26,6 +27,10 @@ interface EditBudgetModalProps {
 export function EditBudgetModal({ visible, onClose, monthlyBudget, currencySymbol, currencyCode, onUpdateBudget }: EditBudgetModalProps) {
     const { user } = useAuth();
     const [categoryLimits, setCategoryLimits] = useState<Record<string, number>>({});
+    // Legacy freeform rows (pre-canonicalizer AI budgets, e.g. "Rent/Mortgage")
+    // found on load. Their values are folded into the canonical inputs above;
+    // saving deletes the freeform rows so the account self-heals.
+    const [legacyCategoryNames, setLegacyCategoryNames] = useState<string[]>([]);
     const [loading, setLoading] = useState(true);
     const [saving, setSaving] = useState(false);
     const [building, setBuilding] = useState(false);
@@ -88,14 +93,21 @@ export function EditBudgetModal({ visible, onClose, monthlyBudget, currencySymbo
             // Initialize with 0
             CATEGORIES.forEach(c => limits[c.name] = 0);
 
+            // Fold every row onto its canonical category. Legacy freeform rows
+            // (old AI budgets like "Dining Out & Takeaways") would otherwise be
+            // invisible here — not rendered, yet silently re-saved and counted
+            // in the total. Folding makes them visible/editable; they're pruned
+            // on save.
+            const legacy: string[] = [];
             if (data && !error && data.length > 0) {
                 data.forEach((item: any) => {
-                    limits[item.category_name] = Number(item.monthly_limit);
+                    const canon = canonicalizeBudgetCategory(item.category_name);
+                    limits[canon] = (limits[canon] || 0) + (Number(item.monthly_limit) || 0);
+                    if (!isCanonicalBudgetCategory(item.category_name)) legacy.push(item.category_name);
                 });
-            } else {
-                // If no detail budgets, leave as 0
             }
 
+            setLegacyCategoryNames(legacy);
             setCategoryLimits(limits);
         } catch (e) {
             console.error(e);
@@ -175,7 +187,20 @@ export function EditBudgetModal({ visible, onClose, monthlyBudget, currencySymbo
         setSaving(true);
 
         try {
-            // 1. Upsert Category Budgets
+            // 1. Prune legacy freeform rows BEFORE writing canonical values —
+            // their amounts are already folded into categoryLimits, so leaving
+            // them behind would double-count on the next load.
+            if (legacyCategoryNames.length > 0) {
+                const { error: legacyError } = await supabase
+                    .from('category_budgets')
+                    .delete()
+                    .eq('user_id', user.id)
+                    .in('category_name', legacyCategoryNames);
+                if (legacyError) throw legacyError;
+                setLegacyCategoryNames([]);
+            }
+
+            // 2. Upsert Category Budgets
             const updates = Object.entries(categoryLimits).map(([category, amount]) => ({
                 user_id: user.id,
                 category_name: category,
@@ -188,7 +213,7 @@ export function EditBudgetModal({ visible, onClose, monthlyBudget, currencySymbo
 
             if (catError) throw catError;
 
-            // 2. Update Total Budget in Profile via props callback.
+            // 3. Update Total Budget in Profile via props callback.
             // monthly_budget = spendable budget (needs + wants); Savings is a
             // goal, not spendable, and including it would inflate safe-to-spend.
             const spendableBudget = Object.entries(categoryLimits)
