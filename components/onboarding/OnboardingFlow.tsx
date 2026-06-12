@@ -26,6 +26,8 @@ import { useCurrency } from '../../context/CurrencyContext';
 import { useLanguage } from '../../context/LanguageContext';
 import { LANGUAGES } from '../../constants/i18n/languages';
 import { generateStashBudget, StashBudgetResponse } from '../../lib/aiService';
+import { foldBudgetLinesToCanonical } from '../../lib/budgetCategories';
+import { CATEGORY_NAMES } from '../../constants/Categories';
 import { CURRENCY_LIST } from '../../constants/Currencies';
 import { detectDefaultCurrency } from '../../lib/regionDetector';
 import { regionCodeForCurrency } from '../../constants/Currencies';
@@ -1022,24 +1024,43 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
 
             // ── Step 3: Populate category_budgets from AI breakdown ───────────
             // The dashboard reads from category_budgets table, not budget_limits JSON.
-            // Upsert every breakdown category so the budget screen shows populated data.
+            // The AI breakdown uses freeform names ("Rent/Mortgage", "Dining Out")
+            // that transactions/EditBudgetModal can never match — fold everything
+            // onto the canonical categories before writing. Savings is a goal, not
+            // a spending ceiling (monthly_budget already excludes it), so it never
+            // becomes a category_budgets card — mirrors BankImportScreen.
             if (budgetToSave) {
-                const categoryRows = [
-                    ...budgetToSave.needs.breakdown,
-                    ...budgetToSave.wants.breakdown,
-                    ...budgetToSave.savings.breakdown,
-                ]
-                    .filter(item => item.amount > 0)
-                    .map(item => ({
-                        user_id: activeUser!.id,
-                        category_name: item.category,
-                        monthly_limit: item.amount,
-                    }));
+                const folded = foldBudgetLinesToCanonical(
+                    [...budgetToSave.needs.breakdown, ...budgetToSave.wants.breakdown],
+                    { excludeSavings: true },
+                );
+                const categoryRows = Object.entries(folded).map(([category_name, monthly_limit]) => ({
+                    user_id: activeUser!.id,
+                    category_name,
+                    monthly_limit,
+                }));
 
                 if (categoryRows.length > 0) {
-                    await supabase
+                    // Re-onboarding replaces the budget: prune canonical rows this
+                    // plan doesn't set (and any stale Savings card) so no orphaned
+                    // limits or 80%-warnings linger from a previous plan.
+                    const keepNames = new Set(categoryRows.map(r => r.category_name));
+                    const toDelete = CATEGORY_NAMES.filter(c => !keepNames.has(c));
+                    if (toDelete.length > 0) {
+                        await supabase
+                            .from('category_budgets')
+                            .delete()
+                            .eq('user_id', activeUser!.id)
+                            .in('category_name', toDelete);
+                    }
+
+                    const { error: catBudgetError } = await supabase
                         .from('category_budgets')
                         .upsert(categoryRows, { onConflict: 'user_id,category_name' });
+                    // Don't block onboarding completion on this — but never
+                    // swallow it silently either; a failure here is exactly the
+                    // "my budget didn't save" report.
+                    if (catBudgetError) console.error('[Onboarding] category_budgets upsert failed:', catBudgetError);
                 }
             }
 

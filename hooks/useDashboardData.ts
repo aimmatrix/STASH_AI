@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { CATEGORY_EMOJIS } from '../constants/Categories';
+import { canonicalizeBudgetCategory } from '../lib/budgetCategories';
 import { getWeekWindow, weeklyFromMonthly } from '../lib/budgetPeriod';
 import { DEMO_DASHBOARD_DATA, USE_DEMO_DATA } from '../lib/demoData';
 import { scheduleBankTransactionNotification, scheduleBudgetWarning } from '../lib/notificationService';
@@ -357,10 +358,14 @@ export function useDashboardData() {
 
             const bankRows = (bankAccountsRaw ?? []) as BankRowLite[];
 
+            // Fold rows onto canonical categories: legacy AI budgets wrote
+            // freeform names ("Rent/Mortgage") that can never match transaction
+            // categories — without folding, those chips show 0 spent forever.
             const categoryLimits: Record<string, number> = {};
             if (categoryBudgetsData) {
                 categoryBudgetsData.forEach((item: any) => {
-                    categoryLimits[item.category_name] = Number(item.monthly_limit);
+                    const canon = canonicalizeBudgetCategory(item.category_name);
+                    categoryLimits[canon] = (categoryLimits[canon] || 0) + (Number(item.monthly_limit) || 0);
                 });
             }
 
