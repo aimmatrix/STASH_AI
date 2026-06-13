@@ -16,8 +16,8 @@
 import { Platform } from 'react-native';
 import { StoryShare } from '../modules/story-share';
 
-const FACEBOOK_APP_ID = ''; // developers.facebook.com — passed to IG as source_application
-const SNAPCHAT_CLIENT_ID = ''; // kit.snapchat.com — Creative Kit client ID
+const FACEBOOK_APP_ID = '4457284611266529'; // developers.facebook.com — passed to IG as source_application
+const SNAPCHAT_CLIENT_ID = '2ae66549-3cf9-4c64-b8a9-093f281bec9e'; // kit.snapchat.com — Creative Kit client ID
 
 const INSTAGRAM_SCHEME = 'instagram-stories://share';
 const SNAPCHAT_SCHEME = 'snapchat://creativekit/preview/1';
