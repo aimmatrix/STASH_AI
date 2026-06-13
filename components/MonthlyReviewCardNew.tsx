@@ -226,7 +226,7 @@ export function MonthlyReviewCardNew({
                 <View style={styles.summaryDivider} />
                 <View style={styles.summaryItem}>
                     <View style={styles.summaryLabelRow}>
-                        <TrendingDown color="#64748B" size={14} />
+                        <TrendingDown color="#9CA3AF" size={14} />
                         <Text style={styles.summaryLabel}>Expenses</Text>
                     </View>
                     <Text style={styles.expenseAmount} adjustsFontSizeToFit numberOfLines={1}>{formatMoney(totalSpentThisMonth, currencyCode as CurrencyCode)}</Text>
@@ -321,7 +321,7 @@ export function MonthlyReviewCardNew({
                     <Text style={styles.chartTitle}>Spending by Category</Text>
                     {sortedCategories.map(([category, amount]) => (
                         <View key={category} style={styles.barRow}>
-                            <Text style={styles.barLabel}>{category}</Text>
+                            <Text style={styles.barLabel} numberOfLines={1}>{category}</Text>
                             <View style={styles.barContainer}>
                                 <View
                                     style={[
@@ -333,7 +333,9 @@ export function MonthlyReviewCardNew({
                                     ]}
                                 />
                             </View>
-                            <Text style={styles.barAmount}>{formatMoney(amount, currencyCode as CurrencyCode)}</Text>
+                            <Text style={styles.barAmount} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7}>
+                                {formatMoney(amount, currencyCode as CurrencyCode)}
+                            </Text>
                         </View>
                     ))}
                 </View>
@@ -349,7 +351,7 @@ const styles = StyleSheet.create({
         padding: 16,
         marginBottom: 20,
         borderWidth: 1,
-        borderColor: '#222222',
+        borderColor: '#374151',
     },
     header: {
         flexDirection: 'row',
@@ -367,10 +369,12 @@ const styles = StyleSheet.create({
         flexDirection: 'row',
         justifyContent: 'space-between',
         alignItems: 'center',
-        backgroundColor: '#0A0A0A',
+        backgroundColor: '#111827',
         borderRadius: 12,
         padding: 12,
         marginBottom: 16,
+        borderWidth: 1,
+        borderColor: '#374151',
     },
     summaryItem: {
         flex: 1,
@@ -384,7 +388,7 @@ const styles = StyleSheet.create({
     },
     summaryLabel: {
         fontSize: 11,
-        color: '#666666',
+        color: '#9CA3AF',
         fontFamily: 'Inter_400Regular',
         textTransform: 'uppercase',
         letterSpacing: 0.5,
@@ -392,7 +396,7 @@ const styles = StyleSheet.create({
     summaryDivider: {
         width: 1,
         height: 32,
-        backgroundColor: '#222222',
+        backgroundColor: '#374151',
     },
     incomeAmount: {
         fontSize: 18,
@@ -403,7 +407,7 @@ const styles = StyleSheet.create({
     expenseAmount: {
         fontSize: 18,
         fontWeight: '700',
-        color: '#64748B',
+        color: '#FFFFFF',
         fontFamily: 'Inter_700Bold',
     },
     netAmount: {
@@ -415,9 +419,12 @@ const styles = StyleSheet.create({
         gap: 8,
     },
     chartTitle: {
-        fontSize: 12,
-        color: '#666666',
-        fontFamily: 'Inter_400Regular',
+        fontSize: 11,
+        fontWeight: '600',
+        color: '#9CA3AF',
+        fontFamily: 'Inter_600SemiBold',
+        textTransform: 'uppercase',
+        letterSpacing: 0.5,
         marginBottom: 4,
     },
     barRow: {
@@ -434,7 +441,7 @@ const styles = StyleSheet.create({
     barContainer: {
         flex: 1,
         height: 12,
-        backgroundColor: '#1A1A1A',
+        backgroundColor: '#111827',
         borderRadius: 6,
         overflow: 'hidden',
     },
@@ -443,20 +450,21 @@ const styles = StyleSheet.create({
         borderRadius: 6,
     },
     barAmount: {
-        width: 50,
-        fontSize: 12,
-        color: '#AAAAAA',
+        width: 62,
+        fontSize: 11,
+        color: '#9CA3AF',
         fontFamily: 'Inter_400Regular',
         textAlign: 'right',
     },
     auditSection: {
-        marginTop: 16,
         paddingTop: 12,
         paddingHorizontal: 12,
         paddingBottom: 12,
-        backgroundColor: '#161616',
+        backgroundColor: '#111827',
         borderRadius: 12,
         marginBottom: 16,
+        borderWidth: 1,
+        borderColor: '#374151',
     },
     auditHeader: {
         flexDirection: 'row',
@@ -470,16 +478,17 @@ const styles = StyleSheet.create({
         color: '#10B981',
         textTransform: 'uppercase',
         letterSpacing: 0.5,
+        fontFamily: 'Inter_600SemiBold',
     },
     auditCounter: {
         marginLeft: 'auto' as any,
         fontSize: 11,
-        color: '#555555',
+        color: '#6B7280',
         fontFamily: 'Inter_400Regular',
     },
     auditText: {
         fontSize: 13,
-        color: '#CCCCCC',
+        color: '#D1D5DB',
         lineHeight: 20,
         fontFamily: 'Inter_400Regular',
     },
@@ -507,7 +516,7 @@ const styles = StyleSheet.create({
     },
     slideBody: {
         fontSize: 13,
-        color: '#CCCCCC',
+        color: '#D1D5DB',
         lineHeight: 20,
         fontFamily: 'Inter_400Regular',
     },
@@ -529,7 +538,7 @@ const styles = StyleSheet.create({
         width: 6,
         height: 6,
         borderRadius: 3,
-        backgroundColor: '#333333',
+        backgroundColor: '#374151',
     },
     dotActive: {
         width: 16,

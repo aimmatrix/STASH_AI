@@ -1,7 +1,8 @@
 import { useRouter } from 'expo-router';
 import { ChevronRight, ReceiptText } from 'lucide-react-native';
 import React, { useMemo } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
+import { Pressable } from './Pressable';
 import { Text } from './Text';
 import { UkTaxAiButton } from './UkTaxAiButton';
 import { useUserRegion } from '../hooks/useUserRegion';

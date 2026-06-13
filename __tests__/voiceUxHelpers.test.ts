@@ -6,9 +6,12 @@ import {
   shouldEndpoint,
   shouldResumeListeningOnUnmute,
   detectSwallowedBrainError,
+  createSpeechGate,
   ENDPOINT_HOLD_SHORT_MS,
   ENDPOINT_HOLD_LONG_MS,
   ENDPOINT_MIN_MS,
+  SPEECH_FLOOR_MARGIN_DB,
+  SPEECH_LATCH_TICKS,
 } from '../lib/voiceTurnLogic';
 
 describe('detectSwallowedBrainError — exact match (no false hang-ups)', () => {
@@ -33,6 +36,84 @@ describe('detectSwallowedBrainError — exact match (no false hang-ups)', () => 
     expect(detectSwallowedBrainError('If your session has expired with the bank, just reconnect it in Settings.')).toBeNull();
     expect(detectSwallowedBrainError('Your card is running hot this week — you have spent £420 already.')).toBeNull();
     expect(detectSwallowedBrainError('You can reach Atlas any time from the Chat tab.')).toBeNull();
+  });
+});
+
+describe('createSpeechGate — sustained latch + adaptive ambient floor', () => {
+  const THRESHOLD = -50;
+  const gate = () => createSpeechGate({ thresholdDb: THRESHOLD });
+
+  it('a single loud spike (tap/thump) does NOT latch speech', () => {
+    const g = gate();
+    g.feed(-60);                       // quiet — floor settles at -60
+    const spike = g.feed(-20);         // one loud tick
+    expect(spike.isSpeech).toBe(true); // qualifies as a speech tick…
+    expect(spike.onset).toBe(false);   // …but does not latch
+    const after = g.feed(-60);
+    expect(after.latched).toBe(false); // run broke — never latched
+  });
+
+  it(`latches after ${SPEECH_LATCH_TICKS} consecutive qualifying ticks, onset fires once`, () => {
+    const g = gate();
+    g.feed(-60);
+    const t1 = g.feed(-30);
+    expect(t1.onset).toBe(false);
+    const t2 = g.feed(-30);
+    expect(t2.onset).toBe(true);
+    expect(t2.latched).toBe(true);
+    const t3 = g.feed(-30);
+    expect(t3.onset).toBe(false);      // onset fires exactly once
+    expect(t3.latched).toBe(true);
+  });
+
+  it('ambient noise above the absolute threshold but near the floor is NOT speech', () => {
+    const g = gate();
+    // Room with steady -46 dB ambient: louder than the -50 absolute threshold
+    // (the old detector false-triggered here), but the floor adapts up to it.
+    for (let i = 0; i < 30; i++) g.feed(-46);
+    // Floor has crept to ~-46; another -46 tick is nowhere near floor+margin.
+    const t = g.feed(-46);
+    expect(t.isSpeech).toBe(false);
+    expect(t.latched).toBe(false);
+    // Real speech still cuts through the same room.
+    g.feed(-30);
+    const speech = g.feed(-30);
+    expect(speech.onset).toBe(true);
+  });
+
+  it('requires clearing the floor by the margin, not just the absolute threshold', () => {
+    const g = gate();
+    g.feed(-44);                                  // floor inits at min(-44, -50) = -50, then creeps
+    for (let i = 0; i < 40; i++) g.feed(-44);     // floor converges to -44
+    const f = g.noiseFloorDb();
+    expect(f).toBeGreaterThan(-46);
+    const notEnough = g.feed(f + SPEECH_FLOOR_MARGIN_DB - 1);
+    expect(notEnough.isSpeech).toBe(false);
+  });
+
+  it('floor is FROZEN during a speech run — long utterances are not clipped', () => {
+    const g = gate();
+    g.feed(-60);
+    // 12s of continuous speech at -35 dB (80 ticks of ~150ms).
+    let lastTick = g.feed(-35);
+    for (let i = 0; i < 80; i++) lastTick = g.feed(-35);
+    expect(lastTick.isSpeech).toBe(true);          // still counting as speech at the end
+    expect(g.noiseFloorDb()).toBe(-60);            // floor never chased the voice
+  });
+
+  it('hot start (user already talking at tick 0) still detects speech', () => {
+    const g = gate();
+    const t1 = g.feed(-30);                        // floor inits at min(-30, -50) = -50
+    expect(t1.isSpeech).toBe(true);
+    const t2 = g.feed(-30);
+    expect(t2.onset).toBe(true);
+  });
+
+  it('floor snaps DOWN instantly when the room goes quiet', () => {
+    const g = gate();
+    for (let i = 0; i < 20; i++) g.feed(-45);      // noisy room
+    g.feed(-70);                                   // noise stops
+    expect(g.noiseFloorDb()).toBe(-70);
   });
 });
 

@@ -15,6 +15,9 @@ export function SavingGoalProgress({ currentAmount, targetAmount, onAnimationFin
     const coinDropRef = useRef<LottieView>(null);
     const confettiRef = useRef<LottieView>(null);
     const [prevAmount, setPrevAmount] = useState(currentAmount);
+    // The coin-drop Lottie's first frame is a visible static coin, so the
+    // overlay must stay hidden except while the drop is actually playing.
+    const [coinPlaying, setCoinPlaying] = useState(false);
 
     const progress = Math.min(Math.max(currentAmount / targetAmount, 0), 1);
     const isSuccess = progress >= 1;
@@ -22,6 +25,7 @@ export function SavingGoalProgress({ currentAmount, targetAmount, onAnimationFin
     useEffect(() => {
         // Trigger Coin Drop if amount increased
         if (currentAmount > prevAmount) {
+            setCoinPlaying(true);
             coinDropRef.current?.play(0);
             Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
         }
@@ -53,14 +57,16 @@ export function SavingGoalProgress({ currentAmount, targetAmount, onAnimationFin
                 progress={progress * 0.8} // Control progress manually
             />
 
-            {/* Coin Drop Overlay */}
-            <View style={styles.overlay} pointerEvents="none">
+            {/* Coin Drop Overlay — kept mounted (the ref must exist before
+                play()) but fully transparent unless the drop is running. */}
+            <View style={[styles.overlay, !coinPlaying && styles.overlayHidden]} pointerEvents="none">
                 <LottieView
                     ref={coinDropRef}
                     source={require('../assets/animations/coin-drop.json')}
                     style={styles.coinDrop}
                     autoPlay={false}
                     loop={false}
+                    onAnimationFinish={() => setCoinPlaying(false)}
                 />
             </View>
 
@@ -98,6 +104,9 @@ const styles = StyleSheet.create({
         justifyContent: 'center',
         alignItems: 'center',
         zIndex: 10,
+    },
+    overlayHidden: {
+        opacity: 0,
     },
     coinDrop: {
         width: 100,

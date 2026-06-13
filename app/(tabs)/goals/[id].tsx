@@ -2,9 +2,10 @@ import BottomSheet, { BottomSheetScrollView, BottomSheetTextInput } from '@gorho
 import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { ArrowDownToLine, Check, ChevronLeft, Coins, Copy, Crown, History, LogOut, MessageSquare, Share2, Trash2, UserMinus, Users } from 'lucide-react-native';
+import { ArrowDownToLine, Check, ChevronLeft, ChevronRight, Coins, Copy, Crown, History, LogOut, MessageSquare, NotebookPen, Share2, Trash2, UserMinus, Users } from 'lucide-react-native';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, Keyboard, Platform, Pressable, RefreshControl, ScrollView, Share, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Alert, Keyboard, Platform, RefreshControl, ScrollView, Share, StyleSheet, View } from 'react-native';
+import { Pressable } from '../../../components/Pressable';
 import { Text } from '../../../components/Text';
 import { GoalReachedCelebration } from '../../../components/animations/GoalReachedCelebration';
 // NOTE (bug-244): no nested GestureHandlerRootView — see app/(tabs)/index.tsx.
@@ -1360,6 +1361,7 @@ interface PersonalGoalRow {
 
 function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: () => void }) {
     const { user } = useAuth();
+    const router = useRouter();
     const { currencyCode: viewerCurrency } = useCurrency();
     const viewerCurrencyMeta = SUPPORTED_CURRENCIES[viewerCurrency];
     const { withdraw: withdrawParam } = useLocalSearchParams<{ withdraw?: string }>();
@@ -1622,9 +1624,17 @@ function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: 
                         <Text style={styles.headerEmoji}>{goalRow.emoji}</Text>
                         <Text style={styles.headerTitle} numberOfLines={1}>{goalRow.name}</Text>
                     </View>
-                    {/* Right-side placeholder to keep the title centred, mirrors the
-                        shared-goal share button footprint (44×44). */}
-                    <View style={styles.shareBtn} />
+                    {/* Goal journal — notes, photos, and documents for this goal.
+                        Same 44×44 footprint as the shared-goal share button so the
+                        title stays centred. */}
+                    <Pressable
+                        style={styles.shareBtn}
+                        onPress={() => router.push(`/goal-journal/${goalId}` as never)}
+                        accessibilityRole="button"
+                        accessibilityLabel="Open goal journal"
+                    >
+                        <NotebookPen color="#10B981" size={22} />
+                    </Pressable>
                 </View>
 
                 <ScrollView
@@ -1694,6 +1704,26 @@ function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: 
                     </View>
 
                     <SubGoalList parentGoalId={goalRow.id} currencySymbol={'£'} onAddPress={() => subGoalSheetRef.current?.open()} />
+
+                    {/* Goal journal entry point — also reachable from the header
+                        icon, but a labelled row makes the feature discoverable. */}
+                    <Pressable
+                        style={personalStyles.journalRow}
+                        onPress={() => router.push(`/goal-journal/${goalId}` as never)}
+                        accessibilityRole="button"
+                        accessibilityLabel="Open goal journal"
+                    >
+                        <View style={personalStyles.journalIconChip}>
+                            <NotebookPen color="#10B981" size={18} />
+                        </View>
+                        <View style={{ flex: 1 }}>
+                            <Text style={personalStyles.journalTitle}>Goal journal</Text>
+                            <Text style={personalStyles.journalHint}>
+                                Save notes, tickets, bookings and documents for this goal.
+                            </Text>
+                        </View>
+                        <ChevronRight color="#6B7280" size={18} />
+                    </Pressable>
 
                     {/* Subtle retention row. Owner is implicit for personal goals. */}
                     <RetentionInlineRow
@@ -1972,6 +2002,33 @@ const personalStyles = StyleSheet.create({
     actionRow: {
         flexDirection: 'row',
         gap: 12,
+    },
+    journalRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 12,
+        backgroundColor: '#1F2937',
+        borderRadius: 16,
+        padding: 16,
+        borderWidth: 1,
+        borderColor: '#374151',
+    },
+    journalIconChip: {
+        backgroundColor: '#10B98115',
+        padding: 8,
+        borderRadius: 10,
+    },
+    journalTitle: {
+        fontSize: 15,
+        fontWeight: '600',
+        color: '#FFFFFF',
+        fontFamily: 'Inter_600SemiBold',
+    },
+    journalHint: {
+        fontSize: 12,
+        color: '#9CA3AF',
+        fontFamily: 'Inter_400Regular',
+        marginTop: 2,
     },
     primaryActionBtn: {
         flex: 1,

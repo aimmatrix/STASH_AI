@@ -2,7 +2,7 @@
 //
 // Reusable "why are you leaving?" survey. A centred RN Modal (same family as
 // RetentionPickerModal) presenting single-select reason chips and an optional
-// free-text box when "Other" is chosen. Used by:
+// free-text box for whichever reason is selected. Used by:
 //   - app/customer-center.tsx       (trial / subscription cancellation)
 //   - app/(tabs)/profile.tsx        (account deletion)
 //
@@ -21,7 +21,7 @@ export interface ExitSurveyResult {
   /** Stable reason id, or null when the user proceeded without choosing. */
   reasonId: string | null;
   reasonLabel: string | null;
-  /** Free-text detail for the "Other" option. */
+  /** Optional free-text detail accompanying the selected reason. */
   detail?: string;
 }
 
@@ -77,9 +77,9 @@ export function ExitSurveyModal({
     void Haptics.selectionAsync().catch(() => {});
     const next = selectedId === id ? null : id;
     setSelectedId(next);
-    // Free-text only belongs to "Other"; drop it whenever the resulting
-    // selection is anything else (including deselecting "Other").
-    if (next !== OTHER_ID) setDetail('');
+    // Typed detail survives switching reasons (it's still the user's words);
+    // it only clears when they deselect entirely, which hides the box.
+    if (next === null) setDetail('');
   };
 
   const handleSubmit = () => {
@@ -90,7 +90,7 @@ export function ExitSurveyModal({
     onSubmit({
       reasonId: reason?.id ?? null,
       reasonLabel: reason?.label ?? null,
-      detail: selectedId === OTHER_ID ? detail.trim() || undefined : undefined,
+      detail: reason ? detail.trim() || undefined : undefined,
     });
   };
 
@@ -139,10 +139,10 @@ export function ExitSurveyModal({
               })}
             </ScrollView>
 
-            {selectedId === OTHER_ID ? (
+            {selectedId !== null ? (
               <TextInput
                 style={styles.detailInput}
-                placeholder="Tell us more (optional)"
+                placeholder={selectedId === OTHER_ID ? 'Tell us more (optional)' : 'Anything specific? (optional)'}
                 placeholderTextColor="#6B7280"
                 value={detail}
                 onChangeText={setDetail}

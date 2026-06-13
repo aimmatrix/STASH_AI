@@ -20,9 +20,10 @@
 
 import * as Haptics from 'expo-haptics';
 import { router } from 'expo-router';
-import { Mic, MicOff, PhoneOff, Send } from 'lucide-react-native';
+import { Mic, MicOff, PhoneOff, Send, Volume2 } from 'lucide-react-native';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AccessibilityInfo, ActivityIndicator, Alert, Pressable, StyleSheet, View } from 'react-native';
+import { AccessibilityInfo, Alert, Pressable, StyleSheet, View } from 'react-native';
+import Animated, { FadeIn, FadeInDown, LinearTransition } from 'react-native-reanimated';
 import { Text } from '../components/Text';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -40,7 +41,7 @@ import {
     endCallTeardown,
     forceSendListening,
     isBlankTranscript,
-    reassertRecordSession,
+    setSpeakingAudioSession,
     startListening,
     stopBargeInListen,
     transcribeTurn,
@@ -57,6 +58,7 @@ import {
     stopVoicePlayback,
     subscribeVoicePlaybackEnd,
 } from '../lib/voice/tts';
+import { makeSpeakable } from '../lib/voice/speakableText';
 
 const MAX_CONSECUTIVE_ERRORS = 3;
 const RETRY_BACKOFF_MS = 800;
@@ -68,6 +70,10 @@ export default function SolonCall() {
     const [errorMessage, setErrorMessage] = useState<string | null>(null);
     const [level, setLevel] = useState(-160);
     const [muted, setMuted] = useState(false);
+    // Speakerphone: routes Solon's voice to the LOUDSPEAKER instead of the
+    // earpiece. iOS routing is category-driven (see setSpeakingAudioSession),
+    // so the toggle takes effect when the next speaking phase sets its session.
+    const [speakerOn, setSpeakerOn] = useState(false);
     const [turnCount, setTurnCount] = useState(0);
     // Solon's reply, revealed sentence-by-sentence as each TTS chunk starts
     // (the "karaoke" caption) instead of popping in all at once after the turn.
@@ -79,9 +85,16 @@ export default function SolonCall() {
 
     const activeRef = useRef(true);                       // false once the user ends the call
     const mutedRef = useRef(false);                       // mirror of `muted` for callbacks
+    const speakerRef = useRef(false);                     // mirror of `speakerOn` for callbacks
     const consecutiveErrorsRef = useRef(0);
     const historyRef = useRef<ChatTurn[]>([]);            // rolling conversation memory
     const ctxRef = useRef<AtlasFinancialContext | null>(null);
+    // The in-flight finance-context build, kicked off at mount. Listening starts
+    // IMMEDIATELY (no "connecting" wait); the first turn's brain phase awaits
+    // this same promise, so it always gets the user's REAL context — never the
+    // anonymous fallback — while the build cost hides under the user's first
+    // utterance instead of being paid as dead air up front.
+    const ctxPromiseRef = useRef<Promise<void> | null>(null);
     // Cached transcript of the in-flight turn so a transient BRAIN failure can
     // retry without re-recording / re-transcribing (no double STT commit).
     const pendingTranscriptRef = useRef<string | null>(null);
@@ -164,6 +177,31 @@ export default function SolonCall() {
         router.back();
     }, [clearPlaybackEndSub]);
 
+    // Map a thrown error to fatal-hangup vs transient-retry. Shared by the
+    // recorder, STT and brain phases so all three honour the consecutive-error
+    // budget + backoff. (Declared before beginListening, which routes its
+    // recorder failures here.)
+    const handleTurnError = useCallback(async (err: unknown, onRetry: () => void) => {
+        if (!activeRef.current) return;
+        const e = classifyVoiceError(err);
+        if (e.fatal) {
+            await hangUpFatal(e.message);
+            return;
+        }
+        consecutiveErrorsRef.current += 1;
+        setErrorMessage(e.message);
+        setState('error');
+        if (consecutiveErrorsRef.current >= MAX_CONSECUTIVE_ERRORS) {
+            await hangUpFatal('Too many consecutive errors. Hanging up.');
+            return;
+        }
+        clearRetryTimer();
+        retryTimerRef.current = setTimeout(() => {
+            retryTimerRef.current = null;
+            if (activeRef.current && !mutedRef.current) onRetry();
+        }, RETRY_BACKOFF_MS);
+    }, [hangUpFatal, clearRetryTimer]);
+
     // ── The auto-loop ────────────────────────────────────────────────────────
     const beginListening = useCallback(() => {
         if (!activeRef.current || mutedRef.current) return;
@@ -175,6 +213,11 @@ export default function SolonCall() {
         setState('listening');
         setErrorMessage(null);
 
+        // Recorder failures go through the SAME classify → backoff-retry →
+        // consecutive-budget → hang-up path as STT/brain errors. (Previously they
+        // parked the call in 'error' with no retry and no hang-up — a mic
+        // permission denial or a recorder hiccup stranded the screen until the
+        // user ended the call themselves.)
         void startListening({
             onLevel: (db) => setLevel(db),
             onSilence: (uri, durationMs) => {
@@ -189,15 +232,13 @@ export default function SolonCall() {
             },
             onError: (err) => {
                 listenGuardRef.current = false;
-                setErrorMessage(err.message);
-                setState('error');
+                void handleTurnError(err, () => beginListeningRef.current());
             },
         }).catch((err) => {
             listenGuardRef.current = false;
-            setErrorMessage(err instanceof Error ? err.message : String(err));
-            setState('error');
+            void handleTurnError(err, () => beginListeningRef.current());
         });
-    }, []);
+    }, [handleTurnError]);
 
     // Speak Solon's reply, then ALWAYS return to listening when it ends.
     //
@@ -223,12 +264,16 @@ export default function SolonCall() {
         chunkPulseRef.current = 0;
         setState('speaking');
 
-        // Record-capable session BEFORE playback, kept constant all turn.
+        // Session set ONCE, BEFORE playback, kept constant all turn. Earpiece
+        // mode keeps the record-capable PlayAndRecord session; speaker mode uses
+        // playback-only, which is the only way expo-av reaches the iOS
+        // loudspeaker (the mic is off during playback anyway, and the next
+        // listen re-asserts the record session itself).
         // NOTE: we deliberately do NOT bail on mutedRef here. Mute is mic-only —
         // Solon should still speak his reply through a mute (you just won't be
         // recorded). Barge-in arming below stays gated on mute (mic off), and the
         // playback-end re-listen won't grab the mic while muted.
-        await reassertRecordSession().catch(() => {});
+        await setSpeakingAudioSession(speakerRef.current).catch(() => {});
         if (!activeRef.current) return;
 
         // GUARANTEED return-to-listening: fires exactly once when the clip ends —
@@ -268,7 +313,10 @@ export default function SolonCall() {
             // first audio lands after the FIRST sentence (~1s) instead of after the
             // whole reply; onChunkStart reveals each caption + pulses the orb.
             // Resolves once chunk 0 STARTS; the rest streams while barge-in is armed.
-            await playVoiceTtsChunked(turn.transcript_out, {
+            // makeSpeakable expands currency notation ("£1,234.56" → "1,234 pounds
+            // 56 pence") and fixes region-wrong "cents" wording so the TTS can't
+            // misread amounts; captions reveal the same speakable text.
+            await playVoiceTtsChunked(makeSpeakable(turn.transcript_out, ctxRef.current?.currency_code), {
                 keepRecordingMode: true,
                 onChunkStart: onSolonChunkStart,
             });
@@ -311,29 +359,6 @@ export default function SolonCall() {
         // starts a clean foreground listen. Otherwise Solon finishes and we listen.
     }, [clearPlaybackEndSub, hangUpFatal, onSolonChunkStart, scheduleReListen]);
 
-    // Map a thrown error to fatal-hangup vs transient-retry. Shared by the STT
-    // and brain phases so both honour the consecutive-error budget + backoff.
-    const handleTurnError = useCallback(async (err: unknown, onRetry: () => void) => {
-        if (!activeRef.current) return;
-        const e = classifyVoiceError(err);
-        if (e.fatal) {
-            await hangUpFatal(e.message);
-            return;
-        }
-        consecutiveErrorsRef.current += 1;
-        setErrorMessage(e.message);
-        setState('error');
-        if (consecutiveErrorsRef.current >= MAX_CONSECUTIVE_ERRORS) {
-            await hangUpFatal('Too many consecutive errors. Hanging up.');
-            return;
-        }
-        clearRetryTimer();
-        retryTimerRef.current = setTimeout(() => {
-            retryTimerRef.current = null;
-            if (activeRef.current && !mutedRef.current) onRetry();
-        }, RETRY_BACKOFF_MS);
-    }, [hangUpFatal, clearRetryTimer]);
-
     // Run one turn: STT (once) → context-aware Solon → reply, then speak it. A
     // transient BRAIN failure retries the brain with the SAME transcript (no
     // re-record, no second STT commit); an STT failure re-listens.
@@ -346,7 +371,15 @@ export default function SolonCall() {
         clearRetryTimer();
         setState('processing');
 
-        // ctxRef is populated on mount before the first listen and
+        // The context build runs CONCURRENTLY with the first listen (see mount
+        // effect); usually it has long finished by the time the user stops
+        // talking. If the first utterance was very quick, wait for the same
+        // build here — never rebuild anonymously, which would hand Solon a
+        // minimal context with the user's finances missing.
+        if (!ctxRef.current && ctxPromiseRef.current) {
+            await ctxPromiseRef.current;
+            if (!activeRef.current) return;
+        }
         // buildAtlasContext is contractually non-throwing (always returns a
         // structurally-complete context, minimal on failure). Guard defends a
         // theoretical null by rebuilding a real minimal context rather than
@@ -398,13 +431,16 @@ export default function SolonCall() {
     useEffect(() => { beginListeningRef.current = beginListening; }, [beginListening]);
     useEffect(() => { processTurnRef.current = processTurn; }, [processTurn]);
 
-    // ── Mount: build finance context, then start the call ────────────────────
+    // ── Mount: start listening NOW, build the finance context in parallel ────
     useEffect(() => {
         activeRef.current = true;
         Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
 
-        (async () => {
-            setState('connecting');
+        // Kick off the context build in the background. processTurn awaits this
+        // promise before the brain phase, so the first turn still sees the real
+        // finances — the build just overlaps the user's first utterance instead
+        // of holding the call in "connecting" first.
+        ctxPromiseRef.current = (async () => {
             try {
                 const { data: { user } } = await supabase.auth.getUser();
                 // buildAtlasContext never throws — degrades to a minimal valid
@@ -415,11 +451,11 @@ export default function SolonCall() {
                 // built (minimal) context so Solon can still chat.
                 ctxRef.current = await buildAtlasContext('');
             }
-            if (!activeRef.current) return;
-            // The USER talks first: open straight into listening (no Solon greeting),
-            // so you start the conversation when you're ready.
-            beginListeningRef.current();
         })();
+
+        // The USER talks first: open straight into listening (no Solon greeting),
+        // so you start the conversation when you're ready.
+        beginListeningRef.current();
 
         return () => {
             activeRef.current = false;
@@ -533,6 +569,18 @@ export default function SolonCall() {
         }
     }, [state, clearRetryTimer, disarmBargeIn]);
 
+    // Speakerphone toggle. iOS routing is category-driven and the session must
+    // stay constant for a whole clip (flipping it mid-playback interrupts the
+    // clip — the old never-re-listened bug), so the toggle only flips the flag:
+    // the route is applied when the next speaking phase sets its session. A
+    // toggle while Solon is mid-reply therefore applies from his NEXT reply.
+    const handleToggleSpeaker = useCallback(async () => {
+        await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+        const next = !speakerRef.current;
+        speakerRef.current = next;
+        setSpeakerOn(next);
+    }, []);
+
     const handleSendNow = useCallback(async () => {
         // Guard on muted too: while muted, state==='listening' is a muted-idle
         // sentinel (no live recorder), so "Send" must be a no-op.
@@ -617,26 +665,35 @@ export default function SolonCall() {
                     accessibilityHint="Stops Solon talking so you can speak"
                 >
                     <ParticleOrb
-                        color={stateInfo.color}
+                        state={muted && state !== 'speaking' ? 'idle' : state}
                         energy={orbEnergy}
                         reduceMotion={reduceMotion}
-                        spinDuration={state === 'processing' || state === 'connecting' ? 4000 : state === 'speaking' ? 8000 : 14000}
                     />
                 </Pressable>
-                {(state === 'processing' || state === 'connecting') && (
-                    <View style={styles.processingOverlay} pointerEvents="none">
-                        <ActivityIndicator color={stateInfo.color} size="large" />
-                    </View>
-                )}
+                {/* No spinner overlay while thinking — the orb's processing state
+                    (fast spin, contraction, scan-line) IS the thinking indicator. */}
             </View>
 
-            <View style={styles.stateBlock} accessibilityLiveRegion="polite">
+            {/* Keyed on the label so each state change gently fades the new label
+                in (no exiting animation — avoids a double-render flash). The
+                subtitle can change within a state (mute, error detail) without
+                re-triggering the entrance. */}
+            <Animated.View
+                key={stateInfo.label}
+                entering={reduceMotion ? undefined : FadeIn.duration(220)}
+                style={styles.stateBlock}
+                accessibilityLiveRegion="polite"
+            >
                 <Text style={[styles.stateLabel, { color: stateInfo.color }]}>{stateInfo.label}</Text>
                 <Text style={styles.stateSubtitle}>{stateInfo.subtitle}</Text>
-            </View>
+            </Animated.View>
 
             {(lastTurn || revealedText) && !connecting && (
-                <View style={styles.transcriptCard}>
+                <Animated.View
+                    style={styles.transcriptCard}
+                    entering={reduceMotion ? undefined : FadeInDown.duration(320)}
+                    layout={reduceMotion ? undefined : LinearTransition.duration(180)}
+                >
                     {!!lastTurn?.transcript_in && (
                         <>
                             <Text style={styles.transcriptCaption}>YOU SAID</Text>
@@ -658,16 +715,18 @@ export default function SolonCall() {
                             {turnCount === 1 ? '1 turn' : `${turnCount} turns`}
                         </Text>
                     )}
-                </View>
+                </Animated.View>
             )}
 
             <View style={{ flex: 1 }} />
 
             {/* Listening level + dB readout — helps spot a dead mic */}
             {state === 'listening' && !muted && (
-                <Text style={styles.levelText}>
-                    {level <= -150 ? 'no audio' : `${level.toFixed(0)} dB`}
-                </Text>
+                <Animated.View entering={reduceMotion ? undefined : FadeIn.duration(220)}>
+                    <Text style={styles.levelText}>
+                        {level <= -150 ? 'no audio' : `${level.toFixed(0)} dB`}
+                    </Text>
+                </Animated.View>
             )}
 
             <View style={styles.controlsRow}>
@@ -684,6 +743,21 @@ export default function SolonCall() {
                             : <Mic size={22} color="#fff" />}
                     </Pressable>
                     <Text style={styles.controlLabel}>{muted ? 'Unmute' : 'Mute'}</Text>
+                </View>
+
+                <View style={styles.controlSlot}>
+                    <Pressable
+                        onPress={handleToggleSpeaker}
+                        disabled={connecting}
+                        style={[styles.smallButton, speakerOn && styles.smallButtonSpeakerOn, connecting && styles.smallButtonDisabled]}
+                        accessibilityRole="button"
+                        accessibilityState={{ selected: speakerOn }}
+                        accessibilityLabel={speakerOn ? 'Speaker on' : 'Speaker off'}
+                        accessibilityHint="Plays Solon through the loudspeaker"
+                    >
+                        <Volume2 size={22} color="#fff" />
+                    </Pressable>
+                    <Text style={styles.controlLabel}>Speaker</Text>
                 </View>
 
                 <View style={styles.controlSlot}>
@@ -726,11 +800,6 @@ const styles = StyleSheet.create({
     headerTitle: { color: '#F9FAFB', fontSize: 32, fontWeight: '800', marginTop: 4 },
     orbWrapper: { alignItems: 'center', justifyContent: 'center', height: 240, width: 240 },
     orbPressable: { alignItems: 'center', justifyContent: 'center', height: 240, width: 240 },
-    processingOverlay: {
-        position: 'absolute',
-        alignItems: 'center',
-        justifyContent: 'center',
-    },
     stateBlock: { alignItems: 'center', marginTop: 28 },
     stateLabel: { fontSize: 22, fontWeight: '700' },
     stateSubtitle: { color: '#9CA3AF', fontSize: 13, marginTop: 6 },
@@ -764,7 +833,7 @@ const styles = StyleSheet.create({
         alignItems: 'center',
         justifyContent: 'space-between',
         width: '100%',
-        paddingHorizontal: 16,
+        paddingHorizontal: 8,
     },
     controlSlot: { alignItems: 'center', flex: 1 },
     smallButton: {
@@ -778,6 +847,7 @@ const styles = StyleSheet.create({
         borderColor: '#374151',
     },
     smallButtonActive: { backgroundColor: '#F59E0B', borderColor: '#F59E0B' },
+    smallButtonSpeakerOn: { backgroundColor: '#1D4ED8', borderColor: '#3B82F6' },
     smallButtonSend: { backgroundColor: '#065F46', borderColor: '#10B981' },
     smallButtonDisabled: { opacity: 0.35 },
     controlLabel: { color: '#9CA3AF', fontSize: 11, marginTop: 8, fontWeight: '600' },

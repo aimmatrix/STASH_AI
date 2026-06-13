@@ -223,6 +223,7 @@ export const DEMO_DASHBOARD_DATA: DashboardData = {
     totalDebt: 0,
     todaySpending,
     safeToSpend,
+    dailyAllowance,
     totalBalance: walletBalance + totalLocked,
     walletBalance,
     recentTransactions: DEMO_TRANSACTIONS.slice(0, 3),

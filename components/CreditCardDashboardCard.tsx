@@ -11,7 +11,8 @@
 import { useRouter, type Href } from 'expo-router';
 import { ChevronRight, CreditCard, Plus } from 'lucide-react-native';
 import { memo } from 'react';
-import { Platform, Pressable, StyleSheet, View, type ViewStyle } from 'react-native';
+import { Platform, StyleSheet, View, type ViewStyle } from 'react-native';
+import { Pressable } from './Pressable';
 import { Text } from './Text';
 import { useBankConnections } from '../hooks/useBankConnections';
 import { isAnyCard, isCreditCard, isDebitCard, formatBalance } from '../lib/banking/trueLayer';

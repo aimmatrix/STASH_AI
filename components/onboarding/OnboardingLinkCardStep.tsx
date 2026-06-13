@@ -10,7 +10,8 @@
 
 import { CreditCard, Sparkles, X } from 'lucide-react-native';
 import { useState } from 'react';
-import { ActivityIndicator, Alert, Modal, Pressable, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Alert, Modal, StyleSheet, View } from 'react-native';
+import { Pressable } from '../Pressable';
 import { Text } from '../Text';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { BankConnectError, connectTrueLayer } from '../../lib/banking/trueLayer';
@@ -97,7 +98,11 @@ export function OnboardingLinkCardStep({ visible, onContinue }: OnboardingLinkCa
                     </View>
 
                     <Pressable
-                        style={[styles.primaryBtn, connecting && styles.primaryBtnDisabled]}
+                        style={({ pressed }) => [
+                            styles.primaryBtn,
+                            connecting && styles.primaryBtnDisabled,
+                            pressed && styles.pressed,
+                        ]}
                         onPress={handleConnect}
                         disabled={connecting}
                         accessibilityRole="button"
@@ -111,7 +116,7 @@ export function OnboardingLinkCardStep({ visible, onContinue }: OnboardingLinkCa
                     </Pressable>
 
                     <Pressable
-                        style={styles.secondaryBtn}
+                        style={({ pressed }) => [styles.secondaryBtn, pressed && { opacity: 0.6 }]}
                         onPress={onContinue}
                         accessibilityRole="button"
                         accessibilityLabel="Skip for now"
@@ -172,6 +177,7 @@ const styles = StyleSheet.create({
         marginTop: 16,
     },
     primaryBtnDisabled: { opacity: 0.7 },
+    pressed: { transform: [{ scale: 0.97 }], opacity: 0.9 },
     primaryBtnText: { color: '#0B1220', fontSize: 15, fontWeight: '700' },
     secondaryBtn: {
         paddingVertical: 12,

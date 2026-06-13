@@ -6,14 +6,21 @@ import * as Haptics from 'expo-haptics';
 import { LinearGradient } from 'expo-linear-gradient';
 import { AlertTriangle, Check, ChevronDown, ChevronLeft, ChevronRight, FileText, Lightbulb, Pencil, Sparkles, Trash2 } from 'lucide-react-native';
 import React, { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, Keyboard, KeyboardAvoidingView, LayoutAnimation, Platform, Pressable, ScrollView, StyleSheet, Switch, UIManager, View } from 'react-native';
+import { ActivityIndicator, Alert, Keyboard, KeyboardAvoidingView, LayoutAnimation, Platform, ScrollView, StyleSheet, Switch, UIManager, View } from 'react-native';
+import { Pressable } from '../Pressable';
 import { TextInput } from '../TextInput';
 import { Text } from '../Text';
 import { BuildingFinancialDNA } from '../animations/BuildingFinancialDNA';
+import { FirstHello } from '../animations/FirstHello';
+import { PlanRevealCascade } from '../animations/PlanRevealCascade';
+import { ReadingTransactions } from '../animations/ReadingTransactions';
+import { YoureInReveal } from '../animations/YoureInReveal';
 import Animated, {
     FadeIn,
+    FadeInLeft,
     FadeInRight,
     FadeOutLeft,
+    FadeOutRight,
     useAnimatedStyle,
     useSharedValue,
     withSpring,
@@ -181,10 +188,10 @@ function SmartImportStep({ files, analyzing, maxFiles, onAddFile, onRemoveFile, 
                 <Text style={siStyles.hint}>
                     Upload up to 3 months of bank statements and Atlas will build your entire budget and detect all subscriptions automatically.
                 </Text>
-                <Pressable style={siStyles.proBtn} onPress={onShowPaywall}>
+                <Pressable style={({ pressed }) => [siStyles.proBtn, pressed && siStyles.pressed]} onPress={onShowPaywall}>
                     <Text style={siStyles.proBtnText}>👑 Unlock Smart Import (Pro)</Text>
                 </Pressable>
-                <Pressable style={siStyles.skipLink} onPress={onSkip}>
+                <Pressable style={({ pressed }) => [siStyles.skipLink, pressed && { opacity: 0.6 }]} onPress={onSkip}>
                     <Text style={siStyles.skipText}>Skip & set up manually</Text>
                 </Pressable>
             </View>
@@ -194,7 +201,9 @@ function SmartImportStep({ files, analyzing, maxFiles, onAddFile, onRemoveFile, 
     if (analyzing) {
         return (
             <View style={siStyles.container}>
-                <ActivityIndicator color="#10B981" size="large" />
+                {/* B2 — screenshot scan loop, same loader the scan-expenses
+                    screen uses, so statement reading feels like one product. */}
+                <ReadingTransactions />
                 <Text style={siStyles.analyzingText}>Atlas is reading your statements...</Text>
                 <Text style={siStyles.analyzingSubtext}>Building your personalised budget</Text>
             </View>
@@ -218,7 +227,7 @@ function SmartImportStep({ files, analyzing, maxFiles, onAddFile, onRemoveFile, 
             )}
 
             <Pressable
-                style={[siStyles.addBtn, files.length >= maxFiles && siStyles.addBtnDisabled]}
+                style={({ pressed }) => [siStyles.addBtn, files.length >= maxFiles && siStyles.addBtnDisabled, pressed && siStyles.pressed]}
                 onPress={onAddFile}
                 disabled={files.length >= maxFiles}
             >
@@ -236,7 +245,7 @@ function SmartImportStep({ files, analyzing, maxFiles, onAddFile, onRemoveFile, 
             </Text>
 
             {files.length > 0 && (
-                <Pressable style={siStyles.analyseBtn} onPress={onAnalyse}>
+                <Pressable style={({ pressed }) => [siStyles.analyseBtn, pressed && siStyles.pressed]} onPress={onAnalyse}>
                     <Sparkles color="#000" size={18} />
                     <Text style={siStyles.analyseBtnText}>
                         Analyse & Build My Budget
@@ -244,7 +253,7 @@ function SmartImportStep({ files, analyzing, maxFiles, onAddFile, onRemoveFile, 
                 </Pressable>
             )}
 
-            <Pressable style={siStyles.skipLink} onPress={onSkip}>
+            <Pressable style={({ pressed }) => [siStyles.skipLink, pressed && { opacity: 0.6 }]} onPress={onSkip}>
                 <Text style={siStyles.skipText}>Skip & set up manually</Text>
             </Pressable>
         </View>
@@ -292,6 +301,7 @@ const siStyles = StyleSheet.create({
     analyseBtnText: { color: '#000', fontSize: 16, fontWeight: '700' },
     analyzingText: { color: '#10B981', fontSize: 16, fontWeight: '600', marginTop: 16 },
     analyzingSubtext: { color: '#666', fontSize: 13, marginTop: 4 },
+    pressed: { transform: [{ scale: 0.97 }], opacity: 0.9 },
 });
 
 // ────────────────────────────────────────────────────────────────────────────
@@ -433,6 +443,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
 
     const [showPaywall, setShowPaywall] = useState(false);
     const [showEndPaywall, setShowEndPaywall] = useState(false);
+    const [showCelebration, setShowCelebration] = useState(false);
     const [showLinkCardStep, setShowLinkCardStep] = useState(false);
     const [showDatePicker, setShowDatePicker] = useState(false);
 
@@ -453,6 +464,15 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
 
     const progress = useSharedValue(0);
     const scrollViewRef = useRef<ScrollView>(null);
+    // Direction of the last step change so the slide animation matches:
+    // forward slides in from the right, back slides in from the left.
+    const navDirection = useRef<'forward' | 'back'>('forward');
+    // Pending auto-advance after a single-choice selection. Cleared on manual
+    // Next, on Back, and on unmount so it can never fire across steps.
+    const autoAdvanceTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+    useEffect(() => () => {
+        if (autoAdvanceTimer.current) clearTimeout(autoAdvanceTimer.current);
+    }, []);
 
     // Update progress bar
     React.useEffect(() => {
@@ -754,12 +774,15 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
 
     const handleNext = async () => {
         if (isNavigating) return;
+        if (autoAdvanceTimer.current) { clearTimeout(autoAdvanceTimer.current); autoAdvanceTimer.current = null; }
         void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
         // Step-level onboarding funnel: record the step the user just completed.
         try { Analytics.onboardingStepCompleted(STEPS[currentStepIndex]?.id ?? `step_${currentStepIndex}`); } catch {}
+        // Brief tap-lock to swallow double-taps — the step itself advances
+        // instantly; the old 300ms pre-advance wait read as lag, not polish.
         setIsNavigating(true);
-        await new Promise(resolve => setTimeout(resolve, 300));
-        setIsNavigating(false);
+        setTimeout(() => setIsNavigating(false), 350);
+        navDirection.current = 'forward';
         if (currentStepIndex < STEPS.length - 1) {
             setCurrentStepIndex(prev => prev + 1);
         } else {
@@ -769,6 +792,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
     };
 
     const handleBack = () => {
+        if (autoAdvanceTimer.current) { clearTimeout(autoAdvanceTimer.current); autoAdvanceTimer.current = null; }
         if (step === 'plan') {
             setStep('form');
             setEditedBudget(null); // Reset so it re-syncs on next generate
@@ -776,6 +800,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
             return;
         }
         if (currentStepIndex > 0) {
+            navDirection.current = 'back';
             setCurrentStepIndex(prev => prev - 1);
         }
     };
@@ -1132,21 +1157,17 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
             // Refresh CurrencyContext so the app immediately reflects the user's chosen currency
             await refreshCurrency().catch(() => {});
 
-            // Show end-of-onboarding paywall only if not already Pro
-            const { isPro: alreadyPro } = await getSubscriptionStatus({ forceSync: true });
+            // Force-sync subscription status now so the link-card step's Pro
+            // re-check (which decides whether the paywall shows) reads fresh.
+            await getSubscriptionStatus({ forceSync: true });
             Analytics.onboardingCompleted({
                 living_situation: formData.living_situation,
                 primary_goal: formData.primary_goal,
             });
-            if (alreadyPro) {
-                // Already Pro — skip paywall, but still offer the link-card
-                // interstitial so the dashboard isn't empty on first open.
-                setShowLinkCardStep(true);
-            } else {
-                // Free user — show link-card first, then the paywall on
-                // continue (handled in the Modal's onContinue).
-                setShowLinkCardStep(true);
-            }
+            // "You're In" celebration first; its onDone opens the link-card
+            // interstitial (then the paywall for free users — handled in the
+            // Modal's onContinue). Pro users skip only the paywall, not this.
+            setShowCelebration(true);
         } catch (err: any) {
             console.error('Onboarding save error:', err);
             Alert.alert('Save Failed', 'Could not save your profile. Please try again.');
@@ -1164,6 +1185,20 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
     const selectOption = (field: string, value: string) => {
         void Haptics.selectionAsync().catch(() => {});
         updateField(field, value);
+    };
+
+    // Single-choice steps (living situation, primary goal) advance on their
+    // own shortly after a pick — the selection state stays visible for a beat,
+    // then the flow carries the user forward without hunting for Next.
+    // 'Other' opens a free-text field, so it never auto-advances.
+    const selectAndAdvance = (field: string, value: string) => {
+        selectOption(field, value);
+        if (autoAdvanceTimer.current) clearTimeout(autoAdvanceTimer.current);
+        if (value === 'Other') { autoAdvanceTimer.current = null; return; }
+        autoAdvanceTimer.current = setTimeout(() => {
+            autoAdvanceTimer.current = null;
+            handleNext();
+        }, 450);
     };
 
     const dismissKeyboard = () => Keyboard.dismiss();
@@ -1340,11 +1375,12 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                         {currentStep.options?.map((option) => (
                             <Pressable
                                 key={option}
-                                style={[
+                                style={({ pressed }) => [
                                     styles.cardButton,
                                     val === option && styles.cardButtonSelected,
+                                    pressed && styles.pressed,
                                 ]}
-                                onPress={() => selectOption(currentStep.id, option)}
+                                onPress={() => selectAndAdvance(currentStep.id, option)}
                             >
                                 <Text
                                     style={[
@@ -1383,9 +1419,10 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                         {LANGUAGES.map((item) => (
                             <Pressable
                                 key={item.code}
-                                style={[
+                                style={({ pressed }) => [
                                     styles.listItem,
                                     language === item.code && styles.listItemSelected,
+                                    pressed && styles.pressedRow,
                                 ]}
                                 onPress={() => {
                                     void Haptics.selectionAsync().catch(() => {});
@@ -1415,11 +1452,12 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                         {currentStep.options?.map((option) => (
                             <Pressable
                                 key={option}
-                                style={[
+                                style={({ pressed }) => [
                                     styles.listItem,
                                     val === option && styles.listItemSelected,
+                                    pressed && styles.pressedRow,
                                 ]}
-                                onPress={() => selectOption(currentStep.id, option)}
+                                onPress={() => selectAndAdvance(currentStep.id, option)}
                             >
                                 <Text
                                     style={[
@@ -1433,7 +1471,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                             </Pressable>
                         ))}
                         {val === 'Other' && (
-                            <Animated.View entering={FadeIn} style={{ paddingHorizontal: 20, paddingBottom: 20 }}>
+                            <Animated.View entering={FadeIn} style={{ paddingHorizontal: 4, paddingTop: 4 }}>
                                 <TextInput
                                     style={[styles.underlinedInput, { fontSize: 18 }]}
                                     placeholder="Tell us more..."
@@ -1512,9 +1550,10 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                                 {CURRENCY_LIST.map((c) => (
                                     <Pressable
                                         key={c.code}
-                                        style={[
+                                        style={({ pressed }) => [
                                             styles.currencyChip,
                                             formData.currency_code === c.code && styles.currencyChipSelected,
+                                            pressed && styles.pressed,
                                         ]}
                                         onPress={() => {
                                             void Haptics.selectionAsync().catch(() => {});
@@ -1629,9 +1668,10 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                                 {['Weekly', 'Bi-Weekly', 'Monthly', 'Irregular'].map((freq) => (
                                     <Pressable
                                         key={freq}
-                                        style={[
+                                        style={({ pressed }) => [
                                             styles.segmentButton,
-                                            formData.pay_frequency === freq && styles.segmentButtonActive
+                                            formData.pay_frequency === freq && styles.segmentButtonActive,
+                                            pressed && styles.pressed,
                                         ]}
                                         onPress={() => selectOption('pay_frequency', freq)}
                                     >
@@ -1649,7 +1689,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                                 <Text style={styles.fieldLabel}>Next Payday</Text>
                                 <View style={styles.datePickerWrapper}>
                                     <Pressable
-                                        style={styles.datePickerButton}
+                                        style={({ pressed }) => [styles.datePickerButton, pressed && styles.pressed]}
                                         onPress={() => {
                                             Keyboard.dismiss();
                                             setShowDatePicker(true);
@@ -1839,11 +1879,18 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
         const hasSmartImportAnalysis = importedSubscriptions.length > 0 || importInsights.length > 0 || importWarnings.length > 0;
         const selectedSubscriptionCount = importedSubscriptions.filter(sub => sub.keep !== false).length;
 
+        const planNickname = (formData.nickname ?? '').trim();
         return (
             <Animated.View entering={FadeIn} style={{ flex: 1 }}>
-                <Text style={styles.planTitle}>
-                    {hasSmartImportAnalysis ? 'Review Your Import' : 'Your Custom Stash Plan'}
-                </Text>
+                {hasSmartImportAnalysis ? (
+                    <Text style={styles.planTitle}>Review Your Import</Text>
+                ) : planNickname ? (
+                    // Name passes through untranslated; the static tail stays a
+                    // single translatable fragment.
+                    <Text style={styles.planTitle}>{planNickname}{', your plan is ready'}</Text>
+                ) : (
+                    <Text style={styles.planTitle}>Your Custom Stash Plan</Text>
+                )}
                 <Text style={styles.planSubtitle}>{aiBudget.advice}</Text>
 
                 {hasSmartImportAnalysis && (
@@ -1882,11 +1929,16 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                     <Text style={styles.importSectionSubtitle}>
                         Budget categories generated from the statement scan
                     </Text>
-                    <View style={styles.planGrid}>
-                        {renderBudgetCard('needs', 'Needs', '#10B981')}
-                        {renderBudgetCard('wants', 'Wants', '#F59E0B')}
-                        {renderBudgetCard('savings', 'Savings', '#3B82F6')}
-                    </View>
+                    {/* "Plan Reveal" — an emerald spark draws each card's rail
+                        as it passes; the final frame is the live, editable
+                        cards. Ported from the Claude Design Piece 2 export. */}
+                    <PlanRevealCascade
+                        items={[
+                            { accent: '#10B981', node: renderBudgetCard('needs', 'Needs', '#10B981') },
+                            { accent: '#F59E0B', node: renderBudgetCard('wants', 'Wants', '#F59E0B') },
+                            { accent: '#3B82F6', node: renderBudgetCard('savings', 'Savings', '#3B82F6') },
+                        ]}
+                    />
                 </View>
 
                 {importInsights.length > 0 && (
@@ -1972,10 +2024,26 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                     {step === 'form' ? (
                         <Animated.View
                             key={currentStep.id}
-                            entering={FadeInRight.springify().damping(18).stiffness(140)}
-                            exiting={FadeOutLeft.duration(160)}
+                            entering={(navDirection.current === 'back' ? FadeInLeft : FadeInRight)
+                                .springify().damping(18).stiffness(140)}
+                            exiting={navDirection.current === 'back' ? FadeOutRight.duration(160) : FadeOutLeft.duration(160)}
                             style={styles.stepContainer}
                         >
+                            {/* "First Hello" — ambient constellation that assembles
+                                into the Stash mark; the app's opening breath. */}
+                            {currentStep.id === 'language' && (
+                                <View style={{ marginBottom: 24, marginHorizontal: -24 }}>
+                                    <FirstHello />
+                                </View>
+                            )}
+                            {/* Greet by name right after the identity step — the
+                                fragments keep the static copy translatable while
+                                the name passes through untouched. */}
+                            {currentStep.id === 'age' && (formData.nickname ?? '').trim() !== '' && (
+                                <Text style={styles.greeting}>
+                                    {'Nice to meet you, '}{(formData.nickname as string).trim()}{' 👋'}
+                                </Text>
+                            )}
                             <Text style={styles.question}>{currentStep.title}</Text>
                             <Text style={styles.subtitle}>{currentStep.subtitle}</Text>
                             <View style={styles.inputContainer}>
@@ -1999,42 +2067,55 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                 }]}>
                     {!analyzing && ( // Hide back button during analysis
                         <Pressable
-                            style={[
+                            style={({ pressed }) => [
                                 styles.navButton,
                                 styles.backButton,
-                                (currentStepIndex === 0 && step === 'form') && styles.hidden
+                                pressed && styles.pressed,
+                                (currentStepIndex === 0 && step === 'form') && styles.hidden,
                             ]}
                             onPress={handleBack}
                             disabled={currentStepIndex === 0 && step === 'form'}
                          accessibilityRole="button" accessibilityLabel="Go back to previous step">
-                            <ChevronLeft size={24} color="#666" />
+                            <ChevronLeft size={24} color="#10B981" />
                         </Pressable>
                     )}
 
                     {!analyzing && (step === 'form' || aiBudget) && (
                         <Pressable
-                            style={[
+                            style={({ pressed }) => [
                                 styles.navButton,
                                 styles.nextButton,
                                 step === 'plan' && styles.finishButton,
                                 (step === 'form' && !isStepValid()) && styles.disabledButton,
-                                isNavigating && styles.disabledButton,
+                                pressed && styles.pressed,
                             ]}
                             onPress={step === 'form' ? handleNext : handleFinalSave}
                             disabled={(step === 'form' && !isStepValid()) || loading || isNavigating}
                         >
-                            {loading || isNavigating ? (
+                            {loading ? (
                                 <ActivityIndicator color="#000" />
                             ) : step === 'plan' ? (
                                 <Text style={styles.finishButtonText}>Save Plan</Text>
                             ) : (
-                                <ChevronRight size={24} color={isStepValid() ? '#000' : '#666'} />
+                                <ChevronRight size={24} color={isStepValid() ? '#000' : 'rgba(255,255,255,0.5)'} />
                             )}
                         </Pressable>
                     )}
                 </View>
 
                 <KeyboardDoneBar nativeID="onboardingInput" />
+
+                {/* "You're In" — full-screen save celebration; hands off to
+                    the link-card interstitial when the moment completes. */}
+                {showCelebration && (
+                    <YoureInReveal
+                        name={(formData.nickname ?? '').trim() || undefined}
+                        onDone={() => {
+                            setShowCelebration(false);
+                            setShowLinkCardStep(true);
+                        }}
+                    />
+                )}
 
                 {/* Link-card interstitial — runs BEFORE the paywall so the
                     user lands in the dashboard with real transactions and a
@@ -2102,7 +2183,7 @@ const styles = StyleSheet.create({
     },
     progressBarBg: {
         height: 6,
-        backgroundColor: '#1A1A1A',
+        backgroundColor: '#1F2937',
         borderRadius: 3,
         overflow: 'hidden',
         width: '100%',
@@ -2131,6 +2212,13 @@ const styles = StyleSheet.create({
     },
     stepContainer: {
         width: '100%',
+    },
+    greeting: {
+        fontSize: 15,
+        color: '#10B981',
+        fontFamily: 'Inter_600SemiBold',
+        fontWeight: '600',
+        marginBottom: 10,
     },
     question: {
         fontSize: 32,
@@ -2192,6 +2280,8 @@ const styles = StyleSheet.create({
         color: '#FFF',
         fontFamily: 'Inter_500Medium',
         paddingVertical: 12,
+        borderBottomWidth: 1,
+        borderBottomColor: '#374151',
     },
     // Card Selection
     cardGrid: {
@@ -2201,11 +2291,11 @@ const styles = StyleSheet.create({
         flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'space-between',
-        backgroundColor: '#111',
+        backgroundColor: '#1F2937',
         padding: 24,
         borderRadius: 20,
         borderWidth: 1,
-        borderColor: '#222',
+        borderColor: '#374151',
     },
     cardButtonSelected: {
         backgroundColor: '#10B981',
@@ -2220,28 +2310,31 @@ const styles = StyleSheet.create({
         color: '#000',
         fontWeight: '700',
     },
-    // List Selection
+    // List Selection — each option is its own rounded card; the selected row
+    // gets an emerald border + tint so the active choice reads at a glance.
     listContainer: {
-        gap: 1, // Separators mostly
-        backgroundColor: '#111',
-        borderRadius: 20,
-        overflow: 'hidden',
+        gap: 10,
     },
     listItem: {
         flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'space-between',
-        padding: 20,
-        backgroundColor: '#111',
-        borderBottomWidth: 1,
-        borderBottomColor: '#222',
+        paddingVertical: 16,
+        paddingHorizontal: 18,
+        backgroundColor: '#1F2937',
+        borderRadius: 14,
+        borderWidth: 1,
+        borderColor: '#374151',
     },
     listItemSelected: {
-        backgroundColor: '#1A1A1A',
+        backgroundColor: 'rgba(16, 185, 129, 0.12)',
+        borderColor: '#10B981',
     },
     listItemText: {
+        flexShrink: 1,
+        marginRight: 12,
         fontSize: 16,
-        color: '#CCC',
+        color: '#E5E7EB',
         fontFamily: 'Inter_500Medium',
     },
     listItemTextSelected: {
@@ -2270,7 +2363,7 @@ const styles = StyleSheet.create({
         justifyContent: 'center',
         backgroundColor: '#1F2937',
         borderWidth: 1,
-        borderColor: '#222',
+        borderColor: '#374151',
     },
     finishButton: {
         width: 'auto',
@@ -2283,19 +2376,35 @@ const styles = StyleSheet.create({
         fontFamily: 'Inter_700Bold',
     },
     backButton: {
-        // specific styles if needed
+        backgroundColor: 'rgba(16, 185, 129, 0.12)',
+        borderColor: 'rgba(16, 185, 129, 0.35)',
     },
     nextButton: {
         backgroundColor: '#10B981',
         borderColor: '#10B981',
+        shadowColor: '#10B981',
+        shadowOpacity: 0.45,
+        shadowRadius: 12,
+        shadowOffset: { width: 0, height: 4 },
+        elevation: 6,
     },
     disabledButton: {
-        backgroundColor: '#1F2937',
-        borderColor: '#222',
-        opacity: 0.5,
+        backgroundColor: 'rgba(16, 185, 129, 0.25)',
+        borderColor: 'transparent',
+        shadowOpacity: 0,
+        elevation: 0,
     },
     hidden: {
         opacity: 0,
+    },
+    // Touch-down feedback: a subtle sink + dim on every primary touch target.
+    pressed: {
+        transform: [{ scale: 0.97 }],
+        opacity: 0.9,
+    },
+    // Rows inside a card can't scale without clipping — dim only.
+    pressedRow: {
+        opacity: 0.7,
     },
     // Loading / Plan
     loadingContainer: {
@@ -2611,12 +2720,12 @@ const styles = StyleSheet.create({
         fontFamily: 'Inter_500Medium',
     },
     usernameChip: {
-        backgroundColor: '#1A1A1A',
+        backgroundColor: '#1F2937',
         borderRadius: 14,
         paddingHorizontal: 12,
         paddingVertical: 6,
         borderWidth: 1,
-        borderColor: '#222',
+        borderColor: '#374151',
     },
     usernameChipText: {
         color: '#FFF',
@@ -2625,39 +2734,42 @@ const styles = StyleSheet.create({
     },
     segmentedControl: {
         flexDirection: 'row',
-        backgroundColor: '#111',
+        backgroundColor: '#1F2937',
         borderRadius: 12,
         padding: 4,
-        justifyContent: 'space-between',
+        gap: 4,
+        borderWidth: 1,
+        borderColor: '#374151',
     },
     segmentButton: {
         flex: 1,
         paddingVertical: 10,
         alignItems: 'center',
-        borderRadius: 8,
+        justifyContent: 'center',
+        borderRadius: 9,
     },
     segmentButtonActive: {
-        backgroundColor: '#1A1A1A',
+        backgroundColor: '#10B981',
     },
     segmentText: {
-        color: '#666',
-        fontSize: 14,
-        fontFamily: 'Inter_500Medium',
+        color: '#9CA3AF',
+        fontSize: 13,
+        fontFamily: 'Inter_600SemiBold',
     },
     segmentTextActive: {
-        color: '#10B981',
+        color: '#000',
         fontWeight: '700',
     },
     datePickerWrapper: {
         alignItems: 'flex-start',
     },
     datePickerButton: {
-        backgroundColor: '#111',
+        backgroundColor: '#1F2937',
         borderRadius: 12,
         paddingVertical: 12,
         paddingHorizontal: 16,
         borderWidth: 1,
-        borderColor: '#222',
+        borderColor: '#374151',
         minWidth: 120,
         alignItems: 'center',
     },
@@ -2668,7 +2780,7 @@ const styles = StyleSheet.create({
     },
     datePickerContainer: {
         marginTop: 12,
-        backgroundColor: '#111',
+        backgroundColor: '#1F2937',
         borderRadius: 12,
         overflow: 'hidden',
         width: '100%',

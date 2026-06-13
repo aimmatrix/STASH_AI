@@ -31,7 +31,8 @@ import { ProPaywallModal } from '../../components/ProPaywallModal';
 import { SubscriptionBilledModal } from '../../components/SubscriptionBilledModal';
 import { SubscriptionToast } from '../../components/SubscriptionToast';
 import SwipeQueue from '../../components/SwipeQueue';
-import { DashboardTutorial } from '../../components/DashboardTutorial';
+import { DashboardTutorial, dashboardTutorialSeenKey } from '../../components/DashboardTutorial';
+import { FeatureTourModal, type FeatureTourCloseReason } from '../../components/FeatureTourModal';
 import { CreditCardDashboardCard } from '../../components/CreditCardDashboardCard';
 import HomeSkeleton from '../../components/skeletons/HomeSkeleton';
 import { DebtBottomSheet } from '../../components/DebtBottomSheet';
@@ -68,7 +69,10 @@ import { getShakeEnabled, setShakeEnabled, hasShownShakePrompt, markShakePromptS
 import { useNetwork } from '../../context/NetworkContext';
 import { posthog } from '../../lib/posthog';
 import { supabase } from '../../lib/supabase';
-import { Analytics } from '../../lib/analytics';
+import { fetchReviewQueueCount } from '../../lib/reviewQueue';
+import { getFunctionsErrorInfo } from '../../lib/functionsErrorInfo';
+import { Analytics, track } from '../../lib/analytics';
+import { markTourSeen, resolvePendingTour, type FeatureTourMode } from '../../lib/featureTour';
 import { formatBalance, syncBankConnections } from '../../lib/banking/trueLayer';
 import { clearImportHistoryOpenRequest, subscribeToImportHistoryRequests } from '../../lib/dashboardEvents';
 
@@ -196,6 +200,12 @@ export default function DashboardScreen() {
   const [shakePromptVisible, setShakePromptVisible] = useState(false);
   const [weeklyRecapVisible, setWeeklyRecapVisible] = useState(false);
   const [notifPromptVisible, setNotifPromptVisible] = useState(false);
+  // Feature tour (welcome / what's-new) — once per tour version (lib/featureTour.ts).
+  const [tourMode, setTourMode] = useState<FeatureTourMode | null>(null);
+  const tourVisibleRef = useRef(false);
+  // Tour resolved while the basics DashboardTutorial is still unseen — parked
+  // here and launched from the tutorial's onDone so the two never stack.
+  const pendingTourModeRef = useRef<FeatureTourMode | null>(null);
   const [paywallVisible, setPaywallVisible] = useState(false);
   const { user } = useAuth();
   const router = useRouter();
@@ -293,6 +303,57 @@ export default function DashboardScreen() {
     }, [])
   );
 
+  // Feature tour — decide once per dashboard mount whether a tour is due.
+  // Brand-new users see the basics DashboardTutorial first; the tour chains
+  // after it via onDone. Everyone else gets it shortly after the dashboard
+  // settles. Seen-state is DB-backed (survives reinstall); see lib/featureTour.ts.
+  useEffect(() => {
+    if (!user) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const mode = await resolvePendingTour(user.id);
+        if (!mode || cancelled) return;
+        const basicsSeen = await AsyncStorage.getItem(dashboardTutorialSeenKey(user.id));
+        if (cancelled) return;
+        if (basicsSeen !== '1') {
+          pendingTourModeRef.current = mode;
+          return;
+        }
+        setTimeout(() => {
+          if (cancelled) return;
+          tourVisibleRef.current = true;
+          setTourMode(mode);
+          track('feature_tour_shown', { mode });
+        }, 900);
+      } catch {
+        // Never block the dashboard on tour resolution.
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [user]);
+
+  const handleTutorialDone = useCallback(() => {
+    const mode = pendingTourModeRef.current;
+    if (!mode) return;
+    pendingTourModeRef.current = null;
+    // Small beat so the tour doesn't slam in the same frame the tutorial fades out.
+    setTimeout(() => {
+      tourVisibleRef.current = true;
+      setTourMode(mode);
+      track('feature_tour_shown', { mode });
+    }, 600);
+  }, []);
+
+  const handleTourClose = useCallback((reason: FeatureTourCloseReason, meta?: { slideId?: string; route?: string }) => {
+    tourVisibleRef.current = false;
+    setTourMode(null);
+    void markTourSeen(user?.id, reason === 'skipped' ? 'dismissed' : 'acted');
+    track('feature_tour_closed', { reason, slide_id: meta?.slideId ?? null, route: meta?.route ?? null });
+  }, [user?.id]);
+
   // Show the notification permission pre-prompt once, a few seconds after
   // the user first lands on the dashboard — only if permissions are still
   // "undetermined" (never asked) and the user hasn't dismissed it before.
@@ -307,7 +368,10 @@ export default function DashboardScreen() {
         if (status !== 'undetermined') return;
         // Small delay so the prompt doesn't slam on top of the splash
         setTimeout(() => {
-          if (!cancelled) setNotifPromptVisible(true);
+          // If the feature tour is on screen, don't stack the permission
+          // prompt on top — notif_preprompt_seen stays unset so it simply
+          // tries again on the next launch.
+          if (!cancelled && !tourVisibleRef.current) setNotifPromptVisible(true);
         }, 2500);
       } catch {
         // ignore
@@ -348,7 +412,9 @@ export default function DashboardScreen() {
 
         await AsyncStorage.setItem('weekly_recap_shown_week', weekKey);
         if (!cancelled) {
-          setTimeout(() => openWeeklyRecap(), 1200);
+          // Skip this week's auto-recap if the one-time feature tour is up —
+          // the recap returns next week, the tour never does.
+          setTimeout(() => { if (!tourVisibleRef.current) openWeeklyRecap(); }, 1200);
         }
       } catch {
         // ignore
@@ -373,17 +439,7 @@ export default function DashboardScreen() {
 
   const fetchPendingReviewCount = useCallback(async () => {
     if (!user) return;
-    // Mirror the ReviewQueue filter: only count rows that actually need
-    // attention (no category / Other). Bank-imported txns with a category
-    // are auto-verified at sync time so this no longer counts 200+ pot
-    // transfers after a Monzo link.
-    const { count } = await supabase
-      .from('transactions')
-      .select('id', { count: 'exact', head: true })
-      .eq('user_id', user.id)
-      .eq('is_verified', false)
-      .or('category.is.null,category.eq.Other');
-    const pending = count ?? 0;
+    const pending = await fetchReviewQueueCount(user.id);
     setPendingReviewCount(pending);
     // Schedule or cancel the review queue reminder based on count
     if (pending > 0) {
@@ -394,6 +450,25 @@ export default function DashboardScreen() {
   }, [user]);
 
   useFocusEffect(useCallback(() => { fetchPendingReviewCount(); }, [fetchPendingReviewCount]));
+
+  useEffect(() => {
+    if (!user?.id) return;
+
+    const channel = supabase
+      .channel(`review-queue-count-${user.id}`)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'transactions', filter: `user_id=eq.${user.id}` },
+        () => {
+          void fetchPendingReviewCount();
+        },
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [user?.id, fetchPendingReviewCount]);
   useFocusEffect(useCallback(() => { Analytics.dashboardViewed(); }, []));
   // Trigger a TL sync on dashboard focus, throttled to once per 5 minutes.
   // The hourly cron is the safety net; this catches the "just opened the app
@@ -493,37 +568,14 @@ export default function DashboardScreen() {
     );
 
     if (error) {
-      const errorLike = error as {
-        message?: string;
-        code?: string;
-        status?: number;
-        context?: unknown;
-      };
-      let status = typeof errorLike.status === 'number' ? errorLike.status : undefined;
-      let code = typeof errorLike.code === 'string' ? errorLike.code : undefined;
-
-      const response = errorLike.context as any;
-      if (typeof status !== 'number' && typeof response?.status === 'number') {
-        status = response.status;
-      }
-      if (!code && typeof response?.clone === 'function') {
-        try {
-          const body = await response.clone().json();
-          if (body && typeof body === 'object' && typeof (body as { code?: unknown }).code === 'string') {
-            code = (body as { code: string }).code;
-          }
-        } catch {
-          // Supabase may have already consumed the response body.
-        }
-      }
-
+      const { status, code } = await getFunctionsErrorInfo(error);
       if (status === 402 || code === 'pro_required') {
         cashflowSummaryCache.delete(user.id);
         setCashflowSummary(null);
         return;
       }
 
-      console.warn('[dashboard] cashflow-summary failed', errorLike.message ?? 'Unknown error', code);
+      console.warn('[dashboard] cashflow-summary failed', (error as { message?: string }).message ?? 'Unknown error', code);
       return;
     }
 
@@ -558,7 +610,16 @@ export default function DashboardScreen() {
     );
 
     if (error) {
-      console.error('[dashboard] net-worth failed', error);
+      const { status, code } = await getFunctionsErrorInfo(error);
+      if (status === 402 || code === 'pro_required') {
+        // Net worth is Pro-gated server-side — for free accounts this is the
+        // expected response, not a failure. Hide the tile quietly.
+        netWorthCache.delete(user.id);
+        setNetWorth(null);
+        return;
+      }
+
+      console.warn('[dashboard] net-worth failed', (error as { message?: string }).message ?? 'Unknown error', code);
       return;
     }
 
@@ -923,7 +984,12 @@ export default function DashboardScreen() {
   }
 
   const fallbackMonthDays = new Date(new Date().getFullYear(), new Date().getMonth() + 1, 0).getDate();
-  const dailyBudget = data.monthlyBudget / Math.max(1, data.payCycleDaysRemaining ?? fallbackMonthDays);
+  // Today's REAL full allowance (budget minus what's already spent this cycle,
+  // spread over the remaining days) — the ring's denominator. The naive
+  // monthlyBudget ÷ days is only a fallback for stale offline caches that
+  // predate the dailyAllowance field.
+  const dailyBudget = data.dailyAllowance
+    ?? data.monthlyBudget / Math.max(1, data.payCycleDaysRemaining ?? fallbackMonthDays);
 
   /** Calendar-day delta from today (local midnight) to due date ISO (date portion). */
   function daysUntil(iso: string): number {
@@ -1115,6 +1181,7 @@ export default function DashboardScreen() {
                 }
                 walletBalance={data.walletBalance}
                 heroBalanceAmount={data.totalBalance}
+                dailyBudget={dailyBudget}
                 currencyCode={currencyCode}
                 pulseAnim={pulseAnim}
                 onEditWallet={() => setWalletModalVisible(true)}
@@ -1131,6 +1198,8 @@ export default function DashboardScreen() {
                 </Text>
               )}
 
+              {/* The ring's "of £X/day" caption now covers the daily-budget
+                  line, so only the windfall / stretch hints remain here. */}
               {data.todayWindfall > 0 ? (
                 <Text style={styles.heroSubtext}>
                   Includes <Text style={{ color: '#FBBF24', fontWeight: '700' }}>{formatMoney(data.todayWindfall, currencyCode)}</Text> windfall
@@ -1139,11 +1208,7 @@ export default function DashboardScreen() {
                 <Text style={styles.heroSubtext}>
                   Log income via Add Cash when received
                 </Text>
-              ) : (
-                <Text style={styles.heroSubtext}>
-                  Daily budget: {formatMoney(dailyBudget, currencyCode)}/day
-                </Text>
-              )}
+              ) : null}
               {refreshing && (
                 <View style={styles.updatingContainer}>
                   {/* B12 — branded coin-flip refresh spinner (all-2/Pull To Refresh) */}
@@ -1242,17 +1307,6 @@ export default function DashboardScreen() {
               </Pressable>
             )}
 
-            {/* Category Budgets — hidden by default behind Show more toggle */}
-            {showMoreDetails && (
-              <CategoryBudgetProgress
-                budgets={data.categoryBudgets || []}
-                currencySymbol={currencySymbol}
-                currencyCode={currencyCode}
-                summary={data.weeklyBudget}
-                onEditPress={() => setBudgetModalVisible(true)}
-              />
-            )}
-
             {/* Solon impulse-guard flags — only renders if user has active flags */}
             <SolonFlagsCard
               currencySymbol={currencySymbol}
@@ -1275,32 +1329,9 @@ export default function DashboardScreen() {
               <RegionTaxCard gross={data.monthlyIncome * 12} />
             )}
 
-            {/* Monthly Review Card — hidden by default behind Show more toggle.
-                Uses real cross-account income (monthlyIncomeFromAccounts) so
-                the report reflects deposits across every linked + manual
-                account, with the profile estimate as a fallback when no
-                income transactions exist this month. */}
-            {showMoreDetails && (
-              <MonthlyReviewCardNew
-                monthlyIncome={
-                  data.monthlyIncomeFromAccounts > 0
-                    ? data.monthlyIncomeFromAccounts
-                    : data.monthlyIncome
-                }
-                totalSpentThisMonth={data.totalSpentThisMonth}
-                netSavings={data.netSavings}
-                categorySpending={data.categorySpending}
-                currencySymbol={reviewCurrencySymbol}
-                currencyCode={reviewCurrencyCode}
-                weeklySurplus={data.netSavings > 0 ? data.netSavings * 0.2 : 0}
-                goals={goals}
-                conversionVersion={conversionVersion}
-              />
-            )}
-
-            {/* Show more / less toggle — collapses three info-dense secondary
-                sections (Category Budgets, Monthly Review, Cashflow) so the
-                dashboard reads cleaner on open. */}
+            {/* Show more / less toggle — collapses the info-dense secondary
+                sections. Everything it gates renders together right below it
+                (one disclosure, one place — not scattered down the screen). */}
             <Pressable
               style={styles.showMoreBtn}
               onPress={toggleShowMoreDetails}
@@ -1318,26 +1349,63 @@ export default function DashboardScreen() {
               )}
             </Pressable>
 
+            {showMoreDetails && (
+              <>
+                <CategoryBudgetProgress
+                  budgets={data.categoryBudgets || []}
+                  currencySymbol={currencySymbol}
+                  currencyCode={currencyCode}
+                  summary={data.weeklyBudget}
+                  onEditPress={() => setBudgetModalVisible(true)}
+                />
 
-            {/* Recent Activity header with Scan + Import History buttons */}
+                {/* Monthly Review — uses real cross-account income
+                    (monthlyIncomeFromAccounts) so the report reflects deposits
+                    across every linked + manual account, with the profile
+                    estimate as a fallback when no income transactions exist
+                    this month. */}
+                <MonthlyReviewCardNew
+                  monthlyIncome={
+                    data.monthlyIncomeFromAccounts > 0
+                      ? data.monthlyIncomeFromAccounts
+                      : data.monthlyIncome
+                  }
+                  totalSpentThisMonth={data.totalSpentThisMonth}
+                  netSavings={data.netSavings}
+                  categorySpending={data.categorySpending}
+                  currencySymbol={reviewCurrencySymbol}
+                  currencyCode={reviewCurrencyCode}
+                  weeklySurplus={data.netSavings > 0 ? data.netSavings * 0.2 : 0}
+                  goals={goals}
+                  conversionVersion={conversionVersion}
+                />
+
+                {/* Cashflow — pay-cycle spend vs income summary. */}
+                {cashflowTileEl}
+
+                {/* Bank-linked net worth with 30-day change. The data was
+                    already fetched on every dashboard mount — this tile just
+                    hadn't been rendered since a past layout pass. */}
+                {netWorthTileEl}
+              </>
+            )}
+
+            {/* Section header — cashflow/debt/bills/grid follow, so the label
+                is "Your money", not "Recent Activity" (transactions live in
+                the Activity card inside the grid). */}
             <View style={styles.sectionHeaderRow}>
-              <Text style={styles.sectionHeaderTitle}>Recent Activity</Text>
+              <Text style={styles.sectionHeaderTitle}>Your money</Text>
               <View style={styles.sectionHeaderActions}>
                 <Pressable style={styles.importPillBtn} onPress={() => router.push('/scan-expenses' as Href)} accessible={true} accessibilityRole="button" accessibilityLabel="Scan transaction screenshots">
                   <ScanLine size={13} color="#10B981" />
                   <Text style={[styles.importBtnText, { color: '#10B981' }]}>Scan</Text>
                 </Pressable>
                 <Pressable style={styles.importPillBtn} onPress={handleOpenImportSheet} accessible={true} accessibilityRole="button" accessibilityLabel="Import transaction history">
-                  <Upload size={13} color="#AAAAAA" />
+                  <Upload size={13} color="#9CA3AF" />
                   <Text style={styles.importBtnText}>Import History</Text>
                 </Pressable>
               </View>
             </View>
-
-            {/* Cashflow card — pay-cycle spend vs income summary,
-                tucked under the Recent Activity heading. Gated by the
-                Show more details toggle. */}
-            {showMoreDetails && cashflowTileEl}
 
             {/* Debt summary — auto-updates from useDashboardData. Only renders
                 when the user is tracking at least one debt. Lets the user
@@ -1370,11 +1438,13 @@ export default function DashboardScreen() {
                 <Text style={styles.cardTapHint}>Tap to edit</Text>
               </Pressable>
 
-              {/* Total Wealth Card — tappable to edit wallet */}
-              <Pressable style={[styles.card, styles.cardHalf]} onPress={() => setWalletModalVisible(true)} accessible={true} accessibilityRole="button" accessibilityLabel={`Net worth: ${formatMoney(data.totalBalance, currencyCode)}. Tap to edit wallet`}>
+              {/* Total Balance card — tappable to edit wallet. Labelled "Total
+                  Balance" (Wallet + Pots − Debt) to stop clashing with the
+                  bank-linked Net Worth tile in the Show-more group. */}
+              <Pressable style={[styles.card, styles.cardHalf]} onPress={() => setWalletModalVisible(true)} accessible={true} accessibilityRole="button" accessibilityLabel={`Total balance: ${formatMoney(data.totalBalance, currencyCode)}. Tap to edit wallet`}>
                 <View style={styles.cardHeader}>
                   <Wallet color="#10B981" size={24} strokeWidth={1.5} />
-                  <Text style={styles.cardTitle}>Net Worth</Text>
+                  <Text style={styles.cardTitle}>Total Balance</Text>
                   <Pencil size={12} color="#4B5563" style={{ marginLeft: 'auto' }} />
                 </View>
                 <Text style={[styles.cardAmount, { color: data.totalBalance < 0 ? '#EF4444' : '#FFFFFF' }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.5}>
@@ -1512,7 +1582,7 @@ export default function DashboardScreen() {
             presentationStyle="pageSheet"
             onRequestClose={() => setImportModalVisible(false)}
           >
-            <View style={{ flex: 1, backgroundColor: '#0A0A0A' }}>
+            <View style={{ flex: 1, backgroundColor: '#111827' }}>
               <View style={{ flexDirection: 'row', justifyContent: 'flex-end', padding: 16, paddingTop: 20 }}>
                 <Pressable onPress={() => setImportModalVisible(false)} style={{ padding: 8 }}>
                   <Text style={{ color: '#10B981', fontSize: 16, fontWeight: '600' }}>Close</Text>
@@ -1620,6 +1690,16 @@ export default function DashboardScreen() {
             onDismiss={handleNotifDismiss}
           />
 
+          {/* Feature tour — welcome (post-onboarding) or what's-new (existing users), once per tour version */}
+          {tourMode && (
+            <FeatureTourModal
+              visible
+              mode={tourMode}
+              taxRoute={regionResolved && isUk ? '/uk-tax' : '/region-tax'}
+              onClose={handleTourClose}
+            />
+          )}
+
           {/* Weekly Recap Modal */}
           <WeeklyRecapModal
             visible={weeklyRecapVisible}
@@ -1681,7 +1761,7 @@ export default function DashboardScreen() {
           </Modal>
 
           {/* First-time dashboard tutorial */}
-          {user && <DashboardTutorial userId={user.id} />}
+          {user && <DashboardTutorial userId={user.id} onDone={handleTutorialDone} />}
 
           {/* Debt payoff celebration — hoisted here so it survives the
               DebtSummaryCard unmounting once the paid-off debt is removed. */}
@@ -2026,7 +2106,7 @@ const styles = StyleSheet.create({
     padding: 16,
     marginBottom: 18,
     borderWidth: 1,
-    borderColor: '#222222',
+    borderColor: '#374151',
   },
   netWorthHeader: {
     flexDirection: 'row',
@@ -2078,64 +2158,18 @@ const styles = StyleSheet.create({
     backgroundColor: '#1F2937',
     borderRadius: 12,
     borderWidth: 1,
-    borderColor: '#222222',
-  },
-  heroLabelRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    marginBottom: 12,
-  },
-  heroLabel: {
-    fontSize: 16,
-    color: '#666666',
-    fontFamily: 'Inter_400Regular',
-  },
-  editWalletBtn: {
-    padding: 6,
-    backgroundColor: '#1A1A1A',
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: '#2A2A2A',
-  },
-  heroAmount: {
-    fontSize: 64,
-    fontWeight: '700',
-    color: '#10B981',
-    marginBottom: 8,
-    fontFamily: 'Inter_700Bold',
-  },
-  heroStatus: {
-    fontSize: 24,
-    color: '#FFFFFF',
-    marginBottom: 8,
-    fontFamily: 'Inter_400Regular',
+    borderColor: '#374151',
   },
   heroSubtext: {
     fontSize: 14,
-    color: '#666666',
+    color: '#9CA3AF',
     textAlign: 'center',
     fontFamily: 'Inter_400Regular',
   },
   heroPotsText: {
     fontSize: 13,
-    color: '#888888',
+    color: '#9CA3AF',
     marginBottom: 16,
-    fontFamily: 'Inter_400Regular',
-  },
-  safeToSpendRow: {
-    flexDirection: 'row',
-    alignItems: 'baseline',
-    marginBottom: 4,
-  },
-  safeToSpendAmount: {
-    fontSize: 22,
-    fontWeight: '700',
-    fontFamily: 'Inter_700Bold',
-  },
-  safeToSpendLabel: {
-    fontSize: 16,
-    color: '#AAAAAA',
     fontFamily: 'Inter_400Regular',
   },
   grid: {
@@ -2173,18 +2207,18 @@ const styles = StyleSheet.create({
   },
   cardLabel: {
     fontSize: 12,
-    color: '#666666',
+    color: '#9CA3AF',
     fontFamily: 'Inter_400Regular',
   },
   cardTapHint: {
     fontSize: 10,
-    color: '#374151',
+    color: '#6B7280',
     fontFamily: 'Inter_400Regular',
     marginTop: 4,
   },
   progressBar: {
     height: 6,
-    backgroundColor: '#222222',
+    backgroundColor: '#374151',
     borderRadius: 3,
     marginTop: 12,
     overflow: 'hidden',
@@ -2301,7 +2335,7 @@ const styles = StyleSheet.create({
     padding: 16,
     marginBottom: 20,
     borderWidth: 1,
-    borderColor: '#222222',
+    borderColor: '#374151',
   },
   topGoalHeader: {
     flexDirection: 'row',
@@ -2319,7 +2353,7 @@ const styles = StyleSheet.create({
   },
   topGoalLabel: {
     fontSize: 11,
-    color: '#666666',
+    color: '#9CA3AF',
     fontFamily: 'Inter_400Regular',
     textTransform: 'uppercase',
     letterSpacing: 0.5,
@@ -2338,7 +2372,7 @@ const styles = StyleSheet.create({
   },
   miniProgressBar: {
     height: 4,
-    backgroundColor: '#222222',
+    backgroundColor: '#374151',
     borderRadius: 2,
     overflow: 'hidden',
     marginBottom: 12,
@@ -2355,7 +2389,7 @@ const styles = StyleSheet.create({
   },
   quickTopUpLabel: {
     fontSize: 12,
-    color: '#666666',
+    color: '#9CA3AF',
     fontFamily: 'Inter_400Regular',
     marginRight: 4,
   },
@@ -2375,21 +2409,6 @@ const styles = StyleSheet.create({
     fontFamily: 'Inter_600SemiBold',
   },
   // Metrics Row Styles
-  metricsScrollView: {
-    marginBottom: 24,
-  },
-  metricsRow: {
-    paddingHorizontal: 20,
-    gap: 12,
-  },
-  metricCard: {
-    backgroundColor: '#1F2937',
-    borderRadius: 16,
-    padding: 16,
-    width: 130,
-    borderWidth: 1,
-    borderColor: '#1A1A1A',
-  },
   // Import button + section header
   sectionHeaderRow: {
     flexDirection: 'row',
@@ -2412,62 +2431,19 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    backgroundColor: '#1E1E1E',
+    backgroundColor: '#1F2937',
     paddingHorizontal: 12,
     paddingVertical: 7,
     borderRadius: 20,
     borderWidth: 1,
-    borderColor: '#2A2A2A',
+    borderColor: '#374151',
   },
   importBtnText: {
     fontSize: 12,
-    color: '#AAAAAA',
+    color: '#9CA3AF',
     fontFamily: 'Inter_400Regular',
-  },
-  importSheetBackground: {
-    backgroundColor: '#0A0A0A',
-  },
-  importSheetHandle: {
-    backgroundColor: '#333333',
   },
   // Review Queue Trigger Button
-  reviewQueueBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#1F2937',
-    borderRadius: 16,
-    padding: 16,
-    marginBottom: 20,
-    borderWidth: 1,
-    borderColor: '#222222',
-    gap: 12,
-  },
-  reviewQueueBtnPressed: {
-    opacity: 0.8,
-    transform: [{ scale: 0.98 }],
-  },
-  reviewQueueBtnEmoji: {
-    fontSize: 28,
-  },
-  reviewQueueBtnText: {
-    flex: 1,
-  },
-  reviewQueueTitle: {
-    fontSize: 15,
-    fontWeight: '600',
-    color: '#FFFFFF',
-    fontFamily: 'Inter_600SemiBold',
-  },
-  reviewQueueSub: {
-    fontSize: 12,
-    color: '#10B981',
-    fontFamily: 'Inter_400Regular',
-    marginTop: 2,
-  },
-  reviewQueueArrow: {
-    fontSize: 18,
-    color: '#666666',
-  },
   swipeQueueModal: {
     flex: 1,
     backgroundColor: '#111827',
@@ -2482,7 +2458,7 @@ const styles = StyleSheet.create({
     padding: 16,
     marginTop: 20,
     borderWidth: 1,
-    borderColor: '#222222',
+    borderColor: '#374151',
     overflow: 'hidden',
   },
   creditOverdueBanner: {
@@ -2618,7 +2594,7 @@ const styles = StyleSheet.create({
     padding: 16,
     marginBottom: 16,
     borderWidth: 1,
-    borderColor: '#222222',
+    borderColor: '#374151',
   },
   cashflowHeader: {
     flexDirection: 'row',
@@ -2758,7 +2734,7 @@ const styles = StyleSheet.create({
     borderRadius: 999,
     backgroundColor: '#1F2937',
     borderWidth: 1,
-    borderColor: '#222222',
+    borderColor: '#374151',
     marginBottom: 20,
   },
   showMoreText: {

@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, StyleSheet, View } from 'react-native';
+import { Pressable } from './Pressable';
 import { Volume2, Square } from 'lucide-react-native';
 
 import { isProUser } from '@/lib/subscription';

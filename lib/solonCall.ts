@@ -23,6 +23,7 @@ import { transcribeAudioWithWhisper } from './voice/whisper';
 import { stopVoicePlayback } from './voice/tts';
 import {
     appendTurn,
+    createSpeechGate,
     detectSwallowedBrainError,
     isBlankTranscript,
     shouldEndpoint,
@@ -35,11 +36,13 @@ import {
 export { isBlankTranscript, appendTurn, classifyVoiceError, detectSwallowedBrainError } from './voiceTurnLogic';
 export type { ChatTurn, VoiceErrorKind } from './voiceTurnLogic';
 
-// Silence-detection tuning. iOS Simulator mic is quiet — keep the threshold loose.
-// The trailing-silence hold + min-recording floor now live in shouldEndpoint
-// (lib/voiceTurnLogic.ts) so endpointing is adaptive (short utterances keep the
-// full hold; longer ones endpoint sooner) and unit-testable.
-const SPEECH_THRESHOLD_DB = -50;       // anything louder than -50 dB counts as speech
+// Silence-detection tuning. The ABSOLUTE threshold stays loose (-50 dB) because
+// the iOS Simulator mic is quiet; real-world false positives are filtered by
+// createSpeechGate's adaptive ambient floor (+10 dB margin) and ~300ms sustain
+// instead of a tighter absolute number. The trailing-silence hold + min-recording
+// floor live in shouldEndpoint (lib/voiceTurnLogic.ts) so endpointing is adaptive
+// (short utterances keep the full hold; longer ones endpoint sooner).
+const SPEECH_THRESHOLD_DB = -50;       // absolute floor for the speech gate
 const MAX_RECORDING_MS = 12_000;       // hard cap: auto-send after 12s even if mid-speech
 const NO_SPEECH_TIMEOUT_MS = 10_000;   // give up listening after 10s of no detected speech
 
@@ -47,13 +50,13 @@ const NO_SPEECH_TIMEOUT_MS = 10_000;   // give up listening after 10s of no dete
 // translate the "sustained speech" window below into a tick count.
 const METERING_INTERVAL_MS = 150;
 
-// Speech-ONSET detection (barge-in). We want to interrupt Solon the INSTANT the
-// user starts talking, NOT after they finish — so onSpeechStart fires once the
-// level has stayed above threshold for ~300ms (≈2 consecutive 150ms ticks).
-// That tiny sustain guards against a single transient spike (a tap, a thump)
-// self-triggering, while still cutting in mid-sentence.
+// Speech detection now runs through createSpeechGate (lib/voiceTurnLogic.ts):
+// a tick counts as speech only when it clears BOTH the absolute threshold and
+// the adaptive ambient floor by SPEECH_FLOOR_MARGIN_DB, and speech only latches
+// (hasSpoken / onSpeechStart) after SPEECH_LATCH_TICKS consecutive qualifying
+// ticks (~300ms). One sustain window serves both the foreground listen (a
+// breath/tap can no longer start a turn) and barge-in onset.
 const SPEECH_ONSET_HOLD_MS = 300;
-const SPEECH_ONSET_TICKS = Math.max(2, Math.round(SPEECH_ONSET_HOLD_MS / METERING_INTERVAL_MS));
 
 // Barge-in threshold. expo-av has NO acoustic echo cancellation, so Solon's own
 // TTS — routed to the iOS EARPIECE while we record (PlayAndRecord category, see
@@ -168,10 +171,11 @@ export async function startListening(opts: {
     // local, never on the module slot directly, so a stale generation can never
     // unload a newer listen's recorder.
     let myRec: Audio.Recording | null = null;
-    // Speech-onset tracking: count consecutive above-threshold ticks so a single
-    // transient spike can't fire onSpeechStart. Fires once, then latches.
-    let aboveThresholdTicks = 0;
-    let onsetFired = false;
+    // Sustained-speech + ambient-floor gate. hasSpoken / firstSpeechAt /
+    // lastSpeechAt / peakDb are driven ONLY by qualified speech ticks, so a
+    // noise spike can't start a turn and ambient noise can't keep refreshing
+    // the silence clock (the "listened too long" symptom).
+    const gate = createSpeechGate({ thresholdDb: speechThreshold });
 
     const finalize = async (reason: 'silence' | 'noSpeech') => {
         if (resolved) return;
@@ -210,26 +214,21 @@ export async function startListening(opts: {
                 if (!status.isRecording || resolved || myGen !== listenGeneration) return;
                 const m = typeof status.metering === 'number' ? status.metering : -160;
                 opts.onLevel?.(m);
-                if (m > peakDb) peakDb = m;
 
-                if (m > speechThreshold) {
-                    if (!hasSpoken) firstSpeechAt = Date.now();
+                const tick = gate.feed(m);
+                if (tick.onset) {
+                    // Speech just LATCHED (~300ms sustained). Backdate the
+                    // utterance start by the sustain window so the measured
+                    // length covers the whole burst, and fire onSpeechStart
+                    // once — barge-in cuts Solon off here while the recorder
+                    // keeps running to capture the full clip for the turn.
                     hasSpoken = true;
+                    firstSpeechAt = Date.now() - SPEECH_ONSET_HOLD_MS;
+                    opts.onSpeechStart?.();
+                }
+                if (tick.isSpeech && hasSpoken) {
                     lastSpeechAt = Date.now();
-                    // Sustained-speech onset: only after SPEECH_ONSET_TICKS
-                    // consecutive above-threshold ticks (~300ms) do we treat
-                    // this as a real utterance starting. Fire onSpeechStart once
-                    // — barge-in cuts Solon off here while the recorder keeps
-                    // running to capture the full clip for the next turn.
-                    aboveThresholdTicks += 1;
-                    if (!onsetFired && aboveThresholdTicks >= SPEECH_ONSET_TICKS) {
-                        onsetFired = true;
-                        opts.onSpeechStart?.();
-                    }
-                } else {
-                    // A below-threshold tick breaks the run; require a fresh
-                    // sustained burst before (re)considering onset.
-                    aboveThresholdTicks = 0;
+                    if (m > peakDb) peakDb = m;
                 }
 
                 const now = Date.now();
@@ -402,6 +401,28 @@ export async function brainTurn(
  */
 export async function reassertRecordSession(): Promise<void> {
     await prepareCallAudioSession(true);
+}
+
+/**
+ * Set the audio session for the SPEAKING phase according to the speaker toggle.
+ *
+ *   speakerOn=false → PlayAndRecord (iOS routes to the EARPIECE — phone-call
+ *                     style, the call's default; see reassertRecordSession).
+ *   speakerOn=true  → Playback-only (iOS routes to the LOUDSPEAKER). expo-av
+ *                     never sets AVAudioSessionCategoryOptionDefaultToSpeaker,
+ *                     so dropping allowsRecordingIOS is the ONLY way to force
+ *                     the speaker.
+ *
+ * Safe to use playback-only while Solon speaks: the mic is deliberately OFF
+ * during playback (no AEC → no speak-to-interrupt detector), and the next
+ * listen re-asserts a record-capable session itself (startListening →
+ * prepareCallAudioSession(true)). The session is still set ONCE, before
+ * playback, and kept constant for the whole clip — flipping the category
+ * mid-clip is what interrupted playback in the old re-listen bug, which is
+ * also why a speaker toggle during speech only applies from the next reply.
+ */
+export async function setSpeakingAudioSession(speakerOn: boolean): Promise<void> {
+    await prepareCallAudioSession(!speakerOn);
 }
 
 /**

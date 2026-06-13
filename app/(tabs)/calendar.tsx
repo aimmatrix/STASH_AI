@@ -2,11 +2,12 @@ import { useFocusEffect } from '@react-navigation/native';
 import { useRouter, type Href } from 'expo-router';
 import { Calendar as CalendarIcon, Clock, CreditCard, TrendingUp } from 'lucide-react-native';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Animated, Dimensions, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Animated, Dimensions, ScrollView, StyleSheet, View } from 'react-native';
+import { Pressable } from '../../components/Pressable';
 import { Text } from '../../components/Text';
 import { Calendar } from 'react-native-calendars';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { formatMoney, type CurrencyCode } from '../../constants/Currencies';
+import { formatMoney, formatMoneyAnyCurrency, type CurrencyCode } from '../../constants/Currencies';
 import { useCurrency } from '../../context/CurrencyContext';
 import { Subscription } from '../../lib/subscriptionDetector';
 import { supabase } from '../../lib/supabase';
@@ -18,6 +19,7 @@ import {
     getIntendedPaydayForMonth,
     getOrdinalSuffix,
     isIrregularFrequency,
+    parseLocalDate,
     toDateString,
 } from '../../utils/paydayLogic';
 
@@ -61,7 +63,8 @@ export default function PaydayCalendar() {
             .from('goals')
             .select('name, emoji, target_date, target_amount, current_amount')
             .eq('user_id', user.id)
-            .not('target_date', 'is', null);
+            .not('target_date', 'is', null)
+            .order('target_date', { ascending: true });
 
         if (goalsData) {
             setGoals(goalsData.map(g => ({
@@ -79,7 +82,8 @@ export default function PaydayCalendar() {
             .from('subscriptions')
             .select('*')
             .eq('user_id', user.id)
-            .eq('is_active', true);
+            .eq('is_active', true)
+            .order('next_billing_date', { ascending: true, nullsFirst: false });
 
         if (subsData) {
             setSubscriptions(subsData as Subscription[]);
@@ -113,9 +117,21 @@ export default function PaydayCalendar() {
     }, [pulseAnim]);
 
     // Calculate paydays and marked dates
-    const { nextPayday, remaining, markedDates } = useMemo(() => {
+    const { nextPayday, remaining, cycleDays, markedDates } = useMemo(() => {
         const next = calculateNextPayday(payDay, workingDaysOnly, holidays);
         const rem = daysUntil(next);
+
+        // Real length of the current pay cycle (previous payday → next payday)
+        // so the countdown progress bar doesn't assume a 30-day month.
+        const prevMonthIndex = next.getMonth() - 1;
+        const prev = getActualPaydayForMonth(
+            payDay,
+            next.getFullYear() + (prevMonthIndex < 0 ? -1 : 0),
+            (prevMonthIndex + 12) % 12,
+            workingDaysOnly,
+            holidays,
+        );
+        const cycle = Math.max(1, Math.round((next.getTime() - prev.getTime()) / (1000 * 60 * 60 * 24)));
 
         const now = new Date();
         const marks: Record<string, any> = {};
@@ -191,7 +207,7 @@ export default function PaydayCalendar() {
         // Mark goal deadlines (amber/gold)
         for (const goal of goals) {
             if (!goal.target_date) continue;
-            const goalDateStr = toDateString(new Date(goal.target_date));
+            const goalDateStr = toDateString(parseLocalDate(goal.target_date));
             // Don't overwrite payday markers, merge if needed
             if (!marks[goalDateStr]) {
                 marks[goalDateStr] = {
@@ -223,12 +239,9 @@ export default function PaydayCalendar() {
         }
 
         // Mark subscription billing dates (coral/orange)
-        for (const sub of subscriptions) {
-            if (!sub.next_billing_date) continue;
-            // Mark the next billing date
-            const subDateStr = toDateString(new Date(sub.next_billing_date));
-            if (!marks[subDateStr]) {
-                marks[subDateStr] = {
+        const markBilling = (dateStr: string) => {
+            if (!marks[dateStr]) {
+                marks[dateStr] = {
                     customStyles: {
                         container: {
                             backgroundColor: '#F97316',
@@ -242,60 +255,52 @@ export default function PaydayCalendar() {
                 };
             } else {
                 // Add an orange border to existing markers
-                marks[subDateStr] = {
-                    ...marks[subDateStr],
+                marks[dateStr] = {
+                    ...marks[dateStr],
                     customStyles: {
-                        ...marks[subDateStr].customStyles,
+                        ...marks[dateStr].customStyles,
                         container: {
-                            ...marks[subDateStr].customStyles.container,
+                            ...marks[dateStr].customStyles.container,
                             borderWidth: 2,
                             borderColor: '#F97316',
                         },
                     },
                 };
             }
+        };
 
-            // Also mark future billing dates based on cycle for visible months
-            if (sub.billing_day && sub.cycle) {
-                for (let offset = 1; offset <= 3; offset++) {
-                    const futureMonth = now.getMonth() + offset;
-                    const futureYear = now.getFullYear() + Math.floor(futureMonth / 12);
-                    const month = futureMonth % 12;
-                    const lastDay = new Date(futureYear, month + 1, 0).getDate();
-                    const day = Math.min(sub.billing_day, lastDay);
-                    const futureDateStr = toDateString(new Date(futureYear, month, day));
+        // Billing marks stay within the same 3-month window as the payday marks.
+        const horizon = new Date(now.getFullYear(), now.getMonth() + 3, 0);
 
-                    if (!marks[futureDateStr]) {
-                        marks[futureDateStr] = {
-                            customStyles: {
-                                container: {
-                                    backgroundColor: '#F97316',
-                                    borderRadius: 20,
-                                },
-                                text: {
-                                    color: '#000000',
-                                    fontWeight: '800',
-                                },
-                            },
-                        };
-                    } else {
-                        marks[futureDateStr] = {
-                            ...marks[futureDateStr],
-                            customStyles: {
-                                ...marks[futureDateStr].customStyles,
-                                container: {
-                                    ...marks[futureDateStr].customStyles.container,
-                                    borderWidth: 2,
-                                    borderColor: '#F97316',
-                                },
-                            },
-                        };
-                    }
+        for (const sub of subscriptions) {
+            if (!sub.next_billing_date) continue;
+            const nextBilling = parseLocalDate(sub.next_billing_date);
+            markBilling(toDateString(nextBilling));
+
+            // Project future billings forward from the next billing date by the
+            // sub's real cycle — a yearly sub bills once, not every month.
+            const cursor = new Date(nextBilling);
+            for (let i = 0; i < 14; i++) {
+                if (sub.cycle === 'weekly') {
+                    cursor.setDate(cursor.getDate() + 7);
+                } else if (sub.cycle === 'biweekly') {
+                    cursor.setDate(cursor.getDate() + 14);
+                } else if (sub.cycle === 'yearly') {
+                    break; // next occurrence is beyond the visible window
+                } else {
+                    // monthly (default): same billing day next month, clamped
+                    const day = sub.billing_day || nextBilling.getDate();
+                    const m = cursor.getMonth() + 1;
+                    const y = cursor.getFullYear() + Math.floor(m / 12);
+                    const lastDay = new Date(y, (m % 12) + 1, 0).getDate();
+                    cursor.setTime(new Date(y, m % 12, Math.min(day, lastDay)).getTime());
                 }
+                if (cursor > horizon) break;
+                markBilling(toDateString(cursor));
             }
         }
 
-        return { nextPayday: next, remaining: rem, markedDates: marks };
+        return { nextPayday: next, remaining: rem, cycleDays: cycle, markedDates: marks };
     }, [payDay, workingDaysOnly, holidays, goals, subscriptions, isIrregular]);
 
     const paydayFormatted = nextPayday.toLocaleDateString('en-GB', {
@@ -396,7 +401,7 @@ export default function PaydayCalendar() {
                                         style={[
                                             styles.progressBarFill,
                                             {
-                                                width: `${Math.max(5, Math.min(95, ((30 - remaining) / 30) * 100))}%`,
+                                                width: `${Math.max(5, Math.min(95, ((cycleDays - remaining) / cycleDays) * 100))}%`,
                                             },
                                         ]}
                                     />
@@ -440,8 +445,9 @@ export default function PaydayCalendar() {
                         <View style={styles.goalsSection}>
                             <Text style={styles.goalsSectionTitle}>Goal Deadlines</Text>
                             {goals.map((goal, i) => {
+                                const targetDate = parseLocalDate(goal.target_date);
                                 const weeksLeft = Math.ceil(
-                                    (new Date(goal.target_date).getTime() - Date.now()) / (1000 * 60 * 60 * 24 * 7)
+                                    (targetDate.getTime() - Date.now()) / (1000 * 60 * 60 * 24 * 7)
                                 );
                                 const remaining = goal.target_amount - goal.current_amount;
                                 const perWeek = weeksLeft > 0 ? remaining / weeksLeft : 0;
@@ -451,7 +457,7 @@ export default function PaydayCalendar() {
                                         <View style={styles.goalInfo}>
                                             <Text style={styles.goalName} numberOfLines={1}>{goal.name}</Text>
                                             <Text style={styles.goalDate}>
-                                                {new Date(goal.target_date).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}
+                                                {targetDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}
                                                 {' · '}
                                                 <Text style={{ color: weeksLeft <= 4 ? '#EF4444' : '#10B981' }}>
                                                     {weeksLeft > 0 ? `${weeksLeft}w left` : 'Overdue'}
@@ -478,11 +484,17 @@ export default function PaydayCalendar() {
                             <Text style={styles.subsSectionTitle}>Subscriptions</Text>
                             {subscriptions.map((sub, i) => {
                                 const nextDate = sub.next_billing_date
-                                    ? new Date(sub.next_billing_date)
+                                    ? parseLocalDate(sub.next_billing_date)
                                     : null;
                                 const daysLeft = nextDate
                                     ? Math.ceil((nextDate.getTime() - Date.now()) / (1000 * 60 * 60 * 24))
                                     : null;
+                                // Store-billed rows carry their own currency — show it, don't relabel in app currency.
+                                const rowCurrency = sub.currency_code || currencyCode;
+                                const cycleSuffix = sub.cycle === 'yearly' ? '/yr'
+                                    : sub.cycle === 'weekly' ? '/wk'
+                                    : sub.cycle === 'biweekly' ? '/2wk'
+                                    : '/mo';
                                 return (
                                     <View key={sub.id || i} style={styles.subRow}>
                                         <CreditCard size={18} color="#F97316" />
@@ -500,7 +512,8 @@ export default function PaydayCalendar() {
                                             </Text>
                                         </View>
                                         <Text style={styles.subAmount}>
-                                            {formatMoney(Number(sub.amount), currencyCode as CurrencyCode)}
+                                            {formatMoneyAnyCurrency(Number(sub.amount), rowCurrency)}
+                                            <Text style={styles.subCycle}>{cycleSuffix}</Text>
                                         </Text>
                                     </View>
                                 );
@@ -746,5 +759,11 @@ const styles = StyleSheet.create({
         fontWeight: '700',
         fontFamily: 'Inter_700Bold',
         marginTop: 2,
+    },
+    subCycle: {
+        fontSize: 11,
+        color: '#888888',
+        fontWeight: '400',
+        fontFamily: 'Inter_400Regular',
     },
 });

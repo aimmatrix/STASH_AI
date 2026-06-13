@@ -12,7 +12,8 @@ import {
     ScanLine, ShieldCheck, Sparkles, TriangleAlert, Users, X,
 } from 'lucide-react-native';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Alert, Keyboard, Modal, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Alert, Keyboard, Modal, Platform, ScrollView, StyleSheet, View } from 'react-native';
+import { Pressable } from '../components/Pressable';
 import { TextInput } from '../components/TextInput';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { ProGate } from '../components/ProGate';
@@ -316,9 +317,24 @@ export default function ScanExpensesScreen() {
                                                 editable={step === 'review'}
                                             />
                                             <View style={styles.amountWrap}>
-                                                <Text style={[styles.amountSign, row.direction === 'income' && styles.amountSignIncome]}>
-                                                    {row.direction === 'income' ? '+' : '−'}{currencySymbol}
-                                                </Text>
+                                                {/* Tap the sign to flip expense ↔ income when the AI misreads direction. */}
+                                                <Pressable
+                                                    style={[styles.signToggle, row.direction === 'income' && styles.signToggleIncome]}
+                                                    onPress={() => {
+                                                        updateRow(row.id, { direction: row.direction === 'income' ? 'expense' : 'income' });
+                                                        Haptics.selectionAsync().catch(() => {});
+                                                    }}
+                                                    disabled={step !== 'review'}
+                                                    hitSlop={8}
+                                                    accessibilityRole="button"
+                                                    accessibilityLabel={row.direction === 'income'
+                                                        ? `${row.merchant}: money in. Tap to mark as money out`
+                                                        : `${row.merchant}: money out. Tap to mark as money in`}
+                                                >
+                                                    <Text style={[styles.amountSign, row.direction === 'income' && styles.amountSignIncome]}>
+                                                        {row.direction === 'income' ? '+' : '−'}{currencySymbol}
+                                                    </Text>
+                                                </Pressable>
                                                 <TextInput
                                                     style={styles.amountInput}
                                                     value={row.amountText}
@@ -649,7 +665,19 @@ const styles = StyleSheet.create({
         fontWeight: '600',
         paddingVertical: Platform.OS === 'ios' ? 4 : 0,
     },
-    amountWrap: { flexDirection: 'row', alignItems: 'center' },
+    amountWrap: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+    signToggle: {
+        backgroundColor: COLORS.rose + '14',
+        borderWidth: 1,
+        borderColor: COLORS.rose + '40',
+        borderRadius: 7,
+        paddingHorizontal: 6,
+        paddingVertical: 2,
+    },
+    signToggleIncome: {
+        backgroundColor: COLORS.emerald + '14',
+        borderColor: COLORS.emerald + '40',
+    },
     amountSign: { fontSize: 15, color: COLORS.rose, fontFamily: 'Inter_600SemiBold', fontWeight: '600' },
     amountSignIncome: { color: COLORS.emerald },
     amountInput: {

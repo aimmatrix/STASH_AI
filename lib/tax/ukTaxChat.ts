@@ -39,6 +39,16 @@ function extractJsonPayload(raw: string): string {
 
 function mapUkTaxChatError(error: unknown): UkTaxChatResult {
     const msg = error instanceof Error ? error.message : String(error ?? '');
+    if (msg === 'PRO_REQUIRED') {
+        // uk_tax_chat is Pro-gated server-side; expected for free accounts —
+        // not a failure, so no warn.
+        if (__DEV__) console.log('[uk-tax-chat] Pro-gated for this account');
+        return {
+            reply: 'The tax assistant requires a Stash Pro subscription. The tax calculator itself stays free.',
+            citations: [],
+            refused: false,
+        };
+    }
     if (__DEV__) console.warn('[uk-tax-chat]', msg);
 
     if (msg === 'RATE_LIMIT' || msg.includes('429')) {

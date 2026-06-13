@@ -121,7 +121,14 @@ export function getPayCycle(profile: PaydayProfile | null | undefined, now = new
     };
 }
 
-export function calculateDailySafeToSpend(
+/**
+ * Today's FULL daily allowance, before subtracting anything spent today:
+ * what's left of the budget (excluding today's spending) spread across the
+ * remaining days of the pay cycle. This is the denominator the safe-to-spend
+ * ring drains against — NOT monthlyBudget / days, which ignores everything
+ * already spent earlier in the cycle.
+ */
+export function calculateDailyAllowance(
     monthlyBudget: number,
     totalSpentInCycle: number,
     todaySpending: number,
@@ -132,6 +139,16 @@ export function calculateDailySafeToSpend(
 
     if (remainingBeforeToday <= 0) return 0;
 
-    const dailyAllowance = remainingBeforeToday / Math.max(1, daysRemaining);
+    return remainingBeforeToday / Math.max(1, daysRemaining);
+}
+
+export function calculateDailySafeToSpend(
+    monthlyBudget: number,
+    totalSpentInCycle: number,
+    todaySpending: number,
+    daysRemaining: number,
+): number {
+    const dailyAllowance = calculateDailyAllowance(monthlyBudget, totalSpentInCycle, todaySpending, daysRemaining);
+    if (dailyAllowance <= 0) return 0;
     return Math.max(0, dailyAllowance - todaySpending);
 }

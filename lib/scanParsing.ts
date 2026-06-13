@@ -41,6 +41,8 @@ export interface RecentTransactionLike {
     merchant: string | null;
     /** Signed, as stored in the transactions table (negative = expense). */
     amount: number | null;
+    /** transactions.type — when 'expense'/'income', dupes must match direction. */
+    type?: string | null;
     created_at: string | null;
 }
 
@@ -175,9 +177,13 @@ export function flagDuplicates(
             const amount = typeof t.amount === 'number' ? Math.round(Math.abs(t.amount) * 100) / 100 : null;
             const time = t.created_at ? new Date(t.created_at).getTime() : NaN;
             if (amount === null || amount <= 0 || Number.isNaN(time)) return null;
-            return { merchant: normalizeMerchant(t.merchant ?? ''), amount, time };
+            // Direction-aware when the row carries a usable type; rows with
+            // other/missing types match either direction (legacy behavior).
+            const direction: ScanDirection | null =
+                t.type === 'expense' || t.type === 'income' ? t.type : null;
+            return { merchant: normalizeMerchant(t.merchant ?? ''), amount, time, direction };
         })
-        .filter((c): c is { merchant: string; amount: number; time: number } => c !== null);
+        .filter((c): c is { merchant: string; amount: number; time: number; direction: ScanDirection | null } => c !== null);
 
     if (candidates.length === 0) return scanned.map((row) => ({ ...row }));
 
@@ -187,6 +193,7 @@ export function flagDuplicates(
         const rowMerchant = normalizeMerchant(row.merchant);
         const hit = candidates.some((c) =>
             c.amount === row.amount &&
+            (c.direction === null || c.direction === row.direction) &&
             Math.abs(c.time - rowTime) <= DUPLICATE_WINDOW_DAYS * MS_PER_DAY &&
             merchantsLookAlike(c.merchant, rowMerchant),
         );

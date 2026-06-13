@@ -131,27 +131,22 @@ export function getNextWorkingDay(date: Date, holidays: Date[]): Date {
 // ---- Next Payday Calculation ----
 
 export function calculateNextPayday(payDay: number, workingDaysOnly: boolean, holidays: Date[]): Date {
-    const now = new Date();
-    const currentMonth = now.getMonth();
-    const currentYear = now.getFullYear();
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
 
-    const lastDayOfMonth = new Date(currentYear, currentMonth + 1, 0).getDate();
-    const clampedDay = Math.min(payDay, lastDayOfMonth);
-
-    let payday = new Date(currentYear, currentMonth, clampedDay);
-
-    if (payday <= now) {
-        const nextMonth = currentMonth + 1;
-        const nextYear = nextMonth > 11 ? currentYear + 1 : currentYear;
-        const nextMonthLastDay = new Date(nextYear, (nextMonth % 12) + 1, 0).getDate();
-        payday = new Date(nextYear, nextMonth % 12, Math.min(payDay, nextMonthLastDay));
+    // Walk forward month by month and return the first working-day-adjusted
+    // payday that is today or later. Adjusting BEFORE the comparison matters:
+    // an intended Saturday payday that has passed can still resolve to a
+    // Monday that hasn't — and payday itself should count as "today", not
+    // roll over to next month at midnight.
+    for (let offset = 0; offset < 24; offset++) {
+        const m = today.getMonth() + offset;
+        const year = today.getFullYear() + Math.floor(m / 12);
+        const payday = getActualPaydayForMonth(payDay, year, m % 12, workingDaysOnly, holidays);
+        if (payday.getTime() >= today.getTime()) return payday;
     }
-
-    if (workingDaysOnly) {
-        payday = getNextWorkingDay(payday, holidays);
-    }
-
-    return payday;
+    // Unreachable (next month's payday is always in the future), but keeps TS happy.
+    return getActualPaydayForMonth(payDay, today.getFullYear(), today.getMonth() + 1, workingDaysOnly, holidays);
 }
 
 // ---- Helpers ----
@@ -169,6 +164,18 @@ export function getActualPaydayForMonth(payDay: number, year: number, month: num
         return getNextWorkingDay(intended, holidays);
     }
     return intended;
+}
+
+/**
+ * Parse a date value into a local Date. Date-only strings ('YYYY-MM-DD', as
+ * returned by Postgres date columns) parse as UTC midnight via new Date(),
+ * which lands on the previous calendar day in timezones behind UTC — build
+ * from parts instead so the marked day matches the stored day everywhere.
+ */
+export function parseLocalDate(value: string): Date {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value.trim());
+    if (m) return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+    return new Date(value);
 }
 
 /** Format a date as YYYY-MM-DD for react-native-calendars */

@@ -25,6 +25,9 @@ export const NUDGE_KEYS = {
     siriQuickExpense: 'siriQuickExpense',
     shareGoalsWithFriends: 'shareGoalsWithFriends',
     scanScreenshots: 'scanScreenshots',
+    // Full-screen feature tour (welcome / what's-new deck). Bump the suffix when
+    // a future release ships a new deck everyone should see once more.
+    featureTourV1: 'featureTourV1',
 } as const;
 
 export type NudgeKey = typeof NUDGE_KEYS[keyof typeof NUDGE_KEYS];

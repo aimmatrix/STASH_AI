@@ -4,7 +4,7 @@ import { useFocusEffect } from '@react-navigation/native';
 import { PENDING_INVITE_KEY } from '../../join-goal/[code]';
 import * as Haptics from 'expo-haptics';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { Minus, Plus, Share2, Star, Trash2, Zap } from 'lucide-react-native';
+import { Plus, Share2, Star, Zap } from 'lucide-react-native';
 import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { SUPPORTED_CURRENCIES, type CurrencyCode } from '../../../constants/Currencies';
 import { supabase } from '../../../lib/supabase';
@@ -19,7 +19,6 @@ import { ProPaywallModal } from '../../../components/ProPaywallModal';
 import GoalsListSkeleton from '../../../components/skeletons/GoalsListSkeleton';
 import { Goal, useGoals } from '../../../hooks/useGoals';
 import { getManualWalletBalance } from '../../../lib/wallet';
-import { confirmAction } from '../../../lib/webConfirm';
 import { canCreateGoal, FREE_LIMITS, getSubscriptionStatus } from '../../../lib/subscription';
 import { useAuth } from '../../../context/AuthContext';
 import { FeatureNudgeCard } from '../../../components/FeatureNudgeCard';
@@ -41,8 +40,6 @@ type GoalRowProps = {
     onCustomAdd: (goal: Goal) => void;
     onSetTopGoal: (goal: Goal) => void;
     onConvertToShared: (goal: Goal) => void;
-    onWithdraw: (goal: Goal) => void;
-    onDelete: (goal: Goal) => void;
 };
 
 // Memoized goal card. Extracted so the goals FlatList virtualizes off-screen
@@ -62,8 +59,6 @@ const GoalRow = memo(function GoalRow({
     onCustomAdd,
     onSetTopGoal,
     onConvertToShared,
-    onWithdraw,
-    onDelete,
 }: GoalRowProps) {
     return (
         <View style={styles.goalItem}>
@@ -77,7 +72,7 @@ const GoalRow = memo(function GoalRow({
                 currencySymbol={currencySymbol}
                 currencyCode={currencyCode}
                 onPress={() => onPress(goal)}
-                accessibilityLabel={`${goal.name}. ${goal.is_shared ? 'Tap to view group' : 'Tap to add a custom amount'}`}
+                accessibilityLabel={`${goal.name}. ${goal.is_shared ? 'Tap to view group' : 'Tap to view goal details'}`}
             />
 
             {subGoalCount > 0 ? (
@@ -151,28 +146,6 @@ const GoalRow = memo(function GoalRow({
                         <Text style={styles.actionBtnText}>Make Shared</Text>
                     </Pressable>
                 )}
-                {(goal.current_amount ?? 0) > 0 && (
-                    <Pressable
-                        style={styles.actionBtn}
-                        onPress={() => onWithdraw(goal)}
-                        accessible={true}
-                        accessibilityRole="button"
-                        accessibilityLabel={`Withdraw from ${goal.name}`}
-                    >
-                        <Minus color="#10B981" size={16} />
-                        <Text style={styles.actionBtnText}>Withdraw</Text>
-                    </Pressable>
-                )}
-                <Pressable
-                    style={styles.deleteBtn}
-                    onPress={() => onDelete(goal)}
-                    accessible={true}
-                    accessibilityRole="button"
-                    accessibilityLabel={`Delete ${goal.name}`}
-                >
-                    <Trash2 color="#EF4444" size={16} />
-                    <Text style={styles.deleteBtnText}>Delete</Text>
-                </Pressable>
             </View>}
         </View>
     );
@@ -181,7 +154,7 @@ const GoalRow = memo(function GoalRow({
 const GoalSeparator = () => <View style={{ height: 16 }} />;
 
 export default function GoalsScreen() {
-    const { goals, loading, refreshing, currencySymbol, currencyCode, refetch, addSavings, deleteGoal, setTopGoal, subGoalCounts } = useGoals();
+    const { goals, loading, refreshing, currencySymbol, currencyCode, refetch, addSavings, setTopGoal, subGoalCounts } = useGoals();
     const { user } = useAuth();
     const addSavingsRef = useRef<AddSavingsBottomSheetRef>(null);
     const joinGoalSheetRef = useRef<JoinGoalSheetRef>(null);
@@ -256,18 +229,17 @@ export default function GoalsScreen() {
         }, [refetch, user?.id, openInvitesParam, router])
     );
 
+    // Tapping a goal card always opens the detail screen — solo goals get the
+    // same hub as shared ones (sub-goals, journal, withdraw, history).
     const handleGoalPress = useCallback((goal: Goal) => {
-        if (goal.is_shared) {
-            router.push({ pathname: '/(tabs)/goals/[id]', params: { id: goal.id } });
-        } else {
-            addSavingsRef.current?.open(goal);
-        }
+        router.push({ pathname: '/(tabs)/goals/[id]', params: { id: goal.id } });
     }, [router]);
 
-    // The "Custom" quick-add button has the same behaviour as tapping the card.
-    const handleWithdraw = useCallback((goal: Goal) => {
-        router.push({ pathname: '/(tabs)/goals/[id]', params: { id: goal.id, withdraw: '1' } });
-    }, [router]);
+    // The "Custom" quick-add chip keeps the fast path: a bottom sheet right on
+    // the list, no navigation.
+    const handleCustomAdd = useCallback((goal: Goal) => {
+        addSavingsRef.current?.open(goal);
+    }, []);
 
     const handleSavingsAdded = async (goalId: string, amount: number): Promise<boolean> => {
         return await addSavings(goalId, amount);
@@ -293,23 +265,6 @@ export default function GoalsScreen() {
     const handleFabPress = () => {
         handleCreateGoal();
     };
-
-    const handleDeleteGoal = useCallback((goal: Goal) => {
-        confirmAction(
-            'Delete Goal',
-            `Are you sure you want to delete "${goal.name}"? This cannot be undone.`,
-            [
-                { text: 'Cancel', style: 'cancel' },
-                {
-                    text: 'Delete',
-                    style: 'destructive',
-                    onPress: async () => {
-                        await deleteGoal(goal.id);
-                    },
-                },
-            ]
-        );
-    }, [deleteGoal]);
 
     const handleSetTopGoal = useCallback(async (goal: Goal) => {
         await setTopGoal(goal.id);
@@ -390,14 +345,12 @@ export default function GoalsScreen() {
                 anyLoading={quickAddLoading !== null}
                 onPress={handleGoalPress}
                 onQuickAdd={handleQuickAdd}
-                onCustomAdd={handleGoalPress}
+                onCustomAdd={handleCustomAdd}
                 onSetTopGoal={handleSetTopGoal}
                 onConvertToShared={handleConvertToShared}
-                onWithdraw={handleWithdraw}
-                onDelete={handleDeleteGoal}
             />
         );
-    }, [currencySymbol, currencyCode, subGoalCounts, user?.id, quickAddLoading, handleGoalPress, handleQuickAdd, handleSetTopGoal, handleConvertToShared, handleWithdraw, handleDeleteGoal]);
+    }, [currencySymbol, currencyCode, subGoalCounts, user?.id, quickAddLoading, handleGoalPress, handleCustomAdd, handleQuickAdd, handleSetTopGoal, handleConvertToShared]);
 
     if (loading) {
         return <GoalsListSkeleton />;
@@ -448,7 +401,7 @@ export default function GoalsScreen() {
                                             <Text style={styles.joinLinkText}>Join a Goal</Text>
                                         </Pressable>
                                     </View>
-                                    <Text style={styles.subtitle}>Tap a goal to add savings</Text>
+                                    <Text style={styles.subtitle}>Tap a goal to view details</Text>
                                 </View>
 
                                 {/* Save-with-friends nudge — shown once per user when they have a
@@ -711,24 +664,6 @@ const styles = StyleSheet.create({
     },
     actionBtnTextActive: {
         color: '#000000',
-    },
-    deleteBtn: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'center',
-        gap: 6,
-        paddingVertical: 10,
-        paddingHorizontal: 16,
-        borderRadius: 8,
-        borderWidth: 1,
-        borderColor: '#EF4444',
-        backgroundColor: 'transparent',
-    },
-    deleteBtnText: {
-        fontSize: 13,
-        fontWeight: '500',
-        color: '#EF4444',
-        fontFamily: 'Inter_500Medium',
     },
     sharedBadge: {
         flexDirection: 'row',

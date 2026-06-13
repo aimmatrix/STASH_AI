@@ -1,6 +1,6 @@
 import BottomSheet, { BottomSheetScrollView, BottomSheetTextInput } from '@gorhom/bottom-sheet';
 import * as Haptics from 'expo-haptics';
-import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
+import { forwardRef, useImperativeHandle, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Keyboard, Pressable, StyleSheet, View } from 'react-native';
 import { Text } from './Text';
 import { formatMoney, type CurrencyCode } from '../constants/Currencies';
@@ -64,29 +64,12 @@ export const AddSavingsBottomSheet = forwardRef<AddSavingsBottomSheetRef, AddSav
                 return;
             }
 
-            // The Interceptor
-            Alert.alert(
-                "Wait! Is this extra savings?",
-                `Is this ${currencySymbol}${amountValue.toFixed(2)} coming out of your Daily Safe to Spend (fun money), or was this already part of your planned budget?`,
-                [
-                    {
-                        text: "It's extra (Reduce Safe to Spend)",
-                        onPress: () => executeTransfer(amountValue, true)
-                    },
-                    {
-                        text: "Already planned (Keep Safe to Spend as is)",
-                        style: "cancel",
-                        onPress: () => executeTransfer(amountValue, false)
-                    }
-                ]
-            );
+            await executeTransfer(amountValue);
         };
 
-        const executeTransfer = async (amountValue: number, isExtra: boolean) => {
+        const executeTransfer = async (amountValue: number) => {
             setLoading(true);
 
-            // Here we theoretically pass isExtra to onSavingsAdded if the DB/hook supports it.
-            // For now we just call it normally as per spec.
             const success = await onSavingsAdded(currentGoal!.id, amountValue);
 
             if (success) {

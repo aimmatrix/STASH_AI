@@ -8,7 +8,7 @@ import { cacheDashboardData, getCachedDashboardData, getQueue } from '../lib/off
 import { getUpcomingSubscriptionTotal } from '../lib/subscriptionDetector';
 import { supabase } from '../lib/supabase';
 import { isCountableIncome, isCountableSpend } from '../lib/transactionFilters';
-import { calculateDailySafeToSpend, daysUntilPayday, getPayCycle } from '../utils/payCycle';
+import { calculateDailyAllowance, calculateDailySafeToSpend, daysUntilPayday, getPayCycle } from '../utils/payCycle';
 import { shouldUseStretchMode } from '../utils/paydayLogic';
 
 export interface DashboardData {
@@ -17,6 +17,10 @@ export interface DashboardData {
     totalDebt: number;
     todaySpending: number;
     safeToSpend: number;
+    /** Today's FULL daily allowance before today's spending — what the
+     *  safe-to-spend ring drains against. Equals safeToSpend + todaySpending
+     *  unless the day is overspent (then safeToSpend floors at 0). */
+    dailyAllowance: number;
     totalBalance: number;
     walletBalance: number;
     recentTransactions: Transaction[];
@@ -498,6 +502,11 @@ export function useDashboardData() {
             const safeToSpend = isStretchMode
                 ? Math.max(0, (walletBalance - totalLocked) / Math.max(1, stretchHorizonDays))
                 : calculateDailySafeToSpend(monthlyBudget, totalSpentThisPayCycle, todaySpending, daysRemaining);
+            // The full per-day allowance the ring drains against. In stretch
+            // mode the stretch figure IS the day's allowance.
+            const dailyAllowance = isStretchMode
+                ? safeToSpend
+                : calculateDailyAllowance(monthlyBudget, totalSpentThisPayCycle, todaySpending, daysRemaining);
 
             const daysDivSts = isStretchMode ? Math.max(1, stretchHorizonDays) : Math.max(1, daysRemaining);
             // Show one page per credit card first, then linked cash accounts, then a final "Total"
@@ -746,6 +755,7 @@ export function useDashboardData() {
                 totalDebt,
                 todaySpending,
                 safeToSpend,
+                dailyAllowance,
                 totalBalance,
                 walletBalance,
                 recentTransactions,

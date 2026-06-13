@@ -115,7 +115,7 @@ export async function scanTransactionScreenshots(
         const since = new Date(Date.now() - 14 * 24 * 60 * 60 * 1000).toISOString();
         const { data } = await supabase
             .from('transactions')
-            .select('merchant, amount, created_at')
+            .select('merchant, amount, type, created_at')
             .eq('user_id', userId)
             .gte('created_at', since)
             .order('created_at', { ascending: false })

@@ -26,7 +26,7 @@ export interface RecordExitSurveyParams {
   kind: ExitSurveyKind;
   /** Stable reason id from exitSurveyReasons, or null when the user skipped. */
   reasonId: string | null;
-  /** Free-text detail (used for the "Other" option). */
+  /** Optional free-text detail accompanying the reason. */
   detail?: string;
   /** Whether the viewer was a Pro subscriber at the time. */
   wasPro?: boolean;

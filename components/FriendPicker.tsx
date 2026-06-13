@@ -6,7 +6,8 @@
 // Friends tab. Matches the app's dark-blue / 1F2937 surface language.
 
 import { useMemo } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, StyleSheet, View } from 'react-native';
+import { Pressable } from './Pressable';
 import { Text } from './Text';
 import { Check, Users } from 'lucide-react-native';
 import { useFriends } from '../hooks/useFriends';

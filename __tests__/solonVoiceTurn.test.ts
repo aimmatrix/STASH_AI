@@ -151,6 +151,14 @@ describe('classifyVoiceError', () => {
         expect(r.message).toBe("Voice isn't configured on the server.");
     });
 
+    it('mic permission denied → mic, fatal (iOS only prompts once; retrying cannot succeed)', () => {
+        // startListening reports this verbatim when requestPermissionsAsync is refused.
+        const r = classifyVoiceError(new Error('Microphone permission denied'));
+        expect(r.kind).toBe('mic');
+        expect(r.fatal).toBe(true);
+        expect(r.message).toBe('Microphone access is off — enable it in Settings to call Solon.');
+    });
+
     it('unknown error → transient, not fatal', () => {
         const r = classifyVoiceError(new Error('socket hang up'));
         expect(r.kind).toBe('transient');

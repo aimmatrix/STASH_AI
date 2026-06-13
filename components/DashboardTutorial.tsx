@@ -9,6 +9,9 @@ import Animated, {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 const TUTORIAL_KEY = 'stash_dashboard_tutorial_v2';
+
+/** Storage key marking the basics tutorial as seen for a user — the dashboard reads it to sequence the feature tour after the basics. */
+export const dashboardTutorialSeenKey = (userId: string) => `${TUTORIAL_KEY}_${userId}`;
 const AUTO_ADVANCE_MS = 5500; // ~5.5s — enough time to read each slide
 
 const STEPS = [
@@ -41,9 +44,11 @@ const STEPS = [
 
 interface DashboardTutorialProps {
     userId: string;
+    /** Fires once when the tutorial is dismissed (finished or skipped) — lets the dashboard chain the feature tour after the basics. */
+    onDone?: () => void;
 }
 
-export function DashboardTutorial({ userId }: DashboardTutorialProps) {
+export function DashboardTutorial({ userId, onDone }: DashboardTutorialProps) {
     const [visible, setVisible] = useState(false);
     const [step, setStep] = useState(0);
     const insets = useSafeAreaInsets();
@@ -89,6 +94,7 @@ export function DashboardTutorial({ userId }: DashboardTutorialProps) {
         if (autoTimerRef.current) clearInterval(autoTimerRef.current);
         await AsyncStorage.setItem(`${TUTORIAL_KEY}_${userId}`, '1');
         setVisible(false);
+        onDone?.();
     };
 
     const goNext = () => {

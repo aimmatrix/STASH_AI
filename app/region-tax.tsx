@@ -1,7 +1,8 @@
 import { Stack, useRouter } from 'expo-router';
 import { ArrowLeft, BadgeCheck, Calculator, ExternalLink, Info, ReceiptText } from 'lucide-react-native';
 import React, { useEffect, useMemo, useState } from 'react';
-import { KeyboardAvoidingView, Linking, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { KeyboardAvoidingView, Linking, Platform, ScrollView, StyleSheet, View } from 'react-native';
+import { Pressable } from '../components/Pressable';
 import { TextInput } from '../components/TextInput';
 import { Text } from '../components/Text';
 import { SafeAreaView } from 'react-native-safe-area-context';

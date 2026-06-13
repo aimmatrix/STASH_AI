@@ -60,6 +60,11 @@ function resolveCitations(ids: string[], model: RegionTaxModel): RegionTaxChatCi
 
 function mapError(error: unknown, model: RegionTaxModel): RegionTaxChatResult {
   const msg = error instanceof Error ? error.message : String(error ?? '');
+  if (msg === 'PRO_REQUIRED') {
+    // tax_chat is Pro-gated server-side; expected for free accounts — not a failure, so no warn.
+    if (__DEV__) console.log('[region-tax-chat] Pro-gated for this account');
+    return { reply: `The ${model.name} tax assistant requires a Stash Pro subscription. The tax calculator itself stays free.`, citations: [], refused: false };
+  }
   if (__DEV__) console.warn('[region-tax-chat]', msg);
 
   if (msg === 'RATE_LIMIT' || msg.includes('429')) {

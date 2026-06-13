@@ -19,6 +19,7 @@ import Animated, {
     withTiming
 } from 'react-native-reanimated';
 import { useAuth } from '../context/AuthContext';
+import { fetchReviewQueueTransactions } from '../lib/reviewQueue';
 import { supabase } from '../lib/supabase';
 
 const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = Dimensions.get('window');
@@ -86,14 +87,7 @@ export const ReviewQueue = () => {
             // TrueLayer / the bank are auto-verified at insert time (see
             // truelayer-sync.ts + truelayer-cron-sync.ts) so a fresh Monzo link
             // doesn't dump 200+ "Locked" pot transfers into the queue.
-            const { data, error } = await supabase
-                .from('transactions')
-                .select('*')
-                .eq('user_id', user.id)
-                .eq('is_verified', false)
-                .or('category.is.null,category.eq.Other')
-                .order('created_at', { ascending: false })
-                .limit(50);
+            const { data, error } = await fetchReviewQueueTransactions(user.id);
 
             if (error) throw error;
 

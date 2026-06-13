@@ -17,7 +17,8 @@ import {
     ChevronRight
 } from 'lucide-react-native';
 import React, { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, Alert, FlatList, Modal, Platform, Pressable, ScrollView, StyleSheet, Switch, View } from 'react-native';
+import { ActivityIndicator, Alert, FlatList, Modal, Platform, ScrollView, StyleSheet, Switch, View } from 'react-native';
+import { Pressable } from './Pressable';
 import { TextInput } from './TextInput';
 import { Text } from './Text';
 import { translateUiString } from '../lib/i18n/translationStore';
@@ -27,6 +28,7 @@ import { formatMoney, formatMoneyAnyCurrency, type CurrencyCode } from '../const
 import { CoinFlipSpinner } from './animations/CoinFlipSpinner';
 import { requestImportHistoryOpen } from '../lib/dashboardEvents';
 import { DEMO_SUBSCRIPTIONS, USE_DEMO_DATA } from '../lib/demoData';
+import { isForeignCurrencyRow, monthlyAmountOf } from '../lib/subscriptionMath';
 import { NUDGE_KEYS } from '../lib/featureNudges';
 import { confirmSubscription, Subscription } from '../lib/subscriptionDetector';
 import { notifySubscriptionsChanged, subscribeToSubscriptionChanges } from '../lib/subscriptionEvents';
@@ -427,18 +429,12 @@ function SubscriptionCarouselBase({ currencySymbol, currencyCode, onUpdate, comp
         setModalMode('list');
     };
 
-    const monthlyOf = (s: Subscription) => {
-        const amt = Number(s.amount);
-        if (s.cycle === 'weekly') return amt * 4.33;
-        if (s.cycle === 'biweekly') return amt * 2.17;
-        if (s.cycle === 'yearly') return amt / 12;
-        return amt;
-    };
+    const monthlyOf = monthlyAmountOf;
     // Store-billed rows (Stash Pro) carry their own currency_code; adding
     // their raw number into a display-currency sum is how ₦9,900 inflated a
     // GBP total by "£9,900". Sum display-currency rows, and append each
     // foreign currency as its own formatted term instead of fake-converting.
-    const isForeignRow = (s: Subscription) => !!s.currency_code && s.currency_code !== currencyCode;
+    const isForeignRow = (s: Subscription) => isForeignCurrencyRow(s, currencyCode);
     const monthlyTotal = subscriptions.filter((s) => !isForeignRow(s)).reduce((sum, s) => sum + monthlyOf(s), 0);
     const foreignMonthly = subscriptions.filter(isForeignRow).reduce<Record<string, number>>((acc, s) => {
         const code = (s.currency_code as string).toUpperCase();

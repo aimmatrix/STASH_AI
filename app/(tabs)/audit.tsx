@@ -14,6 +14,7 @@ import { AIAudit, generateAIInsights } from '../../lib/gemini_v2';
 import type { CurrencyCode } from '../../constants/Currencies';
 import { ensureStashProSync, getSubscriptionStatus } from '../../lib/subscription';
 import { supabase } from '../../lib/supabase';
+import { parseLocalDate } from '../../utils/paydayLogic';
 
 interface PaydayBannerState {
     isPayday: boolean;
@@ -58,7 +59,10 @@ export default function AuditScreen() {
 
                 const isSameDay = (iso: string | null | undefined): boolean => {
                     if (!iso) return false;
-                    const d = new Date(iso);
+                    // parseLocalDate keeps date-only strings (next_payday) on
+                    // their stored calendar day in every timezone; full
+                    // timestamps (last_income_processed_at) parse normally.
+                    const d = parseLocalDate(iso);
                     d.setHours(0, 0, 0, 0);
                     return d.getTime() === today.getTime();
                 };
@@ -81,8 +85,9 @@ export default function AuditScreen() {
 
             // 3. Fetch Transactions (Last 6 Months for chart, last 30 days for report)
             const now = new Date();
-            const last6Months = new Date();
-            last6Months.setMonth(now.getMonth() - 6);
+            // Anchor to the 1st — setMonth() on a day-31 date overflows into the
+            // following month and silently shifts the window.
+            const last6Months = new Date(now.getFullYear(), now.getMonth() - 6, 1);
             const last30Days = new Date();
             last30Days.setDate(now.getDate() - 30);
 
@@ -241,9 +246,13 @@ export default function AuditScreen() {
                                 🎉 It&apos;s your payday!
                             </Text>
                             <Text style={styles.paydaySubtitle}>
-                                {paydayBanner.alreadyProcessed
-                                    ? `${currencySymbol}${paydayBanner.incomeAmount.toLocaleString()} has landed in your account. Start the month strong.`
-                                    : `${currencySymbol}${paydayBanner.incomeAmount.toLocaleString()} is on the way today. Review your budget and plan the month.`}
+                                {paydayBanner.incomeAmount > 0
+                                    ? (paydayBanner.alreadyProcessed
+                                        ? `${currencySymbol}${paydayBanner.incomeAmount.toLocaleString()} has landed in your account. Start the month strong.`
+                                        : `${currencySymbol}${paydayBanner.incomeAmount.toLocaleString()} is on the way today. Review your budget and plan the month.`)
+                                    : (paydayBanner.alreadyProcessed
+                                        ? 'Your pay has landed in your account. Start the month strong.'
+                                        : 'Your pay is on the way today. Review your budget and plan the month.')}
                             </Text>
                         </View>
                     </View>

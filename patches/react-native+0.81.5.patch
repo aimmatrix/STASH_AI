@@ -1,0 +1,24 @@
+diff --git a/node_modules/react-native/React/Fabric/Mounting/ComponentViews/TextInput/RCTTextInputComponentView.mm b/node_modules/react-native/React/Fabric/Mounting/ComponentViews/TextInput/RCTTextInputComponentView.mm
+index 577bebe..64392f5 100644
+--- a/node_modules/react-native/React/Fabric/Mounting/ComponentViews/TextInput/RCTTextInputComponentView.mm
++++ b/node_modules/react-native/React/Fabric/Mounting/ComponentViews/TextInput/RCTTextInputComponentView.mm
+@@ -326,7 +326,18 @@ - (void)updateProps:(const Props::Shared &)props oldProps:(const Props::Shared &
+ 
+   [super updateProps:props oldProps:oldProps];
+ 
+-  [self setDefaultInputAccessoryView];
++  // PATCH(stash): only refresh the input accessory view when a prop it depends on
++  // actually changed. The unconditional call invoked `reloadInputViews` on the
++  // focused field for EVERY prop update — and `mostRecentEventCount` updates on
++  // every keystroke — so any TextInput with an `inputAccessoryViewID` reset the
++  // software keyboard back to the alphabetic plane after each character typed
++  // from the numeric/symbols plane.
++  if (newTextInputProps.traits.keyboardType != oldTextInputProps.traits.keyboardType ||
++      newTextInputProps.traits.returnKeyType != oldTextInputProps.traits.returnKeyType ||
++      newTextInputProps.inputAccessoryViewID != oldTextInputProps.inputAccessoryViewID ||
++      newTextInputProps.inputAccessoryViewButtonLabel != oldTextInputProps.inputAccessoryViewButtonLabel) {
++    [self setDefaultInputAccessoryView];
++  }
+ }
+ 
+ - (void)updateState:(const State::Shared &)state oldState:(const State::Shared &)oldState

@@ -1,6 +1,7 @@
 import { usePathname, useRouter } from 'expo-router';
 import { Calendar } from 'lucide-react-native';
-import { Pressable, View } from 'react-native';
+import { View } from 'react-native';
+import { Pressable } from '../Pressable';
 import { Text } from '../Text';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 

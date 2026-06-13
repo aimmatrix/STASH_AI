@@ -8,7 +8,7 @@
 
 export type ChatTurn = { role: 'user' | 'model'; parts: { text: string }[] };
 
-export type VoiceErrorKind = 'pro' | 'auth' | 'budget' | 'rate' | 'server' | 'transient';
+export type VoiceErrorKind = 'pro' | 'auth' | 'budget' | 'rate' | 'server' | 'mic' | 'transient';
 
 /**
  * The call's lifecycle states. Single source of truth — solonCall.ts aliases
@@ -93,6 +93,13 @@ export function classifyVoiceError(err: unknown): {
     // rather than retrying a turn that can never succeed.
     if (raw.includes('AUTH_ERROR') || /sign in required/i.test(raw)) {
         return { kind: 'auth', fatal: true, message: 'Session expired — sign out and back in.' };
+    }
+    // Mic permission: startListening throws/reports 'Microphone permission
+    // denied' when requestPermissionsAsync is refused. iOS only prompts once —
+    // retrying can never succeed, so hang up with a pointer to Settings instead
+    // of burning the retry budget on a guaranteed failure.
+    if (/microphone permission/i.test(raw)) {
+        return { kind: 'mic', fatal: true, message: 'Microphone access is off — enable it in Settings to call Solon.' };
     }
     // Daily budget guards (STT / TTS) — keep the original, user-facing message.
     if (/daily (voice|read-aloud|transcription|.*limit)/i.test(raw)) {
@@ -222,6 +229,95 @@ export function shouldEndpoint(args: {
 
     const hold = isLong || strongFallingEdge ? ENDPOINT_HOLD_LONG_MS : ENDPOINT_HOLD_SHORT_MS;
     return args.msSinceLastSpeech >= hold;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Speech gate — sustained-speech latch + adaptive ambient-noise floor.
+//
+// The old detector flagged speech on a SINGLE 150ms metering tick above the
+// absolute threshold (-50 dB). Two real-world failures:
+//   1. A breath / tap / noise spike started a "turn" — the noise clip went to
+//      Whisper, which hallucinated words from it ("I didn't speak and it
+//      picked up something").
+//   2. EVERY above-threshold tick refreshed the silence clock, so steady
+//      ambient noise kept pushing the endpoint away ("it listened too long").
+// The gate fixes both: a tick only counts as speech when it clears the
+// absolute threshold AND the adaptive ambient floor by a margin, and speech
+// only LATCHES (hasSpoken) after consecutive qualifying ticks.
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** A tick must clear the ambient floor by this many dB to count as speech. */
+export const SPEECH_FLOOR_MARGIN_DB = 10;
+/** Consecutive qualifying ~150ms ticks before speech latches (~300ms). */
+export const SPEECH_LATCH_TICKS = 2;
+/** While quiet, the floor creeps up at most this many dB per tick (~3 dB/s). */
+export const FLOOR_CREEP_DB_PER_TICK = 0.5;
+
+export interface SpeechGateTick {
+    /** This tick qualified as speech (above threshold AND above floor+margin). */
+    isSpeech: boolean;
+    /** Fires exactly once, on the tick where speech first latches. */
+    onset: boolean;
+    /** Speech has latched at some point during this gate's lifetime. */
+    latched: boolean;
+}
+
+export interface SpeechGate {
+    feed(db: number): SpeechGateTick;
+    /** Current adaptive ambient floor estimate (for debugging / tests). */
+    noiseFloorDb(): number;
+}
+
+/**
+ * Create a per-listen speech gate. Feed it each metering tick's dB level.
+ *
+ * Floor behaviour: initialised to min(firstTickDb, thresholdDb) so a hot start
+ * (user already talking) can't deafen the gate. While ticks are QUIET the
+ * floor snaps DOWN to the current level instantly but creeps UP slowly
+ * (FLOOR_CREEP_DB_PER_TICK), so it tracks rising ambient noise without ever
+ * chasing the user's own voice. During a speech run the floor is FROZEN —
+ * otherwise a long utterance would drag the floor up under itself and clip
+ * the user mid-sentence. Worst case (constant loud ambient that never dips)
+ * degrades to the old absolute-threshold behaviour — never worse than before.
+ */
+export function createSpeechGate(opts: {
+    thresholdDb: number;
+    latchTicks?: number;
+    floorMarginDb?: number;
+}): SpeechGate {
+    const latchTicks = opts.latchTicks ?? SPEECH_LATCH_TICKS;
+    const margin = opts.floorMarginDb ?? SPEECH_FLOOR_MARGIN_DB;
+
+    let floor: number | null = null;
+    let run = 0;
+    let latched = false;
+
+    return {
+        feed(db: number): SpeechGateTick {
+            if (floor == null) floor = Math.min(db, opts.thresholdDb);
+
+            const isSpeech = db > opts.thresholdDb && db >= floor + margin;
+
+            if (isSpeech) {
+                run += 1;
+            } else {
+                run = 0;
+                // Quiet tick: snap down to the current level, creep up slowly.
+                floor = Math.min(db, floor + FLOOR_CREEP_DB_PER_TICK);
+            }
+
+            let onset = false;
+            if (!latched && run >= latchTicks) {
+                latched = true;
+                onset = true;
+            }
+
+            return { isSpeech, onset, latched };
+        },
+        noiseFloorDb(): number {
+            return floor ?? -160;
+        },
+    };
 }
 
 /**

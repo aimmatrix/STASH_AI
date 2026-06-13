@@ -1,6 +1,6 @@
-import { supabase } from './supabase';
 import { invokeAuthedFunction } from './functionAuth';
 import { auditFromCategoryAverages, buildBudgetFromAudit } from './spendingAudit';
+import { isProRequiredError } from './functionsErrorInfo';
 
 export interface StashBudgetRequest {
     age: number;
@@ -145,10 +145,15 @@ export const generateStashBudget = async (profile: StashBudgetRequest): Promise<
         }
         return parsed;
     } catch (error) {
+        // Free users can't hit the Pro-gated budget action (402) — that's the
+        // designed free path, not an error, so don't log it as one.
+        if (await isProRequiredError(error)) {
+            if (__DEV__) console.log('[AI Service] Budget action is Pro-gated; using local 50/30/20 plan');
+            return buildFallbackBudget(profile);
+        }
         if (__DEV__) console.error('[AI Service] Error generating budget, using fallback:', error);
-        // Free users can't hit the Pro-gated budget action, and Gemini can also
-        // be transiently down. Either way, give the user a working 50/30/20
-        // starting point so onboarding never dead-ends.
+        // Gemini can be transiently down. Either way, give the user a working
+        // 50/30/20 starting point so onboarding never dead-ends.
         return buildFallbackBudget(profile);
     }
 };

@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { detectDuplicateSubscriptions } from '../lib/duplicateSubscriptions';
 import { Alert, Animated, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { Text } from './Text';
-import { formatMoney, type CurrencyCode } from '../constants/Currencies';
+import { formatMoney, formatMoneyAnyCurrency, type CurrencyCode } from '../constants/Currencies';
 import { useGoals } from '../hooks/useGoals';
 import {
     generateSubscriptionAudit,
@@ -12,9 +12,11 @@ import {
     SubscriptionAuditResult,
 } from '../lib/gemini_v2';
 import { getSubscriptionStatus } from '../lib/subscription';
+import { isForeignCurrencyRow, monthlyAmountOf, monthlyTotalInDisplayCurrency } from '../lib/subscriptionMath';
 import { supabase } from '../lib/supabase';
 
-const AUDIT_CACHE_KEY = 'sub_audit_cache_v2';
+// v3 = cycle/currency-normalized totalMonthlyCost (don't resurrect raw-sum totals)
+const AUDIT_CACHE_KEY = 'sub_audit_cache_v3';
 
 interface SubscriptionAuditCardProps {
     currencySymbol: string;
@@ -68,7 +70,7 @@ export function SubscriptionAuditCard({ currencySymbol, currencyCode, refreshKey
             // Fetch active subscriptions (including id for delete)
             const { data: subs } = await supabase
                 .from('subscriptions')
-                .select('id, merchant, amount, category, cycle')
+                .select('id, merchant, amount, category, cycle, currency_code')
                 .eq('user_id', user.id)
                 .eq('is_active', true);
 
@@ -86,7 +88,10 @@ export function SubscriptionAuditCard({ currencySymbol, currencyCode, refreshKey
             subs.forEach(s => { if (s.id && s.merchant) idMap[s.merchant] = s.id; });
             setSubIdMap(idMap);
 
-            const totalMonthlyCost = subs.reduce((sum, s) => sum + Number(s.amount || 0), 0);
+            // Cycle-normalized monthly total in the display currency only — a
+            // yearly sub contributes 1/12th, and store-billed foreign-currency
+            // rows (e.g. ₦-priced Stash Pro) are excluded, not added raw.
+            const totalMonthlyCost = monthlyTotalInDisplayCurrency(subs, currencyCode);
             const { isPro } = await getSubscriptionStatus({ forceSync: true });
             if (!isPro) {
                 setAuditResult({
@@ -128,18 +133,21 @@ export function SubscriptionAuditCard({ currencySymbol, currencyCode, refreshKey
                 monthlyIncome
             );
 
-            setAuditResult(result);
+            // Keep the locally computed cycle/currency-aware total — the one
+            // echoed back by the AI helper is a raw sum of billed amounts.
+            const finalResult = { ...result, totalMonthlyCost };
+            setAuditResult(finalResult);
 
             // Cache if successful
-            if (result.items.length > 0) {
-                await AsyncStorage.setItem(cacheKey, JSON.stringify(result));
+            if (finalResult.items.length > 0) {
+                await AsyncStorage.setItem(cacheKey, JSON.stringify(finalResult));
             }
         } catch (error) {
             if (__DEV__) console.log('[SubAudit] Error:', error);
         } finally {
             setLoading(false);
         }
-    }, [goals, currencySymbol]);
+    }, [goals, currencySymbol, currencyCode]);
 
     useEffect(() => {
         fetchAudit();
@@ -341,6 +349,13 @@ export function SubscriptionAuditCard({ currencySymbol, currencyCode, refreshKey
                 {slideWidth > 0 ? auditResult.items.map((item, index) => {
                     const config = getVerdictConfig(item.verdict);
                     const IconComponent = config.Icon;
+                    // Show the true monthly cost in the row's own currency — the
+                    // AI echoes the billed amount, which for a yearly sub isn't "/mo".
+                    const sub = subscriptions.find(s => s.merchant === item.merchant);
+                    const monthlyAmount = sub ? monthlyAmountOf(sub) : item.amount;
+                    const rowCurrency = sub && isForeignCurrencyRow(sub, currencyCode)
+                        ? (sub.currency_code as string)
+                        : currencyCode;
                     return (
                         <View
                             key={index}
@@ -350,7 +365,7 @@ export function SubscriptionAuditCard({ currencySymbol, currencyCode, refreshKey
                                 <View style={styles.subCardInfo}>
                                     <Text style={styles.subMerchant}>{item.merchant}</Text>
                                     <Text style={styles.subAmount}>
-                                        {formatMoney(item.amount, currencyCode as CurrencyCode)}/mo
+                                        {formatMoneyAnyCurrency(monthlyAmount, rowCurrency)}/mo
                                     </Text>
                                 </View>
                                 <View style={styles.subCardActions}>

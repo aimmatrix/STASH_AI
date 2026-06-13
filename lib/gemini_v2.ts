@@ -7,6 +7,7 @@ import type { CurrencyCode } from '../constants/Currencies';
 import { SUPPORTED_CURRENCIES } from '../constants/Currencies';
 import { formatBalance } from './banking/trueLayer';
 import { invokeAuthedFunction } from './functionAuth';
+import { monthlyAmountOf } from './subscriptionMath';
 
 // ── Proxy helper ─────────────────────────────────────────────────────────────
 
@@ -348,7 +349,26 @@ export const generateAIInsights = async (
 
         return { score, grade, headline, insights };
     } catch (error: any) {
-        if (__DEV__) console.error('[Atlas] Failed to generate/parse strategic audit:', error.message);
+        const msg = error?.message ?? '';
+        if (msg === 'PRO_REQUIRED') {
+            // Expected for free accounts — ai_insights is Pro-gated server-side
+            // (402 from requireProUser), so this is the designed free path, not
+            // a failure. Keep id 'error' so audit.tsx never caches this card,
+            // and mention "Pro" in the summary so its stale-entitlement retry
+            // (summary.includes('pro')) can detect the paywall.
+            if (__DEV__) console.log('[Atlas] Strategic audit is Pro-gated for this account');
+            return {
+                ...EMPTY_AUDIT,
+                insights: [{
+                    id: 'error',
+                    icon: '⭐',
+                    title: 'Stash Pro required',
+                    summary: 'The live Strategic Audit requires a Pro subscription.',
+                    severity: 'watch',
+                }],
+            };
+        }
+        if (__DEV__) console.error('[Atlas] Failed to generate/parse strategic audit:', msg);
         return {
             ...EMPTY_AUDIT,
             insights: [{ id: 'error', icon: '\u{1f916}', title: 'Thinking…', summary: 'Atlas is analyzing your data.' }],
@@ -1032,7 +1052,8 @@ export const generateSubscriptionAudit = async (
     currencySymbol: string,
     monthlyIncome: number = 0,
 ): Promise<SubscriptionAuditResult> => {
-    const totalMonthlyCost = subscriptions.reduce((sum, s) => sum + s.amount, 0);
+    // Cycle-normalized: a yearly sub contributes 1/12th of its billed amount.
+    const totalMonthlyCost = subscriptions.reduce((sum, s) => sum + monthlyAmountOf(s), 0);
 
     try {
         const raw = await invokeGeminiProxy('subscription_audit', {

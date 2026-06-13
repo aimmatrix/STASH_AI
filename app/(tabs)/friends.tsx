@@ -5,10 +5,11 @@
 // muted subtitle, and the same emerald primary actions.
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, FlatList, Image, Pressable, RefreshControl, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Alert, FlatList, Image, RefreshControl, StyleSheet, View } from 'react-native';
+import { Pressable } from '../../components/Pressable';
 import { TextInput } from '../../components/TextInput';
 import { Text } from '../../components/Text';
-import { Check, ChevronDown, ChevronUp, Search, UserMinus, UserPlus, X } from 'lucide-react-native';
+import { Check, ChevronDown, ChevronUp, Search, Share2, UserMinus, UserPlus, Users, X } from 'lucide-react-native';
 import {
     cancelFriendRequest,
     removeFriend,
@@ -19,6 +20,8 @@ import {
     type UserSearchHit,
 } from '../../hooks/useFriends';
 import { confirmAction } from '../../lib/webConfirm';
+import { shareMyProfile } from '../../lib/shareProfile';
+import { useAuth } from '../../context/AuthContext';
 import { resolveDisplayName } from '../../lib/userDisplay';
 import { avatarColor } from '../../lib/avatarColor';
 import { ProBadge } from '../../components/ProBadge';
@@ -111,6 +114,7 @@ const FriendRow = memo(function FriendRow({
 
 export default function FriendsScreen() {
     const { data, loading, error, refresh } = useFriends();
+    const { username: myUsername, nickname: myNickname } = useAuth();
     const [query, setQuery] = useState('');
     const [searching, setSearching] = useState(false);
     const [searchHits, setSearchHits] = useState<UserSearchHit[]>([]);
@@ -222,6 +226,10 @@ export default function FriendsScreen() {
             ],
         );
     }, [refresh]);
+
+    const handleInvite = useCallback(() => {
+        void shareMyProfile(myUsername, myNickname);
+    }, [myUsername, myNickname]);
 
     const handleRemoveFriend = useCallback((friendUserId: string, username: string) => {
         confirmAction(
@@ -444,15 +452,38 @@ export default function FriendsScreen() {
                 )
             ) : null}
 
+            {/* Friends list label — mirrors the "Pending requests" label below
+                so the list doesn't float unanchored under the search bar. */}
+            {data.friends.length > 0 ? (
+                <View style={styles.sectionLabelRow}>
+                    <Text style={styles.sectionLabel}>Your friends</Text>
+                    <Text style={styles.sectionCount}>{data.friends.length}</Text>
+                </View>
+            ) : null}
+
                 </View>
             }
             ListEmptyComponent={
                 <View style={styles.emptyState}>
-                    <Text style={styles.emptyEmoji}>👯</Text>
+                    <View style={styles.emptyIconCircle}>
+                        <Users size={28} color={ACCENT} />
+                    </View>
                     <Text style={styles.emptyTitle}>No friends yet</Text>
                     <Text style={styles.emptySubtitle}>
                         Search a username above to send your first friend request.
                     </Text>
+                    <Pressable
+                        onPress={handleInvite}
+                        style={({ pressed }) => [pressed && styles.pressed]}
+                        accessibilityRole="button"
+                        accessibilityLabel="Invite a friend to Stash AI"
+                    >
+                        {/* fill on inner View — Pressable bg doesn't paint on iOS Fabric */}
+                        <View style={styles.inviteBtn}>
+                            <Share2 size={16} color="#000000" />
+                            <Text style={styles.inviteBtnText}>Invite a friend</Text>
+                        </View>
+                    </Pressable>
                 </View>
             }
             ListFooterComponent={
@@ -603,8 +634,23 @@ const styles = StyleSheet.create({
         gap: 12,
     },
     sectionLabel: {
+        color: TEXT_MUTED_LIGHT,
+        fontSize: 12,
+        fontFamily: 'Inter_600SemiBold',
+        fontWeight: '600',
+        textTransform: 'uppercase',
+        letterSpacing: 0.8,
+        marginTop: 8,
+    },
+    sectionLabelRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        paddingHorizontal: 4,
+    },
+    sectionCount: {
         color: TEXT_MUTED,
-        fontSize: 14,
+        fontSize: 12,
         fontFamily: 'Inter_600SemiBold',
         fontWeight: '600',
         marginTop: 8,
@@ -715,9 +761,14 @@ const styles = StyleSheet.create({
         justifyContent: 'center',
         paddingVertical: 48,
     },
-    emptyEmoji: {
-        fontSize: 56,
-        marginBottom: 12,
+    emptyIconCircle: {
+        width: 72,
+        height: 72,
+        borderRadius: 36,
+        backgroundColor: 'rgba(16, 185, 129, 0.12)',
+        alignItems: 'center',
+        justifyContent: 'center',
+        marginBottom: 16,
     },
     emptyTitle: {
         fontSize: 20,
@@ -733,6 +784,22 @@ const styles = StyleSheet.create({
         paddingHorizontal: 24,
         fontFamily: 'Inter_400Regular',
         lineHeight: 20,
+    },
+    inviteBtn: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 8,
+        backgroundColor: ACCENT,
+        borderRadius: 999,
+        paddingHorizontal: 20,
+        paddingVertical: 12,
+        marginTop: 20,
+    },
+    inviteBtnText: {
+        color: '#000000',
+        fontSize: 14,
+        fontWeight: '700',
+        fontFamily: 'Inter_700Bold',
     },
 
     errorText: {

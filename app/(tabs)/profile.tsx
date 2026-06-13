@@ -4,22 +4,29 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { useRouter } from 'expo-router';
 import {
     AlertTriangle,
+    Banknote,
     Bell,
-    Calendar as CalendarIcon,
     Check,
     ChevronDown,
+    ChevronRight,
+    ChevronUp,
     CreditCard,
     Crown,
     Download,
     ExternalLink,
+    Gift,
+    Globe,
+    Landmark,
     MessageCircle,
     Plus,
+    Settings2,
     Share as ShareIcon,
     Shield,
     TrendingUp,
 } from 'lucide-react-native';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, FlatList, Keyboard, KeyboardAvoidingView, Linking, Modal, Platform, Pressable, ScrollView, Share, StyleSheet, Switch, View } from 'react-native';
+import { ActivityIndicator, Alert, FlatList, Keyboard, KeyboardAvoidingView, Linking, Modal, Platform, ScrollView, StyleSheet, Switch, View } from 'react-native';
+import { Pressable } from '../../components/Pressable';
 import { TextInput } from '../../components/TextInput';
 import { Text } from '../../components/Text';
 import { BadgeGrid } from '../../components/achievements/BadgeGrid';
@@ -31,6 +38,7 @@ import { ProWaitlistModal, type ProFeature } from '../../components/ProWaitlistM
 import { SiriShortcutSetupSheet } from '../../components/SiriShortcutSetupSheet';
 import { ChangeUsernameSheet } from '../../components/ChangeUsernameSheet';
 import { ChangeNicknameSheet } from '../../components/ChangeNicknameSheet';
+import { ShareProfileSheet } from '../../components/share/ShareProfileSheet';
 import AvatarPicker from '../../components/AvatarPicker';
 import { ProBadge } from '../../components/ProBadge';
 import { VerifiedBadge } from '../../components/VerifiedBadge';
@@ -61,6 +69,7 @@ import {
 import { getSubscriptionStatus, resetProSyncState } from '../../lib/subscription';
 import { cancelPaydayMidnightNotification, schedulePaydayMidnightNotification } from '../../lib/notificationService';
 import { getShakeEnabled, setShakeEnabled } from '../../lib/shakePrefs';
+import { shareMyProfile } from '../../lib/shareProfile';
 import { getBiometricLockEnabled, setBiometricLockEnabled } from '../../lib/biometricPrefs';
 import { LEGAL_URLS } from '../../constants/Legal';
 
@@ -115,6 +124,107 @@ function normalizeCardLeadDays(raw: unknown): CardLeadChipValue[] {
     return ordered.slice(0, 5);
 }
 
+// ── Concept C "summary cards" scaffolding ────────────────────────────────────
+// Every section is a card that collapses to a one-line readout of its current
+// state and expands in place when tapped. Only Identity and the Pro card render
+// expanded by default. One card open at a time (accordion).
+function CollapsibleCard({
+    icon,
+    iconBg,
+    title,
+    summary,
+    expanded,
+    onToggle,
+    trailing,
+    collapsedExtra,
+    children,
+}: {
+    icon: React.ReactNode;
+    iconBg: string;
+    title: string;
+    summary: React.ReactNode;
+    expanded: boolean;
+    onToggle: () => void;
+    /** Optional element rendered between the summary and the chevron (e.g. an "Add" tag). */
+    trailing?: React.ReactNode;
+    /** Optional content shown inside the card while COLLAPSED (e.g. mini badge strip). */
+    collapsedExtra?: React.ReactNode;
+    children: React.ReactNode;
+}) {
+    return (
+        <View style={[cardStyles.card, expanded && cardStyles.cardExpanded]}>
+            <Pressable
+                style={cardStyles.headerRow}
+                onPress={onToggle}
+                accessible={true}
+                accessibilityRole="button"
+                accessibilityState={{ expanded }}
+                accessibilityLabel={title}
+            >
+                <View style={[cardStyles.iconChip, { backgroundColor: iconBg }]}>{icon}</View>
+                <View style={{ flex: 1, minWidth: 0 }}>
+                    <Text style={cardStyles.cardTitle}>{title}</Text>
+                    <Text style={cardStyles.cardSummary} numberOfLines={1}>{summary}</Text>
+                </View>
+                {trailing}
+                {expanded
+                    ? <ChevronUp size={18} color="#10B981" strokeWidth={2.5} />
+                    : <ChevronDown size={18} color="#6B7280" strokeWidth={2.5} />}
+            </Pressable>
+            {expanded ? (
+                <View>
+                    <View style={cardStyles.divider} />
+                    {children}
+                </View>
+            ) : collapsedExtra ?? null}
+        </View>
+    );
+}
+
+const cardStyles = StyleSheet.create({
+    card: {
+        backgroundColor: '#1F2937',
+        borderRadius: 16,
+        borderWidth: 1,
+        borderColor: '#374151',
+        padding: 16,
+        marginBottom: 12,
+    },
+    cardExpanded: {
+        borderColor: '#10B981',
+        borderRadius: 18,
+    },
+    headerRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 13,
+    },
+    iconChip: {
+        width: 36,
+        height: 36,
+        borderRadius: 10,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    cardTitle: {
+        fontSize: 15,
+        fontWeight: '700',
+        color: '#FFFFFF',
+        fontFamily: 'Inter_700Bold',
+    },
+    cardSummary: {
+        fontSize: 13,
+        color: '#9CA3AF',
+        marginTop: 2,
+        fontFamily: 'Inter_400Regular',
+    },
+    divider: {
+        height: 1,
+        backgroundColor: '#374151',
+        marginVertical: 16,
+    },
+});
+
 export default function Profile() {
     const { user, username, usernameLastChangedAt, nickname, nicknameLastChangedAt, avatarUrl, isVerified } = useAuth();
     const { viewerIsPro } = useProStatus();
@@ -147,6 +257,15 @@ export default function Profile() {
     const [usernameSheetVisible, setUsernameSheetVisible] = useState(false);
     // Nickname sheet
     const [nicknameSheetVisible, setNicknameSheetVisible] = useState(false);
+    // Share-profile story-card sheet
+    const [shareSheetVisible, setShareSheetVisible] = useState(false);
+
+    // Concept C accordion — which summary card is currently expanded in place.
+    const [expandedCard, setExpandedCard] = useState<string | null>(null);
+    const toggleCard = (id: string) => {
+        setExpandedCard((curr) => (curr === id ? null : id));
+        Haptics.selectionAsync().catch(() => {});
+    };
 
     // Regional settings state
     const [region, setRegion] = useState('');
@@ -198,6 +317,27 @@ export default function Profile() {
     };
 
     const { achievements } = useAchievements(user?.id);
+    const unlockedCount = useMemo(() => achievements.filter((a) => a.unlocked).length, [achievements]);
+    const latestUnlocked = useMemo(() => {
+        const dated = achievements.filter((a) => a.unlocked && a.earnedAt);
+        if (dated.length > 0) {
+            return dated.sort((a, b) => new Date(b.earnedAt!).getTime() - new Date(a.earnedAt!).getTime())[0];
+        }
+        return achievements.filter((a) => a.unlocked).slice(-1)[0] ?? null;
+    }, [achievements]);
+
+    // Share-profile story cards — identity only, no fetching needed.
+    const shareCardData = useMemo(
+        () => ({
+            displayName: nickname ?? username ?? '',
+            username: username ?? '',
+            avatarUrl: avatarUrl ?? null,
+            isVerified,
+            isPro: viewerIsPro,
+            profileUrl: `stash.astraai.co.uk/u/${username ?? ''}`,
+        }),
+        [nickname, username, avatarUrl, isVerified, viewerIsPro],
+    );
 
     // Fetch current profile data + holidays
     useEffect(() => {
@@ -695,212 +835,101 @@ export default function Profile() {
             keyboardVerticalOffset={Platform.OS === 'ios' ? 0 : 0}
         >
             <ScrollView style={styles.scrollContainer} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-                {/* Header — "Profile" on the left, Share icon opposite on the right. */}
-                <View style={profileStyles.headerRow}>
-                    <View style={{ flex: 1 }}>
-                        <Text style={styles.title}>Profile</Text>
-                        <Text style={styles.subtitle}>Manage your account settings</Text>
+                {/* Title */}
+                <Text style={[styles.title, profileStyles.pageTitle]}>Profile</Text>
+
+                {/* IDENTITY — always expanded. Avatar + name + badges + handles
+                    + share. Tapping the handle line opens the username sheet;
+                    the nickname segment opens the nickname sheet. */}
+                <View style={profileStyles.identityCard}>
+                    <AvatarPicker
+                        size={80}
+                        currentUrl={avatarUrl}
+                        displayName={nickname ?? username ?? user?.email ?? ''}
+                    />
+                    <View style={{ flex: 1, minWidth: 0 }}>
+                        <View style={profileStyles.identityNameRow}>
+                            <Text style={profileStyles.identityName} numberOfLines={1}>
+                                {nickname ?? username ?? user?.email ?? ''}
+                            </Text>
+                            <VerifiedBadge isVerified={isVerified} size="md" style={{ marginLeft: 6 }} />
+                            <ProBadge isPro={viewerIsPro} size="md" interactive={false} style={{ marginLeft: 6 }} />
+                        </View>
+                        <View style={profileStyles.identityHandleRow}>
+                            <Pressable
+                                onPress={() => setUsernameSheetVisible(true)}
+                                hitSlop={8}
+                                accessibilityRole="button"
+                                accessibilityLabel="Change username"
+                            >
+                                <Text style={profileStyles.identityHandle} numberOfLines={1}>
+                                    {username ? `@${username}` : 'Set a username'}
+                                </Text>
+                            </Pressable>
+                            <Text style={profileStyles.identityHandleDot}>·</Text>
+                            <Pressable
+                                onPress={() => setNicknameSheetVisible(true)}
+                                hitSlop={8}
+                                style={{ flexShrink: 1 }}
+                                accessibilityRole="button"
+                                accessibilityLabel="Change nickname"
+                            >
+                                <Text
+                                    style={[
+                                        profileStyles.identityHandle,
+                                        !nickname && profileStyles.identityHandleFaint,
+                                    ]}
+                                    numberOfLines={1}
+                                >
+                                    {nickname ?? 'Add nickname'}
+                                </Text>
+                            </Pressable>
+                        </View>
                     </View>
                     <Pressable
                         accessibilityRole="button"
                         accessibilityLabel="Share my profile"
-                        onPress={async () => {
-                            if (!username) {
-                                Alert.alert('Set a username first', "You need a username so people know who they're adding.");
-                                return;
-                            }
-                            const displayName = nickname || username;
-                            const deepLink = `stashai://add-friend/${encodeURIComponent(username)}`;
-                            const webLink = `https://stashai.app/u/${encodeURIComponent(username)}`;
-                            const message = `Add me on Stash AI 🤝\n${displayName} · @${username}\n${webLink}`;
-                            try {
-                                await Share.share({ message, url: deepLink, title: 'Add me on Stash AI' });
-                            } catch {
-                                /* user cancelled — silent */
-                            }
+                        onPress={() => {
+                            if (!username) { void shareMyProfile(username, nickname); return; }
+                            setShareSheetVisible(true);
                         }}
                         style={({ pressed }) => [profileStyles.shareIconBtn, pressed && { opacity: 0.7 }]}
                         hitSlop={10}
                     >
-                        <ShareIcon size={20} color="#10B981" />
+                        <ShareIcon size={17} color="#10B981" />
                     </Pressable>
                 </View>
 
-                {/* Avatar */}
-                <View style={profileStyles.avatarBlock}>
-                    <AvatarPicker
-                        size={96}
-                        currentUrl={avatarUrl}
-                        displayName={nickname ?? username ?? user?.email ?? ''}
-                    />
-                    <View style={profileStyles.displayNameRow}>
-                        <Text style={profileStyles.displayNameText} numberOfLines={1}>
-                            {nickname ?? username ?? user?.email ?? ''}
-                        </Text>
-                        <VerifiedBadge isVerified={isVerified} size="md" style={{ marginLeft: 6 }} />
-                        <ProBadge isPro={viewerIsPro} size="md" interactive={false} style={{ marginLeft: 6 }} />
-                    </View>
-                </View>
-
-                {/* Username Section */}
-                <View style={styles.section}>
-                    <Pressable
-                        onPress={() => setUsernameSheetVisible(true)}
-                        style={profileStyles.usernameRow}
-                        accessibilityRole="button"
-                        accessibilityLabel="Change username"
-                    >
-                        <View style={{ flex: 1 }}>
-                            <Text style={styles.label}>Username</Text>
-                            <Text style={profileStyles.usernameValue}>
-                                {username ? `@${username}` : 'Not set'}
-                            </Text>
+                {/* ACHIEVEMENTS — summary card with mini badge strip */}
+                <CollapsibleCard
+                    icon={<Crown size={19} color="#FFD700" />}
+                    iconBg="rgba(255, 215, 0, 0.14)"
+                    title="Achievements"
+                    summary={`${unlockedCount} of ${achievements.length} unlocked${latestUnlocked ? ` · ${latestUnlocked.title} latest` : ''}`}
+                    expanded={expandedCard === 'achievements'}
+                    onToggle={() => toggleCard('achievements')}
+                    collapsedExtra={
+                        <View style={profileStyles.miniBadgeRow}>
+                            {achievements.slice(0, 6).map((a) => (
+                                <View
+                                    key={a.id}
+                                    style={[
+                                        profileStyles.miniBadge,
+                                        a.unlocked ? profileStyles.miniBadgeOn : profileStyles.miniBadgeOff,
+                                    ]}
+                                >
+                                    <Text style={[profileStyles.miniBadgeEmoji, !a.unlocked && { opacity: 0.4 }]}>
+                                        {a.icon}
+                                    </Text>
+                                </View>
+                            ))}
                         </View>
-                        <Text style={profileStyles.usernameChevron}>›</Text>
-                    </Pressable>
-
-                    <Pressable
-                        onPress={() => setNicknameSheetVisible(true)}
-                        style={[profileStyles.usernameRow, profileStyles.usernameRowDivider]}
-                        accessibilityRole="button"
-                        accessibilityLabel="Change nickname"
-                    >
-                        <View style={{ flex: 1 }}>
-                            <Text style={styles.label}>Nickname</Text>
-                            <Text
-                                style={[
-                                    profileStyles.usernameValue,
-                                    !nickname && profileStyles.nicknamePlaceholder,
-                                ]}
-                            >
-                                {nickname ? nickname : 'Add a nickname'}
-                            </Text>
-                        </View>
-                        <Text style={profileStyles.usernameChevron}>›</Text>
-                    </Pressable>
-
-                </View>
-
-                {/* Achievements Section */}
-                <View style={styles.section}>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 16 }}>
-                        <View style={{ backgroundColor: 'rgba(255, 215, 0, 0.1)', padding: 6, borderRadius: 8 }}>
-                            <Crown size={20} color="#FFD700" />
-                        </View>
-                        <Text style={styles.sectionTitle}>Achievements</Text>
-                    </View>
+                    }
+                >
                     <BadgeGrid achievements={achievements} />
-                </View>
+                </CollapsibleCard>
 
-                {/* Country Settings Section */}
-                <View style={styles.section}>
-                    <Text style={styles.sectionTitle}>{t('country_settings_title')}</Text>
-                    <Text style={styles.sectionDescription}>
-                        {t('country_settings_desc')}
-                    </Text>
-
-                    {/* Country Dropdown */}
-                    <View style={styles.inputGroup}>
-                        <Text style={styles.label}>{t('label_country')}</Text>
-                        <Pressable
-                            style={styles.dropdown}
-                            onPress={() => setRegionModalVisible(true)}
-                            accessible={true}
-                            accessibilityRole="button"
-                            accessibilityLabel={t('select_country')}
-                        >
-                            <Text style={region ? styles.dropdownText : styles.dropdownPlaceholder}>
-                                {countryByValue(region)?.label || region || t('select_country')}
-                            </Text>
-                            <ChevronDown size={20} color="#888888" />
-                        </Pressable>
-                    </View>
-
-                    {/* Currency Dropdown */}
-                    <View style={styles.inputGroup}>
-                        <Text style={styles.label}>Currency</Text>
-                        <Pressable
-                            style={styles.dropdown}
-                            onPress={() => setCurrencyModalVisible(true)}
-                            accessible={true}
-                            accessibilityRole="button"
-                            accessibilityLabel="Select currency"
-                        >
-                            <Text style={currencyCode ? styles.dropdownText : styles.dropdownPlaceholder}>
-                                {selectedCurrency ? `${selectedCurrency.name} (${selectedCurrency.symbol})` : 'Select currency'}
-                            </Text>
-                            <ChevronDown size={20} color="#888888" />
-                        </Pressable>
-                    </View>
-
-                    <Pressable
-                        style={[styles.saveButton, savingRegional && styles.buttonDisabled]}
-                        onPress={handleSaveRegionalSettings}
-                        disabled={savingRegional}
-                        accessible={true}
-                        accessibilityRole="button"
-                        accessibilityLabel={t('save_country_settings')}
-                    >
-                        {savingRegional ? (
-                            <ActivityIndicator color="#000000" />
-                        ) : (
-                            <Text style={styles.saveButtonText}>{t('save_country_settings')}</Text>
-                        )}
-                    </Pressable>
-                </View>
-
-                {/* Language Section */}
-                <View style={styles.section}>
-                    <Text style={styles.sectionTitle}>{t('language_settings_title')}</Text>
-                    <Text style={styles.sectionDescription}>
-                        {t('language_settings_desc')}
-                    </Text>
-                    <View style={styles.inputGroup}>
-                        <Pressable
-                            style={styles.dropdown}
-                            onPress={() => setLanguageModalVisible(true)}
-                            accessible={true}
-                            accessibilityRole="button"
-                            accessibilityLabel={t('select_language')}
-                        >
-                            <Text style={styles.dropdownText}>
-                                {getLanguage(language).nativeName}
-                            </Text>
-                            <ChevronDown size={20} color="#888888" />
-                        </Pressable>
-                    </View>
-                </View>
-
-                {/* Found Money & Gifts Section */}
-                <View style={[styles.section, styles.foundMoneySection]}>
-                    <Text style={[styles.sectionTitle, styles.foundMoneyTitle]}>Found Money & Gifts</Text>
-                    <Text style={styles.sectionDescription}>
-                        Add extra cash from gifts or side jobs to your Safe-to-Spend or Savings.
-                    </Text>
-
-                    <Pressable
-                        style={styles.addCashButton}
-                        onPress={() => setAddCashModalVisible(true)}
-                        accessible={true}
-                        accessibilityRole="button"
-                        accessibilityLabel="Add found money or gifts"
-                    >
-                        <Plus size={24} color="#000" style={{ marginRight: 8 }} />
-                        <Text style={styles.addCashButtonText}>Add Cash</Text>
-                    </Pressable>
-                </View>
-
-                {/* Add Cash Modal */}
-                <AddCashModal
-                    visible={addCashModalVisible}
-                    onClose={() => setAddCashModalVisible(false)}
-                    currencySymbol={currencySymbol}
-                    onSuccess={() => {
-                        // Optional: refresh profile or dashboard data if needed
-                        // But dashboard data is in another tab, it will refresh on focus usually
-                    }}
-                />
-
+                {/* SECTION:PRO */}
                 {/* ── Stash Pro Upsell Card (hidden from existing Pro users) ── */}
                 {!viewerIsPro && (
                 <View style={styles.proCard}>
@@ -959,147 +988,63 @@ export default function Profile() {
                 </View>
                 )}
 
-                {/* Pro Waitlist Modal */}
-                {waitlistFeature && (
-                    <ProWaitlistModal
-                        visible={!!waitlistFeature}
-                        onClose={() => setWaitlistFeature(null)}
-                        feature={waitlistFeature}
-                    />
+                {/* Subscription management for Pro/trial users. "Manage" opens
+                    the subscription page directly with no survey; the
+                    cancellation reason survey is gated to the explicit "Cancel
+                    subscription" intent so it never interrupts management. */}
+                {viewerIsPro && (
+                    <>
+                        <Pressable
+                            style={profileStyles.foundMoneyRow}
+                            onPress={() => router.push('/customer-center')}
+                            accessible={true}
+                            accessibilityRole="button"
+                            accessibilityLabel="Manage your Stash Pro subscription"
+                        >
+                            <View style={[cardStyles.iconChip, { backgroundColor: 'rgba(255, 215, 0, 0.14)' }]}>
+                                <CreditCard size={18} color="#FFD700" />
+                            </View>
+                            <View style={{ flex: 1, minWidth: 0 }}>
+                                <Text style={cardStyles.cardTitle}>Stash Pro</Text>
+                                <Text style={cardStyles.cardSummary} numberOfLines={1}>
+                                    Manage or restore your plan
+                                </Text>
+                            </View>
+                            <ChevronRight size={18} color="#6B7280" strokeWidth={2.5} />
+                        </Pressable>
+                        <Pressable
+                            style={styles.cancelSubRow}
+                            onPress={() => router.push({ pathname: '/customer-center', params: { intent: 'cancel' } })}
+                            accessible={true}
+                            accessibilityRole="button"
+                            accessibilityLabel="Cancel your Stash Pro subscription"
+                        >
+                            <Text style={styles.cancelSubText}>Cancel subscription</Text>
+                        </Pressable>
+                    </>
                 )}
+                {/* /SECTION:PRO */}
 
-                {/* Pro Paywall Modal */}
-                <ProPaywallModal
-                    visible={proPaywallVisible}
-                    onClose={() => setProPaywallVisible(false)}
-                />
-
-                {/* Region Modal */}
-                <Modal
-                    visible={regionModalVisible}
-                    transparent
-                    animationType="fade"
-                    onRequestClose={() => setRegionModalVisible(false)}
+                {/* SECTION:INCOME */}
+                <CollapsibleCard
+                    icon={<Banknote size={18} color="#10B981" />}
+                    iconBg="rgba(16, 185, 129, 0.13)"
+                    title="Income"
+                    summary={
+                        isIrregularFrequency(payFrequency)
+                            ? 'Irregular · log income via Add Cash'
+                            : normalizedMonthly > 0
+                                ? <>
+                                    <Text style={profileStyles.summaryAccent}>
+                                        {formatMoney(normalizedMonthly, currencyCode as CurrencyCode)}/mo
+                                    </Text>
+                                    {` · paid ${getOrdinalSuffix(payDay)}`}
+                                </>
+                                : 'Set how often you get paid'
+                    }
+                    expanded={expandedCard === 'income'}
+                    onToggle={() => toggleCard('income')}
                 >
-                    <Pressable
-                        style={styles.modalOverlay}
-                        onPress={() => setRegionModalVisible(false)}
-                        accessible={true}
-                        accessibilityRole="button"
-                        accessibilityLabel="Close modal"
-                    >
-                        <View style={styles.modalContent}>
-                            <Text style={styles.modalTitle}>{t('select_country')}</Text>
-                            <FlatList
-                                data={COUNTRIES}
-                                keyExtractor={(item) => item.value}
-                                renderItem={({ item }) => (
-                                    <Pressable
-                                        style={styles.modalOption}
-                                        onPress={() => {
-                                            setRegion(item.value);
-                                            setCurrencyCode(item.currency.code);
-                                            setCurrencySymbol(item.currency.symbol);
-                                            setRegionModalVisible(false);
-                                        }}
-                                        accessible={true}
-                                        accessibilityRole="button"
-                                        accessibilityLabel={item.label}
-                                    >
-                                        <Text style={styles.modalOptionText}>{item.label}</Text>
-                                        {region === item.value && <Check size={20} color="#10B981" />}
-                                    </Pressable>
-                                )}
-                            />
-                        </View>
-                    </Pressable>
-                </Modal>
-
-                {/* Currency Modal */}
-                <Modal
-                    visible={currencyModalVisible}
-                    transparent
-                    animationType="fade"
-                    onRequestClose={() => setCurrencyModalVisible(false)}
-                >
-                    <Pressable
-                        style={styles.modalOverlay}
-                        onPress={() => setCurrencyModalVisible(false)}
-                        accessible={true}
-                        accessibilityRole="button"
-                        accessibilityLabel="Close modal"
-                    >
-                        <View style={styles.modalContent}>
-                            <Text style={styles.modalTitle}>Select Currency</Text>
-                            <FlatList
-                                data={CURRENCY_LIST}
-                                keyExtractor={(item) => item.code}
-                                renderItem={({ item }) => (
-                                    <Pressable
-                                        style={styles.modalOption}
-                                        onPress={() => handleSelectCurrency(item)}
-                                        accessible={true}
-                                        accessibilityRole="button"
-                                        accessibilityLabel={`${item.name} (${item.symbol})`}
-                                    >
-                                        <Text style={styles.modalOptionText}>{item.name} ({item.symbol})</Text>
-                                        {currencyCode === item.code && <Check size={20} color="#10B981" />}
-                                    </Pressable>
-                                )}
-                            />
-                        </View>
-                    </Pressable>
-                </Modal>
-
-                {/* Language Modal */}
-                <Modal
-                    visible={languageModalVisible}
-                    transparent
-                    animationType="fade"
-                    onRequestClose={() => setLanguageModalVisible(false)}
-                >
-                    <Pressable
-                        style={styles.modalOverlay}
-                        onPress={() => setLanguageModalVisible(false)}
-                        accessible={true}
-                        accessibilityRole="button"
-                        accessibilityLabel="Close modal"
-                    >
-                        <View style={styles.modalContent}>
-                            <Text style={styles.modalTitle}>{t('select_language')}</Text>
-                            <FlatList
-                                data={LANGUAGES}
-                                keyExtractor={(item) => item.code}
-                                renderItem={({ item }) => (
-                                    <Pressable
-                                        style={styles.modalOption}
-                                        onPress={async () => {
-                                            setLanguageModalVisible(false);
-                                            if (item.code !== language) {
-                                                await setLanguage(item.code);
-                                                Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => { });
-                                            }
-                                        }}
-                                        accessible={true}
-                                        accessibilityRole="button"
-                                        accessibilityLabel={item.englishName}
-                                    >
-                                        <Text style={styles.modalOptionText}>{item.nativeName}  ·  {item.englishName}</Text>
-                                        {language === item.code && <Check size={20} color="#10B981" />}
-                                    </Pressable>
-                                )}
-                            />
-                        </View>
-                    </Pressable>
-                </Modal>
-
-                {/* Income Settings Section */}
-                <View style={styles.section}>
-                    <Text style={styles.sectionTitle}>Your Income</Text>
-                    <Text style={styles.sectionDescription}>
-                        Set how often you get paid and the amount
-                    </Text>
-
                     {/* Frequency Selector */}
                     <View style={styles.inputGroup}>
                         <Text style={styles.label}>Pay Frequency</Text>
@@ -1146,29 +1091,46 @@ export default function Profile() {
                         </Pressable>
                     )}
 
-                    {/* Amount Input — label + placeholder change for irregular users */}
-                    <View style={styles.inputGroup}>
-                        <Text style={styles.label}>
-                            {isIrregularFrequency(payFrequency)
-                                ? 'Rough monthly estimate (optional)'
-                                : `Amount per ${payFrequency === 'biweekly' ? 'Pay Period' : payFrequency === 'weekly' ? 'Week' : 'Month'}`}
-                        </Text>
-                        <View style={styles.inputWithPrefix}>
-                            <Text style={styles.prefix}>{currencySymbol}</Text>
-                            <TextInput
-                                style={[styles.input, styles.inputWithPrefixField]}
-                                placeholder={isIrregularFrequency(payFrequency) ? 'e.g. 1200 (or leave blank)' : '0.00'}
-                                placeholderTextColor="#666666"
-                                value={incomeAmount}
-                                onChangeText={setIncomeAmount}
-                                keyboardType="decimal-pad"
-                                returnKeyType="done"
-                                onSubmitEditing={() => Keyboard.dismiss()}
-                                inputAccessoryViewID={Platform.OS === 'ios' ? inputAccessoryViewID : undefined}
-                                accessible={true}
-                                accessibilityLabel="Enter income amount"
-                            />
+                    {/* Amount + Pay day side by side (pay day hidden for irregular) */}
+                    <View style={profileStyles.incomeFieldRow}>
+                        <View style={{ flex: 1 }}>
+                            <Text style={styles.label} numberOfLines={1}>
+                                {isIrregularFrequency(payFrequency)
+                                    ? 'Monthly estimate'
+                                    : `Amount per ${payFrequency === 'biweekly' ? 'Pay Period' : payFrequency === 'weekly' ? 'Week' : 'Month'}`}
+                            </Text>
+                            <View style={styles.inputWithPrefix}>
+                                <Text style={styles.prefix}>{currencySymbol}</Text>
+                                <TextInput
+                                    style={[styles.input, styles.inputWithPrefixField]}
+                                    placeholder={isIrregularFrequency(payFrequency) ? 'optional' : '0.00'}
+                                    placeholderTextColor="#666666"
+                                    value={incomeAmount}
+                                    onChangeText={setIncomeAmount}
+                                    keyboardType="decimal-pad"
+                                    returnKeyType="done"
+                                    onSubmitEditing={() => Keyboard.dismiss()}
+                                    inputAccessoryViewID={Platform.OS === 'ios' ? inputAccessoryViewID : undefined}
+                                    accessible={true}
+                                    accessibilityLabel="Enter income amount"
+                                />
+                            </View>
                         </View>
+                        {!isIrregularFrequency(payFrequency) && (
+                            <View style={{ flex: 1 }}>
+                                <Text style={styles.label}>Pay Day</Text>
+                                <Pressable
+                                    style={styles.dropdown}
+                                    onPress={() => setPayDayModalVisible(true)}
+                                    accessible={true}
+                                    accessibilityRole="button"
+                                    accessibilityLabel="Select pay day"
+                                >
+                                    <Text style={styles.dropdownText}>{getOrdinalSuffix(payDay)}</Text>
+                                    <ChevronDown size={20} color="#9CA3AF" />
+                                </Pressable>
+                            </View>
+                        )}
                     </View>
 
                     {/* Stretch Horizon — only when irregular AND amount blank/zero */}
@@ -1211,28 +1173,6 @@ export default function Profile() {
                         </View>
                     )}
 
-                    {/* Pay Day Selector — hidden for irregular */}
-                    {!isIrregularFrequency(payFrequency) && (
-                        <View style={styles.inputGroup}>
-                            <Text style={styles.label}>Pay Day</Text>
-                            <Pressable
-                                style={styles.dropdown}
-                                onPress={() => setPayDayModalVisible(true)}
-                                accessible={true}
-                                accessibilityRole="button"
-                                accessibilityLabel="Select pay day"
-                            >
-                                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                                    <CalendarIcon size={18} color="#10B981" />
-                                    <Text style={styles.dropdownText}>
-                                        {getOrdinalSuffix(payDay)} of each month
-                                    </Text>
-                                </View>
-                                <ChevronDown size={20} color="#888888" />
-                            </Pressable>
-                        </View>
-                    )}
-
                     {/* Working Days Toggle — hidden for irregular */}
                     {!isIrregularFrequency(payFrequency) && (
                         <View style={styles.toggleRow}>
@@ -1252,10 +1192,9 @@ export default function Profile() {
                         </View>
                     )}
 
-                    {/* Next Payday Display — hidden for irregular */}
+                    {/* Next Payday callout — hidden for irregular */}
                     {!isIrregularFrequency(payFrequency) && (
                         <View style={styles.nextPaydayCard}>
-                            <CalendarIcon size={16} color="#10B981" />
                             <View style={{ flex: 1 }}>
                                 <Text style={styles.nextPaydayLabel}>Next Payday</Text>
                                 <Text style={styles.nextPaydayDate}>
@@ -1263,10 +1202,19 @@ export default function Profile() {
                                         weekday: 'long',
                                         day: 'numeric',
                                         month: 'long',
-                                        year: 'numeric',
                                     })}
                                 </Text>
                             </View>
+                            {normalizedMonthly > 0 ? (
+                                <View style={{ alignItems: 'flex-end' }}>
+                                    <Text style={profileStyles.nextPaydayFreq}>
+                                        {PAY_FREQUENCIES.find((f) => f.value === payFrequency)?.label ?? ''}
+                                    </Text>
+                                    <Text style={profileStyles.nextPaydayAmount}>
+                                        ≈ {formatMoney(normalizedMonthly, currencyCode as CurrencyCode)}
+                                    </Text>
+                                </View>
+                            ) : null}
                         </View>
                     )}
 
@@ -1284,207 +1232,121 @@ export default function Profile() {
                             <Text style={styles.saveButtonText}>Save Income</Text>
                         )}
                     </Pressable>
-                </View>
+                </CollapsibleCard>
+                {/* /SECTION:INCOME */}
 
-                {/* Preferences Section */}
-                <View style={styles.section}>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 8 }}>
-                        <View style={{ backgroundColor: '#10B98115', padding: 6, borderRadius: 8 }}>
-                            <Plus size={18} color="#10B981" />
-                        </View>
-                        <Text style={styles.sectionTitle}>Preferences</Text>
+                {/* SECTION:FOUNDMONEY */}
+                <Pressable
+                    style={profileStyles.foundMoneyRow}
+                    onPress={() => setAddCashModalVisible(true)}
+                    accessible={true}
+                    accessibilityRole="button"
+                    accessibilityLabel="Add found money or gifts"
+                >
+                    <View style={[cardStyles.iconChip, { backgroundColor: 'rgba(251, 191, 36, 0.14)' }]}>
+                        <Gift size={18} color="#FBBF24" />
                     </View>
-
-                    <View style={styles.toggleRow}>
-                        <View style={{ flex: 1 }}>
-                            <Text style={styles.toggleLabel}>Shake to Log Expense</Text>
-                            <Text style={styles.toggleHint}>
-                                Shake your phone to instantly log an expense. Turn off if you don't want notifications when moving your phone.
-                            </Text>
-                        </View>
-                        <Switch
-                            value={shakeToLogEnabled}
-                            onValueChange={handleToggleShake}
-                            trackColor={{ false: '#333333', true: '#10B981' }}
-                            thumbColor={shakeToLogEnabled ? '#FFFFFF' : '#666666'}
-                            accessible={true}
-                            accessibilityRole="switch"
-                            accessibilityLabel="Enable shake gesture to log expenses"
-                        />
+                    <View style={{ flex: 1, minWidth: 0 }}>
+                        <Text style={cardStyles.cardTitle}>Found money & gifts</Text>
+                        <Text style={cardStyles.cardSummary} numberOfLines={1}>
+                            Log a windfall, refund or gift
+                        </Text>
                     </View>
+                    <Text style={profileStyles.foundMoneyAdd}>Add</Text>
+                    <ChevronRight size={18} color="#6B7280" strokeWidth={2.5} />
+                </Pressable>
+                {/* /SECTION:FOUNDMONEY */}
 
-                    <View style={styles.toggleRow}>
-                        <View style={{ flex: 1 }}>
-                            <Text style={styles.toggleLabel}>Biometric Lock (Face ID / Touch ID)</Text>
-                            <Text style={styles.toggleHint}>
-                                Require Face ID or Touch ID to open Stash AI. Turn off if you'd rather skip the prompt on launch.
-                            </Text>
-                        </View>
-                        <Switch
-                            value={biometricLockEnabled}
-                            onValueChange={handleToggleBiometric}
-                            trackColor={{ false: '#333333', true: '#10B981' }}
-                            thumbColor={biometricLockEnabled ? '#FFFFFF' : '#666666'}
-                            accessible={true}
-                            accessibilityRole="switch"
-                            accessibilityLabel="Enable biometric lock"
-                        />
-                    </View>
-
-                    <Pressable
-                        style={styles.siriShortcutCard}
-                        onPress={() => setSiriSheetOpen(true)}
-                        accessible={true}
-                        accessibilityRole="button"
-                        accessibilityLabel="Set up Siri Shortcut for Quick Expense or Quick Subscription"
-                    >
-                        <Text style={styles.siriShortcutEmoji}>🎙️</Text>
-                        <View style={{ flex: 1 }}>
-                            <Text style={styles.siriShortcutTitle}>Siri Shortcuts</Text>
-                            <Text style={styles.siriShortcutHint}>
-                                Set up "Hey Siri, log expense" or "Hey Siri, add subscription" — works even when the app is closed.
-                            </Text>
-                        </View>
-                    </Pressable>
-
-                    <Pressable
-                        style={styles.siriShortcutCard}
-                        onPress={async () => {
-                            if (!user?.id) return;
-                            await resetAllNudges(user.id);
-                            Alert.alert(
-                                'Tips reset',
-                                'All in-app feature tips will show again the next time you visit those screens.',
-                            );
-                        }}
-                        accessible={true}
-                        accessibilityRole="button"
-                        accessibilityLabel="Reset feature tips"
-                    >
-                        <Text style={styles.siriShortcutEmoji}>💡</Text>
-                        <View style={{ flex: 1 }}>
-                            <Text style={styles.siriShortcutTitle}>Reset feature tips</Text>
-                            <Text style={styles.siriShortcutHint}>
-                                Show the dismissed in-app tips again — useful if you want to rediscover hidden features.
-                            </Text>
-                        </View>
-                    </Pressable>
-
-                    <Pressable
-                        style={styles.siriShortcutCard}
-                        onPress={() => router.push('/connected-accounts')}
-                        accessible={true}
-                        accessibilityRole="button"
-                        accessibilityLabel="Manage connected bank accounts"
-                    >
-                        <Text style={styles.siriShortcutEmoji}>🏦</Text>
-                        <View style={{ flex: 1 }}>
-                            <Text style={styles.siriShortcutTitle}>Connected Accounts</Text>
-                            <Text style={styles.siriShortcutHint}>
-                                Link your UK banks via TrueLayer to auto-sync balances and transactions. Pro only.
-                            </Text>
-                        </View>
-                    </Pressable>
-
-                    <Pressable
-                        style={styles.siriShortcutCard}
-                        onPress={() => router.push('/split-bill')}
-                        accessible={true}
-                        accessibilityRole="button"
-                        accessibilityLabel="Open split bills"
-                    >
-                        <Text style={styles.siriShortcutEmoji}>🧾</Text>
-                        <View style={{ flex: 1 }}>
-                            <Text style={styles.siriShortcutTitle}>Split Bills</Text>
-                            <Text style={styles.siriShortcutHint}>
-                                Split a dinner, rent, or trip across friends. Pay via bank transfer or mark cash.
-                            </Text>
-                        </View>
-                    </Pressable>
-
-                    <Pressable
-                        style={styles.siriShortcutCard}
-                        onPress={() => router.push('/transaction-rules')}
-                        accessible={true}
-                        accessibilityRole="button"
-                        accessibilityLabel="Manage categorisation rules"
-                    >
-                        <Text style={styles.siriShortcutEmoji}>🏷️</Text>
-                        <View style={{ flex: 1 }}>
-                            <Text style={styles.siriShortcutTitle}>Categorisation Rules</Text>
-                            <Text style={styles.siriShortcutHint}>
-                                Auto-categorise new transactions by merchant. e.g. anything starting with "Starbucks" → Food.
-                            </Text>
-                        </View>
-                    </Pressable>
-
-                    <Pressable
-                        style={styles.siriShortcutCard}
-                        onPress={() => router.push('/obligations')}
-                        accessible={true}
-                        accessibilityRole="button"
-                        accessibilityLabel="Manage bills and obligations"
-                    >
-                        <Text style={styles.siriShortcutEmoji}>📅</Text>
-                        <View style={{ flex: 1 }}>
-                            <Text style={styles.siriShortcutTitle}>Bills & Obligations</Text>
-                            <Text style={styles.siriShortcutHint}>
-                                Track annual bills + auto-create sinking-fund pots so a £600 insurance hit never wrecks safe-to-spend.
-                            </Text>
-                        </View>
-                    </Pressable>
-
-                    {regionResolved && isUk && (
+                {/* SECTION:REGION */}
+                <CollapsibleCard
+                    icon={<Globe size={18} color="#9CA3AF" />}
+                    iconBg="#16202E"
+                    title="Region & language"
+                    summary={`${countryByValue(region)?.label || region || t('select_country')} · ${currencySymbol} ${currencyCode || '—'} · ${getLanguage(language).nativeName}`}
+                    expanded={expandedCard === 'region'}
+                    onToggle={() => toggleCard('region')}
+                >
+                    {/* Country Dropdown */}
+                    <View style={styles.inputGroup}>
+                        <Text style={styles.label}>{t('label_country')}</Text>
                         <Pressable
-                            style={styles.siriShortcutCard}
-                            onPress={() => router.push('/uk-tax')}
+                            style={styles.dropdown}
+                            onPress={() => setRegionModalVisible(true)}
                             accessible={true}
                             accessibilityRole="button"
-                            accessibilityLabel="Open UK tax calculator"
+                            accessibilityLabel={t('select_country')}
                         >
-                            <Text style={styles.siriShortcutEmoji}>🇬🇧</Text>
-                            <View style={{ flex: 1 }}>
-                                <Text style={styles.siriShortcutTitle}>UK Tax Calculator</Text>
-                                <Text style={styles.siriShortcutHint}>
-                                    Estimate your take-home from gross income — Income Tax, NI, student loan, 2025/26 bands.
-                                </Text>
-                            </View>
+                            <Text style={region ? styles.dropdownText : styles.dropdownPlaceholder}>
+                                {countryByValue(region)?.label || region || t('select_country')}
+                            </Text>
+                            <ChevronDown size={20} color="#9CA3AF" />
                         </Pressable>
-                    )}
+                    </View>
 
-                    {regionResolved && !isUk && (taxJurisdiction.kind === 'single' || taxJurisdiction.kind === 'europe') && (
+                    {/* Currency Dropdown */}
+                    <View style={styles.inputGroup}>
+                        <Text style={styles.label}>Currency</Text>
                         <Pressable
-                            style={styles.siriShortcutCard}
-                            onPress={() => router.push('/region-tax')}
+                            style={styles.dropdown}
+                            onPress={() => setCurrencyModalVisible(true)}
                             accessible={true}
                             accessibilityRole="button"
-                            accessibilityLabel={`Open ${taxJurisdiction.model.name} tax calculator`}
+                            accessibilityLabel="Select currency"
                         >
-                            <Text style={styles.siriShortcutEmoji}>{taxJurisdiction.model.flag}</Text>
-                            <View style={{ flex: 1 }}>
-                                <Text style={styles.siriShortcutTitle}>{taxJurisdiction.model.name} Tax Calculator</Text>
-                                <Text style={styles.siriShortcutHint}>
-                                    {taxJurisdiction.model.noPersonalIncomeTax
-                                        ? `${taxJurisdiction.model.name} levies no personal income tax — see the official sources.`
-                                        : `Estimate take-home from gross income — income tax, social contributions, ${taxJurisdiction.model.taxYearLabel} figures.`}
-                                </Text>
-                            </View>
+                            <Text style={currencyCode ? styles.dropdownText : styles.dropdownPlaceholder}>
+                                {selectedCurrency ? `${selectedCurrency.name} (${selectedCurrency.symbol})` : 'Select currency'}
+                            </Text>
+                            <ChevronDown size={20} color="#9CA3AF" />
                         </Pressable>
-                    )}
-                </View>
-
-                {/* Notifications — Card payment reminders */}
-                <View style={styles.section}>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 8 }}>
-                        <View style={{ backgroundColor: '#10B98115', padding: 6, borderRadius: 8 }}>
-                            <Bell size={18} color="#10B981" />
-                        </View>
-                        <Text style={styles.sectionTitle}>Notifications</Text>
                     </View>
-                    <Text style={styles.sectionDescription}>
-                        Choose when we remind you about upcoming credit card payments.
-                    </Text>
 
+                    {/* Language Dropdown */}
+                    <View style={styles.inputGroup}>
+                        <Text style={styles.label}>{t('language_settings_title')}</Text>
+                        <Pressable
+                            style={styles.dropdown}
+                            onPress={() => setLanguageModalVisible(true)}
+                            accessible={true}
+                            accessibilityRole="button"
+                            accessibilityLabel={t('select_language')}
+                        >
+                            <Text style={styles.dropdownText}>
+                                {getLanguage(language).nativeName}
+                            </Text>
+                            <ChevronDown size={20} color="#9CA3AF" />
+                        </Pressable>
+                    </View>
+
+                    <Pressable
+                        style={[styles.saveButton, savingRegional && styles.buttonDisabled]}
+                        onPress={handleSaveRegionalSettings}
+                        disabled={savingRegional}
+                        accessible={true}
+                        accessibilityRole="button"
+                        accessibilityLabel={t('save_country_settings')}
+                    >
+                        {savingRegional ? (
+                            <ActivityIndicator color="#000000" />
+                        ) : (
+                            <Text style={styles.saveButtonText}>{t('save_country_settings')}</Text>
+                        )}
+                    </Pressable>
+                </CollapsibleCard>
+                {/* /SECTION:REGION */}
+
+                {/* SECTION:NOTIFS */}
+                <CollapsibleCard
+                    icon={<Bell size={18} color="#10B981" />}
+                    iconBg="rgba(16, 185, 129, 0.13)"
+                    title="Notifications"
+                    summary={
+                        notifyCardDue
+                            ? `Reminders on · ${[...cardDueLeadDays].map((d) => (d === 0 ? '0' : d)).join('/')}-day · alert at ${cardUtilizationThreshold}%`
+                            : 'Card payment reminders off'
+                    }
+                    expanded={expandedCard === 'notifications'}
+                    onToggle={() => toggleCard('notifications')}
+                >
                     <View
                         style={[
                             styles.toggleRow,
@@ -1738,16 +1600,217 @@ export default function Profile() {
                             <Text style={styles.inlineErrorToastText}>{cardPrefsError}</Text>
                         </View>
                     ) : null}
-                </View>
+                </CollapsibleCard>
+                {/* /SECTION:NOTIFS */}
 
-                {/* Export Section */}
-                <View style={styles.section}>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 8 }}>
-                        <View style={{ backgroundColor: '#10B98115', padding: 6, borderRadius: 8 }}>
-                            <Download size={18} color="#10B981" />
+                {/* SECTION:MONEYTOOLS */}
+                <CollapsibleCard
+                    icon={<Landmark size={18} color="#9CA3AF" />}
+                    iconBg="#16202E"
+                    title="Money tools"
+                    summary="Banks · split bills · rules · tax"
+                    expanded={expandedCard === 'moneytools'}
+                    onToggle={() => toggleCard('moneytools')}
+                >
+                    <Pressable
+                        style={[styles.siriShortcutCard, { marginTop: 0 }]}
+                        onPress={() => router.push('/connected-accounts')}
+                        accessible={true}
+                        accessibilityRole="button"
+                        accessibilityLabel="Manage connected bank accounts"
+                    >
+                        <Text style={styles.siriShortcutEmoji}>🏦</Text>
+                        <View style={{ flex: 1 }}>
+                            <Text style={styles.siriShortcutTitle}>Connected Accounts</Text>
+                            <Text style={styles.siriShortcutHint}>
+                                Link your UK banks via TrueLayer to auto-sync balances and transactions. Pro only.
+                            </Text>
                         </View>
-                        <Text style={styles.sectionTitle}>Export Data</Text>
+                    </Pressable>
+
+                    <Pressable
+                        style={styles.siriShortcutCard}
+                        onPress={() => router.push('/split-bill')}
+                        accessible={true}
+                        accessibilityRole="button"
+                        accessibilityLabel="Open split bills"
+                    >
+                        <Text style={styles.siriShortcutEmoji}>🧾</Text>
+                        <View style={{ flex: 1 }}>
+                            <Text style={styles.siriShortcutTitle}>Split Bills</Text>
+                            <Text style={styles.siriShortcutHint}>
+                                Split a dinner, rent, or trip across friends. Pay via bank transfer or mark cash.
+                            </Text>
+                        </View>
+                    </Pressable>
+
+                    <Pressable
+                        style={styles.siriShortcutCard}
+                        onPress={() => router.push('/transaction-rules')}
+                        accessible={true}
+                        accessibilityRole="button"
+                        accessibilityLabel="Manage categorisation rules"
+                    >
+                        <Text style={styles.siriShortcutEmoji}>🏷️</Text>
+                        <View style={{ flex: 1 }}>
+                            <Text style={styles.siriShortcutTitle}>Categorisation Rules</Text>
+                            <Text style={styles.siriShortcutHint}>
+                                Auto-categorise new transactions by merchant. e.g. anything starting with "Starbucks" → Food.
+                            </Text>
+                        </View>
+                    </Pressable>
+
+                    <Pressable
+                        style={styles.siriShortcutCard}
+                        onPress={() => router.push('/obligations')}
+                        accessible={true}
+                        accessibilityRole="button"
+                        accessibilityLabel="Manage bills and obligations"
+                    >
+                        <Text style={styles.siriShortcutEmoji}>📅</Text>
+                        <View style={{ flex: 1 }}>
+                            <Text style={styles.siriShortcutTitle}>Bills & Obligations</Text>
+                            <Text style={styles.siriShortcutHint}>
+                                Track annual bills + auto-create sinking-fund pots so a £600 insurance hit never wrecks safe-to-spend.
+                            </Text>
+                        </View>
+                    </Pressable>
+
+                    {regionResolved && isUk && (
+                        <Pressable
+                            style={styles.siriShortcutCard}
+                            onPress={() => router.push('/uk-tax')}
+                            accessible={true}
+                            accessibilityRole="button"
+                            accessibilityLabel="Open UK tax calculator"
+                        >
+                            <Text style={styles.siriShortcutEmoji}>🇬🇧</Text>
+                            <View style={{ flex: 1 }}>
+                                <Text style={styles.siriShortcutTitle}>UK Tax Calculator</Text>
+                                <Text style={styles.siriShortcutHint}>
+                                    Estimate your take-home from gross income — Income Tax, NI, student loan, 2025/26 bands.
+                                </Text>
+                            </View>
+                        </Pressable>
+                    )}
+
+                    {regionResolved && !isUk && (taxJurisdiction.kind === 'single' || taxJurisdiction.kind === 'europe') && (
+                        <Pressable
+                            style={styles.siriShortcutCard}
+                            onPress={() => router.push('/region-tax')}
+                            accessible={true}
+                            accessibilityRole="button"
+                            accessibilityLabel={`Open ${taxJurisdiction.model.name} tax calculator`}
+                        >
+                            <Text style={styles.siriShortcutEmoji}>{taxJurisdiction.model.flag}</Text>
+                            <View style={{ flex: 1 }}>
+                                <Text style={styles.siriShortcutTitle}>{taxJurisdiction.model.name} Tax Calculator</Text>
+                                <Text style={styles.siriShortcutHint}>
+                                    {taxJurisdiction.model.noPersonalIncomeTax
+                                        ? `${taxJurisdiction.model.name} levies no personal income tax — see the official sources.`
+                                        : `Estimate take-home from gross income — income tax, social contributions, ${taxJurisdiction.model.taxYearLabel} figures.`}
+                                </Text>
+                            </View>
+                        </Pressable>
+                    )}
+                </CollapsibleCard>
+                {/* /SECTION:MONEYTOOLS */}
+
+                {/* SECTION:APPSETTINGS */}
+                <CollapsibleCard
+                    icon={<Settings2 size={18} color="#9CA3AF" />}
+                    iconBg="#16202E"
+                    title="App settings"
+                    summary={`Shake-to-log ${shakeToLogEnabled ? 'on' : 'off'} · Face ID ${biometricLockEnabled ? 'on' : 'off'} · Siri`}
+                    expanded={expandedCard === 'appsettings'}
+                    onToggle={() => toggleCard('appsettings')}
+                >
+                    <View style={styles.toggleRow}>
+                        <View style={{ flex: 1 }}>
+                            <Text style={styles.toggleLabel}>Shake to Log Expense</Text>
+                            <Text style={styles.toggleHint}>
+                                Shake your phone to instantly log an expense. Turn off if you don't want notifications when moving your phone.
+                            </Text>
+                        </View>
+                        <Switch
+                            value={shakeToLogEnabled}
+                            onValueChange={handleToggleShake}
+                            trackColor={{ false: '#333333', true: '#10B981' }}
+                            thumbColor={shakeToLogEnabled ? '#FFFFFF' : '#666666'}
+                            accessible={true}
+                            accessibilityRole="switch"
+                            accessibilityLabel="Enable shake gesture to log expenses"
+                        />
                     </View>
+
+                    <View style={styles.toggleRow}>
+                        <View style={{ flex: 1 }}>
+                            <Text style={styles.toggleLabel}>Biometric Lock (Face ID / Touch ID)</Text>
+                            <Text style={styles.toggleHint}>
+                                Require Face ID or Touch ID to open Stash AI. Turn off if you'd rather skip the prompt on launch.
+                            </Text>
+                        </View>
+                        <Switch
+                            value={biometricLockEnabled}
+                            onValueChange={handleToggleBiometric}
+                            trackColor={{ false: '#333333', true: '#10B981' }}
+                            thumbColor={biometricLockEnabled ? '#FFFFFF' : '#666666'}
+                            accessible={true}
+                            accessibilityRole="switch"
+                            accessibilityLabel="Enable biometric lock"
+                        />
+                    </View>
+
+                    <Pressable
+                        style={styles.siriShortcutCard}
+                        onPress={() => setSiriSheetOpen(true)}
+                        accessible={true}
+                        accessibilityRole="button"
+                        accessibilityLabel="Set up Siri Shortcut for Quick Expense or Quick Subscription"
+                    >
+                        <Text style={styles.siriShortcutEmoji}>🎙️</Text>
+                        <View style={{ flex: 1 }}>
+                            <Text style={styles.siriShortcutTitle}>Siri Shortcuts</Text>
+                            <Text style={styles.siriShortcutHint}>
+                                Set up "Hey Siri, log expense" or "Hey Siri, add subscription" — works even when the app is closed.
+                            </Text>
+                        </View>
+                    </Pressable>
+
+                    <Pressable
+                        style={styles.siriShortcutCard}
+                        onPress={async () => {
+                            if (!user?.id) return;
+                            await resetAllNudges(user.id);
+                            Alert.alert(
+                                'Tips reset',
+                                'All in-app feature tips will show again the next time you visit those screens.',
+                            );
+                        }}
+                        accessible={true}
+                        accessibilityRole="button"
+                        accessibilityLabel="Reset feature tips"
+                    >
+                        <Text style={styles.siriShortcutEmoji}>💡</Text>
+                        <View style={{ flex: 1 }}>
+                            <Text style={styles.siriShortcutTitle}>Reset feature tips</Text>
+                            <Text style={styles.siriShortcutHint}>
+                                Show the dismissed in-app tips again — useful if you want to rediscover hidden features.
+                            </Text>
+                        </View>
+                    </Pressable>
+                </CollapsibleCard>
+                {/* /SECTION:APPSETTINGS */}
+
+                {/* SECTION:EXPORT */}
+                <CollapsibleCard
+                    icon={<Download size={18} color="#9CA3AF" />}
+                    iconBg="#16202E"
+                    title="Export & about"
+                    summary="PDF export · feedback · privacy · terms"
+                    expanded={expandedCard === 'export'}
+                    onToggle={() => toggleCard('export')}
+                >
                     <Text style={styles.sectionDescription}>
                         Download your transactions as a branded PDF report.
                     </Text>
@@ -1768,40 +1831,20 @@ export default function Profile() {
                         <Download size={16} color="#000" />
                         <Text style={styles.exportButtonText}>Export Transactions</Text>
                     </Pressable>
-                </View>
 
-                <ExportModal
-                    visible={exportModalVisible}
-                    onClose={() => setExportModalVisible(false)}
-                    currencySymbol={currencySymbol}
-                />
-
-                <SiriShortcutSetupSheet
-                    visible={siriSheetOpen}
-                    onClose={() => setSiriSheetOpen(false)}
-                />
-
-                {/* Got Feedback? Card */}
-                <Pressable
-                    style={styles.feedbackCard}
-                    onPress={() => Linking.openURL(LEGAL_URLS.support)}
-                    accessible={true}
-                    accessibilityRole="button"
-                    accessibilityLabel="Send feedback email to support@astraai.co.uk"
-                >
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-                        <View style={{ backgroundColor: '#10B98115', padding: 8, borderRadius: 10 }}>
-                            <MessageCircle size={20} color="#10B981" />
-                        </View>
-                        <View style={{ flex: 1 }}>
-                            <Text style={styles.feedbackTitle}>Got Feedback?</Text>
-                            <Text style={styles.feedbackSub}>Tap to email us at support@astraai.co.uk</Text>
-                        </View>
-                    </View>
-                </Pressable>
-
-                {/* Legal Links */}
-                <View style={styles.legalSection}>
+                    {/* Feedback */}
+                    <Pressable
+                        style={styles.legalRow}
+                        onPress={() => Linking.openURL(LEGAL_URLS.support)}
+                        accessible={true}
+                        accessibilityRole="button"
+                        accessibilityLabel="Send feedback email to support@astraai.co.uk"
+                    >
+                        <MessageCircle size={16} color="#9CA3AF" />
+                        <Text style={styles.legalText}>Got feedback? Email us</Text>
+                        <ExternalLink size={14} color="#6B7280" />
+                    </Pressable>
+                    <View style={styles.legalDivider} />
                     <Pressable
                         style={styles.legalRow}
                         onPress={() => Linking.openURL(LEGAL_URLS.privacy)}
@@ -1811,7 +1854,7 @@ export default function Profile() {
                     >
                         <Shield size={16} color="#9CA3AF" />
                         <Text style={styles.legalText}>Privacy Policy</Text>
-                        <ExternalLink size={14} color="#666" />
+                        <ExternalLink size={14} color="#6B7280" />
                     </Pressable>
                     <View style={styles.legalDivider} />
                     <Pressable
@@ -1823,45 +1866,169 @@ export default function Profile() {
                     >
                         <Shield size={16} color="#9CA3AF" />
                         <Text style={styles.legalText}>Terms of Service</Text>
-                        <ExternalLink size={14} color="#666" />
+                        <ExternalLink size={14} color="#6B7280" />
                     </Pressable>
-                </View>
+                </CollapsibleCard>
+                {/* /SECTION:EXPORT */}
 
-                {/* Subscription management (Pro/trial users only — non-Pro users see
-                    the "Manage Subscription" button inside the upsell card above).
-                    "Manage" opens the subscription page directly with no survey;
-                    the cancellation reason survey is gated to the explicit "Cancel
-                    subscription" intent so it never interrupts plain management. */}
-                {viewerIsPro && (
-                    <>
-                        <Pressable
-                            style={styles.feedbackCard}
-                            onPress={() => router.push('/customer-center')}
-                            accessible={true}
-                            accessibilityRole="button"
-                            accessibilityLabel="Manage your Stash Pro subscription"
-                        >
-                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-                                <View style={{ backgroundColor: '#10B98115', padding: 8, borderRadius: 10 }}>
-                                    <CreditCard size={20} color="#10B981" />
-                                </View>
-                                <View style={{ flex: 1 }}>
-                                    <Text style={styles.feedbackTitle}>Manage Subscription</Text>
-                                    <Text style={styles.feedbackSub}>Update or restore your Stash Pro plan</Text>
-                                </View>
-                            </View>
-                        </Pressable>
-                        <Pressable
-                            style={styles.cancelSubRow}
-                            onPress={() => router.push({ pathname: '/customer-center', params: { intent: 'cancel' } })}
-                            accessible={true}
-                            accessibilityRole="button"
-                            accessibilityLabel="Cancel your Stash Pro subscription"
-                        >
-                            <Text style={styles.cancelSubText}>Cancel subscription</Text>
-                        </Pressable>
-                    </>
+
+                {/* Add Cash Modal */}
+                <AddCashModal
+                    visible={addCashModalVisible}
+                    onClose={() => setAddCashModalVisible(false)}
+                    currencySymbol={currencySymbol}
+                    onSuccess={() => {
+                        // Optional: refresh profile or dashboard data if needed
+                        // But dashboard data is in another tab, it will refresh on focus usually
+                    }}
+                />
+
+
+                {/* Pro Waitlist Modal */}
+                {waitlistFeature && (
+                    <ProWaitlistModal
+                        visible={!!waitlistFeature}
+                        onClose={() => setWaitlistFeature(null)}
+                        feature={waitlistFeature}
+                    />
                 )}
+
+                {/* Pro Paywall Modal */}
+                <ProPaywallModal
+                    visible={proPaywallVisible}
+                    onClose={() => setProPaywallVisible(false)}
+                />
+
+                {/* Region Modal */}
+                <Modal
+                    visible={regionModalVisible}
+                    transparent
+                    animationType="fade"
+                    onRequestClose={() => setRegionModalVisible(false)}
+                >
+                    <Pressable
+                        style={styles.modalOverlay}
+                        onPress={() => setRegionModalVisible(false)}
+                        accessible={true}
+                        accessibilityRole="button"
+                        accessibilityLabel="Close modal"
+                    >
+                        <View style={styles.modalContent}>
+                            <Text style={styles.modalTitle}>{t('select_country')}</Text>
+                            <FlatList
+                                data={COUNTRIES}
+                                keyExtractor={(item) => item.value}
+                                renderItem={({ item }) => (
+                                    <Pressable
+                                        style={styles.modalOption}
+                                        onPress={() => {
+                                            setRegion(item.value);
+                                            setCurrencyCode(item.currency.code);
+                                            setCurrencySymbol(item.currency.symbol);
+                                            setRegionModalVisible(false);
+                                        }}
+                                        accessible={true}
+                                        accessibilityRole="button"
+                                        accessibilityLabel={item.label}
+                                    >
+                                        <Text style={styles.modalOptionText}>{item.label}</Text>
+                                        {region === item.value && <Check size={20} color="#10B981" />}
+                                    </Pressable>
+                                )}
+                            />
+                        </View>
+                    </Pressable>
+                </Modal>
+
+                {/* Currency Modal */}
+                <Modal
+                    visible={currencyModalVisible}
+                    transparent
+                    animationType="fade"
+                    onRequestClose={() => setCurrencyModalVisible(false)}
+                >
+                    <Pressable
+                        style={styles.modalOverlay}
+                        onPress={() => setCurrencyModalVisible(false)}
+                        accessible={true}
+                        accessibilityRole="button"
+                        accessibilityLabel="Close modal"
+                    >
+                        <View style={styles.modalContent}>
+                            <Text style={styles.modalTitle}>Select Currency</Text>
+                            <FlatList
+                                data={CURRENCY_LIST}
+                                keyExtractor={(item) => item.code}
+                                renderItem={({ item }) => (
+                                    <Pressable
+                                        style={styles.modalOption}
+                                        onPress={() => handleSelectCurrency(item)}
+                                        accessible={true}
+                                        accessibilityRole="button"
+                                        accessibilityLabel={`${item.name} (${item.symbol})`}
+                                    >
+                                        <Text style={styles.modalOptionText}>{item.name} ({item.symbol})</Text>
+                                        {currencyCode === item.code && <Check size={20} color="#10B981" />}
+                                    </Pressable>
+                                )}
+                            />
+                        </View>
+                    </Pressable>
+                </Modal>
+
+                {/* Language Modal */}
+                <Modal
+                    visible={languageModalVisible}
+                    transparent
+                    animationType="fade"
+                    onRequestClose={() => setLanguageModalVisible(false)}
+                >
+                    <Pressable
+                        style={styles.modalOverlay}
+                        onPress={() => setLanguageModalVisible(false)}
+                        accessible={true}
+                        accessibilityRole="button"
+                        accessibilityLabel="Close modal"
+                    >
+                        <View style={styles.modalContent}>
+                            <Text style={styles.modalTitle}>{t('select_language')}</Text>
+                            <FlatList
+                                data={LANGUAGES}
+                                keyExtractor={(item) => item.code}
+                                renderItem={({ item }) => (
+                                    <Pressable
+                                        style={styles.modalOption}
+                                        onPress={async () => {
+                                            setLanguageModalVisible(false);
+                                            if (item.code !== language) {
+                                                await setLanguage(item.code);
+                                                Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => { });
+                                            }
+                                        }}
+                                        accessible={true}
+                                        accessibilityRole="button"
+                                        accessibilityLabel={item.englishName}
+                                    >
+                                        <Text style={styles.modalOptionText}>{item.nativeName}  ·  {item.englishName}</Text>
+                                        {language === item.code && <Check size={20} color="#10B981" />}
+                                    </Pressable>
+                                )}
+                            />
+                        </View>
+                    </Pressable>
+                </Modal>
+
+
+                <ExportModal
+                    visible={exportModalVisible}
+                    onClose={() => setExportModalVisible(false)}
+                    currencySymbol={currencySymbol}
+                />
+
+                <SiriShortcutSetupSheet
+                    visible={siriSheetOpen}
+                    onClose={() => setSiriSheetOpen(false)}
+                />
 
                 {/* Logout Section */}
                 <View style={styles.logoutSection}>
@@ -1994,73 +2161,144 @@ export default function Profile() {
                 cooldownUnlocksAt={nicknameCooldownUnlocksAt}
             />
 
+            <ShareProfileSheet
+                visible={shareSheetVisible}
+                onClose={() => setShareSheetVisible(false)}
+                data={shareCardData}
+                username={username}
+                nickname={nickname}
+            />
+
             <KeyboardDoneBar nativeID={inputAccessoryViewID} />
         </KeyboardAvoidingView>
     );
 }
 
 const profileStyles = StyleSheet.create({
-    avatarBlock: {
-        alignItems: 'center',
-        marginTop: 4,
-        marginBottom: 28,
+    pageTitle: {
+        marginTop: 16,
+        marginBottom: 16,
     },
-    displayNameRow: {
+    // Identity card — always-expanded horizontal row.
+    identityCard: {
         flexDirection: 'row',
         alignItems: 'center',
-        justifyContent: 'center',
-        marginTop: 12,
-        maxWidth: '100%',
+        gap: 14,
+        backgroundColor: '#1F2937',
+        borderWidth: 1,
+        borderColor: '#374151',
+        borderRadius: 18,
+        padding: 16,
+        marginBottom: 12,
     },
-    displayNameText: {
+    identityNameRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        flexWrap: 'wrap',
+    },
+    identityName: {
         flexShrink: 1,
         fontSize: 20,
+        fontWeight: '700',
         color: '#FFFFFF',
         fontFamily: 'Inter_700Bold',
     },
-    headerRow: {
-        flexDirection: 'row',
-        alignItems: 'flex-start',
-        gap: 12,
-        marginTop: 20,
-        marginBottom: 28,
-    },
-    // 44x44 hits Apple HIG min touch target; marginTop:6 visually aligns the
-    // glyph with the 32pt title baseline (title cap-height starts ~6px down).
-    shareIconBtn: {
-        width: 44,
-        height: 44,
-        borderRadius: 22,
-        backgroundColor: '#1F2937',
-        borderWidth: 1,
-        borderColor: '#10B981',
-        alignItems: 'center',
-        justifyContent: 'center',
-        marginTop: 6,
-    },
-    usernameRow: {
+    identityHandleRow: {
         flexDirection: 'row',
         alignItems: 'center',
-        gap: 12,
-        paddingVertical: 14,
+        gap: 5,
+        marginTop: 3,
     },
-    // Hairline divider between sibling rows inside a section card.
-    usernameRowDivider: {
-        borderTopWidth: StyleSheet.hairlineWidth,
-        borderTopColor: 'rgba(255, 255, 255, 0.06)',
-    },
-    usernameValue: {
-        fontSize: 16,
-        color: '#10B981',
-        fontFamily: 'Inter_600SemiBold',
-    },
-    nicknamePlaceholder: {
-        color: '#6B7280',
+    identityHandle: {
+        fontSize: 13.5,
+        color: '#9CA3AF',
         fontFamily: 'Inter_400Regular',
     },
-    usernameChevron: {
-        fontSize: 22,
+    identityHandleDot: {
+        fontSize: 13.5,
+        color: '#6B7280',
+    },
+    identityHandleFaint: {
+        color: '#6B7280',
+        fontStyle: 'italic',
+    },
+    shareIconBtn: {
+        width: 38,
+        height: 38,
+        borderRadius: 19,
+        backgroundColor: '#16202E',
+        borderWidth: 1,
+        borderColor: '#374151',
+        alignItems: 'center',
+        justifyContent: 'center',
+        flexShrink: 0,
+    },
+    // Mini badge strip inside the collapsed Achievements card.
+    miniBadgeRow: {
+        flexDirection: 'row',
+        gap: 7,
+        marginTop: 13,
+    },
+    miniBadge: {
+        width: 30,
+        height: 30,
+        borderRadius: 999,
+        alignItems: 'center',
+        justifyContent: 'center',
+        borderWidth: 1.5,
+    },
+    miniBadgeOn: {
+        backgroundColor: 'rgba(255, 215, 0, 0.14)',
+        borderColor: 'rgba(255, 215, 0, 0.45)',
+    },
+    miniBadgeOff: {
+        backgroundColor: '#16202E',
+        borderColor: '#374151',
+    },
+    miniBadgeEmoji: {
+        fontSize: 13,
+    },
+    // Found money — action row card with an amber "Add" tag.
+    foundMoneyRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 13,
+        backgroundColor: '#1F2937',
+        borderWidth: 1,
+        borderColor: '#374151',
+        borderRadius: 16,
+        padding: 16,
+        marginBottom: 12,
+    },
+    foundMoneyAdd: {
+        color: '#FBBF24',
+        fontSize: 13,
+        fontWeight: '700',
+        fontFamily: 'Inter_700Bold',
+        marginRight: 2,
+    },
+    // Income card internals.
+    summaryAccent: {
+        color: '#10B981',
+        fontWeight: '700',
+        fontFamily: 'Inter_700Bold',
+    },
+    incomeFieldRow: {
+        flexDirection: 'row',
+        gap: 10,
+        marginBottom: 20,
+    },
+    nextPaydayFreq: {
+        fontSize: 11,
         color: '#9CA3AF',
+        fontFamily: 'Inter_400Regular',
+    },
+    nextPaydayAmount: {
+        fontSize: 16,
+        fontWeight: '700',
+        color: '#FFFFFF',
+        fontFamily: 'Inter_700Bold',
+        marginTop: 2,
     },
 });
 
@@ -2073,38 +2311,16 @@ const styles = StyleSheet.create({
         padding: 20,
         paddingBottom: 40,
     },
-    header: {
-        marginBottom: 32,
-        marginTop: 20,
-    },
     title: {
         fontSize: 32,
         fontWeight: '700',
         color: '#FFFFFF',
         fontFamily: 'Inter_700Bold',
     },
-    subtitle: {
-        fontSize: 16,
-        color: '#666666',
-        marginTop: 8,
-        fontFamily: 'Inter_400Regular',
-    },
-    section: {
-        backgroundColor: '#1F2937',
-        borderRadius: 16,
-        padding: 20,
-        marginBottom: 24,
-    },
-    sectionTitle: {
-        fontSize: 20,
-        fontWeight: '700',
-        color: '#FFFFFF',
-        marginBottom: 8,
-        fontFamily: 'Inter_700Bold',
-    },
+    // Icon + title header used by every section so they all read the same.
     sectionDescription: {
         fontSize: 14,
-        color: '#999999',
+        color: '#9CA3AF',
         marginBottom: 24,
         fontFamily: 'Inter_400Regular',
     },
@@ -2180,29 +2396,6 @@ const styles = StyleSheet.create({
         color: '#000000',
         fontFamily: 'Inter_700Bold',
     },
-    feedbackCard: {
-        backgroundColor: '#1F2937',
-        borderRadius: 16,
-        padding: 20,
-        marginBottom: 24,
-        borderWidth: 1,
-        borderColor: '#10B98130',
-    },
-    feedbackTitle: {
-        fontSize: 16,
-        fontWeight: '700',
-        color: '#FFFFFF',
-        fontFamily: 'Inter_700Bold',
-    },
-    feedbackSub: {
-        fontSize: 13,
-        color: '#999999',
-        fontFamily: 'Inter_400Regular',
-        marginTop: 2,
-    },
-    legalSection: {
-        marginBottom: 24,
-    },
     legalRow: {
         flexDirection: 'row',
         alignItems: 'center',
@@ -2240,7 +2433,7 @@ const styles = StyleSheet.create({
         marginTop: 32,
         paddingTop: 24,
         borderTopWidth: 1,
-        borderTopColor: '#1a1a1a',
+        borderTopColor: '#1F2937',
     },
     deleteAccountButton: {
         backgroundColor: 'transparent',
@@ -2285,7 +2478,7 @@ const styles = StyleSheet.create({
         padding: 20,
     },
     modalContent: {
-        backgroundColor: '#1A1A1A',
+        backgroundColor: '#1F2937',
         borderRadius: 16,
         padding: 20,
         width: '100%',
@@ -2303,8 +2496,8 @@ const styles = StyleSheet.create({
         alignItems: 'center',
         justifyContent: 'space-between',
         paddingVertical: 16,
-        borderBottomWidth: 1,
-        borderBottomColor: '#333333',
+        borderBottomWidth: StyleSheet.hairlineWidth,
+        borderBottomColor: '#374151',
     },
     modalOptionText: {
         fontSize: 16,
@@ -2313,48 +2506,6 @@ const styles = StyleSheet.create({
     },
     scrollContainer: {
         flex: 1,
-    },
-    keyboardAccessory: {
-        flexDirection: 'row',
-        justifyContent: 'space-between',
-        alignItems: 'center',
-        backgroundColor: '#1A1A1A',
-        paddingHorizontal: 16,
-        paddingVertical: 10,
-        borderTopWidth: 1,
-        borderTopColor: '#333333',
-    },
-    keyboardDoneBtn: {
-        paddingVertical: 6,
-        paddingHorizontal: 12,
-    },
-    keyboardDoneBtnText: {
-        fontSize: 16,
-        fontWeight: '600',
-        color: '#10B981',
-        fontFamily: 'Inter_600SemiBold',
-    },
-    foundMoneySection: {
-        backgroundColor: '#1A1A1A', // Slightly lighter or same? Same as other sections is fine
-        borderColor: '#FBBF24',
-        borderWidth: 1,
-    },
-    foundMoneyTitle: {
-        color: '#FBBF24',
-    },
-    addCashButton: {
-        backgroundColor: '#FBBF24',
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'center',
-        paddingVertical: 16,
-        borderRadius: 12,
-    },
-    addCashButtonText: {
-        color: '#000',
-        fontSize: 16,
-        fontWeight: '700',
-        fontFamily: 'Inter_700Bold',
     },
     gotPaidBtn: {
         backgroundColor: '#10B981',
@@ -2378,46 +2529,49 @@ const styles = StyleSheet.create({
         fontFamily: 'Inter_500Medium',
         marginTop: 1,
     },
+    // Segmented control (Concept C) — one pill container, emerald active segment.
     frequencyRow: {
         flexDirection: 'row',
-        gap: 8,
+        gap: 3,
+        backgroundColor: '#16202E',
+        borderWidth: 1,
+        borderColor: '#374151',
+        borderRadius: 12,
+        padding: 4,
     },
     frequencyBtn: {
         flex: 1,
-        paddingVertical: 12,
-        borderRadius: 10,
-        backgroundColor: '#111827',
-        borderWidth: 1,
-        borderColor: '#222222',
+        paddingVertical: 8,
+        paddingHorizontal: 2,
+        borderRadius: 9,
         alignItems: 'center',
     },
     frequencyBtnActive: {
         backgroundColor: '#10B981',
-        borderColor: '#10B981',
     },
     frequencyBtnText: {
         fontSize: 12,
-        color: '#666666',
+        color: '#9CA3AF',
         fontFamily: 'Inter_600SemiBold',
     },
     frequencyBtnTextActive: {
-        color: '#000000',
+        color: '#04140D',
         fontWeight: '700',
     },
     normalizedPreview: {
         flexDirection: 'row',
         justifyContent: 'space-between',
         alignItems: 'center',
-        backgroundColor: '#0A0A0A',
+        backgroundColor: '#111827',
         borderRadius: 10,
         padding: 14,
         marginBottom: 20,
         borderWidth: 1,
-        borderColor: '#1A1A1A',
+        borderColor: '#222222',
     },
     normalizedLabel: {
         fontSize: 13,
-        color: '#666666',
+        color: '#9CA3AF',
         fontFamily: 'Inter_400Regular',
     },
     normalizedValue: {
@@ -2450,14 +2604,14 @@ const styles = StyleSheet.create({
     },
     toggleHint: {
         fontSize: 11,
-        color: '#666666',
+        color: '#9CA3AF',
         fontFamily: 'Inter_400Regular',
     },
     nextPaydayCard: {
         flexDirection: 'row',
         alignItems: 'center',
         gap: 12,
-        backgroundColor: '#0A0A0A',
+        backgroundColor: '#111827',
         borderRadius: 12,
         padding: 16,
         marginBottom: 20,
@@ -2466,7 +2620,7 @@ const styles = StyleSheet.create({
     },
     nextPaydayLabel: {
         fontSize: 11,
-        color: '#666666',
+        color: '#9CA3AF',
         fontFamily: 'Inter_400Regular',
         textTransform: 'uppercase',
         letterSpacing: 0.5,
@@ -2555,7 +2709,7 @@ const styles = StyleSheet.create({
     proSubscribeBtnText: {
         fontSize: 17,
         fontWeight: '800',
-        color: '#FFFFFF',
+        color: '#000000',
         fontFamily: 'Inter_700Bold',
         letterSpacing: 0.3,
     },
@@ -2619,7 +2773,7 @@ const styles = StyleSheet.create({
     },
     notificationLeadCaption: {
         fontSize: 11,
-        color: '#666666',
+        color: '#9CA3AF',
         fontFamily: 'Inter_400Regular',
         marginBottom: 12,
     },

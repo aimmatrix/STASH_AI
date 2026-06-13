@@ -114,6 +114,31 @@ describe('flagDuplicates', () => {
         expect(flagged[1].duplicate).toBe(false);
     });
 
+    it('does not cross-match an income row against a logged expense (and vice versa)', () => {
+        const refund = parseScanResult(JSON.stringify({
+            transactions: [
+                { merchant: 'Amazon', amount: 50, date: '2026-06-09', direction: 'income', category: 'Shopping' },
+            ],
+        }), TODAY);
+        // Same merchant + amount + day, but the logged row is an expense.
+        const recent: RecentTransactionLike[] = [
+            { merchant: 'Amazon', amount: -50, type: 'expense', created_at: '2026-06-09T18:30:00Z' },
+        ];
+        expect(flagDuplicates(refund, recent)[0].duplicate).toBe(false);
+        // Matching direction still flags.
+        const recentIncome: RecentTransactionLike[] = [
+            { merchant: 'Amazon', amount: 50, type: 'income', created_at: '2026-06-09T18:30:00Z' },
+        ];
+        expect(flagDuplicates(refund, recentIncome)[0]).toMatchObject({ duplicate: true, duplicateReason: 'history' });
+    });
+
+    it('rows with missing/other type match either direction (legacy behavior)', () => {
+        const recent: RecentTransactionLike[] = [
+            { merchant: 'Tesco', amount: -12.5, type: null, created_at: '2026-06-09T18:30:00Z' },
+        ];
+        expect(flagDuplicates(scanned, recent)[0].duplicate).toBe(true);
+    });
+
     it('does not mutate the input rows', () => {
         const recent: RecentTransactionLike[] = [
             { merchant: 'Tesco', amount: -12.5, created_at: '2026-06-09T18:30:00Z' },

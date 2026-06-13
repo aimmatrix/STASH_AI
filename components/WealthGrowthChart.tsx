@@ -24,7 +24,7 @@ export function WealthGrowthChart({ transactions, currencySymbol }: WealthGrowth
         const currentYear = now.getFullYear();
 
         const monthStart = new Date(currentYear, currentMonth, 1);
-        const monthEnd = new Date(currentYear, currentMonth + 1, 0, 23, 59, 59);
+        const nextMonthStart = new Date(currentYear, currentMonth + 1, 1);
 
         let totalIn = 0;
         let totalOut = 0;
@@ -38,7 +38,7 @@ export function WealthGrowthChart({ transactions, currencySymbol }: WealthGrowth
             ) return;
 
             const txDate = new Date(t.created_at);
-            if (txDate >= monthStart && txDate <= monthEnd) {
+            if (txDate >= monthStart && txDate < nextMonthStart) {
                 const amount = Number(t.amount);
                 if (amount < 0) {
                     totalOut += Math.abs(amount);

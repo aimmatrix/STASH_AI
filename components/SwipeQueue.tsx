@@ -1,10 +1,15 @@
 import * as Haptics from 'expo-haptics';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Animated, Dimensions, PanResponder, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Alert, Animated, Dimensions, PanResponder, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { TextInput } from './TextInput';
 import { Text } from './Text';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { CATEGORIES } from '../constants/Categories';
+import {
+    bulkApproveReviewQueueTransactions,
+    bulkIgnoreReviewQueueTransactions,
+    fetchReviewQueueTransactions,
+} from '../lib/reviewQueue';
 import { parseMoneyInput } from '../lib/parseMoneyInput';
 import { supabase } from '../lib/supabase';
 
@@ -38,6 +43,7 @@ export default function SwipeQueue({ onClose, onAddTransaction, currencySymbol =
     const [editCategory, setEditCategory] = useState('');
     const [editAmount, setEditAmount] = useState('');
     const [isSaving, setIsSaving] = useState(false);
+    const [isBulkProcessing, setIsBulkProcessing] = useState(false);
 
     useEffect(() => {
         fetchUnreviewedTransactions();
@@ -48,12 +54,7 @@ export default function SwipeQueue({ onClose, onAddTransaction, currencySymbol =
             const { data: { user } } = await supabase.auth.getUser();
             if (!user) return;
 
-            const { data, error } = await supabase
-                .from('transactions')
-                .select('*')
-                .eq('user_id', user.id)
-                .eq('is_verified', false)
-                .order('created_at', { ascending: false });
+            const { data, error } = await fetchReviewQueueTransactions(user.id);
 
             if (error) throw error;
             setCards(data || []);
@@ -184,6 +185,117 @@ export default function SwipeQueue({ onClose, onAddTransaction, currencySymbol =
     };
 
     const remaining = cards.length - cardIndex;
+    const remainingCards = cards.slice(cardIndex);
+
+    const finishBulkAction = useCallback(() => {
+        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+        setCardIndex(cards.length);
+        setTimeout(() => { if (onClose) onClose(); }, 1500);
+    }, [cards.length, onClose]);
+
+    const handleApproveAll = useCallback(() => {
+        if (remainingCards.length === 0 || isBulkProcessing) return;
+
+        Alert.alert(
+            'Approve all?',
+            `Mark ${remainingCards.length} transaction${remainingCards.length === 1 ? '' : 's'} as reviewed with Atlas's suggested categories.`,
+            [
+                { text: 'Cancel', style: 'cancel' },
+                {
+                    text: 'Approve all',
+                    style: 'default',
+                    onPress: async () => {
+                        setIsBulkProcessing(true);
+                        try {
+                            const { data: { user } } = await supabase.auth.getUser();
+                            if (!user) return;
+
+                            const { ok } = await bulkApproveReviewQueueTransactions(
+                                user.id,
+                                remainingCards.map((card) => card.id),
+                            );
+                            if (!ok) {
+                                Alert.alert('Could not approve', 'Please try again in a moment.');
+                                return;
+                            }
+                            finishBulkAction();
+                        } finally {
+                            setIsBulkProcessing(false);
+                        }
+                    },
+                },
+            ],
+        );
+    }, [finishBulkAction, isBulkProcessing, remainingCards]);
+
+    const handleIgnoreAll = useCallback(() => {
+        if (remainingCards.length === 0 || isBulkProcessing) return;
+
+        Alert.alert(
+            'Ignore all?',
+            `Clear ${remainingCards.length} transaction${remainingCards.length === 1 ? '' : 's'} from your review queue without editing them.`,
+            [
+                { text: 'Cancel', style: 'cancel' },
+                {
+                    text: 'Ignore all',
+                    style: 'destructive',
+                    onPress: async () => {
+                        setIsBulkProcessing(true);
+                        try {
+                            const { data: { user } } = await supabase.auth.getUser();
+                            if (!user) return;
+
+                            const { ok } = await bulkIgnoreReviewQueueTransactions(
+                                user.id,
+                                remainingCards.map((card) => ({ id: card.id, category: card.category })),
+                            );
+                            if (!ok) {
+                                Alert.alert('Could not ignore', 'Please try again in a moment.');
+                                return;
+                            }
+                            finishBulkAction();
+                        } finally {
+                            setIsBulkProcessing(false);
+                        }
+                    },
+                },
+            ],
+        );
+    }, [finishBulkAction, isBulkProcessing, remainingCards]);
+
+    const renderBulkActions = () => (
+        <View style={styles.bulkActions}>
+            <Pressable
+                style={[styles.ignoreAllBtn, isBulkProcessing && styles.bulkBtnDisabled]}
+                onPress={handleIgnoreAll}
+                disabled={isBulkProcessing}
+                accessible={true}
+                accessibilityRole="button"
+                accessibilityLabel={`Ignore all ${remaining} transactions`}
+            >
+                {isBulkProcessing ? (
+                    <ActivityIndicator size="small" color="#9CA3AF" />
+                ) : (
+                    <Text style={styles.ignoreAllText}>Ignore all ({remaining})</Text>
+                )}
+            </Pressable>
+            <Pressable
+                style={[styles.approveAllBtn, isBulkProcessing && styles.bulkBtnDisabled]}
+                onPress={handleApproveAll}
+                disabled={isBulkProcessing}
+                accessible={true}
+                accessibilityRole="button"
+                accessibilityLabel={`Approve all ${remaining} transactions`}
+            >
+                {isBulkProcessing ? (
+                    <ActivityIndicator size="small" color="#000000" />
+                ) : (
+                    <Text style={styles.approveAllText}>Approve all ({remaining})</Text>
+                )}
+            </Pressable>
+        </View>
+    );
+
 
     // --- Shared header ---
     const renderHeader = (showCount = false) => (
@@ -389,6 +501,8 @@ export default function SwipeQueue({ onClose, onAddTransaction, currencySymbol =
                         </View>
                     </Animated.View>
                 </View>
+
+                {renderBulkActions()}
             </View>
         </SafeAreaView>
     );
@@ -693,5 +807,52 @@ const styles = StyleSheet.create({
         fontWeight: '700',
         color: '#000000',
         fontFamily: 'Inter_700Bold',
+    },
+    bulkActions: {
+        flexDirection: 'row',
+        gap: 12,
+        marginTop: 'auto',
+        paddingTop: 24,
+        paddingBottom: 8,
+    },
+    ignoreAllBtn: {
+        flex: 1,
+        paddingVertical: 14,
+        borderRadius: 12,
+        backgroundColor: '#111827',
+        alignItems: 'center',
+        justifyContent: 'center',
+        borderWidth: 1,
+        borderColor: '#333333',
+        minHeight: 48,
+    },
+    ignoreAllText: {
+        fontSize: 15,
+        fontWeight: '600',
+        color: '#9CA3AF',
+        fontFamily: 'Inter_600SemiBold',
+    },
+    approveAllBtn: {
+        flex: 1.4,
+        paddingVertical: 14,
+        borderRadius: 12,
+        backgroundColor: '#10B981',
+        alignItems: 'center',
+        justifyContent: 'center',
+        minHeight: 48,
+        shadowColor: '#10B981',
+        shadowOffset: { width: 0, height: 4 },
+        shadowOpacity: 0.25,
+        shadowRadius: 8,
+        elevation: 4,
+    },
+    approveAllText: {
+        fontSize: 15,
+        fontWeight: '700',
+        color: '#000000',
+        fontFamily: 'Inter_700Bold',
+    },
+    bulkBtnDisabled: {
+        opacity: 0.6,
     },
 });
