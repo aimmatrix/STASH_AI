@@ -13,7 +13,7 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "🧠 Want today's money insight? Snap your bank app — Stash reads it in 30 seconds.": "🧠 تريد رؤية مالية لليوم؟ صوّر تطبيق بنكك — وسيقرأه Stash خلال 30 ثانية.",
     "📊 Your weekly money check-in is ready — see how this week went and plan the next.": "📊 مراجعتك المالية الأسبوعية جاهزة — اطّلع على أداء هذا الأسبوع وخطّط للأسبوع القادم.",
     // "Ask Atlas about this" aha CTA + seed question (growth plan #1) — added 2026-06-14.
-    "Ask Atlas about this": "اسأل Atlas عن هذا",
+    "Ask Atlas about this": "اسأل Atlas عن هذه",
     "Give me a quick read on my money — what stands out right now, and the one thing I should do about it?": "أعطني قراءة سريعة لأموالي — ما الأمر اللافت الآن، وما الخطوة الوحيدة التي ينبغي أن أتخذها؟",
     // Weekly Budgets empty-state CTA — added 2026-06-12.
     "No budgets yet": "لا ميزانيات بعد",
@@ -1327,7 +1327,7 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "🧠 Want today's money insight? Snap your bank app — Stash reads it in 30 seconds.": "🧠 Envie de ton aperçu financier du jour ? Prends ta banque en photo — Stash le lit en 30 secondes.",
     "📊 Your weekly money check-in is ready — see how this week went and plan the next.": "📊 Ton point financier de la semaine est prêt — vois comment s'est passée cette semaine et prépare la suivante.",
     // "Ask Atlas about this" aha CTA + seed question (growth plan #1) — added 2026-06-14.
-    "Ask Atlas about this": "Demander à Atlas",
+    "Ask Atlas about this": "Demande à Atlas",
     "Give me a quick read on my money — what stands out right now, and the one thing I should do about it?": "Donne-moi un aperçu rapide de mes finances — qu'est-ce qui ressort en ce moment, et la seule chose que je devrais faire ?",
     // Weekly Budgets empty-state CTA — added 2026-06-12.
     "No budgets yet": "Pas encore de budget",

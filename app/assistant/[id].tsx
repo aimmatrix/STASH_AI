@@ -1435,6 +1435,10 @@ export default function Chat() {
         const atlasCheck = await canUseAtlas();
         setAtlasResetAt(atlasCheck.resetAt);
         if (!atlasCheck.allowed) {
+            // The per-message cap is the most common paywall trigger; instrument
+            // it like startNewChat does, so the funnel isn't blind to it.
+            Analytics.atlasLimitReached();
+            Analytics.paywallViewed({ trigger: 'atlas_limit' });
             setPaywallVisible(true);
             setAtlasRemaining(0);
             return;

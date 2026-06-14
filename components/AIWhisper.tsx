@@ -38,6 +38,10 @@ const INSIGHT_STORAGE_KEY = 'budget_insight_cache_v2';
 // Key format: @stashai:whisper_free_lastFetch:{userId}:{YYYY-MM-DD}
 // Value: '1' (just a flag — the insight itself is stored in the content cache key)
 const WHISPER_FREE_MARKER_KEY = '@stashai:whisper_free_lastFetch';
+// Once-per-install guard for the aha_cta_shown analytics event. The CTA itself is
+// nudge-gated (DB), but a failed nudge write can re-show it across sessions; this
+// keeps the "shown" funnel event counting unique users once (the right denominator).
+const AHA_CTA_SHOWN_KEY = '@stashai:aha_cta_shown_v1';
 
 // Marker is per-language so switching language lets the user pull a fresh insight
 // in the new language the same day (otherwise the daily cap would keep serving the
@@ -121,10 +125,15 @@ export const AIWhisper = forwardRef<AIWhisperRef, BudgetInsightCardProps>(({
     const showAskCta = askCtaEligible && !loading && !!insight && !showUpgradePrompt;
 
     useEffect(() => {
-        if (showAskCta && !ctaShownFiredRef.current) {
-            ctaShownFiredRef.current = true;
+        if (!showAskCta || ctaShownFiredRef.current) return;
+        ctaShownFiredRef.current = true; // within-session guard
+        (async () => {
+            try {
+                if (await AsyncStorage.getItem(AHA_CTA_SHOWN_KEY)) return; // already counted
+                await AsyncStorage.setItem(AHA_CTA_SHOWN_KEY, '1');
+            } catch { /* best-effort: fall through and fire */ }
             Analytics.ahaCtaShown();
-        }
+        })();
     }, [showAskCta]);
 
     const handleAskAtlas = useCallback(() => {
