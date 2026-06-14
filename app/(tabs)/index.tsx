@@ -811,14 +811,12 @@ export default function DashboardScreen() {
     }
   };
 
-  const openWeeklyRecap = async () => {
-    const { isPro: pro } = await getSubscriptionStatus({ forceSync: true });
-    if (pro) {
-      setWeeklyRecapVisible(true);
-      return;
-    }
-
-    setPaywallVisible(true);
+  const openWeeklyRecap = () => {
+    // Ungated (growth plan #4): the weekly "money check-in" is the Day-7 habit
+    // hook for the 95% on free — they get the notification AND the report, not a
+    // paywall. The recap reads only the user's own transactions (no Pro data),
+    // so a free user who taps the (now ungated) Sunday push actually sees it.
+    setWeeklyRecapVisible(true);
   };
 
   const handleOpenImportSheet = () => {
