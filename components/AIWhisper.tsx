@@ -1,13 +1,17 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useFocusEffect } from '@react-navigation/native';
+import { router } from 'expo-router';
 import { Sparkles } from 'lucide-react-native';
-import { forwardRef, useCallback, useImperativeHandle, useState } from 'react';
-import { Animated, Pressable, StyleSheet, View } from 'react-native';
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
+import { Animated, StyleSheet, View } from 'react-native';
+import { Pressable } from './Pressable';
 import { Text } from './Text';
 import { formatMoney, type CurrencyCode } from '../constants/Currencies';
 import { CategoryBudgetStatus } from '../hooks/useDashboardData';
 import { Goal } from '../hooks/useGoals';
+import { Analytics } from '../lib/analytics';
 import { DEMO_AI_INSIGHT, USE_DEMO_DATA } from '../lib/demoData';
+import { hasSeenNudge, markNudgeSeen, NUDGE_KEYS } from '../lib/featureNudges';
 import { getFinancialAdvice } from '../lib/gemini_v2';
 import { ensureStashProSync, getSubscriptionStatus } from '../lib/subscription';
 import { ProPaywallModal } from './ProPaywallModal';
@@ -95,6 +99,46 @@ export const AIWhisper = forwardRef<AIWhisperRef, BudgetInsightCardProps>(({
     const [paywallVisible, setPaywallVisible] = useState(false);
     const [pulseAnim] = useState(new Animated.Value(0.3));
     const { language } = useLanguage();
+
+    // ── "Ask Atlas about this" aha CTA (growth plan #1) ──────────────────────
+    // The funnel's biggest cliff is users who never reach the AI. This turns the
+    // passive Whisper insight into a one-tap Atlas chat about THEIR numbers. It's
+    // shown until the user taps it (nudge-gated), then retires.
+    const [askCtaEligible, setAskCtaEligible] = useState(false);
+    const ctaShownFiredRef = useRef(false);
+
+    useEffect(() => {
+        let cancelled = false;
+        if (!userId) { setAskCtaEligible(false); return; }
+        hasSeenNudge(userId, NUDGE_KEYS.askAtlasInsight)
+            .then((seen) => { if (!cancelled) setAskCtaEligible(!seen); })
+            .catch(() => { /* fail-closed: leave CTA hidden */ });
+        return () => { cancelled = true; };
+    }, [userId]);
+
+    // Only surface the CTA once a real insight is on screen (not while loading,
+    // and not over the free upgrade prompt — both are poor moments to redirect).
+    const showAskCta = askCtaEligible && !loading && !!insight && !showUpgradePrompt;
+
+    useEffect(() => {
+        if (showAskCta && !ctaShownFiredRef.current) {
+            ctaShownFiredRef.current = true;
+            Analytics.ahaCtaShown();
+        }
+    }, [showAskCta]);
+
+    const handleAskAtlas = useCallback(() => {
+        setAskCtaEligible(false);
+        if (userId) void markNudgeSeen(userId, NUDGE_KEYS.askAtlasInsight, 'acted');
+        Analytics.ahaCtaTapped();
+        // Auto-sent as the user's first Atlas message (the route's ?ask= handler
+        // applies the usual gating, so a capped user still sees the paywall). The
+        // seed is deliberately a question so Atlas opens with a personalised read.
+        const seed = translateUiString(
+            'Give me a quick read on my money — what stands out right now, and the one thing I should do about it?'
+        );
+        router.push(`/assistant/atlas?ask=${encodeURIComponent(seed)}`);
+    }, [userId]);
 
     // Pulse animation for skeleton loader
     const startPulse = useCallback(() => {
@@ -428,6 +472,18 @@ export const AIWhisper = forwardRef<AIWhisperRef, BudgetInsightCardProps>(({
             ) : (
                 cardInner
             )}
+            {showAskCta ? (
+                <Pressable
+                    onPress={handleAskAtlas}
+                    style={styles.askCta}
+                    accessible
+                    accessibilityRole="button"
+                    accessibilityLabel={translateUiString('Ask Atlas about this')}
+                >
+                    <Sparkles size={14} color="#0a0a0a" strokeWidth={2.5} />
+                    <Text style={styles.askCtaText}>{translateUiString('Ask Atlas about this')}</Text>
+                </Pressable>
+            ) : null}
             <ProPaywallModal
                 visible={paywallVisible}
                 onClose={() => setPaywallVisible(false)}
@@ -498,5 +554,22 @@ const styles = StyleSheet.create({
         color: '#10B981',
         fontFamily: 'Inter_600SemiBold',
         fontWeight: '600',
+    },
+    askCta: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 8,
+        marginTop: 10,
+        backgroundColor: '#10B981',
+        borderRadius: 12,
+        paddingVertical: 12,
+        paddingHorizontal: 16,
+    },
+    askCtaText: {
+        fontSize: 14,
+        fontWeight: '700',
+        color: '#0a0a0a',
+        fontFamily: 'Inter_600SemiBold',
     },
 });

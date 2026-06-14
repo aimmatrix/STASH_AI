@@ -116,6 +116,12 @@ export const Analytics = {
   subscriptionCancelIntent: (props?: { source?: string }) =>
     track('subscription_cancel_intent', props),
 
+  // Activation aha CTA — the dashboard "Ask Atlas about this" bridge that turns
+  // the passive AI Whisper insight into a one-tap Atlas chat (growth plan #1).
+  // The shown→tapped→atlas_message_sent funnel measures the activation lift.
+  ahaCtaShown: () => track('aha_cta_shown'),
+  ahaCtaTapped: () => track('aha_cta_tapped'),
+
   // Dashboard
   dashboardViewed: () => track('dashboard_viewed'),
   budgetViewed: () => track('budget_viewed'),

@@ -28,6 +28,10 @@ export const NUDGE_KEYS = {
     // Full-screen feature tour (welcome / what's-new deck). Bump the suffix when
     // a future release ships a new deck everyone should see once more.
     featureTourV1: 'featureTourV1',
+    // Dashboard "Ask Atlas about this" aha CTA — the one-tap bridge from the AI
+    // Whisper insight into a real Atlas chat. Retires once the user taps it, so
+    // it nudges toward the AI aha (the funnel's biggest cliff) until they engage.
+    askAtlasInsight: 'askAtlasInsight',
 } as const;
 
 export type NudgeKey = typeof NUDGE_KEYS[keyof typeof NUDGE_KEYS];

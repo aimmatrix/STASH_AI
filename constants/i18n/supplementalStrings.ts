@@ -9,6 +9,9 @@ import type { LanguageCode } from './languages';
 
 export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<string, string>>> = {
   "ar": {
+    // "Ask Atlas about this" aha CTA + seed question (growth plan #1) — added 2026-06-14.
+    "Ask Atlas about this": "اسأل Atlas عن هذا",
+    "Give me a quick read on my money — what stands out right now, and the one thing I should do about it?": "أعطني قراءة سريعة لأموالي — ما الأمر اللافت الآن، وما الخطوة الوحيدة التي ينبغي أن أتخذها؟",
     // Weekly Budgets empty-state CTA — added 2026-06-12.
     "No budgets yet": "لا ميزانيات بعد",
     "Set a monthly limit per category — or let Stash build one from how you actually spend.": "حدّد حدًا شهريًا لكل فئة — أو دع Stash يبني ميزانية من طريقة إنفاقك الفعلية.",
@@ -663,6 +666,9 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Couldn't create your card. Please try again.": "تعذّر إنشاء بطاقتك. يرجى المحاولة مجددًا.",
   },
   "de": {
+    // "Ask Atlas about this" aha CTA + seed question (growth plan #1) — added 2026-06-14.
+    "Ask Atlas about this": "Frag Atlas dazu",
+    "Give me a quick read on my money — what stands out right now, and the one thing I should do about it?": "Gib mir eine kurze Einschätzung meiner Finanzen — was sticht gerade heraus, und was ist die eine Sache, die ich tun sollte?",
     // Weekly Budgets empty-state CTA — added 2026-06-12.
     "No budgets yet": "Noch keine Budgets",
     "Set a monthly limit per category — or let Stash build one from how you actually spend.": "Lege ein monatliches Limit pro Kategorie fest — oder lass Stash eines aus deinem tatsächlichen Ausgabeverhalten erstellen.",
@@ -1311,6 +1317,9 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Couldn't create your card. Please try again.": "Deine Karte konnte nicht erstellt werden. Bitte versuche es erneut.",
   },
   "fr": {
+    // "Ask Atlas about this" aha CTA + seed question (growth plan #1) — added 2026-06-14.
+    "Ask Atlas about this": "Demander à Atlas",
+    "Give me a quick read on my money — what stands out right now, and the one thing I should do about it?": "Donne-moi un aperçu rapide de mes finances — qu'est-ce qui ressort en ce moment, et la seule chose que je devrais faire ?",
     // Weekly Budgets empty-state CTA — added 2026-06-12.
     "No budgets yet": "Pas encore de budget",
     "Set a monthly limit per category — or let Stash build one from how you actually spend.": "Fixez une limite mensuelle par catégorie — ou laissez Stash en créer une à partir de vos dépenses réelles.",
@@ -1959,6 +1968,9 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Couldn't create your card. Please try again.": "Impossible de créer ta carte. Réessaie.",
   },
   "es": {
+    // "Ask Atlas about this" aha CTA + seed question (growth plan #1) — added 2026-06-14.
+    "Ask Atlas about this": "Pregúntale a Atlas",
+    "Give me a quick read on my money — what stands out right now, and the one thing I should do about it?": "Dame un resumen rápido de mis finanzas: ¿qué destaca ahora mismo y qué es lo único que debería hacer?",
     // Weekly Budgets empty-state CTA — added 2026-06-12.
     "No budgets yet": "Aún no hay presupuestos",
     "Set a monthly limit per category — or let Stash build one from how you actually spend.": "Establece un límite mensual por categoría — o deja que Stash cree uno según cómo gastas realmente.",
@@ -2611,6 +2623,9 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Couldn't create your card. Please try again.": "No se pudo crear tu tarjeta. Inténtalo de nuevo.",
   },
   "it": {
+    // "Ask Atlas about this" aha CTA + seed question (growth plan #1) — added 2026-06-14.
+    "Ask Atlas about this": "Chiedi ad Atlas",
+    "Give me a quick read on my money — what stands out right now, and the one thing I should do about it?": "Dammi una rapida lettura delle mie finanze: cosa spicca in questo momento e qual è l'unica cosa che dovrei fare?",
     // Weekly Budgets empty-state CTA — added 2026-06-12.
     "No budgets yet": "Ancora nessun budget",
     "Set a monthly limit per category — or let Stash build one from how you actually spend.": "Imposta un limite mensile per categoria — o lascia che Stash ne crei uno da come spendi davvero.",
@@ -3262,6 +3277,9 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Couldn't create your card. Please try again.": "Impossibile creare la tua scheda. Riprova.",
   },
   "nl": {
+    // "Ask Atlas about this" aha CTA + seed question (growth plan #1) — added 2026-06-14.
+    "Ask Atlas about this": "Vraag Atlas hierover",
+    "Give me a quick read on my money — what stands out right now, and the one thing I should do about it?": "Geef me een snelle blik op mijn geld — wat valt nu op, en wat is het enige dat ik zou moeten doen?",
     // Weekly Budgets empty-state CTA — added 2026-06-12.
     "No budgets yet": "Nog geen budgetten",
     "Set a monthly limit per category — or let Stash build one from how you actually spend.": "Stel een maandlimiet per categorie in — of laat Stash er een bouwen op basis van hoe je echt uitgeeft.",
@@ -3908,6 +3926,9 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Couldn't create your card. Please try again.": "Je kaart kon niet worden aangemaakt. Probeer het opnieuw.",
   },
   "tr": {
+    // "Ask Atlas about this" aha CTA + seed question (growth plan #1) — added 2026-06-14.
+    "Ask Atlas about this": "Bunu Atlas'a sor",
+    "Give me a quick read on my money — what stands out right now, and the one thing I should do about it?": "Param hakkında bana hızlı bir değerlendirme yap — şu anda ne öne çıkıyor ve yapmam gereken tek şey ne?",
     // Weekly Budgets empty-state CTA — added 2026-06-12.
     "No budgets yet": "Henüz bütçe yok",
     "Set a monthly limit per category — or let Stash build one from how you actually spend.": "Her kategori için aylık bir limit belirle — ya da Stash gerçek harcamalarından bir bütçe oluştursun.",
