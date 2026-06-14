@@ -834,6 +834,15 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
     };
 
 
+    // Growth plan #2: deliver the aha by bridging onboarding → Atlas. Saves the
+    // plan exactly like "Save Plan", but flags the handoff so onboarding's
+    // completion drops the user straight into an Atlas chat about their new budget.
+    const handleAskAtlasAboutPlan = async () => {
+        try { await AsyncStorage.setItem('@stashai:onboarding_ask_atlas', '1'); } catch { /* best-effort */ }
+        Analytics.onboardingAskAtlas();
+        await handleFinalSave();
+    };
+
     const handleFinalSave = async () => {
         void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
         // user from context may be stale after a token refresh during the
@@ -1891,7 +1900,22 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                 ) : (
                     <Text style={styles.planTitle}>Your Custom Stash Plan</Text>
                 )}
-                <Text style={styles.planSubtitle}>{aiBudget.advice}</Text>
+                <View style={styles.atlasVerdict}>
+                    <View style={styles.atlasVerdictHeader}>
+                        <Sparkles size={13} color="#10B981" strokeWidth={2.5} />
+                        <Text style={styles.atlasVerdictLabel}>ATLAS</Text>
+                    </View>
+                    <Text style={[styles.planSubtitle, { marginBottom: 12 }]}>{aiBudget.advice}</Text>
+                    <Pressable
+                        style={({ pressed }) => [styles.atlasVerdictCta, pressed && styles.pressed]}
+                        onPress={handleAskAtlasAboutPlan}
+                        accessibilityRole="button"
+                        accessibilityLabel="Ask Atlas about my plan"
+                    >
+                        <Text style={styles.atlasVerdictCtaText}>Ask Atlas about my plan</Text>
+                        <ChevronRight size={16} color="#10B981" />
+                    </Pressable>
+                </View>
 
                 {hasSmartImportAnalysis && (
                     <View style={styles.importSection}>
@@ -2466,6 +2490,39 @@ const styles = StyleSheet.create({
         fontFamily: 'Inter_400Regular',
         lineHeight: 24,
         marginBottom: 32,
+    },
+    atlasVerdict: {
+        backgroundColor: '#0E1512',
+        borderWidth: 1,
+        borderColor: 'rgba(16,185,129,0.25)',
+        borderRadius: 16,
+        padding: 16,
+        marginBottom: 28,
+    },
+    atlasVerdictHeader: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 6,
+        marginBottom: 8,
+    },
+    atlasVerdictLabel: {
+        fontSize: 11,
+        color: '#10B981',
+        fontWeight: '700',
+        fontFamily: 'Inter_600SemiBold',
+        letterSpacing: 1.5,
+    },
+    atlasVerdictCta: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 4,
+        alignSelf: 'flex-start',
+    },
+    atlasVerdictCtaText: {
+        fontSize: 14,
+        color: '#10B981',
+        fontWeight: '600',
+        fontFamily: 'Inter_600SemiBold',
     },
     planGrid: {
         gap: 16,

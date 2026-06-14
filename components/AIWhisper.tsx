@@ -42,6 +42,38 @@ const WHISPER_FREE_MARKER_KEY = '@stashai:whisper_free_lastFetch';
 // nudge-gated (DB), but a failed nudge write can re-show it across sessions; this
 // keeps the "shown" funnel event counting unique users once (the right denominator).
 const AHA_CTA_SHOWN_KEY = '@stashai:aha_cta_shown_v1';
+// Daily-insight streak (growth plan #5): a day counts when the user opens the app
+// and sees their Whisper. Stored per-user as { date, count }; AsyncStorage-only,
+// so it resets on reinstall (acceptable for a habit nudge). Milestones fire once.
+const INSIGHT_STREAK_KEY = '@stashai:insight_streak';
+const STREAK_MILESTONES = [3, 7, 14, 30, 60, 100];
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Record today as a streak day. Idempotent per calendar day: the first call each
+ * day increments (or resets if a day was missed), later calls return the same
+ * count with isNewDay=false. Never throws.
+ */
+async function recordInsightStreakDay(userId: string): Promise<{ count: number; isNewDay: boolean }> {
+    try {
+        const key = `${INSIGHT_STREAK_KEY}:${userId}`;
+        const todayStr = new Date().toDateString();
+        const raw = await AsyncStorage.getItem(key);
+        let count = 0;
+        let last = '';
+        if (raw) {
+            try { const p = JSON.parse(raw); count = p.count ?? 0; last = p.date ?? ''; } catch { /* corrupt → reset */ }
+        }
+        if (last === todayStr) return { count, isNewDay: false };
+        const yesterdayStr = new Date(Date.now() - DAY_MS).toDateString();
+        const next = last === yesterdayStr ? count + 1 : 1; // continue or restart
+        await AsyncStorage.setItem(key, JSON.stringify({ date: todayStr, count: next }));
+        return { count: next, isNewDay: true };
+    } catch {
+        return { count: 0, isNewDay: false };
+    }
+}
 
 // Marker is per-language so switching language lets the user pull a fresh insight
 // in the new language the same day (otherwise the daily cap would keep serving the
@@ -110,6 +142,24 @@ export const AIWhisper = forwardRef<AIWhisperRef, BudgetInsightCardProps>(({
     // shown until the user taps it (nudge-gated), then retires.
     const [askCtaEligible, setAskCtaEligible] = useState(false);
     const ctaShownFiredRef = useRef(false);
+
+    // ── Daily-insight streak (growth plan #5) ────────────────────────────────
+    const [streakDays, setStreakDays] = useState(0);
+    const streakCheckedRef = useRef(false);
+
+    useEffect(() => {
+        // Count one streak day the first time a real insight is on screen this
+        // mount; recordInsightStreakDay is itself idempotent per calendar day.
+        if (loading || !insight || !userId || streakCheckedRef.current) return;
+        streakCheckedRef.current = true;
+        (async () => {
+            const { count, isNewDay } = await recordInsightStreakDay(userId);
+            setStreakDays(count);
+            if (isNewDay && STREAK_MILESTONES.includes(count)) {
+                Analytics.insightStreakMilestone(count);
+            }
+        })();
+    }, [loading, insight, userId]);
 
     useEffect(() => {
         let cancelled = false;
@@ -452,6 +502,9 @@ export const AIWhisper = forwardRef<AIWhisperRef, BudgetInsightCardProps>(({
             <View style={styles.header}>
                 <Sparkles size={16} color="#10B981" strokeWidth={2.5} />
                 <Text style={styles.headerText}>AI Whisper</Text>
+                {streakDays >= 2 ? (
+                    <Text style={styles.streakChip} accessibilityLabel={`${streakDays} day insight streak`}>🔥 {streakDays}</Text>
+                ) : null}
                 {onPress ? (
                     <Text style={styles.tapHint}>Tap for weekly recap</Text>
                 ) : null}
@@ -549,6 +602,14 @@ const styles = StyleSheet.create({
         color: '#FFFFFF',
         lineHeight: 22,
         fontFamily: 'Inter_400Regular',
+    },
+    streakChip: {
+        fontSize: 11,
+        color: '#F59E0B',
+        fontFamily: 'Inter_600SemiBold',
+        fontWeight: '600',
+        textTransform: 'none',
+        letterSpacing: 0,
     },
     tapHint: {
         marginLeft: 'auto',

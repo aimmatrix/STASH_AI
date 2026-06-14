@@ -9,6 +9,9 @@ import type { LanguageCode } from './languages';
 
 export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<string, string>>> = {
   "ar": {
+    // Onboarding aha — Atlas verdict CTA + chat seed (growth plan #2) — added 2026-06-14.
+    "Ask Atlas about my plan": "اسأل Atlas عن خطتي",
+    "I just set up my budget — what is the single smartest move to hit my goal faster?": "لقد أعددت ميزانيتي للتو — ما هي الخطوة الأذكى الوحيدة لتحقيق هدفي بسرعة أكبر؟",
     // Reworded daily push + ungated weekly check-in (growth plan #4) — added 2026-06-14.
     "🧠 Want today's money insight? Snap your bank app — Stash reads it in 30 seconds.": "🧠 تريد رؤية مالية لليوم؟ صوّر تطبيق بنكك — وسيقرأه Stash خلال 30 ثانية.",
     "📊 Your weekly money check-in is ready — see how this week went and plan the next.": "📊 مراجعتك المالية الأسبوعية جاهزة — اطّلع على أداء هذا الأسبوع وخطّط للأسبوع القادم.",
@@ -669,6 +672,9 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Couldn't create your card. Please try again.": "تعذّر إنشاء بطاقتك. يرجى المحاولة مجددًا.",
   },
   "de": {
+    // Onboarding aha — Atlas verdict CTA + chat seed (growth plan #2) — added 2026-06-14.
+    "Ask Atlas about my plan": "Frag Atlas zu meinem Plan",
+    "I just set up my budget — what is the single smartest move to hit my goal faster?": "Ich habe gerade mein Budget erstellt — was ist der eine klügste Schritt, um mein Ziel schneller zu erreichen?",
     // Reworded daily push + ungated weekly check-in (growth plan #4) — added 2026-06-14.
     "🧠 Want today's money insight? Snap your bank app — Stash reads it in 30 seconds.": "🧠 Willst du den heutigen Geld-Einblick? Mach ein Foto deiner Banking-App — Stash liest es in 30 Sekunden.",
     "📊 Your weekly money check-in is ready — see how this week went and plan the next.": "📊 Dein wöchentlicher Geld-Check ist da — sieh, wie diese Woche lief, und plane die nächste.",
@@ -1323,6 +1329,9 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Couldn't create your card. Please try again.": "Deine Karte konnte nicht erstellt werden. Bitte versuche es erneut.",
   },
   "fr": {
+    // Onboarding aha — Atlas verdict CTA + chat seed (growth plan #2) — added 2026-06-14.
+    "Ask Atlas about my plan": "Parler de mon plan à Atlas",
+    "I just set up my budget — what is the single smartest move to hit my goal faster?": "Je viens de créer mon budget — quelle est la seule action la plus intelligente pour atteindre mon objectif plus vite ?",
     // Reworded daily push + ungated weekly check-in (growth plan #4) — added 2026-06-14.
     "🧠 Want today's money insight? Snap your bank app — Stash reads it in 30 seconds.": "🧠 Envie de ton aperçu financier du jour ? Prends ta banque en photo — Stash le lit en 30 secondes.",
     "📊 Your weekly money check-in is ready — see how this week went and plan the next.": "📊 Ton point financier de la semaine est prêt — vois comment s'est passée cette semaine et prépare la suivante.",
@@ -1977,6 +1986,9 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Couldn't create your card. Please try again.": "Impossible de créer ta carte. Réessaie.",
   },
   "es": {
+    // Onboarding aha — Atlas verdict CTA + chat seed (growth plan #2) — added 2026-06-14.
+    "Ask Atlas about my plan": "Pregúntale a Atlas sobre mi plan",
+    "I just set up my budget — what is the single smartest move to hit my goal faster?": "Acabo de configurar mi presupuesto: ¿cuál es el movimiento más inteligente para alcanzar mi meta más rápido?",
     // Reworded daily push + ungated weekly check-in (growth plan #4) — added 2026-06-14.
     "🧠 Want today's money insight? Snap your bank app — Stash reads it in 30 seconds.": "🧠 ¿Quieres tu análisis financiero de hoy? Haz una captura de tu app del banco: Stash la lee en 30 segundos.",
     "📊 Your weekly money check-in is ready — see how this week went and plan the next.": "📊 Tu repaso financiero semanal está listo: mira cómo fue esta semana y planifica la siguiente.",
@@ -2635,6 +2647,9 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Couldn't create your card. Please try again.": "No se pudo crear tu tarjeta. Inténtalo de nuevo.",
   },
   "it": {
+    // Onboarding aha — Atlas verdict CTA + chat seed (growth plan #2) — added 2026-06-14.
+    "Ask Atlas about my plan": "Chiedi ad Atlas del mio piano",
+    "I just set up my budget — what is the single smartest move to hit my goal faster?": "Ho appena impostato il mio budget — qual è la mossa più intelligente per raggiungere il mio obiettivo più in fretta?",
     // Reworded daily push + ungated weekly check-in (growth plan #4) — added 2026-06-14.
     "🧠 Want today's money insight? Snap your bank app — Stash reads it in 30 seconds.": "🧠 Vuoi il tuo insight finanziario di oggi? Fotografa l'app della banca — Stash la legge in 30 secondi.",
     "📊 Your weekly money check-in is ready — see how this week went and plan the next.": "📊 Il tuo check-in finanziario settimanale è pronto — guarda com'è andata questa settimana e pianifica la prossima.",
@@ -3292,6 +3307,9 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Couldn't create your card. Please try again.": "Impossibile creare la tua scheda. Riprova.",
   },
   "nl": {
+    // Onboarding aha — Atlas verdict CTA + chat seed (growth plan #2) — added 2026-06-14.
+    "Ask Atlas about my plan": "Vraag Atlas over mijn plan",
+    "I just set up my budget — what is the single smartest move to hit my goal faster?": "Ik heb net mijn budget ingesteld — wat is de slimste zet om mijn doel sneller te bereiken?",
     // Reworded daily push + ungated weekly check-in (growth plan #4) — added 2026-06-14.
     "🧠 Want today's money insight? Snap your bank app — Stash reads it in 30 seconds.": "🧠 Wil je je geldinzicht van vandaag? Maak een foto van je bank-app — Stash leest het in 30 seconden.",
     "📊 Your weekly money check-in is ready — see how this week went and plan the next.": "📊 Je wekelijkse geld-check-in staat klaar — bekijk hoe deze week ging en plan de volgende.",
@@ -3944,6 +3962,9 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Couldn't create your card. Please try again.": "Je kaart kon niet worden aangemaakt. Probeer het opnieuw.",
   },
   "tr": {
+    // Onboarding aha — Atlas verdict CTA + chat seed (growth plan #2) — added 2026-06-14.
+    "Ask Atlas about my plan": "Planım hakkında Atlas'a sor",
+    "I just set up my budget — what is the single smartest move to hit my goal faster?": "Bütçemi yeni oluşturdum — hedefime daha hızlı ulaşmak için yapabileceğim en akıllıca tek hamle nedir?",
     // Reworded daily push + ungated weekly check-in (growth plan #4) — added 2026-06-14.
     "🧠 Want today's money insight? Snap your bank app — Stash reads it in 30 seconds.": "🧠 Bugünün para içgörüsünü ister misin? Banka uygulamanın ekran görüntüsünü al — Stash 30 saniyede okur.",
     "📊 Your weekly money check-in is ready — see how this week went and plan the next.": "📊 Haftalık para değerlendirmen hazır — bu haftanın nasıl geçtiğini gör ve sonrakini planla.",
