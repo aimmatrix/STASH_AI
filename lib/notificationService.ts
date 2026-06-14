@@ -2,7 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Notifications from 'expo-notifications';
 import { Platform } from 'react-native';
 import { supabase } from './supabase';
-import { getSubscriptionStatus } from './subscription';
+import { translateUiString } from './i18n/translationStore';
 
 // Expo project ID (from app.json extra.eas.projectId)
 const EXPO_PROJECT_ID = '5c01fc7b-8dd4-4ca5-8a23-75d5762ec940';
@@ -319,7 +319,7 @@ export async function scheduleDailyCheckInReminder(): Promise<void> {
             identifier: ID.DAILY_CHECKIN,
             content: {
                 title: 'Stash AI',
-                body: "🕐 Day's nearly done — caught up on today's spending? Screenshot your bank app and scan it in 30 seconds.",
+                body: translateUiString("🧠 Want today's money insight? Snap your bank app — Stash reads it in 30 seconds."),
                 sound: 'default',
                 // Tapping lands the user straight in the screenshot scanner —
                 // the fastest way to catch up on a whole day at once.
@@ -411,9 +411,9 @@ const WEEKLY_SUMMARY_SCHEDULED_KEY = 'weekly_summary_scheduled_week';
  */
 export async function scheduleWeeklySummaryNotification(): Promise<void> {
     try {
-        const { isPro } = await getSubscriptionStatus();
-        if (!isPro) return;
-
+        // Ungated for free users (growth plan #4): the weekly "money check-in"
+        // is the strongest Day-7 habit hook, and the 95% on the free tier are
+        // exactly who we need to bring back in week 1. Was previously Pro-only.
         if (!(await hasPermission())) return;
 
         // Only schedule once per calendar week
@@ -434,7 +434,7 @@ export async function scheduleWeeklySummaryNotification(): Promise<void> {
             identifier: ID.WEEKLY_SUMMARY,
             content: {
                 title: 'Stash AI',
-                body: "📊 Your weekly savings summary is ready. See how you did this week and plan for next.",
+                body: translateUiString("📊 Your weekly money check-in is ready — see how this week went and plan the next."),
                 sound: 'default',
                 data: { action: 'weekly_summary' },
                 ...(Platform.OS === 'android' ? { color: '#10B981' } : {}),
