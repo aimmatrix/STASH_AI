@@ -85,6 +85,19 @@ export const Analytics = {
     track('atlas_message_sent', props),
   atlasLimitReached: () => track('atlas_limit_reached'),
 
+  // Solon (AI voice call) — the headline differentiator. Was completely
+  // un-instrumented, so voice usage/retention was invisible. `solonCallStarted`
+  // fires when the call screen opens (a call attempt); `solonCallEnded` fires
+  // once from the screen's teardown — the single path every exit funnels
+  // through — carrying how the call went (turns, errors, why it ended).
+  solonCallStarted: () => track('solon_call_started'),
+  solonCallEnded: (props: {
+    duration_sec: number;
+    turns: number;
+    error_count: number;
+    end_reason: 'user' | 'fatal' | 'unmount';
+  }) => track('solon_call_ended', props),
+
   // Monetisation
   paywallViewed: (props?: { trigger?: string }) =>
     track('paywall_viewed', props),

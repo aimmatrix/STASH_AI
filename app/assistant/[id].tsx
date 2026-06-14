@@ -23,7 +23,7 @@ import { safeParseGeminiResponse, scrubAtlasReply } from '../../lib/api/geminiWr
 import { NEW_CONVERSATION_INACTIVITY_MS, shouldResumeConversation } from '../../lib/chatSession';
 import { AtlasResponse, getAtlasResponse } from '../../lib/gemini_v2';
 import { canCreateGoal, canCreatePot, canUseAtlas, incrementAtlasCount, getSubscriptionStatus, ensureStashProSync, canCreateNewConversation, formatTimeUntilReset } from '../../lib/subscription';
-import { Analytics } from '../../lib/analytics';
+import { Analytics, markActivatedOnce } from '../../lib/analytics';
 import { PotBottomSheet } from '../../components/PotBottomSheet';
 import { supabase } from '../../lib/supabase';
 import { isCountableSpend } from '../../lib/transactionFilters';
@@ -1386,6 +1386,10 @@ export default function Chat() {
             await incrementAtlasCount();
             setAtlasRemaining(prev => Math.max(0, prev - 1));
             Analytics.atlasMessageSent({ isPro: isPro === true });
+            // Reaching the AI is the real activation moment for this product
+            // (the funnel's biggest cliff), not logging a transaction. Mark it
+            // so AI-first users count as activated; no-ops if already activated.
+            void markActivatedOnce('atlas_message');
 
             await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
 

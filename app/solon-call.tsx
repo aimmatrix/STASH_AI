@@ -28,6 +28,7 @@ import { Text } from '../components/Text';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ParticleOrb } from '../components/ParticleOrb';
+import { Analytics, markActivatedOnce } from '../lib/analytics';
 import { buildAtlasContext } from '../lib/atlasContext';
 import type { AtlasFinancialContext } from '../lib/gemini_v2';
 import { supabase } from '../lib/supabase';
@@ -87,6 +88,13 @@ export default function SolonCall() {
     const mutedRef = useRef(false);                       // mirror of `muted` for callbacks
     const speakerRef = useRef(false);                     // mirror of `speakerOn` for callbacks
     const consecutiveErrorsRef = useRef(0);
+    // Analytics tallies for the single solon_call_ended event fired from the
+    // unmount teardown. Refs (not state) because the teardown runs inside a
+    // []-effect cleanup closure, where state would be stale at mount values.
+    const callStartRef = useRef(0);
+    const turnCountRef = useRef(0);
+    const errorCountRef = useRef(0);
+    const endReasonRef = useRef<'user' | 'fatal' | 'unmount'>('unmount');
     const historyRef = useRef<ChatTurn[]>([]);            // rolling conversation memory
     const ctxRef = useRef<AtlasFinancialContext | null>(null);
     // The in-flight finance-context build, kicked off at mount. Listening starts
@@ -169,6 +177,7 @@ export default function SolonCall() {
     // Fatal error → tell the user, tear down, pop the screen.
     const hangUpFatal = useCallback(async (message: string) => {
         activeRef.current = false;
+        endReasonRef.current = 'fatal';
         setState('error');
         setErrorMessage(message);
         clearPlaybackEndSub();
@@ -189,6 +198,7 @@ export default function SolonCall() {
             return;
         }
         consecutiveErrorsRef.current += 1;
+        errorCountRef.current += 1;
         setErrorMessage(e.message);
         setState('error');
         if (consecutiveErrorsRef.current >= MAX_CONSECUTIVE_ERRORS) {
@@ -257,6 +267,7 @@ export default function SolonCall() {
         // The greeting is not a conversational turn — don't record it as one.
         if (!isGreeting) {
             setLastTurn(turn);
+            turnCountRef.current += 1;
             setTurnCount((n) => n + 1);
         }
         consecutiveErrorsRef.current = 0;
@@ -344,6 +355,7 @@ export default function SolonCall() {
                 return;
             }
             consecutiveErrorsRef.current += 1;
+            errorCountRef.current += 1;
             setErrorMessage(e.message);
             if (consecutiveErrorsRef.current >= MAX_CONSECUTIVE_ERRORS) {
                 await hangUpFatal('Too many consecutive errors. Hanging up.');
@@ -436,6 +448,13 @@ export default function SolonCall() {
         activeRef.current = true;
         Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
 
+        // Solon was completely dark in analytics. Mark the call attempt and treat
+        // reaching the voice agent as an activation moment (it's the headline
+        // differentiator); no-ops if the user already activated elsewhere.
+        callStartRef.current = Date.now();
+        Analytics.solonCallStarted();
+        void markActivatedOnce('solon_call');
+
         // Kick off the context build in the background. processTurn awaits this
         // promise before the brain phase, so the first turn still sees the real
         // finances — the build just overlaps the user's first utterance instead
@@ -470,6 +489,16 @@ export default function SolonCall() {
                 playbackEndUnsubRef.current = null;
             }
             endCallTeardown().catch(() => {});
+            // Every exit (hang-up button, fatal error, back-gesture) unmounts the
+            // screen, so this []-cleanup is the one place that always runs once.
+            Analytics.solonCallEnded({
+                duration_sec: callStartRef.current
+                    ? Math.round((Date.now() - callStartRef.current) / 1000)
+                    : 0,
+                turns: turnCountRef.current,
+                error_count: errorCountRef.current,
+                end_reason: endReasonRef.current,
+            });
         };
     }, []);
 
@@ -530,6 +559,7 @@ export default function SolonCall() {
 
     const handleEndCall = useCallback(async () => {
         activeRef.current = false;
+        endReasonRef.current = 'user';
         clearRetryTimer();
         clearPlaybackEndSub();
         await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning).catch(() => {});
