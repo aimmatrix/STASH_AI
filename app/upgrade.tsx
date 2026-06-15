@@ -2,24 +2,80 @@ import React, { useState } from 'react';
 import { View, TouchableOpacity, StyleSheet, ActivityIndicator, Alert } from 'react-native';
 import { Text } from '../components/Text';
 import RevenueCatUI, { PAYWALL_RESULT } from 'react-native-purchases-ui';
+import Purchases, { PurchasesOffering } from 'react-native-purchases';
 import { useRouter } from 'expo-router';
-import { ensureStashProSync, restorePurchases } from '@/lib/subscription';
+import { ensureStashProSync, getCurrentOffering, restorePurchases } from '@/lib/subscription';
+import { Analytics } from '@/lib/analytics';
+import { scheduleTrialEndingReminder } from '@/lib/notificationService';
+
+const ENTITLEMENT_ID = 'stash_ai_pro';
+
+// Convert a RevenueCat introPrice period to whole days, matching ProPaywallModal.
+function introToDays(introPrice: { periodNumberOfUnits?: number; periodUnit?: string } | null | undefined): number | null {
+  if (!introPrice?.periodNumberOfUnits) return null;
+  const unit = (introPrice.periodUnit ?? '').toUpperCase();
+  const n = introPrice.periodNumberOfUnits;
+  if (unit === 'WEEK') return n * 7;
+  if (unit === 'MONTH') return n * 30;
+  if (unit === 'YEAR') return n * 365;
+  return n; // DAY or unknown
+}
 
 export default function UpgradeScreen() {
   const router = useRouter();
   const [restoring, setRestoring] = useState(false);
 
+  // This is the ONLY surface that presents the RevenueCat-HOSTED paywall (the
+  // `default_redesign` A/B experiment, prexp01673ed922). It previously fired no
+  // analytics at all, so PostHog was blind to the experiment's views AND
+  // conversions. We read the served offering identifier (the arm) and fire
+  // paywall_viewed + the conversion events ourselves so the experiment is
+  // evaluable in PostHog, not just inside RevenueCat (growth plan #9).
+  const fireConversion = async (arm: string | undefined, offering: PurchasesOffering | null) => {
+    try {
+      const info = await Purchases.getCustomerInfo();
+      const ent = info.entitlements.active[ENTITLEMENT_ID];
+      if (!ent) return;
+      const productId = ent.productIdentifier;
+      const pkg = offering?.availablePackages.find((p) => p.product.identifier === productId) ?? null;
+      Analytics.subscriptionStarted({
+        product_id: productId,
+        price: pkg?.product.price ?? 0,
+        arm,
+        trigger: 'upgrade',
+      });
+      const periodType = String(ent.periodType ?? '').toUpperCase();
+      if (periodType === 'TRIAL' || periodType === 'INTRO') {
+        Analytics.freeTrialStarted({ arm, trigger: 'upgrade' });
+        void scheduleTrialEndingReminder({ trialDays: introToDays(pkg?.product.introPrice) });
+      }
+    } catch {
+      // Conversion analytics must never block the upgrade flow.
+    }
+  };
+
   // Present the full-screen RevenueCat paywall
   // This uses the Offering and Paywall you configure in the RevenueCat dashboard
   const handlePaywall = async () => {
     try {
+      // Capture the served arm BEFORE presenting so paywall_viewed + conversion
+      // share the same offering identifier.
+      const offering = await getCurrentOffering();
+      const arm = offering?.identifier;
+      Analytics.paywallViewed({ trigger: 'upgrade', arm });
+
       const result = await RevenueCatUI.presentPaywallIfNeeded({
-        requiredEntitlementIdentifier: 'stash_ai_pro',
+        requiredEntitlementIdentifier: ENTITLEMENT_ID,
       });
 
       switch (result) {
         case PAYWALL_RESULT.PURCHASED:
+          await fireConversion(arm, offering);
+          await ensureStashProSync();
+          router.replace('/(tabs)');
+          break;
         case PAYWALL_RESULT.RESTORED:
+          // A restore is not a new conversion — don't fire subscription_started.
           await ensureStashProSync();
           router.replace('/(tabs)');
           break;

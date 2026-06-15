@@ -1,24 +1,27 @@
-// Share-my-profile / invite-a-friend sheet. Used by the Profile header share
-// button and the Friends empty-state invite button so the message and the
-// "needs a username" guard never drift apart.
+// Builds the add-friend invite links used by the referral share flow
+// (lib/referral.ts). Both links carry the referral code (?ref=) so an install
+// that activates credits both users a Pro window.
+//
+// - deepLink (stashai://add-friend/<u>?ref=): opens the app directly when it's
+//   already installed (expo-router routes it to app/add-friend/[username].tsx).
+// - webLink (https://stash.astraai.co.uk/add-friend/<u>?ref=): the human-tappable
+//   link embedded in the share message. It uses the app's REGISTERED
+//   universal-link host on the add-friend route path so it deep-links into the
+//   app. For this to open the app, the marketing-site AASA
+//   (/.well-known/apple-app-site-association) lists /add-friend/* and the Android
+//   intentFilter (app.json) covers the /add-friend path — both wired alongside
+//   this. A brand-new install still can't carry ?ref across the App Store
+//   boundary without a deferred-deep-link provider; a manual invite-code entry is
+//   the recommended airtight fallback.
 
-import { Alert, Share } from 'react-native';
-
-export async function shareMyProfile(
-    username: string | null | undefined,
-    nickname?: string | null,
-): Promise<void> {
-    if (!username) {
-        Alert.alert('Set a username first', "You need a username so people know who they're adding.");
-        return;
-    }
-    const displayName = nickname || username;
-    const deepLink = `stashai://add-friend/${encodeURIComponent(username)}`;
-    const webLink = `https://stashai.app/u/${encodeURIComponent(username)}`;
-    const message = `Add me on Stash AI 🤝\n${displayName} · @${username}\n${webLink}`;
-    try {
-        await Share.share({ message, url: deepLink, title: 'Add me on Stash AI' });
-    } catch {
-        /* user cancelled — silent */
-    }
+export function buildAddFriendLinks(
+  username: string,
+  referralCode?: string | null,
+): { deepLink: string; webLink: string } {
+  const u = encodeURIComponent(username);
+  const ref = referralCode ? `?ref=${encodeURIComponent(referralCode)}` : '';
+  return {
+    deepLink: `stashai://add-friend/${u}${ref}`,
+    webLink: `https://stash.astraai.co.uk/add-friend/${u}${ref}`,
+  };
 }

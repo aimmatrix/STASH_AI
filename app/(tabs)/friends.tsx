@@ -20,7 +20,7 @@ import {
     type UserSearchHit,
 } from '../../hooks/useFriends';
 import { confirmAction } from '../../lib/webConfirm';
-import { shareMyProfile } from '../../lib/shareProfile';
+import { shareInvite } from '../../lib/referral';
 import { useAuth } from '../../context/AuthContext';
 import { resolveDisplayName } from '../../lib/userDisplay';
 import { avatarColor } from '../../lib/avatarColor';
@@ -228,7 +228,7 @@ export default function FriendsScreen() {
     }, [refresh]);
 
     const handleInvite = useCallback(() => {
-        void shareMyProfile(myUsername, myNickname);
+        void shareInvite(myUsername, myNickname, 'friends');
     }, [myUsername, myNickname]);
 
     const handleRemoveFriend = useCallback((friendUserId: string, username: string) => {

@@ -32,6 +32,12 @@ export const NUDGE_KEYS = {
     // Whisper insight into a real Atlas chat. Retires once the user taps it, so
     // it nudges toward the AI aha (the funnel's biggest cliff) until they engage.
     askAtlasInsight: 'askAtlasInsight',
+    // Value-moment soft paywall (growth plan #8) — the warm "Want this every
+    // day?" upsell fired AFTER a peak value moment (a few great Atlas answers or
+    // the free Solon call). A single shared key gates BOTH surfaces so the user
+    // only ever sees one warm paywall — whichever value moment lands first wins,
+    // and it never nags again.
+    valueMomentPaywall: 'valueMomentPaywall',
 } as const;
 
 export type NudgeKey = typeof NUDGE_KEYS[keyof typeof NUDGE_KEYS];

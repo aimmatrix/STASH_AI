@@ -24,7 +24,7 @@ import { Ghost, Instagram, X } from 'lucide-react-native';
 import { Pressable } from '../Pressable';
 import { Text } from '../Text';
 import { track } from '../../lib/analytics';
-import { shareMyProfile } from '../../lib/shareProfile';
+import { shareInvite } from '../../lib/referral';
 import {
     isInstagramStoriesAvailable,
     isSnapchatAvailable,
@@ -168,7 +168,7 @@ export function ShareProfileSheet({ visible, onClose, data, username, nickname }
     }, [activeIndex, activeStyleId, t]);
 
     const handleShareLink = useCallback(() => {
-        void shareMyProfile(username, nickname);
+        void shareInvite(username, nickname, 'share_card');
     }, [username, nickname]);
 
     const renderCard = useCallback(

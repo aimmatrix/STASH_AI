@@ -8,6 +8,7 @@ import { PACKAGE_TYPE, PurchasesPackage } from 'react-native-purchases';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { getCurrentOffering, isExpoGo, purchasePackage, restorePurchases } from '../lib/subscription';
 import { Analytics } from '../lib/analytics';
+import { scheduleTrialEndingReminder } from '../lib/notificationService';
 import { LEGAL_URLS } from '../constants/Legal';
 import { PRO_FEATURES } from '../lib/proFeatures';
 
@@ -17,14 +18,39 @@ interface ProPaywallModalProps {
     visible: boolean;
     onClose: () => void;
     onSubscribe?: () => void | Promise<void>;
+    /**
+     * What surfaced the paywall (e.g. 'atlas_limit', 'value_moment', 'upgrade').
+     * Logged on paywall_viewed + conversion events for funnel attribution.
+     */
+    trigger?: string;
+    /**
+     * Copy variant. 'warm' = the post-value-moment "Want this every day?"
+     * framing fired right after a great Atlas answer or the free Solon call
+     * (growth plan #8); 'default' = the standard upsell.
+     */
+    variant?: 'default' | 'warm';
 }
 
-export function ProPaywallModal({ visible, onClose, onSubscribe }: ProPaywallModalProps) {
+export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, variant = 'default' }: ProPaywallModalProps) {
     const insets = useSafeAreaInsets();
     const [isPurchasing, setIsPurchasing] = useState(false);
     const [packages, setPackages] = useState<PurchasesPackage[]>([]);
     const [selectedPkg, setSelectedPkg] = useState<PurchasesPackage | null>(null);
     const [offeringsError, setOfferingsError] = useState(false);
+    // The RevenueCat offering identifier actually served to this user (the A/B
+    // arm, e.g. 'default' vs 'default_redesign'). Captured so paywall_viewed and
+    // the conversion events carry it — making the RC paywall experiment
+    // evaluable in PostHog, not just inside RevenueCat (growth plan #9).
+    const armRef = useRef<string | null>(null);
+    // Fire paywall_viewed exactly once per open (after the offering resolves, so
+    // the arm is attached). Reset whenever the modal reopens.
+    const viewedRef = useRef(false);
+
+    const fireViewedOnce = (arm: string | null) => {
+        if (viewedRef.current) return;
+        viewedRef.current = true;
+        Analytics.paywallViewed({ trigger, arm: arm ?? undefined });
+    };
 
     const fetchOfferings = () => {
         if (isExpoGo) return;
@@ -32,23 +58,36 @@ export function ProPaywallModal({ visible, onClose, onSubscribe }: ProPaywallMod
         getCurrentOffering().then((offering) => {
             if (!offering) {
                 setOfferingsError(true);
+                fireViewedOnce(null);
                 return;
             }
+            armRef.current = offering.identifier;
             const pkgs = offering.availablePackages;
             setPackages(pkgs);
             // Default to monthly, fall back to first available
             const monthly = pkgs.find(p => p.packageType === PACKAGE_TYPE.MONTHLY) ?? pkgs[0] ?? null;
             setSelectedPkg(monthly);
+            fireViewedOnce(offering.identifier);
         }).catch(() => {
             setOfferingsError(true);
+            fireViewedOnce(null);
         });
     };
 
     useEffect(() => {
         if (visible) {
-            fetchOfferings();
-            Analytics.paywallViewed();
+            viewedRef.current = false;
+            // Centralised paywall_viewed: fired with { trigger, arm } once the
+            // offering loads (see fetchOfferings). In Expo Go / the simulator
+            // there are no offerings, so fire immediately with no arm so the
+            // view still registers.
+            if (isExpoGo) {
+                fireViewedOnce(null);
+            } else {
+                fetchOfferings();
+            }
         }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [visible]);
 
     // Animations
@@ -114,12 +153,18 @@ export function ProPaywallModal({ visible, onClose, onSubscribe }: ProPaywallMod
             const result = await purchasePackage(activePkg);
             if (result.userCancelled) return;
             if (result.success && result.isPro) {
+                const arm = armRef.current ?? undefined;
                 Analytics.subscriptionStarted({
                     product_id: activePkg.product.identifier,
                     price: activePkg.product.price,
+                    arm,
+                    trigger,
                 });
                 if (activePkg.product.introPrice?.periodNumberOfUnits) {
-                    Analytics.freeTrialStarted();
+                    Analytics.freeTrialStarted({ arm, trigger });
+                    // Day-2 loss-framed nurture push (growth plan #9). Compute the
+                    // trial length so "2 days left" stays accurate for any trial.
+                    void scheduleTrialEndingReminder({ trialDays });
                 }
                 Alert.alert('Welcome to Stash Pro! 🎉', 'Your premium features are now unlocked. Enjoy your free trial!');
                 await onSubscribe?.();
@@ -205,8 +250,8 @@ export function ProPaywallModal({ visible, onClose, onSubscribe }: ProPaywallMod
                             </View>
                         </Animated.View>
 
-                        <Text style={styles.heading}>Unlock Stash Pro</Text>
-                        <Text style={styles.subtitle}>Your personal AI financial team.</Text>
+                        <Text style={styles.heading}>{variant === 'warm' ? 'Want this every day?' : 'Unlock Stash Pro'}</Text>
+                        <Text style={styles.subtitle}>{variant === 'warm' ? 'Keep your personal AI money team in your pocket.' : 'Your personal AI financial team.'}</Text>
 
                         {/* ── Feature list ───────────────────────────────── */}
                         <View style={styles.featureList}>

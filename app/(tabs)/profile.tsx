@@ -23,6 +23,7 @@ import {
     Share as ShareIcon,
     Shield,
     TrendingUp,
+    UserPlus,
 } from 'lucide-react-native';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, FlatList, Keyboard, KeyboardAvoidingView, Linking, Modal, Platform, ScrollView, StyleSheet, Switch, View } from 'react-native';
@@ -69,7 +70,8 @@ import {
 import { getSubscriptionStatus, resetProSyncState } from '../../lib/subscription';
 import { cancelPaydayMidnightNotification, schedulePaydayMidnightNotification } from '../../lib/notificationService';
 import { getShakeEnabled, setShakeEnabled } from '../../lib/shakePrefs';
-import { shareMyProfile } from '../../lib/shareProfile';
+import { shareInvite } from '../../lib/referral';
+import { translateUiString } from '../../lib/i18n/translationStore';
 import { getBiometricLockEnabled, setBiometricLockEnabled } from '../../lib/biometricPrefs';
 import { LEGAL_URLS } from '../../constants/Legal';
 
@@ -890,7 +892,7 @@ export default function Profile() {
                         accessibilityRole="button"
                         accessibilityLabel="Share my profile"
                         onPress={() => {
-                            if (!username) { void shareMyProfile(username, nickname); return; }
+                            if (!username) { void shareInvite(username, nickname, 'profile'); return; }
                             setShareSheetVisible(true);
                         }}
                         style={({ pressed }) => [profileStyles.shareIconBtn, pressed && { opacity: 0.7 }]}
@@ -928,6 +930,24 @@ export default function Profile() {
                 >
                     <BadgeGrid achievements={achievements} />
                 </CollapsibleCard>
+
+                {/* INVITE FRIENDS — referral loop (growth plan #6). Visible to all
+                    users; Pro members invite too (both sides get a Pro window). */}
+                <Pressable
+                    onPress={() => { void shareInvite(username, nickname, 'profile'); }}
+                    accessibilityRole="button"
+                    accessibilityLabel={translateUiString('Invite friends, get Pro')}
+                    style={({ pressed }) => [styles.inviteCard, pressed && { opacity: 0.85 }]}
+                >
+                    <View style={styles.inviteIconWrap}>
+                        <UserPlus size={20} color="#10B981" />
+                    </View>
+                    <View style={{ flex: 1 }}>
+                        <Text style={styles.inviteTitle}>Invite friends, get Pro</Text>
+                        <Text style={styles.inviteSubtitle}>You and a friend each get 14 days of Pro free when they join.</Text>
+                    </View>
+                    <ChevronRight size={18} color="#6B7280" />
+                </Pressable>
 
                 {/* SECTION:PRO */}
                 {/* ── Stash Pro Upsell Card (hidden from existing Pro users) ── */}
@@ -2303,6 +2323,28 @@ const profileStyles = StyleSheet.create({
 });
 
 const styles = StyleSheet.create({
+    inviteCard: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 14,
+        marginHorizontal: 16,
+        marginBottom: 16,
+        padding: 16,
+        borderRadius: 16,
+        backgroundColor: '#1F2937',
+        borderWidth: 1,
+        borderColor: 'rgba(16, 185, 129, 0.3)',
+    },
+    inviteIconWrap: {
+        width: 40,
+        height: 40,
+        borderRadius: 20,
+        alignItems: 'center',
+        justifyContent: 'center',
+        backgroundColor: 'rgba(16, 185, 129, 0.14)',
+    },
+    inviteTitle: { color: '#F9FAFB', fontSize: 15, fontWeight: '700' },
+    inviteSubtitle: { color: '#9CA3AF', fontSize: 12.5, marginTop: 3, lineHeight: 17 },
     container: {
         flex: 1,
         backgroundColor: '#111827',

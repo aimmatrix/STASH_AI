@@ -1,12 +1,9 @@
 import { Link } from 'expo-router';
 import { useState } from 'react';
-import { ActivityIndicator, Image, KeyboardAvoidingView, Platform, Pressable, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Image, Keyboard, KeyboardAvoidingView, Platform, Pressable, StyleSheet, TouchableWithoutFeedback, View } from 'react-native';
 import { TextInput } from '../../components/TextInput';
 import { Text } from '../../components/Text';
-import { KeyboardDoneBar } from '../../components/KeyboardDoneBar';
 import { supabase } from '../../lib/supabase';
-
-const INPUT_ACCESSORY_ID = 'forgotPasswordInput';
 
 export default function ForgotPasswordScreen() {
     const [email, setEmail] = useState('');
@@ -45,94 +42,96 @@ export default function ForgotPasswordScreen() {
             behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
             style={styles.container}
         >
-            <View style={styles.inner}>
-                {/* Logo */}
-                <View style={styles.logoContainer}>
-                    <Image
-                        source={require('../../assets/images/logo-mark.png')}
-                        style={styles.logo}
-                    />
-                    <Text style={styles.title}>Reset Password</Text>
-                    <Text style={styles.subtitle}>
-                        {sent
-                            ? 'Check your email for a reset link'
-                            : 'Enter your email and we\'ll send you a reset link'}
-                    </Text>
-                </View>
-
-                {sent ? (
-                    <View style={styles.successContainer}>
-                        <Text style={styles.successEmoji}>📧</Text>
-                        <Text style={styles.successText}>
-                            We've sent a password reset link to{'\n'}
-                            <Text style={styles.successEmail}>{email}</Text>
-                        </Text>
-                        <Text style={styles.successHint}>
-                            Didn't receive it? Check your spam folder or try again.
-                        </Text>
-                        <Pressable
-                            style={styles.secondaryButton}
-                            onPress={() => setSent(false)}
-                            accessible={true}
-                            accessibilityRole="button"
-                            accessibilityLabel="Send reset link again"
-                        >
-                            <Text style={styles.secondaryButtonText}>Try Again</Text>
-                        </Pressable>
-                    </View>
-                ) : (
-                    <View style={styles.form}>
-                        <TextInput
-                            style={styles.input}
-                            placeholder="Email"
-                            placeholderTextColor="#666666"
-                            value={email}
-                            onChangeText={setEmail}
-                            autoCapitalize="none"
-                            keyboardType="email-address"
-                            inputAccessoryViewID={INPUT_ACCESSORY_ID}
-                            accessible={true}
-                            accessibilityLabel="Email address"
+            <TouchableWithoutFeedback onPress={Keyboard.dismiss} accessible={false}>
+                <View style={styles.inner}>
+                    {/* Logo */}
+                    <View style={styles.logoContainer}>
+                        <Image
+                            source={require('../../assets/images/logo-mark.png')}
+                            style={styles.logo}
                         />
-
-                        {error ? (
-                            <View style={styles.errorContainer}>
-                                <Text style={styles.errorText}>{error}</Text>
-                            </View>
-                        ) : null}
-
-                        <Pressable
-                            style={[styles.button, loading && styles.buttonDisabled]}
-                            onPress={handleReset}
-                            disabled={loading}
-                            accessible={true}
-                            accessibilityRole="button"
-                            accessibilityLabel="Send password reset link"
-                        >
-                            {loading ? (
-                                <ActivityIndicator color="#000000" />
-                            ) : (
-                                <Text style={styles.buttonText}>Send Reset Link</Text>
-                            )}
-                        </Pressable>
+                        <Text style={styles.title}>Reset Password</Text>
+                        <Text style={styles.subtitle}>
+                            {sent
+                                ? 'Check your email for a reset link'
+                                : 'Enter your email and we\'ll send you a reset link'}
+                        </Text>
                     </View>
-                )}
 
-                {/* Footer */}
-                <View style={styles.footer}>
-                    <Text style={styles.footerText}>Remember your password? </Text>
-                    <Link href="/(auth)/login" asChild>
-                        <Pressable
-                            accessible={true}
-                            accessibilityRole="link"
-                            accessibilityLabel="Back to login"
-                        >
-                            <Text style={styles.link}>Sign In</Text>
-                        </Pressable>
-                    </Link>
+                    {sent ? (
+                        <View style={styles.successContainer}>
+                            <Text style={styles.successEmoji}>📧</Text>
+                            <Text style={styles.successText}>
+                                We've sent a password reset link to{'\n'}
+                                <Text style={styles.successEmail}>{email}</Text>
+                            </Text>
+                            <Text style={styles.successHint}>
+                                Didn't receive it? Check your spam folder or try again.
+                            </Text>
+                            <Pressable
+                                style={styles.secondaryButton}
+                                onPress={() => setSent(false)}
+                                accessible={true}
+                                accessibilityRole="button"
+                                accessibilityLabel="Send reset link again"
+                            >
+                                <Text style={styles.secondaryButtonText}>Try Again</Text>
+                            </Pressable>
+                        </View>
+                    ) : (
+                        <View style={styles.form}>
+                            <TextInput
+                                style={styles.input}
+                                placeholder="Email"
+                                placeholderTextColor="#666666"
+                                value={email}
+                                onChangeText={setEmail}
+                                autoCapitalize="none"
+                                keyboardType="email-address"
+                                returnKeyType="go"
+                                onSubmitEditing={handleReset}
+                                accessible={true}
+                                accessibilityLabel="Email address"
+                            />
+
+                            {error ? (
+                                <View style={styles.errorContainer}>
+                                    <Text style={styles.errorText}>{error}</Text>
+                                </View>
+                            ) : null}
+
+                            <Pressable
+                                style={[styles.button, loading && styles.buttonDisabled]}
+                                onPress={handleReset}
+                                disabled={loading}
+                                accessible={true}
+                                accessibilityRole="button"
+                                accessibilityLabel="Send password reset link"
+                            >
+                                {loading ? (
+                                    <ActivityIndicator color="#000000" />
+                                ) : (
+                                    <Text style={styles.buttonText}>Send Reset Link</Text>
+                                )}
+                            </Pressable>
+                        </View>
+                    )}
+
+                    {/* Footer */}
+                    <View style={styles.footer}>
+                        <Text style={styles.footerText}>Remember your password? </Text>
+                        <Link href="/(auth)/login" asChild>
+                            <Pressable
+                                accessible={true}
+                                accessibilityRole="link"
+                                accessibilityLabel="Back to login"
+                            >
+                                <Text style={styles.link}>Sign In</Text>
+                            </Pressable>
+                        </Link>
+                    </View>
                 </View>
-            </View>
-            <KeyboardDoneBar nativeID={INPUT_ACCESSORY_ID} />
+            </TouchableWithoutFeedback>
         </KeyboardAvoidingView>
     );
 }

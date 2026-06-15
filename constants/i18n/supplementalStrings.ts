@@ -9,6 +9,23 @@ import type { LanguageCode } from './languages';
 
 export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<string, string>>> = {
   "ar": {
+    // Referral loop — invite + reward copy (growth plan #6) — added 2026-06-14.
+    "Save money together on Stash AI — invite a friend to a shared goal and you both get 14 days of Pro, free. 🤝": "وفّروا المال معًا على Stash AI — ادعُ صديقًا إلى هدف مشترك واحصلا معًا على 14 يومًا من Pro مجانًا. 🤝",
+    "Invite a friend to Stash AI": "ادعُ صديقًا إلى Stash AI",
+    "Set a username first": "اختر اسم مستخدم أولًا",
+    "You need a username so friends know who they're adding.": "تحتاج إلى اسم مستخدم ليعرف أصدقاؤك من يضيفون.",
+    "Invite friends, get Pro": "ادعُ أصدقاءك واحصل على Pro",
+    "You and a friend each get 14 days of Pro free when they join.": "تحصل أنت وصديقك على 14 يومًا من Pro مجانًا عند انضمامه.",
+    "You've been invited 🎉": "لقد تلقّيت دعوة 🎉",
+    "Join Stash AI and you'll both get 14 days of Pro, free.": "انضم إلى Stash AI وستحصلان معًا على 14 يومًا من Pro مجانًا.",
+    "Goal smashed! 🎉": "تم تحقيق الهدف! 🎉",
+    "Invite a friend to save towards a goal together — you'll both get 14 days of Pro, free.": "ادعُ صديقًا للادّخار نحو هدف معًا — وستحصلان معًا على 14 يومًا من Pro مجانًا.",
+    "Not now": "ليس الآن",
+    // Free Solon call + celebratory caps (growth plan #7) — added 2026-06-14.
+    "1 free Solon call — try it": "مكالمة سولون مجانية واحدة — جرّبها",
+    "Start voice call with Solon": "ابدأ مكالمة صوتية مع سولون",
+    "That's all 5 free chats for today — fresh batch in {time}.": "هذه كل دردشاتك المجانية الـ5 لليوم — دفعة جديدة خلال {time}.",
+    "{n} of 5 free chats left today": "{n} من 5 دردشات مجانية متبقية اليوم",
     // Onboarding aha — Atlas verdict CTA + chat seed (growth plan #2) — added 2026-06-14.
     "Ask Atlas about my plan": "اسأل Atlas عن خطتي",
     "I just set up my budget — what is the single smartest move to hit my goal faster?": "لقد أعددت ميزانيتي للتو — ما هي الخطوة الأذكى الوحيدة لتحقيق هدفي بسرعة أكبر؟",
@@ -670,8 +687,30 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "with": "مع",
     "Something went wrong": "حدث خطأ ما",
     "Couldn't create your card. Please try again.": "تعذّر إنشاء بطاقتك. يرجى المحاولة مجددًا.",
+    // Value-moment soft paywall + Day-2 trial push (growth plan #8/#9) — added 2026-06-15.
+    "Want this every day?": "تريد هذا كل يوم؟",
+    "Keep your personal AI money team in your pocket.": "احتفظ بفريقك المالي الذكي الشخصي في جيبك.",
+    "⏰ 2 days left on your free trial. Your money health score of {score} is just the start — keep your AI money team with Stash Pro.": "⏰ يومان متبقيان على تجربتك المجانية. درجة صحتك المالية {score} مجرد البداية — احتفظ بفريقك المالي الذكي مع Stash Pro.",
+    "⏰ 2 days left on your free trial. Don't lose your AI money team, unlimited Atlas, and Solon calls — keep them with Stash Pro.": "⏰ يومان متبقيان على تجربتك المجانية. لا تفقد فريقك المالي الذكي و Atlas غير المحدود ومكالمات سولون — احتفظ بها مع Stash Pro.",
   },
   "de": {
+    // Referral loop — invite + reward copy (growth plan #6) — added 2026-06-14.
+    "Save money together on Stash AI — invite a friend to a shared goal and you both get 14 days of Pro, free. 🤝": "Spart gemeinsam auf Stash AI — lade eine Freundin oder einen Freund zu einem gemeinsamen Ziel ein und ihr bekommt beide 14 Tage Pro gratis. 🤝",
+    "Invite a friend to Stash AI": "Lade einen Freund zu Stash AI ein",
+    "Set a username first": "Lege zuerst einen Benutzernamen fest",
+    "You need a username so friends know who they're adding.": "Du brauchst einen Benutzernamen, damit Freunde wissen, wen sie hinzufügen.",
+    "Invite friends, get Pro": "Freunde einladen, Pro erhalten",
+    "You and a friend each get 14 days of Pro free when they join.": "Du und ein Freund bekommt jeweils 14 Tage Pro gratis, wenn er beitritt.",
+    "You've been invited 🎉": "Du wurdest eingeladen 🎉",
+    "Join Stash AI and you'll both get 14 days of Pro, free.": "Tritt Stash AI bei und ihr bekommt beide 14 Tage Pro gratis.",
+    "Goal smashed! 🎉": "Ziel erreicht! 🎉",
+    "Invite a friend to save towards a goal together — you'll both get 14 days of Pro, free.": "Lade einen Freund ein, gemeinsam auf ein Ziel zu sparen — ihr bekommt beide 14 Tage Pro gratis.",
+    "Not now": "Jetzt nicht",
+    // Free Solon call + celebratory caps (growth plan #7) — added 2026-06-14.
+    "1 free Solon call — try it": "1 kostenloser Solon-Anruf — probier ihn aus",
+    "Start voice call with Solon": "Sprachanruf mit Solon starten",
+    "That's all 5 free chats for today — fresh batch in {time}.": "Das waren alle 5 kostenlosen Chats für heute — Nachschub in {time}.",
+    "{n} of 5 free chats left today": "Noch {n} von 5 kostenlosen Chats heute",
     // Onboarding aha — Atlas verdict CTA + chat seed (growth plan #2) — added 2026-06-14.
     "Ask Atlas about my plan": "Frag Atlas zu meinem Plan",
     "I just set up my budget — what is the single smartest move to hit my goal faster?": "Ich habe gerade mein Budget erstellt — was ist der eine klügste Schritt, um mein Ziel schneller zu erreichen?",
@@ -1327,8 +1366,30 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "with": "mit",
     "Something went wrong": "Etwas ist schiefgelaufen",
     "Couldn't create your card. Please try again.": "Deine Karte konnte nicht erstellt werden. Bitte versuche es erneut.",
+    // Value-moment soft paywall + Day-2 trial push (growth plan #8/#9) — added 2026-06-15.
+    "Want this every day?": "Willst du das jeden Tag?",
+    "Keep your personal AI money team in your pocket.": "Behalte dein persönliches KI-Geldteam in der Tasche.",
+    "⏰ 2 days left on your free trial. Your money health score of {score} is just the start — keep your AI money team with Stash Pro.": "⏰ Noch 2 Tage in deiner kostenlosen Testphase. Dein Finanz-Gesundheitswert von {score} ist erst der Anfang — behalte dein KI-Geldteam mit Stash Pro.",
+    "⏰ 2 days left on your free trial. Don't lose your AI money team, unlimited Atlas, and Solon calls — keep them with Stash Pro.": "⏰ Noch 2 Tage in deiner kostenlosen Testphase. Verliere nicht dein KI-Geldteam, unbegrenztes Atlas und Solon-Anrufe — behalte sie mit Stash Pro.",
   },
   "fr": {
+    // Referral loop — invite + reward copy (growth plan #6) — added 2026-06-14.
+    "Save money together on Stash AI — invite a friend to a shared goal and you both get 14 days of Pro, free. 🤝": "Économisez ensemble sur Stash AI — invitez un ami à un objectif partagé et recevez tous les deux 14 jours de Pro gratuits. 🤝",
+    "Invite a friend to Stash AI": "Inviter un ami sur Stash AI",
+    "Set a username first": "Choisissez d'abord un nom d'utilisateur",
+    "You need a username so friends know who they're adding.": "Vous avez besoin d'un nom d'utilisateur pour que vos amis sachent qui ils ajoutent.",
+    "Invite friends, get Pro": "Invitez vos amis, obtenez Pro",
+    "You and a friend each get 14 days of Pro free when they join.": "Vous et un ami recevez chacun 14 jours de Pro gratuits lorsqu'il vous rejoint.",
+    "You've been invited 🎉": "Vous avez été invité 🎉",
+    "Join Stash AI and you'll both get 14 days of Pro, free.": "Rejoignez Stash AI et recevez tous les deux 14 jours de Pro gratuits.",
+    "Goal smashed! 🎉": "Objectif atteint ! 🎉",
+    "Invite a friend to save towards a goal together — you'll both get 14 days of Pro, free.": "Invitez un ami à épargner vers un objectif ensemble — vous recevrez tous les deux 14 jours de Pro gratuits.",
+    "Not now": "Pas maintenant",
+    // Free Solon call + celebratory caps (growth plan #7) — added 2026-06-14.
+    "1 free Solon call — try it": "1 appel Solon gratuit — essayez-le",
+    "Start voice call with Solon": "Démarrer un appel vocal avec Solon",
+    "That's all 5 free chats for today — fresh batch in {time}.": "Ce sont tes 5 chats gratuits du jour — une nouvelle série dans {time}.",
+    "{n} of 5 free chats left today": "{n} chats gratuits sur 5 restants aujourd'hui",
     // Onboarding aha — Atlas verdict CTA + chat seed (growth plan #2) — added 2026-06-14.
     "Ask Atlas about my plan": "Parler de mon plan à Atlas",
     "I just set up my budget — what is the single smartest move to hit my goal faster?": "Je viens de créer mon budget — quelle est la seule action la plus intelligente pour atteindre mon objectif plus vite ?",
@@ -1984,8 +2045,30 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "with": "avec",
     "Something went wrong": "Une erreur s'est produite",
     "Couldn't create your card. Please try again.": "Impossible de créer ta carte. Réessaie.",
+    // Value-moment soft paywall + Day-2 trial push (growth plan #8/#9) — added 2026-06-15.
+    "Want this every day?": "Vous voulez ça chaque jour ?",
+    "Keep your personal AI money team in your pocket.": "Gardez votre équipe financière IA personnelle dans votre poche.",
+    "⏰ 2 days left on your free trial. Your money health score of {score} is just the start — keep your AI money team with Stash Pro.": "⏰ Plus que 2 jours d'essai gratuit. Votre score de santé financière de {score} n'est qu'un début — gardez votre équipe financière IA avec Stash Pro.",
+    "⏰ 2 days left on your free trial. Don't lose your AI money team, unlimited Atlas, and Solon calls — keep them with Stash Pro.": "⏰ Plus que 2 jours d'essai gratuit. Ne perdez pas votre équipe financière IA, Atlas illimité et les appels Solon — gardez-les avec Stash Pro.",
   },
   "es": {
+    // Referral loop — invite + reward copy (growth plan #6) — added 2026-06-14.
+    "Save money together on Stash AI — invite a friend to a shared goal and you both get 14 days of Pro, free. 🤝": "Ahorrad juntos en Stash AI — invita a un amigo a un objetivo compartido y ambos conseguís 14 días de Pro gratis. 🤝",
+    "Invite a friend to Stash AI": "Invita a un amigo a Stash AI",
+    "Set a username first": "Primero elige un nombre de usuario",
+    "You need a username so friends know who they're adding.": "Necesitas un nombre de usuario para que tus amigos sepan a quién están añadiendo.",
+    "Invite friends, get Pro": "Invita a amigos y consigue Pro",
+    "You and a friend each get 14 days of Pro free when they join.": "Tú y un amigo conseguís 14 días de Pro gratis cada uno cuando se une.",
+    "You've been invited 🎉": "Te han invitado 🎉",
+    "Join Stash AI and you'll both get 14 days of Pro, free.": "Únete a Stash AI y ambos conseguiréis 14 días de Pro gratis.",
+    "Goal smashed! 🎉": "¡Objetivo conseguido! 🎉",
+    "Invite a friend to save towards a goal together — you'll both get 14 days of Pro, free.": "Invita a un amigo a ahorrar juntos para un objetivo — ambos conseguiréis 14 días de Pro gratis.",
+    "Not now": "Ahora no",
+    // Free Solon call + celebratory caps (growth plan #7) — added 2026-06-14.
+    "1 free Solon call — try it": "1 llamada gratis con Solon — pruébala",
+    "Start voice call with Solon": "Iniciar llamada de voz con Solon",
+    "That's all 5 free chats for today — fresh batch in {time}.": "Esos son tus 5 chats gratis de hoy — nuevos en {time}.",
+    "{n} of 5 free chats left today": "Te quedan {n} de 5 chats gratis hoy",
     // Onboarding aha — Atlas verdict CTA + chat seed (growth plan #2) — added 2026-06-14.
     "Ask Atlas about my plan": "Pregúntale a Atlas sobre mi plan",
     "I just set up my budget — what is the single smartest move to hit my goal faster?": "Acabo de configurar mi presupuesto: ¿cuál es el movimiento más inteligente para alcanzar mi meta más rápido?",
@@ -2645,8 +2728,30 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "with": "con",
     "Something went wrong": "Algo salió mal",
     "Couldn't create your card. Please try again.": "No se pudo crear tu tarjeta. Inténtalo de nuevo.",
+    // Value-moment soft paywall + Day-2 trial push (growth plan #8/#9) — added 2026-06-15.
+    "Want this every day?": "¿Quieres esto cada día?",
+    "Keep your personal AI money team in your pocket.": "Lleva tu equipo financiero de IA personal en el bolsillo.",
+    "⏰ 2 days left on your free trial. Your money health score of {score} is just the start — keep your AI money team with Stash Pro.": "⏰ Quedan 2 días de tu prueba gratis. Tu puntuación de salud financiera de {score} es solo el comienzo — conserva tu equipo financiero de IA con Stash Pro.",
+    "⏰ 2 days left on your free trial. Don't lose your AI money team, unlimited Atlas, and Solon calls — keep them with Stash Pro.": "⏰ Quedan 2 días de tu prueba gratis. No pierdas tu equipo financiero de IA, Atlas ilimitado y las llamadas con Solon — consérvalos con Stash Pro.",
   },
   "it": {
+    // Referral loop — invite + reward copy (growth plan #6) — added 2026-06-14.
+    "Save money together on Stash AI — invite a friend to a shared goal and you both get 14 days of Pro, free. 🤝": "Risparmiate insieme su Stash AI — invita un amico a un obiettivo condiviso e ottenete entrambi 14 giorni di Pro gratis. 🤝",
+    "Invite a friend to Stash AI": "Invita un amico su Stash AI",
+    "Set a username first": "Prima scegli un nome utente",
+    "You need a username so friends know who they're adding.": "Ti serve un nome utente così gli amici sanno chi stanno aggiungendo.",
+    "Invite friends, get Pro": "Invita gli amici, ottieni Pro",
+    "You and a friend each get 14 days of Pro free when they join.": "Tu e un amico ottenete ciascuno 14 giorni di Pro gratis quando si unisce.",
+    "You've been invited 🎉": "Sei stato invitato 🎉",
+    "Join Stash AI and you'll both get 14 days of Pro, free.": "Unisciti a Stash AI e otterrete entrambi 14 giorni di Pro gratis.",
+    "Goal smashed! 🎉": "Obiettivo raggiunto! 🎉",
+    "Invite a friend to save towards a goal together — you'll both get 14 days of Pro, free.": "Invita un amico a risparmiare insieme per un obiettivo — otterrete entrambi 14 giorni di Pro gratis.",
+    "Not now": "Non ora",
+    // Free Solon call + celebratory caps (growth plan #7) — added 2026-06-14.
+    "1 free Solon call — try it": "1 chiamata Solon gratuita — provala",
+    "Start voice call with Solon": "Avvia una chiamata vocale con Solon",
+    "That's all 5 free chats for today — fresh batch in {time}.": "Questi sono i 5 chat gratis di oggi — nuovi tra {time}.",
+    "{n} of 5 free chats left today": "{n} di 5 chat gratis rimasti oggi",
     // Onboarding aha — Atlas verdict CTA + chat seed (growth plan #2) — added 2026-06-14.
     "Ask Atlas about my plan": "Chiedi ad Atlas del mio piano",
     "I just set up my budget — what is the single smartest move to hit my goal faster?": "Ho appena impostato il mio budget — qual è la mossa più intelligente per raggiungere il mio obiettivo più in fretta?",
@@ -3305,8 +3410,30 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "with": "con",
     "Something went wrong": "Qualcosa è andato storto",
     "Couldn't create your card. Please try again.": "Impossibile creare la tua scheda. Riprova.",
+    // Value-moment soft paywall + Day-2 trial push (growth plan #8/#9) — added 2026-06-15.
+    "Want this every day?": "Lo vuoi ogni giorno?",
+    "Keep your personal AI money team in your pocket.": "Tieni in tasca il tuo team finanziario IA personale.",
+    "⏰ 2 days left on your free trial. Your money health score of {score} is just the start — keep your AI money team with Stash Pro.": "⏰ Restano 2 giorni della tua prova gratuita. Il tuo punteggio di salute finanziaria di {score} è solo l'inizio — mantieni il tuo team finanziario IA con Stash Pro.",
+    "⏰ 2 days left on your free trial. Don't lose your AI money team, unlimited Atlas, and Solon calls — keep them with Stash Pro.": "⏰ Restano 2 giorni della tua prova gratuita. Non perdere il tuo team finanziario IA, Atlas illimitato e le chiamate con Solon — mantienili con Stash Pro.",
   },
   "nl": {
+    // Referral loop — invite + reward copy (growth plan #6) — added 2026-06-14.
+    "Save money together on Stash AI — invite a friend to a shared goal and you both get 14 days of Pro, free. 🤝": "Spaar samen op Stash AI — nodig een vriend uit voor een gedeeld doel en jullie krijgen allebei 14 dagen Pro gratis. 🤝",
+    "Invite a friend to Stash AI": "Nodig een vriend uit voor Stash AI",
+    "Set a username first": "Kies eerst een gebruikersnaam",
+    "You need a username so friends know who they're adding.": "Je hebt een gebruikersnaam nodig zodat vrienden weten wie ze toevoegen.",
+    "Invite friends, get Pro": "Nodig vrienden uit, krijg Pro",
+    "You and a friend each get 14 days of Pro free when they join.": "Jij en een vriend krijgen allebei 14 dagen Pro gratis wanneer hij lid wordt.",
+    "You've been invited 🎉": "Je bent uitgenodigd 🎉",
+    "Join Stash AI and you'll both get 14 days of Pro, free.": "Word lid van Stash AI en jullie krijgen allebei 14 dagen Pro gratis.",
+    "Goal smashed! 🎉": "Doel behaald! 🎉",
+    "Invite a friend to save towards a goal together — you'll both get 14 days of Pro, free.": "Nodig een vriend uit om samen voor een doel te sparen — jullie krijgen allebei 14 dagen Pro gratis.",
+    "Not now": "Niet nu",
+    // Free Solon call + celebratory caps (growth plan #7) — added 2026-06-14.
+    "1 free Solon call — try it": "1 gratis Solon-gesprek — probeer het",
+    "Start voice call with Solon": "Spraakoproep met Solon starten",
+    "That's all 5 free chats for today — fresh batch in {time}.": "Dat waren je 5 gratis chats voor vandaag — nieuwe over {time}.",
+    "{n} of 5 free chats left today": "Nog {n} van 5 gratis chats vandaag",
     // Onboarding aha — Atlas verdict CTA + chat seed (growth plan #2) — added 2026-06-14.
     "Ask Atlas about my plan": "Vraag Atlas over mijn plan",
     "I just set up my budget — what is the single smartest move to hit my goal faster?": "Ik heb net mijn budget ingesteld — wat is de slimste zet om mijn doel sneller te bereiken?",
@@ -3960,8 +4087,30 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "with": "met",
     "Something went wrong": "Er is iets misgegaan",
     "Couldn't create your card. Please try again.": "Je kaart kon niet worden aangemaakt. Probeer het opnieuw.",
+    // Value-moment soft paywall + Day-2 trial push (growth plan #8/#9) — added 2026-06-15.
+    "Want this every day?": "Wil je dit elke dag?",
+    "Keep your personal AI money team in your pocket.": "Houd je persoonlijke AI-geldteam op zak.",
+    "⏰ 2 days left on your free trial. Your money health score of {score} is just the start — keep your AI money team with Stash Pro.": "⏰ Nog 2 dagen in je gratis proefperiode. Je financiële gezondheidsscore van {score} is nog maar het begin — behoud je AI-geldteam met Stash Pro.",
+    "⏰ 2 days left on your free trial. Don't lose your AI money team, unlimited Atlas, and Solon calls — keep them with Stash Pro.": "⏰ Nog 2 dagen in je gratis proefperiode. Verlies je AI-geldteam, onbeperkt Atlas en Solon-gesprekken niet — behoud ze met Stash Pro.",
   },
   "tr": {
+    // Referral loop — invite + reward copy (growth plan #6) — added 2026-06-14.
+    "Save money together on Stash AI — invite a friend to a shared goal and you both get 14 days of Pro, free. 🤝": "Stash AI'de birlikte birikim yapın — bir arkadaşınızı ortak bir hedefe davet edin, ikiniz de 14 gün Pro'yu ücretsiz kazanın. 🤝",
+    "Invite a friend to Stash AI": "Bir arkadaşını Stash AI'ye davet et",
+    "Set a username first": "Önce bir kullanıcı adı belirle",
+    "You need a username so friends know who they're adding.": "Arkadaşlarının kimi eklediğini bilmesi için bir kullanıcı adına ihtiyacın var.",
+    "Invite friends, get Pro": "Arkadaşlarını davet et, Pro kazan",
+    "You and a friend each get 14 days of Pro free when they join.": "Arkadaşın katıldığında sen ve arkadaşın 14'er gün Pro'yu ücretsiz kazanırsınız.",
+    "You've been invited 🎉": "Davet edildin 🎉",
+    "Join Stash AI and you'll both get 14 days of Pro, free.": "Stash AI'ye katıl, ikiniz de 14 gün Pro'yu ücretsiz kazanın.",
+    "Goal smashed! 🎉": "Hedefe ulaşıldı! 🎉",
+    "Invite a friend to save towards a goal together — you'll both get 14 days of Pro, free.": "Bir arkadaşını birlikte bir hedefe birikim yapmaya davet et — ikiniz de 14 gün Pro'yu ücretsiz kazanın.",
+    "Not now": "Şimdi değil",
+    // Free Solon call + celebratory caps (growth plan #7) — added 2026-06-14.
+    "1 free Solon call — try it": "1 ücretsiz Solon araması — hemen dene",
+    "Start voice call with Solon": "Solon ile sesli arama başlat",
+    "That's all 5 free chats for today — fresh batch in {time}.": "Bugünün 5 ücretsiz sohbeti bu kadar — yenisi {time} sonra.",
+    "{n} of 5 free chats left today": "Bugün 5 ücretsiz sohbetten {n} kaldı",
     // Onboarding aha — Atlas verdict CTA + chat seed (growth plan #2) — added 2026-06-14.
     "Ask Atlas about my plan": "Planım hakkında Atlas'a sor",
     "I just set up my budget — what is the single smartest move to hit my goal faster?": "Bütçemi yeni oluşturdum — hedefime daha hızlı ulaşmak için yapabileceğim en akıllıca tek hamle nedir?",
@@ -4621,5 +4770,10 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "with": "ile",
     "Something went wrong": "Bir şeyler ters gitti",
     "Couldn't create your card. Please try again.": "Kartın oluşturulamadı. Lütfen tekrar dene.",
+    // Value-moment soft paywall + Day-2 trial push (growth plan #8/#9) — added 2026-06-15.
+    "Want this every day?": "Bunu her gün ister misin?",
+    "Keep your personal AI money team in your pocket.": "Kişisel yapay zekâ para ekibini cebinde tut.",
+    "⏰ 2 days left on your free trial. Your money health score of {score} is just the start — keep your AI money team with Stash Pro.": "⏰ Ücretsiz denemende 2 gün kaldı. {score} olan finansal sağlık puanın daha başlangıç — yapay zekâ para ekibini Stash Pro ile koru.",
+    "⏰ 2 days left on your free trial. Don't lose your AI money team, unlimited Atlas, and Solon calls — keep them with Stash Pro.": "⏰ Ücretsiz denemende 2 gün kaldı. Yapay zekâ para ekibini, sınırsız Atlas'ı ve Solon aramalarını kaybetme — bunları Stash Pro ile koru.",
   },
 };

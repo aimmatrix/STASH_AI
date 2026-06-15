@@ -22,8 +22,10 @@ import { useAuth } from '../../context/AuthContext';
 import { safeParseGeminiResponse, scrubAtlasReply } from '../../lib/api/geminiWrapper';
 import { NEW_CONVERSATION_INACTIVITY_MS, shouldResumeConversation } from '../../lib/chatSession';
 import { AtlasResponse, getAtlasResponse } from '../../lib/gemini_v2';
-import { canCreateGoal, canCreatePot, canUseAtlas, incrementAtlasCount, getSubscriptionStatus, ensureStashProSync, canCreateNewConversation, formatTimeUntilReset } from '../../lib/subscription';
+import { canCreateGoal, canCreatePot, canUseAtlas, canUseSolonCall, incrementAtlasCount, getSubscriptionStatus, ensureStashProSync, canCreateNewConversation, formatTimeUntilReset } from '../../lib/subscription';
 import { Analytics, markActivatedOnce } from '../../lib/analytics';
+import { hasSeenNudge, markNudgeSeen, NUDGE_KEYS } from '../../lib/featureNudges';
+import { redeemPendingReferral } from '../../lib/referral';
 import { PotBottomSheet } from '../../components/PotBottomSheet';
 import { supabase } from '../../lib/supabase';
 import { isCountableSpend } from '../../lib/transactionFilters';
@@ -36,6 +38,12 @@ import type { NetWorthResponse } from '../../hooks/useNetWorth';
 const INPUT_ACCESSORY_ID = 'chatInput';
 const ATLAS_INTRO_KEY = 'atlas_intro_shown';
 const FREE_ATLAS_LIMIT = 5;
+// Growth #8 — fire the warm "Want this every day?" soft paywall after this many
+// genuinely useful Atlas answers (a real value moment, kept clear of the 5/day
+// hard cap). Lifetime count, so even light daily users eventually reach it; a
+// shared nudge key then ensures the warm paywall is seen at most once, ever.
+const SOFT_PAYWALL_ATLAS_THRESHOLD = 3;
+const ATLAS_ANSWER_COUNT_KEY = '@stashai:atlas_answer_count_v1';
 
 type Persona = 'atlas' | 'solon';
 
@@ -296,6 +304,17 @@ function getResetCountdown(resetAt: Date | null): string {
     return formatTimeUntilReset(resetAt);
 }
 
+// Translate an interpolation template (placeholders preserved verbatim in the
+// supplementalStrings key), then substitute live values — same pattern as the
+// chat opener's local `fill`. Lets the cap/free-call banners render in the
+// user's language while live counts/countdowns stay accurate.
+function fillTemplate(key: string, vars: Record<string, string>): string {
+    return Object.entries(vars).reduce(
+        (acc, [k, v]) => acc.split(k).join(v),
+        translateUiString(key),
+    );
+}
+
 interface FinancialContext {
     walletBalance: number;
     safeToSpend: number;
@@ -452,8 +471,10 @@ export default function Chat() {
     const bottomSheetRef = useRef<BottomSheet>(null);
     const [goalData, setGoalData] = useState<{ name: string; targetAmount: string; targetDate: Date | null }>({ name: '', targetAmount: '', targetDate: null });
     const [paywallVisible, setPaywallVisible] = useState(false);
-    const [atlasUsageWarning, setAtlasUsageWarning] = useState<string | null>(null);
-
+    // What surfaced the shared paywall ('atlas_limit' | 'conversation_limit' |
+    // 'solon_call' | 'value_moment'). Drives both the paywall_viewed trigger and
+    // the warm copy variant (value_moment → "Want this every day?").
+    const [paywallTrigger, setPaywallTrigger] = useState<string | undefined>(undefined);
     // Atlas free-tier UI state
     const [atlasIntroVisible, setAtlasIntroVisible] = useState(false);
     const [atlasRemaining, setAtlasRemaining] = useState(FREE_ATLAS_LIMIT);
@@ -461,6 +482,11 @@ export default function Chat() {
     // null = not yet resolved; false = free user; true = Pro.
     // The hard-block banner must NOT render until this is resolved (not null).
     const [isPro, setIsPro] = useState<boolean | null>(null);
+    // Growth plan #7 — a free Solon voice call is available (free user, first 7
+    // days, not yet used). Drives the celebratory banner + ungates the Phone button.
+    const [solonFreeCallAvailable, setSolonFreeCallAvailable] = useState(false);
+    // Fire the `solon_free_call_offered` funnel event once per mount.
+    const solonOfferedRef = useRef(false);
     const [lastMessageConfirmVisible, setLastMessageConfirmVisible] = useState(false);
     const pendingLastMessage = useRef('');
     const bypassLastMsgCheck = useRef(false);
@@ -968,7 +994,6 @@ export default function Chat() {
                     if (proStatus) {
                         // Pro user — unlimited, clear any banners
                         setAtlasRemaining(Infinity);
-                        setAtlasUsageWarning(null);
                     } else {
                         // Not Pro — enforce limits and reset UI
                         const remaining = Math.max(0, atlasStatus.limit - atlasStatus.used);
@@ -978,8 +1003,22 @@ export default function Chat() {
                             setAtlasIntroVisible(true);
                         }
                     }
+
+                    // Growth plan #7 — is a free Solon call available? Only the
+                    // Solon persona surfaces the call button + banner.
+                    if (persona === 'solon') {
+                        const solon = await canUseSolonCall();
+                        const offer = solon.allowed && solon.isFreeCall;
+                        setSolonFreeCallAvailable(offer);
+                        if (offer && !solonOfferedRef.current) {
+                            solonOfferedRef.current = true;
+                            try { Analytics.solonFreeCallOffered(); } catch {}
+                        }
+                    } else {
+                        setSolonFreeCallAvailable(false);
+                    }
                 } catch { /* non-fatal */ }
-    }, [user]);
+    }, [user, persona]);
 
     // Re-fetch whenever the screen gains focus
     useFocusEffect(useCallback(() => { fetchContext(); }, [fetchContext]));
@@ -997,6 +1036,50 @@ export default function Chat() {
         setAtlasIntroVisible(false);
         await AsyncStorage.setItem(`${ATLAS_INTRO_KEY}_${user?.id}`, 'true');
     }, [user?.id]);
+
+    // Growth plan #7 — start a Solon voice call. Pro is unlimited; a free user
+    // gets ONE call in their first 7 days. canUseSolonCall() is the read-side
+    // gate; the authoritative consume happens server-side (consume_solon_call in
+    // gemini-proxy) per voice turn. Shared by the Phone button + the free-call
+    // banner so both behave identically.
+    const startSolonCall = useCallback(async () => {
+        const access = await canUseSolonCall();
+        if (!access.allowed) {
+            // paywall_viewed (with trigger + arm) is fired centrally by the modal.
+            setPaywallTrigger('solon_call');
+            setPaywallVisible(true);
+            return;
+        }
+        if (access.isFreeCall) {
+            try { Analytics.solonFreeCallTaken(); } catch {}
+        }
+        await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+        // Flag the FREE call so the call screen can fire the warm value-moment
+        // paywall when it ends (growth plan #8).
+        router.push(access.isFreeCall ? '/solon-call?freeCall=1' : '/solon-call');
+    }, []);
+
+    // Growth #8 — after a few genuinely useful Atlas answers, warmly ask free
+    // users if they want this every day. A lifetime answer counter triggers it,
+    // and the shared value-moment nudge key ensures the warm paywall is seen at
+    // most once, ever (so it never nags). Pro/unresolved users are excluded.
+    // Best-effort: any failure simply skips the upsell.
+    const maybeShowValueMomentPaywall = useCallback(async () => {
+        if (isPro !== false) return;
+        try {
+            const raw = await AsyncStorage.getItem(ATLAS_ANSWER_COUNT_KEY);
+            const count = (parseInt(raw ?? '', 10) || 0) + 1;
+            await AsyncStorage.setItem(ATLAS_ANSWER_COUNT_KEY, String(count));
+            if (count < SOFT_PAYWALL_ATLAS_THRESHOLD) return;
+            if (!user?.id) return;
+            if (await hasSeenNudge(user.id, NUDGE_KEYS.valueMomentPaywall)) return;
+            await markNudgeSeen(user.id, NUDGE_KEYS.valueMomentPaywall, 'acted');
+            setPaywallTrigger('value_moment');
+            setPaywallVisible(true);
+        } catch {
+            // best-effort — never block the chat
+        }
+    }, [isPro, user?.id]);
 
     // Load conversations list (scoped to this persona)
     const loadConversations = useCallback(async () => {
@@ -1178,7 +1261,8 @@ export default function Chat() {
         if (!atlasCheck.allowed) {
             setAtlasRemaining(0);
             Analytics.atlasLimitReached();
-            Analytics.paywallViewed({ trigger: 'atlas_limit' });
+            // paywall_viewed (with trigger + arm) is fired centrally by the modal.
+            setPaywallTrigger('atlas_limit');
             setPaywallVisible(true);
             return;
         }
@@ -1186,7 +1270,7 @@ export default function Chat() {
         // Enforce per-month new conversation limit for free users
         const convCheck = await canCreateNewConversation();
         if (!convCheck.allowed) {
-            Analytics.paywallViewed({ trigger: 'conversation_limit' });
+            setPaywallTrigger('conversation_limit');
             setPaywallVisible(true);
             return;
         }
@@ -1390,6 +1474,12 @@ export default function Chat() {
             // (the funnel's biggest cliff), not logging a transaction. Mark it
             // so AI-first users count as activated; no-ops if already activated.
             void markActivatedOnce('atlas_message');
+            // Activation just fired — redeem any pending referral so the reward
+            // is credited on activation, not install (growth plan #6).
+            void redeemPendingReferral({ force: true });
+            // A successful answer is a value moment — after a few, warmly upsell
+            // free users once (growth plan #8). No-ops for Pro / once already seen.
+            void maybeShowValueMomentPaywall();
 
             await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
 
@@ -1437,8 +1527,9 @@ export default function Chat() {
         if (!atlasCheck.allowed) {
             // The per-message cap is the most common paywall trigger; instrument
             // it like startNewChat does, so the funnel isn't blind to it.
+            // paywall_viewed (with trigger + arm) is fired centrally by the modal.
             Analytics.atlasLimitReached();
-            Analytics.paywallViewed({ trigger: 'atlas_limit' });
+            setPaywallTrigger('atlas_limit');
             setPaywallVisible(true);
             setAtlasRemaining(0);
             return;
@@ -1455,17 +1546,11 @@ export default function Chat() {
             }
             bypassLastMsgCheck.current = false;
 
-            // Near-limit warning banner. If a window is already active, project
-            // the countdown; otherwise this send is about to start the window,
-            // so the reset will land ~24h from now.
-            if (remaining === 2) {
-                const projectedReset = atlasCheck.resetAt ?? new Date(Date.now() + 24 * 60 * 60 * 1000);
-                setAtlasUsageWarning(
-                    `⚠️ After this message you have 1 Atlas message left. Resets in ${formatTimeUntilReset(projectedReset)}.`
-                );
-            } else if (remaining > 2) {
-                setAtlasUsageWarning(null);
-            }
+            // Optimistically reflect this send in the positive "N of 5 free chats
+            // left today" counter banner (atlasCheck.used is the pre-send count;
+            // the server consumes one on send). Re-synced from the server on the
+            // next focus.
+            setAtlasRemaining(Math.max(0, remaining - 1));
         }
 
         await executeSend(userMessage);
@@ -1689,22 +1774,12 @@ export default function Chat() {
                 <View style={styles.headerRight}>
                     {persona === 'solon' && (
                         <Pressable
-                            onPress={async () => {
-                                // Pro-gate consistent with voice + audit features.
-                                const { isPro: liveIsPro } = await getSubscriptionStatus({ forceSync: true });
-                                if (!liveIsPro) {
-                                    Analytics.paywallViewed({ trigger: 'solon_call' });
-                                    setPaywallVisible(true);
-                                    return;
-                                }
-                                await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-                                router.push('/solon-call');
-                            }}
+                            onPress={startSolonCall}
                             hitSlop={10}
                             style={styles.headerButton}
                             accessible={true}
                             accessibilityRole="button"
-                            accessibilityLabel="Start voice call with Solon"
+                            accessibilityLabel={translateUiString('Start voice call with Solon')}
                         >
                             <Phone size={22} color="#10B981" />
                         </Pressable>
@@ -1721,6 +1796,15 @@ export default function Chat() {
                     </Pressable>
                 </View>
             </View>
+
+            {/* Growth plan #7 — celebratory banner: a free user's one Solon call.
+                Tapping it starts the call (same gate as the Phone button). */}
+            {persona === 'solon' && solonFreeCallAvailable && (
+                <Pressable style={styles.solonFreeCallBanner} onPress={startSolonCall}>
+                    <Phone size={15} color="#10B981" strokeWidth={2.5} />
+                    <Text style={styles.solonFreeCallText}>1 free Solon call — try it</Text>
+                </Pressable>
+            )}
 
             {/* Messages with inverted FlatList */}
             <FlatList
@@ -1760,23 +1844,26 @@ export default function Chat() {
                 }
             />
 
-            {/* Hard-block banner when limit is reached (only for free users).
-                Guard: do not render until Pro status AND atlasCheck have both resolved —
-                prevents a "limit reached" flash for new accounts during auth transition
-                where canUseAtlas() may momentarily return allowed:false (user is null). */}
+            {/* Free-tier Atlas cap — positively framed (come back tomorrow OR go
+                unlimited), not a hard wall. Guard: render only once Pro status +
+                count have resolved — prevents a flash for new accounts during the
+                auth transition where canUseAtlas() may momentarily block. */}
             {isPro === false && atlasRemaining === 0 && (
                 <Pressable style={styles.usageBlockedBanner} onPress={() => setPaywallVisible(true)}>
                     <Text style={styles.usageBlockedText}>
-                        You've used all 5 free Atlas messages. Resets in {getResetCountdown(atlasResetAt)}.{' '}
+                        {fillTemplate("That's all 5 free chats for today — fresh batch in {time}.", { '{time}': getResetCountdown(atlasResetAt) })}{' '}
                         <Text style={{ color: '#10B981', fontFamily: 'Inter_600SemiBold' }}>Upgrade to Pro →</Text>
                     </Text>
                 </Pressable>
             )}
 
-            {/* Near-limit warning banner */}
-            {atlasUsageWarning && atlasRemaining > 0 && (
+            {/* Positive free-chat counter — celebratory, not a warning. Appears
+                once the user has spent at least one of their 5 free daily chats. */}
+            {isPro === false && atlasRemaining > 0 && atlasRemaining < FREE_ATLAS_LIMIT && (
                 <Pressable style={styles.usageWarningBanner} onPress={() => setPaywallVisible(true)}>
-                    <Text style={styles.usageWarningText}>{atlasUsageWarning}</Text>
+                    <Text style={styles.usageWarningText}>
+                        {fillTemplate("{n} of 5 free chats left today", { '{n}': String(atlasRemaining) })}
+                    </Text>
                 </Pressable>
             )}
 
@@ -1864,16 +1951,20 @@ export default function Chat() {
                 currencySymbol={context?.currencySymbol}
             />
 
-            {/* Pro Paywall */}
+            {/* Pro Paywall — shared by the limit gates + the warm value-moment
+                upsell. The trigger drives both analytics attribution and the
+                warm "Want this every day?" copy variant. */}
             <ProPaywallModal
                 visible={paywallVisible}
+                trigger={paywallTrigger}
+                variant={paywallTrigger === 'value_moment' ? 'warm' : 'default'}
                 onClose={() => setPaywallVisible(false)}
                 onSubscribe={async () => {
-                    // User just subscribed — immediately unlock Atlas
+                    // User just subscribed — immediately unlock Atlas + Solon
                     await ensureStashProSync();
                     setIsPro(true);
                     setAtlasRemaining(Infinity);
-                    setAtlasUsageWarning(null);
+                    setSolonFreeCallAvailable(false);
                     fetchContext();
                 }}
             />
@@ -1881,6 +1972,7 @@ export default function Chat() {
             {/* Planner feature paywall */}
             <ProPaywallModal
                 visible={plannerPaywallVisible}
+                trigger="planner_feature"
                 onClose={() => setPlannerPaywallVisible(false)}
             />
 
@@ -1935,6 +2027,9 @@ export default function Chat() {
                             onPress={() => {
                                 setLastMessageConfirmVisible(false);
                                 bypassLastMsgCheck.current = true;
+                                // Sending the last free chat — reflect the spent
+                                // count immediately (re-synced on next focus).
+                                setAtlasRemaining(0);
                                 executeSend(pendingLastMessage.current);
                             }}
                         >
@@ -1965,6 +2060,24 @@ const styles = StyleSheet.create({
         fontSize: 13,
         color: '#FBBF24',
         fontFamily: 'Inter_400Regular',
+        textAlign: 'center',
+    },
+    // Growth plan #7 — celebratory free Solon call banner (green accent).
+    solonFreeCallBanner: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 7,
+        backgroundColor: 'rgba(16, 185, 129, 0.12)',
+        borderBottomWidth: 1,
+        borderBottomColor: 'rgba(16, 185, 129, 0.25)',
+        paddingHorizontal: 16,
+        paddingVertical: 9,
+    },
+    solonFreeCallText: {
+        fontSize: 13,
+        color: '#10B981',
+        fontFamily: 'Inter_600SemiBold',
         textAlign: 'center',
     },
     loadingContainer: {

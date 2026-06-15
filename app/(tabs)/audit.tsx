@@ -13,6 +13,7 @@ import { useCurrency } from '../../context/CurrencyContext';
 import { AIAudit, generateAIInsights } from '../../lib/gemini_v2';
 import type { CurrencyCode } from '../../constants/Currencies';
 import { ensureStashProSync, getSubscriptionStatus } from '../../lib/subscription';
+import { LAST_HEALTH_SCORE_KEY } from '../../lib/notificationService';
 import { supabase } from '../../lib/supabase';
 import { parseLocalDate } from '../../utils/paydayLogic';
 
@@ -29,6 +30,14 @@ export default function AuditScreen() {
     const [allTransactions, setAllTransactions] = useState<any[]>([]);
     const [subAuditRefreshKey, setSubAuditRefreshKey] = useState(0);
     const [paydayBanner, setPaydayBanner] = useState<PaydayBannerState | null>(null);
+
+    // Persist the latest financial-health score (cache-hit or freshly generated)
+    // so the Day-2 trial-ending push can reference it (growth plan #9).
+    useEffect(() => {
+        if (typeof audit?.score === 'number') {
+            AsyncStorage.setItem(LAST_HEALTH_SCORE_KEY, String(audit.score)).catch(() => {});
+        }
+    }, [audit?.score]);
 
     const fetchReportData = async (forceRefresh = false) => {
         setLoading(true);

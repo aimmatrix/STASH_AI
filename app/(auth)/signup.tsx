@@ -1,17 +1,14 @@
 import { Link, useRouter } from 'expo-router';
-import { useCallback, useState } from 'react';
-import { ActivityIndicator, Image, KeyboardAvoidingView, Linking, Platform, Pressable, StyleSheet, View } from 'react-native';
+import { useCallback, useRef, useState } from 'react';
+import { ActivityIndicator, Image, Keyboard, KeyboardAvoidingView, Linking, Platform, Pressable, StyleSheet, TouchableWithoutFeedback, View } from 'react-native';
 import { TextInput } from '../../components/TextInput';
 import { Text } from '../../components/Text';
 import { Check } from 'lucide-react-native';
 import { LEGAL_URLS } from '../../constants/Legal';
-import { KeyboardDoneBar } from '../../components/KeyboardDoneBar';
 import { SocialAuthButtons } from '../../components/SocialAuthButtons';
 import { useAuth } from '../../context/AuthContext';
 import { Analytics } from '../../lib/analytics';
 import { authStyles } from '../../styles/authStyles';
-
-const INPUT_ACCESSORY_ID = 'signupInputs';
 
 export default function SignupScreen() {
     const [email, setEmail] = useState('');
@@ -24,6 +21,8 @@ export default function SignupScreen() {
     const [agreedToTerms, setAgreedToTerms] = useState(false);
     const { signUp } = useAuth();
     const router = useRouter();
+    const passwordRef = useRef<TextInput>(null);
+    const confirmPasswordRef = useRef<TextInput>(null);
 
     const onEmailChange = useCallback((text: string) => setEmail(text), []);
     const onPasswordChange = useCallback((text: string) => setPassword(text), []);
@@ -90,165 +89,173 @@ export default function SignupScreen() {
             behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
             style={authStyles.container}
         >
-            <View style={authStyles.inner}>
-                {/* Logo */}
-                <View style={authStyles.logoContainer}>
-                    <Image
-                        source={require('../../assets/images/logo-mark.png')}
-                        style={authStyles.logo}
-                    />
-                    <Text style={styles.title}>Create Account</Text>
-                    <Text style={authStyles.subtitle}>Join Stash AI today</Text>
-                </View>
-
-                {/* Social Sign-In */}
-                <SocialAuthButtons onError={setError} />
-
-                {/* Form */}
-                <View style={authStyles.form}>
-                    <TextInput
-                        style={authStyles.input}
-                        placeholder="Email"
-                        placeholderTextColor="#666666"
-                        value={email}
-                        onChangeText={onEmailChange}
-                        autoCapitalize="none"
-                        keyboardType="email-address"
-                        autoCorrect={false}
-                        inputAccessoryViewID={INPUT_ACCESSORY_ID}
-                        accessible={true}
-                        accessibilityLabel="Email address"
-                    />
-                    <View style={authStyles.inputRow}>
-                        <TextInput
-                            style={authStyles.inputField}
-                            placeholder="Password"
-                            placeholderTextColor="#666666"
-                            value={password}
-                            onChangeText={onPasswordChange}
-                            secureTextEntry={hidePassword}
-                            autoCorrect={false}
-                            autoCapitalize="none"
-                            spellCheck={false}
-                            autoComplete="new-password"
-                            textContentType="newPassword"
-                            passwordRules="minlength: 8; required: lower; required: upper; required: digit; required: special;"
-                            keyboardType={hidePassword ? 'default' : 'visible-password'}
-                            inputAccessoryViewID={INPUT_ACCESSORY_ID}
-                            accessible={true}
-                            accessibilityLabel="Password"
+            <TouchableWithoutFeedback onPress={Keyboard.dismiss} accessible={false}>
+                <View style={authStyles.inner}>
+                    {/* Logo */}
+                    <View style={authStyles.logoContainer}>
+                        <Image
+                            source={require('../../assets/images/logo-mark.png')}
+                            style={authStyles.logo}
                         />
-                        <Pressable
-                            style={authStyles.inputToggle}
-                            onPress={() => setHidePassword((prev) => !prev)}
-                            accessible={true}
-                            accessibilityRole="button"
-                            accessibilityLabel={hidePassword ? 'Show password' : 'Hide password'}
-                        >
-                            <Text style={authStyles.inputToggleText}>
-                                {hidePassword ? 'Show' : 'Hide'}
-                            </Text>
-                        </Pressable>
-                    </View>
-                    <View style={authStyles.inputRow}>
-                        <TextInput
-                            style={authStyles.inputField}
-                            placeholder="Confirm Password"
-                            placeholderTextColor="#666666"
-                            value={confirmPassword}
-                            onChangeText={onConfirmChange}
-                            secureTextEntry={hideConfirmPassword}
-                            autoCorrect={false}
-                            autoCapitalize="none"
-                            spellCheck={false}
-                            autoComplete="new-password"
-                            textContentType="newPassword"
-                            keyboardType={hideConfirmPassword ? 'default' : 'visible-password'}
-                            inputAccessoryViewID={INPUT_ACCESSORY_ID}
-                            accessible={true}
-                            accessibilityLabel="Confirm password"
-                        />
-                        <Pressable
-                            style={authStyles.inputToggle}
-                            onPress={() => setHideConfirmPassword((prev) => !prev)}
-                            accessible={true}
-                            accessibilityRole="button"
-                            accessibilityLabel={hideConfirmPassword ? 'Show confirm password' : 'Hide confirm password'}
-                        >
-                            <Text style={authStyles.inputToggleText}>
-                                {hideConfirmPassword ? 'Show' : 'Hide'}
-                            </Text>
-                        </Pressable>
+                        <Text style={styles.title}>Create Account</Text>
+                        <Text style={authStyles.subtitle}>Join Stash AI today</Text>
                     </View>
 
-                    {/* Terms & Privacy Consent */}
-                    <Pressable
-                        style={styles.consentRow}
-                        onPress={() => setAgreedToTerms((v) => !v)}
-                        accessible={true}
-                        accessibilityRole="checkbox"
-                        accessibilityState={{ checked: agreedToTerms }}
-                        accessibilityLabel="Agree to Terms of Service and Privacy Policy"
-                    >
-                        <View style={[styles.checkbox, agreedToTerms && styles.checkboxChecked]}>
-                            {agreedToTerms ? <Check size={14} color="#000" strokeWidth={3} /> : null}
-                        </View>
-                        <Text style={styles.consentText}>
-                            I agree to the{' '}
-                            <Text
-                                style={styles.consentLink}
-                                onPress={() => Linking.openURL(LEGAL_URLS.terms)}
-                            >
-                                Terms of Service
-                            </Text>
-                            {' '}and{' '}
-                            <Text
-                                style={styles.consentLink}
-                                onPress={() => Linking.openURL(LEGAL_URLS.privacy)}
-                            >
-                                Privacy Policy
-                            </Text>
-                            .
-                        </Text>
-                    </Pressable>
+                    {/* Social Sign-In */}
+                    <SocialAuthButtons onError={setError} />
 
-                    {error ? (
-                        <View style={authStyles.errorContainer}>
-                            <Text style={authStyles.errorText}>{error}</Text>
-                        </View>
-                    ) : null}
-
-                    <Pressable
-                        style={[authStyles.button, (loading || !agreedToTerms) && authStyles.buttonDisabled]}
-                        onPress={handleSignup}
-                        disabled={loading || !agreedToTerms}
-                        accessible={true}
-                        accessibilityRole="button"
-                        accessibilityLabel="Sign up"
-                    >
-                        {loading ? (
-                            <ActivityIndicator color="#000000" />
-                        ) : (
-                            <Text style={authStyles.buttonText}>Create Account</Text>
-                        )}
-                    </Pressable>
-                </View>
-
-                {/* Footer */}
-                <View style={authStyles.footer}>
-                    <Text style={authStyles.footerText}>Already have an account? </Text>
-                    <Link href="/(auth)/login" asChild>
-                        <Pressable
+                    {/* Form */}
+                    <View style={authStyles.form}>
+                        <TextInput
+                            style={authStyles.input}
+                            placeholder="Email"
+                            placeholderTextColor="#666666"
+                            value={email}
+                            onChangeText={onEmailChange}
+                            autoCapitalize="none"
+                            keyboardType="email-address"
+                            autoCorrect={false}
+                            returnKeyType="next"
+                            submitBehavior="submit"
+                            onSubmitEditing={() => passwordRef.current?.focus()}
                             accessible={true}
-                            accessibilityRole="link"
-                            accessibilityLabel="Sign in to existing account"
+                            accessibilityLabel="Email address"
+                        />
+                        <View style={authStyles.inputRow}>
+                            <TextInput
+                                ref={passwordRef}
+                                style={authStyles.inputField}
+                                placeholder="Password"
+                                placeholderTextColor="#666666"
+                                value={password}
+                                onChangeText={onPasswordChange}
+                                secureTextEntry={hidePassword}
+                                autoCorrect={false}
+                                autoCapitalize="none"
+                                spellCheck={false}
+                                autoComplete="new-password"
+                                textContentType="newPassword"
+                                passwordRules="minlength: 8; required: lower; required: upper; required: digit; required: special;"
+                                keyboardType={hidePassword ? 'default' : 'visible-password'}
+                                returnKeyType="next"
+                                submitBehavior="submit"
+                                onSubmitEditing={() => confirmPasswordRef.current?.focus()}
+                                accessible={true}
+                                accessibilityLabel="Password"
+                            />
+                            <Pressable
+                                style={authStyles.inputToggle}
+                                onPress={() => setHidePassword((prev) => !prev)}
+                                accessible={true}
+                                accessibilityRole="button"
+                                accessibilityLabel={hidePassword ? 'Show password' : 'Hide password'}
+                            >
+                                <Text style={authStyles.inputToggleText}>
+                                    {hidePassword ? 'Show' : 'Hide'}
+                                </Text>
+                            </Pressable>
+                        </View>
+                        <View style={authStyles.inputRow}>
+                            <TextInput
+                                ref={confirmPasswordRef}
+                                style={authStyles.inputField}
+                                placeholder="Confirm Password"
+                                placeholderTextColor="#666666"
+                                value={confirmPassword}
+                                onChangeText={onConfirmChange}
+                                secureTextEntry={hideConfirmPassword}
+                                autoCorrect={false}
+                                autoCapitalize="none"
+                                spellCheck={false}
+                                autoComplete="new-password"
+                                textContentType="newPassword"
+                                keyboardType={hideConfirmPassword ? 'default' : 'visible-password'}
+                                returnKeyType="go"
+                                onSubmitEditing={handleSignup}
+                                accessible={true}
+                                accessibilityLabel="Confirm password"
+                            />
+                            <Pressable
+                                style={authStyles.inputToggle}
+                                onPress={() => setHideConfirmPassword((prev) => !prev)}
+                                accessible={true}
+                                accessibilityRole="button"
+                                accessibilityLabel={hideConfirmPassword ? 'Show confirm password' : 'Hide confirm password'}
+                            >
+                                <Text style={authStyles.inputToggleText}>
+                                    {hideConfirmPassword ? 'Show' : 'Hide'}
+                                </Text>
+                            </Pressable>
+                        </View>
+
+                        {/* Terms & Privacy Consent */}
+                        <Pressable
+                            style={styles.consentRow}
+                            onPress={() => setAgreedToTerms((v) => !v)}
+                            accessible={true}
+                            accessibilityRole="checkbox"
+                            accessibilityState={{ checked: agreedToTerms }}
+                            accessibilityLabel="Agree to Terms of Service and Privacy Policy"
                         >
-                            <Text style={authStyles.link}>Sign In</Text>
+                            <View style={[styles.checkbox, agreedToTerms && styles.checkboxChecked]}>
+                                {agreedToTerms ? <Check size={14} color="#000" strokeWidth={3} /> : null}
+                            </View>
+                            <Text style={styles.consentText}>
+                                I agree to the{' '}
+                                <Text
+                                    style={styles.consentLink}
+                                    onPress={() => Linking.openURL(LEGAL_URLS.terms)}
+                                >
+                                    Terms of Service
+                                </Text>
+                                {' '}and{' '}
+                                <Text
+                                    style={styles.consentLink}
+                                    onPress={() => Linking.openURL(LEGAL_URLS.privacy)}
+                                >
+                                    Privacy Policy
+                                </Text>
+                                .
+                            </Text>
                         </Pressable>
-                    </Link>
+
+                        {error ? (
+                            <View style={authStyles.errorContainer}>
+                                <Text style={authStyles.errorText}>{error}</Text>
+                            </View>
+                        ) : null}
+
+                        <Pressable
+                            style={[authStyles.button, (loading || !agreedToTerms) && authStyles.buttonDisabled]}
+                            onPress={handleSignup}
+                            disabled={loading || !agreedToTerms}
+                            accessible={true}
+                            accessibilityRole="button"
+                            accessibilityLabel="Sign up"
+                        >
+                            {loading ? (
+                                <ActivityIndicator color="#000000" />
+                            ) : (
+                                <Text style={authStyles.buttonText}>Create Account</Text>
+                            )}
+                        </Pressable>
+                    </View>
+
+                    {/* Footer */}
+                    <View style={authStyles.footer}>
+                        <Text style={authStyles.footerText}>Already have an account? </Text>
+                        <Link href="/(auth)/login" asChild>
+                            <Pressable
+                                accessible={true}
+                                accessibilityRole="link"
+                                accessibilityLabel="Sign in to existing account"
+                            >
+                                <Text style={authStyles.link}>Sign In</Text>
+                            </Pressable>
+                        </Link>
+                    </View>
                 </View>
-            </View>
-            <KeyboardDoneBar nativeID={INPUT_ACCESSORY_ID} />
+            </TouchableWithoutFeedback>
         </KeyboardAvoidingView>
     );
 }

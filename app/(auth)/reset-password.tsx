@@ -14,16 +14,14 @@
 // recovery session doesn't bounce the user to the dashboard mid-flow.
 
 import { useRouter } from 'expo-router';
-import { useEffect, useState } from 'react';
-import { ActivityIndicator, Image, KeyboardAvoidingView, Linking, Platform, Pressable, StyleSheet, View } from 'react-native';
+import { useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, Image, Keyboard, KeyboardAvoidingView, Linking, Platform, Pressable, StyleSheet, TouchableWithoutFeedback, View } from 'react-native';
 import { TextInput } from '../../components/TextInput';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Text } from '../../components/Text';
-import { KeyboardDoneBar } from '../../components/KeyboardDoneBar';
 import { supabase } from '../../lib/supabase';
 import { PENDING_RECOVERY_KEY } from '../_layout';
 
-const INPUT_ACCESSORY_ID = 'resetPasswordInput';
 const MIN_PASSWORD_LENGTH = 6;
 
 type Phase = 'verifying' | 'ready' | 'invalid' | 'done';
@@ -63,6 +61,7 @@ export default function ResetPasswordScreen() {
     const [confirm, setConfirm] = useState('');
     const [error, setError] = useState('');
     const [saving, setSaving] = useState(false);
+    const confirmRef = useRef<TextInput>(null);
 
     // Establish the recovery session from the deep-link token.
     useEffect(() => {
@@ -223,10 +222,13 @@ export default function ResetPasswordScreen() {
                     autoCapitalize="none"
                     autoComplete="password-new"
                     textContentType="newPassword"
-                    inputAccessoryViewID={INPUT_ACCESSORY_ID}
+                    returnKeyType="next"
+                    submitBehavior="submit"
+                    onSubmitEditing={() => confirmRef.current?.focus()}
                     accessibilityLabel="New password"
                 />
                 <TextInput
+                    ref={confirmRef}
                     style={styles.input}
                     placeholder="Confirm new password"
                     placeholderTextColor="#666666"
@@ -236,7 +238,8 @@ export default function ResetPasswordScreen() {
                     autoCapitalize="none"
                     autoComplete="password-new"
                     textContentType="newPassword"
-                    inputAccessoryViewID={INPUT_ACCESSORY_ID}
+                    returnKeyType="go"
+                    onSubmitEditing={handleSave}
                     accessibilityLabel="Confirm new password"
                 />
 
@@ -268,21 +271,22 @@ export default function ResetPasswordScreen() {
             behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
             style={styles.container}
         >
-            <View style={styles.inner}>
-                <View style={styles.logoContainer}>
-                    <Image
-                        source={require('../../assets/images/logo-mark.png')}
-                        style={styles.logo}
-                    />
-                    <Text style={styles.title}>New Password</Text>
-                    <Text style={styles.subtitle}>
-                        {phase === 'ready' ? 'Choose a new password for your account' : ' '}
-                    </Text>
-                </View>
+            <TouchableWithoutFeedback onPress={Keyboard.dismiss} accessible={false}>
+                <View style={styles.inner}>
+                    <View style={styles.logoContainer}>
+                        <Image
+                            source={require('../../assets/images/logo-mark.png')}
+                            style={styles.logo}
+                        />
+                        <Text style={styles.title}>New Password</Text>
+                        <Text style={styles.subtitle}>
+                            {phase === 'ready' ? 'Choose a new password for your account' : ' '}
+                        </Text>
+                    </View>
 
-                {renderBody()}
-            </View>
-            <KeyboardDoneBar nativeID={INPUT_ACCESSORY_ID} />
+                    {renderBody()}
+                </View>
+            </TouchableWithoutFeedback>
         </KeyboardAvoidingView>
     );
 }

@@ -51,7 +51,7 @@ export const FREE_VS_PRO: { label: string; free: string; pro: string }[] = [
   { label: 'Atlas AI chat', free: '5 / day', pro: 'Unlimited' },
   { label: 'Pots & goals', free: '3 each', pro: 'Unlimited' },
   { label: 'Voice (speech ↔ text)', free: '—', pro: '✓' },
-  { label: 'Solon voice calls', free: '—', pro: '✓' },
+  { label: 'Solon voice calls', free: '1 free call', pro: 'Unlimited' },
   { label: 'Bank sync & multiple accounts', free: '—', pro: '✓' },
   { label: 'Tax calculator', free: '✓', pro: '✓' },
   { label: 'AI tax assistant + scenarios', free: '—', pro: '✓' },

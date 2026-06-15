@@ -36,6 +36,8 @@ import {
 import { RetentionInlineRow, RetentionPickerModal } from '../../../components/RetentionPicker';
 import { buildInviteUrl } from '../../../lib/inviteLinks';
 import { maybeRequestReview } from '../../../lib/reviewPrompt';
+import { shareInvite } from '../../../lib/referral';
+import { translateUiString } from '../../../lib/i18n/translationStore';
 import { parseMoneyInput } from '../../../lib/parseMoneyInput';
 import { contributionAmountLabel, sharedWithdrawAvailable } from '../../../lib/sharedGoalWithdraw';
 import { supabase } from '../../../lib/supabase';
@@ -272,7 +274,7 @@ export default function GoalDetailDispatcher() {
 function SharedGoalDetailScreen() {
     const { id, withdraw: withdrawParam } = useLocalSearchParams<{ id: string; withdraw?: string }>();
     const router = useRouter();
-    const { user } = useAuth();
+    const { user, username: myUsername, nickname: myNickname } = useAuth();
     const { currencyCode: viewerCurrency } = useCurrency();
 
     const [goal, setGoal] = useState<GoalDetail | null>(null);
@@ -683,6 +685,21 @@ function SharedGoalDetailScreen() {
                 setTimeout(() => {
                     maybeRequestReview('goal_completed').catch(() => {});
                 }, 2000);
+                // Peak-emotion referral ask (growth plan #6) — lead with the
+                // shared-goal value prop. Offset past the review prompt so they
+                // queue cleanly; only when the user has a shareable username.
+                if (myUsername) {
+                    setTimeout(() => {
+                        Alert.alert(
+                            translateUiString('Goal smashed! 🎉'),
+                            translateUiString("Invite a friend to save towards a goal together — you'll both get 14 days of Pro, free."),
+                            [
+                                { text: translateUiString('Not now'), style: 'cancel' },
+                                { text: translateUiString('Invite a friend'), onPress: () => { void shareInvite(myUsername, myNickname, 'goal_completed'); } },
+                            ],
+                        );
+                    }, 2800);
+                }
             }
 
             emitGoalsChanged({ reason: 'updated', goalId: goal.id });
@@ -1360,7 +1377,7 @@ interface PersonalGoalRow {
 }
 
 function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: () => void }) {
-    const { user } = useAuth();
+    const { user, username: myUsername, nickname: myNickname } = useAuth();
     const router = useRouter();
     const { currencyCode: viewerCurrency } = useCurrency();
     const viewerCurrencyMeta = SUPPORTED_CURRENCIES[viewerCurrency];
@@ -1510,6 +1527,20 @@ function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: 
                 await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
                 setGoalReachedName(goalRow.name);
                 setTimeout(() => { maybeRequestReview('goal_completed').catch(() => {}); }, 2000);
+                // Peak-emotion referral ask (growth plan #6) — offset past the
+                // review prompt; only when the user has a shareable username.
+                if (myUsername) {
+                    setTimeout(() => {
+                        Alert.alert(
+                            translateUiString('Goal smashed! 🎉'),
+                            translateUiString("Invite a friend to save towards a goal together — you'll both get 14 days of Pro, free."),
+                            [
+                                { text: translateUiString('Not now'), style: 'cancel' },
+                                { text: translateUiString('Invite a friend'), onPress: () => { void shareInvite(myUsername, myNickname, 'goal_completed'); } },
+                            ],
+                        );
+                    }, 2800);
+                }
             }
 
             emitGoalsChanged({ reason: 'updated', goalId: goalRow.id });
