@@ -19,7 +19,7 @@
 // an error is fatal (hang up) or transient (retry with backoff).
 
 import * as Haptics from 'expo-haptics';
-import { router } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { Mic, MicOff, PhoneOff, Send, Volume2 } from 'lucide-react-native';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AccessibilityInfo, Alert, Pressable, StyleSheet, View } from 'react-native';
@@ -28,7 +28,10 @@ import { Text } from '../components/Text';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ParticleOrb } from '../components/ParticleOrb';
+import { ProPaywallModal } from '../components/ProPaywallModal';
 import { Analytics, markActivatedOnce } from '../lib/analytics';
+import { hasSeenNudge, markNudgeSeen, NUDGE_KEYS } from '../lib/featureNudges';
+import { redeemPendingReferral } from '../lib/referral';
 import { buildAtlasContext } from '../lib/atlasContext';
 import type { AtlasFinancialContext } from '../lib/gemini_v2';
 import { supabase } from '../lib/supabase';
@@ -66,6 +69,12 @@ const RETRY_BACKOFF_MS = 800;
 
 export default function SolonCall() {
     const insets = useSafeAreaInsets();
+    // The chat screen passes ?freeCall=1 when this is the user's one free Solon
+    // call (free user, first 7 days). The free call is a peak value moment, so
+    // on hang-up we warmly ask "Want this every day?" once (growth plan #8).
+    const params = useLocalSearchParams<{ freeCall?: string }>();
+    const isFreeCall = params.freeCall === '1';
+    const [valuePaywallVisible, setValuePaywallVisible] = useState(false);
     const [state, setState] = useState<CallState>('connecting');
     const [lastTurn, setLastTurn] = useState<VoiceTurnResult | null>(null);
     const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -454,6 +463,9 @@ export default function SolonCall() {
         callStartRef.current = Date.now();
         Analytics.solonCallStarted();
         void markActivatedOnce('solon_call');
+        // Activation just fired — redeem any pending referral so the reward is
+        // credited on activation, not install (growth plan #6).
+        void redeemPendingReferral({ force: true });
 
         // Kick off the context build in the background. processTurn awaits this
         // promise before the brain phase, so the first turn still sees the real
@@ -557,6 +569,27 @@ export default function SolonCall() {
         return () => clearInterval(id);
     }, [state, reduceMotion]);
 
+    // Growth #8 — after the FREE Solon call ends, warmly upsell once. Gated by
+    // the shared value-moment nudge key so the user only ever sees one warm
+    // paywall across Atlas + Solon, and never again. Returns true when the
+    // paywall was shown, so the caller can defer navigating back until it's
+    // dismissed. Best-effort: any failure just lets the call exit normally.
+    const maybeShowSolonValuePaywall = useCallback(async (): Promise<boolean> => {
+        // Only after a FREE call where they actually had a conversation — an
+        // instant hang-up isn't a value moment worth upselling.
+        if (!isFreeCall || turnCountRef.current < 1) return false;
+        try {
+            const { data: { user } } = await supabase.auth.getUser();
+            if (!user) return false;
+            if (await hasSeenNudge(user.id, NUDGE_KEYS.valueMomentPaywall)) return false;
+            await markNudgeSeen(user.id, NUDGE_KEYS.valueMomentPaywall, 'acted');
+            setValuePaywallVisible(true);
+            return true;
+        } catch {
+            return false;
+        }
+    }, [isFreeCall]);
+
     const handleEndCall = useCallback(async () => {
         activeRef.current = false;
         endReasonRef.current = 'user';
@@ -564,8 +597,11 @@ export default function SolonCall() {
         clearPlaybackEndSub();
         await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning).catch(() => {});
         await endCallTeardown();
+        // If the warm value-moment paywall is shown, defer navigation until it's
+        // dismissed (its onClose / onSubscribe call router.back()).
+        if (await maybeShowSolonValuePaywall()) return;
         router.back();
-    }, [clearPlaybackEndSub, clearRetryTimer]);
+    }, [clearPlaybackEndSub, clearRetryTimer, maybeShowSolonValuePaywall]);
 
     // Mute is MIC-ONLY — like muting yourself on a phone call. It silences your
     // microphone (stops the foreground listen + the barge-in mic detector) but
@@ -819,6 +855,15 @@ export default function SolonCall() {
                     <Text style={styles.controlLabel}>Send</Text>
                 </View>
             </View>
+
+            {/* Growth #8 — warm "Want this every day?" upsell shown once after the
+                free Solon call ends. Dismissing (or subscribing) returns to chat. */}
+            <ProPaywallModal
+                visible={valuePaywallVisible}
+                trigger="value_moment"
+                variant="warm"
+                onClose={() => { setValuePaywallVisible(false); router.back(); }}
+            />
         </View>
     );
 }

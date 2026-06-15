@@ -712,6 +712,11 @@ export const getAtlasResponse = async (
     context: AtlasFinancialContext,
     userMessage: string,
     persona: AssistantPersona = 'atlas',
+    // Growth plan #7 — set by the Solon VOICE call (lib/solonCall.ts) only. Text
+    // chat (Atlas or Solon) leaves it false. The server uses this to route a
+    // Solon voice turn through the free-call gate (consume_solon_call) instead of
+    // the Atlas daily cap, so a multi-turn call doesn't burn the 5/day quota.
+    opts?: { voiceCall?: boolean },
 ): Promise<AtlasResponse> => {
     const cs = context.currency_symbol;
     const now = new Date();
@@ -942,6 +947,9 @@ export const getAtlasResponse = async (
             currencySymbol: cs,
             exchangeRateNote, // null when not a currency query
             persona, // 'atlas' (default) | 'solon' — proxy swaps system prompt
+            // True only for a live Solon voice call (growth plan #7) — routes the
+            // server gate to consume_solon_call instead of the Atlas daily cap.
+            voice_call: opts?.voiceCall === true,
         });
 
         // Robustly extract JSON — handles code fences, leading/trailing text, and nested braces

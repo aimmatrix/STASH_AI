@@ -361,7 +361,9 @@ export async function brainTurn(
 
     let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
     const resp = await Promise.race([
-        getAtlasResponse(history, context, transcript_in, 'solon'),
+        // voiceCall:true — this is the live Solon call, so the server routes it
+        // through the free-call gate (growth plan #7), not the Atlas daily cap.
+        getAtlasResponse(history, context, transcript_in, 'solon', { voiceCall: true }),
         new Promise<never>((_, reject) => {
             timeoutHandle = setTimeout(() => reject(new Error('ATLAS_TIMEOUT')), ATLAS_TIMEOUT_MS);
         }),

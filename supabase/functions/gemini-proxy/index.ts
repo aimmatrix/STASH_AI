@@ -132,14 +132,46 @@ Deno.serve(async (req: Request) => {
             return json({ error: `Unknown action: ${action}` }, 400, req);
         }
 
-        // Free-tier Atlas quota — ENFORCED here, not just on the client. The client
-        // gate (canUseAtlas) is UX only; the anon key is trivially extractable from a
-        // release build, so the cap must hold at the call site. consume_atlas_message
-        // is the single authoritative consumer (the client no longer increments): it
-        // no-ops for Pro (unlimited) and for the uncapped 'chat'/utility actions we
-        // don't list here. It FAILS OPEN on any error so an infra hiccup never blocks
-        // a legitimate user — only an explicit allowed:false (quota spent) blocks.
-        if (CAPPED_ATLAS_ACTIONS.has(action)) {
+        // Growth plan #7 — Solon VOICE call gate. A Solon voice turn arrives as
+        // action 'atlas_chat' with persona 'solon' + voice_call:true (set only by
+        // lib/solonCall.ts; Solon TEXT chat omits the flag and stays on the Atlas
+        // cap below). Pro users are unlimited; a free user gets ONE call in their
+        // first 7 days. consume_solon_call() is the authoritative, server-side
+        // consumer — it checks created_at SERVER-side (never trust client time) and
+        // is idempotent within a short grant so the many turns of one call don't
+        // each burn the allowance. A voice turn does NOT consume the Atlas daily
+        // quota. Fails OPEN on any infra error; only an explicit allowed:false (the
+        // free call is spent / the 7-day window elapsed) blocks, as a 402 the client
+        // classifies as Pro-required (isProRequiredError) → paywall.
+        const isSolonVoiceCall =
+            action === 'atlas_chat' && payload?.persona === 'solon' && payload?.voice_call === true;
+
+        if (isSolonVoiceCall) {
+            try {
+                const { data, error } = await authContext.serviceClient
+                    .rpc('consume_solon_call', { p_user_id: authContext.user.id });
+                const grant = Array.isArray(data) ? data[0] : data;
+                if (!error && grant && grant.allowed === false) {
+                    return json({
+                        error: 'solon_call_requires_pro',
+                        code: 'pro_required',
+                        reason: 'Your free Solon call has been used. Upgrade to Pro for unlimited calls.',
+                    }, 402, req);
+                }
+            } catch (e) {
+                console.error('[gemini-proxy] solon call consume failed (failing open)', {
+                    userId: authContext.user.id,
+                    message: e instanceof Error ? e.message : String(e),
+                });
+            }
+        } else if (CAPPED_ATLAS_ACTIONS.has(action)) {
+            // Free-tier Atlas quota — ENFORCED here, not just on the client. The client
+            // gate (canUseAtlas) is UX only; the anon key is trivially extractable from a
+            // release build, so the cap must hold at the call site. consume_atlas_message
+            // is the single authoritative consumer (the client no longer increments): it
+            // no-ops for Pro (unlimited) and for the uncapped 'chat'/utility actions we
+            // don't list here. It FAILS OPEN on any error so an infra hiccup never blocks
+            // a legitimate user — only an explicit allowed:false (quota spent) blocks.
             try {
                 const { data, error } = await authContext.serviceClient
                     .rpc('consume_atlas_message', { p_user_id: authContext.user.id });
