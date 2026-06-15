@@ -58,6 +58,7 @@ import {
   cancelDailyCheckInReminder,
   cancelReviewQueueReminder,
   getNotificationStatus,
+  registerPushToken,
   requestPermissionsInteractively,
   scheduleDailyCheckInReminder,
   scheduleReviewQueueReminder,
@@ -385,8 +386,14 @@ export default function DashboardScreen() {
   const handleNotifEnable = useCallback(async () => {
     setNotifPromptVisible(false);
     await AsyncStorage.setItem('notif_preprompt_seen', '1').catch(() => {});
-    await requestPermissionsInteractively();
-  }, []);
+    const status = await requestPermissionsInteractively();
+    // Register the Expo push token immediately on grant so the server-side
+    // lifecycle drip can reach this user this session — not just after the next
+    // cold start when AuthContext re-registers (growth plan §6).
+    if (status === 'granted' && user?.id) {
+      registerPushToken(user.id).catch(() => {});
+    }
+  }, [user?.id]);
 
   const handleNotifDismiss = useCallback(() => {
     setNotifPromptVisible(false);
