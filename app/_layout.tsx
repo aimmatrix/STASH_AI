@@ -77,8 +77,10 @@ import { startShakeDetector, stopShakeDetector, onShake } from '../lib/shakeDete
 import { getShakeEnabled, onShakeEnabledChange } from '../lib/shakePrefs';
 import { startAutoSync } from '../lib/offlineQueue';
 import { maybeRequestReview } from '../lib/reviewPrompt';
+import { redeemPendingReferral, captureReferralFromDeepLink } from '../lib/referral';
 import { supabase } from '../lib/supabase';
 import { getSubscriptionStatus } from '../lib/subscription';
+import { Analytics } from '../lib/analytics';
 import "../global.css";
 
 // Backstop so the splash overlay never traps the UI if `runOnJS(onFinish)` is
@@ -105,6 +107,10 @@ const SPLASH_FALLBACK_MS = SPLASH_TOTAL_MS + 650;
  *   Carries `request_id` + `goal_id`.
  * - `obligation_due` — local notification for upcoming bill payments.
  *   Deep-links to `/obligations`.
+ * - `lifecycle` — sent by the `lifecycle-push` edge function (growth plan §6
+ *   D0–D14 drip). Carries a `touch` id (for analytics) and a `target` that
+ *   maps to a route (solon → /solon-call, weekly → home + weekly recap, all
+ *   others → the home dashboard).
  */
 type CardAlertType = 'utilization' | 'sub_price_increase' | 'overdue_payment';
 
@@ -117,7 +123,8 @@ type NotificationData =
   | { type: 'friend_request'; request_id: string }
   | { type: 'friend_accepted'; request_id: string }
   | { type: 'goal_chat_message'; goal_id: string }
-  | { type: 'obligation_due'; obligationId: string; leadDays: number };
+  | { type: 'obligation_due'; obligationId: string; leadDays: number }
+  | { type: 'lifecycle'; touch: string; target: string };
 
 function isNotificationData(value: unknown): value is NotificationData {
   if (!value || typeof value !== 'object') return false;
@@ -155,6 +162,33 @@ function navigateToCreditCard(accountId: string): void {
     } catch {
       // No-op: tap cannot be routed; user can still navigate manually.
     }
+  }
+}
+
+/**
+ * Route a tapped lifecycle-drip push (growth plan §6) by its `target`. solon →
+ * the voice-call screen; weekly → home with the weekly-recap modal queued;
+ * everything else → the home dashboard (which surfaces the Atlas CTA, the
+ * Strategic Audit card, and the weekly recap).
+ */
+function routeLifecycleTarget(target: string): void {
+  if (target === 'solon') {
+    try {
+      router.push('/solon-call' as Href);
+    } catch {
+      try { Linking.openURL('stashai:///solon-call').catch(() => {}); } catch { /* noop */ }
+    }
+    return;
+  }
+  if (target === 'weekly') {
+    // Signal the dashboard to open the weekly recap modal (same flag the local
+    // weekly-summary tap uses), then land on home.
+    AsyncStorage.setItem('pending_weekly_recap_open', '1').catch(() => {});
+  }
+  try {
+    router.push('/(tabs)' as Href);
+  } catch {
+    try { Linking.openURL('stashai:///(tabs)').catch(() => {}); } catch { /* noop */ }
   }
 }
 
@@ -198,6 +232,14 @@ function handleTypedNotificationTap(data: unknown): void {
     } catch {
       try { Linking.openURL('stashai:///obligations').catch(() => {}); } catch {}
     }
+    return;
+  }
+  if (data.type === 'lifecycle') {
+    const d = data as { touch?: unknown; target?: unknown };
+    const touch = typeof d.touch === 'string' ? d.touch : 'unknown';
+    const target = typeof d.target === 'string' ? d.target : 'dashboard';
+    try { Analytics.lifecyclePushTapped({ touch }); } catch { /* analytics never throws */ }
+    routeLifecycleTarget(target);
     return;
   }
 }
@@ -354,6 +396,20 @@ function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
     })();
   }, [user]);
 
+  // Local weekly-summary notification now covers STEADY-STATE only (account
+  // older than 15 days). The server lifecycle drip (lifecycle-push d6_checkin)
+  // owns the week-1 "weekly money check-in", so gating here prevents a
+  // double-send during the onboarding window (growth plan §6). Idempotent:
+  // scheduleWeeklySummaryNotification() guards to once-per-week internally and
+  // no-ops without notification permission.
+  useEffect(() => {
+    if (!user) return;
+    const createdMs = user.created_at ? new Date(user.created_at).getTime() : 0;
+    const ageDays = createdMs ? (Date.now() - createdMs) / (24 * 60 * 60 * 1000) : Infinity;
+    if (ageDays <= 15) return;
+    scheduleWeeklySummaryNotification().catch(() => {});
+  }, [user]);
+
   // Start shake detector once user is authenticated AND has opted-in; tear
   // down on sign-out or if the user disables the preference.
   useEffect(() => {
@@ -487,6 +543,14 @@ function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
     };
   }, [openQuickExpense, openQuickSubscription, user]);
 
+  // Flush a pending referral once the user is signed in. Flag-gated (no `force`)
+  // so it only redeems for an already-ACTIVATED user — the prompt activation
+  // path redeems immediately; this catches a redemption that failed mid-session
+  // (e.g. offline) and retries it on the next app open (growth plan #6).
+  useEffect(() => {
+    if (user) void redeemPendingReferral();
+  }, [user]);
+
   if (isLoading) {
     return (
       <View style={{ flex: 1, backgroundColor: '#111827', alignItems: 'center', justifyContent: 'center' }}>
@@ -552,7 +616,10 @@ function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
 }
 
 export default function RootLayout() {
-  const [loaded] = useFonts({
+  // Fonts load in parallel behind the animated splash; we no longer gate any
+  // effect on `loaded` (the weekly-summary scheduling that used it moved to a
+  // user-gated effect), so the return value is intentionally unused.
+  useFonts({
     Inter_400Regular,
     Inter_600SemiBold,
     Inter_700Bold,
@@ -607,6 +674,19 @@ export default function RootLayout() {
         return;
       }
 
+      // Referral capture (growth plan #6): stash the ?ref code from an add-friend
+      // link (scheme stashai://add-friend/... or universal stash.astraai.co.uk/
+      // add-friend/...) so it survives even if route mounting is delayed by an
+      // auth redirect. The add-friend screen also captures on mount; first valid
+      // code wins, so this is safe. Do NOT return — expo-router still routes the
+      // user to the add-friend screen.
+      if (/add-friend/i.test(url)) {
+        const refMatch = url.match(/[?&]ref=([^&#]+)/i);
+        if (refMatch?.[1]) {
+          try { void captureReferralFromDeepLink(decodeURIComponent(refMatch[1])); } catch { /* noop */ }
+        }
+      }
+
       // FIX (BUG-26-9): stashai://quick-expense — Siri Shortcut entry point.
       // When the user triggers this deep link (e.g. via a Siri Shortcut
       // built on the iOS Shortcuts app), set a pending flag that the
@@ -647,21 +727,16 @@ export default function RootLayout() {
     } catch { /* noop */ }
   }, []);
 
-  useEffect(() => {
-    if (loaded) {
-      // We deliberately do NOT call requestPermissionsOnStartup() here. iOS
-      // denies are permanent; cold-start prompts get denied by ~60% of users.
-      // Instead, the dashboard shows a contextual pre-prompt (NotificationPrePrompt)
-      // after the user has had a chance to see what the app does, and only
-      // fires the OS prompt if they tap "Turn on".
-      //
-      // Scheduling the weekly summary is still safe to attempt — it no-ops
-      // inside if permissions haven't been granted yet.
-      try {
-        scheduleWeeklySummaryNotification().catch(() => {});
-      } catch { /* noop */ }
-    }
-  }, [loaded]);
+  // We deliberately do NOT request notification permissions on startup. iOS
+  // denies are permanent; cold-start prompts get denied by ~60% of users.
+  // Instead, the dashboard shows a contextual pre-prompt (NotificationPrePrompt)
+  // after the user has seen what the app does, and only fires the OS prompt if
+  // they tap "Turn on".
+  //
+  // The weekly-summary LOCAL notification used to be scheduled here on `loaded`.
+  // It now lives in a user-gated effect in RootLayoutNav (account > 15 days
+  // only) so the server lifecycle drip owns the week-1 "money check-in" and the
+  // two never double-send (growth plan §6).
 
   const handleSplashFinish = useCallback(() => {
     setShowSplash(false);

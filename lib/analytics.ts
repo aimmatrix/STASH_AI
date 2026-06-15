@@ -98,13 +98,28 @@ export const Analytics = {
     end_reason: 'user' | 'fatal' | 'unmount';
   }) => track('solon_call_ended', props),
 
+  // Free Solon call (growth plan #7) — every new user gets ONE Solon voice call
+  // in their first 7 days. `offered` fires once when the celebratory banner is
+  // shown; `taken` fires when they actually start the free call. The
+  // offered→taken→solon_call_started funnel measures pickup of the differentiator.
+  // Added 2026-06-14.
+  solonFreeCallOffered: () => track('solon_free_call_offered'),
+  solonFreeCallTaken: () => track('solon_free_call_taken'),
+
   // Monetisation
-  paywallViewed: (props?: { trigger?: string }) =>
+  // `trigger` = what surfaced the paywall (e.g. 'atlas_limit', 'value_moment',
+  // 'upgrade'). `arm` = the RevenueCat offering identifier served to the user
+  // (e.g. 'default' vs 'default_redesign') — capturing it on every paywall view
+  // AND conversion makes the RC paywall A/B (experiment prexp01673ed922)
+  // evaluable in PostHog, not just inside RevenueCat (growth plan #9). Added
+  // 2026-06-15.
+  paywallViewed: (props?: { trigger?: string; arm?: string }) =>
     track('paywall_viewed', props),
-  subscriptionStarted: (props: { product_id: string; price: number }) =>
+  subscriptionStarted: (props: { product_id: string; price: number; arm?: string; trigger?: string }) =>
     track('subscription_started', props),
   subscriptionCancelled: () => track('subscription_cancelled'),
-  freeTrialStarted: () => track('free_trial_started'),
+  freeTrialStarted: (props?: { arm?: string; trigger?: string }) =>
+    track('free_trial_started', props),
   // Exit surveys — churn reasons. `reason` is a stable id from
   // lib/exitSurveyReasons (or 'skipped'); `detail` is free-text for "Other".
   subscriptionCancelledSurvey: (props: { reason: string; detail?: string; was_pro: boolean }) =>
@@ -138,6 +153,27 @@ export const Analytics = {
     track('smart_import_started', props),
   smartImportCompleted: (props: { source: string; transaction_count?: number; subscriptions_detected?: number }) =>
     track('smart_import_completed', props),
+
+  // Referral loop (growth plan #6) — added 2026-06-14. `referral_link_shared`
+  // fires when the user actually completes an invite share (not on cancel);
+  // `referral_redeemed` fires once on the referred user's activation when the
+  // server grants both users a Pro window; `referral_redeem_failed` flags a
+  // transient RPC error so the redeem→grant funnel's drop-off is visible.
+  referralLinkShared: (props: { context: string; has_code: boolean }) =>
+    track('referral_link_shared', props),
+  referralRedeemed: (props: { reward_days: number; referrer_rewarded: boolean }) =>
+    track('referral_redeemed', props),
+  referralRedeemFailed: (props: { reason: string }) =>
+    track('referral_redeem_failed', props),
+
+  // Lifecycle drip (growth plan §6) — added 2026-06-15. The server-driven
+  // D0–D14 push/email sequence (lifecycle-push edge function) can't reach the
+  // client analytics wrapper, so per-touch SENDS are logged server-side in the
+  // lifecycle_messages table. This event captures the client side of the funnel:
+  // a user TAPPING a lifecycle push, keyed by `touch` (e.g. 'd1_audit',
+  // 'd8_winback'). lifecycle_push_tapped → activated measures the drip's lift.
+  lifecyclePushTapped: (props: { touch: string }) =>
+    track('lifecycle_push_tapped', props),
 };
 
 // ─── Activation (fire once per install) ───────────────────────────────────────

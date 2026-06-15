@@ -18,11 +18,17 @@ const ID = {
     REVIEW_QUEUE: 'review_queue',
     WEEKLY_SUMMARY: 'weekly_summary',
     PAYDAY: 'payday_notification',
+    TRIAL_ENDING: 'trial_ending',
     goal: (id: string) => `goal_reached_${id}`,
     budgetWarning: (cat: string) => `budget_warning_${cat.toLowerCase().replace(/\s+/g, '_')}`,
     bankTx: (txId: string) => `bank_tx_${txId}`,
     solonFlag: (txId: string) => `solon_flag_${txId}`,
 };
+
+// Latest 0–100 financial-health score, persisted by the Strategic Audit screen
+// (app/(tabs)/audit.tsx) so the loss-framed trial-ending push can reference it.
+// Kept here as the single source of truth for the key — import it where written.
+export const LAST_HEALTH_SCORE_KEY = '@stashai:last_health_score';
 
 // AsyncStorage key for budget warning cooldowns (prevents re-alerting within 24h)
 const BUDGET_COOLDOWN_KEY = 'budget_warning_cooldowns';
@@ -449,6 +455,84 @@ export async function scheduleWeeklySummaryNotification(): Promise<void> {
         if (__DEV__) console.log(`[Notifications] Weekly summary scheduled for ${trigger.toDateString()} at 6PM.`);
     } catch (err) {
         if (__DEV__) console.log('[Notifications] Weekly summary error:', err);
+    }
+}
+
+// ─── Trial-ending (Day-2 loss-framed) ────────────────────────────────────────
+
+/**
+ * Schedule a single loss-framed push that lands ~2 days before a free trial
+ * converts — "2 days left, here's what you'd lose" (growth plan #9). The aim is
+ * to re-engage the user at the moment of maximum loss aversion, framed around
+ * what they'd give up rather than a cold "your card will be charged".
+ *
+ * Call this when a trial actually STARTS (purchase with an intro/trial price).
+ * Idempotent via ID.TRIAL_ENDING, so a re-trigger replaces the prior schedule.
+ *
+ * The fire time is computed from the trial length so "2 days left" stays
+ * accurate for any trial (3-day → +1 day, 7-day → +5 days); unknown/short
+ * trials fall back to +1 day. The body is personalised with the user's latest
+ * financial-health score when one has been persisted by the audit.
+ *
+ * No-ops silently if notifications aren't granted or the fire time is in the
+ * past.
+ */
+export async function scheduleTrialEndingReminder(opts?: { trialDays?: number | null }): Promise<void> {
+    try {
+        if (!(await hasPermission())) return;
+
+        await Notifications.cancelScheduledNotificationAsync(ID.TRIAL_ENDING).catch(() => {});
+
+        const trialDays = opts?.trialDays ?? null;
+        const offsetDays = trialDays && trialDays > 2 ? trialDays - 2 : 1;
+        const trigger = new Date();
+        trigger.setDate(trigger.getDate() + offsetDays);
+        // Snap odd hours into a daytime window so we never ping at 3am.
+        const hour = trigger.getHours();
+        if (hour < 9 || hour >= 21) trigger.setHours(11, 0, 0, 0);
+
+        if (trigger.getTime() <= Date.now()) {
+            if (__DEV__) console.log('[Notifications] Trial-ending reminder time already passed, skipping.');
+            return;
+        }
+
+        // Loss-framed body, personalised with the latest financial-health score
+        // when available. translateUiString resolves the template to the user's
+        // language; the {score} placeholder is substituted after translation
+        // (mirrors how interpolated supplemental strings are handled).
+        const raw = await AsyncStorage.getItem(LAST_HEALTH_SCORE_KEY);
+        const scoreNum = raw != null && raw !== '' && Number.isFinite(Number(raw)) ? Number(raw) : null;
+        const body = scoreNum != null
+            ? translateUiString("⏰ 2 days left on your free trial. Your money health score of {score} is just the start — keep your AI money team with Stash Pro.").replace('{score}', String(scoreNum))
+            : translateUiString("⏰ 2 days left on your free trial. Don't lose your AI money team, unlimited Atlas, and Solon calls — keep them with Stash Pro.");
+
+        await Notifications.scheduleNotificationAsync({
+            identifier: ID.TRIAL_ENDING,
+            content: {
+                title: 'Stash AI',
+                body,
+                sound: 'default',
+                data: { action: 'upgrade' },
+                ...(Platform.OS === 'android' ? { color: '#F59E0B' } : {}),
+            },
+            trigger: {
+                type: Notifications.SchedulableTriggerInputTypes.DATE,
+                date: trigger,
+            },
+        });
+
+        if (__DEV__) console.log(`[Notifications] Trial-ending reminder scheduled for ${trigger.toString()} (offset ${offsetDays}d).`);
+    } catch (err) {
+        if (__DEV__) console.log('[Notifications] Trial-ending reminder error:', err);
+    }
+}
+
+/** Cancel the trial-ending reminder (e.g. on cancellation or sign-out). */
+export async function cancelTrialEndingReminder(): Promise<void> {
+    try {
+        await Notifications.cancelScheduledNotificationAsync(ID.TRIAL_ENDING);
+    } catch {
+        // already cancelled or never scheduled
     }
 }
 
