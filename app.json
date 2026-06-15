@@ -2,7 +2,7 @@
   "expo": {
     "name": "Stash AI",
     "slug": "stash-ai",
-    "version": "2.0.1",
+    "version": "2.0.2",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "stashai",
@@ -19,10 +19,13 @@
         "NSFaceIDUsageDescription": "Stash AI uses Face ID to keep your financial data private and secure.",
         "NSCalendarsUsageDescription": "Stash AI analyzes your finance calendar to provide smarter budget insights.",
         "ITSAppUsesNonExemptEncryption": false,
-        "LSApplicationQueriesSchemes": ["instagram-stories", "snapchat"]
+        "LSApplicationQueriesSchemes": [
+          "instagram-stories",
+          "snapchat"
+        ]
       },
       "bundleIdentifier": "com.ammadd04.stashai",
-      "buildNumber": "2",
+      "buildNumber": "79",
       "associatedDomains": [
         "applinks:stash.astraai.co.uk"
       ],
@@ -161,7 +164,10 @@
               "scheme": "stashai"
             }
           ],
-          "category": ["BROWSABLE", "DEFAULT"]
+          "category": [
+            "BROWSABLE",
+            "DEFAULT"
+          ]
         },
         {
           "action": "VIEW",
@@ -173,7 +179,10 @@
               "pathPrefix": "/join"
             }
           ],
-          "category": ["BROWSABLE", "DEFAULT"]
+          "category": [
+            "BROWSABLE",
+            "DEFAULT"
+          ]
         },
         {
           "action": "VIEW",
@@ -185,7 +194,10 @@
               "pathPrefix": "/add-friend"
             }
           ],
-          "category": ["BROWSABLE", "DEFAULT"]
+          "category": [
+            "BROWSABLE",
+            "DEFAULT"
+          ]
         }
       ]
     },
