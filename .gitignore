@@ -65,3 +65,6 @@ supabase/.temp/
 # i18n workflow intermediates (the generated constants/i18n/*Strings.ts are the artifacts)
 scripts/i18n/missing*.json
 scripts/i18n/out/
+
+# Google Play service account key (never commit)
+google-play-service-account.json
