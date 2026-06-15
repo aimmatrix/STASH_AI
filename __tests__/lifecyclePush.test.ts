@@ -103,9 +103,36 @@ describe('selectDueTouches — email', () => {
 describe('copy', () => {
     it('falls back to English for an unsupported locale', () => {
         const en = getPushCopy('d1_audit', 'en', baseUser);
-        const es = getPushCopy('d1_audit', 'es', baseUser); // no es catalog yet
-        expect(es.title).toBe(en.title);
-        expect(es.title).toContain('Strategic Audit');
+        const ja = getPushCopy('d1_audit', 'ja', baseUser); // no ja catalog
+        expect(ja.title).toBe(en.title);
+        expect(ja.title).toContain('Strategic Audit');
+    });
+
+    const SUPPORTED = ['es', 'fr', 'de', 'it', 'nl', 'tr', 'ar'];
+
+    it('returns genuinely localized copy for every supported locale', () => {
+        const en = getPushCopy('d1_audit', 'en', baseUser).title;
+        for (const lang of SUPPORTED) {
+            const t = getPushCopy('d1_audit', lang, baseUser).title;
+            expect(t.length).toBeGreaterThan(0);
+            expect(t).not.toBe(en); // not an English fallback
+        }
+    });
+
+    it('preserves brand names, {name} and emoji across all locales', () => {
+        for (const lang of ['en', ...SUPPORTED]) {
+            // Solon stays "Solon" everywhere except Arabic (سولون).
+            const solon = getPushCopy('d0_solon', lang, at({ nickname: 'Sam' }));
+            expect(solon.title + solon.body).toMatch(lang === 'ar' ? /سولون/ : /Solon/);
+            // Welcome email keeps the emoji, interpolates the name (no leftover
+            // placeholder), and keeps Atlas/Stash in Latin in every locale.
+            const welcome = getEmailCopy('email_welcome', lang, at({ nickname: 'Sam' }));
+            expect(welcome.heading).toContain('👋');
+            expect(welcome.heading).toContain('Sam');
+            expect(welcome.heading).not.toContain('{name}');
+            expect(welcome.body.join(' ')).toContain('Atlas');
+            expect(`${welcome.subject} ${welcome.body.join(' ')}`).toContain('Stash');
+        }
     });
 
     it('keeps brand names untranslated', () => {

@@ -260,8 +260,141 @@ const EMAIL_COPY_EN: Record<string, EmailCopy> = {
     },
 };
 
+// ─── Localized catalogs (added 2026-06-15) ─────────────────────────────────
+// es/fr/de/it/nl/tr/ar, produced by per-language native localizers. English
+// stays authoritative — getPushCopy/getEmailCopy fall back to `en` for any
+// locale or key not present here. Embedded as raw JSON (String.raw preserves
+// the \" escapes) so the translated strings live verbatim with no TS
+// re-escaping. Brand names Atlas/Stash/Solon kept Latin (Solon → سولون in
+// Arabic); the {name} placeholder and emoji are preserved.
+const LOCALIZED = JSON.parse(String.raw`{
+"es": {
+"push": {
+"d0_intro": {"title":"Tu equipo de finanzas con IA ya está listo","body":"¿Quieres que Atlas y Solon vigilen tu dinero por ti? Abre la app y conoce a tu equipo."},
+"d0_solon": {"title":"Solon está listo para llamarte","body":"Habla de tu dinero en voz alta: Solon te escucha y te ayuda. Toca para empezar tu primera llamada."},
+"d1_audit": {"title":"Tu Strategic Audit ya está listo","body":"Atlas analizó tus números y los convirtió en una puntuación de salud financiera. Mira lo que destacó."},
+"d2_no_aha": {"title":"Estás a 1 paso de tu primer insight con IA","body":"Añade un gasto o hazle una pregunta a Atlas: tu primer insight te está esperando."},
+"d6_checkin": {"title":"Tu repaso semanal de finanzas está listo","body":"Mira cómo fue esta semana y planifica la próxima en menos de un minuto."},
+"d8_winback": {"title":"Atlas detectó un par de cosas","body":"Han pasado unos días. Atlas revisó tus gastos: ven a ver lo que encontró."}
+},
+"email": {
+"email_welcome": {"subject":"Te damos la bienvenida a Stash: conoce a tu equipo de finanzas con IA","heading":"Hola, {name} 👋","body":["Stash te da un equipo personal de finanzas con IA: Atlas lee tus gastos y encuentra insights, y Solon te llamará de verdad para hablarlo contigo.","La forma más rápida de tu primer momento \"ajá\": añade un gasto o hazle una pregunta a Atlas. Te lleva unos 30 segundos."],"cta":"Abrir Stash"},
+"email_d1_setup": {"subject":"Saca el máximo partido a Stash en 2 minutos","heading":"Un empujón rápido, {name}","body":["Dos cosas hacen que Stash encaje del todo: configura tu día de pago para que tu safe-to-spend sea preciso, y haz una captura de pantalla de tu app del banco para que Atlas pueda leer todo un mes en segundos.","Haz eso y tu Strategic Audit será mucho más certero."],"cta":"Terminar la configuración"},
+"email_d3_trial": {"subject":"Tu prueba de Stash Pro: esto es lo que desbloquearías","heading":"{name}, esto es lo que añade Pro","body":["Tu Strategic Audit gratuito te dio una puntuación de salud financiera. Stash Pro lo convierte en un equipo para el día a día: chats ilimitados con Atlas, llamadas de voz con Solon cuando quieras y auditorías más profundas.","Empieza tu prueba gratis y mantén a tu equipo de finanzas con IA siempre disponible."],"cta":"Empezar prueba gratis"},
+"email_d7_invite": {"subject":"Una semana ya: mantén el ritmo (y trae a alguien)","heading":"Buen trabajo esta semana, {name}","body":["Has empezado a crear un hábito con tu dinero, que es lo más difícil. Sigue con tu repaso semanal y verás la diferencia en menos de un mes.","Ahorrar es más divertido en compañía. Invita a alguien a una meta compartida y ambos conseguís un mes de Pro."],"cta":"Invitar a alguien"},
+"email_d14_winback": {"subject":"Atlas notó algunas cosas en tus gastos","heading":"Seguimos aquí para ti, {name}","body":["Han pasado un par de semanas. Atlas revisó tus gastos y marcó algunas cosas que vale la pena mirar.","Solo te lleva un minuto ponerte al día: tu equipo de finanzas está listo cuando tú lo estés."],"cta":"Ver lo que encontró Atlas"}
+}
+},
+"fr": {
+"push": {
+"d0_intro": {"title":"Ton équipe argent IA est prête","body":"Tu veux qu'Atlas et Solon gardent un œil sur ton argent ? Ouvre l'app et fais connaissance avec ton équipe."},
+"d0_solon": {"title":"Solon est prêt à t'appeler","body":"Parle de ton argent à voix haute — Solon t'écoute et t'aide. Touche pour lancer ton premier appel."},
+"d1_audit": {"title":"Ton Strategic Audit est prêt","body":"Atlas a passé tes chiffres au crible pour en tirer un score de santé financière. Découvre ce qui ressort."},
+"d2_no_aha": {"title":"Plus qu'1 étape avant ta 1re analyse IA","body":"Ajoute une dépense ou pose une question à Atlas — ta première analyse t'attend."},
+"d6_checkin": {"title":"Ton point argent de la semaine est prêt","body":"Vois comment s'est passée la semaine et prépare la suivante en moins d'une minute."},
+"d8_winback": {"title":"Atlas a repéré deux ou trois choses","body":"Ça fait quelques jours. Atlas a jeté un œil à tes dépenses — viens voir ce qu'il a trouvé."}
+},
+"email": {
+"email_welcome": {"subject":"Bienvenue sur Stash — voici ton équipe argent IA","heading":"Bienvenue, {name} 👋","body":["Stash te donne une équipe argent IA rien qu'à toi : Atlas lit tes dépenses et en tire des analyses, et Solon va carrément t'appeler pour en discuter de vive voix.","Le chemin le plus rapide vers ton premier déclic : ajoute une dépense ou pose une question à Atlas. Ça prend environ 30 secondes."],"cta":"Ouvrir Stash"},
+"email_d1_setup": {"subject":"Tire le meilleur de Stash en 2 minutes","heading":"Un coup d'avance, {name}","body":["Deux choses font toute la différence avec Stash : règle ton jour de paie pour que ton montant disponible soit juste, et prends une capture d'écran de ton app bancaire pour qu'Atlas puisse lire tout un mois en quelques secondes.","Fais ces deux choses et ton Strategic Audit devient bien plus précis."],"cta":"Terminer la configuration"},
+"email_d3_trial": {"subject":"Ton essai Stash Pro — voici ce que tu débloquerais","heading":"{name}, voici ce que Pro ajoute","body":["Ton Strategic Audit gratuit t'a donné un score de santé financière. Stash Pro en fait une équipe du quotidien : discussions illimitées avec Atlas, appels vocaux avec Solon quand tu veux, et des audits plus poussés.","Lance ton essai gratuit et garde ton équipe argent IA à portée de main."],"cta":"Démarrer l'essai gratuit"},
+"email_d7_invite": {"subject":"Une semaine déjà — garde le rythme (et amène un ami)","heading":"Beau travail cette semaine, {name}","body":["Tu as commencé à prendre une bonne habitude avec ton argent — le plus dur. Continue ton point hebdo et tu verras la différence en moins d'un mois.","Économiser, c'est plus sympa à deux. Invite un ami sur un objectif commun et vous gagnez chacun un mois de Pro."],"cta":"Inviter un ami"},
+"email_d14_winback": {"subject":"Atlas a remarqué quelques détails dans tes dépenses","heading":"Toujours là pour toi, {name}","body":["Ça fait deux ou trois semaines. Atlas a jeté un œil à tes dépenses et a signalé quelques points qui méritent un coup d'œil.","Ça ne prend qu'une minute pour te remettre à jour — ton équipe argent est prête dès que tu l'es."],"cta":"Voir ce qu'Atlas a trouvé"}
+}
+},
+"de": {
+"push": {
+"d0_intro": {"title":"Dein KI-Geldteam ist startklar","body":"Sollen Atlas und Solon dein Geld für dich im Blick behalten? Öffne die App und lern dein Team kennen."},
+"d0_solon": {"title":"Solon ruft dich gleich an","body":"Sprich offen über dein Geld — Solon hört zu und hilft dir. Tipp drauf und starte deinen ersten Call."},
+"d1_audit": {"title":"Dein Strategic Audit ist fertig","body":"Atlas hat deine Zahlen zu einem Score für deine finanzielle Gesundheit verarbeitet. Schau, was aufgefallen ist."},
+"d2_no_aha": {"title":"Nur 1 Schritt bis zu deinem ersten KI-Insight","body":"Trag eine Ausgabe ein oder stell Atlas eine Frage — dein erster Insight wartet schon."},
+"d6_checkin": {"title":"Dein wöchentlicher Geld-Check-in ist da","body":"Schau, wie deine Woche lief, und plan die nächste in unter einer Minute."},
+"d8_winback": {"title":"Atlas ist ein paar Sachen aufgefallen","body":"Es ist ein paar Tage her. Atlas hat sich deine Ausgaben angeschaut — komm vorbei und sieh, was dabei rauskam."}
+},
+"email": {
+"email_welcome": {"subject":"Willkommen bei Stash — dein KI-Geldteam wartet","heading":"Willkommen, {name} 👋","body":["Stash gibt dir ein persönliches KI-Geldteam: Atlas liest deine Ausgaben und findet Insights, und Solon ruft dich tatsächlich an, um alles mit dir durchzusprechen.","Der schnellste Weg zu deinem ersten Aha-Moment: trag eine Ausgabe ein oder stell Atlas eine Frage. Das dauert nur etwa 30 Sekunden."],"cta":"Stash öffnen"},
+"email_d1_setup": {"subject":"Hol in 2 Minuten das Beste aus Stash raus","heading":"Ein schneller Vorsprung, {name}","body":["Zwei Dinge bringen Stash zum Laufen: leg deinen Zahltag fest, damit dein verfügbares Budget stimmt, und mach einen Screenshot deiner Banking-App, damit Atlas einen ganzen Monat in Sekunden auslesen kann.","Mach das, und dein Strategic Audit wird gleich viel präziser."],"cta":"Einrichtung abschließen"},
+"email_d3_trial": {"subject":"Deine Stash Pro-Testphase — das schaltest du frei","heading":"{name}, das bringt dir Pro","body":["Dein kostenloses Strategic Audit hat dir einen Score für deine finanzielle Gesundheit gegeben. Stash Pro macht daraus ein Team für jeden Tag: unbegrenzte Atlas-Chats, Solon-Anrufe, wann immer du willst, und tiefere Audits.","Starte deine kostenlose Testphase und halt dein KI-Geldteam in Bereitschaft."],"cta":"Kostenlose Testphase starten"},
+"email_d7_invite": {"subject":"Eine Woche geschafft — bleib dran (und bring jemanden mit)","heading":"Stark gemacht diese Woche, {name}","body":["Du hast angefangen, eine Geld-Gewohnheit aufzubauen — der schwerste Teil. Bleib bei deinem wöchentlichen Check-in dran, und du siehst den Unterschied schon innerhalb eines Monats.","Sparen macht zu zweit mehr Spaß. Lad jemanden zu einem gemeinsamen Ziel ein, und ihr bekommt beide einen Monat Pro."],"cta":"Jemanden einladen"},
+"email_d14_winback": {"subject":"Atlas ist bei deinen Ausgaben einiges aufgefallen","heading":"Immer noch für dich da, {name}","body":["Es sind ein paar Wochen vergangen. Atlas hat sich deine Ausgaben angeschaut und ein paar Dinge markiert, die einen Blick wert sind.","Es dauert nur eine Minute, um wieder aufzuholen — dein Geldteam ist bereit, sobald du es bist."],"cta":"Ansehen, was Atlas gefunden hat"}
+}
+},
+"it": {
+"push": {
+"d0_intro": {"title":"Il tuo team AI per i soldi è pronto","body":"Vuoi che Atlas e Solon tengano d'occhio i tuoi soldi al posto tuo? Apri l'app e conosci il tuo team."},
+"d0_solon": {"title":"Solon è pronto a chiamarti","body":"Parla dei tuoi soldi ad alta voce: Solon ti ascolta e ti dà una mano. Tocca per iniziare la tua prima chiamata."},
+"d1_audit": {"title":"Il tuo Strategic Audit è pronto","body":"Atlas ha analizzato i tuoi numeri e li ha trasformati in un punteggio di salute finanziaria. Scopri cosa è saltato all'occhio."},
+"d2_no_aha": {"title":"Ti manca 1 passo al primo insight AI","body":"Aggiungi una spesa o fai una domanda ad Atlas: il tuo primo insight ti aspetta."},
+"d6_checkin": {"title":"Il tuo check-in settimanale è pronto","body":"Guarda com'è andata questa settimana e pianifica la prossima in meno di un minuto."},
+"d8_winback": {"title":"Atlas ha notato un paio di cose","body":"Sono passati alcuni giorni. Atlas ha dato un'occhiata alle tue spese: vieni a vedere cosa ha trovato."}
+},
+"email": {
+"email_welcome": {"subject":"Benvenuto in Stash: ecco il tuo team AI per i soldi","heading":"Ti diamo il benvenuto, {name} 👋","body":["Stash ti mette a disposizione un team AI personale per i tuoi soldi: Atlas legge le tue spese e trova insight utili, mentre Solon ti chiama davvero per parlarne insieme.","Il modo più veloce per arrivare al primo \"aha\": aggiungi una spesa o fai una domanda ad Atlas. Bastano circa 30 secondi."],"cta":"Apri Stash"},
+"email_d1_setup": {"subject":"Sfrutta Stash al massimo in 2 minuti","heading":"Un avvio veloce, {name}","body":["Due cose fanno la differenza con Stash: imposta il giorno di paga, così il tuo importo disponibile da spendere è preciso, e fai uno screenshot della tua app bancaria, così Atlas può leggere un intero mese in pochi secondi.","Fai entrambe le cose e il tuo Strategic Audit diventerà molto più preciso."],"cta":"Completa la configurazione"},
+"email_d3_trial": {"subject":"La tua prova di Stash Pro: ecco cosa sbloccheresti","heading":"{name}, ecco cosa aggiunge Pro","body":["Il tuo Strategic Audit gratuito ti ha dato un punteggio di salute finanziaria. Stash Pro lo trasforma in un team di tutti i giorni: chat illimitate con Atlas, chiamate vocali con Solon quando vuoi e audit più approfonditi.","Inizia la tua prova gratuita e tieni il tuo team AI per i soldi sempre a disposizione."],"cta":"Inizia la prova gratuita"},
+"email_d7_invite": {"subject":"Una settimana insieme: non mollare (e porta un amico)","heading":"Ottimo lavoro questa settimana, {name}","body":["Hai iniziato a costruire un'abitudine con i soldi, cioè la parte più difficile. Continua con il tuo check-in settimanale e vedrai la differenza nel giro di un mese.","Risparmiare è più divertente in compagnia. Invita un amico a un obiettivo condiviso e ricevete entrambi un mese di Pro."],"cta":"Invita un amico"},
+"email_d14_winback": {"subject":"Atlas ha notato alcune cose nelle tue spese","heading":"Siamo ancora qui per te, {name}","body":["Sono passate un paio di settimane. Atlas ha dato un'occhiata alle tue spese e ha segnalato alcune cose che vale la pena guardare.","Basta un minuto per rimetterti in pari: il tuo team per i soldi è pronto quando lo sei tu."],"cta":"Vedi cosa ha trovato Atlas"}
+}
+},
+"nl": {
+"push": {
+"d0_intro": {"title":"Je AI-geldteam staat klaar","body":"Wil je dat Atlas en Solon je geld voor je in de gaten houden? Open de app en maak kennis met je team."},
+"d0_solon": {"title":"Solon staat klaar om je te bellen","body":"Praat hardop over je geld — Solon luistert en helpt. Tik om je eerste gesprek te starten."},
+"d1_audit": {"title":"Je Strategic Audit staat klaar","body":"Atlas heeft je cijfers omgezet in een money health score. Bekijk wat eruit sprong."},
+"d2_no_aha": {"title":"Nog 1 stap tot je eerste AI-inzicht","body":"Voeg één uitgave toe of stel Atlas een vraag — je eerste inzicht wacht op je."},
+"d6_checkin": {"title":"Je wekelijkse geldmoment staat klaar","body":"Bekijk hoe deze week ging en plan de volgende in minder dan een minuut."},
+"d8_winback": {"title":"Atlas zag een paar dingen","body":"Het is een paar dagen geleden. Atlas heeft naar je uitgaven gekeken — kom kijken wat het vond."}
+},
+"email": {
+"email_welcome": {"subject":"Welkom bij Stash — maak kennis met je AI-geldteam","heading":"Welkom, {name} 👋","body":["Stash geeft je een persoonlijk AI-geldteam: Atlas leest je uitgaven en vindt inzichten, en Solon belt je zelfs om alles door te nemen.","De snelste weg naar je eerste 'aha': voeg één uitgave toe of stel Atlas een vraag. Het kost zo'n 30 seconden."],"cta":"Open Stash"},
+"email_d1_setup": {"subject":"Haal in 2 minuten meer uit Stash","heading":"Een snelle voorsprong, {name}","body":["Twee dingen laten Stash echt werken: stel je salarisdag in zodat je safe-to-spend klopt, en maak een screenshot van je bank-app zodat Atlas in seconden een hele maand kan inlezen.","Doe die twee en je Strategic Audit wordt een stuk scherper."],"cta":"Setup afronden"},
+"email_d3_trial": {"subject":"Je Stash Pro-proefperiode — dit zou je ontgrendelen","heading":"{name}, dit voegt Pro toe","body":["Je gratis Strategic Audit gaf je een money health score. Stash Pro maakt daar een dagelijks team van: onbeperkt chatten met Atlas, Solon-belgesprekken wanneer je wilt, en diepere audits.","Start je gratis proefperiode en houd je AI-geldteam paraat."],"cta":"Start gratis proefperiode"},
+"email_d7_invite": {"subject":"Eén week onderweg — houd de vaart erin (en neem een vriend mee)","heading":"Goed bezig deze week, {name}","body":["Je bent begonnen met een geldgewoonte op te bouwen — het moeilijkste deel. Houd je wekelijkse geldmoment vol en je ziet binnen een maand het verschil.","Sparen is leuker samen. Nodig een vriend uit voor een gedeeld doel en jullie krijgen allebei een maand Pro."],"cta":"Nodig een vriend uit"},
+"email_d14_winback": {"subject":"Atlas zag een paar dingen in je uitgaven","heading":"Nog steeds voor je klaar, {name}","body":["Het is een paar weken geleden. Atlas heeft naar je uitgaven gekeken en een paar dingen aangestipt die een blik waard zijn.","Het kost maar een minuut om weer bij te zijn — je geldteam staat klaar wanneer jij dat bent."],"cta":"Bekijk wat Atlas vond"}
+}
+},
+"tr": {
+"push": {
+"d0_intro": {"title":"AI para ekibin hazır","body":"Atlas ve Solon senin için paranı takip etsin ister misin? Uygulamayı aç ve ekibinle tanış."},
+"d0_solon": {"title":"Solon seni aramaya hazır","body":"Paranı sesli konuş — Solon dinler ve yardım eder. İlk aramanı başlatmak için dokun."},
+"d1_audit": {"title":"Strategic Audit raporun hazır","body":"Atlas rakamlarını bir para sağlığı puanına dönüştürdü. Öne çıkanlara bak."},
+"d2_no_aha": {"title":"İlk AI içgörüne 1 adım kaldı","body":"Bir harcama ekle ya da Atlas'a bir soru sor — ilk içgörün seni bekliyor."},
+"d6_checkin": {"title":"Haftalık para kontrolün hazır","body":"Bu haftanın nasıl geçtiğini gör ve bir dakikadan kısa sürede sonrakini planla."},
+"d8_winback": {"title":"Atlas birkaç şey fark etti","body":"Birkaç gün oldu. Atlas harcamalarına göz attı — ne bulduğuna gel bak."}
+},
+"email": {
+"email_welcome": {"subject":"Stash'e hoş geldin — AI para ekibinle tanış","heading":"Hoş geldin, {name} 👋","body":["Stash sana kişisel bir AI para ekibi sunar: Atlas harcamalarını okur ve içgörüler bulur, Solon ise konuyu konuşmak için seni gerçekten arar.","İlk \"aha\" anına en hızlı yol: bir harcama ekle ya da Atlas'a bir soru sor. Yaklaşık 30 saniye sürer."],"cta":"Stash'i aç"},
+"email_d1_setup": {"subject":"Stash'ten 2 dakikada en iyi şekilde yararlan","heading":"Hızlı bir başlangıç, {name}","body":["İki şey Stash'i tam oturtur: maaş gününü ayarla ki harcanabilir tutarın doğru olsun, ve banka uygulamandan bir ekran görüntüsü al ki Atlas koca bir ayı saniyeler içinde okusun.","Bunları yap, Strategic Audit'in çok daha keskinleşsin."],"cta":"Kurulumu tamamla"},
+"email_d3_trial": {"subject":"Stash Pro denemen — neleri açacağın burada","heading":"{name}, Pro'nun eklediği şeyler burada","body":["Ücretsiz Strategic Audit'in sana bir para sağlığı puanı verdi. Stash Pro bunu her güne yayılan bir ekibe dönüştürür: sınırsız Atlas sohbeti, istediğin zaman Solon sesli aramaları ve daha derin denetimler.","Ücretsiz denemeni başlat ve AI para ekibini her an yanında tut."],"cta":"Ücretsiz denemeyi başlat"},
+"email_d7_invite": {"subject":"Bir hafta doldu — ivmeni koru (ve bir arkadaşını getir)","heading":"Bu hafta harika iş, {name}","body":["Bir para alışkanlığı kurmaya başladın — en zor kısmı. Haftalık kontrolünü sürdür, bir ay içinde farkı göreceksin.","Biriyle birikim yapmak daha keyifli. Bir arkadaşını ortak bir hedefe davet et, ikiniz de bir ay Pro kazanın."],"cta":"Bir arkadaşını davet et"},
+"email_d14_winback": {"subject":"Atlas harcamalarında birkaç şey fark etti","heading":"Hâlâ senin için buradayız, {name}","body":["Birkaç hafta oldu. Atlas harcamalarına göz attı ve göz atmaya değer birkaç şeyi işaretledi.","Tekrar yakalanman sadece bir dakika sürer — para ekibin sen hazır olunca hazır."],"cta":"Atlas'ın bulduklarını gör"}
+}
+},
+"ar": {
+"push": {
+"d0_intro": {"title":"فريقك المالي الذكي جاهز","body":"هل تريد أن يراقب Atlas وسولون أموالك نيابةً عنك؟ افتح التطبيق وتعرّف على فريقك."},
+"d0_solon": {"title":"سولون جاهز للاتصال بك","body":"تحدّث عن أموالك بصوتك — سولون يستمع إليك ويساعدك. انقر لبدء مكالمتك الأولى."},
+"d1_audit": {"title":"تدقيقك الاستراتيجي جاهز","body":"حلّل Atlas أرقامك وحوّلها إلى درجة لصحتك المالية. شاهد أبرز ما لفت الانتباه."},
+"d2_no_aha": {"title":"تفصلك خطوة واحدة عن أول رؤية ذكية","body":"أضف مصروفًا واحدًا أو اطرح سؤالًا على Atlas — أول رؤية لك في انتظارك."},
+"d6_checkin": {"title":"مراجعتك المالية الأسبوعية جاهزة","body":"اطّلع على نتائج هذا الأسبوع وخطّط للأسبوع القادم في أقل من دقيقة."},
+"d8_winback": {"title":"لاحظ Atlas بعض الأمور","body":"مرّت بضعة أيام. راجع Atlas مصروفاتك — تعال لترى ما وجده."}
+},
+"email": {
+"email_welcome": {"subject":"أهلًا بك في Stash — تعرّف على فريقك المالي الذكي","heading":"أهلًا بك يا {name} 👋","body":["يمنحك Stash فريقًا ماليًا ذكيًا خاصًا بك: يقرأ Atlas مصروفاتك ويستخلص الرؤى، وسيتصل بك سولون فعليًا ليتحدث معك عنها.","أسرع طريق إلى لحظة \"آها\" الأولى: أضف مصروفًا واحدًا أو اطرح سؤالًا على Atlas. لا يستغرق الأمر سوى 30 ثانية تقريبًا."],"cta":"افتح Stash"},
+"email_d1_setup": {"subject":"استفد من Stash إلى أقصى حد في دقيقتين","heading":"انطلاقة سريعة يا {name}","body":["أمران يجعلان Stash يعمل بأفضل صورة: حدّد يوم راتبك ليكون مبلغك الآمن للإنفاق دقيقًا، والتقط صورة لشاشة تطبيق بنكك ليتمكّن Atlas من قراءة شهر كامل في ثوانٍ.","افعل ذلك وسيصبح تدقيقك الاستراتيجي أكثر دقة بكثير."],"cta":"أكمل الإعداد"},
+"email_d3_trial": {"subject":"تجربتك المجانية لـ Stash Pro — إليك ما ستحصل عليه","heading":"يا {name}، إليك ما يضيفه Pro","body":["منحك تدقيقك الاستراتيجي المجاني درجة لصحتك المالية. ويحوّل Stash Pro ذلك إلى فريق يرافقك كل يوم: محادثات غير محدودة مع Atlas، ومكالمات صوتية مع سولون متى شئت، وعمليات تدقيق أعمق.","ابدأ تجربتك المجانية وأبقِ فريقك المالي الذكي رهن إشارتك."],"cta":"ابدأ التجربة المجانية"},
+"email_d7_invite": {"subject":"مرّ أسبوع — حافظ على الزخم (وادعُ صديقًا)","heading":"عمل رائع هذا الأسبوع يا {name}","body":["لقد بدأت بناء عادة مالية — وهذا أصعب جزء. واظب على مراجعتك الأسبوعية وسترى الفرق خلال شهر.","الادخار أمتع مع رفيق. ادعُ صديقًا إلى هدف مشترك وسيحصل كلاكما على شهر مجاني من Pro."],"cta":"ادعُ صديقًا"},
+"email_d14_winback": {"subject":"لاحظ Atlas بعض الأمور في مصروفاتك","heading":"ما زلنا هنا من أجلك يا {name}","body":["مرّ أسبوعان. راجع Atlas مصروفاتك ولفت انتباهه عدد من الأمور التي تستحق نظرة.","لا يلزمك سوى دقيقة لتلحق بآخر المستجدات — فريقك المالي جاهز متى كنت مستعدًا."],"cta":"شاهد ما وجده Atlas"}
+}
+}
+}`) as Record<string, { push: Record<string, PushCopy>; email: Record<string, EmailCopy> }>;
+
 const PUSH_COPY: PushCatalog = { en: PUSH_COPY_EN };
 const EMAIL_COPY: EmailCatalog = { en: EMAIL_COPY_EN };
+for (const [lang, cat] of Object.entries(LOCALIZED)) {
+    PUSH_COPY[lang] = cat.push;
+    EMAIL_COPY[lang] = cat.email;
+}
 
 /** Normalise a profiles.language value (e.g. "en-GB", "AR") to a catalog key. */
 export function normaliseLang(language: string | null | undefined): string {
