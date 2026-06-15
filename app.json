@@ -150,6 +150,9 @@
         "android.permission.READ_CALENDAR",
         "android.permission.WRITE_CALENDAR"
       ],
+      "blockedPermissions": [
+        "android.permission.ACTIVITY_RECOGNITION"
+      ],
       "intentFilters": [
         {
           "action": "VIEW",
@@ -168,6 +171,18 @@
               "scheme": "https",
               "host": "stash.astraai.co.uk",
               "pathPrefix": "/join"
+            }
+          ],
+          "category": ["BROWSABLE", "DEFAULT"]
+        },
+        {
+          "action": "VIEW",
+          "autoVerify": true,
+          "data": [
+            {
+              "scheme": "https",
+              "host": "stash.astraai.co.uk",
+              "pathPrefix": "/add-friend"
             }
           ],
           "category": ["BROWSABLE", "DEFAULT"]

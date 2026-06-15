@@ -1,7 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createClient } from '@supabase/supabase-js';
 import * as SecureStore from 'expo-secure-store';
-import { Platform } from 'react-native';
+import { LogBox, Platform } from 'react-native';
 import 'react-native-url-polyfill/auto';
 
 const supabaseUrl = process.env.EXPO_PUBLIC_SUPABASE_URL!;
@@ -44,4 +44,17 @@ export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
 
 if (__DEV__) {
     console.log('Supabase Initialized with URL:', supabaseUrl);
+
+    // On cold start, GoTrueClient._recoverAndRefresh() tries to refresh any
+    // persisted session. When the stored refresh token has been invalidated
+    // server-side (e.g. a stale session left in SecureStore from a prior build
+    // or a deleted/expired account), the refresh is rejected with
+    // "Invalid Refresh Token: Refresh Token Not Found", which supabase-js logs
+    // via its own console.error before correctly clearing the session and
+    // signing the user out. The handling is right — the only artifact is a
+    // noisy LogBox redbox in dev (LogBox is __DEV__-only, so production users
+    // never see it). Suppress just this one known-benign message so genuine
+    // auth errors still surface. Registered synchronously here so it's in place
+    // before the async refresh fires.
+    LogBox.ignoreLogs([/Invalid Refresh Token/]);
 }

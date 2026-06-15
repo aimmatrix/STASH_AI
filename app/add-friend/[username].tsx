@@ -9,7 +9,7 @@
 // existing sendFriendRequest RPC.
 
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { ChevronLeft, UserCheck, UserPlus, X } from 'lucide-react-native';
+import { ChevronLeft, Gift, UserCheck, UserPlus, X } from 'lucide-react-native';
 import { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Alert, Image, Pressable, StyleSheet, View } from 'react-native';
 import { Text } from '../../components/Text';
@@ -19,6 +19,7 @@ import { findUserByUsername, sendFriendRequest } from '../../hooks/useFriends';
 import { useAuth } from '../../context/AuthContext';
 import { ProBadge } from '../../components/ProBadge';
 import { VerifiedBadge } from '../../components/VerifiedBadge';
+import { captureReferralFromDeepLink, resolveReferralCode } from '../../lib/referral';
 
 type LookupState =
     | { kind: 'loading' }
@@ -28,14 +29,30 @@ type LookupState =
     | { kind: 'error'; message: string };
 
 export default function AddFriendScreen() {
-    const params = useLocalSearchParams<{ username: string }>();
+    const params = useLocalSearchParams<{ username: string; ref?: string }>();
     const router = useRouter();
     const { user: me, username: myUsername } = useAuth();
 
     const usernameParam = (params?.username as string | undefined)?.trim().replace(/^@/, '') ?? '';
+    const refParam = (params?.ref as string | undefined)?.trim() ?? '';
 
     const [state, setState] = useState<LookupState>({ kind: 'loading' });
     const [sending, setSending] = useState(false);
+    const [refReward, setRefReward] = useState(false);
+
+    // Capture a referral code from the link (?ref=) so it can be redeemed on the
+    // user's activation — credited on activation, not install (see lib/referral).
+    // Show the reward banner only when the code resolves to a real, non-self
+    // referrer.
+    useEffect(() => {
+        if (!refParam) return;
+        void captureReferralFromDeepLink(refParam);
+        let alive = true;
+        resolveReferralCode(refParam).then((referrerId) => {
+            if (alive && referrerId && referrerId !== me?.id) setRefReward(true);
+        }).catch(() => {});
+        return () => { alive = false; };
+    }, [refParam, me?.id]);
 
     useEffect(() => {
         let alive = true;
@@ -97,6 +114,16 @@ export default function AddFriendScreen() {
                 <Text style={styles.headerTitle}>Add friend</Text>
                 <View style={{ width: 40 }} />
             </View>
+
+            {refReward && (
+                <View style={styles.refBanner}>
+                    <Gift size={18} color="#10B981" />
+                    <View style={{ flex: 1 }}>
+                        <Text style={styles.refBannerTitle}>You've been invited 🎉</Text>
+                        <Text style={styles.refBannerBody}>Join Stash AI and you'll both get 14 days of Pro, free.</Text>
+                    </View>
+                </View>
+            )}
 
             <View style={styles.body}>
                 {!me ? (
@@ -186,6 +213,20 @@ const styles = StyleSheet.create({
     headerBtn: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
     headerTitle: { flex: 1, color: '#F9FAFB', fontSize: 17, fontWeight: '600', textAlign: 'center' },
     body: { flex: 1, padding: 24, justifyContent: 'center' },
+    refBanner: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 12,
+        marginHorizontal: 16,
+        marginTop: 12,
+        padding: 14,
+        borderRadius: 14,
+        backgroundColor: 'rgba(16, 185, 129, 0.1)',
+        borderWidth: 1,
+        borderColor: 'rgba(16, 185, 129, 0.35)',
+    },
+    refBannerTitle: { color: '#F9FAFB', fontSize: 15, fontWeight: '700' },
+    refBannerBody: { color: '#9CA3AF', fontSize: 13, marginTop: 2 },
     centerBox: { alignItems: 'center', gap: 8 },
     bigText: { color: '#F9FAFB', fontSize: 18, fontWeight: '600' },
     muted: { color: '#9CA3AF', fontSize: 13, textAlign: 'center', maxWidth: 280 },

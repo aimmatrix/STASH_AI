@@ -1,0 +1,58 @@
+// lib/serverGrant.ts
+//
+// A "server-granted Pro window" lives ONLY in profiles (is_pro +
+// subscription_current_period_end) and is written server-side by SECURITY
+// DEFINER RPCs (e.g. redeem_referral) or the RevenueCat webhook. RevenueCat
+// never sees these grants, so the client must honour them additively when
+// computing entitlement (see lib/subscription.ts).
+//
+// This reader is deliberately kept in its own tiny module — with no
+// react-native-purchases dependency — so referral code (lib/referral.ts) can
+// invalidate the cache without pulling the native RevenueCat SDK.
+//
+// Guarded by the period end: a stale is_pro flag (period ended, EXPIRATION
+// webhook missed) must NOT unlock Pro. The nightly reconcile-stale-pro cron
+// clears those rows; until it runs, this period-end check keeps the client and
+// edge functions in agreement.
+
+import { supabase } from './supabase';
+
+export type ServerGrant = { isPro: boolean; expiresAt: Date | null };
+
+// Cache the lookup briefly so the common free-user path doesn't add a profiles
+// read to every entitlement check (getSubscriptionStatus is called a lot).
+const TTL_MS = 60_000;
+let _cache: { userId: string; value: ServerGrant; at: number } | null = null;
+
+/** Drop the cached grant so the next read re-fetches (call after a redemption). */
+export function invalidateServerGrantCache(userId?: string): void {
+  if (!userId || _cache?.userId === userId) _cache = null;
+}
+
+/** Read the un-expired server-granted Pro window for a user, or {false,null}. */
+export async function readServerGrantedProWindow(userId: string | null): Promise<ServerGrant> {
+  if (!userId) return { isPro: false, expiresAt: null };
+
+  const c = _cache;
+  if (c && c.userId === userId && Date.now() - c.at < TTL_MS) return c.value;
+
+  try {
+    const { data } = await supabase
+      .from('profiles')
+      .select('is_pro, subscription_current_period_end')
+      .eq('id', userId)
+      .maybeSingle();
+
+    const periodEnd = data?.subscription_current_period_end
+      ? new Date(data.subscription_current_period_end as string)
+      : null;
+    // Honour the period end so a stale is_pro never unlocks Pro on its own.
+    const isPro = !!data?.is_pro && (!periodEnd || periodEnd.getTime() > Date.now());
+
+    const value: ServerGrant = { isPro, expiresAt: periodEnd };
+    _cache = { userId, value, at: Date.now() };
+    return value;
+  } catch {
+    return { isPro: false, expiresAt: null };
+  }
+}

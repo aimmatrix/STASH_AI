@@ -1,0 +1,215 @@
+/**
+ * __tests__/referral.test.ts
+ *
+ * Unit tests for the referral loop (growth plan #6) client logic:
+ *  - captureReferralFromDeepLink validates/normalises the code and is first-wins
+ *  - redeemPendingReferral is gated on ACTIVATION (force OR the activated flag),
+ *    needs auth, is idempotent-friendly, and clears the pending code on a
+ *    terminal server result
+ *  - shareInvite guards on a missing username and otherwise builds a ?ref link
+ *
+ * Native + heavy deps are mocked so only referral.ts's own logic runs.
+ */
+
+import AsyncStorage from '@react-native-async-storage/async-storage';
+
+jest.mock('react-native', () => ({
+  Alert: { alert: jest.fn() },
+  Share: { share: jest.fn(), sharedAction: 'sharedAction', dismissedAction: 'dismissedAction' },
+}));
+
+jest.mock('../lib/supabase', () => ({
+  supabase: {
+    rpc: jest.fn(),
+    from: jest.fn(),
+    auth: { getUser: jest.fn() },
+  },
+}));
+
+jest.mock('../lib/analytics', () => ({
+  Analytics: {
+    referralLinkShared: jest.fn(),
+    referralRedeemed: jest.fn(),
+    referralRedeemFailed: jest.fn(),
+  },
+}));
+
+jest.mock('../lib/serverGrant', () => ({ invalidateServerGrantCache: jest.fn() }));
+jest.mock('../lib/subscriptionEvents', () => ({ notifySubscriptionsChanged: jest.fn() }));
+jest.mock('../lib/i18n/translationStore', () => ({ translateUiString: (s: string) => s }));
+jest.mock('../lib/shareProfile', () => ({
+  buildAddFriendLinks: (username: string, code?: string | null) => ({
+    deepLink: `stashai://add-friend/${username}${code ? `?ref=${code}` : ''}`,
+    webLink: `https://stash.astraai.co.uk/add-friend/${username}${code ? `?ref=${code}` : ''}`,
+  }),
+}));
+
+const { Alert, Share } = require('react-native') as {
+  Alert: { alert: jest.Mock };
+  Share: { share: jest.Mock; sharedAction: string; dismissedAction: string };
+};
+const { supabase } = require('../lib/supabase') as {
+  supabase: { rpc: jest.Mock; from: jest.Mock; auth: { getUser: jest.Mock } };
+};
+const { Analytics } = require('../lib/analytics') as {
+  Analytics: { referralLinkShared: jest.Mock; referralRedeemed: jest.Mock; referralRedeemFailed: jest.Mock };
+};
+const { invalidateServerGrantCache } = require('../lib/serverGrant') as { invalidateServerGrantCache: jest.Mock };
+
+import {
+  captureReferralFromDeepLink,
+  redeemPendingReferral,
+  shareInvite,
+  getMyReferralCode,
+  __resetReferralSessionState,
+} from '../lib/referral';
+
+const PENDING_KEY = 'pending:referral_code';
+const ACTIVATED_KEY = 'analytics:activated_v1';
+
+beforeEach(async () => {
+  jest.clearAllMocks();
+  __resetReferralSessionState();
+  await AsyncStorage.clear();
+});
+
+describe('captureReferralFromDeepLink', () => {
+  it('stores a valid code, upper-cased', async () => {
+    await captureReferralFromDeepLink('ab2cd3ef');
+    expect(await AsyncStorage.getItem(PENDING_KEY)).toBe('AB2CD3EF');
+  });
+
+  it('ignores a malformed code', async () => {
+    await captureReferralFromDeepLink('   ');
+    await captureReferralFromDeepLink('!!');
+    await captureReferralFromDeepLink(null);
+    expect(await AsyncStorage.getItem(PENDING_KEY)).toBeNull();
+  });
+
+  it('is first-wins (does not overwrite an existing pending code)', async () => {
+    await captureReferralFromDeepLink('FIRSTAAA');
+    await captureReferralFromDeepLink('SECONDBB');
+    expect(await AsyncStorage.getItem(PENDING_KEY)).toBe('FIRSTAAA');
+  });
+});
+
+describe('redeemPendingReferral', () => {
+  it('no-ops when there is no pending code', async () => {
+    await redeemPendingReferral({ force: true });
+    expect(supabase.rpc).not.toHaveBeenCalled();
+  });
+
+  it('does not redeem before activation when not forced', async () => {
+    await AsyncStorage.setItem(PENDING_KEY, 'ABCD2345');
+    supabase.auth.getUser.mockResolvedValue({ data: { user: { id: 'u1' } } });
+    await redeemPendingReferral(); // no force, no activated flag
+    expect(supabase.rpc).not.toHaveBeenCalled();
+    expect(await AsyncStorage.getItem(PENDING_KEY)).toBe('ABCD2345');
+  });
+
+  it('redeems on the flush path once the activated flag is set', async () => {
+    await AsyncStorage.setItem(PENDING_KEY, 'ABCD2345');
+    await AsyncStorage.setItem(ACTIVATED_KEY, new Date().toISOString());
+    supabase.auth.getUser.mockResolvedValue({ data: { user: { id: 'u1' } } });
+    supabase.rpc.mockResolvedValue({ data: { ok: true, status: 'granted', reward_days: 14, referrer_rewarded: true }, error: null });
+
+    await redeemPendingReferral();
+
+    expect(supabase.rpc).toHaveBeenCalledWith('redeem_referral', { p_code: 'ABCD2345' });
+    expect(invalidateServerGrantCache).toHaveBeenCalledWith('u1');
+    expect(Analytics.referralRedeemed).toHaveBeenCalledWith({ reward_days: 14, referrer_rewarded: true });
+    expect(await AsyncStorage.getItem(PENDING_KEY)).toBeNull(); // cleared on terminal result
+  });
+
+  it('forced path redeems immediately without the activated flag', async () => {
+    await AsyncStorage.setItem(PENDING_KEY, 'ABCD2345');
+    supabase.auth.getUser.mockResolvedValue({ data: { user: { id: 'u1' } } });
+    supabase.rpc.mockResolvedValue({ data: { ok: true, status: 'granted', reward_days: 14, referrer_rewarded: false }, error: null });
+
+    await redeemPendingReferral({ force: true });
+
+    expect(supabase.rpc).toHaveBeenCalledTimes(1);
+    expect(await AsyncStorage.getItem(PENDING_KEY)).toBeNull();
+  });
+
+  it('clears the pending code on a terminal "already_redeemed" result', async () => {
+    await AsyncStorage.setItem(PENDING_KEY, 'ABCD2345');
+    supabase.auth.getUser.mockResolvedValue({ data: { user: { id: 'u1' } } });
+    supabase.rpc.mockResolvedValue({ data: { ok: true, status: 'already_redeemed' }, error: null });
+
+    await redeemPendingReferral({ force: true });
+
+    expect(await AsyncStorage.getItem(PENDING_KEY)).toBeNull();
+    expect(Analytics.referralRedeemed).not.toHaveBeenCalled();
+  });
+
+  it('keeps the pending code on a transient RPC error (so it retries)', async () => {
+    await AsyncStorage.setItem(PENDING_KEY, 'ABCD2345');
+    supabase.auth.getUser.mockResolvedValue({ data: { user: { id: 'u1' } } });
+    supabase.rpc.mockResolvedValue({ data: null, error: { message: 'network down' } });
+
+    await redeemPendingReferral({ force: true });
+
+    expect(await AsyncStorage.getItem(PENDING_KEY)).toBe('ABCD2345');
+    expect(Analytics.referralRedeemFailed).toHaveBeenCalled();
+  });
+
+  it('does nothing without an authenticated user', async () => {
+    await AsyncStorage.setItem(PENDING_KEY, 'ABCD2345');
+    supabase.auth.getUser.mockResolvedValue({ data: { user: null } });
+    await redeemPendingReferral({ force: true });
+    expect(supabase.rpc).not.toHaveBeenCalled();
+    expect(await AsyncStorage.getItem(PENDING_KEY)).toBe('ABCD2345');
+  });
+});
+
+describe('shareInvite', () => {
+  it('guards on a missing username (no share)', async () => {
+    await shareInvite(null, null, 'profile');
+    expect(Alert.alert).toHaveBeenCalled();
+    expect(Share.share).not.toHaveBeenCalled();
+  });
+
+  it('builds a ?ref link and records the share on sharedAction', async () => {
+    supabase.auth.getUser.mockResolvedValue({ data: { user: { id: 'u1' } } });
+    supabase.from.mockReturnValue({
+      select: () => ({ eq: () => ({ maybeSingle: () => Promise.resolve({ data: { referral_code: 'CODE2345' }, error: null }) }) }),
+    });
+    Share.share.mockResolvedValue({ action: 'sharedAction' });
+
+    await shareInvite('alex', 'Alex', 'profile');
+
+    expect(Share.share).toHaveBeenCalledTimes(1);
+    const arg = Share.share.mock.calls[0][0];
+    expect(arg.url).toContain('?ref=CODE2345');
+    expect(arg.message).toContain('?ref=CODE2345');
+    expect(Analytics.referralLinkShared).toHaveBeenCalledWith({ context: 'profile', has_code: true });
+  });
+
+  it('does not record a share when the user cancels', async () => {
+    supabase.auth.getUser.mockResolvedValue({ data: { user: { id: 'u1' } } });
+    supabase.from.mockReturnValue({
+      select: () => ({ eq: () => ({ maybeSingle: () => Promise.resolve({ data: { referral_code: 'CODE2345' }, error: null }) }) }),
+    });
+    Share.share.mockResolvedValue({ action: 'dismissedAction' });
+
+    await shareInvite('alex', 'Alex', 'profile');
+
+    expect(Analytics.referralLinkShared).not.toHaveBeenCalled();
+  });
+});
+
+describe('getMyReferralCode', () => {
+  it('returns the code for the signed-in user', async () => {
+    supabase.auth.getUser.mockResolvedValue({ data: { user: { id: 'u1' } } });
+    supabase.from.mockReturnValue({
+      select: () => ({ eq: () => ({ maybeSingle: () => Promise.resolve({ data: { referral_code: 'MYCODE99' }, error: null }) }) }),
+    });
+    expect(await getMyReferralCode()).toBe('MYCODE99');
+  });
+
+  it('returns null when signed out', async () => {
+    supabase.auth.getUser.mockResolvedValue({ data: { user: null } });
+    expect(await getMyReferralCode()).toBeNull();
+  });
+});

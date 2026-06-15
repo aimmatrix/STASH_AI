@@ -9,6 +9,7 @@ import { Platform } from 'react-native';
 import Constants from 'expo-constants';
 import { supabase } from './supabase';
 import { notifySubscriptionsChanged } from './subscriptionEvents';
+import { readServerGrantedProWindow } from './serverGrant';
 
 // RevenueCat requires a real native build — skip in Expo Go
 // appOwnership === 'expo'  → older Expo SDK
@@ -242,6 +243,22 @@ export async function getSubscriptionStatus(options: SubscriptionStatusOptions =
       }
     }
 
+    // Honour a server-granted Pro window (e.g. a referral reward) that
+    // RevenueCat can't see. Additive — only consulted when RC says not-Pro — so
+    // it never downgrades a real subscriber. Guarded by the period end inside
+    // readServerGrantedProWindow so a stale is_pro flag never unlocks Pro.
+    //
+    // We deliberately do NOT write the offline AsyncStorage cache here: that
+    // cache stores a bare flag with no expiry, so seeding it from a finite
+    // server grant would keep unlocking Pro offline after the grant lapsed.
+    // Only genuine, auto-refreshing RC entitlements belong in that cache.
+    if (!isPro && userId) {
+      const grant = await readServerGrantedProWindow(userId);
+      if (grant.isPro) {
+        return { isPro: true, expiresAt: grant.expiresAt, customerInfo, source: 'profile' };
+      }
+    }
+
     return {
       isPro,
       expiresAt,
@@ -430,6 +447,55 @@ export function formatTimeUntilReset(resetAt: Date | null, now: Date = new Date(
 // optimistic pre-send display check, reading the server-maintained counters.
 export async function incrementAtlasCount(): Promise<void> {
   // Intentionally empty. See note above.
+}
+
+// ─── Solon voice call gating ─────────────────────────────────────────────────
+
+// Growth plan #7: every NEW user gets ONE free Solon (AI voice call) in their
+// first 7 days, so the headline differentiator isn't 100% Pro-locked. Pro users
+// are unlimited. This window mirrors the SERVER-side check in consume_solon_call
+// (the authoritative gate) — keep the two in lockstep if you change it.
+export const SOLON_FREE_WINDOW_DAYS = 7;
+const SOLON_FREE_WINDOW_MS = SOLON_FREE_WINDOW_DAYS * 24 * 60 * 60 * 1000;
+
+// READ-SIDE check (does NOT consume — that happens server-side in gemini-proxy
+// via consume_solon_call). Mirrors canUseAtlas(): drives the Phone button + the
+// celebratory "free call" banner. `isFreeCall` is true only for the one-time
+// free allowance (never for Pro). `resetAt` is the end of the 7-day signup
+// window while a free call is still available (so the UI can hint a deadline).
+//
+// created_at on the profile is only an OPTIMISTIC display signal here; the
+// server re-checks created_at authoritatively before allowing the brain call,
+// so a tampered client clock can't unlock anything.
+export async function canUseSolonCall(): Promise<{
+  allowed: boolean;
+  isFreeCall: boolean;
+  resetAt: Date | null;
+}> {
+  const { isPro } = await getSubscriptionStatus();
+  if (isPro) return { allowed: true, isFreeCall: false, resetAt: null };
+
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) return { allowed: false, isFreeCall: false, resetAt: null };
+
+  const { data: profile } = await supabase
+    .from('profiles')
+    .select('created_at, solon_free_call_used')
+    .eq('id', user.id)
+    .single();
+
+  if (!profile?.created_at) return { allowed: false, isFreeCall: false, resetAt: null };
+
+  const windowEnd = new Date(new Date(profile.created_at).getTime() + SOLON_FREE_WINDOW_MS);
+  const withinWindow = windowEnd.getTime() > Date.now();
+  const used = !!profile.solon_free_call_used;
+
+  if (withinWindow && !used) {
+    return { allowed: true, isFreeCall: true, resetAt: windowEnd };
+  }
+  // Spent, or window elapsed → only Pro unlocks Solon. resetAt stays the window
+  // end while still inside it (used up), else null.
+  return { allowed: false, isFreeCall: false, resetAt: withinWindow ? windowEnd : null };
 }
 
 // ─── New conversation gating ─────────────────────────────────────────────────

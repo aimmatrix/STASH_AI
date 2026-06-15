@@ -21,6 +21,14 @@
     {
       "source": "/friend/(.*)",
       "destination": "/invite-friend.html"
+    },
+    {
+      "source": "/add-friend",
+      "destination": "/invite-friend.html"
+    },
+    {
+      "source": "/add-friend/(.*)",
+      "destination": "/invite-friend.html"
     }
   ],
   "headers": [
