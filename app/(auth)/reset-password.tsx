@@ -20,6 +20,7 @@ import { TextInput } from '../../components/TextInput';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Text } from '../../components/Text';
 import { supabase } from '../../lib/supabase';
+import { isRecoverySessionGone } from '../../lib/recoverySessionError';
 import { PENDING_RECOVERY_KEY } from '../_layout';
 
 const MIN_PASSWORD_LENGTH = 6;
@@ -59,6 +60,8 @@ export default function ResetPasswordScreen() {
     const [phase, setPhase] = useState<Phase>('verifying');
     const [password, setPassword] = useState('');
     const [confirm, setConfirm] = useState('');
+    const [hidePassword, setHidePassword] = useState(true);
+    const [hideConfirm, setHideConfirm] = useState(true);
     const [error, setError] = useState('');
     const [saving, setSaving] = useState(false);
     const confirmRef = useRef<TextInput>(null);
@@ -151,6 +154,15 @@ export default function ResetPasswordScreen() {
         setSaving(false);
 
         if (updateErr) {
+            // If the recovery session lapsed while the user sat on this screen,
+            // updateUser fails with a session/JWT error rather than a validation
+            // one. Surface the dedicated "expired" state (with a "Request a New
+            // Link" CTA) instead of a dead-end raw error. Validation errors
+            // (weak password, etc.) keep the user here with the message.
+            if (isRecoverySessionGone(updateErr)) {
+                setPhase('invalid');
+                return;
+            }
             setError(updateErr.message);
             return;
         }
@@ -181,6 +193,7 @@ export default function ResetPasswordScreen() {
                     <Pressable
                         style={styles.button}
                         onPress={() => router.replace('/(auth)/forgot-password')}
+                        accessible={true}
                         accessibilityRole="button"
                         accessibilityLabel="Request a new reset link"
                     >
@@ -200,6 +213,7 @@ export default function ResetPasswordScreen() {
                     <Pressable
                         style={styles.button}
                         onPress={() => router.replace('/(auth)/login')}
+                        accessible={true}
                         accessibilityRole="button"
                         accessibilityLabel="Back to sign in"
                     >
@@ -212,36 +226,72 @@ export default function ResetPasswordScreen() {
         // phase === 'ready'
         return (
             <View style={styles.form}>
-                <TextInput
-                    style={styles.input}
-                    placeholder="New password"
-                    placeholderTextColor="#666666"
-                    value={password}
-                    onChangeText={setPassword}
-                    secureTextEntry
-                    autoCapitalize="none"
-                    autoComplete="password-new"
-                    textContentType="newPassword"
-                    returnKeyType="next"
-                    submitBehavior="submit"
-                    onSubmitEditing={() => confirmRef.current?.focus()}
-                    accessibilityLabel="New password"
-                />
-                <TextInput
-                    ref={confirmRef}
-                    style={styles.input}
-                    placeholder="Confirm new password"
-                    placeholderTextColor="#666666"
-                    value={confirm}
-                    onChangeText={setConfirm}
-                    secureTextEntry
-                    autoCapitalize="none"
-                    autoComplete="password-new"
-                    textContentType="newPassword"
-                    returnKeyType="go"
-                    onSubmitEditing={handleSave}
-                    accessibilityLabel="Confirm new password"
-                />
+                {/* Show/Hide toggle + 'visible-password' keyboard — same pattern as the
+                    signup screen. A bare secureTextEntry + textContentType="newPassword"
+                    field gets hijacked by iOS Strong-Password AutoFill, which blocks
+                    typing; this gives the user a reliable way to type and see the value. */}
+                <View style={styles.inputRow}>
+                    <TextInput
+                        style={styles.inputField}
+                        placeholder="New password"
+                        placeholderTextColor="#666666"
+                        value={password}
+                        onChangeText={setPassword}
+                        secureTextEntry={hidePassword}
+                        autoCapitalize="none"
+                        autoCorrect={false}
+                        spellCheck={false}
+                        autoComplete="new-password"
+                        textContentType="newPassword"
+                        keyboardType={hidePassword ? 'default' : 'visible-password'}
+                        returnKeyType="next"
+                        submitBehavior="submit"
+                        onSubmitEditing={() => confirmRef.current?.focus()}
+                        accessible={true}
+                        accessibilityLabel="New password"
+                    />
+                    <Pressable
+                        style={styles.inputToggle}
+                        onPress={() => setHidePassword((p) => !p)}
+                        hitSlop={8}
+                        accessible={true}
+                        accessibilityRole="button"
+                        accessibilityLabel={hidePassword ? 'Show password' : 'Hide password'}
+                    >
+                        <Text style={styles.inputToggleText}>{hidePassword ? 'Show' : 'Hide'}</Text>
+                    </Pressable>
+                </View>
+                <View style={styles.inputRow}>
+                    <TextInput
+                        ref={confirmRef}
+                        style={styles.inputField}
+                        placeholder="Confirm new password"
+                        placeholderTextColor="#666666"
+                        value={confirm}
+                        onChangeText={setConfirm}
+                        secureTextEntry={hideConfirm}
+                        autoCapitalize="none"
+                        autoCorrect={false}
+                        spellCheck={false}
+                        autoComplete="new-password"
+                        textContentType="newPassword"
+                        keyboardType={hideConfirm ? 'default' : 'visible-password'}
+                        returnKeyType="go"
+                        onSubmitEditing={handleSave}
+                        accessible={true}
+                        accessibilityLabel="Confirm new password"
+                    />
+                    <Pressable
+                        style={styles.inputToggle}
+                        onPress={() => setHideConfirm((p) => !p)}
+                        hitSlop={8}
+                        accessible={true}
+                        accessibilityRole="button"
+                        accessibilityLabel={hideConfirm ? 'Show confirm password' : 'Hide confirm password'}
+                    >
+                        <Text style={styles.inputToggleText}>{hideConfirm ? 'Show' : 'Hide'}</Text>
+                    </Pressable>
+                </View>
 
                 {error ? (
                     <View style={styles.errorContainer}>
@@ -253,6 +303,7 @@ export default function ResetPasswordScreen() {
                     style={[styles.button, saving && styles.buttonDisabled]}
                     onPress={handleSave}
                     disabled={saving}
+                    accessible={true}
                     accessibilityRole="button"
                     accessibilityLabel="Update password"
                 >
@@ -340,6 +391,33 @@ const styles = StyleSheet.create({
         color: '#FFFFFF',
         borderWidth: 1,
         borderColor: '#222222',
+    },
+    inputRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        backgroundColor: '#1F2937',
+        borderRadius: 12,
+        borderWidth: 1,
+        borderColor: '#222222',
+        paddingLeft: 16,
+        paddingRight: 10,
+    },
+    inputField: {
+        flex: 1,
+        paddingVertical: 16,
+        fontSize: 16,
+        color: '#FFFFFF',
+    },
+    inputToggle: {
+        minWidth: 48,
+        paddingVertical: 8,
+        paddingHorizontal: 6,
+        alignItems: 'center',
+    },
+    inputToggleText: {
+        color: '#10B981',
+        fontSize: 14,
+        fontWeight: '600',
     },
     button: {
         backgroundColor: '#10B981',

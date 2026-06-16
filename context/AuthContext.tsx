@@ -97,11 +97,15 @@ function useProtectedRoute(user: User | null, isLoading: boolean, hasCompletedOn
         if (!navigationState?.key) return;
         if (isLoading) return;
 
-        // Password-recovery screen manages its own session + navigation. The
-        // recovery deep link establishes a real session, which would otherwise
-        // trip the "user && inAuthGroup -> /(tabs)" redirect below and bounce
-        // the user off the screen before they can set a new password.
-        if ((segments as string[])[0] === '(auth)' && (segments as string[])[1] === 'reset-password') {
+        // Password-recovery screens manage their own session + navigation. Both
+        // the deep-link screen (reset-password) and the in-app code wizard
+        // (forgot-password's verifyOtp step) establish a real recovery session,
+        // which would otherwise trip the "user && inAuthGroup -> /(tabs)"
+        // redirect below and bounce the user off the screen before they can set
+        // a new password.
+        if ((segments as string[])[0] === '(auth)'
+            && ((segments as string[])[1] === 'reset-password'
+                || (segments as string[])[1] === 'forgot-password')) {
             return;
         }
 
