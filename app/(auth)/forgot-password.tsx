@@ -284,7 +284,7 @@ export default function ForgotPasswordScreen() {
                     <TextInput
                         ref={codeRef}
                         style={[styles.input, styles.codeInput]}
-                        placeholder="••••••"
+                        placeholder="Enter code"
                         placeholderTextColor="#444444"
                         value={code}
                         onChangeText={(t) => setCode(t.replace(/[^0-9]/g, '').slice(0, CODE_MAX_LENGTH))}
@@ -549,8 +549,8 @@ const styles = StyleSheet.create({
     },
     codeInput: {
         textAlign: 'center',
-        fontSize: 28,
-        letterSpacing: 8,
+        fontSize: 26,
+        letterSpacing: 4,
         fontWeight: '600',
     },
     button: {
