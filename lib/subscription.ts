@@ -10,6 +10,7 @@ import Constants from 'expo-constants';
 import { supabase } from './supabase';
 import { notifySubscriptionsChanged } from './subscriptionEvents';
 import { readServerGrantedProWindow } from './serverGrant';
+import { invokeAuthedFunction } from './functionAuth';
 
 // RevenueCat requires a real native build — skip in Expo Go
 // appOwnership === 'expo'  → older Expo SDK
@@ -125,7 +126,16 @@ export async function logOutRevenueCat(): Promise<void> {
 
 const SUBSCRIPTION_STATUS_TIMEOUT_MS = 5000;
 
-function withTimeout<T>(promise: PromiseLike<T>, timeoutMs: number, label: string): Promise<T> {
+// Hard ceiling for every best-effort network call on the subscription SYNC path
+// (RevenueCat offerings + Supabase writes). The sync is a NON-authoritative hint
+// reconciled by the RevenueCat webhook, so a stalled connection must never let it
+// hang the awaited chain. Without this, a mid-flight network stall right after the
+// App Store payment sheet (radio re-wake at conversion time) left users stranded
+// on the no-back "Loading…" upgrade screen after they had already paid — perceived
+// as a frozen phone. Previously ONLY getCustomerInfo() was timeout-wrapped.
+const SYNC_NETWORK_TIMEOUT_MS = 8000;
+
+export function withTimeout<T>(promise: PromiseLike<T>, timeoutMs: number, label: string): Promise<T> {
   return Promise.race([
     Promise.resolve(promise),
     new Promise<never>((_, reject) => {
@@ -134,8 +144,62 @@ function withTimeout<T>(promise: PromiseLike<T>, timeoutMs: number, label: strin
   ]);
 }
 
+// Run a Supabase write with a hard timeout. A stalled write resolves to an error
+// result — treated as a failed write (the dedup cache stays un-poisoned so the
+// next call retries, and the webhook reconciles authoritatively) — instead of
+// hanging the awaited sync chain (and any UI gated on it) indefinitely.
+function boundedWrite(
+  builder: PromiseLike<{ error: unknown }>,
+  label: string,
+): Promise<{ error: unknown }> {
+  return withTimeout(builder, SYNC_NETWORK_TIMEOUT_MS, label).catch((e) => ({ error: e }));
+}
+
 function getUserProCacheKey(userId: string): string {
   return `${LAST_KNOWN_PRO_KEY_PREFIX}:${userId}`;
+}
+
+// ─── Server entitlement reconcile ────────────────────────────────────────────
+//
+// profiles.is_pro is a SERVER-OWNED column: the guard_profile_entitlement_columns
+// trigger silently no-ops client writes, so the client can no longer set it
+// itself. That means a freshly-started trial (or a dropped INITIAL_PURCHASE
+// webhook) leaves the user Pro on-device but NOT in our DB — and every
+// server-side Pro gate (the gemini-proxy scan/tax/insights actions, net-worth,
+// cashflow, the create_sub_goal / goal_chat_fetch SQL gates, …) reads that DB
+// column and would wrongly return "Pro required".
+//
+// When RevenueCat reports Pro we ping the sync-entitlement edge function, which
+// re-verifies against RevenueCat server-side (un-spoofable) and backfills
+// profiles.is_pro. Best-effort, bounded, and deduped (TTL) so it never blocks
+// the entitlement check or hammers the function on every status read.
+const SERVER_ENTITLEMENT_SYNC_TTL_MS = 5 * 60 * 1000;
+let _lastServerEntitlementSync: { userId: string; at: number } | null = null;
+
+async function requestServerEntitlementSync(userId: string, force: boolean): Promise<void> {
+  const last = _lastServerEntitlementSync;
+  if (!force && last && last.userId === userId && Date.now() - last.at < SERVER_ENTITLEMENT_SYNC_TTL_MS) {
+    return;
+  }
+  // Mark attempted up front so concurrent callers don't pile on; restore on
+  // failure so a transient error doesn't suppress the next genuine attempt.
+  _lastServerEntitlementSync = { userId, at: Date.now() };
+  try {
+    const res = await withTimeout(
+      invokeAuthedFunction('sync-entitlement', { body: {} }),
+      SYNC_NETWORK_TIMEOUT_MS,
+      'sync-entitlement',
+    );
+    // supabase.functions.invoke RESOLVES (doesn't throw) on a non-2xx response,
+    // so a 401/500/etc. would otherwise be cached as "done" and suppress retries
+    // for the whole TTL. Treat a returned error as a failed reconcile.
+    if ((res as { error?: unknown } | null)?.error) {
+      throw (res as { error: unknown }).error;
+    }
+  } catch (e) {
+    _lastServerEntitlementSync = last;
+    if (__DEV__) console.warn('[entitlement] server reconcile failed:', (e as Error)?.message ?? e);
+  }
 }
 
 async function getCurrentUserId(): Promise<string | null> {
@@ -225,6 +289,11 @@ export async function getSubscriptionStatus(options: SubscriptionStatusOptions =
     if (userId) {
       await setCachedProStatus(userId, isPro).catch(() => {});
 
+      // RevenueCat says Pro but profiles.is_pro is server-owned — prime it via
+      // the sync-entitlement function so the server-side gates (and the SQL Pro
+      // gates) agree without waiting for the RevenueCat webhook. Fire-and-forget.
+      if (isPro) void requestServerEntitlementSync(userId, !!options.forceSync);
+
       // Keep profiles.is_pro and the tracked Stash Pro subscription in lockstep
       // with the live RevenueCat result. This handles both upgrades and expiry.
       const productId = (entitlement as any)?.productIdentifier ?? '';
@@ -283,7 +352,7 @@ export async function isProUser(): Promise<boolean> {
 export async function getCurrentOffering(): Promise<PurchasesOffering | null> {
   if (isExpoGo) return null;
   try {
-    const offerings = await Purchases.getOfferings();
+    const offerings = await withTimeout(Purchases.getOfferings(), SYNC_NETWORK_TIMEOUT_MS, 'RC offerings');
     if (!offerings.current) {
       if (__DEV__) console.error('[RevenueCat] Error fetching offerings:', JSON.stringify({
         all: Object.keys(offerings.all),
@@ -316,8 +385,12 @@ export async function purchasePackage(pkg: PurchasesPackage): Promise<{
   if (isExpoGo) return { success: false, isPro: false, error: 'Purchases not available in Expo Go' };
   try {
     const { customerInfo } = await Purchases.purchasePackage(pkg);
-    await syncToSupabase(customerInfo);
     const isPro = !!customerInfo.entitlements.active[ENTITLEMENT_ID];
+    // The entitlement is already known from customerInfo. The Supabase
+    // bookkeeping sync is a best-effort hint (the RevenueCat webhook is
+    // authoritative), so run it in the background — never make the paywall's
+    // purchasing spinner wait on a network round-trip that could stall.
+    void syncToSupabase(customerInfo);
     return { success: true, isPro };
   } catch (e: any) {
     if (e.userCancelled) {
@@ -338,8 +411,9 @@ export async function restorePurchases(): Promise<{
   if (isExpoGo) return { success: false, isPro: false, error: 'Purchases not available in Expo Go' };
   try {
     const customerInfo = await Purchases.restorePurchases();
-    await syncToSupabase(customerInfo);
     const isPro = !!customerInfo.entitlements.active[ENTITLEMENT_ID];
+    // Best-effort bookkeeping sync in the background (see purchasePackage).
+    void syncToSupabase(customerInfo);
     return { success: true, isPro };
   } catch (e: any) {
     if (__DEV__) console.error('[RevenueCat] restorePurchases error:', e);
@@ -537,24 +611,27 @@ async function syncToSupabase(customerInfo: CustomerInfo): Promise<boolean> {
     // The authoritative writer is the RevenueCat webhook (service_role). This
     // client write is kept as a harmless best-effort hint and is reconciled by
     // the webhook; do NOT rely on it to set entitlement state.
-    const runProfileUpdate = async () =>
-      await supabase
-        .from('profiles')
-        .update({
-          is_pro: isPro,
-          subscription_status: isPro ? 'active' : 'inactive',
-          subscription_current_period_end: expiresAt,
-        })
-        .eq('id', user.id);
+    const runProfileUpdate = () =>
+      boundedWrite(
+        supabase
+          .from('profiles')
+          .update({
+            is_pro: isPro,
+            subscription_status: isPro ? 'active' : 'inactive',
+            subscription_current_period_end: expiresAt,
+          })
+          .eq('id', user.id),
+        'profiles update',
+      );
 
     // 1. Update profiles table — with one retry on failure.
     let { error: profileErr } = await runProfileUpdate();
     if (profileErr) {
-      console.error('[subscription-sync-failed] profile update failed, retrying in 1s:', profileErr.message);
+      console.error('[subscription-sync-failed] profile update failed, retrying in 1s:', (profileErr as Error)?.message);
       await new Promise((r) => setTimeout(r, 1000));
       const retry = await runProfileUpdate();
       if (retry.error) {
-        console.error('[subscription-sync-failed] profile update retry ALSO failed:', retry.error.message);
+        console.error('[subscription-sync-failed] profile update retry ALSO failed:', (retry.error as Error)?.message);
         // Best-effort: keep going to attempt the subscriptions/recurring_payments sync
         // but return false so callers know this Pro status may not be visible server-side.
         try {
@@ -593,6 +670,7 @@ const _stashProSyncInProgress = new Map<string, Promise<void>>();
 export function resetProSyncState(): void {
   _lastSyncedProState = null;
   _lastProfileSyncState = null;
+  _lastServerEntitlementSync = null;
 }
 
 export async function syncStashProSubscription(
@@ -654,7 +732,7 @@ export async function syncStashProSubscription(
         let storeCurrency: string | null = null;
         if (!isExpoGo) {
           try {
-            const offerings = await Purchases.getOfferings();
+            const offerings = await withTimeout(Purchases.getOfferings(), SYNC_NETWORK_TIMEOUT_MS, 'RC offerings');
             const allPackages: PurchasesPackage[] = [];
             if (offerings.current) allPackages.push(...offerings.current.availablePackages);
             for (const o of Object.values(offerings.all || {})) {
@@ -698,20 +776,23 @@ export async function syncStashProSubscription(
           })();
 
         // Write to recurring_payments (billing tracker)
-        const recurringRes = await supabase
-          .from('recurring_payments')
-          .upsert({
-            user_id: userId,
-            name: STASH_PRO_NAME,
-            amount,
-            currency_code: storeCurrency,
-            frequency,
-            next_due_date: nextDueDate,
-            source: 'stash_pro',
-          }, { onConflict: 'user_id,name', ignoreDuplicates: false });
+        const recurringRes = await boundedWrite(
+          supabase
+            .from('recurring_payments')
+            .upsert({
+              user_id: userId,
+              name: STASH_PRO_NAME,
+              amount,
+              currency_code: storeCurrency,
+              frequency,
+              next_due_date: nextDueDate,
+              source: 'stash_pro',
+            }, { onConflict: 'user_id,name', ignoreDuplicates: false }),
+          'recurring_payments upsert',
+        );
         if (recurringRes.error) {
           allWritesOk = false;
-          console.error('[subscription-sync-failed] recurring_payments upsert:', recurringRes.error.message);
+          console.error('[subscription-sync-failed] recurring_payments upsert:', (recurringRes.error as Error)?.message);
         }
 
         // Write to subscriptions table using upsert to prevent duplicate rows.
@@ -722,47 +803,56 @@ export async function syncStashProSubscription(
         // `'yearly'`. Standardise on `'yearly'`. Migration
         // 20260423000003_normalize_subscription_cycle.sql rewrites existing
         // rows so carousel totals + yearly-plan detection finally agree.
-        const subRes = await supabase
-          .from('subscriptions')
-          .upsert({
-            user_id: userId,
-            name: STASH_PRO_NAME,
-            merchant: STASH_PRO_NAME,
-            amount,
-            currency_code: storeCurrency,
-            cycle,
-            category: 'Subscriptions',
-            billing_day: new Date().getDate(),
-            next_billing_date: nextDueDate,
-            is_active: true,
-          }, { onConflict: 'user_id,merchant' });
+        const subRes = await boundedWrite(
+          supabase
+            .from('subscriptions')
+            .upsert({
+              user_id: userId,
+              name: STASH_PRO_NAME,
+              merchant: STASH_PRO_NAME,
+              amount,
+              currency_code: storeCurrency,
+              cycle,
+              category: 'Subscriptions',
+              billing_day: new Date().getDate(),
+              next_billing_date: nextDueDate,
+              is_active: true,
+            }, { onConflict: 'user_id,merchant' }),
+          'subscriptions upsert',
+        );
         if (subRes.error) {
           allWritesOk = false;
-          console.error('[subscription-sync-failed] subscriptions upsert:', subRes.error.message);
+          console.error('[subscription-sync-failed] subscriptions upsert:', (subRes.error as Error)?.message);
         }
 
       } else {
         // Remove Stash Pro from recurring payments on unsubscribe
-        const delRes = await supabase
-          .from('recurring_payments')
-          .delete()
-          .eq('user_id', userId)
-          .eq('name', STASH_PRO_NAME)
-          .eq('source', 'stash_pro');
+        const delRes = await boundedWrite(
+          supabase
+            .from('recurring_payments')
+            .delete()
+            .eq('user_id', userId)
+            .eq('name', STASH_PRO_NAME)
+            .eq('source', 'stash_pro'),
+          'recurring_payments delete',
+        );
         if (delRes.error) {
           allWritesOk = false;
-          console.error('[subscription-sync-failed] recurring_payments delete:', delRes.error.message);
+          console.error('[subscription-sync-failed] recurring_payments delete:', (delRes.error as Error)?.message);
         }
 
         // Deactivate in subscriptions table
-        const updRes = await supabase
-          .from('subscriptions')
-          .update({ is_active: false })
-          .eq('user_id', userId)
-          .eq('merchant', STASH_PRO_NAME);
+        const updRes = await boundedWrite(
+          supabase
+            .from('subscriptions')
+            .update({ is_active: false })
+            .eq('user_id', userId)
+            .eq('merchant', STASH_PRO_NAME),
+          'subscriptions deactivate',
+        );
         if (updRes.error) {
           allWritesOk = false;
-          console.error('[subscription-sync-failed] subscriptions deactivate:', updRes.error.message);
+          console.error('[subscription-sync-failed] subscriptions deactivate:', (updRes.error as Error)?.message);
         }
       }
 

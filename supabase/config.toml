@@ -70,3 +70,10 @@ enabled = true
 verify_jwt = false
 import_map = "./functions/revenuecat-webhook/deno.json"
 entrypoint = "./functions/revenuecat-webhook/index.ts"
+
+# Self-authenticates via requireAuthenticatedUser and handles its own OPTIONS/CORS
+# (mirrors gemini-proxy / net-worth), so verify_jwt is off at the gateway.
+[functions.sync-entitlement]
+enabled = true
+verify_jwt = false
+entrypoint = "./functions/sync-entitlement/index.ts"

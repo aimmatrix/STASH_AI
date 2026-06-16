@@ -5,6 +5,7 @@
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { GoogleGenerativeAI } from 'npm:@google/generative-ai';
+import { reconcileProEntitlement } from '../_shared/auth.ts';
 
 const ALLOWED_ORIGINS = [
     'https://stashai.app',
@@ -889,35 +890,16 @@ Deno.serve(async (req: Request) => {
         // release builds so we verify server-side too — otherwise anyone with
         // a valid session could bypass the paywall and burn Gemini quota.
         //
-        // Source of truth = profiles.is_pro (written by revenuecat-webhook and
-        // stripe-webhook). The old check queried `subscriptions.tier/status`,
-        // but that table stores DETECTED recurring payments (Netflix, etc.),
-        // not the Pro entitlement — so it rejected every caller, including
-        // active subscribers.
-        {
-            const { data: profile } = await serviceClient
-                .from('profiles')
-                .select('is_pro, subscription_status, subscription_current_period_end')
-                .eq('id', userId)
-                .maybeSingle();
-
-            const now = new Date();
-            const periodEnd = profile?.subscription_current_period_end
-                ? new Date(profile.subscription_current_period_end)
-                : null;
-
-            const statusOk = !profile?.subscription_status
-                || profile.subscription_status === 'active'
-                || profile.subscription_status === 'trialing'
-                || profile.subscription_status === 'past_due';
-
-            const isPro = !!profile?.is_pro && statusOk && (!periodEnd || periodEnd > now);
-            if (!isPro) {
-                return errorResponse(
-                    req,
-                    new FunctionHttpError(402, 'Pro subscription required', 'PRO_REQUIRED'),
-                );
-            }
+        // reconcileProEntitlement is the shared gate: it trusts profiles.is_pro
+        // (written by revenuecat-webhook / stripe-webhook / cron) and, when that
+        // is still false, confirms directly against RevenueCat and backfills —
+        // so an entitled trial user whose INITIAL_PURCHASE webhook hasn't landed
+        // yet isn't wrongly rejected.
+        if (!(await reconcileProEntitlement(serviceClient, userId))) {
+            return errorResponse(
+                req,
+                new FunctionHttpError(402, 'Pro subscription required', 'PRO_REQUIRED'),
+            );
         }
 
         // ── 2. Parse request body ────────────────────────────────────────────

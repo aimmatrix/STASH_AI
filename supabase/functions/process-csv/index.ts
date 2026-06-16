@@ -1,6 +1,7 @@
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { GoogleGenerativeAI } from 'npm:@google/generative-ai';
+import { reconcileProEntitlement } from '../_shared/auth.ts';
 
 const ALLOWED_ORIGINS = [
   'https://stashai.app',
@@ -163,22 +164,11 @@ serve(async (req) => {
       global: { headers: { Authorization: authHeader } },
     });
 
-    const { data: profile } = await serviceClient
-      .from('profiles')
-      .select('is_pro, subscription_status, subscription_current_period_end')
-      .eq('id', user.id)
-      .maybeSingle();
-
-    const now = new Date();
-    const periodEnd = profile?.subscription_current_period_end
-      ? new Date(profile.subscription_current_period_end)
-      : null;
-    const statusOk = !profile?.subscription_status
-      || profile.subscription_status === 'active'
-      || profile.subscription_status === 'trialing'
-      || profile.subscription_status === 'past_due';
-    const isPro = !!profile?.is_pro && statusOk && (!periodEnd || periodEnd > now);
-    if (!isPro) {
+    // Pro gate with RevenueCat fallback (see _shared/auth.ts): trusts
+    // profiles.is_pro and, when it's still false, confirms against RevenueCat
+    // and backfills — so an entitled trial user whose webhook hasn't landed
+    // isn't wrongly rejected.
+    if (!(await reconcileProEntitlement(serviceClient, user.id))) {
       throw new FunctionHttpError(402, 'Pro subscription required', 'PRO_REQUIRED');
     }
 

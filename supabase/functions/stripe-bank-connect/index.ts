@@ -3,6 +3,7 @@
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import Stripe from 'https://esm.sh/stripe@14.19.0?target=deno';
+import { reconcileProEntitlement } from '../_shared/auth.ts';
 
 const ALLOWED_ORIGINS = [
     'https://stashai.app',
@@ -63,20 +64,11 @@ Deno.serve(async (req: Request) => {
         const userId = user.id;
 
         // ── 2. Pro gatekeeper ─────────────────────────────────────────────
-        const { data: profile, error: profileError } = await serviceClient
-            .from('profiles')
-            .select('is_pro')
-            .eq('id', userId)
-            .single();
-
-        if (profileError || !profile) {
-            return new Response(
-                JSON.stringify({ error: 'User profile not found' }),
-                { status: 404, headers: { ...getCorsHeaders(req), 'Content-Type': 'application/json' } }
-            );
-        }
-
-        if (!profile.is_pro) {
+        // Shared gate with RevenueCat fallback (see _shared/auth.ts): trusts
+        // profiles.is_pro and, when it's still false, confirms against
+        // RevenueCat and backfills — so an entitled trial user whose webhook
+        // hasn't landed yet isn't wrongly rejected.
+        if (!(await reconcileProEntitlement(serviceClient, userId))) {
             return new Response(
                 JSON.stringify({ error: 'Pro subscription required to connect a bank account.' }),
                 { status: 403, headers: { ...getCorsHeaders(req), 'Content-Type': 'application/json' } }
