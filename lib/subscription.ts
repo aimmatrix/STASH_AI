@@ -725,7 +725,7 @@ export async function syncStashProSubscription(
         // £4.99 owed each cycle). RC's `product.price` is already in major
         // units of the user's storefront currency, so we can store it
         // directly without FX conversion.
-        let amount = isAnnual ? 49.99 : 4.99; // fallback if RC offerings unavailable
+        let amount = isAnnual ? 44.99 : 4.99; // fallback if RC offerings unavailable
         // Storefront currency of the price above. Stays NULL when we couldn't
         // read live offerings (the GBP-ish fallback) — NULL means "display
         // currency" to the readers, which is the legacy behaviour.
