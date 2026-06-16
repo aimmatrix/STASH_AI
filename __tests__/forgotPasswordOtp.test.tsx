@@ -19,9 +19,25 @@ const mockVerifyOtp = jest.fn(async (..._args: unknown[]) => ({ data: {}, error:
 const mockUpdateUser = jest.fn(async (..._args: unknown[]) => ({ data: {}, error: null }));
 const mockSignOut = jest.fn(async (..._args: unknown[]) => ({ error: null }));
 
+const mockBeginRecovery = jest.fn();
+const mockEndRecovery = jest.fn();
+
 jest.mock('expo-router', () => ({
     Link: ({ children }: { children: React.ReactNode }) => children,
 }));
+
+// The wizard must flag a password-recovery flow so AuthContext does NOT adopt
+// the verifyOtp recovery session as an app login (which would remount the
+// navigator and reset the wizard, and let "Sign In" bypass the password). See
+// lib/recoveryFlow.
+jest.mock('../lib/recoveryFlow', () => {
+    let inProgress = false;
+    return {
+        beginPasswordRecovery: (...args: unknown[]) => { inProgress = true; mockBeginRecovery(...args); },
+        endPasswordRecovery: (...args: unknown[]) => { inProgress = false; mockEndRecovery(...args); },
+        isPasswordRecoveryInProgress: () => inProgress,
+    };
+});
 
 jest.mock('../lib/supabase', () => ({
     supabase: {
@@ -226,5 +242,63 @@ describe('forgot-password code wizard', () => {
                 expect.objectContaining({ redirectTo: 'stashai://reset-password' }),
             ),
         );
+    });
+
+    it('flags the recovery flow BEFORE verifyOtp so the session is never adopted as a login', async () => {
+        // Root-cause guard: verifyOtp establishes a real session that fires
+        // onAuthStateChange. beginPasswordRecovery() must run first so AuthContext
+        // skips adopting it — otherwise the navigator remounts (wizard snaps back
+        // to the email step) and "Sign In" walks straight into the app.
+        const { getByLabelText, getByText } = render(<ForgotPasswordScreen />);
+        fireEvent.changeText(getByLabelText('Email address'), 'user@example.com');
+        fireEvent.press(getByText('Send Reset Code'));
+        const codeInput = await waitFor(() => getByLabelText('Reset code'));
+        fireEvent.changeText(codeInput, '123456');
+        fireEvent.press(getByText('Verify Code'));
+
+        await waitFor(() => expect(mockVerifyOtp).toHaveBeenCalled());
+        expect(mockBeginRecovery).toHaveBeenCalled();
+        // Ordered strictly before verifyOtp.
+        expect(mockBeginRecovery.mock.invocationCallOrder[0])
+            .toBeLessThan(mockVerifyOtp.mock.invocationCallOrder[0]);
+    });
+
+    it('ends the recovery flow after the password is updated (session no longer lingers)', async () => {
+        const { getByLabelText, getByText } = render(<ForgotPasswordScreen />);
+        fireEvent.changeText(getByLabelText('Email address'), 'user@example.com');
+        fireEvent.press(getByText('Send Reset Code'));
+        const codeInput = await waitFor(() => getByLabelText('Reset code'));
+        fireEvent.changeText(codeInput, '123456');
+        fireEvent.press(getByText('Verify Code'));
+
+        const pwInput = await waitFor(() => getByLabelText('New password'));
+        fireEvent.changeText(pwInput, 'newPassw0rd');
+        fireEvent.changeText(getByLabelText('Confirm new password'), 'newPassw0rd');
+        fireEvent.press(getByText('Update Password'));
+
+        await waitFor(() => expect(mockUpdateUser).toHaveBeenCalled());
+        await waitFor(() => expect(mockEndRecovery).toHaveBeenCalled());
+        // The recovery session is dropped on success.
+        await waitFor(() => expect(mockSignOut).toHaveBeenCalled());
+    });
+
+    it('signs the recovery session out if the user abandons the wizard mid-flow', async () => {
+        // If the user verifies the code but leaves before setting a password, the
+        // dangling recovery session must be cleared on unmount so it can't be used
+        // to enter the app.
+        const { getByLabelText, getByText, unmount } = render(<ForgotPasswordScreen />);
+        fireEvent.changeText(getByLabelText('Email address'), 'user@example.com');
+        fireEvent.press(getByText('Send Reset Code'));
+        const codeInput = await waitFor(() => getByLabelText('Reset code'));
+        fireEvent.changeText(codeInput, '123456');
+        fireEvent.press(getByText('Verify Code'));
+        await waitFor(() => getByLabelText('New password'));
+
+        mockSignOut.mockClear();
+        mockEndRecovery.mockClear();
+        unmount();
+
+        expect(mockEndRecovery).toHaveBeenCalled();
+        expect(mockSignOut).toHaveBeenCalled();
     });
 });

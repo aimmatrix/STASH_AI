@@ -87,8 +87,21 @@ export async function captureReferralFromDeepLink(rawCode: string | null | undef
   const code = normaliseCode(rawCode);
   if (!code) return;
   try {
+    // Never store the viewer's OWN code: it can only ever redeem as `self`
+    // (granting nobody), and as the first-wins pending code it would silently
+    // block a genuine referrer's code from being captured — a real loss of both
+    // parties' reward. Best-effort: when we can't read our own code (e.g. signed
+    // out at capture time) `mine` is null and we fall through to store it.
+    const mine = await getMyReferralCode();
+    if (mine && code === mine) return;
+
     const existing = await AsyncStorage.getItem(PENDING_REFERRAL_CODE_KEY);
-    if (existing) return;
+    if (existing && existing !== code) {
+      // First genuine code wins — UNLESS the slot is already poisoned by our own
+      // code (captured before we could self-check), in which case a real
+      // referrer's code reclaims it.
+      if (!(mine && existing === mine)) return;
+    }
     await AsyncStorage.setItem(PENDING_REFERRAL_CODE_KEY, code);
   } catch {
     // AsyncStorage unavailable — capture is best-effort.
@@ -141,8 +154,11 @@ export async function redeemPendingReferral(opts?: { force?: boolean }): Promise
   try {
     const { data, error } = await supabase.rpc('redeem_referral', { p_code: code });
     if (error) {
-      // Transient / network — keep the pending code so a later activation retries.
+      // Transport/RPC error — keep the pending code (it persists for the next
+      // cold-start flush) but settle for THIS session so we don't hammer a hard
+      // failure (e.g. client shipped ahead of the migration) on every activation.
       Analytics.referralRedeemFailed({ reason: (error.message ?? 'rpc_error').slice(0, 80) });
+      _redeemSettledThisSession = true;
       return;
     }
 
@@ -152,8 +168,16 @@ export async function redeemPendingReferral(opts?: { force?: boolean }): Promise
       status === 'self' || status === 'invalid_code' || status === 'not_eligible';
 
     if (terminal) {
+      // A real verdict landed — stop trying this session and burn the code.
+      _redeemSettledThisSession = true;
       await AsyncStorage.removeItem(PENDING_REFERRAL_CODE_KEY).catch(() => {});
+    } else if (status !== 'profile_pending') {
+      // Unknown non-terminal status — don't loop on it this session.
+      _redeemSettledThisSession = true;
     }
+    // `profile_pending` (the profile row hasn't been created yet — a brief
+    // post-signup race) is deliberately left UNLATCHED so the next activation
+    // value-moment or app-open flush genuinely retries within this same session.
 
     if (status === 'granted') {
       invalidateServerGrantCache(userId);
@@ -164,14 +188,10 @@ export async function redeemPendingReferral(opts?: { force?: boolean }): Promise
       });
     }
   } catch {
-    // best-effort — retried on next app open
+    // Unexpected throw — settle for this session (retried on next app open).
+    _redeemSettledThisSession = true;
   } finally {
     _redeemInFlight = false;
-    // One redeem attempt per session regardless of outcome — a missing or
-    // erroring RPC (e.g. client shipped slightly ahead of the migration) must
-    // not be hammered on every activation. The pending code persists unless a
-    // terminal status cleared it, so the next app-open flush retries.
-    _redeemSettledThisSession = true;
   }
 }
 
@@ -202,7 +222,13 @@ export async function shareInvite(
     'Save money together on Stash AI — invite a friend to a shared goal and you both get 14 days of Pro, free. 🤝',
   );
   const title = translateUiString('Invite a friend to Stash AI');
-  const message = `${lead}\n${webLink}`;
+  // Surface the code as plain text too: a friend installing fresh from the App
+  // Store can't carry the ?ref deep-link across the install boundary, so they
+  // type this code into the onboarding "Have an invite code?" field.
+  const codeLine = code
+    ? `\n${translateUiString('Your invite code (enter it when you sign up):')} ${code}`
+    : '';
+  const message = `${lead}\n${webLink}${codeLine}`;
 
   try {
     const res = await Share.share({ message, url: deepLink, title }, { subject: title });

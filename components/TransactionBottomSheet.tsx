@@ -22,6 +22,7 @@ import { getManualWalletBalance } from '../lib/wallet';
 import { enqueue, OfflineTransaction } from '../lib/offlineQueue';
 import { evaluateTransactionForSolon } from '../lib/solonTrigger';
 import { Analytics, markActivatedOnce } from '../lib/analytics';
+import { redeemPendingReferral } from '../lib/referral';
 import 'react-native-get-random-values';
 import { v4 as uuidv4 } from 'uuid';
 
@@ -243,6 +244,9 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
                         setLoading(false);
                         Analytics.transactionLogged({ category: selectedCategory, amount: amountValue, currency: currencySymbol });
                         markActivatedOnce('transaction_logged').catch(() => {});
+                        // Logging a transaction is an activation value-moment — redeem any
+                        // pending referral now so a referred friend's 14 days land in-session.
+                        void redeemPendingReferral({ force: true });
                         onTransactionAdded();
                         if (ref && typeof ref !== 'function' && ref.current) {
                             ref.current.close();
@@ -290,6 +294,7 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
 
                 Analytics.transactionLogged({ category: selectedCategory, amount: amountValue, currency: currencySymbol });
                 markActivatedOnce('transaction_logged').catch(() => {});
+                void redeemPendingReferral({ force: true });
 
                 // Advance next_billing_date if merchant matches an existing subscription
                 await advanceSubscriptionIfMatch(user.id, merchant.trim());

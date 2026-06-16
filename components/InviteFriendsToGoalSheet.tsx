@@ -278,6 +278,10 @@ const styles = StyleSheet.create({
         color: '#FFFFFF',
         fontSize: 15,
         fontFamily: 'Inter_400Regular',
+        // BottomSheetTextInput bypasses our TextInput wrapper, so pin
+        // letterSpacing here too (Fabric placeholder-spacing bug — see
+        // components/TextInput.tsx).
+        letterSpacing: 0,
         padding: 0,
         margin: 0,
     },

@@ -41,6 +41,7 @@ import { resolveBillingSchedule } from '../../lib/importBillingSchedule';
 import { getSubscriptionStatus } from '../../lib/subscription';
 import { cancelPaydayMidnightNotification, schedulePaydayMidnightNotification } from '../../lib/notificationService';
 import { Analytics, markActivatedOnce } from '../../lib/analytics';
+import { resolveReferralCode, captureReferralFromDeepLink, redeemPendingReferral } from '../../lib/referral';
 import { parseFunctionInvokeError } from '../../lib/functionErrors';
 import { supabase } from '../../lib/supabase';
 import { invokeAuthedFunction } from '../../lib/functionAuth';
@@ -406,6 +407,43 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
         | { kind: 'reserved' }
         | { kind: 'network_error' };
     const [usernameStatus, setUsernameStatus] = useState<UsernameStatus>({ kind: 'empty' });
+
+    // Optional "Have an invite code?" entry on the identity step — the new-install
+    // attribution path. A friend who installs fresh from the App Store can't carry
+    // the ?ref deep-link code across the install boundary, so they paste/type the
+    // 8-char code here. On a valid, non-self code we capture it (stored pending);
+    // the existing activation flow redeems it server-side for both users.
+    const [inviteCode, setInviteCode] = useState('');
+    const [showInviteField, setShowInviteField] = useState(false);
+    const [inviteStatus, setInviteStatus] = useState<'idle' | 'checking' | 'valid' | 'invalid'>('idle');
+
+    useEffect(() => {
+        const raw = inviteCode.trim().toUpperCase();
+        if (!raw) { setInviteStatus('idle'); return; }
+        if (!/^[A-Z0-9]{6,16}$/.test(raw)) { setInviteStatus('invalid'); return; }
+        let alive = true;
+        setInviteStatus('checking');
+        const timer = setTimeout(async () => {
+            try {
+                const ownerId = await resolveReferralCode(raw);
+                const { data: { user } } = await supabase.auth.getUser();
+                if (!alive) return;
+                if (ownerId && ownerId !== user?.id) {
+                    setInviteStatus('valid');
+                    // Capture stores it pending; redeem fires on the next activation
+                    // value-moment (smart import / first transaction / Atlas / Solon).
+                    void captureReferralFromDeepLink(raw);
+                    try { Analytics.referralCodeEntered({ valid: true }); } catch { /* noop */ }
+                } else {
+                    setInviteStatus('invalid');
+                    try { Analytics.referralCodeEntered({ valid: false }); } catch { /* noop */ }
+                }
+            } catch {
+                if (alive) setInviteStatus('invalid');
+            }
+        }, 450);
+        return () => { alive = false; clearTimeout(timer); };
+    }, [inviteCode]);
     const usernameReqToken = useRef(0);
 
     // Restore saved onboarding progress on mount (so phone timeout doesn't reset progress)
@@ -753,6 +791,9 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
 
             Analytics.smartImportCompleted({ source: 'onboarding', subscriptions_detected: detectedSubscriptions.length });
             markActivatedOnce('smart_import').catch(() => {});
+            // Smart import is an activation value-moment — redeem any invite code
+            // entered on the identity step so the referral reward lands now.
+            void redeemPendingReferral({ force: true });
 
             // Jump straight to the budget review plan view
             setStep('plan');
@@ -1374,6 +1415,45 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                                 />
                             </View>
                             <View style={{ marginTop: 8 }}>{renderUsernameHint()}</View>
+                        </View>
+                        <View>
+                            {!showInviteField ? (
+                                <Text
+                                    onPress={() => setShowInviteField(true)}
+                                    accessibilityRole="button"
+                                    style={{ color: '#10B981', fontSize: 15, fontWeight: '600' }}
+                                >
+                                    Have an invite code?
+                                </Text>
+                            ) : (
+                                <>
+                                    <Text style={styles.fieldLabel}>Invite code</Text>
+                                    <TextInput
+                                        style={styles.underlinedInput}
+                                        value={inviteCode}
+                                        onChangeText={(t) => setInviteCode(t.toUpperCase())}
+                                        placeholder="e.g. ABCD2345"
+                                        placeholderTextColor="#666"
+                                        autoCapitalize="characters"
+                                        autoCorrect={false}
+                                        maxLength={16}
+                                        returnKeyType="done"
+                                        inputAccessoryViewID="onboardingInput"
+                                        accessibilityLabel="Invite code"
+                                    />
+                                    <View style={{ marginTop: 8 }}>
+                                        {inviteStatus === 'checking' && (
+                                            <Text style={{ color: '#9CA3AF', fontSize: 13 }}>Checking…</Text>
+                                        )}
+                                        {inviteStatus === 'valid' && (
+                                            <Text style={{ color: '#10B981', fontSize: 13 }}>Invite applied — you&apos;ll both get 14 days of Pro 🎉</Text>
+                                        )}
+                                        {inviteStatus === 'invalid' && inviteCode.trim().length > 0 && (
+                                            <Text style={{ color: '#F87171', fontSize: 13 }}>That code isn&apos;t valid.</Text>
+                                        )}
+                                    </View>
+                                </>
+                            )}
                         </View>
                     </View>
                 );
@@ -2041,7 +2121,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                 >
                 <ScrollView
                     ref={scrollViewRef}
-                    contentContainerStyle={styles.scrollContent}
+                    contentContainerStyle={[styles.scrollContent, { paddingBottom: insets.bottom + 140 }]}
                     keyboardShouldPersistTaps="handled"
                     showsVerticalScrollIndicator={false}
                 >

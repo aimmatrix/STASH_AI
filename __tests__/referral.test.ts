@@ -67,6 +67,14 @@ import {
 const PENDING_KEY = 'pending:referral_code';
 const ACTIVATED_KEY = 'analytics:activated_v1';
 
+/** Mock the signed-in user + their profiles.referral_code (used by getMyReferralCode). */
+function mockMyCode(code: string) {
+  supabase.auth.getUser.mockResolvedValue({ data: { user: { id: 'u1' } } });
+  supabase.from.mockReturnValue({
+    select: () => ({ eq: () => ({ maybeSingle: () => Promise.resolve({ data: { referral_code: code }, error: null }) }) }),
+  });
+}
+
 beforeEach(async () => {
   jest.clearAllMocks();
   __resetReferralSessionState();
@@ -90,6 +98,19 @@ describe('captureReferralFromDeepLink', () => {
     await captureReferralFromDeepLink('FIRSTAAA');
     await captureReferralFromDeepLink('SECONDBB');
     expect(await AsyncStorage.getItem(PENDING_KEY)).toBe('FIRSTAAA');
+  });
+
+  it('never stores the viewer\'s OWN code (would only ever redeem as self)', async () => {
+    mockMyCode('MYCODE99');
+    await captureReferralFromDeepLink('MYCODE99');
+    expect(await AsyncStorage.getItem(PENDING_KEY)).toBeNull();
+  });
+
+  it('lets a genuine code reclaim a slot poisoned by the viewer\'s own code', async () => {
+    mockMyCode('MYCODE99');
+    await AsyncStorage.setItem(PENDING_KEY, 'MYCODE99'); // self-poisoned earlier
+    await captureReferralFromDeepLink('REALCO99');
+    expect(await AsyncStorage.getItem(PENDING_KEY)).toBe('REALCO99');
   });
 });
 
@@ -160,6 +181,44 @@ describe('redeemPendingReferral', () => {
     await redeemPendingReferral({ force: true });
     expect(supabase.rpc).not.toHaveBeenCalled();
     expect(await AsyncStorage.getItem(PENDING_KEY)).toBe('ABCD2345');
+  });
+
+  it('retries within the SAME session after a transient profile_pending (does not latch)', async () => {
+    await AsyncStorage.setItem(PENDING_KEY, 'ABCD2345');
+    supabase.auth.getUser.mockResolvedValue({ data: { user: { id: 'u1' } } });
+    supabase.rpc
+      .mockResolvedValueOnce({ data: { ok: false, status: 'profile_pending' }, error: null })
+      .mockResolvedValueOnce({ data: { ok: true, status: 'granted', reward_days: 14, referrer_rewarded: false }, error: null });
+
+    await redeemPendingReferral({ force: true }); // profile row not ready yet
+    expect(await AsyncStorage.getItem(PENDING_KEY)).toBe('ABCD2345'); // not burned
+    await redeemPendingReferral({ force: true }); // retried same session
+
+    expect(supabase.rpc).toHaveBeenCalledTimes(2);
+    expect(await AsyncStorage.getItem(PENDING_KEY)).toBeNull();
+  });
+
+  it('latches after a terminal result (no second RPC the same session)', async () => {
+    await AsyncStorage.setItem(PENDING_KEY, 'ABCD2345');
+    supabase.auth.getUser.mockResolvedValue({ data: { user: { id: 'u1' } } });
+    supabase.rpc.mockResolvedValue({ data: { ok: true, status: 'granted', reward_days: 14, referrer_rewarded: false }, error: null });
+
+    await redeemPendingReferral({ force: true });
+    await redeemPendingReferral({ force: true });
+
+    expect(supabase.rpc).toHaveBeenCalledTimes(1);
+  });
+
+  it('latches after a hard RPC error (anti-hammer; retries next cold start)', async () => {
+    await AsyncStorage.setItem(PENDING_KEY, 'ABCD2345');
+    supabase.auth.getUser.mockResolvedValue({ data: { user: { id: 'u1' } } });
+    supabase.rpc.mockResolvedValue({ data: null, error: { message: 'function does not exist' } });
+
+    await redeemPendingReferral({ force: true });
+    await redeemPendingReferral({ force: true });
+
+    expect(supabase.rpc).toHaveBeenCalledTimes(1); // did not hammer
+    expect(await AsyncStorage.getItem(PENDING_KEY)).toBe('ABCD2345'); // persists for next cold start
   });
 });
 

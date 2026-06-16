@@ -25,6 +25,14 @@ export default function UpgradeScreen() {
   const router = useRouter();
   const [restoring, setRestoring] = useState(false);
 
+  // Always have a safe way off this screen: pop if we can, otherwise go to the
+  // dashboard. Used by Cancel/Error/exception paths and the manual Close link so
+  // the bare "Loading…" screen can never become a dead end.
+  const leave = () => {
+    if (router.canGoBack()) router.back();
+    else router.replace('/(tabs)');
+  };
+
   // This is the ONLY surface that presents the RevenueCat-HOSTED paywall (the
   // `default_redesign` A/B experiment, prexp01673ed922). It previously fired no
   // analytics at all, so PostHog was blind to the experiment's views AND
@@ -70,30 +78,36 @@ export default function UpgradeScreen() {
 
       switch (result) {
         case PAYWALL_RESULT.PURCHASED:
-          await fireConversion(arm, offering);
-          await ensureStashProSync();
-          router.replace('/(tabs)');
-          break;
         case PAYWALL_RESULT.RESTORED:
-          // A restore is not a new conversion — don't fire subscription_started.
-          await ensureStashProSync();
-          router.replace('/(tabs)');
-          break;
         case PAYWALL_RESULT.NOT_PRESENTED:
-          // User already has Pro — go back
-          await ensureStashProSync();
+          // Navigate IMMEDIATELY. The conversion analytics + RC→Supabase sync are
+          // best-effort: the RevenueCat webhook is authoritative for entitlement
+          // and the dashboard re-syncs on focus, so neither must EVER gate
+          // navigation. A stalled network at conversion time (radio re-wake right
+          // after the App Store payment sheet) previously hung the awaited sync and
+          // stranded the user on this no-back "Loading…" screen after they had
+          // already paid — perceived as the phone freezing. RESTORED/NOT_PRESENTED
+          // are not new conversions, so only fire conversion analytics on PURCHASED.
+          if (result === PAYWALL_RESULT.PURCHASED) void fireConversion(arm, offering);
+          void ensureStashProSync();
           router.replace('/(tabs)');
           break;
         case PAYWALL_RESULT.ERROR:
-          Alert.alert('Error', 'Something went wrong. Please try again.');
+          Alert.alert('Error', 'Something went wrong. Please try again.', [
+            { text: 'OK', onPress: leave },
+          ]);
           break;
         case PAYWALL_RESULT.CANCELLED:
         default:
-          router.back();
+          leave();
           break;
       }
     } catch (e: any) {
-      Alert.alert('Error', e.message ?? 'Something went wrong.');
+      // Never leave the user stranded on the bare "Loading…" screen — surface the
+      // error and return them to where they came from.
+      Alert.alert('Error', e?.message ?? 'Something went wrong.', [
+        { text: 'OK', onPress: leave },
+      ]);
     }
   };
 
@@ -128,6 +142,10 @@ export default function UpgradeScreen() {
           {restoring ? 'Restoring...' : 'Restore purchases'}
         </Text>
       </TouchableOpacity>
+
+      <TouchableOpacity onPress={leave} style={styles.close}>
+        <Text style={styles.closeText}>Close</Text>
+      </TouchableOpacity>
     </View>
   );
 }
@@ -137,4 +155,6 @@ const styles = StyleSheet.create({
   text: { color: '#6B7280', fontSize: 14 },
   restore: { marginTop: 8 },
   restoreText: { color: '#10B981', fontSize: 14, textDecorationLine: 'underline' },
+  close: { marginTop: 4 },
+  closeText: { color: '#9CA3AF', fontSize: 14 },
 });

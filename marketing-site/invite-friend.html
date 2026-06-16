@@ -126,8 +126,8 @@
 
     <!-- Headlines -->
     <div class="flex flex-col gap-2">
-      <h1 class="font-headline-lg text-headline-lg text-text-primary tracking-tight" id="headline">Someone wants to be friends on Stash AI.</h1>
-      <p class="font-body-lg text-body-lg text-text-secondary">Open Stash AI to accept.</p>
+      <h1 class="font-headline-lg text-headline-lg text-text-primary tracking-tight" id="headline">A friend invited you to Stash AI.</h1>
+      <p class="font-body-lg text-body-lg text-text-secondary">Join with their code and you&apos;ll <span class="text-primary font-semibold">both get 14 days of Pro, free.</span></p>
     </div>
 
     <!-- Code Card -->
@@ -140,6 +140,11 @@
         <span class="material-symbols-outlined text-[20px]" aria-hidden="true">content_copy</span>
       </button>
     </div>
+
+    <!-- New-install attribution hint: a fresh install can't carry the ?ref code
+         across the App Store boundary, so the friend types this code into the
+         onboarding "Have an invite code?" field to claim the reward. -->
+    <p class="font-label-sm text-text-secondary text-center -mt-2">New to Stash AI? Enter this code when you sign up to claim your 14 days of Pro.</p>
 
     <!-- CTAs -->
     <div class="w-full flex flex-col gap-stack-md">
@@ -202,8 +207,18 @@
 
 <script>
   (function () {
-    var pathMatch = window.location.pathname.match(/\/friend\/([A-Za-z0-9]+)/);
-    var code = pathMatch ? pathMatch[1].toUpperCase() : '';
+    // Real invite links are /add-friend/<username>?ref=CODE — the code lives in
+    // the QUERY string and the path segment is the username. (Legacy links were
+    // /friend/CODE with the code in the path.) Support both, query first.
+    var params = new URLSearchParams(window.location.search);
+    var code = (params.get('ref') || '').toUpperCase();
+    var username = '';
+    var addMatch = window.location.pathname.match(/\/add-friend\/([^/?#]+)/);
+    if (addMatch) { try { username = decodeURIComponent(addMatch[1]).replace(/^@/, ''); } catch (_) { username = addMatch[1]; } }
+    if (!code) {
+      var pathMatch = window.location.pathname.match(/\/friend\/([A-Za-z0-9]+)/);
+      if (pathMatch) code = pathMatch[1].toUpperCase();
+    }
 
     if (!code) {
       // No code in URL = treat as expired/invalid state
@@ -215,6 +230,10 @@
     }
 
     document.getElementById('invite-code').textContent = code;
+    if (username) {
+      var unameEl = document.getElementById('sender-username');
+      if (unameEl) { unameEl.textContent = '@' + username; unameEl.classList.remove('hidden'); }
+    }
 
     try {
       localStorage.setItem('pendingFriendCode', JSON.stringify({
@@ -226,7 +245,10 @@
     var openBtn = document.getElementById('open-app-btn');
     if (openBtn) {
       openBtn.addEventListener('click', function () {
-        var deepLink = 'stashai://friend/' + code;
+        // Deep link into the add-friend route carrying ?ref so an already-installed
+        // app captures the code (app/_layout.tsx reads ?ref off any add-friend URL).
+        var path = username ? ('add-friend/' + encodeURIComponent(username)) : 'add-friend';
+        var deepLink = 'stashai://' + path + '?ref=' + encodeURIComponent(code);
         var storeUrl = 'https://apps.apple.com/app/id6760971684';
         var clickedAt = Date.now();
         setTimeout(function () {

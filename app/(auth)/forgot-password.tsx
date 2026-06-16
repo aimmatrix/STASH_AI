@@ -33,6 +33,7 @@ import { Text } from '../../components/Text';
 import { supabase } from '../../lib/supabase';
 import { suggestEmailCorrection } from '../../lib/emailSuggestion';
 import { isRecoverySessionGone } from '../../lib/recoverySessionError';
+import { beginPasswordRecovery, endPasswordRecovery, isPasswordRecoveryInProgress } from '../../lib/recoveryFlow';
 
 const MIN_PASSWORD_LENGTH = 6;
 // Supabase Auth issues email OTPs of configurable length within a 6–10 digit
@@ -76,6 +77,19 @@ export default function ForgotPasswordScreen() {
         }, 1000);
         return () => clearInterval(id);
     }, [cooldown]);
+
+    // Abandon-safety: if the user verifies the code (which establishes a recovery
+    // session) but leaves before setting a new password, drop the dangling
+    // session on unmount so it can't be used to walk into the app. A completed or
+    // failed flow has already ended the guard, so this is a no-op in those cases.
+    useEffect(() => {
+        return () => {
+            if (isPasswordRecoveryInProgress()) {
+                endPasswordRecovery();
+                supabase.auth.signOut().catch(() => {});
+            }
+        };
+    }, []);
 
     // Step 1 → send the recovery code to the entered email.
     const sendCode = async () => {
@@ -150,6 +164,11 @@ export default function ForgotPasswordScreen() {
             return;
         }
 
+        // Flag the recovery flow BEFORE verifyOtp: it establishes a real session
+        // that fires AuthContext's onAuthStateChange synchronously. The flag tells
+        // AuthContext not to adopt it as an app login (which would remount this
+        // wizard back to the email step and let "Sign In" bypass the password).
+        beginPasswordRecovery();
         setLoading(true);
         const { error: verifyErr } = await supabase.auth.verifyOtp({
             email,
@@ -159,6 +178,9 @@ export default function ForgotPasswordScreen() {
         setLoading(false);
 
         if (verifyErr) {
+            // No session was established — drop the guard so a later real login
+            // isn't suppressed.
+            endPasswordRecovery();
             // Supabase returns "Token has expired or is invalid" for both cases.
             setError('That code is invalid or has expired. Request a new one.');
             return;
@@ -189,6 +211,9 @@ export default function ForgotPasswordScreen() {
             // error on a step they can no longer complete. Validation errors
             // (weak password, etc.) keep them here with the message.
             if (isRecoverySessionGone(updateErr)) {
+                // The recovery session is gone — end the guard (nothing to adopt
+                // anyway) and send them back to request a fresh code.
+                endPasswordRecovery();
                 setCode('');
                 setPassword('');
                 setConfirm('');
@@ -200,9 +225,14 @@ export default function ForgotPasswordScreen() {
             setError(updateErr.message);
             return;
         }
-        // Drop the recovery session so the user logs in fresh with the new
-        // password (and doesn't land in the app half-authenticated).
+        // Password is set. Drop the recovery session FIRST, keeping the guard set
+        // across signOut so a concurrent TOKEN_REFRESHED can't be adopted as a
+        // login mid-teardown (SIGNED_OUT carries a null user, so it's processed
+        // normally regardless of the flag). Then release the guard. The user logs
+        // in fresh with the new password instead of landing in the app
+        // half-authenticated.
         await supabase.auth.signOut().catch(() => {});
+        endPasswordRecovery();
         setLoading(false);
         setPhase('done');
     };

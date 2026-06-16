@@ -21,6 +21,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Text } from '../../components/Text';
 import { supabase } from '../../lib/supabase';
 import { isRecoverySessionGone } from '../../lib/recoverySessionError';
+import { beginPasswordRecovery, endPasswordRecovery, isPasswordRecoveryInProgress } from '../../lib/recoveryFlow';
 import { PENDING_RECOVERY_KEY } from '../_layout';
 
 const MIN_PASSWORD_LENGTH = 6;
@@ -74,18 +75,28 @@ export default function ResetPasswordScreen() {
             if (!url) return false;
             const params = extractAuthParams(url);
 
+            // A recovery session only exists when the deep link actually carries a
+            // token. Flag the flow right BEFORE exchanging it so AuthContext won't
+            // adopt the resulting session as an app login (which would remount this
+            // screen and let the session bypass login), and release the flag if the
+            // exchange fails (expired / already-consumed link) so we never suppress
+            // or sign out an unrelated session. See lib/recoveryFlow.
             if (params.access_token && params.refresh_token) {
+                beginPasswordRecovery();
                 const { error: sessErr } = await supabase.auth.setSession({
                     access_token: params.access_token,
                     refresh_token: params.refresh_token,
                 });
                 if (!sessErr) return true;
+                endPasswordRecovery();
                 console.warn('[reset-password] setSession failed:', sessErr.message);
             }
 
             if (params.code) {
+                beginPasswordRecovery();
                 const { error: codeErr } = await supabase.auth.exchangeCodeForSession(params.code);
                 if (!codeErr) return true;
+                endPasswordRecovery();
                 console.warn('[reset-password] exchangeCodeForSession failed:', codeErr.message);
             }
 
@@ -114,14 +125,19 @@ export default function ResetPasswordScreen() {
                 recovered = await establish(initial);
             }
 
-            // 3) Last resort: an already-present recovery session (e.g. Supabase
-            //    fired PASSWORD_RECOVERY before we got here).
-            if (!recovered) {
-                const { data } = await supabase.auth.getSession();
-                recovered = !!data.session;
-            }
+            // NOTE: we deliberately do NOT fall back to "any pre-existing session"
+            // (supabase.auth.getSession()) here. With detectSessionInUrl:false the
+            // only session that can exist at mount without a link token is a normal
+            // login — treating that as a recovery session would let an
+            // already-signed-in user who taps a stale link reset their password
+            // via an invalid link, and would sign them out on back-out. A recovery
+            // session must come from an actual token in the deep link (above).
 
             if (!active) return;
+            // No trailing endPasswordRecovery() here: each establish() already
+            // ends the guard on a failed exchange, and the flag is only still set
+            // when an exchange SUCCEEDED (recovered === true). Calling end here
+            // could otherwise stomp a concurrent warm-start `url`-event establish.
             setPhase(recovered ? 'ready' : 'invalid');
         })();
 
@@ -135,6 +151,12 @@ export default function ResetPasswordScreen() {
         return () => {
             active = false;
             sub.remove();
+            // Abandon-safety: drop a dangling recovery session if the user leaves
+            // before finishing (a completed/expired flow has already ended it).
+            if (isPasswordRecoveryInProgress()) {
+                endPasswordRecovery();
+                supabase.auth.signOut().catch(() => {});
+            }
         };
     }, []);
 
@@ -160,6 +182,7 @@ export default function ResetPasswordScreen() {
             // Link" CTA) instead of a dead-end raw error. Validation errors
             // (weak password, etc.) keep the user here with the message.
             if (isRecoverySessionGone(updateErr)) {
+                endPasswordRecovery();
                 setPhase('invalid');
                 return;
             }
@@ -167,9 +190,14 @@ export default function ResetPasswordScreen() {
             return;
         }
 
-        // Sign out so the user logs in fresh with the new password (and so the
-        // recovery session doesn't drop them into the app half-authenticated).
+        // Password is set. Drop the recovery session FIRST, keeping the guard set
+        // across signOut so a concurrent TOKEN_REFRESHED can't be adopted as a
+        // login mid-teardown (SIGNED_OUT carries a null user, so it's processed
+        // normally regardless of the flag). Then release the guard. The user logs
+        // in fresh with the new password instead of landing in the app
+        // half-authenticated.
         await supabase.auth.signOut().catch(() => {});
+        endPasswordRecovery();
         setPhase('done');
     };
 

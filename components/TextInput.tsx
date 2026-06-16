@@ -11,7 +11,7 @@
 // Opt out per-input with `translate={false}`.
 
 import React, { forwardRef, useSyncExternalStore } from 'react';
-import { TextInput as RNTextInput, type TextInputProps } from 'react-native';
+import { StyleSheet, TextInput as RNTextInput, type TextInputProps } from 'react-native';
 import {
     getActiveTranslationLanguage,
     subscribeActiveLanguage,
@@ -20,14 +20,24 @@ import {
 
 export type AppTextInputProps = TextInputProps & { translate?: boolean };
 
+// RN 0.81 New Architecture (Fabric) on iOS renders a TextInput PLACEHOLDER with
+// spurious wide letter-spacing when a custom `fontFamily` is set but
+// `letterSpacing` is left undefined — the placeholder's attributed string picks
+// up the wrong default tracking (a <Text> with the same font is unaffected, which
+// is why titles/labels look fine while the placeholder spreads out). Defaulting
+// every app input to letterSpacing: 0 kills it everywhere. Merged UNDER the
+// caller's style, so an input that wants real tracking (e.g. a join-code field)
+// can still override it.
+const baseStyles = StyleSheet.create({ input: { letterSpacing: 0 } });
+
 export const TextInput = forwardRef<React.ComponentRef<typeof RNTextInput>, AppTextInputProps>(
-    ({ placeholder, translate, ...props }, ref) => {
+    ({ placeholder, translate, style, ...props }, ref) => {
         // Re-render whenever the active language changes.
         useSyncExternalStore(subscribeActiveLanguage, getActiveTranslationLanguage, getActiveTranslationLanguage);
         const content = translate === false || typeof placeholder !== 'string'
             ? placeholder
             : translateUiString(placeholder);
-        return <RNTextInput ref={ref} placeholder={content} {...props} />;
+        return <RNTextInput ref={ref} placeholder={content} style={[baseStyles.input, style]} {...props} />;
     },
 );
 

@@ -17,6 +17,13 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Invite friends, get Pro": "ادعُ أصدقاءك واحصل على Pro",
     "You and a friend each get 14 days of Pro free when they join.": "تحصل أنت وصديقك على 14 يومًا من Pro مجانًا عند انضمامه.",
     "You've been invited 🎉": "لقد تلقّيت دعوة 🎉",
+    // New-install invite-code entry (onboarding) — added 2026-06-16.
+    "Have an invite code?": "لديك رمز دعوة؟",
+    "Invite code": "رمز الدعوة",
+    "Checking…": "جارٍ التحقق…",
+    "Invite applied — you'll both get 14 days of Pro 🎉": "تم تطبيق الدعوة — ستحصلان معًا على 14 يومًا من Pro 🎉",
+    "That code isn't valid.": "هذا الرمز غير صالح.",
+    "Your invite code (enter it when you sign up):": "رمز دعوتك (أدخله عند التسجيل):",
     "Join Stash AI and you'll both get 14 days of Pro, free.": "انضم إلى Stash AI وستحصلان معًا على 14 يومًا من Pro مجانًا.",
     "Goal smashed! 🎉": "تم تحقيق الهدف! 🎉",
     "Invite a friend to save towards a goal together — you'll both get 14 days of Pro, free.": "ادعُ صديقًا للادّخار نحو هدف معًا — وستحصلان معًا على 14 يومًا من Pro مجانًا.",
@@ -32,6 +39,8 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     // Reworded daily push + ungated weekly check-in (growth plan #4) — added 2026-06-14.
     "🧠 Want today's money insight? Snap your bank app — Stash reads it in 30 seconds.": "🧠 تريد رؤية مالية لليوم؟ صوّر تطبيق بنكك — وسيقرأه Stash خلال 30 ثانية.",
     "📊 Your weekly money check-in is ready — see how this week went and plan the next.": "📊 مراجعتك المالية الأسبوعية جاهزة — اطّلع على أداء هذا الأسبوع وخطّط للأسبوع القادم.",
+    // App Store rating push (growth) — added 2026-06-16.
+    "⭐ Enjoying Stash AI? Help us grow with a quick App Store rating — it takes 10 seconds.": "⭐ تستمتع باستخدام Stash AI؟ ساعِدنا على النمو بتقييم سريع على App Store — لا يستغرق سوى 10 ثوانٍ.",
     // "Ask Atlas about this" aha CTA + seed question (growth plan #1) — added 2026-06-14.
     "Ask Atlas about this": "اسأل Atlas عن هذه",
     "Give me a quick read on my money — what stands out right now, and the one thing I should do about it?": "أعطني قراءة سريعة لأموالي — ما الأمر اللافت الآن، وما الخطوة الوحيدة التي ينبغي أن أتخذها؟",
@@ -702,6 +711,13 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Invite friends, get Pro": "Freunde einladen, Pro erhalten",
     "You and a friend each get 14 days of Pro free when they join.": "Du und ein Freund bekommt jeweils 14 Tage Pro gratis, wenn er beitritt.",
     "You've been invited 🎉": "Du wurdest eingeladen 🎉",
+    // New-install invite-code entry (onboarding) — added 2026-06-16.
+    "Have an invite code?": "Hast du einen Einladungscode?",
+    "Invite code": "Einladungscode",
+    "Checking…": "Wird geprüft…",
+    "Invite applied — you'll both get 14 days of Pro 🎉": "Einladung angewendet — ihr bekommt beide 14 Tage Pro 🎉",
+    "That code isn't valid.": "Dieser Code ist ungültig.",
+    "Your invite code (enter it when you sign up):": "Dein Einladungscode (gib ihn bei der Anmeldung ein):",
     "Join Stash AI and you'll both get 14 days of Pro, free.": "Tritt Stash AI bei und ihr bekommt beide 14 Tage Pro gratis.",
     "Goal smashed! 🎉": "Ziel erreicht! 🎉",
     "Invite a friend to save towards a goal together — you'll both get 14 days of Pro, free.": "Lade einen Freund ein, gemeinsam auf ein Ziel zu sparen — ihr bekommt beide 14 Tage Pro gratis.",
@@ -717,6 +733,8 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     // Reworded daily push + ungated weekly check-in (growth plan #4) — added 2026-06-14.
     "🧠 Want today's money insight? Snap your bank app — Stash reads it in 30 seconds.": "🧠 Willst du den heutigen Geld-Einblick? Mach ein Foto deiner Banking-App — Stash liest es in 30 Sekunden.",
     "📊 Your weekly money check-in is ready — see how this week went and plan the next.": "📊 Dein wöchentlicher Geld-Check ist da — sieh, wie diese Woche lief, und plane die nächste.",
+    // App Store rating push (growth) — added 2026-06-16.
+    "⭐ Enjoying Stash AI? Help us grow with a quick App Store rating — it takes 10 seconds.": "⭐ Gefällt dir Stash AI? Hilf uns mit einer kurzen App-Store-Bewertung zu wachsen — dauert nur 10 Sekunden.",
     // "Ask Atlas about this" aha CTA + seed question (growth plan #1) — added 2026-06-14.
     "Ask Atlas about this": "Frag Atlas dazu",
     "Give me a quick read on my money — what stands out right now, and the one thing I should do about it?": "Gib mir eine kurze Einschätzung meiner Finanzen — was sticht gerade heraus, und was ist die eine Sache, die ich tun sollte?",
@@ -1381,6 +1399,13 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Invite friends, get Pro": "Invitez vos amis, obtenez Pro",
     "You and a friend each get 14 days of Pro free when they join.": "Vous et un ami recevez chacun 14 jours de Pro gratuits lorsqu'il vous rejoint.",
     "You've been invited 🎉": "Vous avez été invité 🎉",
+    // New-install invite-code entry (onboarding) — added 2026-06-16.
+    "Have an invite code?": "Vous avez un code d'invitation ?",
+    "Invite code": "Code d'invitation",
+    "Checking…": "Vérification…",
+    "Invite applied — you'll both get 14 days of Pro 🎉": "Invitation appliquée — vous obtenez tous les deux 14 jours de Pro 🎉",
+    "That code isn't valid.": "Ce code n'est pas valide.",
+    "Your invite code (enter it when you sign up):": "Votre code d'invitation (saisissez-le à l'inscription) :",
     "Join Stash AI and you'll both get 14 days of Pro, free.": "Rejoignez Stash AI et recevez tous les deux 14 jours de Pro gratuits.",
     "Goal smashed! 🎉": "Objectif atteint ! 🎉",
     "Invite a friend to save towards a goal together — you'll both get 14 days of Pro, free.": "Invitez un ami à épargner vers un objectif ensemble — vous recevrez tous les deux 14 jours de Pro gratuits.",
@@ -1396,6 +1421,8 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     // Reworded daily push + ungated weekly check-in (growth plan #4) — added 2026-06-14.
     "🧠 Want today's money insight? Snap your bank app — Stash reads it in 30 seconds.": "🧠 Envie de ton aperçu financier du jour ? Prends ta banque en photo — Stash le lit en 30 secondes.",
     "📊 Your weekly money check-in is ready — see how this week went and plan the next.": "📊 Ton point financier de la semaine est prêt — vois comment s'est passée cette semaine et prépare la suivante.",
+    // App Store rating push (growth) — added 2026-06-16.
+    "⭐ Enjoying Stash AI? Help us grow with a quick App Store rating — it takes 10 seconds.": "⭐ Tu aimes Stash AI ? Aide-nous à grandir avec une note rapide sur l'App Store — ça prend 10 secondes.",
     // "Ask Atlas about this" aha CTA + seed question (growth plan #1) — added 2026-06-14.
     "Ask Atlas about this": "Demande à Atlas",
     "Give me a quick read on my money — what stands out right now, and the one thing I should do about it?": "Donne-moi un aperçu rapide de mes finances — qu'est-ce qui ressort en ce moment, et la seule chose que je devrais faire ?",
@@ -2060,6 +2087,13 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Invite friends, get Pro": "Invita a amigos y consigue Pro",
     "You and a friend each get 14 days of Pro free when they join.": "Tú y un amigo conseguís 14 días de Pro gratis cada uno cuando se une.",
     "You've been invited 🎉": "Te han invitado 🎉",
+    // New-install invite-code entry (onboarding) — added 2026-06-16.
+    "Have an invite code?": "¿Tienes un código de invitación?",
+    "Invite code": "Código de invitación",
+    "Checking…": "Comprobando…",
+    "Invite applied — you'll both get 14 days of Pro 🎉": "Invitación aplicada: ambos obtendréis 14 días de Pro 🎉",
+    "That code isn't valid.": "Ese código no es válido.",
+    "Your invite code (enter it when you sign up):": "Tu código de invitación (introdúcelo al registrarte):",
     "Join Stash AI and you'll both get 14 days of Pro, free.": "Únete a Stash AI y ambos conseguiréis 14 días de Pro gratis.",
     "Goal smashed! 🎉": "¡Objetivo conseguido! 🎉",
     "Invite a friend to save towards a goal together — you'll both get 14 days of Pro, free.": "Invita a un amigo a ahorrar juntos para un objetivo — ambos conseguiréis 14 días de Pro gratis.",
@@ -2075,6 +2109,8 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     // Reworded daily push + ungated weekly check-in (growth plan #4) — added 2026-06-14.
     "🧠 Want today's money insight? Snap your bank app — Stash reads it in 30 seconds.": "🧠 ¿Quieres tu análisis financiero de hoy? Haz una captura de tu app del banco: Stash la lee en 30 segundos.",
     "📊 Your weekly money check-in is ready — see how this week went and plan the next.": "📊 Tu repaso financiero semanal está listo: mira cómo fue esta semana y planifica la siguiente.",
+    // App Store rating push (growth) — added 2026-06-16.
+    "⭐ Enjoying Stash AI? Help us grow with a quick App Store rating — it takes 10 seconds.": "⭐ ¿Te gusta Stash AI? Ayúdanos a crecer con una valoración rápida en la App Store — solo toma 10 segundos.",
     // "Ask Atlas about this" aha CTA + seed question (growth plan #1) — added 2026-06-14.
     "Ask Atlas about this": "Pregúntale a Atlas",
     "Give me a quick read on my money — what stands out right now, and the one thing I should do about it?": "Dame un resumen rápido de mis finanzas: ¿qué destaca ahora mismo y qué es lo único que debería hacer?",
@@ -2743,6 +2779,13 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Invite friends, get Pro": "Invita gli amici, ottieni Pro",
     "You and a friend each get 14 days of Pro free when they join.": "Tu e un amico ottenete ciascuno 14 giorni di Pro gratis quando si unisce.",
     "You've been invited 🎉": "Sei stato invitato 🎉",
+    // New-install invite-code entry (onboarding) — added 2026-06-16.
+    "Have an invite code?": "Hai un codice d'invito?",
+    "Invite code": "Codice d'invito",
+    "Checking…": "Verifica in corso…",
+    "Invite applied — you'll both get 14 days of Pro 🎉": "Invito applicato — riceverete entrambi 14 giorni di Pro 🎉",
+    "That code isn't valid.": "Questo codice non è valido.",
+    "Your invite code (enter it when you sign up):": "Il tuo codice d'invito (inseriscilo durante la registrazione):",
     "Join Stash AI and you'll both get 14 days of Pro, free.": "Unisciti a Stash AI e otterrete entrambi 14 giorni di Pro gratis.",
     "Goal smashed! 🎉": "Obiettivo raggiunto! 🎉",
     "Invite a friend to save towards a goal together — you'll both get 14 days of Pro, free.": "Invita un amico a risparmiare insieme per un obiettivo — otterrete entrambi 14 giorni di Pro gratis.",
@@ -2758,6 +2801,8 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     // Reworded daily push + ungated weekly check-in (growth plan #4) — added 2026-06-14.
     "🧠 Want today's money insight? Snap your bank app — Stash reads it in 30 seconds.": "🧠 Vuoi il tuo insight finanziario di oggi? Fotografa l'app della banca — Stash la legge in 30 secondi.",
     "📊 Your weekly money check-in is ready — see how this week went and plan the next.": "📊 Il tuo check-in finanziario settimanale è pronto — guarda com'è andata questa settimana e pianifica la prossima.",
+    // App Store rating push (growth) — added 2026-06-16.
+    "⭐ Enjoying Stash AI? Help us grow with a quick App Store rating — it takes 10 seconds.": "⭐ Ti piace Stash AI? Aiutaci a crescere con una rapida recensione sull'App Store — bastano 10 secondi.",
     // "Ask Atlas about this" aha CTA + seed question (growth plan #1) — added 2026-06-14.
     "Ask Atlas about this": "Chiedi ad Atlas",
     "Give me a quick read on my money — what stands out right now, and the one thing I should do about it?": "Dammi una rapida lettura delle mie finanze: cosa spicca in questo momento e qual è l'unica cosa che dovrei fare?",
@@ -3425,6 +3470,13 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Invite friends, get Pro": "Nodig vrienden uit, krijg Pro",
     "You and a friend each get 14 days of Pro free when they join.": "Jij en een vriend krijgen allebei 14 dagen Pro gratis wanneer hij lid wordt.",
     "You've been invited 🎉": "Je bent uitgenodigd 🎉",
+    // New-install invite-code entry (onboarding) — added 2026-06-16.
+    "Have an invite code?": "Heb je een uitnodigingscode?",
+    "Invite code": "Uitnodigingscode",
+    "Checking…": "Controleren…",
+    "Invite applied — you'll both get 14 days of Pro 🎉": "Uitnodiging toegepast — jullie krijgen allebei 14 dagen Pro 🎉",
+    "That code isn't valid.": "Deze code is ongeldig.",
+    "Your invite code (enter it when you sign up):": "Jouw uitnodigingscode (vul deze in bij het aanmelden):",
     "Join Stash AI and you'll both get 14 days of Pro, free.": "Word lid van Stash AI en jullie krijgen allebei 14 dagen Pro gratis.",
     "Goal smashed! 🎉": "Doel behaald! 🎉",
     "Invite a friend to save towards a goal together — you'll both get 14 days of Pro, free.": "Nodig een vriend uit om samen voor een doel te sparen — jullie krijgen allebei 14 dagen Pro gratis.",
@@ -3440,6 +3492,8 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     // Reworded daily push + ungated weekly check-in (growth plan #4) — added 2026-06-14.
     "🧠 Want today's money insight? Snap your bank app — Stash reads it in 30 seconds.": "🧠 Wil je je geldinzicht van vandaag? Maak een foto van je bank-app — Stash leest het in 30 seconden.",
     "📊 Your weekly money check-in is ready — see how this week went and plan the next.": "📊 Je wekelijkse geld-check-in staat klaar — bekijk hoe deze week ging en plan de volgende.",
+    // App Store rating push (growth) — added 2026-06-16.
+    "⭐ Enjoying Stash AI? Help us grow with a quick App Store rating — it takes 10 seconds.": "⭐ Vind je Stash AI leuk? Help ons groeien met een snelle App Store-beoordeling — het kost maar 10 seconden.",
     // "Ask Atlas about this" aha CTA + seed question (growth plan #1) — added 2026-06-14.
     "Ask Atlas about this": "Vraag Atlas hierover",
     "Give me a quick read on my money — what stands out right now, and the one thing I should do about it?": "Geef me een snelle blik op mijn geld — wat valt nu op, en wat is het enige dat ik zou moeten doen?",
@@ -4102,6 +4156,13 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Invite friends, get Pro": "Arkadaşlarını davet et, Pro kazan",
     "You and a friend each get 14 days of Pro free when they join.": "Arkadaşın katıldığında sen ve arkadaşın 14'er gün Pro'yu ücretsiz kazanırsınız.",
     "You've been invited 🎉": "Davet edildin 🎉",
+    // New-install invite-code entry (onboarding) — added 2026-06-16.
+    "Have an invite code?": "Davet kodun var mı?",
+    "Invite code": "Davet kodu",
+    "Checking…": "Kontrol ediliyor…",
+    "Invite applied — you'll both get 14 days of Pro 🎉": "Davet uygulandı — ikiniz de 14 gün Pro kazanıyorsunuz 🎉",
+    "That code isn't valid.": "Bu kod geçerli değil.",
+    "Your invite code (enter it when you sign up):": "Davet kodun (kaydolurken gir):",
     "Join Stash AI and you'll both get 14 days of Pro, free.": "Stash AI'ye katıl, ikiniz de 14 gün Pro'yu ücretsiz kazanın.",
     "Goal smashed! 🎉": "Hedefe ulaşıldı! 🎉",
     "Invite a friend to save towards a goal together — you'll both get 14 days of Pro, free.": "Bir arkadaşını birlikte bir hedefe birikim yapmaya davet et — ikiniz de 14 gün Pro'yu ücretsiz kazanın.",
@@ -4117,6 +4178,8 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     // Reworded daily push + ungated weekly check-in (growth plan #4) — added 2026-06-14.
     "🧠 Want today's money insight? Snap your bank app — Stash reads it in 30 seconds.": "🧠 Bugünün para içgörüsünü ister misin? Banka uygulamanın ekran görüntüsünü al — Stash 30 saniyede okur.",
     "📊 Your weekly money check-in is ready — see how this week went and plan the next.": "📊 Haftalık para değerlendirmen hazır — bu haftanın nasıl geçtiğini gör ve sonrakini planla.",
+    // App Store rating push (growth) — added 2026-06-16.
+    "⭐ Enjoying Stash AI? Help us grow with a quick App Store rating — it takes 10 seconds.": "⭐ Stash AI'yı beğendin mi? Hızlı bir App Store puanı vererek büyümemize yardım et — yalnızca 10 saniye sürer.",
     // "Ask Atlas about this" aha CTA + seed question (growth plan #1) — added 2026-06-14.
     "Ask Atlas about this": "Bunu Atlas'a sor",
     "Give me a quick read on my money — what stands out right now, and the one thing I should do about it?": "Param hakkında bana hızlı bir değerlendirme yap — şu anda ne öne çıkıyor ve yapmam gereken tek şey ne?",

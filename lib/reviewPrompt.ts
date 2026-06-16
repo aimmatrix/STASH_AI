@@ -1,12 +1,28 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as StoreReview from 'expo-store-review';
+import { Linking, Platform } from 'react-native';
 import { track } from './analytics';
 
 export type ReviewTrigger =
     | 'goal_completed'
     | 'first_payday'
     | 'first_bank_import'
-    | 'streak_7d';
+    | 'streak_7d'
+    // Fired when the user taps the one-time "leave a rating" push notification
+    // (scheduled by notificationService.scheduleAppRatingNotification). Unlike
+    // the others, this is an explicit user action, so openReviewFlow() opens the
+    // rating flow unconditionally rather than going through the maybeRequestReview
+    // gates.
+    | 'rating_push';
+
+// Apple App Store ID (matches eas.json `ascAppId`) + Android package, used to
+// build the write-a-review deep links that the rating push falls back to when
+// Apple's native in-app review sheet is unavailable (older OS, sideloaded build,
+// or iOS having already shown it the max number of times this year).
+const APP_STORE_ID = '6760971684';
+const ANDROID_PACKAGE = 'com.ammadd04.stashai';
+const IOS_REVIEW_URL = `https://apps.apple.com/app/id${APP_STORE_ID}?action=write-review`;
+const ANDROID_REVIEW_URL = `https://play.google.com/store/apps/details?id=${ANDROID_PACKAGE}`;
 
 const LAST_PROMPT_KEY = '@stashai:review_last_prompt_at';
 const ACTED_KEY = '@stashai:review_acted';
@@ -145,6 +161,85 @@ export async function maybeRequestReview(trigger: ReviewTrigger): Promise<void> 
         track('review_prompt_requested', { trigger });
     } catch {
         // analytics never crashes
+    }
+}
+
+function storeReviewUrl(): string {
+    return Platform.OS === 'android' ? ANDROID_REVIEW_URL : IOS_REVIEW_URL;
+}
+
+/**
+ * Open the rating flow in response to an EXPLICIT user action — tapping the
+ * one-time "leave a rating" push notification. Tries Apple's native in-app
+ * review sheet first (smoothest; keeps the user in the app); if that's
+ * unavailable, falls back to opening the store's write-a-review page directly
+ * so the tap is never a dead end (the product decision for this push).
+ *
+ * Records the prompt timestamp + marks the `rating_push` trigger as seen so the
+ * in-app positive-moment dialog (maybeRequestReview) won't ALSO ask inside the
+ * same 90-day window. Because the user opted in by tapping, this intentionally
+ * does NOT run the maybeRequestReview gates — it always opens something.
+ */
+export async function openReviewFlow(): Promise<void> {
+    let opened = false;
+    try {
+        if (await StoreReview.isAvailableAsync()) {
+            await StoreReview.requestReview();
+            opened = true;
+        }
+    } catch {
+        opened = false;
+    }
+
+    if (!opened) {
+        try {
+            await Linking.openURL(storeReviewUrl());
+            opened = true;
+        } catch {
+            // Could not open the store page either — nothing else to try.
+        }
+    }
+
+    try {
+        await Promise.all([
+            AsyncStorage.setItem(LAST_PROMPT_KEY, String(Date.now())),
+            addSeenTrigger('rating_push'),
+        ]);
+    } catch {
+        // best effort — don't undo the prompt
+    }
+
+    try {
+        track('review_prompt_requested', { trigger: 'rating_push', via: opened ? 'native_or_store' : 'failed' });
+    } catch {
+        // analytics never crashes
+    }
+}
+
+/**
+ * Whether the one-time App Store rating push should be SCHEDULED. Returns false
+ * if the user already acted, we already asked within the last 90 days, or any
+ * review prompt (in-app dialog or push) has already been shown — so the push and
+ * the positive-moment dialog never double-ask the same user.
+ *
+ * On any storage error we return false: under-asking is safer than spamming.
+ */
+export async function shouldScheduleRatingPush(): Promise<boolean> {
+    try {
+        const [acted, lastPrompt] = await Promise.all([
+            AsyncStorage.getItem(ACTED_KEY),
+            AsyncStorage.getItem(LAST_PROMPT_KEY),
+        ]);
+        if (acted === '1') return false;
+        if (lastPrompt) {
+            const last = Number(lastPrompt);
+            if (!Number.isNaN(last) && Date.now() - last < NINETY_DAYS_MS) return false;
+        }
+        const seen = await getSeenTriggers();
+        if (seen.size > 0) return false;
+        return true;
+    } catch {
+        return false;
     }
 }
 

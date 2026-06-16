@@ -3,6 +3,7 @@ import * as Notifications from 'expo-notifications';
 import { Platform } from 'react-native';
 import { supabase } from './supabase';
 import { translateUiString } from './i18n/translationStore';
+import { shouldScheduleRatingPush } from './reviewPrompt';
 
 // Expo project ID (from app.json extra.eas.projectId)
 const EXPO_PROJECT_ID = '5c01fc7b-8dd4-4ca5-8a23-75d5762ec940';
@@ -19,6 +20,7 @@ const ID = {
     WEEKLY_SUMMARY: 'weekly_summary',
     PAYDAY: 'payday_notification',
     TRIAL_ENDING: 'trial_ending',
+    RATING_PROMPT: 'rating_prompt',
     goal: (id: string) => `goal_reached_${id}`,
     budgetWarning: (cat: string) => `budget_warning_${cat.toLowerCase().replace(/\s+/g, '_')}`,
     bankTx: (txId: string) => `bank_tx_${txId}`,
@@ -531,6 +533,86 @@ export async function scheduleTrialEndingReminder(opts?: { trialDays?: number | 
 export async function cancelTrialEndingReminder(): Promise<void> {
     try {
         await Notifications.cancelScheduledNotificationAsync(ID.TRIAL_ENDING);
+    } catch {
+        // already cancelled or never scheduled
+    }
+}
+
+// ─── App Store Rating Push (one-time) ────────────────────────────────────────
+
+const RATING_PUSH_SCHEDULED_KEY = '@stashai:rating_push_scheduled';
+const THREE_DAYS_MS = 3 * 24 * 60 * 60 * 1000;
+
+/**
+ * Schedule the one-time "help us with an App Store rating" push.
+ *
+ * Fires ~3 days after signup, in daytime hours. The CALLER decides engagement
+ * (e.g. the user has logged a few transactions) before calling this. Tapping it
+ * opens the rating flow — Apple's native review sheet first, falling back to the
+ * store page — via the `action: 'rate_app'` tap router in app/_layout.tsx.
+ *
+ * Strictly once per install: an AsyncStorage flag guards against re-scheduling
+ * across launches, and shouldScheduleRatingPush() suppresses it entirely if any
+ * review prompt (push OR in-app dialog) was already shown — or the user already
+ * rated — so the push and the positive-moment dialog never double-ask.
+ *
+ * No-ops silently without notification permission.
+ *
+ * @param installedAtMs epoch ms of account creation (user.created_at).
+ */
+export async function scheduleAppRatingNotification(installedAtMs: number): Promise<void> {
+    try {
+        if (!(await hasPermission())) return;
+
+        // Once-per-install guard.
+        const already = await AsyncStorage.getItem(RATING_PUSH_SCHEDULED_KEY);
+        if (already === '1') return;
+
+        // Suppress if a review prompt was already shown / the user already rated,
+        // so the push and the in-app positive-moment dialog never double-ask.
+        if (!(await shouldScheduleRatingPush())) return;
+
+        // Fire ~3 days after signup, but never in the past and never sooner than
+        // a short delay from now (so it lands as a re-engagement ping, not mid-
+        // session). Snap odd hours into a daytime window so we never ping at 3am.
+        const earliest = installedAtMs + THREE_DAYS_MS;
+        const fire = new Date(Math.max(Date.now() + 30 * 60 * 1000, earliest));
+        const hour = fire.getHours();
+        if (hour < 9 || hour >= 21) {
+            fire.setHours(11, 0, 0, 0);
+            if (fire.getTime() <= Date.now()) {
+                fire.setDate(fire.getDate() + 1);
+                fire.setHours(11, 0, 0, 0);
+            }
+        }
+
+        await Notifications.scheduleNotificationAsync({
+            identifier: ID.RATING_PROMPT,
+            content: {
+                title: 'Stash AI',
+                body: translateUiString('⭐ Enjoying Stash AI? Help us grow with a quick App Store rating — it takes 10 seconds.'),
+                sound: 'default',
+                // Tap routes to openReviewFlow via the `rate_app` handler in app/_layout.tsx.
+                data: { action: 'rate_app' },
+                ...(Platform.OS === 'android' ? { color: '#10B981' } : {}),
+            },
+            trigger: {
+                type: Notifications.SchedulableTriggerInputTypes.DATE,
+                date: fire,
+            },
+        });
+
+        await AsyncStorage.setItem(RATING_PUSH_SCHEDULED_KEY, '1');
+        if (__DEV__) console.log(`[Notifications] App rating push scheduled for ${fire.toString()}.`);
+    } catch (err) {
+        if (__DEV__) console.log('[Notifications] App rating push schedule error:', err);
+    }
+}
+
+/** Cancel the pending App Store rating push (e.g. after the user rates). */
+export async function cancelAppRatingNotification(): Promise<void> {
+    try {
+        await Notifications.cancelScheduledNotificationAsync(ID.RATING_PROMPT);
     } catch {
         // already cancelled or never scheduled
     }

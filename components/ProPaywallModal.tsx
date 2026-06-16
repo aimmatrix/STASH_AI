@@ -86,6 +86,10 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
             } else {
                 fetchOfferings();
             }
+        } else {
+            // Defensive: never carry a stuck "purchasing" spinner into the next
+            // open if the modal was dismissed mid-purchase.
+            setIsPurchasing(false);
         }
     // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [visible]);

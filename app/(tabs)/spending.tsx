@@ -840,6 +840,10 @@ const styles = StyleSheet.create({
         paddingHorizontal: 12,
         paddingVertical: 16,
         fontFamily: 'Inter_400Regular',
+        // BottomSheetTextInput bypasses our TextInput wrapper, so pin
+        // letterSpacing here too (Fabric placeholder-spacing bug — see
+        // components/TextInput.tsx).
+        letterSpacing: 0,
         backgroundColor: 'transparent',
     },
     sheetButtonRow: {

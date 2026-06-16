@@ -60,7 +60,7 @@ import { AnimatedSplashScreen, SPLASH_TOTAL_MS } from '../components/AnimatedSpl
 import { BiometricVault } from '../components/BiometricVault';
 import { QuickExpenseModal } from '../components/QuickExpenseModal';
 import { QuickSubscriptionModal } from '../components/QuickSubscriptionModal';
-import { scheduleWeeklySummaryNotification } from '../lib/notificationService';
+import { scheduleAppRatingNotification, scheduleWeeklySummaryNotification } from '../lib/notificationService';
 import { runEnvCheck } from '../lib/envCheck';
 import { ErrorBoundary } from '../components/ErrorBoundary';
 import { OfflineBanner } from '../components/OfflineBanner';
@@ -76,7 +76,7 @@ import { RegionProvider } from '../context/RegionProvider';
 import { startShakeDetector, stopShakeDetector, onShake } from '../lib/shakeDetector';
 import { getShakeEnabled, onShakeEnabledChange } from '../lib/shakePrefs';
 import { startAutoSync } from '../lib/offlineQueue';
-import { maybeRequestReview } from '../lib/reviewPrompt';
+import { maybeRequestReview, openReviewFlow } from '../lib/reviewPrompt';
 import { redeemPendingReferral, captureReferralFromDeepLink } from '../lib/referral';
 import { supabase } from '../lib/supabase';
 import { getSubscriptionStatus } from '../lib/subscription';
@@ -396,6 +396,37 @@ function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
     })();
   }, [user]);
 
+  // One-time App Store rating PUSH (growth): schedules a single "leave us a
+  // rating ⭐" notification ~3 days after signup, but only for ENGAGED users
+  // (≥3 logged transactions). scheduleAppRatingNotification dedupes per-install
+  // and defers to reviewPrompt's shared gating, so it never double-asks anyone
+  // who already saw the in-app review dialog or rated. Mirrors the streak_7d
+  // guard above; the tap routes to openReviewFlow via `action: 'rate_app'`.
+  const ratingPushCheckedRef = useRef(false);
+  useEffect(() => {
+    if (!user || ratingPushCheckedRef.current) return;
+    ratingPushCheckedRef.current = true;
+
+    const installedAt = user.created_at ? new Date(user.created_at).getTime() : 0;
+    if (!installedAt) return;
+    const ageDays = (Date.now() - installedAt) / (24 * 60 * 60 * 1000);
+    if (ageDays < 3) return; // wait until ~day 3 — fire on the first engaged session after
+
+    (async () => {
+      try {
+        const { count } = await supabase
+          .from('transactions')
+          .select('id', { count: 'exact', head: true })
+          .eq('user_id', user.id);
+        if ((count ?? 0) >= 3) {
+          await scheduleAppRatingNotification(installedAt);
+        }
+      } catch {
+        // best effort — never crash the launch path
+      }
+    })();
+  }, [user]);
+
   // Local weekly-summary notification now covers STEADY-STATE only (account
   // older than 15 days). The server lifecycle drip (lifecycle-push d6_checkin)
   // owns the week-1 "weekly money check-in", so gating here prevents a
@@ -471,6 +502,8 @@ function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
           openQuickExpense();
         } else if (data?.action === 'scan_expenses') {
           navigateToScanExpenses();
+        } else if (data?.action === 'rate_app') {
+          void openReviewFlow();
         }
       }).catch(() => {});
     } catch {
@@ -487,6 +520,10 @@ function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
         } else if (data?.action === 'weekly_summary') {
           // Signal the dashboard to open the weekly recap modal
           AsyncStorage.setItem('pending_weekly_recap_open', '1').catch(() => {});
+        } else if (data?.action === 'rate_app') {
+          // One-time App Store rating push — open the rating flow (native sheet,
+          // falling back to the store page).
+          void openReviewFlow();
         } else {
           // Typed `data.type` notifications (push, sent from edge functions).
           // See `NotificationData` union: card_due, large_transaction, goal_payout, ...

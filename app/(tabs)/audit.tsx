@@ -213,7 +213,7 @@ export default function AuditScreen() {
 
     if (loading) {
         return (
-            <SafeAreaView style={styles.container}>
+            <SafeAreaView style={styles.container} edges={['bottom']}>
                 <View style={styles.header}>
                     <FileText color="#10B981" size={24} />
                     <Text style={styles.headerTitle}>Strategic Audit</Text>
@@ -229,7 +229,7 @@ export default function AuditScreen() {
     }
 
     return (
-        <SafeAreaView style={styles.container}>
+        <SafeAreaView style={styles.container} edges={['bottom']}>
             <ScrollView contentContainerStyle={styles.content}>
                 <View style={styles.header}>
                     <FileText color="#10B981" size={24} />

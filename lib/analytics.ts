@@ -165,6 +165,11 @@ export const Analytics = {
     track('referral_redeemed', props),
   referralRedeemFailed: (props: { reason: string }) =>
     track('referral_redeem_failed', props),
+  // `referral_code_entered` fires when a user types an invite code into the
+  // onboarding field (the new-install attribution path); `valid` flags whether
+  // it resolved to a real, non-self referrer.
+  referralCodeEntered: (props: { valid: boolean }) =>
+    track('referral_code_entered', props),
 
   // Lifecycle drip (growth plan §6) — added 2026-06-15. The server-driven
   // D0–D14 push/email sequence (lifecycle-push edge function) can't reach the

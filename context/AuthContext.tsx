@@ -7,6 +7,7 @@ import { Session, User } from '@supabase/supabase-js';
 import { useRootNavigationState, useRouter, useSegments } from 'expo-router';
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { supabase } from '../lib/supabase';
+import { isPasswordRecoveryInProgress, consumeRecoveryPendingMarker } from '../lib/recoveryFlow';
 import { initRevenueCat, logOutRevenueCat, resetProSyncState } from '../lib/subscription';
 import { registerPushToken } from '../lib/notificationService';
 import { posthog } from '../lib/posthog';
@@ -248,6 +249,21 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             if (!active) return;
 
             const nextUser = nextSession?.user ?? null;
+
+            // PASSWORD-RECOVERY GUARD: verifyOtp({type:'recovery'}) and the
+            // deep-link setSession() establish a real session that fires this
+            // listener. While an in-app reset is in flight, that session must
+            // live ONLY on the Supabase client (so updateUser can set the new
+            // password) — adopting it as the app `user` would (1) flip
+            // RootLayoutNav's BiometricVault wrapper and remount the navigator,
+            // snapping the reset wizard back to its email step, and (2) let the
+            // lingering session bypass login straight into /(tabs). The reset
+            // screens drive their own UI and sign this session out when the flow
+            // ends or is abandoned. See lib/recoveryFlow + (auth)/forgot-password.
+            if (nextUser && isPasswordRecoveryInProgress()) {
+                return;
+            }
+
             setSession(nextSession);
             setUser(nextUser);
             setSessionCheckTimedOut(!!options.timedOut);
@@ -307,37 +323,73 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             await applySession(result, { waitForProfile: true });
         };
 
-        checkSession().catch((err) => {
-            if (authEventSeen) return;
-            console.warn('[Auth] Session bootstrap failed:', err);
-            applySession(null, { timedOut: true }).catch(() => {});
-        });
+        let subscription: { unsubscribe: () => void } | null = null;
 
-        // Listen for auth changes.
-        const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
-            authEventSeen = true;
-
-            if (_event === 'SIGNED_OUT') {
-                try {
-                    posthog.reset();
-                } catch {
-                    // Analytics must not block auth state cleanup.
+        const boot = async () => {
+            // PURGE-BEFORE-WIRE: a password-recovery flow that was force-quit
+            // mid-way (after verifyOtp/setSession persisted a RECOVERY session but
+            // before the new password was saved) leaves that session in SecureStore.
+            // The in-memory guard does not survive a process kill, but the durable
+            // marker does. supabase-js's _recoverAndRefresh delivers the restored
+            // session to onAuthStateChange BEFORE getSession() resolves, so we MUST
+            // purge the dangling recovery session BEFORE registering the listener —
+            // otherwise the first INITIAL_SESSION/SIGNED_IN event would adopt it as
+            // a login (the auth-bypass) before any post-getSession check could run.
+            // consumeRecoveryPendingMarker always clears the marker, so a stale one
+            // can never poison a later normal login. See lib/recoveryFlow.
+            try {
+                const recoveryPending = await consumeRecoveryPendingMarker();
+                if (recoveryPending) {
+                    console.warn('[Auth] Discarding a recovery session left by an interrupted password reset.');
+                    // scope:'local' drops the persisted session WITHOUT a /logout
+                    // network round-trip — so this purge can't hang the startup
+                    // loader, and (unlike a timed-out global signOut) the local
+                    // session is guaranteed removed before the listener registers.
+                    await supabase.auth.signOut({ scope: 'local' }).catch(() => {});
                 }
-                try {
-                    resetProSyncState();
-                } catch {
-                    // Non-critical local cache cleanup.
-                }
+            } catch {
+                // Best effort — never block startup on the marker check.
             }
+            if (!active) return;
 
-            applySession(session).catch((err) => {
-                console.warn('[Auth] Failed to apply auth state change:', err);
+            checkSession().catch((err) => {
+                if (authEventSeen) return;
+                console.warn('[Auth] Session bootstrap failed:', err);
+                applySession(null, { timedOut: true }).catch(() => {});
             });
-        });
+
+            // Listen for auth changes — registered only AFTER the purge above so a
+            // dangling recovery session can never be observed/adopted.
+            const { data } = supabase.auth.onAuthStateChange((_event, session) => {
+                authEventSeen = true;
+
+                if (_event === 'SIGNED_OUT') {
+                    try {
+                        posthog.reset();
+                    } catch {
+                        // Analytics must not block auth state cleanup.
+                    }
+                    try {
+                        resetProSyncState();
+                    } catch {
+                        // Non-critical local cache cleanup.
+                    }
+                }
+
+                applySession(session).catch((err) => {
+                    console.warn('[Auth] Failed to apply auth state change:', err);
+                });
+            });
+            subscription = data.subscription;
+            // If the effect was torn down during the async purge, unsubscribe now.
+            if (!active) subscription.unsubscribe();
+        };
+
+        boot();
 
         return () => {
             active = false;
-            subscription.unsubscribe();
+            if (subscription) subscription.unsubscribe();
         };
     }, [fetchProfileStatus, retryTick]);
 
