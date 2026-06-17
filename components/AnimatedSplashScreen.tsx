@@ -83,7 +83,9 @@ function box(cx: number, cy: number, w: number, h: number) {
   };
 }
 
-const SPEED = 1; // global timing multiplier (e.g. 0.8 = ~20% snappier)
+const SPEED = 0.8; // global timing multiplier (0.8 = ~20% snappier). Trimmed
+// from 1 → 0.8 so the brand beat lands in ~3.2s instead of ~4s on every cold
+// start — the choreography scales in sync since every timing flows through ms().
 const ms = (t: number) => t * SPEED;
 const INTRO_MS = 350; // opening beat of navy before the bill floats in
 /** Total splash runtime — exported so app/_layout.tsx can size its fallback. */

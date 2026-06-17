@@ -10,7 +10,7 @@ import { Stack, router, useGlobalSearchParams, usePathname, type Href } from 'ex
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Linking, Modal, Platform, View } from 'react-native';
+import { ActivityIndicator, Image, Linking, Modal, Platform, View } from 'react-native';
 import { UsernameForm } from '../components/UsernameGate';
 import { InvitesBanner } from '../components/InvitesBanner';
 import { PENDING_INVITE_KEY } from './join-goal/[code]';
@@ -589,9 +589,17 @@ function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
   }, [user]);
 
   if (isLoading) {
+    // Branded loading state. Continues the splash's final frame (the Stash mark
+    // on navy) instead of cutting to a bare spinner, so the handoff reads as
+    // intentional when auth restore runs long on a cold/slow start.
     return (
       <View style={{ flex: 1, backgroundColor: '#111827', alignItems: 'center', justifyContent: 'center' }}>
-        <ActivityIndicator size="large" color="#10B981" />
+        <Image
+          source={require('../assets/images/icon.png')}
+          style={{ width: 88, height: 88, borderRadius: 20, marginBottom: 28 }}
+          resizeMode="contain"
+        />
+        <ActivityIndicator size="small" color="#10B981" />
       </View>
     );
   }
