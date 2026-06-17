@@ -6,7 +6,7 @@ import { Pressable } from './Pressable';
 import { Text } from './Text';
 import { PACKAGE_TYPE, PurchasesPackage } from 'react-native-purchases';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { getCurrentOffering, isExpoGo, purchasePackage, restorePurchases } from '../lib/subscription';
+import { getCurrentOffering, hasEverSubscribed, isExpoGo, purchasePackage, restorePurchases } from '../lib/subscription';
 import { Analytics } from '../lib/analytics';
 import { scheduleTrialEndingReminder } from '../lib/notificationService';
 import { LEGAL_URLS } from '../constants/Legal';
@@ -37,6 +37,9 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
     const [packages, setPackages] = useState<PurchasesPackage[]>([]);
     const [selectedPkg, setSelectedPkg] = useState<PurchasesPackage | null>(null);
     const [offeringsError, setOfferingsError] = useState(false);
+    // First-purchase ("welcome") offer gating: only show new-customer framing to
+    // users who have never subscribed. null = unknown (don't show yet).
+    const [firstTimeBuyer, setFirstTimeBuyer] = useState<boolean | null>(null);
     // The RevenueCat offering identifier actually served to this user (the A/B
     // arm, e.g. 'default' vs 'default_redesign'). Captured so paywall_viewed and
     // the conversion events carry it — making the RC paywall experiment
@@ -77,6 +80,13 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
     useEffect(() => {
         if (visible) {
             viewedRef.current = false;
+            // Resolve new-customer status for the welcome offer (best-effort).
+            setFirstTimeBuyer(null);
+            if (isExpoGo) {
+                setFirstTimeBuyer(true); // let the offer render in the simulator for QA
+            } else {
+                hasEverSubscribed().then((ever) => setFirstTimeBuyer(!ever)).catch(() => setFirstTimeBuyer(false));
+            }
             // Centralised paywall_viewed: fired with { trigger, arm } once the
             // offering loads (see fetchOfferings). In Expo Go / the simulator
             // there are no offerings, so fire immediately with no arm so the
@@ -135,6 +145,28 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
         if (monthlyAnnualised <= 0) return null;
         return Math.round((1 - annualPrice / monthlyAnnualised) * 100);
     })();
+
+    // First-purchase ("welcome") offer. Surfaces the strongest *real* deal a
+    // brand-new customer can get, data-driven so it auto-upgrades if a true
+    // App Store introductory PRICE discount is configured later:
+    //   1. a paid introductory price (introPrice.price > 0) → "% off first payment"
+    //   2. otherwise the annual saving vs monthly → "save % with yearly"
+    // Shown only to never-subscribed users (firstTimeBuyer === true).
+    const firstPurchaseOffer = (() => {
+        for (const p of packages) {
+            const ip = p.product.introPrice;
+            if (ip && ip.price > 0 && p.product.price > 0) {
+                const pct = Math.round((1 - ip.price / p.product.price) * 100);
+                if (pct > 0) return { kind: 'discount' as const, pct, pkg: p };
+            }
+        }
+        const annual = packages.find(p => p.packageType === PACKAGE_TYPE.ANNUAL);
+        if (annual && savingsPercent && savingsPercent > 0) {
+            return { kind: 'annual' as const, pct: savingsPercent, pkg: annual };
+        }
+        return null;
+    })();
+    const showWelcomeOffer = firstTimeBuyer === true && !!firstPurchaseOffer;
 
     const handleSubscribe = async () => {
         setIsPurchasing(true);
@@ -256,6 +288,23 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
 
                         <Text style={styles.heading}>{variant === 'warm' ? 'Want this every day?' : 'Unlock Stash Pro'}</Text>
                         <Text style={styles.subtitle}>{variant === 'warm' ? 'Keep your personal AI money team in your pocket.' : 'Your personal AI financial team.'}</Text>
+
+                        {/* ── First-purchase welcome offer (new customers only) ── */}
+                        {showWelcomeOffer && firstPurchaseOffer && (
+                            <Pressable
+                                style={styles.welcomeOffer}
+                                onPress={() => setSelectedPkg(firstPurchaseOffer.pkg)}
+                                accessibilityRole="button"
+                                accessibilityLabel="Apply welcome offer"
+                            >
+                                <Text style={styles.welcomeOfferBadge}>✦ WELCOME OFFER</Text>
+                                <Text style={styles.welcomeOfferText}>
+                                    {firstPurchaseOffer.kind === 'discount'
+                                        ? `${firstPurchaseOffer.pct}% off your first payment — new customers only.`
+                                        : `Save ${firstPurchaseOffer.pct}% on your first year. Start free, cancel anytime.`}
+                                </Text>
+                            </Pressable>
+                        )}
 
                         {/* ── Feature list ───────────────────────────────── */}
                         <View style={styles.featureList}>
@@ -459,6 +508,34 @@ const styles = StyleSheet.create({
         fontFamily: 'Inter_400Regular',
         textAlign: 'center',
         marginBottom: 40,
+    },
+
+    // First-purchase welcome offer
+    welcomeOffer: {
+        alignSelf: 'stretch',
+        backgroundColor: 'rgba(16,185,129,0.10)',
+        borderWidth: 1,
+        borderColor: 'rgba(16,185,129,0.40)',
+        borderRadius: 16,
+        paddingVertical: 14,
+        paddingHorizontal: 16,
+        marginTop: -24,
+        marginBottom: 32,
+        gap: 6,
+    },
+    welcomeOfferBadge: {
+        fontSize: 11,
+        fontWeight: '800',
+        color: '#10B981',
+        fontFamily: 'Inter_700Bold',
+        letterSpacing: 1,
+    },
+    welcomeOfferText: {
+        fontSize: 14,
+        color: '#E5E7EB',
+        fontFamily: 'Inter_600SemiBold',
+        fontWeight: '600',
+        lineHeight: 20,
     },
 
     // Features

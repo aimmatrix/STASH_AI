@@ -374,6 +374,26 @@ export async function getCurrentOffering(): Promise<PurchasesOffering | null> {
   }
 }
 
+/**
+ * True if this RevenueCat customer has EVER purchased / held an entitlement —
+ * used to gate the first-purchase "welcome offer" treatment on the paywall.
+ * A never-purchased user has no purchased product identifiers and no
+ * entitlement history (active or expired). Fails CLOSED (returns true =
+ * "not a first-timer", so the welcome offer hides) on any uncertainty, so we
+ * never wrongly imply a new-customer discount to an existing/returning buyer.
+ */
+export async function hasEverSubscribed(): Promise<boolean> {
+  if (isExpoGo) return true;
+  try {
+    const info = await withTimeout(Purchases.getCustomerInfo(), SYNC_NETWORK_TIMEOUT_MS, 'RC customerInfo');
+    const purchased = info.allPurchasedProductIdentifiers?.length ?? 0;
+    const everEntitled = Object.keys(info.entitlements.all ?? {}).length;
+    return purchased > 0 || everEntitled > 0;
+  } catch {
+    return true; // unknown → treat as returning buyer (hide the new-customer offer)
+  }
+}
+
 // ─── Purchase ────────────────────────────────────────────────────────────────
 
 export async function purchasePackage(pkg: PurchasesPackage): Promise<{
