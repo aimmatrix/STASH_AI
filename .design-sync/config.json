@@ -1,0 +1,25 @@
+{
+  "projectId": "6045f9df-cbdd-4f56-a711-4ad37a655ec7",
+  "shape": "package",
+  "pkg": "stash-rnw",
+  "globalName": "StashRN",
+  "buildCmd": "node .design-sync/rnw/build.mjs",
+  "tsconfig": "tsconfig.json",
+  "guidelinesGlob": [],
+  "componentSrcMap": {
+    "Skeleton": "components/Skeleton.tsx",
+    "HiddenAmount": "components/HiddenAmount.tsx",
+    "VerifiedBadge": "components/VerifiedBadge.tsx",
+    "ProBadge": "components/ProBadge.tsx",
+    "GoalCard": "components/GoalCard.tsx",
+    "MonoText": "components/StyledText.tsx"
+  },
+  "dtsPropsFor": {
+    "Skeleton": "/** Width in px or % string. */ width?: number | string; /** Height in px or % string. */ height?: number | string; /** Corner radius in px. */ radius?: number; /** Use the dimmer fill (for secondary lines). */ dim?: boolean; style?: any;",
+    "HiddenAmount": "/** ISO currency code; its symbol stays visible. */ currencyCode: string; /** 'hero' next to the big dashboard amount, 'inline' inside small pills. */ variant?: 'hero' | 'inline';",
+    "VerifiedBadge": "/** Official/verified account. Renders nothing when false/null. */ isVerified?: boolean | null; /** 'sm' inline next to a name, 'md' for headers/cards. */ size?: 'sm' | 'md'; /** Pill label. Defaults to 'FOUNDER'; pass 'TEAM' for staff. */ label?: string; style?: any;",
+    "ProBadge": "/** Pro subscriber. Renders nothing when false/null. */ isPro?: boolean | null; /** 'sm' inline next to a name, 'md' for headers/cards. */ size?: 'sm' | 'md'; /** false = static, non-tappable pill. Defaults to true. */ interactive?: boolean; style?: any;",
+    "GoalCard": "id?: string; /** Goal name shown as the title. */ name: string; /** Amount saved so far. */ current_amount: number; /** The funding cap / target. */ cap_amount: number; /** 'capped_savings' renders the vault layout; anything else renders the standard progress card. */ type: 'capped_savings' | 'sinking_fund' | 'debt_payoff' | string;",
+    "MonoText": "/** Monospace (SpaceMono) text — used for amounts, codes, IDs. */ children?: React.ReactNode; /** numberOfLines, color, fontSize, etc. via react-native TextProps. */ style?: any; numberOfLines?: number;"
+  }
+}
