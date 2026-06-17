@@ -38,6 +38,11 @@ export const NUDGE_KEYS = {
     // only ever sees one warm paywall — whichever value moment lands first wins,
     // and it never nags again.
     valueMomentPaywall: 'valueMomentPaywall',
+    // First-run "First Wins" checklist (the dashboard getting-started card that
+    // replaced the passive 5-slide tutorial). Retires once all three wins are
+    // done (or the returning user already had them) so it never re-appears.
+    // "Reset feature tips" re-arms it via resetAllNudges.
+    firstWinsV1: 'firstWinsV1',
 } as const;
 
 export type NudgeKey = typeof NUDGE_KEYS[keyof typeof NUDGE_KEYS];

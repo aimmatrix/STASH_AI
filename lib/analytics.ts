@@ -106,6 +106,21 @@ export const Analytics = {
   solonFreeCallOffered: () => track('solon_free_call_offered'),
   solonFreeCallTaken: () => track('solon_free_call_taken'),
 
+  // First-run "First Wins" — the cinematic hero + persistent 3-win checklist
+  // that replaced the passive 5-slide dashboard tutorial (which everyone
+  // skipped). The funnel hero_shown → hero_completed → card_shown →
+  // row_completed(read) → first_wins_completed measures whether the new
+  // first-run actually drives session-1 activation. Added 2026-06-17.
+  firstRunHeroShown: () => track('first_run_hero_shown'),
+  firstRunHeroCompleted: () => track('first_run_hero_completed'),
+  firstWinsCardShown: (props: { initial_progress: number }) =>
+    track('first_wins_card_shown', props),
+  firstWinsRowTapped: (props: { row: 'read' | 'expense' }) =>
+    track('first_wins_row_tapped', props),
+  firstWinsRowCompleted: (props: { row: 'read' | 'expense' | 'account' }) =>
+    track('first_wins_row_completed', props),
+  firstWinsCompleted: () => track('first_wins_completed'),
+
   // Unified Coach front door — the Chat tab now leads with ONE coach offering
   // two actions (Message → Atlas text, Call → Solon voice) instead of three
   // co-equal "strangers" (Atlas/Solon/Simulator). This was the clearest
