@@ -106,6 +106,15 @@ export const Analytics = {
   solonFreeCallOffered: () => track('solon_free_call_offered'),
   solonFreeCallTaken: () => track('solon_free_call_taken'),
 
+  // Unified Coach front door — the Chat tab now leads with ONE coach offering
+  // two actions (Message → Atlas text, Call → Solon voice) instead of three
+  // co-equal "strangers" (Atlas/Solon/Simulator). This was the clearest
+  // activation-path confusion: new users couldn't tell who to talk to. The
+  // tapped events let us see which door new users actually pick. Added
+  // 2026-06-17.
+  coachMessageTapped: () => track('coach_message_tapped'),
+  coachCallTapped: () => track('coach_call_tapped'),
+
   // Monetisation
   // `trigger` = what surfaced the paywall (e.g. 'atlas_limit', 'value_moment',
   // 'upgrade'). `arm` = the RevenueCat offering identifier served to the user
