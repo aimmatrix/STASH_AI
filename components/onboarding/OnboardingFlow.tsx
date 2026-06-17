@@ -497,6 +497,12 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
     const [smartImportProRefreshKey, setSmartImportProRefreshKey] = useState(0);
     const SMART_IMPORT_MAX_FILES = 3;
     const [isNavigating, setIsNavigating] = useState(false);
+    // Keyboard height so the footer (Back/Next) rides ABOVE the keyboard on
+    // text steps instead of hiding behind it. Previously the footer was pinned
+    // at bottom:0 outside the KeyboardAvoidingView, so on the identity/age/
+    // income steps the keyboard covered the Next button — users tapped it,
+    // nothing happened, and they "kept tapping around". (bug: blocked Next.)
+    const [keyboardHeight, setKeyboardHeight] = useState(0);
     // Track which income field is currently focused so we show raw vs. formatted value
     const [focusedIncomeField, setFocusedIncomeField] = useState<'monthly_income' | 'current_balance' | null>(null);
 
@@ -510,6 +516,39 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
     const autoAdvanceTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
     useEffect(() => () => {
         if (autoAdvanceTimer.current) clearTimeout(autoAdvanceTimer.current);
+    }, []);
+
+    // Lift the footer above the keyboard. iOS reports the keyboard frame via the
+    // *Will* events (fire in step with the keyboard slide); LayoutAnimation maps
+    // the move onto the keyboard's own easing/duration so the Next button glides
+    // up with the keyboard rather than snapping.
+    useEffect(() => {
+        const showEvt = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
+        const hideEvt = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
+        const onShow = (e: any) => {
+            const h = e?.endCoordinates?.height ?? 0;
+            const duration = e?.duration ?? 250;
+            if (Platform.OS === 'ios') {
+                LayoutAnimation.configureNext({
+                    duration,
+                    update: { type: LayoutAnimation.Types.keyboard },
+                });
+            }
+            setKeyboardHeight(h);
+        };
+        const onHide = (e: any) => {
+            const duration = e?.duration ?? 200;
+            if (Platform.OS === 'ios') {
+                LayoutAnimation.configureNext({
+                    duration,
+                    update: { type: LayoutAnimation.Types.keyboard },
+                });
+            }
+            setKeyboardHeight(0);
+        };
+        const showSub = Keyboard.addListener(showEvt, onShow);
+        const hideSub = Keyboard.addListener(hideEvt, onHide);
+        return () => { showSub.remove(); hideSub.remove(); };
     }, []);
 
     // Update progress bar
@@ -2160,13 +2199,15 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                 </ScrollView>
                 </KeyboardAvoidingView>
 
-                {/* Footer Actions — fixed at bottom, never pushed by keyboard */}
+                {/* Footer Actions — rides ABOVE the keyboard on text steps so the
+                    Next button is always reachable (was pinned at bottom:0 and got
+                    covered by the keyboard). */}
                 <View style={[styles.footer, {
                     position: 'absolute',
-                    bottom: 0,
+                    bottom: keyboardHeight,
                     left: 0,
                     right: 0,
-                    paddingBottom: insets.bottom + 20,
+                    paddingBottom: keyboardHeight > 0 ? 14 : insets.bottom + 20,
                     backgroundColor: '#111827',
                 }]}>
                     {!analyzing && ( // Hide back button during analysis
@@ -2179,6 +2220,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                             ]}
                             onPress={handleBack}
                             disabled={currentStepIndex === 0 && step === 'form'}
+                            hitSlop={12}
                          accessibilityRole="button" accessibilityLabel="Go back to previous step">
                             <ChevronLeft size={24} color="#10B981" />
                         </Pressable>
@@ -2195,6 +2237,9 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                             ]}
                             onPress={step === 'form' ? handleNext : handleFinalSave}
                             disabled={(step === 'form' && !isStepValid()) || loading || isNavigating}
+                            hitSlop={12}
+                            accessibilityRole="button"
+                            accessibilityLabel={step === 'plan' ? 'Save plan' : 'Continue to next step'}
                         >
                             {loading ? (
                                 <ActivityIndicator color="#000" />
