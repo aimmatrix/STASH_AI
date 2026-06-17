@@ -24,6 +24,7 @@ import { NEW_CONVERSATION_INACTIVITY_MS, shouldResumeConversation } from '../../
 import { AtlasResponse, getAtlasResponse } from '../../lib/gemini_v2';
 import { canCreateGoal, canCreatePot, canUseAtlas, canUseSolonCall, incrementAtlasCount, getSubscriptionStatus, ensureStashProSync, canCreateNewConversation, formatTimeUntilReset } from '../../lib/subscription';
 import { Analytics, markActivatedOnce } from '../../lib/analytics';
+import { markFirstReadDone } from '../../lib/firstWins';
 import { hasSeenNudge, markNudgeSeen, NUDGE_KEYS } from '../../lib/featureNudges';
 import { redeemPendingReferral } from '../../lib/referral';
 import { PotBottomSheet } from '../../components/PotBottomSheet';
@@ -1474,6 +1475,9 @@ export default function Chat() {
             // (the funnel's biggest cliff), not logging a transaction. Mark it
             // so AI-first users count as activated; no-ops if already activated.
             void markActivatedOnce('atlas_message');
+            // Credit the "first money read" win on the dashboard's First Wins
+            // checklist — only Atlas counts as the read (Solon is the call).
+            if (persona === 'atlas') void markFirstReadDone(user?.id);
             // Activation just fired — redeem any pending referral so the reward
             // is credited on activation, not install (growth plan #6).
             void redeemPendingReferral({ force: true });

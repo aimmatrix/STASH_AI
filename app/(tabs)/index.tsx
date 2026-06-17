@@ -31,7 +31,9 @@ import { ProPaywallModal } from '../../components/ProPaywallModal';
 import { SubscriptionBilledModal } from '../../components/SubscriptionBilledModal';
 import { SubscriptionToast } from '../../components/SubscriptionToast';
 import SwipeQueue from '../../components/SwipeQueue';
-import { DashboardTutorial, dashboardTutorialSeenKey } from '../../components/DashboardTutorial';
+import { dashboardTutorialSeenKey } from '../../components/DashboardTutorial';
+import { FirstRunTutorial } from '../../components/FirstRunTutorial';
+import { FirstWinsCard } from '../../components/FirstWinsCard';
 import { FeatureTourModal, type FeatureTourCloseReason } from '../../components/FeatureTourModal';
 import { CreditCardDashboardCard } from '../../components/CreditCardDashboardCard';
 import HomeSkeleton from '../../components/skeletons/HomeSkeleton';
@@ -208,7 +210,7 @@ export default function DashboardScreen() {
   // here and launched from the tutorial's onDone so the two never stack.
   const pendingTourModeRef = useRef<FeatureTourMode | null>(null);
   const [paywallVisible, setPaywallVisible] = useState(false);
-  const { user } = useAuth();
+  const { user, nickname } = useAuth();
   const router = useRouter();
   const [topUpLoading, setTopUpLoading] = useState<number | null>(null);
   const [activityModalVisible, setActivityModalVisible] = useState(false);
@@ -336,17 +338,10 @@ export default function DashboardScreen() {
     };
   }, [user]);
 
-  const handleTutorialDone = useCallback(() => {
-    const mode = pendingTourModeRef.current;
-    if (!mode) return;
-    pendingTourModeRef.current = null;
-    // Small beat so the tour doesn't slam in the same frame the tutorial fades out.
-    setTimeout(() => {
-      tourVisibleRef.current = true;
-      setTourMode(mode);
-      track('feature_tour_shown', { mode });
-    }, 600);
-  }, []);
+  // NOTE: the old DashboardTutorial chained the welcome feature-tour via its
+  // onDone. FirstRunTutorial supersedes that for new users (it marks the tour
+  // seen itself), so the chain is gone. The "what's new" deck still fires for
+  // existing users via the resolvePendingTour effect above (basics already seen).
 
   const handleTourClose = useCallback((reason: FeatureTourCloseReason, meta?: { slideId?: string; route?: string }) => {
     tourVisibleRef.current = false;
@@ -1244,6 +1239,17 @@ export default function DashboardScreen() {
               onPress={() => openWeeklyRecap()}
             />
 
+            {/* First-run "First Wins" checklist — the persistent getting-started
+                card that replaced the passive 5-slide tutorial. Self-hides once
+                retired or when a returning user already has all three wins. */}
+            {user && (
+              <FirstWinsCard
+                userId={user.id}
+                hasLoggedExpense={(data.recentTransactions ?? []).length > 0}
+                onLogExpense={handleOpenBottomSheet}
+              />
+            )}
+
             {/* Cards tile — sits right below AI Whisper. Same control that
                 used to live in the hero, now in a calmer position. When the
                 user has no cards yet, the CreditCardDashboardCard empty-state
@@ -1765,8 +1771,11 @@ export default function DashboardScreen() {
             </View>
           </Modal>
 
-          {/* First-time dashboard tutorial */}
-          {user && <DashboardTutorial userId={user.id} onDone={handleTutorialDone} />}
+          {/* First-run hero — brief coach welcome, then the persistent First
+              Wins checklist (above) carries guidance. Supersedes the old
+              5-slide tutorial; the hero itself suppresses the legacy 9-slide
+              feature tour for new users, so onDone no longer chains it. */}
+          {user && <FirstRunTutorial userId={user.id} name={nickname ?? undefined} onDone={() => {}} />}
 
           {/* Debt payoff celebration — hoisted here so it survives the
               DebtSummaryCard unmounting once the paid-off debt is removed. */}
