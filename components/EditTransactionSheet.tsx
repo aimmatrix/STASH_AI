@@ -1,0 +1,309 @@
+// components/EditTransactionSheet.tsx
+//
+// Edit or delete a logged (even already-verified) transaction from the activity
+// feed. Closes the "added an extra zero and couldn't fix it" gap — the review
+// queue only covers unverified rows. Both actions keep the wallet correct:
+// editing adjusts by the DELTA, deleting reverses the original effect (see
+// lib/transactionEdit). Wallet rows only; account-linked balances stay on the
+// bank account.
+
+import * as Haptics from 'expo-haptics';
+import { Trash2, X } from 'lucide-react-native';
+import { useEffect, useState } from 'react';
+import { ActivityIndicator, Alert, KeyboardAvoidingView, Modal, Platform, StyleSheet, View } from 'react-native';
+import { Text } from './Text';
+import { Pressable } from './Pressable';
+import { TextInput } from './TextInput';
+import { CATEGORIES } from '../constants/Categories';
+import { useAuth } from '../context/AuthContext';
+import { parseMoneyInput } from '../lib/parseMoneyInput';
+import { deleteTransaction, editTransactionAmount } from '../lib/transactionEdit';
+
+export interface EditableTransaction {
+    id: string;
+    amount: number; // signed (expense negative, income positive)
+    description: string;
+    category: string | null;
+}
+
+interface Props {
+    visible: boolean;
+    transaction: EditableTransaction | null;
+    currencySymbol?: string;
+    onClose: () => void;
+    /** Called after a successful save or delete so the dashboard + feed refetch. */
+    onChanged: () => void;
+}
+
+export function EditTransactionSheet({ visible, transaction, currencySymbol = '£', onClose, onChanged }: Props) {
+    const { user } = useAuth();
+    const [amount, setAmount] = useState('');
+    const [merchant, setMerchant] = useState('');
+    const [category, setCategory] = useState('Other');
+    const [busy, setBusy] = useState(false);
+
+    useEffect(() => {
+        if (transaction) {
+            setAmount(String(Math.abs(transaction.amount)));
+            setMerchant(transaction.description ?? '');
+            setCategory(transaction.category ?? 'Other');
+        }
+    }, [transaction]);
+
+    const isIncome = (transaction?.amount ?? 0) > 0;
+
+    const handleSave = async () => {
+        if (!transaction || !user || busy) return;
+        const parsed = parseMoneyInput(amount);
+        if (isNaN(parsed) || parsed <= 0) {
+            Alert.alert('Enter an amount', 'Please enter a valid amount greater than zero.');
+            return;
+        }
+        // Preserve the original direction — an expense stays an outflow.
+        const newSigned = isIncome ? Math.abs(parsed) : -Math.abs(parsed);
+        setBusy(true);
+        const { error } = await editTransactionAmount({
+            userId: user.id,
+            id: transaction.id,
+            newSignedAmount: newSigned,
+            merchant: merchant.trim() || undefined,
+            category,
+        });
+        setBusy(false);
+        if (error) {
+            Alert.alert('Could not save', 'Something went wrong updating this transaction. Please try again.');
+            return;
+        }
+        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+        onChanged();
+        onClose();
+    };
+
+    const handleDelete = () => {
+        if (!transaction || !user || busy) return;
+        Alert.alert(
+            'Delete transaction?',
+            'This removes it and updates your balance.',
+            [
+                { text: 'Cancel', style: 'cancel' },
+                {
+                    text: 'Delete',
+                    style: 'destructive',
+                    onPress: async () => {
+                        setBusy(true);
+                        const { error } = await deleteTransaction({ userId: user.id, id: transaction.id });
+                        setBusy(false);
+                        if (error) {
+                            Alert.alert('Could not delete', 'Please try again.');
+                            return;
+                        }
+                        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+                        onChanged();
+                        onClose();
+                    },
+                },
+            ],
+        );
+    };
+
+    return (
+        <Modal visible={visible && !!transaction} transparent animationType="slide" onRequestClose={onClose}>
+            <Pressable style={styles.backdrop} onPress={onClose} accessibilityLabel="Close edit transaction">
+                <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.kav}>
+                    {/* Inner Pressable swallows taps so they don't close via the backdrop. */}
+                    <Pressable style={styles.sheet} onPress={() => {}}>
+                        <View style={styles.header}>
+                            <Text style={styles.title}>Edit transaction</Text>
+                            <Pressable onPress={onClose} hitSlop={8} accessibilityRole="button" accessibilityLabel="Close">
+                                <X size={22} color="#9CA3AF" />
+                            </Pressable>
+                        </View>
+
+                        <Text style={styles.label}>Amount</Text>
+                        <View style={styles.amountRow}>
+                            <Text style={styles.currency}>{currencySymbol}</Text>
+                            <TextInput
+                                style={styles.amountInput}
+                                value={amount}
+                                onChangeText={setAmount}
+                                keyboardType="decimal-pad"
+                                placeholder="0.00"
+                                placeholderTextColor="#4B5563"
+                                accessibilityLabel="Transaction amount"
+                            />
+                        </View>
+
+                        <Text style={styles.label}>Merchant</Text>
+                        <TextInput
+                            style={styles.input}
+                            value={merchant}
+                            onChangeText={setMerchant}
+                            placeholder="e.g. Tesco"
+                            placeholderTextColor="#4B5563"
+                            accessibilityLabel="Merchant name"
+                        />
+
+                        <Text style={styles.label}>Category</Text>
+                        <View style={styles.chips}>
+                            {CATEGORIES.map((cat) => {
+                                const active = category === cat.name;
+                                return (
+                                    <Pressable
+                                        key={cat.name}
+                                        onPress={() => setCategory(cat.name)}
+                                        style={[styles.chip, active && { backgroundColor: cat.color + '33', borderColor: cat.color }]}
+                                        accessibilityRole="button"
+                                        accessibilityLabel={cat.name}
+                                        accessibilityState={{ selected: active }}
+                                    >
+                                        <Text style={styles.chipText}>{cat.emoji} {cat.name}</Text>
+                                    </Pressable>
+                                );
+                            })}
+                        </View>
+
+                        <Pressable
+                            style={[styles.saveBtn, busy && styles.btnDisabled]}
+                            onPress={handleSave}
+                            disabled={busy}
+                            accessibilityRole="button"
+                            accessibilityLabel="Save changes"
+                        >
+                            {busy ? <ActivityIndicator color="#0B1220" /> : <Text style={styles.saveText}>Save changes</Text>}
+                        </Pressable>
+
+                        <Pressable
+                            style={styles.deleteBtn}
+                            onPress={handleDelete}
+                            disabled={busy}
+                            accessibilityRole="button"
+                            accessibilityLabel="Delete transaction"
+                        >
+                            <Trash2 size={16} color="#EF4444" />
+                            <Text style={styles.deleteText}>Delete transaction</Text>
+                        </Pressable>
+                    </Pressable>
+                </KeyboardAvoidingView>
+            </Pressable>
+        </Modal>
+    );
+}
+
+const styles = StyleSheet.create({
+    backdrop: {
+        flex: 1,
+        backgroundColor: 'rgba(0,0,0,0.55)',
+        justifyContent: 'flex-end',
+    },
+    kav: {
+        width: '100%',
+    },
+    sheet: {
+        backgroundColor: '#0B1220',
+        borderTopLeftRadius: 24,
+        borderTopRightRadius: 24,
+        borderWidth: 1,
+        borderColor: '#1F2937',
+        paddingHorizontal: 20,
+        paddingTop: 16,
+        paddingBottom: 36,
+    },
+    header: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        marginBottom: 18,
+    },
+    title: {
+        color: '#F9FAFB',
+        fontSize: 18,
+        fontFamily: 'Inter_700Bold',
+    },
+    label: {
+        color: '#9CA3AF',
+        fontSize: 13,
+        fontFamily: 'Inter_600SemiBold',
+        marginBottom: 8,
+        marginTop: 14,
+    },
+    amountRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        backgroundColor: '#111827',
+        borderRadius: 12,
+        borderWidth: 1,
+        borderColor: '#1F2937',
+        paddingHorizontal: 14,
+    },
+    currency: {
+        color: '#10B981',
+        fontSize: 18,
+        fontFamily: 'Inter_700Bold',
+        marginRight: 8,
+    },
+    amountInput: {
+        flex: 1,
+        color: '#F9FAFB',
+        fontSize: 18,
+        fontFamily: 'Inter_700Bold',
+        paddingVertical: 14,
+    },
+    input: {
+        backgroundColor: '#111827',
+        borderRadius: 12,
+        borderWidth: 1,
+        borderColor: '#1F2937',
+        paddingHorizontal: 14,
+        paddingVertical: 14,
+        color: '#F9FAFB',
+        fontSize: 16,
+        fontFamily: 'Inter_400Regular',
+    },
+    chips: {
+        flexDirection: 'row',
+        flexWrap: 'wrap',
+        gap: 8,
+    },
+    chip: {
+        paddingHorizontal: 12,
+        paddingVertical: 8,
+        borderRadius: 20,
+        borderWidth: 1,
+        borderColor: '#1F2937',
+        backgroundColor: '#111827',
+    },
+    chipText: {
+        color: '#F9FAFB',
+        fontSize: 13,
+        fontFamily: 'Inter_600SemiBold',
+    },
+    saveBtn: {
+        marginTop: 24,
+        backgroundColor: '#10B981',
+        borderRadius: 14,
+        paddingVertical: 15,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    btnDisabled: {
+        opacity: 0.6,
+    },
+    saveText: {
+        color: '#0B1220',
+        fontSize: 16,
+        fontFamily: 'Inter_700Bold',
+    },
+    deleteBtn: {
+        marginTop: 12,
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 8,
+        paddingVertical: 12,
+    },
+    deleteText: {
+        color: '#EF4444',
+        fontSize: 15,
+        fontFamily: 'Inter_600SemiBold',
+    },
+});

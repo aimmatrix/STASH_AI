@@ -47,3 +47,94 @@ export async function applyWalletAmountEdit(opts: {
         .update({ manual_wallet_balance: next, wallet_balance: next })
         .eq('id', opts.userId);
 }
+
+/**
+ * Signed wallet delta to REVERSE a transaction on delete — the opposite of its
+ * effect on insert. An expense (negative amount) was deducted, so deleting it
+ * adds the money back (positive delta); deleting income removes it. Returns 0
+ * for non-finite input.
+ */
+export function walletDeltaForDelete(signedAmount: number): number {
+    if (!Number.isFinite(signedAmount)) return 0;
+    return -signedAmount;
+}
+
+/**
+ * Edit a transaction's amount (and optionally merchant/category) from ANY
+ * surface (verified or not). Fetches the row for the authoritative old amount +
+ * account, updates it, then adjusts the wallet by the DELTA — wallet rows only;
+ * account-linked rows keep their balance on the bank account.
+ */
+export async function editTransactionAmount(opts: {
+    userId: string;
+    id: string;
+    newSignedAmount: number;
+    merchant?: string;
+    category?: string;
+}): Promise<{ error?: unknown }> {
+    const { data: row, error: fetchErr } = await supabase
+        .from('transactions')
+        .select('amount, bank_account_id')
+        .eq('id', opts.id)
+        .eq('user_id', opts.userId)
+        .single();
+    if (fetchErr || !row) return { error: fetchErr ?? new Error('Transaction not found') };
+
+    const patch: Record<string, unknown> = { amount: opts.newSignedAmount };
+    if (opts.merchant !== undefined) patch.merchant = opts.merchant;
+    if (opts.category !== undefined) patch.category = opts.category;
+
+    const { error: updateErr } = await supabase
+        .from('transactions')
+        .update(patch)
+        .eq('id', opts.id)
+        .eq('user_id', opts.userId);
+    if (updateErr) return { error: updateErr };
+
+    if (!(row as { bank_account_id?: string | null }).bank_account_id) {
+        await applyWalletAmountEdit({
+            userId: opts.userId,
+            oldSignedAmount: Number((row as { amount: number }).amount),
+            newSignedAmount: opts.newSignedAmount,
+        });
+    }
+    return {};
+}
+
+/**
+ * Delete a transaction and REVERSE its balance effect (wallet rows only — the
+ * DB has no AFTER DELETE trigger). Account-linked rows keep their balance on the
+ * bank account, so only the row is removed for those.
+ */
+export async function deleteTransaction(opts: {
+    userId: string;
+    id: string;
+}): Promise<{ error?: unknown }> {
+    const { data: row, error: fetchErr } = await supabase
+        .from('transactions')
+        .select('amount, bank_account_id')
+        .eq('id', opts.id)
+        .eq('user_id', opts.userId)
+        .single();
+    if (fetchErr || !row) return { error: fetchErr ?? new Error('Transaction not found') };
+
+    const { error: deleteErr } = await supabase
+        .from('transactions')
+        .delete()
+        .eq('id', opts.id)
+        .eq('user_id', opts.userId);
+    if (deleteErr) return { error: deleteErr };
+
+    if (!(row as { bank_account_id?: string | null }).bank_account_id) {
+        const delta = walletDeltaForDelete(Number((row as { amount: number }).amount));
+        if (delta !== 0) {
+            const current = await getManualWalletBalance(opts.userId);
+            const next = current + delta;
+            await supabase
+                .from('profiles')
+                .update({ manual_wallet_balance: next, wallet_balance: next })
+                .eq('id', opts.userId);
+        }
+    }
+    return {};
+}

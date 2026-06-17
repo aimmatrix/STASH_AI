@@ -1675,6 +1675,7 @@ export default function DashboardScreen() {
             currencySymbol={currencySymbol}
             currencyCode={currencyCode}
             loading={feedLoading}
+            onTransactionChanged={() => { refetch(); refetchFeed(); }}
           />
 
           {/* Budget Edit Modal */}

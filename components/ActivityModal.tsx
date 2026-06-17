@@ -10,6 +10,7 @@ import { CATEGORY_EMOJIS } from '../constants/Categories';
 import { ActivityItem, CategorySpending } from '../hooks/useActivityFeed';
 import { useTransactionRules } from '../hooks/useTransactionRules';
 import { TidyUpSheet } from './TidyUpSheet';
+import { EditTransactionSheet, type EditableTransaction } from './EditTransactionSheet';
 import { filterActivitiesByCategory, categoryOutflowTotal } from '../lib/activityFilter';
 import { translateUiString } from '../lib/i18n/translationStore';
 
@@ -21,6 +22,8 @@ interface ActivityModalProps {
     currencySymbol: string;
     currencyCode: string;
     loading: boolean;
+    /** Refetch the feed + dashboard after a transaction is edited or deleted. */
+    onTransactionChanged?: () => void;
 }
 
 const screenWidth = Dimensions.get('window').width;
@@ -44,16 +47,24 @@ const ActivityRow = React.memo(function ActivityRow({
     currencyCode,
     onPin,
     onSplit,
+    onEdit,
 }: {
     item: ActivityItem;
     currencyCode: string;
     onPin: (item: ActivityItem) => void;
     onSplit: (item: ActivityItem) => void;
+    onEdit?: (item: ActivityItem) => void;
 }) {
     const isOutflow = item.amount < 0;
+    const editable = item.type === 'transaction' && !!onEdit;
     return (
         <View style={styles.activityItem}>
-            <View style={styles.activityLeft}>
+            <Pressable
+                style={styles.activityLeft}
+                onPress={editable ? () => onEdit!(item) : undefined}
+                accessibilityRole={editable ? 'button' : undefined}
+                accessibilityLabel={editable ? `Edit ${item.description}` : undefined}
+            >
                 <Text style={styles.activityEmoji}>{item.emoji}</Text>
                 <View style={styles.activityInfo}>
                     <Text style={styles.activityDescription} numberOfLines={1}>
@@ -61,7 +72,7 @@ const ActivityRow = React.memo(function ActivityRow({
                     </Text>
                     <Text style={styles.activityDate}>{formatActivityDate(item.created_at)}</Text>
                 </View>
-            </View>
+            </Pressable>
             <View style={styles.activityRight}>
                 <Text style={[
                     styles.activityAmount,
@@ -108,10 +119,15 @@ export function ActivityModal({
     currencySymbol,
     currencyCode,
     loading,
+    onTransactionChanged,
 }: ActivityModalProps) {
     const router = useRouter();
     const { categories, createRule, applyRuleToHistory, getUncategorizedClusters } = useTransactionRules();
     const [tidyOpen, setTidyOpen] = useState(false);
+    const [editTarget, setEditTarget] = useState<EditableTransaction | null>(null);
+    const handleEdit = useCallback((item: ActivityItem) => {
+        setEditTarget({ id: item.id, amount: item.amount, description: item.description, category: item.category });
+    }, []);
     const [tidyCount, setTidyCount] = useState<number | null>(null);
     const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
     const listRef = useRef<FlatList<ActivityItem>>(null);
@@ -226,8 +242,8 @@ export function ActivityModal({
     const filteredActivities = filterActivitiesByCategory(activities, selectedCategory);
 
     const renderActivityItem = useCallback(({ item }: { item: ActivityItem }) => (
-        <ActivityRow item={item} currencyCode={currencyCode} onPin={handlePin} onSplit={handleSplit} />
-    ), [currencyCode, handlePin, handleSplit]);
+        <ActivityRow item={item} currencyCode={currencyCode} onPin={handlePin} onSplit={handleSplit} onEdit={handleEdit} />
+    ), [currencyCode, handlePin, handleSplit, handleEdit]);
 
     const chartConfig = {
         backgroundGradientFrom: '#111827',
@@ -409,6 +425,13 @@ export function ActivityModal({
                 visible={tidyOpen}
                 onClose={() => setTidyOpen(false)}
                 onSaved={() => setTidyCount(0)}
+            />
+            <EditTransactionSheet
+                visible={!!editTarget}
+                transaction={editTarget}
+                currencySymbol={currencySymbol}
+                onClose={() => setEditTarget(null)}
+                onChanged={() => onTransactionChanged?.()}
             />
         </Modal>
     );

@@ -1,7 +1,7 @@
 // Locks the money math for editing a transaction's amount: the wallet must move
 // by the DELTA (new − old), never the full new amount. See lib/transactionEdit.
 
-import { walletDeltaForAmountEdit } from '../lib/transactionEdit';
+import { walletDeltaForAmountEdit, walletDeltaForDelete } from '../lib/transactionEdit';
 
 // Mock the supabase + wallet deps so importing the module doesn't pull native
 // (expo-modules-core) code into the jest environment. (jest.mock is hoisted
@@ -39,5 +39,19 @@ describe('walletDeltaForAmountEdit (amounts are signed: expense negative)', () =
     test('non-finite inputs are safe (0)', () => {
         expect(walletDeltaForAmountEdit(NaN, -5)).toBe(0);
         expect(walletDeltaForAmountEdit(-5, NaN)).toBe(0);
+    });
+});
+
+describe('walletDeltaForDelete (reverse a transaction on delete)', () => {
+    test('deleting a £15 expense adds £15 back to the wallet', () => {
+        expect(walletDeltaForDelete(-15)).toBe(15);
+    });
+
+    test('deleting £2,100 income removes it from the wallet', () => {
+        expect(walletDeltaForDelete(2100)).toBe(-2100);
+    });
+
+    test('non-finite input is safe (0)', () => {
+        expect(walletDeltaForDelete(NaN)).toBe(0);
     });
 });
