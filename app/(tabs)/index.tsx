@@ -34,6 +34,8 @@ import SwipeQueue from '../../components/SwipeQueue';
 import { dashboardTutorialSeenKey } from '../../components/DashboardTutorial';
 import { FirstRunTutorial } from '../../components/FirstRunTutorial';
 import { FirstWinsCard } from '../../components/FirstWinsCard';
+import { CoachMarks, type CoachStep } from '../../components/CoachMarks';
+import { translateUiString } from '../../lib/i18n/translationStore';
 import { FeatureTourModal, type FeatureTourCloseReason } from '../../components/FeatureTourModal';
 import { CreditCardDashboardCard } from '../../components/CreditCardDashboardCard';
 import HomeSkeleton from '../../components/skeletons/HomeSkeleton';
@@ -200,6 +202,33 @@ export default function DashboardScreen() {
   const debtSheetRef = useRef<BottomSheet>(null);
   const [solonImpulseVisible, setSolonImpulseVisible] = useState(false);
   const aiWhisperRef = useRef<AIWhisperRef>(null);
+
+  // Guided coach-mark walkthrough — spotlights the real Safe-to-Spend ring,
+  // AI Whisper, and + button after the hero. Refs are measured live by CoachMarks.
+  const heroRef = useRef<View>(null);
+  const whisperRef = useRef<View>(null);
+  const fabRef = useRef<View>(null);
+  const [walkthroughActive, setWalkthroughActive] = useState(false);
+  const coachSteps = useMemo<CoachStep[]>(() => [
+    {
+      targetRef: heroRef,
+      radius: 24,
+      title: translateUiString('Your Safe to Spend'),
+      body: translateUiString("This is what's safe to spend today — after your bills and goals are set aside. Stay under it and you're on track."),
+    },
+    {
+      targetRef: whisperRef,
+      radius: 16,
+      title: translateUiString('Your AI coach'),
+      body: translateUiString('Every day your coach reads your money and tells you the one thing worth knowing. Tap it any time to go deeper.'),
+    },
+    {
+      targetRef: fabRef,
+      radius: 32,
+      title: translateUiString('Log what you spend'),
+      body: translateUiString('Tap + whenever you spend. The more you log, the sharper your coach and your Safe to Spend get.'),
+    },
+  ], []);
   const [shakePromptVisible, setShakePromptVisible] = useState(false);
   const [weeklyRecapVisible, setWeeklyRecapVisible] = useState(false);
   const [notifPromptVisible, setNotifPromptVisible] = useState(false);
@@ -211,6 +240,21 @@ export default function DashboardScreen() {
   const pendingTourModeRef = useRef<FeatureTourMode | null>(null);
   const [paywallVisible, setPaywallVisible] = useState(false);
   const { user, nickname } = useAuth();
+
+  // Existing users (hero already seen, so it won't show) still get the
+  // walkthrough once. New users get it via the hero's onDone instead, so this
+  // only fires when the hero is NOT going to appear. CoachMarks self-checks its
+  // own seen-state, so this is safe to set even after it's been completed.
+  useEffect(() => {
+    if (!user) return;
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      AsyncStorage.getItem(dashboardTutorialSeenKey(user.id))
+        .then((heroSeen) => { if (!cancelled && heroSeen === '1') setWalkthroughActive(true); })
+        .catch(() => {});
+    }, 900); // let the dashboard render so the spotlight targets can be measured
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [user]);
   const router = useRouter();
   const [topUpLoading, setTopUpLoading] = useState<number | null>(null);
   const [activityModalVisible, setActivityModalVisible] = useState(false);
@@ -1166,7 +1210,7 @@ export default function DashboardScreen() {
             ) : null}
 
             {/* Hero Section — Wallet Balance + Safe-to-Spend */}
-            <View style={styles.hero}>
+            <View ref={heroRef} collapsable={false} style={styles.hero}>
               {/* Reports Button - Top Right */}
               <Pressable style={styles.reportsButton} onPress={() => router.push('/audit')} accessible={true} accessibilityRole="button" accessibilityLabel="View reports">
                 <FileText color="#10B981" size={20} />
@@ -1218,7 +1262,8 @@ export default function DashboardScreen() {
               )}
             </View>
 
-            {/* AI Whisper Widget */}
+            {/* AI Whisper Widget — wrapped so the coach-mark walkthrough can measure it */}
+            <View ref={whisperRef} collapsable={false}>
             <AIWhisper
               ref={aiWhisperRef}
               safeToSpend={
@@ -1238,6 +1283,7 @@ export default function DashboardScreen() {
               userId={user?.id}
               onPress={() => openWeeklyRecap()}
             />
+            </View>
 
             {/* First-run "First Wins" checklist — the persistent getting-started
                 card that replaced the passive 5-slide tutorial. Self-hides once
@@ -1558,6 +1604,8 @@ export default function DashboardScreen() {
 
           {/* Floating Action Button */}
           <Pressable
+            ref={fabRef}
+            collapsable={false}
             style={styles.fab}
             onPress={() => {
               Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
@@ -1775,7 +1823,19 @@ export default function DashboardScreen() {
               Wins checklist (above) carries guidance. Supersedes the old
               5-slide tutorial; the hero itself suppresses the legacy 9-slide
               feature tour for new users, so onDone no longer chains it. */}
-          {user && <FirstRunTutorial userId={user.id} name={nickname ?? undefined} onDone={() => {}} />}
+          {user && <FirstRunTutorial userId={user.id} name={nickname ?? undefined} onDone={() => setWalkthroughActive(true)} />}
+
+          {/* Guided coach-mark walkthrough — the "show me how" tour. Runs after
+              the hero (new users) or once on mount (existing users). Spotlights
+              the real Safe-to-Spend ring, AI Whisper, and + button. */}
+          {user && (
+            <CoachMarks
+              userId={user.id}
+              steps={coachSteps}
+              active={walkthroughActive}
+              onClose={() => setWalkthroughActive(false)}
+            />
+          )}
 
           {/* Debt payoff celebration — hoisted here so it survives the
               DebtSummaryCard unmounting once the paid-off debt is removed. */}

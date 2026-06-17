@@ -121,6 +121,14 @@ export const Analytics = {
     track('first_wins_row_completed', props),
   firstWinsCompleted: () => track('first_wins_completed'),
 
+  // Guided coach-mark walkthrough — the "show me how" tour that spotlights real
+  // dashboard elements after the hero. shown → completed measures whether new
+  // users actually learn the UI vs skip. Added 2026-06-17.
+  coachWalkthroughShown: () => track('coach_walkthrough_shown'),
+  coachWalkthroughCompleted: () => track('coach_walkthrough_completed'),
+  coachWalkthroughSkipped: (props: { at_step: number }) =>
+    track('coach_walkthrough_skipped', props),
+
   // Unified Coach front door — the Chat tab now leads with ONE coach offering
   // two actions (Message → Atlas text, Call → Solon voice) instead of three
   // co-equal "strangers" (Atlas/Solon/Simulator). This was the clearest
