@@ -26,12 +26,16 @@ const DIM = 'rgba(7,12,20,0.82)';
 const EMERALD = '#10B981';
 
 export interface CoachStep {
-    /** Ref to the on-dashboard element to spotlight. */
-    targetRef: React.RefObject<RNView | null>;
+    /** Element to spotlight. Omit for a centered card with no spotlight (e.g. the finale). */
+    targetRef?: React.RefObject<RNView | null>;
     title: string;
     body: string;
     /** Spotlight corner radius (large for the circular ring, small for cards). */
     radius?: number;
+    /** When set, the step renders tappable example-question chips instead of Skip/Next
+        — the "try your coach" finale. The chip string is the English text to send. */
+    chips?: string[];
+    onChipPress?: (chip: string, index: number) => void;
 }
 
 interface Rect { x: number; y: number; w: number; h: number; }
@@ -162,19 +166,44 @@ export function CoachMarks({ userId, steps, active, onClose }: Props) {
                     </View>
                     <Text style={styles.title}>{step.title}</Text>
                     <Text style={styles.body}>{step.body}</Text>
-                    <View style={styles.actions}>
-                        <Pressable onPress={() => finish('skipped')} hitSlop={8} accessibilityRole="button" accessibilityLabel={translateUiString('Skip')}>
-                            <Text style={styles.skip}>{translateUiString('Skip')}</Text>
-                        </Pressable>
-                        <Pressable
-                            onPress={next}
-                            style={styles.nextBtn}
-                            accessibilityRole="button"
-                            accessibilityLabel={isLast ? translateUiString('Got it') : translateUiString('Next')}
-                        >
-                            <Text style={styles.nextText}>{isLast ? translateUiString('Got it') : translateUiString('Next')}</Text>
-                        </Pressable>
-                    </View>
+                    {step.chips ? (
+                        <View style={styles.chips}>
+                            {step.chips.map((chip, i) => (
+                                <Pressable
+                                    key={i}
+                                    style={styles.chip}
+                                    onPress={() => { step.onChipPress?.(chip, i); finish('completed'); }}
+                                    accessibilityRole="button"
+                                    accessibilityLabel={translateUiString(chip)}
+                                >
+                                    <Text style={styles.chipText}>{translateUiString(chip)}</Text>
+                                </Pressable>
+                            ))}
+                            <Pressable
+                                onPress={() => finish('skipped')}
+                                hitSlop={8}
+                                style={styles.maybeLater}
+                                accessibilityRole="button"
+                                accessibilityLabel={translateUiString('Maybe later')}
+                            >
+                                <Text style={styles.skip}>{translateUiString('Maybe later')}</Text>
+                            </Pressable>
+                        </View>
+                    ) : (
+                        <View style={styles.actions}>
+                            <Pressable onPress={() => finish('skipped')} hitSlop={8} accessibilityRole="button" accessibilityLabel={translateUiString('Skip')}>
+                                <Text style={styles.skip}>{translateUiString('Skip')}</Text>
+                            </Pressable>
+                            <Pressable
+                                onPress={next}
+                                style={styles.nextBtn}
+                                accessibilityRole="button"
+                                accessibilityLabel={isLast ? translateUiString('Got it') : translateUiString('Next')}
+                            >
+                                <Text style={styles.nextText}>{isLast ? translateUiString('Got it') : translateUiString('Next')}</Text>
+                            </Pressable>
+                        </View>
+                    )}
                 </View>
             </View>
         </Modal>
@@ -238,6 +267,26 @@ const styles = StyleSheet.create({
         borderRadius: 12,
         paddingVertical: 10,
         paddingHorizontal: 22,
+    },
+    chips: {
+        marginTop: 16,
+        gap: 10,
+    },
+    chip: {
+        backgroundColor: EMERALD,
+        borderRadius: 12,
+        paddingVertical: 12,
+        paddingHorizontal: 16,
+    },
+    chipText: {
+        color: '#0B1220',
+        fontSize: 14,
+        fontFamily: 'Inter_700Bold',
+    },
+    maybeLater: {
+        alignSelf: 'center',
+        marginTop: 6,
+        paddingVertical: 4,
     },
     nextText: {
         color: '#0B1220',

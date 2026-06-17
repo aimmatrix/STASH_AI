@@ -128,6 +128,14 @@ export const Analytics = {
   coachWalkthroughCompleted: () => track('coach_walkthrough_completed'),
   coachWalkthroughSkipped: (props: { at_step: number }) =>
     track('coach_walkthrough_skipped', props),
+  // "Ask your coach" example prompts — the aha driver. `chip` is the stable
+  // ENGLISH text (not the localized display) so events don't fragment by
+  // locale. The finale lives at the end of the walkthrough; the empty-prompt
+  // chips live on the coach's empty thread (the long-run habit). Added 2026-06-17.
+  coachFinaleChipTapped: (props: { chip: string; position: number }) =>
+    track('coach_finale_chip_tapped', props),
+  coachEmptyPromptTapped: (props: { chip: string; position: number }) =>
+    track('coach_empty_prompt_tapped', props),
 
   // Unified Coach front door — the Chat tab now leads with ONE coach offering
   // two actions (Message → Atlas text, Call → Solon voice) instead of three

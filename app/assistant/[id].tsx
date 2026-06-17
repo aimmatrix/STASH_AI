@@ -6,7 +6,7 @@ import { ChevronLeft, Menu, Phone, Plus, Send, Target, X } from 'lucide-react-na
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { ActivityIndicator, Alert, FlatList, Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable, StyleSheet, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, Alert, FlatList, Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, TouchableOpacity, View } from 'react-native';
 import { TextInput } from '../../components/TextInput';
 import { Text } from '../../components/Text';
 import { translateUiString } from '../../lib/i18n/translationStore';
@@ -1588,6 +1588,24 @@ export default function Chat() {
         }
     }, [context, sending, inputText, sendMessage]);
 
+    // "Ask your coach" suggested prompts on the empty thread — the persistent
+    // "ask AI for help" habit that keeps users coming back. Tapping one arms the
+    // same one-shot auto-send the ?ask= deep-link uses, so it flows through the
+    // normal gated sendMessage path (free-cap + paywall handled, no raw error).
+    const coachPromptChips = useMemo(() => [
+        'What can I spend today without breaking anything?',
+        'Can I afford a night out this weekend?',
+        'How much do I have to play with after my bills?',
+        'How fast could I reach a savings goal?',
+        'Give me one money win I can do this week.',
+    ], []);
+    const handlePromptChip = useCallback((chipEn: string, index: number) => {
+        const text = translateUiString(chipEn);
+        try { Analytics.coachEmptyPromptTapped({ chip: chipEn, position: index + 1 }); } catch { /* best-effort */ }
+        autoAskRef.current = text;
+        setInputText(text);
+    }, []);
+
     const renderMessage = ({ item }: { item: Message }) => {
         const isUser = item.role === 'user';
 
@@ -1869,6 +1887,33 @@ export default function Chat() {
                         {fillTemplate("{n} of 5 free chats left today", { '{n}': String(atlasRemaining) })}
                     </Text>
                 </Pressable>
+            )}
+
+            {/* "Ask your coach" suggested prompts — the persistent "ask AI for help"
+                habit. Shown above the composer on a fresh Atlas thread (only the
+                opener message) so it's always one tap to a useful answer. */}
+            {persona === 'atlas' && messages.length <= 1 && !sending && !inputText.trim() && (
+                <View style={styles.promptStrip}>
+                    <Text style={styles.promptHeading}>{translateUiString('Ask me anything about your money')}</Text>
+                    <ScrollView
+                        horizontal
+                        showsHorizontalScrollIndicator={false}
+                        keyboardShouldPersistTaps="handled"
+                        contentContainerStyle={styles.promptRow}
+                    >
+                        {coachPromptChips.map((chip, i) => (
+                            <Pressable
+                                key={i}
+                                style={styles.promptChip}
+                                onPress={() => handlePromptChip(chip, i)}
+                                accessibilityRole="button"
+                                accessibilityLabel={translateUiString(chip)}
+                            >
+                                <Text style={styles.promptChipText} numberOfLines={1}>{translateUiString(chip)}</Text>
+                            </Pressable>
+                        ))}
+                    </ScrollView>
+                </View>
             )}
 
             {/* Input */}
@@ -2196,6 +2241,34 @@ const styles = StyleSheet.create({
         color: '#666666',
         textAlign: 'center',
         fontFamily: 'Inter_400Regular',
+    },
+    promptStrip: {
+        paddingTop: 8,
+        paddingBottom: 4,
+    },
+    promptHeading: {
+        fontSize: 12,
+        color: '#6B7280',
+        marginLeft: 16,
+        marginBottom: 8,
+        fontFamily: 'Inter_600SemiBold',
+    },
+    promptRow: {
+        paddingHorizontal: 12,
+        gap: 8,
+    },
+    promptChip: {
+        borderWidth: 1,
+        borderColor: 'rgba(16,185,129,0.4)',
+        borderRadius: 18,
+        paddingVertical: 9,
+        paddingHorizontal: 14,
+        backgroundColor: 'rgba(16,185,129,0.06)',
+    },
+    promptChipText: {
+        color: '#10B981',
+        fontSize: 13,
+        fontFamily: 'Inter_600SemiBold',
     },
     typingIndicator: {
         flexDirection: 'row',

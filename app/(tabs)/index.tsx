@@ -228,6 +228,21 @@ export default function DashboardScreen() {
       title: translateUiString('Log what you spend'),
       body: translateUiString('Tap + whenever you spend. The more you log, the sharper your coach and your Safe to Spend get.'),
     },
+    {
+      // Finale — no spotlight (centered card). Tapping a chip drops the user
+      // into a live coach answer in their own numbers: the aha moment.
+      title: translateUiString('Try your coach now'),
+      body: translateUiString('Tap a question — your coach answers in your numbers, right now.'),
+      chips: [
+        'What can I safely spend before my next payday?',
+        'Help me split my pay this payday.',
+        'Can I afford a night out this weekend?',
+      ],
+      onChipPress: (chip: string, index: number) => {
+        try { Analytics.coachFinaleChipTapped({ chip, position: index + 1 }); } catch { /* best-effort */ }
+        router.push(`/assistant/atlas?ask=${encodeURIComponent(translateUiString(chip))}` as Href);
+      },
+    },
   ], []);
   const [shakePromptVisible, setShakePromptVisible] = useState(false);
   const [weeklyRecapVisible, setWeeklyRecapVisible] = useState(false);
