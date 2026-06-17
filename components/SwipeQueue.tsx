@@ -11,6 +11,7 @@ import {
     fetchReviewQueueTransactions,
 } from '../lib/reviewQueue';
 import { parseMoneyInput } from '../lib/parseMoneyInput';
+import { applyWalletAmountEdit } from '../lib/transactionEdit';
 import { supabase } from '../lib/supabase';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
@@ -23,6 +24,10 @@ interface Transaction {
     description?: string;
     amount: number;
     category?: string;
+    // From the review-queue select('*'); used to route the balance edit:
+    // wallet rows adjust manual_wallet_balance, account-linked rows don't.
+    bank_account_id?: string | null;
+    type?: string;
 }
 
 interface SwipeQueueProps {
@@ -168,6 +173,26 @@ export default function SwipeQueue({ onClose, onAddTransaction, currencySymbol =
                     is_verified: true,
                 })
                 .eq('id', editingTransaction.id);
+
+            // The DB only adjusts the balance on INSERT, so an amount edit must
+            // adjust the wallet by the DELTA here — otherwise the balance stays
+            // stuck on the original amount. Wallet-only: account-linked rows keep
+            // their balance on the bank account. (Safe-to-Spend re-sums on
+            // refresh, so it corrects itself separately.)
+            if (!editingTransaction.bank_account_id && newAmount !== editingTransaction.amount) {
+                try {
+                    const { data: { user } } = await supabase.auth.getUser();
+                    if (user) {
+                        await applyWalletAmountEdit({
+                            userId: user.id,
+                            oldSignedAmount: editingTransaction.amount,
+                            newSignedAmount: newAmount,
+                        });
+                    }
+                } catch (balErr) {
+                    if (__DEV__) console.warn('[SwipeQueue] wallet delta on edit failed', balErr);
+                }
+            }
             Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
         } catch (e) {
             console.error('[SwipeQueue] Save edit error:', e);
