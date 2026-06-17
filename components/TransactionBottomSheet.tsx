@@ -1,7 +1,7 @@
 import BottomSheet, { BottomSheetScrollView, BottomSheetTextInput } from '@gorhom/bottom-sheet';
 import { useRouter } from 'expo-router';
 import * as Haptics from 'expo-haptics';
-import { Check, Users, WifiOff } from 'lucide-react-native';
+import { Check, ChevronRight, ScanLine, Users, WifiOff } from 'lucide-react-native';
 import { forwardRef, useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Alert, Keyboard, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { Text } from './Text';
@@ -435,6 +435,33 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
                         </Pressable>
                     </View>
 
+                    {/* Persistent "scan instead" CTA — once the one-time educational
+                        nudge above has been seen, still offer scanning on every open
+                        so it's always a faster alternative to typing. */}
+                    {!scanNudge.visible && (
+                        <Pressable
+                            style={styles.scanCta}
+                            onPress={() => {
+                                try { Analytics.logSheetScanTapped(); } catch { /* best-effort */ }
+                                Keyboard.dismiss();
+                                if (ref && typeof ref !== 'function' && ref.current) ref.current.close();
+                                router.push('/scan-expenses' as never);
+                            }}
+                            accessible={true}
+                            accessibilityRole="button"
+                            accessibilityLabel="Scan receipts or a statement instead of typing"
+                        >
+                            <View style={styles.scanCtaIcon}>
+                                <ScanLine size={18} color="#10B981" strokeWidth={2.2} />
+                            </View>
+                            <View style={{ flex: 1 }}>
+                                <Text style={styles.scanCtaTitle}>Scan instead</Text>
+                                <Text style={styles.scanCtaBody}>Snap a receipt or bank statement — we&apos;ll log it for you</Text>
+                            </View>
+                            <ChevronRight size={18} color="#6B7280" />
+                        </Pressable>
+                    )}
+
                     {/* Account Selector */}
                     <View style={styles.inputGroup}>
                         <Text style={styles.label}>Pay from</Text>
@@ -655,6 +682,36 @@ const styles = StyleSheet.create({
         color: '#10B981',
         fontWeight: '600',
         fontFamily: 'Inter_600SemiBold',
+    },
+    scanCta: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 12,
+        marginTop: 14,
+        padding: 12,
+        borderRadius: 14,
+        borderWidth: 1,
+        borderColor: 'rgba(16,185,129,0.35)',
+        backgroundColor: 'rgba(16,185,129,0.06)',
+    },
+    scanCtaIcon: {
+        width: 36,
+        height: 36,
+        borderRadius: 18,
+        alignItems: 'center',
+        justifyContent: 'center',
+        backgroundColor: 'rgba(16,185,129,0.12)',
+    },
+    scanCtaTitle: {
+        fontSize: 15,
+        color: '#F9FAFB',
+        fontFamily: 'Inter_700Bold',
+        marginBottom: 2,
+    },
+    scanCtaBody: {
+        fontSize: 12,
+        color: '#9CA3AF',
+        fontFamily: 'Inter_400Regular',
     },
     inputGroup: {
         gap: 8,

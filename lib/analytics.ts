@@ -136,6 +136,9 @@ export const Analytics = {
     track('coach_finale_chip_tapped', props),
   coachEmptyPromptTapped: (props: { chip: string; position: number }) =>
     track('coach_empty_prompt_tapped', props),
+  // The persistent "Scan instead" CTA in the log-transaction sheet — surfaces
+  // the screenshot scanner at the moment a user is about to type. Added 2026-06-17.
+  logSheetScanTapped: () => track('log_sheet_scan_tapped'),
 
   // Unified Coach front door — the Chat tab now leads with ONE coach offering
   // two actions (Message → Atlas text, Call → Solon voice) instead of three
