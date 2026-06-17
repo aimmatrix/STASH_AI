@@ -540,10 +540,10 @@ export const AIWhisper = forwardRef<AIWhisperRef, BudgetInsightCardProps>(({
                     style={styles.askCta}
                     accessible
                     accessibilityRole="button"
-                    accessibilityLabel={translateUiString('Ask Atlas about this')}
+                    accessibilityLabel={translateUiString('Get your first money read from your coach')}
                 >
                     <Sparkles size={14} color="#0a0a0a" strokeWidth={2.5} />
-                    <Text style={styles.askCtaText}>{translateUiString('Ask Atlas about this')}</Text>
+                    <Text style={styles.askCtaText}>{translateUiString('Get your first money read →')}</Text>
                 </Pressable>
             ) : null}
             <ProPaywallModal
