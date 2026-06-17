@@ -456,10 +456,32 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
             const result = await WebBrowser.openAuthSessionAsync(data.url, redirectUrl);
             if (result.type === 'success') {
-                // Pass the full callback URL — Supabase extracts the code and handles
-                // PKCE verification internally. Extracting only ?code= silently breaks
-                // when Supabase encodes the token in the hash or adds extra params.
-                const { error: sessionError } = await supabase.auth.exchangeCodeForSession(result.url);
+                // With PKCE (lib/supabase.ts flowType:'pkce'), supabase-js's public
+                // `exchangeCodeForSession` expects ONLY the auth code — it sends
+                // { auth_code, code_verifier } to /token. Passing the full URL
+                // makes the server reject with "invalid request: both auth code
+                // and code verifier should be non-empty".
+                //
+                // We extract `?code=` from the query string; if that's empty
+                // (some providers stuff params after a hash), fall back to the
+                // hash fragment before erroring.
+                const callbackUrl = result.url;
+                let code: string | null = null;
+                try {
+                    const parsed = new URL(callbackUrl);
+                    code = parsed.searchParams.get('code');
+                    if (!code && parsed.hash) {
+                        const hashParams = new URLSearchParams(parsed.hash.replace(/^#/, ''));
+                        code = hashParams.get('code');
+                    }
+                } catch (parseErr) {
+                    console.error('[Auth] Failed to parse OAuth callback URL:', parseErr);
+                }
+                if (!code) {
+                    console.error('[Auth] No `code` param in OAuth callback URL:', callbackUrl);
+                    return { error: new Error('Sign-in failed: no authorization code returned.') };
+                }
+                const { error: sessionError } = await supabase.auth.exchangeCodeForSession(code);
                 if (sessionError) {
                     console.error('[Auth] Google exchangeCodeForSession failed:', sessionError.message);
                     return { error: sessionError as Error };

@@ -39,6 +39,13 @@ export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
         autoRefreshToken: true,
         persistSession: true,
         detectSessionInUrl: false,
+        // PKCE is required for the native Google OAuth flow. Without this,
+        // supabase-js defaults to `'implicit'` (GoTrueClient.ts:173), so
+        // `signInWithOAuth` never stores a code_verifier and the subsequent
+        // `exchangeCodeForSession` call fails server-side with:
+        //   "invalid request: both auth code and code verifier should be non-empty"
+        // (bug-207 — fix lived on `main` 52c1e1c but pro-tier branched before it.)
+        flowType: 'pkce',
     },
 });
 
