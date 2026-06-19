@@ -119,6 +119,8 @@ interface BalanceHeaderProps {
     stretchHorizonDays?: number;
     /** When set with 2+ entries, safe-to-spend becomes a horizontal pager. */
     safeToSpendPages?: SafeToSpendPage[];
+    /** Current logging streak count. Chip shown when >= 2. */
+    loggingStreak?: number;
 }
 
 const BalanceHeaderImpl = ({
@@ -133,6 +135,7 @@ const BalanceHeaderImpl = ({
     isStretchMode,
     stretchHorizonDays = 30,
     safeToSpendPages,
+    loggingStreak,
 }: BalanceHeaderProps) => {
     const [isBalanceHidden, setIsBalanceHidden] = useState(false);
     const [pageIdx, setPageIdx] = useState(0);
@@ -224,6 +227,14 @@ const BalanceHeaderImpl = ({
                 <Text style={styles.safeToSpendLabel}>
                     {isStretchMode ? 'Stretch / day' : 'Daily Safe to Spend'}
                 </Text>
+                {loggingStreak != null && loggingStreak >= 2 ? (
+                    <Text
+                        style={styles.loggingStreakChip}
+                        accessibilityLabel={`${loggingStreak} day logging streak`}
+                    >
+                        {'🔥 '}{loggingStreak}
+                    </Text>
+                ) : null}
                 {showTrend && (
                     <View style={[styles.trendBadge, { backgroundColor: trendColor + '20' }]}>
                         <TrendIcon size={14} color={trendColor} strokeWidth={3} />
@@ -387,6 +398,14 @@ const styles = StyleSheet.create({
     },
     eyeBtn: {
         padding: 12,
+    },
+    loggingStreakChip: {
+        fontSize: 11,
+        color: '#F59E0B',
+        fontFamily: 'Inter_600SemiBold',
+        fontWeight: '600',
+        textTransform: 'none',
+        letterSpacing: 0,
     },
     pageScroll: {
         // ScrollView is greedy in RN new arch and ignores `height` style —

@@ -1,9 +1,11 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Notifications from 'expo-notifications';
 import { Platform } from 'react-native';
+import { formatMoney } from '../constants/Currencies';
 import { supabase } from './supabase';
 import { translateUiString } from './i18n/translationStore';
 import { shouldScheduleRatingPush } from './reviewPrompt';
+import { WeeklyPushSummary, computeWeeklyPushSummary } from './weeklyRecap';
 
 // Expo project ID (from app.json extra.eas.projectId)
 const EXPO_PROJECT_ID = '5c01fc7b-8dd4-4ca5-8a23-75d5762ec940';
@@ -21,6 +23,7 @@ const ID = {
     PAYDAY: 'payday_notification',
     TRIAL_ENDING: 'trial_ending',
     RATING_PROMPT: 'rating_prompt',
+    STREAK_REMINDER: 'streak_reminder',
     goal: (id: string) => `goal_reached_${id}`,
     budgetWarning: (cat: string) => `budget_warning_${cat.toLowerCase().replace(/\s+/g, '_')}`,
     bankTx: (txId: string) => `bank_tx_${txId}`,
@@ -411,11 +414,75 @@ export async function cancelReviewQueueReminder(): Promise<void> {
 
 // ─── Weekly Summary ──────────────────────────────────────────────────────────
 
-const WEEKLY_SUMMARY_SCHEDULED_KEY = 'weekly_summary_scheduled_week';
+/**
+ * Build the body string for the weekly summary push from real numbers.
+ *
+ * Pure helper — no side effects, easily unit-tested. Returns null when there
+ * is no activity this week (caller falls back to the generic body).
+ *
+ * The {amount} placeholder is substituted AFTER translateUiString so money
+ * values (which are data, not UI copy) are never run through the translator.
+ */
+export function buildWeeklyPushBody(s: WeeklyPushSummary): string | null {
+    if (!s.hasActivity) return null;
+
+    const parts: string[] = [];
+
+    // Part 1 — always: total spent
+    parts.push(
+        translateUiString('📊 This week you spent {amount}.').replace(
+            '{amount}',
+            formatMoney(s.spent, s.currencyCode),
+        ),
+    );
+
+    // Part 2 — only when there is a budget: under/over delta
+    if (s.budgetLimit > 0) {
+        const delta = s.budgetLimit - s.budgetedSpent;
+        if (delta >= 0) {
+            parts.push(
+                translateUiString("You're {amount} under budget. 🎯").replace(
+                    '{amount}',
+                    formatMoney(delta, s.currencyCode),
+                ),
+            );
+        } else {
+            parts.push(
+                translateUiString("You're {amount} over budget.").replace(
+                    '{amount}',
+                    formatMoney(Math.abs(delta), s.currencyCode),
+                ),
+            );
+        }
+    }
+
+    // Part 3 — only when the user actually stashed something
+    if (s.stashed > 0) {
+        parts.push(
+            translateUiString('You stashed {amount} this week. 💪').replace(
+                '{amount}',
+                formatMoney(s.stashed, s.currencyCode),
+            ),
+        );
+    }
+
+    // Part 4 — always last: CTA
+    parts.push(translateUiString('Tap to see your full recap.'));
+
+    return parts.join(' ');
+}
 
 /**
  * Schedule a weekly Sunday 6 PM summary notification.
- * Idempotent — only schedules once per week.
+ *
+ * The idempotency guard (once-per-week key) has been intentionally removed so
+ * the body refreshes with fresh numbers on every app open. The cancel +
+ * re-schedule at the end ensures exactly one pending notification exists at
+ * all times.
+ *
+ * Body priority:
+ *   1. Real numbers via computeWeeklyPushSummary + buildWeeklyPushBody
+ *   2. Generic fallback if no activity or any error
  */
 export async function scheduleWeeklySummaryNotification(): Promise<void> {
     try {
@@ -424,10 +491,23 @@ export async function scheduleWeeklySummaryNotification(): Promise<void> {
         // exactly who we need to bring back in week 1. Was previously Pro-only.
         if (!(await hasPermission())) return;
 
-        // Only schedule once per calendar week
-        const thisWeek = getWeekKey();
-        const lastScheduled = await AsyncStorage.getItem(WEEKLY_SUMMARY_SCHEDULED_KEY);
-        if (lastScheduled === thisWeek) return;
+        // Generic fallback body — shown when there is no activity yet or when
+        // the numeric fetch fails for any reason.
+        let body = translateUiString(
+            '📊 Your weekly money check-in is ready — see how this week went and plan the next.',
+        );
+
+        // Attempt to build a numeric body; errors are swallowed so the
+        // scheduling always completes with the generic fallback at worst.
+        try {
+            const summary = await computeWeeklyPushSummary();
+            if (summary) {
+                const numeric = buildWeeklyPushBody(summary);
+                if (numeric) body = numeric;
+            }
+        } catch {
+            // keep generic body
+        }
 
         await Notifications.cancelScheduledNotificationAsync(ID.WEEKLY_SUMMARY).catch(() => {});
 
@@ -442,7 +522,7 @@ export async function scheduleWeeklySummaryNotification(): Promise<void> {
             identifier: ID.WEEKLY_SUMMARY,
             content: {
                 title: 'Stash AI',
-                body: translateUiString("📊 Your weekly money check-in is ready — see how this week went and plan the next."),
+                body,
                 sound: 'default',
                 data: { action: 'weekly_summary' },
                 ...(Platform.OS === 'android' ? { color: '#10B981' } : {}),
@@ -453,11 +533,79 @@ export async function scheduleWeeklySummaryNotification(): Promise<void> {
             },
         });
 
-        await AsyncStorage.setItem(WEEKLY_SUMMARY_SCHEDULED_KEY, thisWeek);
         if (__DEV__) console.log(`[Notifications] Weekly summary scheduled for ${trigger.toDateString()} at 6PM.`);
     } catch (err) {
         if (__DEV__) console.log('[Notifications] Weekly summary error:', err);
     }
+}
+
+// ─── Logging streak reminder ─────────────────────────────────────────────────
+
+/**
+ * Schedule a single "protect your streak" push for tomorrow at 19:00 local
+ * time. Called after every successful transaction log (for streaks ≥ 3).
+ * Cancel + reschedule is idempotent: each log pushes the reminder forward
+ * one day, so it only ever fires when a full day passes without a log.
+ *
+ * Uses the literal `{days}` placeholder substituted AFTER translation so
+ * the numeric value is never run through the translation table.
+ *
+ * No-ops silently if notifications aren't granted or if the user has
+ * explicitly disabled streak reminders via user_notification_prefs.
+ */
+export async function scheduleStreakReminder(days: number, userId: string): Promise<void> {
+    try {
+        if (!(await hasPermission())) return;
+
+        // Bail if the user has explicitly opted out. No row or true → proceed;
+        // only an explicit false suppresses (matches column DEFAULT true).
+        const { data } = await supabase
+            .from('user_notification_prefs')
+            .select('notify_streak_reminder')
+            .eq('user_id', userId)
+            .maybeSingle();
+        if (data && data.notify_streak_reminder === false) return;
+
+        await Notifications.cancelScheduledNotificationAsync(ID.STREAK_REMINDER).catch(() => {});
+
+        // Tomorrow at 19:00 local time
+        const now = new Date();
+        const trigger = new Date(now);
+        trigger.setDate(now.getDate() + 1);
+        trigger.setHours(19, 0, 0, 0);
+
+        const body = translateUiString(
+            "🔥 You're on a {days}-day logging streak — log something today to keep it alive.",
+        ).replace('{days}', String(days));
+
+        await Notifications.scheduleNotificationAsync({
+            identifier: ID.STREAK_REMINDER,
+            content: {
+                title: 'Stash AI',
+                body,
+                sound: 'default',
+                data: { action: 'streak_reminder' },
+                ...(Platform.OS === 'android' ? { color: '#10B981' } : {}),
+            },
+            trigger: {
+                type: Notifications.SchedulableTriggerInputTypes.DATE,
+                date: trigger,
+            },
+        });
+
+        if (__DEV__) console.log(`[Notifications] Streak reminder scheduled for tomorrow at 19:00 (streak: ${days}).`);
+    } catch (err) {
+        if (__DEV__) console.log('[Notifications] Streak reminder error:', err);
+    }
+}
+
+/**
+ * Cancel any pending streak-reminder notification. Call this immediately
+ * when the user turns off streak reminders so the OS-queued push is removed
+ * without waiting for the next log event.
+ */
+export async function cancelStreakReminder(): Promise<void> {
+    await Notifications.cancelScheduledNotificationAsync(ID.STREAK_REMINDER).catch(() => {});
 }
 
 // ─── Trial-ending (Day-2 loss-framed) ────────────────────────────────────────
@@ -696,15 +844,6 @@ export async function scheduleBankTransactionNotification(
 }
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
-
-function getWeekKey(): string {
-    const now = new Date();
-    const startOfYear = new Date(now.getFullYear(), 0, 1);
-    const week = Math.ceil(
-        ((now.getTime() - startOfYear.getTime()) / 86400000 + startOfYear.getDay() + 1) / 7
-    );
-    return `${now.getFullYear()}-W${week}`;
-}
 
 async function getCooldowns(): Promise<Record<string, number>> {
     try {

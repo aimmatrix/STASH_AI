@@ -22,6 +22,7 @@ import { getManualWalletBalance } from '../lib/wallet';
 import { enqueue, OfflineTransaction } from '../lib/offlineQueue';
 import { evaluateTransactionForSolon } from '../lib/solonTrigger';
 import { Analytics, markActivatedOnce } from '../lib/analytics';
+import { bumpLoggingStreak } from '../lib/loggingStreak';
 import { redeemPendingReferral } from '../lib/referral';
 import 'react-native-get-random-values';
 import { v4 as uuidv4 } from 'uuid';
@@ -31,13 +32,16 @@ const TXN_INPUT_ACCESSORY_ID = 'transactionBottomSheetInputs';
 interface TransactionBottomSheetProps {
     onTransactionAdded: () => void;
     currencySymbol?: string;
+    /** When provided, the sheet shows an Expense / Add money picker. Tapping
+     *  "Add money" closes the sheet and calls this (the dashboard opens AddCashModal). */
+    onAddMoney?: () => void;
 }
 
 // Account option shape + labels + fetch live in lib/accountOptions.ts,
 // shared with QuickExpenseModal and the screenshot scanner.
 
 export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomSheetProps>(
-    function TransactionBottomSheet({ onTransactionAdded, currencySymbol = '$' }, ref) {
+    function TransactionBottomSheet({ onTransactionAdded, currencySymbol = '$', onAddMoney }, ref) {
         const [amount, setAmount] = useState('');
         const [merchant, setMerchant] = useState('');
         const [selectedCategory, setSelectedCategory] = useState('Food');
@@ -244,6 +248,7 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
                         setLoading(false);
                         Analytics.transactionLogged({ category: selectedCategory, amount: amountValue, currency: currencySymbol });
                         markActivatedOnce('transaction_logged').catch(() => {});
+                        void bumpLoggingStreak(user?.id ?? '').catch(() => {});
                         // Logging a transaction is an activation value-moment — redeem any
                         // pending referral now so a referred friend's 14 days land in-session.
                         void redeemPendingReferral({ force: true });
@@ -294,6 +299,7 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
 
                 Analytics.transactionLogged({ category: selectedCategory, amount: amountValue, currency: currencySymbol });
                 markActivatedOnce('transaction_logged').catch(() => {});
+                void bumpLoggingStreak(user?.id ?? '').catch(() => {});
                 void redeemPendingReferral({ force: true });
 
                 // Advance next_billing_date if merchant matches an existing subscription
@@ -434,6 +440,31 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
                             <Text style={styles.doneButtonText}>Done</Text>
                         </Pressable>
                     </View>
+
+                    {/* Expense / Add money picker — money OUT (this form) vs money IN.
+                        Tapping "Add money" hands off to the Add Cash flow (income →
+                        wallet/bank), so "+" isn't expense-only. */}
+                    {onAddMoney ? (
+                        <View style={styles.modeSegment}>
+                            <View style={[styles.modeSegmentBtn, styles.modeSegmentBtnActive]}>
+                                <Text style={[styles.modeSegmentText, styles.modeSegmentTextActive]}>Expense</Text>
+                            </View>
+                            <Pressable
+                                style={styles.modeSegmentBtn}
+                                onPress={() => {
+                                    Haptics.selectionAsync().catch(() => {});
+                                    Keyboard.dismiss();
+                                    if (ref && typeof ref !== 'function' && ref.current) ref.current.close();
+                                    onAddMoney();
+                                }}
+                                accessible={true}
+                                accessibilityRole="button"
+                                accessibilityLabel="Add money to your account instead of logging an expense"
+                            >
+                                <Text style={styles.modeSegmentText}>Add money</Text>
+                            </Pressable>
+                        </View>
+                    ) : null}
 
                     {/* Persistent "scan instead" CTA — once the one-time educational
                         nudge above has been seen, still offer scanning on every open
@@ -682,6 +713,34 @@ const styles = StyleSheet.create({
         color: '#10B981',
         fontWeight: '600',
         fontFamily: 'Inter_600SemiBold',
+    },
+    modeSegment: {
+        flexDirection: 'row',
+        backgroundColor: '#111827',
+        borderRadius: 12,
+        borderWidth: 1,
+        borderColor: '#222222',
+        padding: 4,
+        gap: 4,
+    },
+    modeSegmentBtn: {
+        flex: 1,
+        alignItems: 'center',
+        justifyContent: 'center',
+        paddingVertical: 10,
+        borderRadius: 9,
+    },
+    modeSegmentBtnActive: {
+        backgroundColor: '#10B981',
+    },
+    modeSegmentText: {
+        fontSize: 14,
+        color: '#9CA3AF',
+        fontWeight: '600',
+        fontFamily: 'Inter_600SemiBold',
+    },
+    modeSegmentTextActive: {
+        color: '#000000',
     },
     scanCta: {
         flexDirection: 'row',

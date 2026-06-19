@@ -5,29 +5,13 @@ import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, View } fro
 import { Text } from './Text';
 import { CurrencyCode, formatMoney } from '../constants/Currencies';
 import { supabase } from '../lib/supabase';
-
-interface WeeklyRecapData {
-    spent: number;
-    income: number;
-    net: number;
-    topCategories: Array<{ category: string; amount: number }>;
-    goalContributions: Array<{ name: string; amount: number }>;
-    stashedInPots: number;
-    windfall: number;
-}
+import { WeeklyRecapData, aggregateWeeklyRecap, startOfWeek } from '../lib/weeklyRecap';
 
 interface Props {
     visible: boolean;
     onClose: () => void;
     userId: string | undefined;
     currencyCode: string;
-}
-
-function startOfWeek(): Date {
-    const d = new Date();
-    d.setDate(d.getDate() - d.getDay()); // Sunday
-    d.setHours(0, 0, 0, 0);
-    return d;
 }
 
 export function WeeklyRecapModal({ visible, onClose, userId, currencyCode }: Props) {
@@ -59,64 +43,12 @@ export function WeeklyRecapModal({ visible, onClose, userId, currencyCode }: Pro
                     .eq('user_id', userId)
                     .gte('created_at', weekStart);
 
-                let spent = 0;
-                let income = 0;
-                let windfall = 0;
-                let stashedInPots = 0;
-                const byCategory: Record<string, number> = {};
-                const goalContribTotals: Record<string, number> = {};
-
-                (txs || []).forEach((t: any) => {
-                    const amt = Number(t.amount);
-                    const cat = t.category || 'Other';
-
-                    if (cat === 'Manual Stash') {
-                        // Pot stashes — money moved from wallet to pot.
-                        // Not "spending" in the weekly-recap sense.
-                        stashedInPots += Math.abs(amt);
-                        return;
-                    }
-
-                    if (cat === 'Goal') {
-                        // Goal contribution — same story. The merchant field
-                        // holds "Saved to <goal name>".
-                        const name = (t.merchant || '').replace(/^Saved to\s*/i, '').trim() || 'Goal';
-                        goalContribTotals[name] = (goalContribTotals[name] || 0) + Math.abs(amt);
-                        return;
-                    }
-
-                    if (amt < 0) {
-                        spent += Math.abs(amt);
-                        byCategory[cat] = (byCategory[cat] || 0) + Math.abs(amt);
-                    } else {
-                        income += amt;
-                        if (t.is_one_off) windfall += amt;
-                    }
-                });
-
-                const topCategories = Object.entries(byCategory)
-                    .sort(([, a], [, b]) => b - a)
-                    .slice(0, 3)
-                    .map(([category, amount]) => ({ category, amount }));
-
-                const goalContributions = Object.entries(goalContribTotals)
-                    .sort(([, a], [, b]) => b - a)
-                    .slice(0, 3)
-                    .map(([name, amount]) => ({ name, amount }));
+                // Delegate to the shared pure aggregation — same logic as the
+                // weekly push notification body so the two surfaces always agree.
+                const result = aggregateWeeklyRecap(txs || []);
 
                 if (!cancelled) {
-                    setData({
-                        spent,
-                        income,
-                        // Net here is strictly cash-flow on non-savings items.
-                        // Stashes and goal contributions aren't losses — they
-                        // moved into savings — so they don't reduce net.
-                        net: income - spent,
-                        topCategories,
-                        goalContributions,
-                        stashedInPots,
-                        windfall,
-                    });
+                    setData(result);
                 }
             } catch {
                 if (!cancelled) {

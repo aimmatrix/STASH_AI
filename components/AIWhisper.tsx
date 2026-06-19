@@ -48,7 +48,6 @@ const AHA_CTA_SHOWN_KEY = '@stashai:aha_cta_shown_v1';
 const INSIGHT_STREAK_KEY = '@stashai:insight_streak';
 const STREAK_MILESTONES = [3, 7, 14, 30, 60, 100];
 
-const DAY_MS = 24 * 60 * 60 * 1000;
 
 /**
  * Record today as a streak day. Idempotent per calendar day: the first call each
@@ -66,7 +65,11 @@ async function recordInsightStreakDay(userId: string): Promise<{ count: number; 
             try { const p = JSON.parse(raw); count = p.count ?? 0; last = p.date ?? ''; } catch { /* corrupt → reset */ }
         }
         if (last === todayStr) return { count, isNewDay: false };
-        const yesterdayStr = new Date(Date.now() - DAY_MS).toDateString();
+        // Calendar-based yesterday — DST-safe (setDate-1 vs fixed 24 h subtraction).
+        // Storage format remains toDateString() so existing streak data is unaffected.
+        const yy = new Date();
+        yy.setDate(yy.getDate() - 1);
+        const yesterdayStr = yy.toDateString();
         const next = last === yesterdayStr ? count + 1 : 1; // continue or restart
         await AsyncStorage.setItem(key, JSON.stringify({ date: todayStr, count: next }));
         return { count: next, isNewDay: true };

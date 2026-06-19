@@ -1,0 +1,140 @@
+// lib/dashboardWidgets.ts
+// Registry of all dashboard widgets — types, metadata, and helpers.
+// This is the single source of truth for widget ids, titles, and default order.
+
+import type { LucideIcon } from 'lucide-react-native';
+import {
+  CalendarDays,
+  CreditCard,
+  Gem,
+  Inbox,
+  Landmark,
+  ListChecks,
+  PieChart,
+  ShieldAlert,
+  Sparkles,
+  Target,
+  TrendingUp,
+} from 'lucide-react-native';
+
+export type DashboardWidgetId =
+  | 'aiWhisper'
+  | 'firstWins'
+  | 'creditCard'
+  | 'reviewTransactions'
+  | 'topGoal'
+  | 'solonFlags'
+  | 'taxCard'
+  | 'categoryBudgets'
+  | 'monthlyReview'
+  | 'cashflow'
+  | 'netWorth';
+
+export interface DashboardWidgetMeta {
+  id: DashboardWidgetId;
+  /** English source string (localized at render via translateUiString). */
+  title: string;
+  /** Short helper line for the editor, English source. */
+  description: string;
+  /** A lucide-react-native icon component. */
+  icon: LucideIcon;
+  /** proFeatures key if this widget is Pro-gated. */
+  proFeature?: string;
+  /** true => hidden in the default layout. */
+  defaultHidden?: boolean;
+}
+
+/**
+ * Canonical default ORDER. This array's order IS the default order.
+ * New widgets appended here will auto-appear at the correct position for
+ * users who have never customised their layout (resolveOrder handles migration).
+ */
+export const DASHBOARD_WIDGETS: DashboardWidgetMeta[] = [
+  {
+    id: 'aiWhisper',
+    title: 'Daily insight',
+    description: 'Your AI-generated daily money tip based on recent spending.',
+    icon: Sparkles,
+    defaultHidden: false,
+  },
+  {
+    id: 'firstWins',
+    title: 'Getting started',
+    description: 'Quick-start checklist to help you set up and get the most out of Stash.',
+    icon: ListChecks,
+    defaultHidden: false,
+  },
+  {
+    id: 'creditCard',
+    title: 'Credit cards',
+    description: 'Overview of your credit card balances, limits, and utilisation.',
+    icon: CreditCard,
+    defaultHidden: false,
+  },
+  {
+    id: 'reviewTransactions',
+    title: 'Review transactions',
+    description: 'Uncategorised or suspicious transactions that need your attention.',
+    icon: Inbox,
+    defaultHidden: false,
+  },
+  {
+    id: 'topGoal',
+    title: 'Top goal',
+    description: 'Progress snapshot of your highest-priority savings goal.',
+    icon: Target,
+    defaultHidden: false,
+  },
+  {
+    id: 'solonFlags',
+    title: 'Spending guard',
+    description: 'Solon-detected unusual charges and spending anomalies to review.',
+    icon: ShieldAlert,
+    defaultHidden: false,
+  },
+  {
+    id: 'taxCard',
+    title: 'Tax estimate',
+    description: 'Real-time estimate of your self-assessment tax based on income and expenses.',
+    icon: Landmark,
+    defaultHidden: false,
+  },
+  {
+    id: 'categoryBudgets',
+    title: 'Category budgets',
+    description: 'Per-category spend vs. budget bars for the current month.',
+    icon: PieChart,
+    defaultHidden: true,
+  },
+  {
+    id: 'monthlyReview',
+    title: 'Monthly review',
+    description: 'End-of-month income, spend, and net savings summary.',
+    icon: CalendarDays,
+    defaultHidden: true,
+  },
+  {
+    id: 'cashflow',
+    title: 'Cashflow',
+    description: 'Pay-cycle cashflow forecast so you can see what\'s coming before it hits.',
+    icon: TrendingUp,
+    defaultHidden: true,
+    proFeature: 'cashflow',
+  },
+  {
+    id: 'netWorth',
+    title: 'Net worth',
+    description: 'Total wealth across every linked account, updated in real time.',
+    icon: Gem,
+    defaultHidden: true,
+    proFeature: 'netWorth',
+  },
+];
+
+/** The canonical default widget order (derived from DASHBOARD_WIDGETS). */
+export const DEFAULT_WIDGET_ORDER: DashboardWidgetId[] = DASHBOARD_WIDGETS.map((w) => w.id);
+
+/** Look up a widget's metadata by id. Returns undefined for unknown ids. */
+export function getWidgetMeta(id: DashboardWidgetId): DashboardWidgetMeta | undefined {
+  return DASHBOARD_WIDGETS.find((w) => w.id === id);
+}

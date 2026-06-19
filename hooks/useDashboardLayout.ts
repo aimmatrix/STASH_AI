@@ -1,0 +1,205 @@
+// hooks/useDashboardLayout.ts
+// React hook for reading and mutating the user's dashboard widget layout.
+// All mutations are optimistic: state updates immediately, then persist best-effort.
+
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  defaultLayout,
+  fetchRemoteLayout,
+  loadDashboardLayout,
+  resolveOrder,
+  sanitizeHidden,
+  saveDashboardLayout,
+  saveRemoteLayout,
+} from '../lib/dashboardLayout';
+import type { DashboardWidgetId } from '../lib/dashboardWidgets';
+
+export interface UseDashboardLayout {
+  /** Full resolved order — every known widget id, in user's preferred sequence. */
+  order: DashboardWidgetId[];
+  /** Set of currently hidden widget ids. */
+  hidden: Set<DashboardWidgetId>;
+  /** order filtered to widgets NOT in hidden. */
+  visibleOrder: DashboardWidgetId[];
+  loading: boolean;
+  isHidden: (id: DashboardWidgetId) => boolean;
+  /** Optimistically show/hide a widget, then persist. */
+  setHidden: (id: DashboardWidgetId, hidden: boolean) => void;
+  /** Toggle a widget's hidden state. */
+  toggle: (id: DashboardWidgetId) => void;
+  /** Move a widget one step up or down in the order, then persist. */
+  move: (id: DashboardWidgetId, direction: 'up' | 'down') => void;
+  /** Move a widget to the top of the order ("pin"). */
+  moveToTop: (id: DashboardWidgetId) => void;
+  /** Restore the default layout. */
+  reset: () => void;
+  /** Re-load from AsyncStorage (e.g. after another tab/session saves). */
+  reload: () => void;
+}
+
+export function useDashboardLayout(userId: string | null): UseDashboardLayout {
+  const def = defaultLayout();
+  const [order, setOrder] = useState<DashboardWidgetId[]>(def.order);
+  const [hiddenArr, setHiddenArr] = useState<DashboardWidgetId[]>(def.hidden);
+  const [loading, setLoading] = useState(true);
+
+  // Track latest userId so we can re-load when it changes
+  const userIdRef = useRef(userId);
+  userIdRef.current = userId;
+
+  // True once the user has edited the layout since the current load began — used to
+  // stop a slower cross-device fetch from clobbering a fresh local edit.
+  const dirtyRef = useRef(false);
+  // Generation counter so a stale in-flight load (e.g. after userId changes) can't
+  // apply its result over a newer load.
+  const loadGenRef = useRef(0);
+
+  const load = useCallback(async () => {
+    const gen = ++loadGenRef.current;
+    dirtyRef.current = false;
+    setLoading(true);
+    let local = defaultLayout();
+    try {
+      // 1. Local cache first — instant first paint, works offline.
+      local = await loadDashboardLayout(userIdRef.current);
+      if (gen === loadGenRef.current) {
+        setOrder(local.order);
+        setHiddenArr(local.hidden);
+      }
+    } catch {
+      const d = defaultLayout();
+      if (gen === loadGenRef.current) {
+        setOrder(d.order);
+        setHiddenArr(d.hidden);
+      }
+    } finally {
+      if (gen === loadGenRef.current) setLoading(false);
+    }
+
+    // 2. Reconcile with the server copy (cross-device). Best-effort, in background.
+    const uid = userIdRef.current;
+    if (!uid) return;
+    try {
+      const remote = await fetchRemoteLayout(uid);
+      // Drop the result if this load was superseded or the user edited meanwhile.
+      if (gen !== loadGenRef.current || dirtyRef.current) return;
+      if (remote) {
+        setOrder(remote.order);
+        setHiddenArr(remote.hidden);
+        // Mirror the server layout into the local cache for the next cold start.
+        saveDashboardLayout(uid, remote).catch(() => {});
+      } else {
+        // No server layout yet → seed it from local so other devices inherit it.
+        saveRemoteLayout(uid, local).catch(() => {});
+      }
+    } catch {
+      // best-effort; local layout already applied
+    }
+  }, []);
+
+  useEffect(() => {
+    load();
+  }, [load, userId]); // re-load when userId changes
+
+  // Derived Set — cheap to recompute from the small array
+  const hidden = useMemo(() => new Set<DashboardWidgetId>(hiddenArr), [hiddenArr]);
+
+  const visibleOrder = useMemo(
+    () => order.filter((id) => !hidden.has(id)),
+    [order, hidden],
+  );
+
+  // Best-effort persist helper — never throws into render. Writes the local cache
+  // (instant/offline) AND the server copy (cross-device). Marks the layout dirty so
+  // an in-flight cross-device fetch won't overwrite this fresh edit.
+  const persist = useCallback(
+    (nextOrder: DashboardWidgetId[], nextHidden: DashboardWidgetId[]) => {
+      dirtyRef.current = true;
+      const layout = { order: nextOrder, hidden: nextHidden };
+      saveDashboardLayout(userIdRef.current, layout).catch(() => {
+        // best-effort; ignore storage errors
+      });
+      saveRemoteLayout(userIdRef.current, layout).catch(() => {
+        // best-effort; ignore network errors
+      });
+    },
+    [],
+  );
+
+  const isHidden = useCallback((id: DashboardWidgetId) => hidden.has(id), [hidden]);
+
+  const setHidden = useCallback(
+    (id: DashboardWidgetId, shouldHide: boolean) => {
+      setHiddenArr((prev) => {
+        const next = shouldHide
+          ? prev.includes(id) ? prev : [...prev, id]
+          : prev.filter((h) => h !== id);
+        persist(order, next);
+        return next;
+      });
+    },
+    [order, persist],
+  );
+
+  const toggle = useCallback(
+    (id: DashboardWidgetId) => {
+      setHidden(id, !hidden.has(id));
+    },
+    [hidden, setHidden],
+  );
+
+  const move = useCallback(
+    (id: DashboardWidgetId, direction: 'up' | 'down') => {
+      setOrder((prev) => {
+        const idx = prev.indexOf(id);
+        if (idx === -1) return prev;
+        const targetIdx = direction === 'up' ? idx - 1 : idx + 1;
+        if (targetIdx < 0 || targetIdx >= prev.length) return prev;
+        const next = [...prev];
+        [next[idx], next[targetIdx]] = [next[targetIdx], next[idx]];
+        persist(next, hiddenArr);
+        return next;
+      });
+    },
+    [hiddenArr, persist],
+  );
+
+  const moveToTop = useCallback(
+    (id: DashboardWidgetId) => {
+      setOrder((prev) => {
+        if (!prev.includes(id)) return prev;
+        const next = [id, ...prev.filter((i) => i !== id)];
+        persist(next, hiddenArr);
+        return next;
+      });
+    },
+    [hiddenArr, persist],
+  );
+
+  const reset = useCallback(() => {
+    const d = defaultLayout();
+    const nextOrder = resolveOrder(d.order);
+    const nextHidden = sanitizeHidden(d.hidden);
+    setOrder(nextOrder);
+    setHiddenArr(nextHidden);
+    persist(nextOrder, nextHidden);
+  }, [persist]);
+
+  const reload = useCallback(() => {
+    load();
+  }, [load]);
+
+  return {
+    order,
+    hidden,
+    visibleOrder,
+    loading,
+    isHidden,
+    setHidden,
+    toggle,
+    move,
+    moveToTop,
+    reset,
+    reload,
+  };
+}

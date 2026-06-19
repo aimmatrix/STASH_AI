@@ -68,7 +68,7 @@ import {
     type PayFrequency,
 } from '../../utils/paydayLogic';
 import { getSubscriptionStatus, resetProSyncState } from '../../lib/subscription';
-import { cancelPaydayMidnightNotification, schedulePaydayMidnightNotification } from '../../lib/notificationService';
+import { cancelPaydayMidnightNotification, cancelStreakReminder, schedulePaydayMidnightNotification } from '../../lib/notificationService';
 import { getShakeEnabled, setShakeEnabled } from '../../lib/shakePrefs';
 import { shareInvite } from '../../lib/referral';
 import { translateUiString } from '../../lib/i18n/translationStore';
@@ -286,6 +286,7 @@ export default function Profile() {
     const [biometricLockEnabled, setBiometricLockEnabledState] = useState(true);
     const [siriSheetOpen, setSiriSheetOpen] = useState(false);
 
+    const [notifyStreakReminder, setNotifyStreakReminder] = useState(true);
     const [notifyCardDue, setNotifyCardDue] = useState(true);
     const [cardDueLeadDays, setCardDueLeadDays] = useState<CardLeadChipValue[]>([...DEFAULT_CARD_LEAD_DAYS]);
     const [notifyCardUtilization, setNotifyCardUtilization] = useState(true);
@@ -394,7 +395,7 @@ export default function Profile() {
             const { data, error } = await supabase
                 .from('user_notification_prefs')
                 .select(
-                    'notify_card_due, card_due_lead_days, notify_card_utilization, card_utilization_threshold, notify_sub_price_increase, sub_price_increase_pct, notify_overdue_payment',
+                    'notify_streak_reminder, notify_card_due, card_due_lead_days, notify_card_utilization, card_utilization_threshold, notify_sub_price_increase, sub_price_increase_pct, notify_overdue_payment',
                 )
                 .eq('user_id', user.id)
                 .maybeSingle();
@@ -402,6 +403,7 @@ export default function Profile() {
             if (cancelled) return;
 
             type NotificationPrefsRow = {
+                notify_streak_reminder: boolean | null;
                 notify_card_due: boolean | null;
                 card_due_lead_days: number[] | null;
                 notify_card_utilization: boolean | null;
@@ -413,6 +415,7 @@ export default function Profile() {
 
             if (error) {
                 console.error('[profile] card notification prefs load:', error.message);
+                setNotifyStreakReminder(true);
                 setNotifyCardDue(true);
                 setCardDueLeadDays([...DEFAULT_CARD_LEAD_DAYS]);
                 setNotifyCardUtilization(true);
@@ -422,6 +425,7 @@ export default function Profile() {
                 setNotifyOverduePayment(true);
                 setCardPrefsError('Could not load reminder settings.');
             } else if (!data) {
+                setNotifyStreakReminder(true);
                 setNotifyCardDue(true);
                 setCardDueLeadDays([...DEFAULT_CARD_LEAD_DAYS]);
                 setNotifyCardUtilization(true);
@@ -432,6 +436,7 @@ export default function Profile() {
                 setCardPrefsError(null);
             } else {
                 const row = data as NotificationPrefsRow;
+                setNotifyStreakReminder(row.notify_streak_reminder ?? true);
                 setNotifyCardDue(row.notify_card_due ?? true);
                 setCardDueLeadDays(normalizeCardLeadDays(row.card_due_lead_days));
                 setNotifyCardUtilization(row.notify_card_utilization ?? true);
@@ -468,6 +473,7 @@ export default function Profile() {
                 setCardPrefsError(null);
                 const payload = {
                     user_id: user.id,
+                    notify_streak_reminder: notifyStreakReminder,
                     notify_card_due: notifyCardDue,
                     card_due_lead_days: cardDueLeadDays,
                     notify_card_utilization: notifyCardUtilization,
@@ -489,6 +495,7 @@ export default function Profile() {
 
         return () => clearTimeout(handle);
     }, [
+        notifyStreakReminder,
         notifyCardDue,
         cardDueLeadDays,
         notifyCardUtilization,
@@ -1367,6 +1374,33 @@ export default function Profile() {
                     expanded={expandedCard === 'notifications'}
                     onToggle={() => toggleCard('notifications')}
                 >
+                    <View style={[styles.toggleRow, { marginBottom: 20 }]}>
+                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, flex: 1 }}>
+                            <Bell size={18} color="#10B981" accessible={false} />
+                            <View style={{ flex: 1 }}>
+                                <Text style={[styles.toggleLabel, { marginBottom: 2 }]}>Streak reminders</Text>
+                                <Text style={styles.toggleHint}>A nudge to keep your daily logging streak alive.</Text>
+                            </View>
+                        </View>
+                        {cardPrefsLoading ? (
+                            <ActivityIndicator color="#10B981" />
+                        ) : (
+                            <Switch
+                                value={notifyStreakReminder}
+                                onValueChange={(v) => {
+                                    setNotifyStreakReminder(v);
+                                    if (!v) cancelStreakReminder().catch(() => {});
+                                    Haptics.selectionAsync().catch(() => {});
+                                }}
+                                trackColor={{ false: '#333333', true: '#10B981' }}
+                                thumbColor={notifyStreakReminder ? '#FFFFFF' : '#666666'}
+                                accessible={true}
+                                accessibilityRole="switch"
+                                accessibilityLabel="Streak reminder notifications"
+                            />
+                        )}
+                    </View>
+
                     <View
                         style={[
                             styles.toggleRow,

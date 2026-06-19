@@ -20,6 +20,7 @@ import { evaluateTransactionForSolon } from '../lib/solonTrigger';
 import { invalidate, buildKey } from '../lib/cache/persistentCache';
 import { parseMoneyInput } from '../lib/parseMoneyInput';
 import { Analytics, markActivatedOnce } from '../lib/analytics';
+import { bumpLoggingStreak } from '../lib/loggingStreak';
 import { redeemPendingReferral } from '../lib/referral';
 import 'react-native-get-random-values';
 import { v4 as uuidv4 } from 'uuid';
@@ -124,6 +125,7 @@ export function QuickExpenseModal({ visible, onClose }: QuickExpenseModalProps) 
                 await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
                 Analytics.transactionLogged({ category, amount: amountValue, currency: currencySymbol });
                 markActivatedOnce('transaction_logged').catch(() => {});
+                void bumpLoggingStreak(user?.id ?? '').catch(() => {});
                 void redeemPendingReferral({ force: true });
                 handleClose();
             } catch {
@@ -185,6 +187,7 @@ export function QuickExpenseModal({ visible, onClose }: QuickExpenseModalProps) 
 
             Analytics.transactionLogged({ category: expenseSnapshot.category, amount: amountValue, currency: currencySymbol });
             markActivatedOnce('transaction_logged').catch(() => {});
+            void bumpLoggingStreak(user?.id ?? '').catch(() => {});
             void redeemPendingReferral({ force: true });
 
             // Solon evaluation is a side effect — fire-and-forget either way.

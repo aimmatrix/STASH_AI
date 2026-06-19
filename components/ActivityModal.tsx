@@ -1,5 +1,5 @@
 import { useRouter } from 'expo-router';
-import { Pin, Sparkles, Users, X } from 'lucide-react-native';
+import { Pin, Plus, Sparkles, Users, X } from 'lucide-react-native';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Dimensions, FlatList, Modal, ScrollView, StyleSheet, View } from 'react-native';
 import { Pressable } from './Pressable';
@@ -24,6 +24,8 @@ interface ActivityModalProps {
     loading: boolean;
     /** Refetch the feed + dashboard after a transaction is edited or deleted. */
     onTransactionChanged?: () => void;
+    /** Called when the user wants to add money — closes the modal, opens AddCashModal. */
+    onAddMoney?: () => void;
 }
 
 const screenWidth = Dimensions.get('window').width;
@@ -120,6 +122,7 @@ export function ActivityModal({
     currencyCode,
     loading,
     onTransactionChanged,
+    onAddMoney,
 }: ActivityModalProps) {
     const router = useRouter();
     const { categories, createRule, applyRuleToHistory, getUncategorizedClusters } = useTransactionRules();
@@ -277,9 +280,22 @@ export function ActivityModal({
                             Bank purchases sync hourly. Pot moves and added expenses appear instantly.
                         </Text>
                     </View>
-                    <Pressable onPress={onClose} style={styles.closeButton}>
-                        <X color="#FFFFFF" size={24} />
-                    </Pressable>
+                    <View style={styles.headerActions}>
+                        {onAddMoney ? (
+                            <Pressable
+                                onPress={onAddMoney}
+                                style={styles.addMoneyBtn}
+                                accessibilityRole="button"
+                                accessibilityLabel="Add money to your account"
+                            >
+                                <Plus size={14} color="#10B981" strokeWidth={2.5} />
+                                <Text style={styles.addMoneyBtnText}>Add money</Text>
+                            </Pressable>
+                        ) : null}
+                        <Pressable onPress={onClose} style={styles.closeButton}>
+                            <X color="#FFFFFF" size={24} />
+                        </Pressable>
+                    </View>
                 </View>
 
                 {/* Category filter chips — pinned between header and list, hidden while
@@ -468,6 +484,29 @@ const styles = StyleSheet.create({
         lineHeight: 16,
         color: '#9CA3AF',
         fontFamily: 'Inter_400Regular',
+    },
+    headerActions: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 8,
+        flexShrink: 0,
+    },
+    addMoneyBtn: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 5,
+        backgroundColor: '#10B98120',
+        borderWidth: 1,
+        borderColor: '#10B98155',
+        paddingHorizontal: 10,
+        paddingVertical: 7,
+        borderRadius: 20,
+    },
+    addMoneyBtnText: {
+        fontSize: 12,
+        fontWeight: '600',
+        color: '#10B981',
+        fontFamily: 'Inter_600SemiBold',
     },
     closeButton: {
         width: 40,

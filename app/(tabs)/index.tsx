@@ -3,10 +3,15 @@ import BottomSheet, { BottomSheetModalProvider } from '@gorhom/bottom-sheet';
 import { useFocusEffect } from '@react-navigation/native';
 import * as Haptics from 'expo-haptics';
 import { useRouter, type Href } from 'expo-router';
-import { AlertCircle, AlertTriangle, ChevronDown, ChevronRight, ChevronUp, Coins, CreditCard, FileText, Info, Lock, Pencil, Plus, ScanLine, Target, TrendingUp, Upload, Wallet, X, Zap } from 'lucide-react-native';
+import { AlertCircle, AlertTriangle, ChevronRight, Coins, CreditCard, FileText, Info, Lock, Pencil, Plus, ScanLine, SlidersHorizontal, Target, TrendingUp, Upload, Wallet, X, Zap } from 'lucide-react-native';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Animated, InteractionManager, Modal, Pressable, RefreshControl, ScrollView, StyleSheet, View, type GestureResponderEvent } from 'react-native';
 import { Text } from '../../components/Text';
+import { Pressable as StashPressable } from '../../components/Pressable';
+import { DashboardCustomizeModal } from '../../components/DashboardCustomizeModal';
+import { AddCashModal } from '../../components/AddCashModal';
+import { useDashboardLayout } from '../../hooks/useDashboardLayout';
+import type { DashboardWidgetId } from '../../lib/dashboardWidgets';
 // NOTE (bug-244): a single GestureHandlerRootView already wraps the whole app
 // in app/_layout.tsx. Nesting another one inside a tab screen on RN new arch
 // (0.81 + gesture-handler 2.28 + reanimated 4) silently swallows ScrollView
@@ -77,6 +82,7 @@ import { supabase } from '../../lib/supabase';
 import { fetchReviewQueueCount } from '../../lib/reviewQueue';
 import { getFunctionsErrorInfo } from '../../lib/functionsErrorInfo';
 import { Analytics, track } from '../../lib/analytics';
+import { getLoggingStreak } from '../../lib/loggingStreak';
 import { markTourSeen, resolvePendingTour, type FeatureTourMode } from '../../lib/featureTour';
 import { formatBalance, syncBankConnections } from '../../lib/banking/trueLayer';
 import { clearImportHistoryOpenRequest, subscribeToImportHistoryRequests } from '../../lib/dashboardEvents';
@@ -255,6 +261,7 @@ export default function DashboardScreen() {
   const pendingTourModeRef = useRef<FeatureTourMode | null>(null);
   const [paywallVisible, setPaywallVisible] = useState(false);
   const { user, nickname } = useAuth();
+  const dashboardLayout = useDashboardLayout(user?.id ?? null);
 
   // Existing users (hero already seen, so it won't show) still get the
   // walkthrough once. New users get it via the hero's onDone instead, so this
@@ -301,24 +308,13 @@ export default function DashboardScreen() {
   const [cardAlerts, setCardAlerts] = useState<CardAlert[]>([]);
   const [cashflowSummary, setCashflowSummary] = useState<CashflowSummary | null>(null);
   const [netWorth, setNetWorth] = useState<NetWorthResponse | null>(null);
-  // Collapse-by-default control for info-dense secondary sections so the
-  // dashboard reads cleaner on open. Persisted so the user's pick sticks.
-  const [showMoreDetails, setShowMoreDetails] = useState(false);
-
-  useEffect(() => {
-    AsyncStorage.getItem('dashboard_show_more_details').then(v => {
-      if (v === '1') setShowMoreDetails(true);
-    }).catch(() => {});
-  }, []);
-
-  const toggleShowMoreDetails = useCallback(() => {
-    setShowMoreDetails(prev => {
-      const next = !prev;
-      AsyncStorage.setItem('dashboard_show_more_details', next ? '1' : '0').catch(() => {});
-      Haptics.selectionAsync().catch(() => {});
-      return next;
-    });
-  }, []);
+  // Dashboard customisation modal.
+  const [customizeVisible, setCustomizeVisible] = useState(false);
+  // Add Cash modal — surfaced from the "Your money" header and ActivityModal.
+  const [addCashVisible, setAddCashVisible] = useState(false);
+  // Logging streak chip in BalanceHeader — read from AsyncStorage, refreshed
+  // on focus AND whenever the activity feed updates (post-log refetch).
+  const [loggingStreak, setLoggingStreak] = useState<number | undefined>(undefined);
 
   // Pulse animation for windfall
   const pulseAnim = useRef(new Animated.Value(1)).current;
@@ -330,6 +326,18 @@ export default function DashboardScreen() {
       refetch();
     }
   }, [conversionVersion, refetch]);
+
+  // Logging streak for BalanceHeader chip — read-only (never increments here).
+  // Depends on `activities` so it updates immediately after a log without an
+  // app restart; also runs on initial mount via the empty fallback.
+  useEffect(() => {
+    if (!user?.id) return;
+    let cancelled = false;
+    getLoggingStreak(user.id).then((count) => {
+      if (!cancelled) setLoggingStreak(count);
+    }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [user?.id, activities]);
 
   useEffect(() => {
     if (!regionResolved || isUk) return;
@@ -1186,6 +1194,179 @@ export default function DashboardScreen() {
       />
     ) : null;
 
+  // Registry-driven widget renderer — one case per widget id.
+  // Each case preserves the EXACT original render condition of the section it wraps.
+  function renderDashboardWidget(id: DashboardWidgetId): React.ReactNode {
+    // `data` is guaranteed non-null here — renderDashboardWidget is only called
+    // inside the JSX return block, which is reached only after all the !data guards.
+    const d = data!;
+    switch (id) {
+      case 'aiWhisper':
+        return (
+          <View ref={whisperRef} collapsable={false}>
+            <AIWhisper
+              ref={aiWhisperRef}
+              safeToSpend={
+                d.safeToSpendPages?.length
+                  ? d.safeToSpendDisplayTotal
+                  : d.safeToSpend
+              }
+              totalLocked={d.totalLocked}
+              recentTransactions={d.recentTransactions}
+              currencySymbol={currencySymbol}
+              currencyCode={currencyCode}
+              monthlyBudget={d.monthlyBudget}
+              weeklySpending={d.weeklySpending}
+              categoryBudgets={d.categoryBudgets}
+              goals={goals}
+              primaryIntent={d.primaryIntent}
+              userId={user?.id}
+              onPress={() => openWeeklyRecap()}
+            />
+          </View>
+        );
+
+      case 'firstWins':
+        // Self-hides internally once all wins are complete — preserve that by
+        // always mounting it when visible; the card itself decides to render null.
+        return user ? (
+          <FirstWinsCard
+            userId={user.id}
+            hasLoggedExpense={(d.recentTransactions ?? []).length > 0}
+            onLogExpense={handleOpenBottomSheet}
+          />
+        ) : null;
+
+      case 'creditCard':
+        return creditTileEl ?? <CreditCardDashboardCard currencyCode={currencyCode} />;
+
+      case 'reviewTransactions':
+        return (
+          <ReviewTransactionsBtn
+            count={pendingReviewCount}
+            onPress={() => setShowSwipeQueue(true)}
+          />
+        );
+
+      case 'topGoal':
+        return topGoal && topGoal.percentage < 100 ? (
+          <Pressable style={styles.topGoalCard} onPress={() => router.push('/goals')} accessible={true} accessibilityRole="button" accessibilityLabel={`Top goal: ${topGoal.name}, ${topGoal.percentage.toFixed(0)}% complete. Tap to view goals`}>
+            <View style={styles.topGoalHeader}>
+              <View style={styles.topGoalInfo}>
+                <Text style={styles.topGoalEmoji}>{topGoal.emoji}</Text>
+                <View>
+                  <Text style={styles.topGoalLabel}>Top Goal</Text>
+                  <Text style={styles.topGoalName}>{topGoal.name}</Text>
+                </View>
+              </View>
+              <Text style={styles.topGoalPercent}>{topGoal.percentage.toFixed(0)}%</Text>
+            </View>
+
+            {/* Mini Progress Bar */}
+            <View style={styles.miniProgressBar}>
+              <View style={[styles.miniProgressFill, { width: `${topGoal.percentage}%` }]} />
+            </View>
+
+            {/* Quick Top-Up Buttons */}
+            <View style={styles.quickTopUpRow}>
+              <Zap color="#10B981" size={16} />
+              <Text style={styles.quickTopUpLabel}>Quick Add:</Text>
+              <Pressable
+                style={[styles.quickTopUpBtn, topUpLoading === 10 && styles.quickTopUpBtnLoading]}
+                onPress={(e) => { e.stopPropagation(); handleQuickTopUp(10); }}
+                disabled={topUpLoading !== null}
+                accessible={true}
+                accessibilityRole="button"
+                accessibilityLabel={`Quick add ${formatMoney(10, currencyCode)} to goal`}
+              >
+                {topUpLoading === 10 ? (
+                  <ActivityIndicator size="small" color="#000" />
+                ) : (
+                  <Text style={styles.quickTopUpBtnText}>+{formatMoney(10, currencyCode)}</Text>
+                )}
+              </Pressable>
+              <Pressable
+                style={[styles.quickTopUpBtn, topUpLoading === 50 && styles.quickTopUpBtnLoading]}
+                onPress={(e) => { e.stopPropagation(); handleQuickTopUp(50); }}
+                disabled={topUpLoading !== null}
+                accessible={true}
+                accessibilityRole="button"
+                accessibilityLabel={`Quick add ${formatMoney(50, currencyCode)} to goal`}
+              >
+                {topUpLoading === 50 ? (
+                  <ActivityIndicator size="small" color="#000" />
+                ) : (
+                  <Text style={styles.quickTopUpBtnText}>+{formatMoney(50, currencyCode)}</Text>
+                )}
+              </Pressable>
+            </View>
+          </Pressable>
+        ) : null;
+
+      case 'solonFlags':
+        return (
+          <SolonFlagsCard
+            currencySymbol={currencySymbol}
+            onFlagPress={(payload) => router.push(`/assistant/atlas?solonFlag=${encodeURIComponent(JSON.stringify(payload))}` as Href)}
+          />
+        );
+
+      case 'taxCard':
+        if (!regionResolved) return null;
+        if (isUk && d.monthlyIncome > 0) {
+          return (
+            <UkTaxCard
+              gross={d.monthlyIncome * 12}
+              employmentType="employed"
+            />
+          );
+        }
+        if (!isUk && d.monthlyIncome > 0) {
+          return <RegionTaxCard gross={d.monthlyIncome * 12} />;
+        }
+        return null;
+
+      case 'categoryBudgets':
+        return (
+          <CategoryBudgetProgress
+            budgets={d.categoryBudgets || []}
+            currencySymbol={currencySymbol}
+            currencyCode={currencyCode}
+            summary={d.weeklyBudget}
+            onEditPress={() => setBudgetModalVisible(true)}
+          />
+        );
+
+      case 'monthlyReview':
+        return (
+          <MonthlyReviewCardNew
+            monthlyIncome={
+              d.monthlyIncomeFromAccounts > 0
+                ? d.monthlyIncomeFromAccounts
+                : d.monthlyIncome
+            }
+            totalSpentThisMonth={d.totalSpentThisMonth}
+            netSavings={d.netSavings}
+            categorySpending={d.categorySpending}
+            currencySymbol={reviewCurrencySymbol}
+            currencyCode={reviewCurrencyCode}
+            weeklySurplus={d.netSavings > 0 ? d.netSavings * 0.2 : 0}
+            goals={goals}
+            conversionVersion={conversionVersion}
+          />
+        );
+
+      case 'cashflow':
+        return cashflowTileEl;
+
+      case 'netWorth':
+        return netWorthTileEl;
+
+      default:
+        return null;
+    }
+  }
+
   return (
     <BottomSheetModalProvider>
       <View style={styles.container}>
@@ -1226,11 +1407,6 @@ export default function DashboardScreen() {
 
             {/* Hero Section — Wallet Balance + Safe-to-Spend */}
             <View ref={heroRef} collapsable={false} style={styles.hero}>
-              {/* Reports Button - Top Right */}
-              <Pressable style={styles.reportsButton} onPress={() => router.push('/audit')} accessible={true} accessibilityRole="button" accessibilityLabel="View reports">
-                <FileText color="#10B981" size={20} />
-              </Pressable>
-
               {/* New Balance Header implementation */}
               <BalanceHeader
                 safeToSpend={
@@ -1248,6 +1424,7 @@ export default function DashboardScreen() {
                 isStretchMode={data.isStretchMode}
                 stretchHorizonDays={data.stretchHorizonDays}
                 safeToSpendPages={data.safeToSpendPages}
+                loggingStreak={loggingStreak}
               />
 
               {/* Pots sub-metric */}
@@ -1275,199 +1452,54 @@ export default function DashboardScreen() {
                   <Text style={styles.updatingText}>Updating...</Text>
                 </View>
               )}
-            </View>
 
-            {/* AI Whisper Widget — wrapped so the coach-mark walkthrough can measure it */}
-            <View ref={whisperRef} collapsable={false}>
-            <AIWhisper
-              ref={aiWhisperRef}
-              safeToSpend={
-                data.safeToSpendPages?.length
-                  ? data.safeToSpendDisplayTotal
-                  : data.safeToSpend
-              }
-              totalLocked={data.totalLocked}
-              recentTransactions={data.recentTransactions}
-              currencySymbol={currencySymbol}
-              currencyCode={currencyCode}
-              monthlyBudget={data.monthlyBudget}
-              weeklySpending={data.weeklySpending}
-              categoryBudgets={data.categoryBudgets}
-              goals={goals}
-              primaryIntent={data.primaryIntent}
-              userId={user?.id}
-              onPress={() => openWeeklyRecap()}
-            />
-            </View>
-
-            {/* First-run "First Wins" checklist — the persistent getting-started
-                card that replaced the passive 5-slide tutorial. Self-hides once
-                retired or when a returning user already has all three wins. */}
-            {user && (
-              <FirstWinsCard
-                userId={user.id}
-                hasLoggedExpense={(data.recentTransactions ?? []).length > 0}
-                onLogExpense={handleOpenBottomSheet}
-              />
-            )}
-
-            {/* Cards tile — sits right below AI Whisper. Same control that
-                used to live in the hero, now in a calmer position. When the
-                user has no cards yet, the CreditCardDashboardCard empty-state
-                CTA takes its place. */}
-            {creditTileEl ?? <CreditCardDashboardCard currencyCode={currencyCode} />}
-
-            {/* Review Queue Trigger Button */}
-            <ReviewTransactionsBtn
-              count={pendingReviewCount}
-              onPress={() => setShowSwipeQueue(true)}
-            />
-
-
-            {/* Top Goal Section */}
-            {topGoal && (
-              <Pressable style={styles.topGoalCard} onPress={() => router.push('/goals')} accessible={true} accessibilityRole="button" accessibilityLabel={`Top goal: ${topGoal.name}, ${topGoal.percentage.toFixed(0)}% complete. Tap to view goals`}>
-                <View style={styles.topGoalHeader}>
-                  <View style={styles.topGoalInfo}>
-                    <Text style={styles.topGoalEmoji}>{topGoal.emoji}</Text>
-                    <View>
-                      <Text style={styles.topGoalLabel}>Top Goal</Text>
-                      <Text style={styles.topGoalName}>{topGoal.name}</Text>
-                    </View>
-                  </View>
-                  <Text style={styles.topGoalPercent}>{topGoal.percentage.toFixed(0)}%</Text>
-                </View>
-
-                {/* Mini Progress Bar */}
-                <View style={styles.miniProgressBar}>
-                  <View style={[styles.miniProgressFill, { width: `${topGoal.percentage}%` }]} />
-                </View>
-
-                {/* Quick Top-Up Buttons */}
-                <View style={styles.quickTopUpRow}>
-                  <Zap color="#10B981" size={16} />
-                  <Text style={styles.quickTopUpLabel}>Quick Add:</Text>
-                  <Pressable
-                    style={[styles.quickTopUpBtn, topUpLoading === 10 && styles.quickTopUpBtnLoading]}
-                    onPress={(e) => { e.stopPropagation(); handleQuickTopUp(10); }}
-                    disabled={topUpLoading !== null}
-                    accessible={true}
-                    accessibilityRole="button"
-                    accessibilityLabel={`Quick add ${formatMoney(10, currencyCode)} to goal`}
-                  >
-                    {topUpLoading === 10 ? (
-                      <ActivityIndicator size="small" color="#000" />
-                    ) : (
-                      <Text style={styles.quickTopUpBtnText}>+{formatMoney(10, currencyCode)}</Text>
-                    )}
-                  </Pressable>
-                  <Pressable
-                    style={[styles.quickTopUpBtn, topUpLoading === 50 && styles.quickTopUpBtnLoading]}
-                    onPress={(e) => { e.stopPropagation(); handleQuickTopUp(50); }}
-                    disabled={topUpLoading !== null}
-                    accessible={true}
-                    accessibilityRole="button"
-                    accessibilityLabel={`Quick add ${formatMoney(50, currencyCode)} to goal`}
-                  >
-                    {topUpLoading === 50 ? (
-                      <ActivityIndicator size="small" color="#000" />
-                    ) : (
-                      <Text style={styles.quickTopUpBtnText}>+{formatMoney(50, currencyCode)}</Text>
-                    )}
-                  </Pressable>
-                </View>
+              {/* Absolute header buttons are rendered LAST so they sit ON TOP of
+                  BalanceHeader for touch. RN paints/hit-tests later siblings on
+                  top — placing these before BalanceHeader let it swallow the taps
+                  (they were visible through its transparent corners but dead). */}
+              {/* Reports Button - Top Right */}
+              <Pressable style={styles.reportsButton} onPress={() => router.push('/audit')} accessible={true} accessibilityRole="button" accessibilityLabel="View reports">
+                <FileText color="#10B981" size={20} />
               </Pressable>
-            )}
+              {/* Customize Dashboard Button - Top Left */}
+              <StashPressable
+                style={styles.customizeButton}
+                onPress={() => setCustomizeVisible(true)}
+                accessible
+                accessibilityRole="button"
+                accessibilityLabel="Customize dashboard"
+              >
+                <SlidersHorizontal size={18} color="#9CA3AF" strokeWidth={2} />
+              </StashPressable>
+            </View>
 
-            {/* Solon impulse-guard flags — only renders if user has active flags */}
-            <SolonFlagsCard
-              currencySymbol={currencySymbol}
-              onFlagPress={(payload) => router.push(`/assistant/atlas?solonFlag=${encodeURIComponent(JSON.stringify(payload))}` as Href)}
-            />
-
-            {/* Region gate — see hooks/useUserRegion.ts. Currency is user-pickable and not a reliable proxy for residence. */}
-            {/* UK Tax estimate — UK-region only */}
-            {regionResolved && isUk && data.monthlyIncome > 0 && (
-              <UkTaxCard
-                gross={data.monthlyIncome * 12}
-                employmentType="employed"
-              />
-            )}
-
-            {/* Regional tax estimate — non-UK supported regions (US, Canada, Nigeria,
-                UAE, Turkey, and EU countries). RegionTaxCard renders null for UK and
-                unsupported regions, so this guard only needs the non-UK + income check. */}
-            {regionResolved && !isUk && data.monthlyIncome > 0 && (
-              <RegionTaxCard gross={data.monthlyIncome * 12} />
-            )}
-
-            {/* Show more / less toggle — collapses the info-dense secondary
-                sections. Everything it gates renders together right below it
-                (one disclosure, one place — not scattered down the screen). */}
-            <Pressable
-              style={styles.showMoreBtn}
-              onPress={toggleShowMoreDetails}
-              accessible
-              accessibilityRole="button"
-              accessibilityLabel={showMoreDetails ? 'Show less detail' : 'Show more detail'}
-            >
-              <Text style={styles.showMoreText}>
-                {showMoreDetails ? 'Show less' : 'Show more details'}
-              </Text>
-              {showMoreDetails ? (
-                <ChevronUp color="#10B981" size={16} strokeWidth={2.4} />
-              ) : (
-                <ChevronDown color="#10B981" size={16} strokeWidth={2.4} />
-              )}
-            </Pressable>
-
-            {showMoreDetails && (
-              <>
-                <CategoryBudgetProgress
-                  budgets={data.categoryBudgets || []}
-                  currencySymbol={currencySymbol}
-                  currencyCode={currencyCode}
-                  summary={data.weeklyBudget}
-                  onEditPress={() => setBudgetModalVisible(true)}
-                />
-
-                {/* Monthly Review — uses real cross-account income
-                    (monthlyIncomeFromAccounts) so the report reflects deposits
-                    across every linked + manual account, with the profile
-                    estimate as a fallback when no income transactions exist
-                    this month. */}
-                <MonthlyReviewCardNew
-                  monthlyIncome={
-                    data.monthlyIncomeFromAccounts > 0
-                      ? data.monthlyIncomeFromAccounts
-                      : data.monthlyIncome
-                  }
-                  totalSpentThisMonth={data.totalSpentThisMonth}
-                  netSavings={data.netSavings}
-                  categorySpending={data.categorySpending}
-                  currencySymbol={reviewCurrencySymbol}
-                  currencyCode={reviewCurrencyCode}
-                  weeklySurplus={data.netSavings > 0 ? data.netSavings * 0.2 : 0}
-                  goals={goals}
-                  conversionVersion={conversionVersion}
-                />
-
-                {/* Cashflow — pay-cycle spend vs income summary. */}
-                {cashflowTileEl}
-
-                {/* Bank-linked net worth with 30-day change. The data was
-                    already fetched on every dashboard mount — this tile just
-                    hadn't been rendered since a past layout pass. */}
-                {netWorthTileEl}
-              </>
-            )}
+            {/* Registry-driven middle stack — widgets are shown/hidden/reordered
+                by the user via DashboardCustomizeModal. The old "Show more/less"
+                toggle is replaced by per-widget visibility (categoryBudgets,
+                monthlyReview, cashflow, netWorth are defaultHidden=true). */}
+            {dashboardLayout.visibleOrder.map((id) => (
+              <React.Fragment key={id}>{renderDashboardWidget(id)}</React.Fragment>
+            ))}
 
             {/* Section header — cashflow/debt/bills/grid follow, so the label
                 is "Your money", not "Recent Activity" (transactions live in
                 the Activity card inside the grid). */}
             <View style={styles.sectionHeaderRow}>
               <Text style={styles.sectionHeaderTitle}>Your money</Text>
-              <View style={styles.sectionHeaderActions}>
+              {/* Actions scroll horizontally so the pills never overlap / clip on
+                  narrow screens — swipe to reach Scan / Import History. */}
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                keyboardShouldPersistTaps="handled"
+                style={styles.sectionHeaderActionsScroll}
+                contentContainerStyle={styles.sectionHeaderActions}
+              >
+                {/* Add money — first in row (most prominent) */}
+                <Pressable style={styles.importPillBtn} onPress={() => setAddCashVisible(true)} accessible={true} accessibilityRole="button" accessibilityLabel="Add money to your account">
+                  <Wallet size={13} color="#10B981" />
+                  <Text style={[styles.importBtnText, { color: '#10B981' }]}>Add money</Text>
+                </Pressable>
                 <Pressable style={styles.importPillBtn} onPress={() => router.push('/scan-expenses' as Href)} accessible={true} accessibilityRole="button" accessibilityLabel="Scan transaction screenshots">
                   <ScanLine size={13} color="#10B981" />
                   <Text style={[styles.importBtnText, { color: '#10B981' }]}>Scan</Text>
@@ -1476,7 +1508,7 @@ export default function DashboardScreen() {
                   <Upload size={13} color="#9CA3AF" />
                   <Text style={styles.importBtnText}>Import History</Text>
                 </Pressable>
-              </View>
+              </ScrollView>
             </View>
 
             {/* Debt summary — auto-updates from useDashboardData. Only renders
@@ -1638,8 +1670,14 @@ export default function DashboardScreen() {
             <Plus color="#000000" size={28} strokeWidth={2.5} />
           </Pressable>
 
-          {/* Transaction Bottom Sheet */}
-          <TransactionBottomSheet ref={bottomSheetRef} onTransactionAdded={handleTransactionAdded} currencySymbol={currencySymbol} />
+          {/* Transaction Bottom Sheet — the "+" can switch to Add money (income)
+              instead of only logging an expense. */}
+          <TransactionBottomSheet
+            ref={bottomSheetRef}
+            onTransactionAdded={handleTransactionAdded}
+            currencySymbol={currencySymbol}
+            onAddMoney={() => setAddCashVisible(true)}
+          />
 
           {/* Debt Bottom Sheet — parallel to Add Transaction. */}
           <DebtBottomSheet ref={debtSheetRef} onDebtAdded={handleDebtAdded} currencySymbol={currencySymbol} />
@@ -1676,6 +1714,23 @@ export default function DashboardScreen() {
             currencyCode={currencyCode}
             loading={feedLoading}
             onTransactionChanged={() => { refetch(); refetchFeed(); }}
+            onAddMoney={() => { setActivityModalVisible(false); setAddCashVisible(true); }}
+          />
+
+          {/* Add Cash Modal — surfaced from the "Your money" header and ActivityModal */}
+          <AddCashModal
+            visible={addCashVisible}
+            onClose={() => setAddCashVisible(false)}
+            currencySymbol={currencySymbol}
+            onSuccess={handleTransactionAdded}
+          />
+
+          {/* Dashboard Customise Modal — shares the screen's single layout instance
+              so reorder/hide/pin edits reflect on the dashboard immediately. */}
+          <DashboardCustomizeModal
+            visible={customizeVisible}
+            onClose={() => setCustomizeVisible(false)}
+            layout={dashboardLayout}
           />
 
           {/* Budget Edit Modal */}
@@ -1847,7 +1902,11 @@ export default function DashboardScreen() {
           {user && (
             <CoachMarks
               userId={user.id}
-              steps={coachSteps}
+              steps={
+                dashboardLayout.isHidden('aiWhisper')
+                  ? coachSteps.filter((s) => s.targetRef !== whisperRef)
+                  : coachSteps
+              }
               active={walkthroughActive}
               onClose={() => setWalkthroughActive(false)}
             />
@@ -2250,6 +2309,16 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: '#374151',
   },
+  customizeButton: {
+    position: 'absolute',
+    top: 10,
+    left: 0,
+    padding: 10,
+    backgroundColor: '#1F2937',
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#374151',
+  },
   heroSubtext: {
     fontSize: 14,
     color: '#9CA3AF',
@@ -2503,7 +2572,6 @@ const styles = StyleSheet.create({
   sectionHeaderRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
     marginBottom: 12,
   },
   sectionHeaderTitle: {
@@ -2511,11 +2579,19 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     color: '#FFFFFF',
     fontFamily: 'Inter_600SemiBold',
+    flexShrink: 0,
+  },
+  // The horizontal ScrollView fills the row to the right of the title; its content
+  // (the action pills) scrolls instead of overflowing / clipping.
+  sectionHeaderActionsScroll: {
+    flex: 1,
   },
   sectionHeaderActions: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
+    paddingLeft: 12,
+    paddingRight: 4,
   },
   importPillBtn: {
     flexDirection: 'row',
@@ -2812,25 +2888,5 @@ const styles = StyleSheet.create({
     fontSize: 14,
     color: '#6B7280',
     fontFamily: 'Inter_400Regular',
-  },
-  showMoreBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    alignSelf: 'center',
-    paddingVertical: 10,
-    paddingHorizontal: 18,
-    borderRadius: 999,
-    backgroundColor: '#1F2937',
-    borderWidth: 1,
-    borderColor: '#374151',
-    marginBottom: 20,
-  },
-  showMoreText: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: '#10B981',
-    fontFamily: 'Inter_600SemiBold',
   },
 });

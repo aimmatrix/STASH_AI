@@ -185,6 +185,9 @@ export const Analytics = {
   // Daily-insight habit streak (growth plan #5) — fired only when a streak day
   // milestone is newly reached, so it tracks habit formation, not every open.
   insightStreakMilestone: (days: number) => track('insight_streak_milestone', { days }),
+  // Daily-logging habit streak — fired only when a transaction-log streak day
+  // milestone is newly reached, tracking logging habit formation separately.
+  loggingStreakMilestone: (days: number) => track('logging_streak_milestone', { days }),
 
   // Dashboard
   dashboardViewed: () => track('dashboard_viewed'),

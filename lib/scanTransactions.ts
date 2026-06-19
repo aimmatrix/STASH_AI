@@ -10,6 +10,7 @@
 
 import * as FileSystem from 'expo-file-system/legacy';
 import { Analytics, markActivatedOnce } from './analytics';
+import { bumpLoggingStreak } from './loggingStreak';
 import { redeemPendingReferral } from './referral';
 import { buildKey, invalidate } from './cache/persistentCache';
 import { invokeGeminiProxy } from './gemini_v2';
@@ -231,6 +232,7 @@ export async function applyScannedTransactions(
 
     if (inserted > 0) {
         markActivatedOnce('transaction_logged').catch(() => {});
+        void bumpLoggingStreak(userId).catch(() => {});
         // Activation moment — redeem any pending referral (growth plan #6).
         void redeemPendingReferral({ force: true });
         void invalidate(buildKey(userId, 'cashflow'));
