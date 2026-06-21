@@ -766,6 +766,11 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Cheaper options": "خيارات أرخص",
     "Sponsored": "مموّل",
     "Add as planned expense": "أضف كمصروف مخطّط",
+    // Merchant savings nudge (Feature B) — added 2026-06-21.
+    "SMART SWAP": "تبديل ذكي",
+    "Dismiss": "تجاهل",
+    "Not helpful": "غير مفيد",
+    "Your average {category} trip is {symbol}{avgPricier} at {pricier} vs {symbol}{avgCheaper} at {cheaper}. Shopping more at {cheaper} could save about {symbol}{saving}/month — though there may be good reasons you prefer {pricier}.": "متوسط زيارتك لـ{category} هو {symbol}{avgPricier} في {pricier} مقابل {symbol}{avgCheaper} في {cheaper}. التسوّق أكثر من {cheaper} قد يوفّر لك حوالي {symbol}{saving}/شهر — رغم أنه قد تكون هناك أسباب وجيهة لتفضيلك {pricier}.",
   },
   "de": {
     // Dashboard customization + Add money — added 2026-06-19
@@ -1519,6 +1524,11 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Cheaper options": "Günstigere Alternativen",
     "Sponsored": "Gesponsert",
     "Add as planned expense": "Als geplante Ausgabe hinzufügen",
+    // Merchant savings nudge (Feature B) — added 2026-06-21.
+    "SMART SWAP": "Cleverer Wechsel",
+    "Dismiss": "Schließen",
+    "Not helpful": "Nicht hilfreich",
+    "Your average {category} trip is {symbol}{avgPricier} at {pricier} vs {symbol}{avgCheaper} at {cheaper}. Shopping more at {cheaper} could save about {symbol}{saving}/month — though there may be good reasons you prefer {pricier}.": "Dein durchschnittlicher {category}-Einkauf kostet {symbol}{avgPricier} bei {pricier} vs. {symbol}{avgCheaper} bei {cheaper}. Häufiger bei {cheaper} einzukaufen könnte dir ca. {symbol}{saving}/Monat sparen — auch wenn du gute Gründe haben magst, {pricier} zu bevorzugen.",
   },
   "fr": {
     // Dashboard customization + Add money — added 2026-06-19
@@ -2272,6 +2282,11 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Cheaper options": "Options moins chères",
     "Sponsored": "Sponsorisé",
     "Add as planned expense": "Ajouter comme dépense prévue",
+    // Merchant savings nudge (Feature B) — added 2026-06-21.
+    "SMART SWAP": "Échange malin",
+    "Dismiss": "Ignorer",
+    "Not helpful": "Pas utile",
+    "Your average {category} trip is {symbol}{avgPricier} at {pricier} vs {symbol}{avgCheaper} at {cheaper}. Shopping more at {cheaper} could save about {symbol}{saving}/month — though there may be good reasons you prefer {pricier}.": "Votre dépense moyenne pour {category} est de {symbol}{avgPricier} chez {pricier} contre {symbol}{avgCheaper} chez {cheaper}. Faire vos courses plus souvent chez {cheaper} pourrait vous faire économiser environ {symbol}{saving}/mois — même si vous avez peut-être de bonnes raisons de préférer {pricier}.",
   },
   "es": {
     // Dashboard customization + Add money — added 2026-06-19
@@ -3029,6 +3044,11 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Cheaper options": "Opciones más baratas",
     "Sponsored": "Patrocinado",
     "Add as planned expense": "Añadir como gasto planificado",
+    // Merchant savings nudge (Feature B) — added 2026-06-21.
+    "SMART SWAP": "Cambio inteligente",
+    "Dismiss": "Descartar",
+    "Not helpful": "No es útil",
+    "Your average {category} trip is {symbol}{avgPricier} at {pricier} vs {symbol}{avgCheaper} at {cheaper}. Shopping more at {cheaper} could save about {symbol}{saving}/month — though there may be good reasons you prefer {pricier}.": "Tu compra media de {category} cuesta {symbol}{avgPricier} en {pricier} frente a {symbol}{avgCheaper} en {cheaper}. Comprar más en {cheaper} podría ahorrarte unos {symbol}{saving}/mes — aunque puede que tengas buenas razones para preferir {pricier}.",
   },
   "it": {
     // Dashboard customization + Add money — added 2026-06-19
@@ -3785,6 +3805,11 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Cheaper options": "Alternative più economiche",
     "Sponsored": "Sponsorizzato",
     "Add as planned expense": "Aggiungi come spesa pianificata",
+    // Merchant savings nudge (Feature B) — added 2026-06-21.
+    "SMART SWAP": "Scambio intelligente",
+    "Dismiss": "Ignora",
+    "Not helpful": "Non utile",
+    "Your average {category} trip is {symbol}{avgPricier} at {pricier} vs {symbol}{avgCheaper} at {cheaper}. Shopping more at {cheaper} could save about {symbol}{saving}/month — though there may be good reasons you prefer {pricier}.": "La tua spesa media per {category} è {symbol}{avgPricier} da {pricier} contro {symbol}{avgCheaper} da {cheaper}. Fare la spesa più spesso da {cheaper} potrebbe farti risparmiare circa {symbol}{saving}/mese — anche se potresti avere buone ragioni per preferire {pricier}.",
   },
   "nl": {
     // Dashboard customization + Add money — added 2026-06-19
@@ -4536,6 +4561,11 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Cheaper options": "Goedkopere opties",
     "Sponsored": "Gesponsord",
     "Add as planned expense": "Toevoegen als geplande uitgave",
+    // Merchant savings nudge (Feature B) — added 2026-06-21.
+    "SMART SWAP": "Slimme wissel",
+    "Dismiss": "Sluiten",
+    "Not helpful": "Niet nuttig",
+    "Your average {category} trip is {symbol}{avgPricier} at {pricier} vs {symbol}{avgCheaper} at {cheaper}. Shopping more at {cheaper} could save about {symbol}{saving}/month — though there may be good reasons you prefer {pricier}.": "Je gemiddelde {category}-bezoek kost {symbol}{avgPricier} bij {pricier} tegenover {symbol}{avgCheaper} bij {cheaper}. Vaker winkelen bij {cheaper} kan je zo'n {symbol}{saving}/maand besparen — hoewel je wellicht goede redenen hebt om {pricier} te verkiezen.",
   },
   "tr": {
     // Dashboard customization + Add money — added 2026-06-19
@@ -5293,5 +5323,10 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Cheaper options": "Daha uygun seçenekler",
     "Sponsored": "Sponsorlu",
     "Add as planned expense": "Planlı gider olarak ekle",
+    // Merchant savings nudge (Feature B) — added 2026-06-21.
+    "SMART SWAP": "Akıllı değişim",
+    "Dismiss": "Kapat",
+    "Not helpful": "Yararlı değil",
+    "Your average {category} trip is {symbol}{avgPricier} at {pricier} vs {symbol}{avgCheaper} at {cheaper}. Shopping more at {cheaper} could save about {symbol}{saving}/month — though there may be good reasons you prefer {pricier}.": "{category} alışverişinde ortalama harcaman {pricier}'de {symbol}{avgPricier} iken {cheaper}'de {symbol}{avgCheaper}. {cheaper}'den daha sık alışveriş yapman aylık yaklaşık {symbol}{saving} tasarruf ettirebilir — ancak {pricier}'i tercih etmek için iyi nedenleriniz olabilir.",
   },
 };

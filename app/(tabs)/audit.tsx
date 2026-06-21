@@ -6,6 +6,7 @@ import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { Text } from '../../components/Text';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import AIAuditCarousel from '../../components/AIAuditCarousel';
+import { MerchantNudgeCard } from '../../components/MerchantNudgeCard';
 import { MonthlyAuditScan } from '../../components/animations/MonthlyAuditScan';
 import { SubscriptionAuditCard } from '../../components/SubscriptionAuditCard';
 import { WealthGrowthChart } from '../../components/WealthGrowthChart';
@@ -16,6 +17,7 @@ import { ensureStashProSync, getSubscriptionStatus } from '../../lib/subscriptio
 import { LAST_HEALTH_SCORE_KEY } from '../../lib/notificationService';
 import { supabase } from '../../lib/supabase';
 import { parseLocalDate } from '../../utils/paydayLogic';
+import { useMerchantNudge } from '../../hooks/useMerchantNudge';
 
 interface PaydayBannerState {
     isPayday: boolean;
@@ -30,6 +32,10 @@ export default function AuditScreen() {
     const [allTransactions, setAllTransactions] = useState<any[]>([]);
     const [subAuditRefreshKey, setSubAuditRefreshKey] = useState(0);
     const [paydayBanner, setPaydayBanner] = useState<PaydayBannerState | null>(null);
+    const [userId, setUserId] = useState<string | null>(null);
+
+    // Merchant savings nudge (Feature B)
+    const { candidate: nudgeCandidate, dismiss: dismissNudge, optOut: optOutNudge } = useMerchantNudge(userId);
 
     // Persist the latest financial-health score (cache-hit or freshly generated)
     // so the Day-2 trial-ending push can reference it (growth plan #9).
@@ -45,6 +51,7 @@ export default function AuditScreen() {
             // 1. Get User
             const { data: { user } } = await supabase.auth.getUser();
             if (!user) return;
+            setUserId(user.id);
 
             // 2. Fetch Profile for Balance + payday fields
             const { data: profile } = await supabase
@@ -272,6 +279,16 @@ export default function AuditScreen() {
                     transactions={allTransactions}
                     currencySymbol={currencySymbol}
                 />
+
+                {/* Merchant savings nudge — shown above the AI carousel when a candidate is available */}
+                {nudgeCandidate != null && (
+                    <MerchantNudgeCard
+                        candidate={nudgeCandidate}
+                        currencySymbol={currencySymbol}
+                        onDismiss={dismissNudge}
+                        onOptOut={optOutNudge}
+                    />
+                )}
 
                 {/* Strategic Audit — scored hero + severity-coded insight deck */}
                 <AIAuditCarousel audit={audit} />

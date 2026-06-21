@@ -242,6 +242,17 @@ export const Analytics = {
     track('affiliate_link_click', p),
   savePlanCreated: (p: { amount: number; weeks: number }) =>
     track('save_plan_created', p),
+
+  // Merchant savings nudge (Feature B) — added 2026-06-21.
+  // `merchantNudgeShown` fires when the MerchantNudgeCard mounts (candidate
+  // visible); `merchantNudgeClicked` fires if the user taps the card body;
+  // `merchantNudgeDismissed` fires on either dismiss action, keyed by reason.
+  merchantNudgeShown: (p: { category: string; est_saving: number }) =>
+    track('merchant_nudge_shown', p),
+  merchantNudgeClicked: (p: { category: string }) =>
+    track('merchant_nudge_clicked', p),
+  merchantNudgeDismissed: (p: { category: string; reason: 'dismiss' | 'optout' }) =>
+    track('merchant_nudge_dismissed', p),
 };
 
 // ─── Activation (fire once per install) ───────────────────────────────────────
