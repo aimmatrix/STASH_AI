@@ -216,4 +216,44 @@ describe('findMerchantNudges', () => {
         expect(MERCHANT_NUDGE_DEFAULTS.minAbsGap).toBe(5);
         expect(MERCHANT_NUDGE_DEFAULTS.minMonthlySaving).toBe(5);
     });
+
+    it('excludes internal savings/transfer rows (pot locks, withdrawals) from merchant stats', () => {
+        const txns: MerchantTxn[] = [
+            // Internal money movements stored as expenses — must be ignored
+            makeTxn('Locked', 34.59, 'Manual Stash', 5, NOW),
+            makeTxn('Locked', 34.59, 'Manual Stash', 15, NOW),
+            makeTxn('Locked', 34.59, 'Manual Stash', 25, NOW),
+            makeTxn('Withdrawn From Saving', 6.55, 'Manual Stash', 6, NOW),
+            makeTxn('Withdrawn From Saving', 6.55, 'Manual Stash', 16, NOW),
+            makeTxn('Withdrawn From Saving', 6.55, 'Manual Stash', 26, NOW),
+            makeTxn('Emergency Fund', 100, 'Savings', 3, NOW),
+            makeTxn('Emergency Fund', 100, 'Savings', 13, NOW),
+            makeTxn('Emergency Fund', 100, 'Savings', 23, NOW),
+        ];
+        const stats = computeMerchantStats(txns, { now: NOW });
+        expect(stats).toHaveLength(0); // every row is an internal transfer
+        const nudges = findMerchantNudges(txns, { now: NOW });
+        expect(nudges).toHaveLength(0); // no nonsensical "Locked vs Withdrawn" nudge
+    });
+
+    it('keeps real spend even when internal transfers are interleaved', () => {
+        const txns: MerchantTxn[] = [
+            makeTxn('Locked', 50, 'Manual Stash', 4, NOW),
+            makeTxn('Locked', 50, 'Manual Stash', 14, NOW),
+            makeTxn('Locked', 50, 'Manual Stash', 24, NOW),
+            makeTxn('WAITROSE', 45, 'Food', 5, NOW),
+            makeTxn('WAITROSE', 45, 'Food', 15, NOW),
+            makeTxn('WAITROSE', 45, 'Food', 25, NOW),
+            makeTxn('ALDI', 22, 'Food', 6, NOW),
+            makeTxn('ALDI', 22, 'Food', 16, NOW),
+            makeTxn('ALDI', 22, 'Food', 26, NOW),
+        ];
+        const stats = computeMerchantStats(txns, { now: NOW });
+        // Only Waitrose + Aldi survive (Locked excluded)
+        expect(stats.map((s) => s.merchant).sort()).toEqual(['Aldi', 'Waitrose']);
+        const nudges = findMerchantNudges(txns, { now: NOW });
+        expect(nudges).toHaveLength(1);
+        expect(nudges[0].pricier).toBe('Waitrose');
+        expect(nudges[0].cheaper).toBe('Aldi');
+    });
 });

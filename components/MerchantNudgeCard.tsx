@@ -52,17 +52,16 @@ export function MerchantNudgeCard({
     const summaryTemplate = translateUiString(
         'Your average {category} trip is {symbol}{avgPricier} at {pricier} vs {symbol}{avgCheaper} at {cheaper}. Shopping more at {cheaper} could save about {symbol}{saving}/month — though there may be good reasons you prefer {pricier}.',
     );
+    // Replace ALL occurrences of each placeholder (several appear more than once,
+    // e.g. {cheaper} and {symbol}) — String.replace only hits the first match.
     const summary = summaryTemplate
-        .replace('{category}', category)
-        .replace('{symbol}', currencySymbol)
-        .replace('{avgPricier}', avgPricier.toFixed(2))
-        .replace('{pricier}', pricier)
-        .replace('{symbol}', currencySymbol)
-        .replace('{avgCheaper}', avgCheaper.toFixed(2))
-        .replace('{cheaper}', cheaper)
-        .replace('{symbol}', currencySymbol)
-        .replace('{saving}', estMonthlySaving.toFixed(2))
-        .replace('{pricier}', pricier);
+        .split('{category}').join(category)
+        .split('{avgPricier}').join(avgPricier.toFixed(2))
+        .split('{avgCheaper}').join(avgCheaper.toFixed(2))
+        .split('{pricier}').join(pricier)
+        .split('{cheaper}').join(cheaper)
+        .split('{saving}').join(estMonthlySaving.toFixed(2))
+        .split('{symbol}').join(currencySymbol);
 
     const handleDismiss = () => {
         Analytics.merchantNudgeDismissed({ category, reason: 'dismiss' });

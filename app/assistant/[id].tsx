@@ -1533,11 +1533,27 @@ export default function Chat() {
                                 item_label: string | null;
                             } | null | undefined;
 
+                            // Daily discretionary figure. Normally this is the chat
+                            // context's safe-to-spend. But weekly-budget accounts (and
+                            // any profile with monthly_income=0) compute safeToSpend=0
+                            // here, which would collapse the whole engine to £0 and show
+                            // no products. Fall back to a balance-derived discretionary
+                            // estimate (free cash after locked savings + committed bills,
+                            // spread over the days to payday) so the feature degrades
+                            // gracefully instead of uselessly.
+                            const daysForCalc = Math.max(1, daysUntilPayday);
+                            const safeToSpendDaily = context!.safeToSpend > 0
+                                ? context!.safeToSpend
+                                : Math.max(
+                                    0,
+                                    (context!.walletBalance - (context!.totalLocked || 0) - committedBeforePayday) / daysForCalc,
+                                );
+
                             const result = evaluateAffordability({
                                 price: affData?.price ?? null,
                                 balance: context!.walletBalance,
-                                safeToSpendDaily: context!.safeToSpend,
-                                daysUntilPayday: Math.max(1, daysUntilPayday),
+                                safeToSpendDaily,
+                                daysUntilPayday: daysForCalc,
                                 committedBeforePayday,
                                 expectedIncome,
                                 nextPaydayISO,

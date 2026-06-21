@@ -16,6 +16,23 @@ function round2(n: number): number {
     return Math.round(n * 100) / 100;
 }
 
+// Internal money movements (pot locks, goal savings, withdrawals, transfers) are
+// stored as type='expense' transactions so they move the balance — but they are
+// NOT retail spend and must never be compared as "merchants" (otherwise the nudge
+// says nonsense like "your average Manual Stash trip is £34 at Locked vs £6 at
+// Withdrawn From Saving"). Exclude them by category and by merchant/category name.
+const EXCLUDED_CATEGORIES = new Set(['savings', 'transfer', 'transfers', 'income', 'savings ']);
+const INTERNAL_NAME_RE = /(locked|unlock|withdraw|manual stash|auto[- ]?stash|round[- ]?up|top[- ]?up|transfer|savings?|stashed|pot top|goal contribution|reimburs)/i;
+
+function isInternalTransferRow(category: string, rawMerchant: string, normMerchant: string): boolean {
+    const cat = (category || '').trim().toLowerCase();
+    if (EXCLUDED_CATEGORIES.has(cat)) return true;
+    if (INTERNAL_NAME_RE.test(cat)) return true;             // e.g. category "Manual Stash"
+    if (INTERNAL_NAME_RE.test(rawMerchant || '')) return true;
+    if (INTERNAL_NAME_RE.test(normMerchant || '')) return true;
+    return false;
+}
+
 // ─── Public types ─────────────────────────────────────────────────────────────
 
 export interface MerchantTxn {
@@ -93,6 +110,8 @@ export function computeMerchantStats(
     for (const t of inWindow) {
         const merchant = normalizeMerchant(t.merchant);
         const category = t.category || 'Other';
+        // Skip internal savings/transfer movements — not real merchant spend.
+        if (isInternalTransferRow(category, t.merchant, merchant)) continue;
         const amount = Math.abs(Number(t.amount));
         const dateStr = (t.date instanceof Date ? t.date : new Date(t.date)).toISOString();
         const key = `${category}|||${merchant}`;
