@@ -81,6 +81,19 @@ function interpolateCopy(template: string, vars: Record<string, string>): string
     return template.replace(/\{(\w+)\}/g, (_, key) => vars[key] ?? `{${key}}`);
 }
 
+// Localized group label for the {category} slot, keyed by language then by the
+// English group label returned by findTopMerchantNudge ('supermarket'/'coffee'/
+// 'takeaway'). Falls back to the English label when a translation is missing.
+const MERCHANT_LABEL_I18N: Record<string, Record<string, string>> = {
+    ar: { supermarket: 'سوبر ماركت', coffee: 'قهوة', takeaway: 'طلبات الطعام' },
+    de: { supermarket: 'Supermarkt', coffee: 'Kaffee', takeaway: 'Lieferdienst' },
+    es: { supermarket: 'supermercado', coffee: 'café', takeaway: 'comida a domicilio' },
+    fr: { supermarket: 'supermarché', coffee: 'café', takeaway: 'livraison de repas' },
+    it: { supermarket: 'supermercato', coffee: 'caffè', takeaway: 'consegna cibo' },
+    nl: { supermarket: 'supermarkt', coffee: 'koffie', takeaway: 'maaltijdbezorging' },
+    tr: { supermarket: 'market', coffee: 'kahve', takeaway: 'yemek siparişi' },
+};
+
 function buildPushCopy(
     language: string | null,
     category: string,
@@ -91,8 +104,9 @@ function buildPushCopy(
 ): { title: string; body: string } {
     const lang = language && MERCHANT_PUSH_COPY[language] ? language : 'en';
     const template = MERCHANT_PUSH_COPY[lang];
+    const localizedCategory = MERCHANT_LABEL_I18N[lang]?.[category] ?? category;
     const vars = {
-        category,
+        category: localizedCategory,
         pricier,
         cheaper,
         saving: saving.toFixed(0),

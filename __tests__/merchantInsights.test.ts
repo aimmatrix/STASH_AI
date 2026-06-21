@@ -94,7 +94,8 @@ describe('findMerchantNudges', () => {
         const txns = buildGroceryTxns();
         const nudges = findMerchantNudges(txns, { now: NOW });
         expect(nudges.length).toBeGreaterThan(0);
-        expect(nudges[0].category).toBe('Groceries');
+        // category is now the human GROUP LABEL, not the raw auto-category 'Groceries'
+        expect(nudges[0].category).toBe('supermarket');
         expect(nudges[0].pricier).toBe('Waitrose');
         expect(nudges[0].cheaper).toBe('Aldi');
     });
@@ -200,7 +201,9 @@ describe('findMerchantNudges', () => {
         const nudges = findMerchantNudges(txns, { now: NOW });
         expect(nudges.length).toBe(2);
         expect(nudges[0].estMonthlySaving).toBeGreaterThanOrEqual(nudges[1].estMonthlySaving);
-        expect(nudges[0].category).toBe('Groceries');
+        // supermarket saving is the larger one, so it sorts first; label not raw bucket
+        expect(nudges[0].category).toBe('supermarket');
+        expect(nudges[1].category).toBe('coffee');
     });
 
     it('softerHint is always false for own-data nudges', () => {
@@ -255,5 +258,129 @@ describe('findMerchantNudges', () => {
         expect(nudges).toHaveLength(1);
         expect(nudges[0].pricier).toBe('Waitrose');
         expect(nudges[0].cheaper).toBe('Aldi');
+    });
+});
+
+// ── Comparability-group gating (spec canonical test cases) ─────────────────────
+// A nudge is valid ONLY when pricier & cheaper share a hand-curated comparability
+// group. Sharing an auto-category is NOT sufficient. Default-deny: ungrouped
+// merchants are dropped before grouping.
+describe('findMerchantNudges — comparability-group gating', () => {
+    function buildN(merchant: string, amount: number, category: string, visits: number, startDay: number): MerchantTxn[] {
+        return Array.from({ length: visits }, (_, i) =>
+            makeTxn(merchant, amount, category, startDay + i, NOW),
+        );
+    }
+
+    it('REGRESSION LOCK: gym "Vg Trading No 1 Lt" vs "Amazon Prime" (both auto "Subscriptions") => suppressed', () => {
+        // The live bug: a gym and Amazon Prime shared the 'Subscriptions' bucket and
+        // got paired into "switch to the cheaper gym to save £87/mo". Neither
+        // normalizes to a curated brand with a group => both dropped => no nudge.
+        const txns = [
+            ...buildN('Vg Trading No 1 Lt', 35, 'Subscriptions', 5, 1),
+            ...buildN('Amazon Prime', 9, 'Subscriptions', 5, 30),
+        ];
+        expect(findMerchantNudges(txns, { now: NOW })).toHaveLength(0);
+    });
+
+    it('CANONICAL VALID: Waitrose vs Aldi ("Groceries") => one supermarket-shop candidate', () => {
+        const txns = [
+            ...buildN('WAITROSE', 45, 'Groceries', 5, 1),
+            ...buildN('ALDI', 22, 'Groceries', 5, 30),
+        ];
+        const nudges = findMerchantNudges(txns, { now: NOW });
+        expect(nudges).toHaveLength(1);
+        expect(nudges[0].pricier).toBe('Waitrose');
+        expect(nudges[0].cheaper).toBe('Aldi');
+        expect(nudges[0].category).toBe('supermarket');
+    });
+
+    it('CANONICAL VALID: same group across DIFFERENT auto-categories (Groceries + Food) still pairs', () => {
+        // Waitrose under 'Food', Aldi under 'Groceries' — different auto-buckets,
+        // same 'supermarket' comparability group => still one candidate.
+        const txns = [
+            ...buildN('WAITROSE', 45, 'Food', 5, 1),
+            ...buildN('ALDI', 22, 'Groceries', 5, 30),
+        ];
+        const nudges = findMerchantNudges(txns, { now: NOW });
+        expect(nudges).toHaveLength(1);
+        expect(nudges[0].pricier).toBe('Waitrose');
+        expect(nudges[0].cheaper).toBe('Aldi');
+        expect(nudges[0].category).toBe('supermarket');
+    });
+
+    it('COFFEE VALID: Starbucks vs Costa ("Coffee") => one coffee-run candidate', () => {
+        const txns = [
+            ...buildN('STARBUCKS', 18, 'Coffee', 5, 1),
+            ...buildN('COSTA', 10, 'Coffee', 5, 30),
+        ];
+        const nudges = findMerchantNudges(txns, { now: NOW });
+        expect(nudges).toHaveLength(1);
+        expect(nudges[0].pricier).toBe('Starbucks');
+        expect(nudges[0].cheaper).toBe('Costa');
+        expect(nudges[0].category).toBe('coffee');
+    });
+
+    it('FOOD DELIVERY VALID: Deliveroo vs Just Eat => one takeaway-delivery candidate', () => {
+        const txns = [
+            ...buildN('DELIVEROO', 32, 'Food', 4, 1),
+            ...buildN('JUST EAT', 20, 'Food', 4, 30),
+        ];
+        const nudges = findMerchantNudges(txns, { now: NOW });
+        expect(nudges).toHaveLength(1);
+        expect(nudges[0].pricier).toBe('Deliveroo');
+        expect(nudges[0].cheaper).toBe('Just Eat');
+        expect(nudges[0].category).toBe('takeaway');
+    });
+
+    it('NO-GROUP suppression: Whole Foods Market vs Vue Cinema (shared "Shopping") => suppressed', () => {
+        // Neither title-cases to a curated brand => both dropped => no group forms.
+        const txns = [
+            ...buildN('Whole Foods Market', 40, 'Shopping', 4, 1),
+            ...buildN('Vue Cinema', 12, 'Shopping', 4, 30),
+        ];
+        expect(findMerchantNudges(txns, { now: NOW })).toHaveLength(0);
+    });
+
+    it('CROSS-GROUP suppression: Tesco vs Costa (both auto "Shopping") never pair', () => {
+        // Both curated, but Tesco='supermarket' and Costa='coffee' are DIFFERENT
+        // groups => they never form a 2-merchant group => suppressed. Proves the
+        // auto-category is no longer the comparability key.
+        const txns = [
+            ...buildN('TESCO', 40, 'Shopping', 4, 1),
+            ...buildN('COSTA', 8, 'Shopping', 4, 30),
+        ];
+        expect(findMerchantNudges(txns, { now: NOW })).toHaveLength(0);
+    });
+
+    it('RIDE-HAIL vs DELIVERY suppression: Uber (rides) vs Just Eat => suppressed', () => {
+        // 'Uber' is canonical but intentionally NOT in any group (rides != delivery);
+        // only 'Uber Eats' is in food_delivery. Uber row dropped => no pair.
+        const txns = [
+            ...buildN('UBER', 18, 'Transport', 4, 1),
+            ...buildN('JUST EAT', 12, 'Food', 4, 30),
+        ];
+        expect(findMerchantNudges(txns, { now: NOW })).toHaveLength(0);
+    });
+
+    it('AMAZON suppression: Amazon vs Tesco => suppressed (Amazon has no group)', () => {
+        // Amazon is in CANONICAL_MAP but deliberately has NO group (multi-category
+        // marketplace), so the Amazon row is dropped regardless of the other merchant.
+        const txns = [
+            ...buildN('AMAZON', 55, 'Shopping', 4, 1),
+            ...buildN('TESCO', 30, 'Shopping', 4, 30),
+        ];
+        expect(findMerchantNudges(txns, { now: NOW })).toHaveLength(0);
+    });
+
+    it('INTERNAL-TRANSFER pre-gate still wins before group lookup', () => {
+        // 'Locked' vs 'Withdrawn From Saving' are excluded inside computeMerchantStats
+        // by EXCLUDED_CATEGORIES + INTERNAL_NAME_RE, before any group lookup runs.
+        const txns = [
+            ...buildN('Locked', 34.59, 'Manual Stash', 4, 1),
+            ...buildN('Withdrawn From Saving', 6.55, 'Manual Stash', 4, 30),
+        ];
+        expect(computeMerchantStats(txns, { now: NOW })).toHaveLength(0);
+        expect(findMerchantNudges(txns, { now: NOW })).toHaveLength(0);
     });
 });

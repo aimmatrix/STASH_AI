@@ -83,6 +83,37 @@ const CANONICAL_MAP: Record<string, string> = {
     'SUPERDRUG': 'Superdrug',
 };
 
+// ─── Comparability groups (BYTE-FOR-BYTE copy of lib/merchantNormalize.ts) ─────
+//
+// canonical brand (output of normalizeMerchant) -> comparability group key.
+// A brand lives in AT MOST ONE group. Membership is on the canonical string,
+// so all aliases (TESCO EXPRESS 3492 -> 'Tesco') map correctly via normalizeMerchant first.
+// Substitutability is proven ONLY by co-membership in this hand-curated competitive set,
+// NEVER by sharing an auto-assigned spend bucket.
+export const MERCHANT_COMPARABLE_GROUP: Record<string, string> = {
+    // supermarket — full-basket grocery competitors (mirrors MERCHANT_PRICE_TIER exactly)
+    'Tesco': 'supermarket', "Sainsbury's": 'supermarket', 'Asda': 'supermarket',
+    'Aldi': 'supermarket', 'Lidl': 'supermarket', 'Waitrose': 'supermarket',
+    'Morrisons': 'supermarket', 'Co-op': 'supermarket', 'Marks & Spencer': 'supermarket',
+    'Iceland': 'supermarket',
+    // coffee — high-street coffee, a flat white is fungible across these chains
+    'Costa': 'coffee', 'Starbucks': 'coffee', 'Pret': 'coffee', 'Caffè Nero': 'coffee',
+    // food_delivery — aggregators with overlapping restaurant inventory; same delivered meal, different fees
+    'Uber Eats': 'food_delivery', 'Deliveroo': 'food_delivery', 'Just Eat': 'food_delivery',
+};
+
+// human label for the {category} placeholder in card + push copy (one per group)
+export const MERCHANT_GROUP_LABEL: Record<string, string> = {
+    supermarket: 'supermarket',
+    coffee: 'coffee',
+    food_delivery: 'takeaway',
+};
+
+// helper — undefined => merchant has no comparability group => drop the row
+export function getMerchantGroup(canonicalBrand: string): string | undefined {
+    return MERCHANT_COMPARABLE_GROUP[canonicalBrand];
+}
+
 /** Strip diacritics (NFD → remove combining marks → NFC). */
 function stripDiacritics(s: string): string {
     return s.normalize('NFD').replace(/[̀-ͯ]/g, '').normalize('NFC');
@@ -188,13 +219,17 @@ function round2(n: number): number {
  *
  * Algorithm (verbatim logic, same constants):
  *   1. Filter to 90-day window; exclude internal-transfer rows.
- *   2. Group by (category, normMerchant); compute avgBasket + visits.
- *   3. Per category: keep groups with visits ≥ 3; need ≥ 2 merchants.
+ *   2. Accumulate per (category, normMerchant); compute avgBasket + visits.
+ *   3. Group by COMPARABILITY GROUP (curated competitor set), NOT auto-category.
+ *      A merchant whose canonical brand has no curated group is DROPPED.
+ *      Per group: keep merchants with visits ≥ 3; need ≥ 2 distinct merchants.
  *   4. pricier = max avg, cheaper = min avg.
  *   5. Gate: avgPricier ≥ avgCheaper * 1.15 AND gap ≥ £5.
  *   6. estMonthlySaving = round2((avgPricier - avgCheaper) * (visitsPricier / (90/30))).
  *   7. Gate: estMonthlySaving ≥ £5.
- *   8. Return single highest-saving candidate across all categories (or null).
+ *   8. Return single highest-saving candidate across all groups (or null).
+ *      The returned `category` is the human GROUP LABEL (e.g. 'supermarket shop'),
+ *      never a raw auto-category bucket like 'Subscriptions'.
  */
 export function findTopMerchantNudge(txns: MerchantTxn[], now: Date): TopNudge | null {
     const windowStart = new Date(now.getTime() - WINDOW_DAYS * 24 * 60 * 60 * 1000);
@@ -224,21 +259,26 @@ export function findTopMerchantNudge(txns: MerchantTxn[], now: Date): TopNudge |
         }
     }
 
-    // Build per-category groups; only keep groups with visits >= MIN_VISITS
-    const byCategory = new Map<string, Array<{ merchant: string; avgBasket: number; visits: number }>>();
+    // Build per-COMPARABILITY-GROUP buckets; only keep merchants with visits >= MIN_VISITS.
+    // A merchant whose canonical brand has no curated group is DROPPED — substitutability
+    // is proven only by co-membership in a hand-curated competitive set, never by sharing
+    // an auto-assigned spend bucket. Default-deny.
+    const byGroup = new Map<string, Array<{ merchant: string; avgBasket: number; visits: number }>>();
     for (const v of map.values()) {
         if (v.visits < MIN_VISITS) continue;
+        const groupKey = getMerchantGroup(v.merchant);  // v.merchant is already canonical
+        if (groupKey === undefined) continue;           // no group => not comparable => skip
         const stat = { merchant: v.merchant, avgBasket: round2(v.total / v.visits), visits: v.visits };
-        const arr = byCategory.get(v.category);
+        const arr = byGroup.get(groupKey);
         if (arr) arr.push(stat);
-        else byCategory.set(v.category, [stat]);
+        else byGroup.set(groupKey, [stat]);
     }
 
     let bestCandidate: TopNudge | null = null;
     let bestSaving = 0;
 
-    for (const [category, merchants] of byCategory.entries()) {
-        // Need at least 2 merchants in the category
+    for (const [groupKey, merchants] of byGroup.entries()) {
+        // Need at least 2 distinct merchants in the comparability group
         if (merchants.length < 2) continue;
 
         // Find cheapest and priciest (by avgBasket)
@@ -270,7 +310,9 @@ export function findTopMerchantNudge(txns: MerchantTxn[], now: Date): TopNudge |
         if (estMonthlySaving > bestSaving) {
             bestSaving = estMonthlySaving;
             bestCandidate = {
-                category,
+                // Human GROUP LABEL ('supermarket shop'/'coffee run'/'takeaway delivery'),
+                // so push copy "{category}" never reads a raw bucket like 'Subscriptions'.
+                category: MERCHANT_GROUP_LABEL[groupKey],
                 pricier: pricierStat.merchant,
                 cheaper: cheaperStat.merchant,
                 avgPricier,

@@ -3,7 +3,13 @@
  * Pure unit tests for lib/merchantNormalize.ts — ≥8 assertions.
  */
 
-import { normalizeMerchant, MERCHANT_PRICE_TIER } from '../lib/merchantNormalize';
+import {
+    normalizeMerchant,
+    MERCHANT_PRICE_TIER,
+    MERCHANT_COMPARABLE_GROUP,
+    MERCHANT_GROUP_LABEL,
+    getMerchantGroup,
+} from '../lib/merchantNormalize';
 
 describe('normalizeMerchant', () => {
     // Alias collapsing — bank feeds often emit store numbers or long aliases
@@ -122,5 +128,66 @@ describe('MERCHANT_PRICE_TIER', () => {
 
     it('maps Iceland to value', () => {
         expect(MERCHANT_PRICE_TIER['Iceland']).toBe('value');
+    });
+});
+
+describe('MERCHANT_COMPARABLE_GROUP', () => {
+    it('groups all supermarkets under "supermarket"', () => {
+        for (const brand of [
+            'Tesco', "Sainsbury's", 'Asda', 'Aldi', 'Lidl', 'Waitrose',
+            'Morrisons', 'Co-op', 'Marks & Spencer', 'Iceland',
+        ]) {
+            expect(MERCHANT_COMPARABLE_GROUP[brand]).toBe('supermarket');
+        }
+    });
+
+    it('groups coffee chains under "coffee"', () => {
+        for (const brand of ['Costa', 'Starbucks', 'Pret', 'Caffè Nero']) {
+            expect(MERCHANT_COMPARABLE_GROUP[brand]).toBe('coffee');
+        }
+    });
+
+    it('groups delivery aggregators under "food_delivery"', () => {
+        for (const brand of ['Uber Eats', 'Deliveroo', 'Just Eat']) {
+            expect(MERCHANT_COMPARABLE_GROUP[brand]).toBe('food_delivery');
+        }
+    });
+
+    it('deliberately EXCLUDES multi-category / non-fungible brands', () => {
+        // Amazon spans every category; Uber is rides (NOT food_delivery);
+        // McDonald's/Greggs have no fast_food group; Boots/Superdrug omitted.
+        for (const brand of ['Amazon', 'Uber', "McDonald's", 'Greggs', 'Boots', 'Superdrug']) {
+            expect(MERCHANT_COMPARABLE_GROUP[brand]).toBeUndefined();
+            expect(getMerchantGroup(brand)).toBeUndefined();
+        }
+    });
+
+    it('getMerchantGroup returns undefined for an uncurated title-cased brand', () => {
+        expect(getMerchantGroup('Whole Foods Market')).toBeUndefined();
+        expect(getMerchantGroup('Vg Trading No 1 Lt')).toBeUndefined();
+    });
+
+    // PARITY GUARD (spec §5): every MERCHANT_PRICE_TIER brand MUST be in the
+    // 'supermarket' comparability group. Catches a future supermarket added to
+    // CANONICAL_MAP/MERCHANT_PRICE_TIER without a group entry (else it silently never nudges).
+    it('every MERCHANT_PRICE_TIER brand is in the "supermarket" comparability group', () => {
+        for (const brand of Object.keys(MERCHANT_PRICE_TIER)) {
+            expect(MERCHANT_COMPARABLE_GROUP[brand]).toBe('supermarket');
+        }
+    });
+});
+
+describe('MERCHANT_GROUP_LABEL', () => {
+    it('has a human label for every group key', () => {
+        expect(MERCHANT_GROUP_LABEL['supermarket']).toBe('supermarket');
+        expect(MERCHANT_GROUP_LABEL['coffee']).toBe('coffee');
+        expect(MERCHANT_GROUP_LABEL['food_delivery']).toBe('takeaway');
+    });
+
+    it('covers every distinct group used in MERCHANT_COMPARABLE_GROUP', () => {
+        const groups = new Set(Object.values(MERCHANT_COMPARABLE_GROUP));
+        for (const g of groups) {
+            expect(MERCHANT_GROUP_LABEL[g]).toBeDefined();
+        }
     });
 });

@@ -8,7 +8,7 @@
  * All numbers are deterministic — no LLM calls.
  */
 
-import { normalizeMerchant } from './merchantNormalize';
+import { normalizeMerchant, getMerchantGroup, MERCHANT_GROUP_LABEL } from './merchantNormalize';
 
 // ─── Local helpers (no dep on any non-pure module) ────────────────────────────
 
@@ -166,21 +166,22 @@ export function findMerchantNudges(
     // Keep only groups with enough visits
     const qualified = stats.filter((s) => s.visits >= minVisits);
 
-    // Group by category
-    const byCategory = new Map<string, MerchantStat[]>();
+    // Group by COMPARABILITY GROUP (not auto-category). A merchant whose
+    // canonical brand has no curated group is dropped — substitutability is
+    // proven only by co-membership in a hand-curated competitive set.
+    const byGroup = new Map<string, MerchantStat[]>();
     for (const s of qualified) {
-        const existing = byCategory.get(s.category);
-        if (existing) {
-            existing.push(s);
-        } else {
-            byCategory.set(s.category, [s]);
-        }
+        const groupKey = getMerchantGroup(s.merchant);   // s.merchant is already canonical
+        if (groupKey === undefined) continue;            // no group => not comparable => skip
+        const existing = byGroup.get(groupKey);
+        if (existing) existing.push(s);
+        else byGroup.set(groupKey, [s]);
     }
 
     const candidates: MerchantNudgeCandidate[] = [];
 
-    for (const [category, merchants] of byCategory.entries()) {
-        // Need at least 2 merchants in the category
+    for (const [groupKey, merchants] of byGroup.entries()) {
+        // Need at least 2 merchants in the group
         if (merchants.length < 2) continue;
 
         // Find cheapest and priciest
@@ -210,7 +211,7 @@ export function findMerchantNudges(
         if (estMonthlySaving < minMonthlySaving) continue;
 
         candidates.push({
-            category,
+            category: MERCHANT_GROUP_LABEL[groupKey],
             pricier: pricierStat.merchant,
             cheaper: cheaperStat.merchant,
             avgPricier,

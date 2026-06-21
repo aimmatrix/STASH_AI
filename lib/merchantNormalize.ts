@@ -93,6 +93,33 @@ export const MERCHANT_PRICE_TIER: Record<string, 'premium' | 'mid' | 'value'> = 
     'Iceland': 'value',
 };
 
+// canonical brand (output of normalizeMerchant) -> comparability group key.
+// A brand lives in AT MOST ONE group. Membership is on the canonical string,
+// so all aliases (TESCO EXPRESS 3492 -> 'Tesco') map correctly via normalizeMerchant first.
+export const MERCHANT_COMPARABLE_GROUP: Record<string, string> = {
+    // supermarket — full-basket grocery competitors (mirrors MERCHANT_PRICE_TIER exactly)
+    'Tesco': 'supermarket', "Sainsbury's": 'supermarket', 'Asda': 'supermarket',
+    'Aldi': 'supermarket', 'Lidl': 'supermarket', 'Waitrose': 'supermarket',
+    'Morrisons': 'supermarket', 'Co-op': 'supermarket', 'Marks & Spencer': 'supermarket',
+    'Iceland': 'supermarket',
+    // coffee — high-street coffee, a flat white is fungible across these chains
+    'Costa': 'coffee', 'Starbucks': 'coffee', 'Pret': 'coffee', 'Caffè Nero': 'coffee',
+    // food_delivery — aggregators with overlapping restaurant inventory; same delivered meal, different fees
+    'Uber Eats': 'food_delivery', 'Deliveroo': 'food_delivery', 'Just Eat': 'food_delivery',
+};
+
+// human label for the {category} placeholder in card + push copy (one per group)
+export const MERCHANT_GROUP_LABEL: Record<string, string> = {
+    supermarket: 'supermarket',
+    coffee: 'coffee',
+    food_delivery: 'takeaway',
+};
+
+// helper — undefined => merchant has no comparability group => drop the row
+export function getMerchantGroup(canonicalBrand: string): string | undefined {
+    return MERCHANT_COMPARABLE_GROUP[canonicalBrand];
+}
+
 /**
  * Strip diacritics (NFD → remove combining marks → NFC).
  */

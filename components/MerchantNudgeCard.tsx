@@ -55,7 +55,7 @@ export function MerchantNudgeCard({
     // Replace ALL occurrences of each placeholder (several appear more than once,
     // e.g. {cheaper} and {symbol}) — String.replace only hits the first match.
     const summary = summaryTemplate
-        .split('{category}').join(category)
+        .split('{category}').join(translateUiString(category))
         .split('{avgPricier}').join(avgPricier.toFixed(2))
         .split('{avgCheaper}').join(avgCheaper.toFixed(2))
         .split('{pricier}').join(pricier)

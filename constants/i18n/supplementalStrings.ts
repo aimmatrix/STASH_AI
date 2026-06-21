@@ -9,6 +9,9 @@ import type { LanguageCode } from './languages';
 
 export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<string, string>>> = {
   "ar": {
+    "supermarket": "سوبر ماركت",
+    "coffee": "قهوة",
+    "takeaway": "طلبات الطعام",
     "this purchase": "هذا الشراء",
     "Planned purchase": "عملية شراء مخططة",
     "Could not add": "تعذّرت الإضافة",
@@ -831,6 +834,9 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "unassigned — not included in the bill": "غير مُعيَّن — لم يُدرج في الفاتورة",
   },
   "de": {
+    "supermarket": "Supermarkt",
+    "coffee": "Kaffee",
+    "takeaway": "Lieferdienst",
     "this purchase": "diesen Kauf",
     "Planned purchase": "Geplanter Kauf",
     "Could not add": "Konnte nicht hinzugefügt werden",
@@ -1647,6 +1653,9 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "unassigned — not included in the bill": "nicht zugewiesen — nicht in der Rechnung enthalten",
   },
   "fr": {
+    "supermarket": "supermarché",
+    "coffee": "café",
+    "takeaway": "livraison de repas",
     "this purchase": "cet achat",
     "Planned purchase": "Achat prévu",
     "Could not add": "Impossible d'ajouter",
@@ -2463,6 +2472,9 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "unassigned — not included in the bill": "non attribué — non inclus dans la facture",
   },
   "es": {
+    "supermarket": "supermercado",
+    "coffee": "café",
+    "takeaway": "comida a domicilio",
     "this purchase": "esta compra",
     "Planned purchase": "Compra planificada",
     "Could not add": "No se pudo añadir",
@@ -3283,6 +3295,9 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "unassigned — not included in the bill": "sin asignar — no incluido en la factura",
   },
   "it": {
+    "supermarket": "supermercato",
+    "coffee": "caffè",
+    "takeaway": "consegna cibo",
     "this purchase": "questo acquisto",
     "Planned purchase": "Acquisto pianificato",
     "Could not add": "Impossibile aggiungere",
@@ -4102,6 +4117,9 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "unassigned — not included in the bill": "non assegnato — non incluso nel conto",
   },
   "nl": {
+    "supermarket": "supermarkt",
+    "coffee": "koffie",
+    "takeaway": "maaltijdbezorging",
     "this purchase": "deze aankoop",
     "Planned purchase": "Geplande aankoop",
     "Could not add": "Kon niet toevoegen",
@@ -4916,6 +4934,9 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "unassigned — not included in the bill": "niet toegewezen — niet opgenomen in de rekening",
   },
   "tr": {
+    "supermarket": "market",
+    "coffee": "kahve",
+    "takeaway": "yemek siparişi",
     "this purchase": "bu satın alma",
     "Planned purchase": "Planlanan satın alma",
     "Could not add": "Eklenemedi",
