@@ -32,7 +32,7 @@ import { redeemPendingReferral } from '../../lib/referral';
 import { PotBottomSheet } from '../../components/PotBottomSheet';
 import { supabase } from '../../lib/supabase';
 import { isCountableSpend } from '../../lib/transactionFilters';
-import { getPayCycle } from '../../utils/payCycle';
+import { getPayCycle, calculateDailySafeToSpend } from '../../utils/payCycle';
 import { hasIncomeEstimate, isIrregularFrequency, shouldUseStretchMode } from '../../utils/paydayLogic';
 import { ProPaywallModal } from '../../components/ProPaywallModal';
 import { evaluateAffordability } from '../../lib/affordability';
@@ -546,7 +546,7 @@ export default function Chat() {
                     const [profileRes, potsRes, goalsRes, obligationsRes, subsRes, cardsRes, alertsRes, cashAccountsRes, debitCardsRes] = await Promise.all([
                         supabase
                             .from('profiles')
-                            .select('monthly_income, manual_wallet_balance, wallet_balance, currency_symbol, currency_code, region, full_name, pay_day, next_payday, working_days_only, pay_frequency, stretch_horizon_days')
+                            .select('monthly_income, monthly_budget, manual_wallet_balance, wallet_balance, currency_symbol, currency_code, region, full_name, pay_day, next_payday, working_days_only, pay_frequency, stretch_horizon_days')
                             .eq('id', user.id)
                             .single(),
                         supabase
@@ -743,17 +743,28 @@ export default function Chat() {
                     // Stretch mode (irregular-income users WITHOUT a monthly estimate)
                     // bypasses cycle math: daily figure = (wallet - locked) ÷ stretch_horizon_days.
                     const income = profile?.monthly_income ?? 0;
+                    const monthlyBudget = Number((profile as any)?.monthly_budget) || 0;
                     const isIrregularIncome = isIrregularFrequency((profile as any)?.pay_frequency);
                     const hasEstimate = hasIncomeEstimate(profile);
                     const stretchHorizonDays = Number((profile as any)?.stretch_horizon_days) || 30;
                     const stretch = shouldUseStretchMode(profile);
 
+                    // Today's real spend (for the canonical daily-allowance math).
+                    const todayStart = new Date(now); todayStart.setHours(0, 0, 0, 0);
+                    const todaySpending = realSpend
+                        .filter(t => new Date(t.created_at) >= todayStart)
+                        .reduce((sum, t) => sum + Math.abs(t.amount), 0);
+
+                    // UNIFIED with the dashboard (hooks/useDashboardData.ts): a
+                    // budget-based daily safe-to-spend spread across the pay cycle.
+                    // The chat previously diverged — it used monthly_income and
+                    // subtracted the full locked-pot + goal STOCK, which collapses
+                    // to £0 whenever accumulated savings exceed one month's income
+                    // (pots are funded over time from the balance, not this month's
+                    // income). Stretch mode keeps (wallet - locked) ÷ horizon.
                     const safeToSpend = stretch
                         ? Math.max(0, (walletBalance - totalLocked) / Math.max(1, stretchHorizonDays))
-                        : Math.max(
-                            0,
-                            (income - totalLocked - goalContributions - cycleSpent) / Math.max(1, payCycle.daysRemaining),
-                        );
+                        : calculateDailySafeToSpend(monthlyBudget, cycleSpent, todaySpending, payCycle.daysRemaining);
 
                     // Upcoming obligations (due within 30 days)
                     const todayMidnight = new Date(); todayMidnight.setHours(0, 0, 0, 0);

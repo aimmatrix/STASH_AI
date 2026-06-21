@@ -4,7 +4,7 @@ import { supabase } from '../lib/supabase';
 import { isInternalTransfer } from '../lib/transactionFilters';
 import type { CashflowSummary } from './useCashflowSummary';
 import type { NetWorthResponse } from './useNetWorth';
-import { getPayCycle } from '../utils/payCycle';
+import { getPayCycle, calculateDailySafeToSpend } from '../utils/payCycle';
 import { hasIncomeEstimate, isIrregularFrequency, shouldUseStretchMode } from '../utils/paydayLogic';
 
 /**
@@ -191,7 +191,7 @@ export function useChatContext(): ChatContext {
                 // month — see __tests__/payCycle.test.ts).
                 const { data: profile } = await supabase
                     .from('profiles')
-                    .select('monthly_income, region, currency_code, currency_symbol, pay_day, next_payday, working_days_only, pay_frequency, stretch_horizon_days')
+                    .select('monthly_income, monthly_budget, region, currency_code, currency_symbol, pay_day, next_payday, working_days_only, pay_frequency, stretch_horizon_days')
                     .eq('id', user.id)
                     .single();
 
@@ -371,6 +371,10 @@ export function useChatContext(): ChatContext {
                 const cycleSpent = realSpend
                     .filter(t => new Date(t.created_at) >= payCycle.cycleStart)
                     .reduce((sum, t) => sum + Math.abs(t.amount), 0);
+                const todayStart = new Date(now); todayStart.setHours(0, 0, 0, 0);
+                const todaySpending = realSpend
+                    .filter(t => new Date(t.created_at) >= todayStart)
+                    .reduce((sum, t) => sum + Math.abs(t.amount), 0);
                 setTotalSpentThisMonth(monthSpent);
 
                 // Safe-to-spend uses pay-cycle days, not calendar-month days.
@@ -382,7 +386,6 @@ export function useChatContext(): ChatContext {
                 // Wallet balance is fetched separately for stretch mode since this
                 // hook does not normally read it.
                 const totalLocked = potsData?.reduce((sum, p) => sum + p.amount_locked, 0) || 0;
-                const goalContributions = goalsData?.reduce((sum, g) => sum + g.current_amount, 0) || 0;
 
                 const stretch = shouldUseStretchMode(profile);
                 const horizon = Number((profile as any)?.stretch_horizon_days) || 30;
@@ -397,11 +400,14 @@ export function useChatContext(): ChatContext {
                     const wallet = Number(walletProfile?.manual_wallet_balance ?? walletProfile?.wallet_balance ?? 0);
                     safe = Math.max(0, (wallet - totalLocked) / Math.max(1, horizon));
                 } else {
-                    const income = profile?.monthly_income || 0;
-                    safe = Math.max(
-                        0,
-                        (income - totalLocked - goalContributions - cycleSpent) / Math.max(1, payCycle.daysRemaining),
-                    );
+                    // UNIFIED with the dashboard (hooks/useDashboardData.ts): a
+                    // budget-based daily safe-to-spend. Previously this used
+                    // monthly_income and subtracted the full locked-pot + goal
+                    // STOCK, which collapsed safe-to-spend to £0 whenever
+                    // accumulated savings exceeded one month's income (pots are
+                    // funded over time from the balance, not this month's income).
+                    const monthlyBudget = Number((profile as any)?.monthly_budget) || 0;
+                    safe = calculateDailySafeToSpend(monthlyBudget, cycleSpent, todaySpending, payCycle.daysRemaining);
                 }
                 setSafeToSpend(safe);
 
