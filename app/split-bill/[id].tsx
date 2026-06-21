@@ -9,25 +9,31 @@ import {
     Building2,
     CheckCircle2,
     Copy,
+    Lock,
     Pencil,
     Share2,
     Trash2,
     XCircle,
 } from 'lucide-react-native';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Alert, Platform, Pressable, RefreshControl, ScrollView, Share, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Alert, Platform, RefreshControl, ScrollView, Share, StyleSheet, View } from 'react-native';
+import { Pressable } from '../../components/Pressable';
 import { Text } from '../../components/Text';
 import * as Clipboard from 'expo-clipboard';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { confirmAction } from '../../lib/webConfirm';
-import { useSplitBills } from '../../hooks/useSplitBills';
+import { useSplitBills, useSplitBillClaims } from '../../hooks/useSplitBills';
 import {
+    finalizeSplitBill,
     formatSplitAmount,
     markParticipantPaid,
     payParticipantViaBank,
     SplitBill,
     SplitBillParticipant,
 } from '../../lib/splitBill';
+import { computeSplit, type SplitLineItem } from '../../lib/splitMath';
+import { track } from '../../lib/analytics';
+import { translateUiString } from '../../lib/i18n/translationStore';
 import { supabase } from '../../lib/supabase';
 import { resolveDisplayName } from '../../lib/userDisplay';
 
@@ -56,9 +62,55 @@ export default function SplitBillDetailScreen() {
         }, [refresh]),
     );
 
-    const bill: SplitBill | undefined = bills.find((b) => b.id === id);
-    const participants = id ? (participantsByBill[id] ?? []) : [];
+    const bill = bills.find((b) => b.id === id);
+    const participants = useMemo(
+        () => (id ? (participantsByBill[id] ?? []) : []),
+        [id, participantsByBill],
+    );
     const isCreator = !!viewerId && bill?.creator_id === viewerId;
+    const isSelfClaim = bill?.claim_mode === 'self';
+
+    // Live receipt items + claims for self-claim bills (realtime-subscribed).
+    const {
+        items: lineItems,
+        claims: itemClaims,
+        loading: claimsLoading,
+    } = useSplitBillClaims(id, isSelfClaim);
+    const [finalizing, setFinalizing] = useState(false);
+
+    // The organizer is the bill's is_self participant (the creator). Rounding
+    // residue from computeSplit is absorbed onto this participant.
+    const organizerParticipantId = useMemo(
+        () => participants.find((p) => p.is_self)?.id ?? participants[0]?.id ?? '',
+        [participants],
+    );
+
+    // Per-person live shares (itemsSubtotal + pro-rata tax/service) + the value
+    // of any items nobody has claimed yet.
+    const split = useMemo(() => {
+        if (!isSelfClaim || !bill || participants.length === 0 || lineItems.length === 0) {
+            return null;
+        }
+        return computeSplit(
+            lineItems,
+            itemClaims,
+            participants.map((p) => ({ id: p.id, name: p.contact_name })),
+            organizerParticipantId,
+            Number(bill.total_amount),
+        );
+    }, [isSelfClaim, bill, participants, lineItems, itemClaims, organizerParticipantId]);
+
+    const shareByParticipant = useMemo(() => {
+        const m: Record<string, number> = {};
+        for (const pt of split?.participantTotals ?? []) m[pt.participantId] = pt.total;
+        return m;
+    }, [split]);
+
+    const claimedQtyByItem = useMemo(() => {
+        const m: Record<string, number> = {};
+        for (const c of itemClaims) m[c.lineItemId] = (m[c.lineItemId] ?? 0) + c.claimedQty;
+        return m;
+    }, [itemClaims]);
 
     // Pull nickname/full_name for any linked participants so the latest
     // chosen nickname takes precedence over the denormalized contact_name
@@ -322,6 +374,59 @@ export default function SplitBillDetailScreen() {
         }
     };
 
+    const runFinalize = useCallback(async () => {
+        if (!bill) return;
+        setFinalizing(true);
+        try {
+            const r = await finalizeSplitBill(bill.id);
+            track('selfclaim_finalized', { unclaimed: r.unclaimedAmount });
+            await refresh();
+            Alert.alert(
+                translateUiString('Split finalized'),
+                translateUiString("Everyone's share is locked in. You can now collect payments."),
+            );
+        } catch (err) {
+            Alert.alert(
+                translateUiString('Could not finalize'),
+                err instanceof Error ? err.message : translateUiString('Try again.'),
+            );
+        } finally {
+            setFinalizing(false);
+        }
+    }, [bill, refresh]);
+
+    const handleFinalize = useCallback(() => {
+        if (!bill) return;
+        const unclaimed = split?.unclaimedAmount ?? 0;
+        if (unclaimed > 0) {
+            const amount = formatSplitAmount(unclaimed, bill.currency);
+            confirmAction(
+                translateUiString('Finalize split?'),
+                // English literal with the amount interpolated; falls back gracefully.
+                `${amount} ${translateUiString('of items are unclaimed — they stay on you. Finalize anyway?')}`,
+                [
+                    { text: translateUiString('Cancel'), style: 'cancel' },
+                    { text: translateUiString('Finalize'), onPress: runFinalize },
+                ],
+            );
+            return;
+        }
+        confirmAction(
+            translateUiString('Finalize split?'),
+            translateUiString("Lock in everyone's share from what they've claimed. You can still collect payments afterwards."),
+            [
+                { text: translateUiString('Cancel'), style: 'cancel' },
+                { text: translateUiString('Finalize'), onPress: runFinalize },
+            ],
+        );
+    }, [bill, split, runFinalize]);
+
+    const handleEditMyPicks = useCallback(() => {
+        if (!bill) return;
+        // Re-open the join/claim flow for the viewer's slot to change picks.
+        router.push(`/join-split/${bill.invite_code}` as any);
+    }, [bill, router]);
+
     if (!bill) {
         // Three cases:
         //   * still fetching the first time -> show spinner
@@ -470,6 +575,20 @@ export default function SplitBillDetailScreen() {
                     </View>
                 </View>
 
+                {isSelfClaim && (
+                    <SelfClaimReceipt
+                        bill={bill}
+                        lineItems={lineItems}
+                        claimedQtyByItem={claimedQtyByItem}
+                        unclaimedAmount={split?.unclaimedAmount ?? 0}
+                        loading={claimsLoading}
+                        isCreator={isCreator}
+                        finalizing={finalizing}
+                        onFinalize={handleFinalize}
+                        onEditMyPicks={handleEditMyPicks}
+                    />
+                )}
+
                 {participants.map((p) => {
                     const isMine = p.user_id === viewerId;
                     const isLoading = actingId === p.id;
@@ -485,8 +604,19 @@ export default function SplitBillDetailScreen() {
                                 <View style={{ flex: 1 }}>
                                     <Text style={styles.partName}>{displayName}</Text>
                                     <Text style={styles.partMeta}>
-                                        {formatSplitAmount(p.amount_owed, bill.currency)} ·
-                                        {' '}<Text style={statusColor(p.status)}>{p.status}</Text>
+                                        {/* On a not-yet-finalized self-claim bill the stored
+                                            amount_owed is still 0, so show the LIVE computed
+                                            share from current claims instead. */}
+                                        {formatSplitAmount(
+                                            isSelfClaim && bill.status === 'open'
+                                                ? (shareByParticipant[p.id] ?? 0)
+                                                : p.amount_owed,
+                                            bill.currency,
+                                        )}
+                                        {isSelfClaim && bill.status === 'open' && (
+                                            <Text style={styles.partMetaLive}> {translateUiString('· live')}</Text>
+                                        )}
+                                        {' '}·{' '}<Text style={statusColor(p.status)}>{p.status}</Text>
                                     </Text>
                                 </View>
                                 {p.status === 'paid' && <CheckCircle2 size={20} color={C.emerald} />}
@@ -543,6 +673,114 @@ export default function SplitBillDetailScreen() {
                 })}
             </ScrollView>
         </SafeAreaView>
+    );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Self-claim receipt: items (claimed/remaining), Unassigned chip, Finalize
+// ─────────────────────────────────────────────────────────────────────────────
+
+function SelfClaimReceipt({
+    bill,
+    lineItems,
+    claimedQtyByItem,
+    unclaimedAmount,
+    loading,
+    isCreator,
+    finalizing,
+    onFinalize,
+    onEditMyPicks,
+}: {
+    bill: SplitBill;
+    lineItems: SplitLineItem[];
+    claimedQtyByItem: Record<string, number>;
+    unclaimedAmount: number;
+    loading: boolean;
+    isCreator: boolean;
+    finalizing: boolean;
+    onFinalize: () => void;
+    onEditMyPicks: () => void;
+}) {
+    const itemRows = lineItems.filter((i) => i.kind === 'item');
+    const finalized = bill.status !== 'open';
+
+    return (
+        <View style={styles.receiptCard}>
+            <Text style={styles.receiptTitle}>{translateUiString('Receipt')}</Text>
+
+            {loading && itemRows.length === 0 ? (
+                <ActivityIndicator color={C.emerald} style={{ marginVertical: 12 }} />
+            ) : itemRows.length === 0 ? (
+                <Text style={styles.receiptEmpty}>{translateUiString('No items on this receipt yet.')}</Text>
+            ) : (
+                itemRows.map((it) => {
+                    const claimed = claimedQtyByItem[it.id] ?? 0;
+                    const remaining = Math.max(0, it.quantity - claimed);
+                    const fullyClaimed = remaining <= 0;
+                    return (
+                        <View key={it.id} style={styles.receiptRow}>
+                            <View style={{ flex: 1 }}>
+                                <Text style={styles.receiptItemName}>{it.name}</Text>
+                                <Text style={[styles.receiptItemMeta, fullyClaimed && { color: C.emerald }]}>
+                                    {fullyClaimed
+                                        ? translateUiString('All claimed')
+                                        // English literal with the remaining count interpolated.
+                                        : `${remaining}/${it.quantity} ${translateUiString('left')}`}
+                                </Text>
+                            </View>
+                            <Text style={styles.receiptItemPrice}>
+                                {formatSplitAmount(it.lineTotal, bill.currency)}
+                            </Text>
+                        </View>
+                    );
+                })
+            )}
+
+            {unclaimedAmount > 0 && !finalized && (
+                <View style={styles.unassignedChip}>
+                    <Text style={styles.unassignedText}>
+                        {translateUiString('Unassigned')} {formatSplitAmount(unclaimedAmount, bill.currency)}
+                    </Text>
+                </View>
+            )}
+
+            {!finalized && (
+                <Pressable
+                    onPress={onEditMyPicks}
+                    style={styles.editPicksBtn}
+                    accessibilityRole="button"
+                    accessibilityLabel={translateUiString('Edit my picks')}
+                >
+                    <Pencil size={14} color={C.emerald} />
+                    <Text style={styles.editPicksText}>{translateUiString('Edit my picks')}</Text>
+                </Pressable>
+            )}
+
+            {isCreator && !finalized && (
+                <Pressable
+                    onPress={onFinalize}
+                    disabled={finalizing}
+                    style={[styles.finalizeBtn, finalizing && { opacity: 0.6 }]}
+                    accessibilityRole="button"
+                    accessibilityLabel={translateUiString('Finalize split')}
+                >
+                    {finalizing ? (
+                        <ActivityIndicator size="small" color={C.bg} />
+                    ) : (
+                        <>
+                            <Lock size={16} color={C.bg} />
+                            <Text style={styles.finalizeText}>{translateUiString('Finalize split')}</Text>
+                        </>
+                    )}
+                </Pressable>
+            )}
+
+            {finalized && (
+                <Text style={styles.finalizedNote}>
+                    {translateUiString('Shares are locked in.')}
+                </Text>
+            )}
+        </View>
     );
 }
 
@@ -623,6 +861,45 @@ const styles = StyleSheet.create({
     partHeader: { flexDirection: 'row', alignItems: 'center', gap: 8 },
     partName: { color: C.text, fontSize: 15, fontWeight: '600' },
     partMeta: { color: C.muted, fontSize: 12, marginTop: 2 },
+    partMetaLive: { color: C.emerald, fontSize: 11, fontWeight: '600' },
+    // ── Self-claim receipt ──
+    receiptCard: {
+        backgroundColor: C.surface, borderRadius: 14, padding: 16,
+        borderWidth: StyleSheet.hairlineWidth, borderColor: C.border, gap: 4,
+    },
+    receiptTitle: {
+        color: C.muted, fontSize: 12, textTransform: 'uppercase',
+        letterSpacing: 0.5, marginBottom: 4,
+    },
+    receiptEmpty: { color: C.muted, fontSize: 13, paddingVertical: 8 },
+    receiptRow: {
+        flexDirection: 'row', alignItems: 'center', gap: 8,
+        paddingVertical: 8,
+        borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: C.border,
+    },
+    receiptItemName: { color: C.text, fontSize: 14, fontWeight: '500' },
+    receiptItemMeta: { color: C.muted, fontSize: 11, marginTop: 2 },
+    receiptItemPrice: { color: C.text, fontSize: 14, fontWeight: '600' },
+    unassignedChip: {
+        alignSelf: 'flex-start', marginTop: 8,
+        backgroundColor: 'rgba(245, 158, 11, 0.12)',
+        borderColor: 'rgba(245, 158, 11, 0.35)', borderWidth: 1,
+        borderRadius: 999, paddingHorizontal: 12, paddingVertical: 6,
+    },
+    unassignedText: { color: C.amber, fontSize: 12, fontWeight: '600' },
+    editPicksBtn: {
+        flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6,
+        marginTop: 12, paddingVertical: 10, borderRadius: 10,
+        borderWidth: 1, borderColor: C.emerald,
+    },
+    editPicksText: { color: C.emerald, fontSize: 13, fontWeight: '600' },
+    finalizeBtn: {
+        flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6,
+        marginTop: 10, paddingVertical: 12, borderRadius: 10,
+        backgroundColor: C.emerald,
+    },
+    finalizeText: { color: C.bg, fontSize: 14, fontWeight: '700' },
+    finalizedNote: { color: C.muted, fontSize: 12, marginTop: 10, fontStyle: 'italic' },
     actions: { flexDirection: 'row', gap: 8, marginTop: 12 },
     actionBtn: {
         flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6,

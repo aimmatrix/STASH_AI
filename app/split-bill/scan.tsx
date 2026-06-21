@@ -16,10 +16,12 @@ import {
     KeyboardAvoidingView,
     Platform,
     ScrollView,
+    Share,
     StyleSheet,
     Switch,
     View,
 } from 'react-native';
+import * as Clipboard from 'expo-clipboard';
 import { Pressable } from '../../components/Pressable';
 import { TextInput } from '../../components/TextInput';
 import { Text } from '../../components/Text';
@@ -28,11 +30,16 @@ import {
     ArrowLeft,
     Camera,
     Check,
+    Copy,
+    Hand,
     Image as ImageIcon,
+    Link2,
     Minus,
     Plus,
     ReceiptText,
+    Share2,
     SplitSquareHorizontal,
+    UserCog,
     Users,
 } from 'lucide-react-native';
 import { useCallback, useMemo, useRef, useState } from 'react';
@@ -43,7 +50,9 @@ import { useCurrency } from '../../context/CurrencyContext';
 import { useFriends } from '../../hooks/useFriends';
 import { useEdgeFunctionError } from '../../hooks/useEdgeFunctionError';
 import { invokeAuthedFunction } from '../../lib/functionAuth';
-import { Analytics } from '../../lib/analytics';
+import { Analytics, track } from '../../lib/analytics';
+import { buildInviteUrl, buildShareMessage } from '../../lib/inviteLinks';
+import { createSplitBill } from '../../lib/splitBill';
 import { captureReceiptImage, scanReceipt } from '../../lib/receiptScan';
 import {
     computeSplit,
@@ -73,9 +82,20 @@ const C = {
 
 // ─── Step type ────────────────────────────────────────────────────────────────
 
-type Step = 'capture' | 'review' | 'participants' | 'claim' | 'confirm';
+// The flow forks after 'participants':
+//   creator-assigns → … participants → mode → claim → confirm
+//   self-claim       → … participants → mode → share (organizer shares; friends
+//                       tap their own items on the join screen)
+type Step = 'capture' | 'review' | 'participants' | 'mode' | 'claim' | 'confirm' | 'share';
 
-const STEP_LABELS: Step[] = ['capture', 'review', 'participants', 'claim', 'confirm'];
+type ClaimMode = 'creator' | 'self';
+
+const CREATOR_STEPS: Step[] = ['capture', 'review', 'participants', 'mode', 'claim', 'confirm'];
+const SELF_STEPS: Step[] = ['capture', 'review', 'participants', 'mode', 'share'];
+
+function stepsForMode(mode: ClaimMode): Step[] {
+    return mode === 'self' ? SELF_STEPS : CREATOR_STEPS;
+}
 
 // ─── Participant draft (includes friends linked via picker) ───────────────────
 
@@ -112,6 +132,15 @@ export default function ScanReceiptScreen() {
 
     // ── Stepper ────────────────────────────────────────────────────────────────
     const [step, setStep] = useState<Step>('capture');
+    // 'creator' → organizer assigns items (existing flow).
+    // 'self'    → friends pick their own items on the join screen.
+    const [claimMode, setClaimMode] = useState<ClaimMode>('creator');
+    const activeSteps = useMemo(() => stepsForMode(claimMode), [claimMode]);
+
+    // ── Share step state (self-claim, after create) ──────────────────────────
+    const [shareCode, setShareCode] = useState<string | null>(null);
+    const [shareBillId, setShareBillId] = useState<string | null>(null);
+    const [copied, setCopied] = useState(false);
 
     // ── Capture step state ─────────────────────────────────────────────────────
     const [capturedUri, setCapturedUri] = useState<string | null>(null);
@@ -163,21 +192,21 @@ export default function ScanReceiptScreen() {
     // ─── Step navigation ───────────────────────────────────────────────────────
 
     const goBack = useCallback(() => {
-        const idx = STEP_LABELS.indexOf(step);
-        if (idx === 0) {
+        const idx = activeSteps.indexOf(step);
+        if (idx <= 0) {
             if (router.canGoBack()) router.back();
             else router.replace('/split-bill');
         } else {
-            setStep(STEP_LABELS[idx - 1]);
+            setStep(activeSteps[idx - 1]);
         }
-    }, [step, router]);
+    }, [step, activeSteps, router]);
 
     const goNext = useCallback(() => {
-        const idx = STEP_LABELS.indexOf(step);
-        if (idx < STEP_LABELS.length - 1) {
-            setStep(STEP_LABELS[idx + 1]);
+        const idx = activeSteps.indexOf(step);
+        if (idx >= 0 && idx < activeSteps.length - 1) {
+            setStep(activeSteps[idx + 1]);
         }
-    }, [step]);
+    }, [step, activeSteps]);
 
     // ─── Capture step handlers ─────────────────────────────────────────────────
 
@@ -428,6 +457,121 @@ export default function ScanReceiptScreen() {
         handleEdgeError,
     ]);
 
+    // ─── Self-claim create ───────────────────────────────────────────────────────
+    // Friends pick their own items on the join screen, so we skip the per-item
+    // assignment step entirely: create the bill with claimMode:'self', no claims,
+    // then drop the organizer onto the Share screen.
+
+    const handleCreateSelfClaim = useCallback(async () => {
+        if (submitting) return;
+        try {
+            setSubmitting(true);
+
+            const lineItemsPayload = items.map((it, idx) => ({
+                ref: idx,
+                name: it.name || 'Item',
+                quantity: it.quantity,
+                unitPrice: it.unitPrice,
+                lineTotal: it.lineTotal,
+                kind: it.kind,
+            }));
+
+            // Self-claim participants carry no pre-assigned amount; the organizer
+            // (is_self) is always included so they can claim + finalize. Named
+            // friends are seeded as accepted-pending slots they can pick on join.
+            const participantPayload = participants
+                .filter((p) => p.isSelf || p.name.trim())
+                .map((p) => ({
+                    contactName: p.isSelf ? (p.name.trim() || translateUiString('You')) : p.name.trim(),
+                    amountOwed: 0,
+                    isSelf: p.isSelf === true,
+                    userId: p.userId ?? null,
+                }));
+
+            const result = await createSplitBill({
+                title: merchant.trim() || translateUiString('Receipt'),
+                totalAmount: statedTotalNum,
+                currency: billCurrency.toUpperCase(),
+                payeeBankAccountId: null,
+                direction: 'owed_to_me',
+                participants: participantPayload,
+                lineItems: lineItemsPayload,
+                claims: [],
+                claimMode: 'self',
+            });
+
+            if (!result?.billId || !result?.inviteCode) {
+                throw new Error('No bill ID returned');
+            }
+
+            track('selfclaim_bill_created', {
+                items: items.filter((it) => it.kind === 'item').length,
+                participants: participantPayload.length,
+            });
+
+            // Best-effort push to any friend-participants seeded via the picker.
+            if (participantPayload.some((p) => p.userId)) {
+                void invokeAuthedFunction('notify-split-bill-invite', {
+                    body: { bill_id: result.billId },
+                }).catch(() => {});
+            }
+
+            setShareCode(result.inviteCode);
+            setShareBillId(result.billId);
+            setStep('share');
+        } catch (err) {
+            handleEdgeError(err, { title: translateUiString('Could not create bill') });
+        } finally {
+            setSubmitting(false);
+        }
+    }, [
+        submitting,
+        items,
+        participants,
+        merchant,
+        statedTotalNum,
+        billCurrency,
+        handleEdgeError,
+    ]);
+
+    // ─── Share step helpers ──────────────────────────────────────────────────────
+
+    const shareMessage = useMemo(
+        () =>
+            shareCode
+                ? buildShareMessage({
+                      kind: 'split',
+                      code: shareCode,
+                      title: merchant.trim() || translateUiString('Receipt'),
+                  })
+                : '',
+        [shareCode, merchant],
+    );
+    const shareUrl = useMemo(
+        () => (shareCode ? buildInviteUrl('split', shareCode) : ''),
+        [shareCode],
+    );
+
+    const handleCopyShare = useCallback(async () => {
+        if (!shareMessage) return;
+        try {
+            await Clipboard.setStringAsync(shareMessage);
+            setCopied(true);
+            setTimeout(() => setCopied(false), 2000);
+        } catch {
+            // Clipboard failures are non-fatal.
+        }
+    }, [shareMessage]);
+
+    const handleShareSheet = useCallback(async () => {
+        if (!shareMessage) return;
+        try {
+            await Share.share({ message: shareMessage });
+        } catch {
+            // User cancelled / share unavailable — non-fatal.
+        }
+    }, [shareMessage]);
+
     // ─── Pro gate ──────────────────────────────────────────────────────────────
 
     if (!viewerIsPro) {
@@ -463,13 +607,13 @@ export default function ScanReceiptScreen() {
 
             {/* Step indicator */}
             <View style={styles.stepRow}>
-                {STEP_LABELS.map((s, i) => (
+                {activeSteps.map((s, i) => (
                     <View
                         key={s}
                         style={[
                             styles.stepDot,
                             s === step && styles.stepDotActive,
-                            STEP_LABELS.indexOf(step) > i && styles.stepDotDone,
+                            activeSteps.indexOf(step) > i && styles.stepDotDone,
                         ]}
                     />
                 ))}
@@ -740,7 +884,75 @@ export default function ScanReceiptScreen() {
                             goNext();
                         }}
                     >
-                        <Text style={styles.nextBtnText}>{translateUiString('Next — assign items')}</Text>
+                        <Text style={styles.nextBtnText}>{translateUiString('Next — how to split')}</Text>
+                    </Pressable>
+                </ScrollView>
+            )}
+
+            {/* ── Step: mode (assign yourself vs let everyone pick) ──────────── */}
+            {step === 'mode' && (
+                <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
+                    <Text style={styles.stepHeading}>{translateUiString('How do you want to split?')}</Text>
+                    <Text style={styles.stepSubheading}>
+                        {translateUiString('Assign each item yourself, or share a link and let everyone tap what they ordered.')}
+                    </Text>
+
+                    <Pressable
+                        style={[styles.modeCard, claimMode === 'creator' && styles.modeCardActive]}
+                        onPress={() => setClaimMode('creator')}
+                        accessibilityRole="button"
+                        accessibilityLabel={translateUiString('Assign items myself')}
+                    >
+                        <View style={styles.modeIcon}>
+                            <UserCog size={22} color={C.emerald} />
+                        </View>
+                        <View style={{ flex: 1 }}>
+                            <Text style={styles.modeTitle}>{translateUiString('Assign items myself')}</Text>
+                            <Text style={styles.modeDesc}>
+                                {translateUiString('You decide who had what, then create the bill.')}
+                            </Text>
+                        </View>
+                        {claimMode === 'creator' && <Check size={20} color={C.emerald} />}
+                    </Pressable>
+
+                    <Pressable
+                        style={[styles.modeCard, claimMode === 'self' && styles.modeCardActive]}
+                        onPress={() => setClaimMode('self')}
+                        accessibilityRole="button"
+                        accessibilityLabel={translateUiString('Let everyone pick their own')}
+                    >
+                        <View style={styles.modeIcon}>
+                            <Hand size={22} color={C.emerald} />
+                        </View>
+                        <View style={{ flex: 1 }}>
+                            <Text style={styles.modeTitle}>{translateUiString('Let everyone pick their own')}</Text>
+                            <Text style={styles.modeDesc}>
+                                {translateUiString('Share a link — friends tap their own items and your totals update live.')}
+                            </Text>
+                        </View>
+                        {claimMode === 'self' && <Check size={20} color={C.emerald} />}
+                    </Pressable>
+
+                    <Pressable
+                        style={[styles.nextBtn, submitting && { opacity: 0.6 }]}
+                        onPress={() => {
+                            if (claimMode === 'self') {
+                                void handleCreateSelfClaim();
+                            } else {
+                                goNext();
+                            }
+                        }}
+                        disabled={submitting}
+                    >
+                        {submitting && claimMode === 'self' ? (
+                            <ActivityIndicator color={C.bg} />
+                        ) : (
+                            <Text style={styles.nextBtnText}>
+                                {claimMode === 'self'
+                                    ? translateUiString('Create & share')
+                                    : translateUiString('Next — assign items')}
+                            </Text>
+                        )}
                     </Pressable>
                 </ScrollView>
             )}
@@ -955,6 +1167,51 @@ export default function ScanReceiptScreen() {
                     </Pressable>
                 </ScrollView>
             )}
+
+            {/* ── Step: share (self-claim — organizer shares the link) ──────── */}
+            {step === 'share' && shareCode && (
+                <ScrollView contentContainerStyle={styles.body}>
+                    <View style={styles.shareHeroIcon}>
+                        <Check size={36} color={C.emerald} />
+                    </View>
+                    <Text style={[styles.stepHeading, { textAlign: 'center' }]}>
+                        {translateUiString('Bill created — now share it')}
+                    </Text>
+                    <Text style={[styles.stepSubheading, { textAlign: 'center' }]}>
+                        {translateUiString("Friends tap what they ordered; you'll see it update live.")}
+                    </Text>
+
+                    {/* Invite link card */}
+                    <View style={styles.shareLinkCard}>
+                        <Link2 size={18} color={C.muted} />
+                        <Text style={styles.shareLinkText} numberOfLines={1}>
+                            {shareUrl}
+                        </Text>
+                    </View>
+
+                    <Pressable style={styles.nextBtn} onPress={handleShareSheet}>
+                        <Share2 size={18} color={C.bg} />
+                        <Text style={styles.nextBtnText}>{translateUiString('Share invite link')}</Text>
+                    </Pressable>
+
+                    <Pressable style={styles.shareSecondaryBtn} onPress={handleCopyShare}>
+                        <Copy size={18} color={C.emerald} />
+                        <Text style={styles.shareSecondaryText}>
+                            {copied ? translateUiString('Copied!') : translateUiString('Copy link')}
+                        </Text>
+                    </Pressable>
+
+                    <Pressable
+                        style={styles.shareDoneBtn}
+                        onPress={() => {
+                            if (shareBillId) router.replace(`/split-bill/${shareBillId}` as any);
+                            else router.replace('/split-bill');
+                        }}
+                    >
+                        <Text style={styles.shareDoneText}>{translateUiString('View bill')}</Text>
+                    </Pressable>
+                </ScrollView>
+            )}
         </SafeAreaView>
     );
 }
@@ -1004,6 +1261,67 @@ const styles = StyleSheet.create({
     },
     lockedInput: { opacity: 0.7, backgroundColor: C.surfaceAlt },
     row: { flexDirection: 'row', gap: 12 },
+    // Mode step
+    modeCard: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 12,
+        backgroundColor: C.surface,
+        borderRadius: 14,
+        padding: 16,
+        borderWidth: 1.5,
+        borderColor: C.border,
+        marginTop: 4,
+    },
+    modeCardActive: { borderColor: C.emerald, backgroundColor: 'rgba(16,185,129,0.06)' },
+    modeIcon: {
+        width: 44,
+        height: 44,
+        borderRadius: 22,
+        backgroundColor: '#064E3B',
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    modeTitle: { color: C.text, fontSize: 15, fontWeight: '700' },
+    modeDesc: { color: C.muted, fontSize: 13, lineHeight: 18, marginTop: 2 },
+    // Share step
+    shareHeroIcon: {
+        width: 72,
+        height: 72,
+        borderRadius: 36,
+        backgroundColor: '#064E3B',
+        alignItems: 'center',
+        justifyContent: 'center',
+        alignSelf: 'center',
+        marginTop: 12,
+        marginBottom: 8,
+    },
+    shareLinkCard: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 10,
+        backgroundColor: C.surface,
+        borderRadius: 12,
+        padding: 14,
+        borderWidth: 1,
+        borderColor: C.border,
+        marginTop: 8,
+    },
+    shareLinkText: { color: C.text, fontSize: 14, flex: 1 },
+    shareSecondaryBtn: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 8,
+        paddingVertical: 14,
+        borderRadius: 12,
+        borderWidth: 1.5,
+        borderColor: C.emerald,
+        marginTop: 12,
+    },
+    shareSecondaryText: { color: C.emerald, fontSize: 15, fontWeight: '700' },
+    shareDoneBtn: { alignItems: 'center', paddingVertical: 16, marginTop: 8 },
+    shareDoneText: { color: C.muted, fontSize: 14, fontWeight: '600' },
     // Capture step
     captureContainer: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 32, gap: 16 },
     captureTitle: { color: C.text, fontSize: 22, fontWeight: '700', textAlign: 'center' },

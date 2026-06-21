@@ -6,9 +6,18 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { supabase } from '../lib/supabase';
 import { SplitBill, SplitBillParticipant } from '../lib/splitBill';
+import type { SplitClaim, SplitLineItem } from '../lib/splitMath';
+
+/**
+ * `split_bills.claim_mode` is added by the self-claim migration but isn't yet
+ * on the shared `SplitBill` type (owned by lib/splitBill.ts). We surface it via
+ * this augmented row so the detail screen can branch on it without reaching
+ * into the lib type. Defaults to 'creator' for legacy rows.
+ */
+export type SplitBillWithMode = SplitBill & { claim_mode: 'creator' | 'self' };
 
 interface State {
-    bills: SplitBill[];
+    bills: SplitBillWithMode[];
     participantsByBill: Record<string, SplitBillParticipant[]>;
     loading: boolean;
     refreshing: boolean;
@@ -42,7 +51,7 @@ export function useSplitBills() {
         // so a single SELECT * pulls both.
         const { data: bills, error: billsErr } = await supabase
             .from('split_bills')
-            .select('id, creator_id, title, total_amount, currency, status, direction, payee_contact_name, invite_code, payee_bank_account_id, created_at, completed_at')
+            .select('id, creator_id, title, total_amount, currency, status, direction, payee_contact_name, invite_code, payee_bank_account_id, created_at, completed_at, claim_mode')
             .order('created_at', { ascending: false });
 
         if (billsErr) {
@@ -71,7 +80,12 @@ export function useSplitBills() {
         }
 
         setState({
-            bills: (bills ?? []) as SplitBill[],
+            // claim_mode may be absent on rows created before the self-claim
+            // migration; default to 'creator' so legacy bills behave unchanged.
+            bills: (bills ?? []).map((b) => ({
+                ...(b as SplitBill),
+                claim_mode: ((b as { claim_mode?: string }).claim_mode ?? 'creator') as 'creator' | 'self',
+            })),
             participantsByBill: grouped,
             loading: false,
             refreshing: false,
@@ -120,4 +134,129 @@ export function useSplitBills() {
 
     const refresh = useCallback(() => fetchAll(true), [fetchAll]);
     return { ...state, refresh };
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Self-claim: live line items + claims for ONE bill
+// ─────────────────────────────────────────────────────────────────────────────
+
+interface ClaimsState {
+    items: SplitLineItem[];
+    claims: SplitClaim[];
+    loading: boolean;
+    error: string | null;
+}
+
+/**
+ * Loads the receipt line items + every participant's claims for a single
+ * self-claim bill, and keeps them fresh via realtime so the detail screen's
+ * per-person shares update the moment a friend taps an item.
+ *
+ * `split_item_claims` rows carry `line_item_id`/`participant_id` (not
+ * `split_bill_id`), so realtime can't be server-filtered to this bill — we
+ * subscribe unfiltered (RLS scopes visible rows to this user's bills) and
+ * refetch on any change, debounced. `split_line_items` IS filterable by
+ * `split_bill_id`.
+ *
+ * Pass `enabled=false` (e.g. for creator-assign bills) to skip all work.
+ */
+export function useSplitBillClaims(billId: string | undefined, enabled: boolean) {
+    const [state, setState] = useState<ClaimsState>({
+        items: [],
+        claims: [],
+        loading: enabled,
+        error: null,
+    });
+
+    const fetchClaims = useCallback(async () => {
+        if (!billId || !enabled) {
+            setState({ items: [], claims: [], loading: false, error: null });
+            return;
+        }
+
+        // Line items for this bill (RLS: creator + participants can SELECT).
+        const { data: itemRows, error: itemsErr } = await supabase
+            .from('split_line_items')
+            .select('id, name, quantity, unit_price, line_total, kind')
+            .eq('split_bill_id', billId);
+
+        if (itemsErr) {
+            setState((s) => ({ ...s, loading: false, error: itemsErr.message }));
+            return;
+        }
+
+        const items: SplitLineItem[] = (itemRows ?? []).map((r: any) => ({
+            id: r.id,
+            name: r.name,
+            quantity: Number(r.quantity),
+            unitPrice: Number(r.unit_price),
+            lineTotal: Number(r.line_total),
+            kind: r.kind,
+        }));
+
+        // Claims for those line items. Scoped by line_item_id IN (...) so we
+        // only pull this bill's claims (RLS already gates visibility too).
+        let claims: SplitClaim[] = [];
+        const itemIds = items.map((i) => i.id);
+        if (itemIds.length > 0) {
+            const { data: claimRows, error: claimsErr } = await supabase
+                .from('split_item_claims')
+                .select('line_item_id, participant_id, claimed_qty')
+                .in('line_item_id', itemIds);
+            if (claimsErr) {
+                setState((s) => ({ ...s, loading: false, error: claimsErr.message }));
+                return;
+            }
+            claims = (claimRows ?? []).map((r: any) => ({
+                lineItemId: r.line_item_id,
+                participantId: r.participant_id,
+                claimedQty: Number(r.claimed_qty),
+            }));
+        }
+
+        setState({ items, claims, loading: false, error: null });
+    }, [billId, enabled]);
+
+    useEffect(() => { fetchClaims(); }, [fetchClaims]);
+
+    // Debounced realtime refetch (a single claim submit can delete+insert
+    // several claim rows in one transaction → collapse into one refetch).
+    const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const scheduleRefetch = useCallback(() => {
+        if (timerRef.current) clearTimeout(timerRef.current);
+        timerRef.current = setTimeout(() => {
+            timerRef.current = null;
+            fetchClaims();
+        }, 350);
+    }, [fetchClaims]);
+
+    useEffect(() => {
+        if (!billId || !enabled) return;
+        const channel = supabase
+            .channel(`split_claims_${billId}`)
+            .on(
+                'postgres_changes',
+                { event: '*', schema: 'public', table: 'split_line_items', filter: `split_bill_id=eq.${billId}` },
+                scheduleRefetch,
+            )
+            // Claims have no split_bill_id column → can't server-filter to this
+            // bill. RLS limits the rows we receive; the refetch re-scopes by
+            // line_item_id, so cross-bill noise just triggers a cheap no-op.
+            .on(
+                'postgres_changes',
+                { event: '*', schema: 'public', table: 'split_item_claims' },
+                scheduleRefetch,
+            )
+            .subscribe();
+
+        return () => {
+            if (timerRef.current) {
+                clearTimeout(timerRef.current);
+                timerRef.current = null;
+            }
+            supabase.removeChannel(channel);
+        };
+    }, [billId, enabled, scheduleRefetch]);
+
+    return { ...state, refresh: fetchClaims };
 }
