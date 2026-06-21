@@ -750,6 +750,22 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     // Streak reminder settings toggle — added 2026-06-19.
     "Streak reminders": "تذكيرات السلسلة",
     "A nudge to keep your daily logging streak alive.": "تنبيه للحفاظ على سلسلة تسجيلاتك اليومية.",
+    // Affordability card (Feature A) — added 2026-06-21.
+    "Green": "مريح",
+    "Amber": "مقبول",
+    "Red": "غير متاح",
+    "Yes — you'll still have about {symbol}{newDaily}/day until payday.": "نعم — ستبقى لديك حوالي {symbol}{newDaily}/يوم حتى يوم الراتب.",
+    "Doable, but it tightens things. Your daily safe-to-spend drops from {symbol}{current} to {symbol}{newDaily} for the next {days} days.": "ممكن، لكنه يُضيّق الأمور. سينخفض إنفاقك اليومي الآمن من {symbol}{current} إلى {symbol}{newDaily} خلال الـ{days} أيام القادمة.",
+    "Go ahead": "تفضّل",
+    "Maybe later": "ربما لاحقًا",
+    "Remind me": "ذكّرني",
+    "Not right now — that's about {symbol}{shortfall} more than you can comfortably spare before payday.": "ليس الآن — هذا يتجاوز ما يمكنك إنفاقه بارتياح بحوالي {symbol}{shortfall} قبل يوم الراتب.",
+    "Wait {days} days — at payday you'll have about {symbol}{availableAfter}.": "انتظر {days} أيام — في يوم الراتب ستملك حوالي {symbol}{availableAfter}.",
+    "Save {symbol}{weeklyAmount}/week — ready in {weeks} weeks.": "ادّخر {symbol}{weeklyAmount}/أسبوع — جاهز خلال {weeks} أسابيع.",
+    "Start a Save Plan": "ابدأ خطة ادّخار",
+    "Cheaper options": "خيارات أرخص",
+    "Sponsored": "مموّل",
+    "Add as planned expense": "أضف كمصروف مخطّط",
   },
   "de": {
     // Dashboard customization + Add money — added 2026-06-19
@@ -1487,6 +1503,22 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     // Streak reminder settings toggle — added 2026-06-19.
     "Streak reminders": "Serien-Erinnerungen",
     "A nudge to keep your daily logging streak alive.": "Ein Hinweis, um deine tägliche Protokoll-Serie am Leben zu erhalten.",
+    // Affordability card (Feature A) — added 2026-06-21.
+    "Green": "Entspannt",
+    "Amber": "Knapp",
+    "Red": "Zu viel",
+    "Yes — you'll still have about {symbol}{newDaily}/day until payday.": "Ja — du hast noch etwa {symbol}{newDaily}/Tag bis zum Zahltag.",
+    "Doable, but it tightens things. Your daily safe-to-spend drops from {symbol}{current} to {symbol}{newDaily} for the next {days} days.": "Möglich, aber knapp. Dein tägliches Ausgabebudget sinkt von {symbol}{current} auf {symbol}{newDaily} für die nächsten {days} Tage.",
+    "Go ahead": "Los geht's",
+    "Maybe later": "Vielleicht später",
+    "Remind me": "Erinnere mich",
+    "Not right now — that's about {symbol}{shortfall} more than you can comfortably spare before payday.": "Nicht jetzt — das sind rund {symbol}{shortfall} mehr, als du bis zum Zahltag locker ausgeben kannst.",
+    "Wait {days} days — at payday you'll have about {symbol}{availableAfter}.": "Warte {days} Tage — am Zahltag hast du etwa {symbol}{availableAfter}.",
+    "Save {symbol}{weeklyAmount}/week — ready in {weeks} weeks.": "Spare {symbol}{weeklyAmount}/Woche — bereit in {weeks} Wochen.",
+    "Start a Save Plan": "Sparplan starten",
+    "Cheaper options": "Günstigere Alternativen",
+    "Sponsored": "Gesponsert",
+    "Add as planned expense": "Als geplante Ausgabe hinzufügen",
   },
   "fr": {
     // Dashboard customization + Add money — added 2026-06-19
@@ -2224,6 +2256,22 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     // Streak reminder settings toggle — added 2026-06-19.
     "Streak reminders": "Rappels de série",
     "A nudge to keep your daily logging streak alive.": "Une incitation à maintenir votre série quotidienne de saisies.",
+    // Affordability card (Feature A) — added 2026-06-21.
+    "Green": "Confortable",
+    "Amber": "Serré",
+    "Red": "Trop cher",
+    "Yes — you'll still have about {symbol}{newDaily}/day until payday.": "Oui — il vous restera environ {symbol}{newDaily}/jour jusqu'à la paie.",
+    "Doable, but it tightens things. Your daily safe-to-spend drops from {symbol}{current} to {symbol}{newDaily} for the next {days} days.": "Possible, mais ça serre le budget. Votre dépense quotidienne passe de {symbol}{current} à {symbol}{newDaily} pendant les {days} prochains jours.",
+    "Go ahead": "Allez-y",
+    "Maybe later": "Peut-être plus tard",
+    "Remind me": "Me rappeler",
+    "Not right now — that's about {symbol}{shortfall} more than you can comfortably spare before payday.": "Pas maintenant — c'est environ {symbol}{shortfall} de plus que ce que vous pouvez dépenser confortablement avant la paie.",
+    "Wait {days} days — at payday you'll have about {symbol}{availableAfter}.": "Attendez {days} jours — à la paie vous aurez environ {symbol}{availableAfter}.",
+    "Save {symbol}{weeklyAmount}/week — ready in {weeks} weeks.": "Économisez {symbol}{weeklyAmount}/semaine — prêt en {weeks} semaines.",
+    "Start a Save Plan": "Créer un plan d'épargne",
+    "Cheaper options": "Options moins chères",
+    "Sponsored": "Sponsorisé",
+    "Add as planned expense": "Ajouter comme dépense prévue",
   },
   "es": {
     // Dashboard customization + Add money — added 2026-06-19
@@ -2965,6 +3013,22 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     // Streak reminder settings toggle — added 2026-06-19.
     "Streak reminders": "Recordatorios de racha",
     "A nudge to keep your daily logging streak alive.": "Un empujoncito para mantener viva tu racha diaria de registros.",
+    // Affordability card (Feature A) — added 2026-06-21.
+    "Green": "Holgado",
+    "Amber": "Justo",
+    "Red": "Excedido",
+    "Yes — you'll still have about {symbol}{newDaily}/day until payday.": "Sí — aún tendrás unos {symbol}{newDaily}/día hasta el cobro.",
+    "Doable, but it tightens things. Your daily safe-to-spend drops from {symbol}{current} to {symbol}{newDaily} for the next {days} days.": "Se puede, pero ajusta el presupuesto. Tu gasto diario seguro baja de {symbol}{current} a {symbol}{newDaily} durante los próximos {days} días.",
+    "Go ahead": "Adelante",
+    "Maybe later": "Quizás después",
+    "Remind me": "Recuérdamelo",
+    "Not right now — that's about {symbol}{shortfall} more than you can comfortably spare before payday.": "Ahora no — son unos {symbol}{shortfall} más de lo que puedes gastar tranquilamente antes del cobro.",
+    "Wait {days} days — at payday you'll have about {symbol}{availableAfter}.": "Espera {days} días — en el cobro tendrás unos {symbol}{availableAfter}.",
+    "Save {symbol}{weeklyAmount}/week — ready in {weeks} weeks.": "Ahorra {symbol}{weeklyAmount}/semana — listo en {weeks} semanas.",
+    "Start a Save Plan": "Iniciar un plan de ahorro",
+    "Cheaper options": "Opciones más baratas",
+    "Sponsored": "Patrocinado",
+    "Add as planned expense": "Añadir como gasto planificado",
   },
   "it": {
     // Dashboard customization + Add money — added 2026-06-19
@@ -3705,6 +3769,22 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     // Streak reminder settings toggle — added 2026-06-19.
     "Streak reminders": "Promemoria serie",
     "A nudge to keep your daily logging streak alive.": "Un promemoria per mantenere viva la tua serie quotidiana di registrazioni.",
+    // Affordability card (Feature A) — added 2026-06-21.
+    "Green": "Tranquillo",
+    "Amber": "Stretto",
+    "Red": "Troppo",
+    "Yes — you'll still have about {symbol}{newDaily}/day until payday.": "Sì — ti rimarranno circa {symbol}{newDaily}/giorno fino alla busta paga.",
+    "Doable, but it tightens things. Your daily safe-to-spend drops from {symbol}{current} to {symbol}{newDaily} for the next {days} days.": "Fattibile, ma stringe i conti. La tua spesa giornaliera scende da {symbol}{current} a {symbol}{newDaily} per i prossimi {days} giorni.",
+    "Go ahead": "Vai pure",
+    "Maybe later": "Forse dopo",
+    "Remind me": "Ricordamelo",
+    "Not right now — that's about {symbol}{shortfall} more than you can comfortably spare before payday.": "Non ora — sono circa {symbol}{shortfall} in più rispetto a quello che puoi spendere comodamente prima della busta paga.",
+    "Wait {days} days — at payday you'll have about {symbol}{availableAfter}.": "Aspetta {days} giorni — alla busta paga avrai circa {symbol}{availableAfter}.",
+    "Save {symbol}{weeklyAmount}/week — ready in {weeks} weeks.": "Risparmia {symbol}{weeklyAmount}/settimana — pronto in {weeks} settimane.",
+    "Start a Save Plan": "Inizia un piano di risparmio",
+    "Cheaper options": "Alternative più economiche",
+    "Sponsored": "Sponsorizzato",
+    "Add as planned expense": "Aggiungi come spesa pianificata",
   },
   "nl": {
     // Dashboard customization + Add money — added 2026-06-19
@@ -4440,6 +4520,22 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     // Streak reminder settings toggle — added 2026-06-19.
     "Streak reminders": "Reeksherinneringen",
     "A nudge to keep your daily logging streak alive.": "Een duwtje om je dagelijkse loginreeks in leven te houden.",
+    // Affordability card (Feature A) — added 2026-06-21.
+    "Green": "Comfortabel",
+    "Amber": "Krap",
+    "Red": "Te veel",
+    "Yes — you'll still have about {symbol}{newDaily}/day until payday.": "Ja — je houdt nog ongeveer {symbol}{newDaily}/dag over tot je salaris.",
+    "Doable, but it tightens things. Your daily safe-to-spend drops from {symbol}{current} to {symbol}{newDaily} for the next {days} days.": "Haalbaar, maar het wordt krap. Je dagelijkse bestedingsruimte daalt van {symbol}{current} naar {symbol}{newDaily} voor de komende {days} dagen.",
+    "Go ahead": "Ga je gang",
+    "Maybe later": "Misschien later",
+    "Remind me": "Herinner me",
+    "Not right now — that's about {symbol}{shortfall} more than you can comfortably spare before payday.": "Nu niet — dat is zo'n {symbol}{shortfall} meer dan je comfortabel kunt missen voor je salaris.",
+    "Wait {days} days — at payday you'll have about {symbol}{availableAfter}.": "Wacht {days} dagen — op salarisdag heb je ongeveer {symbol}{availableAfter}.",
+    "Save {symbol}{weeklyAmount}/week — ready in {weeks} weeks.": "Spaar {symbol}{weeklyAmount}/week — klaar in {weeks} weken.",
+    "Start a Save Plan": "Spaarplan starten",
+    "Cheaper options": "Goedkopere opties",
+    "Sponsored": "Gesponsord",
+    "Add as planned expense": "Toevoegen als geplande uitgave",
   },
   "tr": {
     // Dashboard customization + Add money — added 2026-06-19
@@ -5181,5 +5277,21 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     // Streak reminder settings toggle — added 2026-06-19.
     "Streak reminders": "Seri hatırlatıcıları",
     "A nudge to keep your daily logging streak alive.": "Günlük kayıt serini canlı tutmak için bir dürtü.",
+    // Affordability card (Feature A) — added 2026-06-21.
+    "Green": "Rahat",
+    "Amber": "Sınırda",
+    "Red": "Fazla",
+    "Yes — you'll still have about {symbol}{newDaily}/day until payday.": "Evet — maaş gününe kadar günde yaklaşık {symbol}{newDaily} kalacak.",
+    "Doable, but it tightens things. Your daily safe-to-spend drops from {symbol}{current} to {symbol}{newDaily} for the next {days} days.": "Olabilir ama bütçeyi sıkıştırır. Önümüzdeki {days} gün için günlük güvenli harcaman {symbol}{current}'den {symbol}{newDaily}'a düşer.",
+    "Go ahead": "Devam et",
+    "Maybe later": "Belki sonra",
+    "Remind me": "Hatırlat",
+    "Not right now — that's about {symbol}{shortfall} more than you can comfortably spare before payday.": "Şu an olmaz — maaş gününe kadar rahatça harcayabileceğinden yaklaşık {symbol}{shortfall} fazla.",
+    "Wait {days} days — at payday you'll have about {symbol}{availableAfter}.": "{days} gün bekle — maaş günü yaklaşık {symbol}{availableAfter} olacak.",
+    "Save {symbol}{weeklyAmount}/week — ready in {weeks} weeks.": "Haftada {symbol}{weeklyAmount} biriktir — {weeks} haftada hazır.",
+    "Start a Save Plan": "Birikim planı başlat",
+    "Cheaper options": "Daha uygun seçenekler",
+    "Sponsored": "Sponsorlu",
+    "Add as planned expense": "Planlı gider olarak ekle",
   },
 };

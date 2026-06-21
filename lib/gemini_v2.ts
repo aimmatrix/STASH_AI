@@ -498,7 +498,7 @@ export interface CascadeData {
 }
 
 export interface AtlasResponse {
-    type: 'chat' | 'simulation' | 'cascade';
+    type: 'chat' | 'simulation' | 'cascade' | 'affordability';
     text_reply: string;
     simulation_data: {
         is_affordable: boolean;
@@ -509,6 +509,17 @@ export interface AtlasResponse {
         suggested_action: 'Create Sinking Fund' | 'Adjust Budget';
     } | null;
     cascade_data?: CascadeData | null;
+    /**
+     * Present when type === 'affordability'.
+     * price: numeric price if the user stated one, else null (open-ended / browse).
+     * item_query: short product search query (e.g. 'watch'), or null.
+     * item_label: human label (e.g. 'a watch'), or null.
+     */
+    affordability_data?: {
+        price: number | null;
+        item_query: string | null;
+        item_label: string | null;
+    } | null;
 }
 
 export interface AtlasFinancialContext {
@@ -950,6 +961,10 @@ export const getAtlasResponse = async (
             // True only for a live Solon voice call (growth plan #7) — routes the
             // server gate to consume_solon_call instead of the Atlas daily cap.
             voice_call: opts?.voiceCall === true,
+            // Feature A: opt this client into the gated 'affordability' response
+            // type (server keeps old clients on chat/simulation/cascade). Off for
+            // voice calls — affordability cards can't be spoken.
+            affordability: opts?.voiceCall !== true,
         });
 
         // Robustly extract JSON — handles code fences, leading/trailing text, and nested braces
@@ -977,6 +992,7 @@ export const getAtlasResponse = async (
         const responseType: AtlasResponse['type'] =
             parsed.type === 'simulation' ? 'simulation'
             : parsed.type === 'cascade' ? 'cascade'
+            : parsed.type === 'affordability' ? 'affordability'
             : 'chat';
 
         return {
@@ -1010,6 +1026,19 @@ export const getAtlasResponse = async (
                         ? String(parsed.cascade_data.scenario_label)
                         : undefined,
                     is_sustainable: Boolean(parsed.cascade_data.is_sustainable ?? true),
+                }
+                : null,
+            affordability_data: responseType === 'affordability' && parsed.affordability_data
+                ? {
+                    price: parsed.affordability_data.price != null
+                        ? Number(parsed.affordability_data.price)
+                        : null,
+                    item_query: parsed.affordability_data.item_query != null
+                        ? String(parsed.affordability_data.item_query)
+                        : null,
+                    item_label: parsed.affordability_data.item_label != null
+                        ? String(parsed.affordability_data.item_label)
+                        : null,
                 }
                 : null,
         };

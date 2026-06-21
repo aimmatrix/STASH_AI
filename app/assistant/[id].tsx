@@ -2,6 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import BottomSheet from '@gorhom/bottom-sheet';
 import { useFocusEffect } from '@react-navigation/native';
 import * as Haptics from 'expo-haptics';
+import * as WebBrowser from 'expo-web-browser';
 import { ChevronLeft, Menu, Phone, Plus, Send, Target, X } from 'lucide-react-native';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { router, useLocalSearchParams } from 'expo-router';
@@ -10,6 +11,7 @@ import { ActivityIndicator, Alert, FlatList, Keyboard, KeyboardAvoidingView, Mod
 import { TextInput } from '../../components/TextInput';
 import { Text } from '../../components/Text';
 import { translateUiString } from '../../lib/i18n/translationStore';
+import { AffordabilityCard } from '../../components/AffordabilityCard';
 import { CascadeCard } from '../../components/CascadeCard';
 import ConversationDrawer, { Conversation } from '../../components/ConversationDrawer';
 import { KeyboardDoneBar } from '../../components/KeyboardDoneBar';
@@ -33,6 +35,10 @@ import { isCountableSpend } from '../../lib/transactionFilters';
 import { getPayCycle } from '../../utils/payCycle';
 import { hasIncomeEstimate, isIrregularFrequency, shouldUseStretchMode } from '../../utils/paydayLogic';
 import { ProPaywallModal } from '../../components/ProPaywallModal';
+import { evaluateAffordability } from '../../lib/affordability';
+import type { AffordabilityResult } from '../../lib/affordability';
+import { getProductSuggestions } from '../../lib/productSuggestions';
+import type { ProductPick } from '../../lib/productSuggestions';
 import type { CashflowSummary } from '../../hooks/useCashflowSummary';
 import type { NetWorthResponse } from '../../hooks/useNetWorth';
 
@@ -483,6 +489,16 @@ export default function Chat() {
     // null = not yet resolved; false = free user; true = Pro.
     // The hard-block banner must NOT render until this is resolved (not null).
     const [isPro, setIsPro] = useState<boolean | null>(null);
+    // Affordability engine — keyed by assistant message id so async product
+    // discovery can settle independently without re-rendering the whole list.
+    const [affordabilityById, setAffordabilityById] = useState<Record<string, {
+        result: AffordabilityResult;
+        products: ProductPick[];
+        sponsored: ProductPick[];
+        disclosure: string;
+        itemLabel: string | null;
+    }>>({});
+
     // Growth plan #7 — a free Solon voice call is available (free user, first 7
     // days, not yet used). Drives the celebratory banner + ungates the Phone button.
     const [solonFreeCallAvailable, setSolonFreeCallAvailable] = useState(false);
@@ -1466,6 +1482,119 @@ export default function Chat() {
                     if (prev.some(m => m.id === savedAssistantMsg.id)) return prev;
                     return [{ ...savedAssistantMsg, plannerIntent: intent }, ...prev];
                 });
+
+                // ── Affordability engine (A5) ──────────────────────────────
+                // Fire asynchronously so it never delays the message render.
+                if (atlasResponse.type === 'affordability') {
+                    void (async () => {
+                        try {
+                            // Build daysUntilPayday + committedBeforePayday.
+                            // Use cycleDaysRemaining from context when present (> 0);
+                            // otherwise fall back to a fresh profile fetch + getPayCycle.
+                            let daysUntilPayday: number = context!.cycleDaysRemaining > 0
+                                ? context!.cycleDaysRemaining
+                                : 0;
+                            let nextPaydayISO: string | null = null;
+                            let committedBeforePayday = 0;
+
+                            if (daysUntilPayday <= 0) {
+                                // Fetch profile pay-cycle fields for an accurate count
+                                const { data: profileCycle } = await supabase
+                                    .from('profiles')
+                                    .select('pay_day, next_payday, working_days_only, pay_frequency, stretch_horizon_days, monthly_income')
+                                    .eq('id', user!.id)
+                                    .single();
+                                if (profileCycle) {
+                                    const cycle = getPayCycle(profileCycle, new Date());
+                                    daysUntilPayday = cycle.daysRemaining;
+                                    nextPaydayISO = cycle.nextPayday?.toISOString() ?? null;
+                                }
+                            }
+
+                            // Sum obligations due on or before nextPayday
+                            if (nextPaydayISO) {
+                                const nextPaydayDate = new Date(nextPaydayISO);
+                                committedBeforePayday = (context!.upcomingObligations ?? [])
+                                    .filter(o => new Date(o.next_due_date) <= nextPaydayDate)
+                                    .reduce((sum, o) => sum + o.total_amount, 0);
+                            } else {
+                                // No nextPayday known — sum all upcoming obligations
+                                committedBeforePayday = (context!.upcomingObligations ?? [])
+                                    .reduce((sum, o) => sum + o.total_amount, 0);
+                            }
+
+                            const expectedIncome = context!.isIrregularIncome
+                                ? undefined
+                                : context!.monthlyIncome;
+
+                            const affData = (atlasResponse as any).affordability_data as {
+                                price: number | null;
+                                item_query: string | null;
+                                item_label: string | null;
+                            } | null | undefined;
+
+                            const result = evaluateAffordability({
+                                price: affData?.price ?? null,
+                                balance: context!.walletBalance,
+                                safeToSpendDaily: context!.safeToSpend,
+                                daysUntilPayday: Math.max(1, daysUntilPayday),
+                                committedBeforePayday,
+                                expectedIncome,
+                                nextPaydayISO,
+                            });
+
+                            Analytics.affordabilityCheck({
+                                verdict: result.verdict,
+                                has_price: result.price != null,
+                                is_pro: !!isPro,
+                            });
+
+                            // Fetch product suggestions when: there's an item_query,
+                            // verdict is red, or price is null (open-ended browse).
+                            // Skip when GREEN/AMBER with a stated price and no item_query.
+                            const shouldFetchProducts =
+                                !!affData?.item_query ||
+                                result.verdict === 'red' ||
+                                result.price == null;
+
+                            let sug: { products: ProductPick[]; sponsored: ProductPick[]; disclosure: string } = {
+                                products: [],
+                                sponsored: [],
+                                disclosure: '',
+                            };
+
+                            if (shouldFetchProducts) {
+                                const query = affData?.item_query || affData?.item_label || 'gift';
+                                sug = await getProductSuggestions(
+                                    {
+                                        query,
+                                        greenCeiling: result.greenCeiling,
+                                        amberCeiling: result.amberCeiling,
+                                        currencyCode: context!.currencyCode,
+                                        region: context!.region,
+                                    },
+                                    { isFreeTier: !isPro },
+                                );
+                                if (sug.products.length > 0) {
+                                    Analytics.productDiscoveryView({ query, count: sug.products.length });
+                                }
+                            }
+
+                            setAffordabilityById(prev => ({
+                                ...prev,
+                                [savedAssistantMsg.id]: {
+                                    result,
+                                    products: sug.products,
+                                    sponsored: sug.sponsored,
+                                    disclosure: sug.disclosure,
+                                    itemLabel: affData?.item_label ?? null,
+                                },
+                            }));
+                        } catch {
+                            // Non-fatal — message still renders as plain text_reply bubble
+                        }
+                    })();
+                }
             }
 
             await incrementAtlasCount();
@@ -1625,6 +1754,58 @@ export default function Chat() {
         } catch (e) {
             if (__DEV__) console.warn("Failed to parse atlas response:", e);
         }
+
+        // ── Affordability card ────────────────────────────────────────
+        const affEntry = affordabilityById[item.id];
+        if (parsed?.type === 'affordability' && affEntry) {
+            return (
+                <View style={[styles.bubbleWrapper, styles.atlasWrapper]}>
+                    {parsed.text_reply ? (
+                        <View style={[styles.bubble, styles.atlasBubble, { marginBottom: 8 }]}>
+                            <Text style={styles.atlasText}>
+                                {scrubAtlasReply(parsed.text_reply)}
+                            </Text>
+                        </View>
+                    ) : null}
+                    <AffordabilityCard
+                        result={affEntry.result}
+                        currencySymbol={context?.currencySymbol ?? '£'}
+                        itemLabel={affEntry.itemLabel}
+                        products={affEntry.products}
+                        sponsored={affEntry.sponsored}
+                        disclosure={affEntry.disclosure}
+                        onProductPress={(p) => {
+                            try {
+                                Analytics.productCardTap({
+                                    retailer: p.retailer,
+                                    fit_tag: p.fitTag,
+                                    sponsored: !!p.sponsored,
+                                });
+                                Analytics.affiliateLinkClick({ retailer: p.retailer });
+                            } catch { /* best-effort */ }
+                            void WebBrowser.openBrowserAsync(p.url);
+                        }}
+                        onSavePlanPress={(r) => {
+                            try {
+                                Analytics.savePlanCreated({
+                                    amount: r.price ?? 0,
+                                    weeks: r.savePlan?.weeks ?? 0,
+                                });
+                            } catch { /* best-effort */ }
+                            // Navigate to goal create; prefill is best-effort
+                            // TODO: wire affordability itemLabel + price as query params
+                            // once GoalBottomSheet/goals/new supports deep-link prefill
+                            router.push('/goals/new' as never);
+                        }}
+                        onAddPlannedExpense={undefined}
+                        onRemindPress={undefined}
+                    />
+                </View>
+            );
+        }
+
+        // When affordability type but entry not yet settled (async fetch in flight),
+        // fall through to the plain text bubble below.
 
         return (
             <View style={[styles.bubbleWrapper, styles.atlasWrapper]}>

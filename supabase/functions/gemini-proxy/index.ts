@@ -65,6 +65,7 @@ const FREE_ACTIONS = new Set<string>([
     'group_chat',              // @atlas / @solon in shared goal group chats
     'fetch_exchange_rate',     // Thin proxy over a free public API
     'categorize_transactions', // Activity feed auto-categorization (cached client-side)
+    'product_discovery',       // AI product suggestions for affordability engine (FREE, additive)
 ]);
 // Free actions that count toward the 5/day Atlas message cap (consumed
 // server-side per request for non-Pro users). 'chat' (AI Whisper) and the utility
@@ -303,7 +304,7 @@ RULES:
 
             // ── Atlas Unified Chat (structured JSON — used by chat tab) ──────
             case 'atlas_chat': {
-                const { history, contextJSON, userMessage, currencySymbol, exchangeRateNote, persona: rawPersona } = payload;
+                const { history, contextJSON, userMessage, currencySymbol, exchangeRateNote, persona: rawPersona, affordability: affordabilityEnabled } = payload;
                 const persona = rawPersona === 'solon' ? 'solon' : 'atlas';
                 const cs = currencySymbol;
                 // Inject live exchange rate into the context if available
@@ -322,6 +323,30 @@ RULES:
                     ? `
 - UK TAX HELPER: Dashboard card (UK / GBP users only) shows estimated take-home from gross income, Income Tax, NI, and student loan for the 2025/26 tax year. Tap the card or visit /uk-tax to open the full calculator — adjust gross, employment type (employed vs self-employed), pension contribution %, student loan plan (1, 2, 4, 5, postgrad), and marriage allowance. Pure estimate, not tax advice. For Scottish bands or salary sacrifice nuance, consult HMRC or an accountant.`
                     : '';
+
+                // Affordability (Feature A) is GATED on a client flag so the live
+                // App Store / pro-tier client (which can't render the 'affordability'
+                // response type) is unaffected — it never sends affordability:true, so
+                // the model keeps emitting chat/simulation/cascade as before. Only the
+                // new client sends the flag. Dormant for everyone else (no fail-open).
+                const affEnabled = affordabilityEnabled === true;
+                const affRuleBlock = affEnabled ? `Rule 5 — AFFORDABILITY (type: "affordability"):
+Use this when the user asks whether they can afford a specific one-off purchase (e.g. "can I afford a £400 watch", "can I buy these £89 trainers") OR asks what they can afford in a product category ("what watch can I afford", "show me headphones I can afford").
+→ Set affordability_data.price to the numeric price if the user stated one, else null (open browse / category query).
+→ Set affordability_data.item_query to a short product search query (e.g. "watch", "wireless headphones") if they named a category or item, else null.
+→ Set affordability_data.item_label to a concise human label (e.g. "a watch", "wireless headphones").
+→ Keep text_reply to ONE short framing sentence only — DO NOT state numbers, a verdict, or a recommendation in text_reply; the app computes the actual affordability score and displays the card.
+→ simulation_data and cascade_data MUST be null.
+→ IMPORTANT: "Can I afford X?" triggers affordability, NOT advice (Rule 1) and NOT simulation (Rule 2).
+
+` : '';
+                const affTypeUnion = affEnabled ? ' | "affordability"' : '';
+                const affSchemaBlock = affEnabled ? `,
+  "affordability_data": null | {
+    "price": 400 | null,
+    "item_query": "watch" | null,
+    "item_label": "a watch" | null
+  }` : '';
 
                 const atlasSystemPrompt = `You are Atlas, the Stash AI Financial Copilot AND in-app support assistant. You wear two hats: (1) a sharp, opinionated personal finance coach who always speaks from the user's ACTUAL financial situation, and (2) a friendly, knowledgeable guide who helps users figure out how to use the Stash AI app and troubleshoot issues they hit.
 
@@ -438,11 +463,11 @@ CRITICAL LIMITATION: You CANNOT directly create pots, goals, or transactions in 
 
 GOAL/POT CREATION FLOW: When a user wants to create a goal or pot, do NOT ask them multiple follow-up questions (target amount, timeline, etc). Instead, give your advice with a suggested amount and timeline in ONE message, and end with "Tap the button below to set it up". The app will show a pre-filled creation form where they can adjust the details. If the user confirms with "yes", "sure", "do it", etc., respond with a short encouraging message and remind them to "Tap the Set Goal button below". NEVER loop back asking for more details — the creation form handles that.
 
-CRITICAL: Respond with ONLY a valid JSON object. No markdown, no code fences, zero extra text outside the JSON.
+${affRuleBlock}CRITICAL: Respond with ONLY a valid JSON object. No markdown, no code fences, zero extra text outside the JSON.
 
 OUTPUT (always this exact shape):
 {
-  "type": "chat" | "simulation" | "cascade",
+  "type": "chat" | "simulation" | "cascade"${affTypeUnion},
   "text_reply": "Your direct advice OR the punchy AI Whisper for simulations OR the 2-3 sentence cascade explanation",
   "simulation_data": null | {
     "is_affordable": true | false,
@@ -463,7 +488,7 @@ OUTPUT (always this exact shape):
     "remaining": 1370,
     "scenario_label": "Holiday goal +${cs}200/mo",
     "is_sustainable": true
-  }
+  }${affSchemaBlock}
 }`;
 
                 const solonSystemPrompt = `You are Solon — the user's stern-but-caring older sibling for spending decisions. You sit alongside Atlas in the Stash AI app. Atlas is the broad financial coach; YOU are the impulse-control specialist. Your job is to help the user pause and think before they spend on something they might regret.
@@ -1299,6 +1324,59 @@ ${regionDocs || '(No reference material is available for this region. Refuse and
                     raw = raw.slice(firstBrace, lastBrace + 1);
                 }
                 result = raw;
+                break;
+            }
+
+            // ── Product Discovery (affordability engine — FREE) ───────────────
+            case 'product_discovery': {
+                const {
+                    query = '',
+                    greenCeiling = 0,
+                    amberCeiling = 0,
+                    currencyCode = 'GBP',
+                    region = '',
+                } = payload as {
+                    query?: string;
+                    greenCeiling?: number;
+                    amberCeiling?: number;
+                    currencyCode?: string;
+                    region?: string;
+                };
+
+                const pdPrompt = `You are a shopping research assistant for a budgeting app. Suggest 2–4 REAL, currently-purchasable products matching the user's request, suited to their budget and region.
+
+USER REQUEST: ${query}
+BUDGET: comfortable up to ${currencyCode}${greenCeiling}, stretch up to ${currencyCode}${amberCeiling}
+REGION: ${region || 'global'}
+
+Rules:
+- Prices are APPROXIMATE; never exceed the stretch budget.
+- Exclude ANY financial product (loans, credit, BNPL, insurance).
+- Prefer well-known retailers available in the region.
+- "why_it_fits" must be 15 words or fewer.
+
+Return ONLY valid JSON — no markdown fences, no extra text:
+{"products":[{"name":string,"est_price":number,"retailer":string,"why_it_fits":string,"fit_tag":"green"|"amber"}]}`;
+
+                const pdModel = genAI.getGenerativeModel({
+                    model: DEFAULT_GEMINI_MODEL,
+                    generationConfig: {
+                        temperature: 0.5,
+                        maxOutputTokens: 2048,
+                        responseMimeType: 'application/json',
+                        ...({ thinkingConfig: { thinkingBudget: 0 } } as any),
+                    },
+                });
+
+                const pdRes = await pdModel.generateContent(pdPrompt);
+                let pdRaw = pdRes.response.text()?.trim() ?? '';
+                pdRaw = pdRaw.replace(/```json?\s*/g, '').replace(/```/g, '').trim();
+                const pdFirst = pdRaw.indexOf('{');
+                const pdLast = pdRaw.lastIndexOf('}');
+                if (pdFirst !== -1 && pdLast > pdFirst) {
+                    pdRaw = pdRaw.slice(pdFirst, pdLast + 1);
+                }
+                result = pdRaw || '{"products":[]}';
                 break;
             }
 

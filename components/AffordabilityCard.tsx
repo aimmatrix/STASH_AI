@@ -1,0 +1,477 @@
+import React, { useState } from 'react';
+import { StyleSheet, View } from 'react-native';
+import { Pressable } from './Pressable';
+import { Text } from './Text';
+import { translateUiString } from '../lib/i18n/translationStore';
+import type { AffordabilityResult } from '../lib/affordability';
+import type { ProductPick } from '../lib/productSuggestions';
+
+// Verdict accent colors — mirrored from SimulationCard emerald/crimson palette
+const VERDICT_COLOR: Record<string, string> = {
+  green: '#10B981',
+  amber: '#F59E0B',
+  red:   '#EF4444',
+};
+
+// Fill a translateUiString template with live JS values.
+// Pattern matches how app/assistant/[id].tsx's fillTemplate works.
+function fill(key: string, vars: Record<string, string>): string {
+  return Object.entries(vars).reduce(
+    (acc, [k, v]) => acc.split(k).join(v),
+    translateUiString(key),
+  );
+}
+
+// Format a number to at most 2 decimal places, trimming trailing zeros
+function fmt(n: number): string {
+  return n % 1 === 0 ? String(n) : n.toFixed(2).replace(/\.?0+$/, '');
+}
+
+interface AffordabilityCardProps {
+  result: AffordabilityResult;
+  currencySymbol: string;
+  itemLabel?: string | null;
+  products?: ProductPick[];
+  sponsored?: ProductPick[];
+  disclosure?: string;
+  onProductPress: (p: ProductPick) => void;
+  onSavePlanPress?: (r: AffordabilityResult) => void;
+  onRemindPress?: () => void;
+  onAddPlannedExpense?: () => void;
+}
+
+export const AffordabilityCard = ({
+  result,
+  currencySymbol,
+  itemLabel,
+  products,
+  sponsored,
+  disclosure,
+  onProductPress,
+  onSavePlanPress,
+  onRemindPress,
+  onAddPlannedExpense,
+}: AffordabilityCardProps) => {
+  const [collapsed, setCollapsed] = useState(false);
+  const { verdict } = result;
+  const accentColor = VERDICT_COLOR[verdict] ?? '#10B981';
+  const sym = currencySymbol;
+
+  const allProducts = [...(products ?? []), ...(sponsored ?? [])];
+  const showProducts = allProducts.length > 0;
+
+  // ─── Verdict label ───────────────────────────────────────────────
+  const verdictLabel = verdict === 'green'
+    ? translateUiString('Green')
+    : verdict === 'amber'
+      ? translateUiString('Amber')
+      : translateUiString('Red');
+
+  // ─── Headline sentence ────────────────────────────────────────────
+  let headline: string;
+  if (verdict === 'green') {
+    headline = fill(
+      "Yes — you'll still have about {symbol}{newDaily}/day until payday.",
+      { '{symbol}': sym, '{newDaily}': fmt(result.newDailySafeToSpend) },
+    );
+  } else if (verdict === 'amber') {
+    headline = fill(
+      "Doable, but it tightens things. Your daily safe-to-spend drops from {symbol}{current} to {symbol}{newDaily} for the next {days} days.",
+      {
+        '{symbol}': sym,
+        '{current}': fmt(result.currentDailySafeToSpend),
+        '{newDaily}': fmt(result.newDailySafeToSpend),
+        '{days}': String(result.daysUntilPayday),
+      },
+    );
+  } else {
+    headline = fill(
+      "Not right now — that's about {symbol}{shortfall} more than you can comfortably spare before payday.",
+      { '{symbol}': sym, '{shortfall}': fmt(result.shortfall ?? 0) },
+    );
+  }
+
+  if (collapsed) {
+    return (
+      <Pressable style={[styles.card, { borderColor: accentColor }]} onPress={() => setCollapsed(false)}>
+        <View style={styles.pillRow}>
+          <View style={[styles.verdictPill, { backgroundColor: accentColor }]}>
+            <Text style={styles.pillText}>{verdictLabel}</Text>
+          </View>
+        </View>
+        <Text style={styles.headlineText} numberOfLines={2}>{headline}</Text>
+      </Pressable>
+    );
+  }
+
+  return (
+    <View style={[styles.card, { borderColor: accentColor }]}>
+      {/* Header: verdict pill */}
+      <View style={styles.pillRow}>
+        <View style={[styles.verdictPill, { backgroundColor: accentColor }]}>
+          <Text style={styles.pillText}>{verdictLabel}</Text>
+        </View>
+        {itemLabel ? (
+          <Text style={styles.itemLabel}>{itemLabel}</Text>
+        ) : null}
+      </View>
+
+      {/* Headline */}
+      <Text style={styles.headlineText}>{headline}</Text>
+
+      {/* ── AMBER: advisory action buttons ───────────────────────── */}
+      {verdict === 'amber' && (
+        <View style={styles.amberActions}>
+          <Pressable
+            style={[styles.actionBtn, { backgroundColor: accentColor }]}
+            onPress={() => {
+              onAddPlannedExpense?.();
+              setCollapsed(true);
+            }}
+          >
+            <Text style={styles.actionBtnText}>{translateUiString('Go ahead')}</Text>
+          </Pressable>
+          <Pressable
+            style={[styles.actionBtn, styles.actionBtnSecondary]}
+            onPress={() => setCollapsed(true)}
+          >
+            <Text style={styles.actionBtnSecondaryText}>{translateUiString('Maybe later')}</Text>
+          </Pressable>
+        </View>
+      )}
+
+      {/* AMBER: remind me link */}
+      {verdict === 'amber' && onRemindPress && (
+        <Pressable onPress={onRemindPress} style={styles.remindRow}>
+          <Text style={styles.remindLink}>{translateUiString('Remind me')}</Text>
+        </Pressable>
+      )}
+
+      {/* ── RED: options list ─────────────────────────────────────── */}
+      {verdict === 'red' && (
+        <View style={styles.redOptions}>
+          {/* Option 1: wait until payday */}
+          {result.waitUntilPayday ? (
+            <View style={styles.redOptionRow}>
+              <View style={styles.redOptionBullet} />
+              <Text style={styles.redOptionText}>
+                {fill(
+                  "Wait {days} days — at payday you'll have about {symbol}{availableAfter}.",
+                  {
+                    '{days}': String(result.waitUntilPayday.days),
+                    '{symbol}': sym,
+                    '{availableAfter}': fmt(result.waitUntilPayday.availableAfter),
+                  },
+                )}
+              </Text>
+            </View>
+          ) : null}
+
+          {/* Option 2: save plan */}
+          {result.savePlan ? (
+            <View style={styles.redOptionRow}>
+              <View style={styles.redOptionBullet} />
+              <View style={styles.savePlanInner}>
+                <Text style={styles.redOptionText}>
+                  {fill(
+                    "Save {symbol}{weeklyAmount}/week — ready in {weeks} weeks.",
+                    {
+                      '{symbol}': sym,
+                      '{weeklyAmount}': fmt(result.savePlan.weeklyAmount),
+                      '{weeks}': String(result.savePlan.weeks),
+                    },
+                  )}
+                </Text>
+                {onSavePlanPress && (
+                  <Pressable
+                    style={styles.savePlanBtn}
+                    onPress={() => onSavePlanPress(result)}
+                  >
+                    <Text style={styles.savePlanBtnText}>
+                      {translateUiString('Start a Save Plan')}
+                    </Text>
+                  </Pressable>
+                )}
+              </View>
+            </View>
+          ) : null}
+        </View>
+      )}
+
+      {/* ── Product cards ─────────────────────────────────────────── */}
+      {showProducts ? (
+        <View style={styles.productsSection}>
+          <View style={styles.divider} />
+          <Text style={styles.productsSectionHeader}>
+            {translateUiString('Cheaper options')}
+          </Text>
+
+          {/* Organic affiliate picks */}
+          {(products ?? []).map((p, idx) => (
+            <ProductCard
+              key={`aff-${idx}`}
+              product={p}
+              sym={sym}
+              onPress={() => onProductPress(p)}
+            />
+          ))}
+
+          {/* Sponsored picks */}
+          {(sponsored ?? []).length > 0 && (
+            <>
+              {(sponsored ?? []).map((p, idx) => (
+                <ProductCard
+                  key={`sp-${idx}`}
+                  product={{ ...p, sponsored: true }}
+                  sym={sym}
+                  onPress={() => onProductPress(p)}
+                />
+              ))}
+            </>
+          )}
+
+          {/* Disclosure */}
+          {disclosure ? (
+            <Text style={styles.disclosure}>{disclosure}</Text>
+          ) : null}
+        </View>
+      ) : null}
+    </View>
+  );
+};
+
+// ─── Product card sub-component ──────────────────────────────────────────────
+
+interface ProductCardProps {
+  product: ProductPick;
+  sym: string;
+  onPress: () => void;
+}
+
+const ProductCard = ({ product, sym, onPress }: ProductCardProps) => (
+  <Pressable style={styles.productCard} onPress={onPress}>
+    <View style={styles.productCardTop}>
+      <Text style={styles.productName} numberOfLines={1}>{product.name}</Text>
+      <Text style={styles.productPrice}>~{sym}{product.estPrice}</Text>
+    </View>
+    <Text style={styles.productRetailer}>{product.retailer}</Text>
+    <Text style={styles.productWhy} numberOfLines={1}>{product.whyItFits}</Text>
+    <View style={styles.productChipRow}>
+      <View style={[
+        styles.fitChip,
+        { backgroundColor: product.fitTag === 'green' ? '#10B981' : '#F59E0B' },
+      ]}>
+        <Text style={styles.fitChipText}>{product.fitTag}</Text>
+      </View>
+      {product.sponsored && (
+        <View style={styles.sponsoredChip}>
+          <Text style={styles.sponsoredChipText}>{translateUiString('Sponsored')}</Text>
+        </View>
+      )}
+    </View>
+  </Pressable>
+);
+
+// ─── Styles ──────────────────────────────────────────────────────────────────
+// Mirrors SimulationCard tokens: dark bg #1A1A1A, borderRadius 12, padding 16,
+// marginVertical 8, width 85%, alignSelf flex-start, text colors #E5E7EB / #FFF
+
+const styles = StyleSheet.create({
+  card: {
+    backgroundColor: '#1A1A1A',
+    borderRadius: 12,
+    borderWidth: 1,
+    padding: 16,
+    marginVertical: 8,
+    width: '85%',
+    alignSelf: 'flex-start',
+  },
+  pillRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 10,
+    gap: 8,
+    flexWrap: 'wrap',
+  },
+  verdictPill: {
+    paddingHorizontal: 10,
+    paddingVertical: 3,
+    borderRadius: 20,
+  },
+  pillText: {
+    color: '#FFF',
+    fontSize: 11,
+    fontWeight: '700',
+    letterSpacing: 0.5,
+    textTransform: 'uppercase',
+  },
+  itemLabel: {
+    color: '#9CA3AF',
+    fontSize: 13,
+    flexShrink: 1,
+  },
+  headlineText: {
+    color: '#E5E7EB',
+    fontSize: 14,
+    lineHeight: 22,
+    marginBottom: 12,
+  },
+  // AMBER
+  amberActions: {
+    flexDirection: 'row',
+    gap: 8,
+    marginBottom: 8,
+  },
+  actionBtn: {
+    flex: 1,
+    paddingVertical: 10,
+    borderRadius: 8,
+    alignItems: 'center',
+  },
+  actionBtnText: {
+    color: '#FFF',
+    fontWeight: '600',
+    fontSize: 14,
+  },
+  actionBtnSecondary: {
+    backgroundColor: '#2D2D2D',
+  },
+  actionBtnSecondaryText: {
+    color: '#9CA3AF',
+    fontWeight: '600',
+    fontSize: 14,
+  },
+  remindRow: {
+    marginTop: 4,
+    alignItems: 'center',
+  },
+  remindLink: {
+    color: '#6B7280',
+    fontSize: 12,
+    textDecorationLine: 'underline',
+  },
+  // RED
+  redOptions: {
+    gap: 10,
+    marginBottom: 4,
+  },
+  redOptionRow: {
+    flexDirection: 'row',
+    gap: 8,
+    alignItems: 'flex-start',
+  },
+  redOptionBullet: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: '#EF4444',
+    marginTop: 8,
+  },
+  redOptionText: {
+    color: '#E5E7EB',
+    fontSize: 13,
+    lineHeight: 20,
+    flex: 1,
+  },
+  savePlanInner: {
+    flex: 1,
+    gap: 6,
+  },
+  savePlanBtn: {
+    backgroundColor: '#10B981',
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+    borderRadius: 8,
+    alignSelf: 'flex-start',
+  },
+  savePlanBtnText: {
+    color: '#FFF',
+    fontWeight: '600',
+    fontSize: 13,
+  },
+  // Products
+  productsSection: {
+    marginTop: 4,
+  },
+  divider: {
+    height: 1,
+    backgroundColor: '#333',
+    marginVertical: 12,
+  },
+  productsSectionHeader: {
+    color: '#9CA3AF',
+    fontSize: 11,
+    fontWeight: '700',
+    letterSpacing: 0.8,
+    textTransform: 'uppercase',
+    marginBottom: 10,
+  },
+  productCard: {
+    backgroundColor: '#2D2D2D',
+    borderRadius: 8,
+    padding: 10,
+    marginBottom: 8,
+  },
+  productCardTop: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'flex-start',
+    marginBottom: 2,
+  },
+  productName: {
+    color: '#FFF',
+    fontSize: 13,
+    fontWeight: '600',
+    flex: 1,
+    marginRight: 8,
+  },
+  productPrice: {
+    color: '#10B981',
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  productRetailer: {
+    color: '#6B7280',
+    fontSize: 11,
+    marginBottom: 2,
+  },
+  productWhy: {
+    color: '#9CA3AF',
+    fontSize: 12,
+    lineHeight: 18,
+    marginBottom: 6,
+  },
+  productChipRow: {
+    flexDirection: 'row',
+    gap: 6,
+    flexWrap: 'wrap',
+  },
+  fitChip: {
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 10,
+  },
+  fitChipText: {
+    color: '#FFF',
+    fontSize: 10,
+    fontWeight: '600',
+    textTransform: 'capitalize',
+  },
+  sponsoredChip: {
+    backgroundColor: '#374151',
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 10,
+  },
+  sponsoredChipText: {
+    color: '#9CA3AF',
+    fontSize: 10,
+    fontWeight: '600',
+  },
+  disclosure: {
+    color: '#4B5563',
+    fontSize: 10,
+    lineHeight: 15,
+    marginTop: 4,
+  },
+});

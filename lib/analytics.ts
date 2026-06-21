@@ -225,6 +225,23 @@ export const Analytics = {
   // 'd8_winback'). lifecycle_push_tapped → activated measures the drip's lift.
   lifecyclePushTapped: (props: { touch: string }) =>
     track('lifecycle_push_tapped', props),
+
+  // Affordability engine + product discovery (Feature A) — added 2026-06-21.
+  // `affordabilityCheck` fires once per Atlas affordability response, carrying
+  // the verdict and whether a price was stated. `productDiscoveryView` fires
+  // when the product shelf is rendered. `productCardTap` + `affiliateLinkClick`
+  // fire together when a user taps a product (both the UX and the revenue event).
+  // `savePlanCreated` fires when the user taps "Start a Save Plan" on a RED verdict.
+  affordabilityCheck: (p: { verdict: string; has_price: boolean; is_pro: boolean }) =>
+    track('affordability_check', p),
+  productDiscoveryView: (p: { query: string; count: number }) =>
+    track('product_discovery_view', p),
+  productCardTap: (p: { retailer: string; fit_tag: string; sponsored: boolean }) =>
+    track('product_card_tap', p),
+  affiliateLinkClick: (p: { retailer: string }) =>
+    track('affiliate_link_click', p),
+  savePlanCreated: (p: { amount: number; weeks: number }) =>
+    track('save_plan_created', p),
 };
 
 // ─── Activation (fire once per install) ───────────────────────────────────────

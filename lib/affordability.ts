@@ -1,0 +1,166 @@
+/**
+ * lib/affordability.ts — Pure affordability engine (no Date.now(), no I/O).
+ *
+ * Design note — no double-count:
+ *   `pool` is the FLOW measure: safeToSpendDaily × days already nets out locked
+ *   pots, goals, and cycle spend via the dashboard's safe-to-spend calculation.
+ *   `solvencyOk` is the independent STOCK guard: (balance − P) vs future committed
+ *   bills + buffer. They answer different questions and are complementary, not
+ *   additive — adding both would double-penalise the same obligations.
+ */
+
+export type AffordabilityVerdict = 'green' | 'amber' | 'red';
+
+export interface AffordabilityInput {
+  price: number | null;            // P (one-off, major units). null = open-ended.
+  balance: number;                 // current wallet/account balance (major units)
+  safeToSpendDaily: number;        // existing daily safe-to-spend figure
+  daysUntilPayday: number;         // payCycle.daysRemaining
+  committedBeforePayday: number;   // sum of bills/subs due before nextPayday (>=0)
+  expectedIncome?: number;         // income landing at payday (major units)
+  safetyBuffer?: number;           // default DEFAULT_SAFETY_BUFFER
+  comfortFactor?: number;          // default DEFAULT_COMFORT_FACTOR
+  isIrregularIncome?: boolean;
+  nextPaydayISO?: string | null;
+}
+
+export interface AffordabilityPlan {
+  weeklyAmount: number;
+  weeks: number;
+}
+
+export interface AffordabilityResult {
+  verdict: AffordabilityVerdict;
+  price: number | null;
+  discretionaryPool: number;       // safeToSpendDaily * daysUntilPayday
+  greenCeiling: number;            // pool * comfortFactor
+  amberCeiling: number;            // pool
+  currentDailySafeToSpend: number; // = safeToSpendDaily
+  newDailySafeToSpend: number;     // max(0,(pool - P)/days); = current when price null
+  daysUntilPayday: number;
+  balanceAfter: number | null;     // balance - P; null when price null
+  breachesCommitted?: boolean;     // (balance - P) < committed + buffer
+  shortfall?: number;              // RED: how far over (>=0)
+  waitUntilPayday?: { days: number; availableAfter: number };
+  savePlan?: AffordabilityPlan;
+}
+
+export const DEFAULT_SAFETY_BUFFER = 20;
+export const DEFAULT_COMFORT_FACTOR = 0.6;
+export const SAVE_PLAN_RATE = 0.25;       // % of weekly safe-to-spend earmarked to save
+export const SAVE_PLAN_MIN_WEEKLY = 5;
+
+function round2(n: number): number {
+  return Math.round(n * 100) / 100;
+}
+
+export function evaluateAffordability(input: AffordabilityInput): AffordabilityResult {
+  const {
+    price,
+    balance,
+    safeToSpendDaily,
+    daysUntilPayday,
+    committedBeforePayday,
+    expectedIncome,
+    safetyBuffer,
+    comfortFactor,
+  } = input;
+
+  const days = Math.max(1, Math.round(daysUntilPayday));
+  const buffer = safetyBuffer ?? DEFAULT_SAFETY_BUFFER;
+  const comfort = comfortFactor ?? DEFAULT_COMFORT_FACTOR;
+
+  const pool = Math.max(0, safeToSpendDaily * days);
+  const greenCeiling = round2(pool * comfort);
+  const amberCeiling = round2(pool);
+  const committed = Math.max(0, committedBeforePayday);
+
+  // Open-ended (price == null)
+  if (price === null) {
+    return {
+      verdict: 'green',
+      price: null,
+      discretionaryPool: round2(pool),
+      greenCeiling,
+      amberCeiling,
+      currentDailySafeToSpend: round2(safeToSpendDaily),
+      newDailySafeToSpend: round2(safeToSpendDaily),
+      daysUntilPayday: days,
+      balanceAfter: null,
+    };
+  }
+
+  // Price present
+  const balanceAfter = round2(balance - price);
+  const newDailySafeToSpend = round2(Math.max(0, (pool - price) / days));
+  const solvencyOk = balanceAfter >= committed + buffer;
+
+  // GREEN
+  if (price <= greenCeiling && solvencyOk) {
+    return {
+      verdict: 'green',
+      price,
+      discretionaryPool: round2(pool),
+      greenCeiling,
+      amberCeiling,
+      currentDailySafeToSpend: round2(safeToSpendDaily),
+      newDailySafeToSpend,
+      daysUntilPayday: days,
+      balanceAfter,
+    };
+  }
+
+  // AMBER
+  if (price <= amberCeiling && solvencyOk) {
+    return {
+      verdict: 'amber',
+      price,
+      discretionaryPool: round2(pool),
+      greenCeiling,
+      amberCeiling,
+      currentDailySafeToSpend: round2(safeToSpendDaily),
+      newDailySafeToSpend,
+      daysUntilPayday: days,
+      balanceAfter,
+    };
+  }
+
+  // RED
+  const breachesCommitted = !solvencyOk;
+  const shortfall = round2(
+    Math.max(
+      price - amberCeiling,
+      !solvencyOk ? (committed + buffer) - balanceAfter : 0,
+    ),
+  );
+
+  const weeklyAmount = Math.max(
+    SAVE_PLAN_MIN_WEEKLY,
+    round2(safeToSpendDaily * 7 * SAVE_PLAN_RATE),
+  );
+  const savePlan: AffordabilityPlan = {
+    weeklyAmount,
+    weeks: Math.max(1, Math.ceil(price / weeklyAmount)),
+  };
+
+  const waitUntilPayday =
+    expectedIncome != null
+      ? { days, availableAfter: round2(balance + expectedIncome - committed) }
+      : undefined;
+
+  return {
+    verdict: 'red',
+    price,
+    discretionaryPool: round2(pool),
+    greenCeiling,
+    amberCeiling,
+    currentDailySafeToSpend: round2(safeToSpendDaily),
+    newDailySafeToSpend,
+    daysUntilPayday: days,
+    balanceAfter,
+    breachesCommitted,
+    shortfall,
+    waitUntilPayday,
+    savePlan,
+  };
+}
