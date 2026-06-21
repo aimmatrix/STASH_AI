@@ -220,6 +220,34 @@ export async function createSplitBill(input: {
     direction?: SplitBillDirection;
     /** Required when direction='i_owe_them' — the person who fronted the cost. */
     payeeContactName?: string;
+    /**
+     * Receipt line items for itemised bills. Only used when present; otherwise
+     * the bill is a plain even/manual split.
+     */
+    lineItems?: Array<{
+        ref: number;
+        name: string;
+        quantity: number;
+        unitPrice: number;
+        lineTotal: number;
+        kind: 'item' | 'tax' | 'service' | 'discount';
+    }>;
+    /**
+     * Pre-assigned item claims (creator-assigns flow). On self-claim bills this
+     * may be empty/omitted — participants claim their own items afterwards.
+     */
+    claims?: Array<{
+        lineItemRef: number;
+        participantName: string;
+        claimedQty: number;
+        claimedAmount: number;
+    }>;
+    /**
+     * 'creator' (default) — the organizer assigns items.
+     * 'self' — friends tap their own items via submitSelfClaim, and the organizer
+     * freezes the shares via finalizeSplitBill.
+     */
+    claimMode?: 'creator' | 'self';
 }): Promise<{ billId: string; inviteCode: string }> {
     return invoke('splitbill-create', input);
 }
@@ -238,6 +266,84 @@ export async function markParticipantPaid(input: {
     paymentReference?: string;
 }): Promise<{ ok: boolean }> {
     return invoke('splitbill-mark-paid', input);
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Self-claim split bills
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** A receipt line item as returned by the get_split_bill_items RPC. */
+export interface SplitBillItem {
+    id: string;
+    name: string;
+    quantity: number;
+    unit_price: number;
+    line_total: number;
+    kind: string;
+    /** Total qty already claimed across ALL participants (for "remaining" UI). */
+    claimed_qty: number;
+}
+
+/**
+ * Submits the items the caller ordered on a self-claim bill. The caller either
+ * owns an existing accepted slot (`participantId`) or self-adds as a new
+ * participant (`addMeAsNew`). `claimedQty: 0` rows un-claim that item. The
+ * server computes the owed amount from unit_price — the client never sends money
+ * figures. Returns the resolved participant id + bill id.
+ */
+export async function submitSelfClaim(input: {
+    inviteCode: string;
+    participantId?: string;
+    addMeAsNew?: { contactName: string };
+    claims: Array<{ lineItemId: string; claimedQty: number }>;
+}): Promise<{ participantId: string; billId: string }> {
+    const res = await invoke<{ participantId: string; billId: string }>(
+        'splitbill-self-claim',
+        input,
+    );
+    return { participantId: res.participantId, billId: res.billId };
+}
+
+/**
+ * Organizer-only. Freezes the authoritative owed amount for every participant
+ * from the current claims, then returns how much of the bill is still unclaimed
+ * (the organizer covers this in v1).
+ */
+export async function finalizeSplitBill(
+    billId: string,
+): Promise<{ ok: boolean; unclaimedAmount: number }> {
+    const res = await invoke<{ ok: boolean; unclaimedAmount: number }>(
+        'splitbill-finalize',
+        { billId },
+    );
+    return { ok: res.ok, unclaimedAmount: res.unclaimedAmount };
+}
+
+/**
+ * Fetches the receipt line items (with per-item aggregate claimed qty) for an
+ * OPEN bill by its invite code, so a joiner who is not yet a participant can see
+ * what to claim. Calls the RLS-bypassing get_split_bill_items RPC (gated on the
+ * code). Returns [] when the bill isn't found / isn't open.
+ */
+export async function fetchSplitBillItemsByCode(code: string): Promise<SplitBillItem[]> {
+    const { data, error } = await supabase.rpc('get_split_bill_items', {
+        p_code: code.toUpperCase(),
+    });
+    if (error) {
+        throw new EdgeFunctionError({
+            fn: 'get_split_bill_items',
+            message: error.message || 'Could not load receipt items',
+        });
+    }
+    return ((data ?? []) as SplitBillItem[]).map((r) => ({
+        id: r.id,
+        name: r.name,
+        quantity: Number(r.quantity),
+        unit_price: Number(r.unit_price),
+        line_total: Number(r.line_total),
+        kind: r.kind,
+        claimed_qty: Number(r.claimed_qty),
+    }));
 }
 
 /**

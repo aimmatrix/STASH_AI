@@ -57,6 +57,9 @@ interface ParticipantInput {
     /** Optional — when the client picks a friend, this carries their user_id so
      *  the row is auto-linked and the notify edge fn can push a notification. */
     userId?: string | null;
+    /** Optional — marks the organizer's own row. On self-claim bills finalize
+     *  uses the is_self row as the rounding-residue recipient (the organizer). */
+    isSelf?: boolean;
 }
 
 type LineItemKind = 'item' | 'tax' | 'service' | 'discount';
@@ -115,6 +118,7 @@ Deno.serve(async (req: Request) => {
             payeeBankAccountId,
             participants,
             direction,
+            claimMode,
             lineItems,
             claims,
         }: {
@@ -124,6 +128,7 @@ Deno.serve(async (req: Request) => {
             payeeBankAccountId: string | null;
             participants: ParticipantInput[];
             direction?: 'owed_to_me' | 'i_owe_them';
+            claimMode?: 'creator' | 'self';
             lineItems?: LineItemInput[];
             claims?: ClaimInput[];
         } = body as {
@@ -133,12 +138,20 @@ Deno.serve(async (req: Request) => {
             payeeBankAccountId: string | null;
             participants: ParticipantInput[];
             direction?: 'owed_to_me' | 'i_owe_them';
+            claimMode?: 'creator' | 'self';
             lineItems?: LineItemInput[];
             claims?: ClaimInput[];
         };
 
         const resolvedDirection: 'owed_to_me' | 'i_owe_them' =
             direction === 'i_owe_them' ? 'i_owe_them' : 'owed_to_me';
+
+        // Self-claim bills are created with the receipt + (optionally pre-added)
+        // friends; the per-person owed amounts are filled in later by the
+        // splitbill-self-claim and splitbill-finalize functions. Default keeps
+        // every existing caller on the original creator-assigns flow.
+        const resolvedClaimMode: 'creator' | 'self' = claimMode === 'self' ? 'self' : 'creator';
+        const isSelfClaim = resolvedClaimMode === 'self';
 
         if (!title || typeof title !== 'string' || !title.trim()) {
             return jsonError(400, 'Title is required.', 'validation_failed', cors);
@@ -152,7 +165,25 @@ Deno.serve(async (req: Request) => {
         if (!Array.isArray(participants) || participants.length === 0) {
             return jsonError(400, 'At least one participant is required.', 'validation_failed', cors);
         }
-        if (participants.some((p) =>
+        if (isSelfClaim) {
+            // Self-claim: participants are pre-added slots (or just the organizer).
+            // They owe nothing until they claim items + the organizer finalizes,
+            // so amountOwed may be 0/omitted — we require only a non-empty name.
+            if (participants.some((p) =>
+                !p ||
+                typeof p.contactName !== 'string' ||
+                !p.contactName.trim() ||
+                (p.amountOwed !== undefined &&
+                    (typeof p.amountOwed !== 'number' || !Number.isFinite(p.amountOwed) || p.amountOwed < 0))
+            )) {
+                return jsonError(
+                    400,
+                    'Each participant must include a name.',
+                    'validation_failed',
+                    cors,
+                );
+            }
+        } else if (participants.some((p) =>
             !p ||
             typeof p.contactName !== 'string' ||
             !p.contactName.trim() ||
@@ -216,11 +247,15 @@ Deno.serve(async (req: Request) => {
         }
 
         // Sum-owed check:
+        // - Self-claim: participants owe nothing yet (they claim items, then the
+        //   organizer finalizes the authoritative owed amounts), so SKIP entirely.
         // - Without lineItems: participant amounts must sum exactly to totalAmount (±0.01).
         // - With lineItems: unclaimed item remainder is allowed, so we only require
         //   sumOwed > 0 and sumOwed <= totalAmount + 0.01 (participants share the
         //   claimed portion; the unclaimed portion stays on the bill for settlement).
-        if (hasLineItems) {
+        if (isSelfClaim) {
+            // No-op: owed amounts are determined later by self-claim + finalize.
+        } else if (hasLineItems) {
             if (sumOwed <= 0) {
                 return jsonError(
                     400,
@@ -311,6 +346,7 @@ Deno.serve(async (req: Request) => {
                 payee_bank_account_id: payeeBankAccountId,
                 status: 'open',
                 direction: resolvedDirection,
+                claim_mode: resolvedClaimMode,
             })
             .select('id')
             .single();
@@ -327,27 +363,41 @@ Deno.serve(async (req: Request) => {
 
         // Insert participants — auto-link creator's row if their name is in there
         const billCurrency = currency.toUpperCase();
-        const rows = participants.map((p) => ({
-            split_bill_id: bill.id,
-            contact_name: p.contactName.trim(),
-            amount_owed: Number(p.amountOwed),
-            // Multi-currency snapshot (see migration 20260522000000): at creation
-            // the participant's local currency is unknown, so we snapshot the bill
-            // currency at rate 1 (amount_owed_local === amount_owed). splitbill-respond
-            // re-locks currency_code / amount_owed_local / fx_rate_locked to the
-            // participant's own currency when they accept. amount_owed_local is
-            // NOT NULL with no default, so it MUST be set here or the insert 23502s.
-            amount_owed_local: Number(p.amountOwed),
-            currency_code: billCurrency,
-            fx_rate_locked: 1,
-            status: 'pending',
-            // Pre-link to the friend's user_id when the client passes one. Auth
-            // boundary: we only trust this when the client is the bill creator
-            // (which requireAuthenticatedUser already enforces above) and we
-            // never let them set their own user_id this way — self goes via
-            // the existing contactName='You' branch.
-            user_id: p.userId && p.userId !== ctx.user.id ? p.userId : null,
-        }));
+        const rows = participants.map((p) => {
+            // On a SELF-CLAIM bill the organizer's own row (isSelf) is linked to
+            // the creator and pre-accepted so they can self-claim their items via
+            // splitbill-self-claim (which requires user_id === auth.uid() +
+            // status='accepted') and so finalize can identify the organizer as the
+            // rounding-residue recipient. This linking is gated to self-claim mode
+            // to keep the creator-assigns flow byte-identical.
+            const isOrganizerSelf = isSelfClaim && p.isSelf === true;
+            return {
+                split_bill_id: bill.id,
+                contact_name: p.contactName.trim(),
+                // Self-claim slots may carry no amount yet — coerce missing/NaN to 0.
+                amount_owed: Number.isFinite(Number(p.amountOwed)) ? Number(p.amountOwed) : 0,
+                // Multi-currency snapshot (see migration 20260522000000): at creation
+                // the participant's local currency is unknown, so we snapshot the bill
+                // currency at rate 1 (amount_owed_local === amount_owed). splitbill-respond
+                // re-locks currency_code / amount_owed_local / fx_rate_locked to the
+                // participant's own currency when they accept. amount_owed_local is
+                // NOT NULL with no default, so it MUST be set here or the insert 23502s.
+                amount_owed_local: Number.isFinite(Number(p.amountOwed)) ? Number(p.amountOwed) : 0,
+                currency_code: billCurrency,
+                fx_rate_locked: 1,
+                status: isOrganizerSelf ? 'accepted' : 'pending',
+                is_self: isOrganizerSelf,
+                // Pre-link to the friend's user_id when the client passes one. Auth
+                // boundary: we only trust this when the client is the bill creator
+                // (which requireAuthenticatedUser already enforces above) and we
+                // never let them set their own user_id this way — self goes via
+                // the existing contactName='You' branch. The ONLY exception is the
+                // organizer's own self-claim row, linked to the creator above.
+                user_id: isOrganizerSelf
+                    ? ctx.user.id
+                    : (p.userId && p.userId !== ctx.user.id ? p.userId : null),
+            };
+        });
 
         // Use .select('id, contact_name') so we can map contactName → participantId
         // for claim inserts when lineItems are present.
