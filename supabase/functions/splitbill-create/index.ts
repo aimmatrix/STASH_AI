@@ -1,12 +1,30 @@
 // supabase/functions/splitbill-create/index.ts
 //
-// Creates a split bill + participants, generates an invite code.
+// Creates a split bill + participants (+ optional line items + claims), generates
+// an invite code.
+//
 // Body: {
 //   title: string,
 //   totalAmount: number,
 //   currency: string,
 //   payeeBankAccountId: string | null,
-//   participants: Array<{ contactName: string, amountOwed: number }>
+//   participants: Array<{ contactName: string, amountOwed: number, userId?: string | null }>,
+//   direction?: 'owed_to_me' | 'i_owe_them',
+//   // OPTIONAL — when present, triggers itemised receipt mode:
+//   lineItems?: Array<{
+//     ref: number;           // client-side stable index (unique within this call)
+//     name: string;
+//     quantity: number;
+//     unitPrice: number;
+//     lineTotal: number;
+//     kind: 'item' | 'tax' | 'service' | 'discount';
+//   }>,
+//   claims?: Array<{
+//     lineItemRef: number;       // matches a lineItems[].ref
+//     participantName: string;   // matches a participants[].contactName
+//     claimedQty: number;
+//     claimedAmount: number;
+//   }>,
 // }
 // Returns: { billId, inviteCode }
 
@@ -39,6 +57,26 @@ interface ParticipantInput {
     /** Optional — when the client picks a friend, this carries their user_id so
      *  the row is auto-linked and the notify edge fn can push a notification. */
     userId?: string | null;
+}
+
+type LineItemKind = 'item' | 'tax' | 'service' | 'discount';
+const VALID_KINDS = new Set<LineItemKind>(['item', 'tax', 'service', 'discount']);
+
+interface LineItemInput {
+    /** Client-side stable index — unique within one request; used to map claims. */
+    ref: number;
+    name: string;
+    quantity: number;
+    unitPrice: number;
+    lineTotal: number;
+    kind: LineItemKind;
+}
+
+interface ClaimInput {
+    lineItemRef: number;       // matches a LineItemInput.ref
+    participantName: string;   // matches a ParticipantInput.contactName
+    claimedQty: number;
+    claimedAmount: number;
 }
 
 function jsonError(
@@ -77,6 +115,8 @@ Deno.serve(async (req: Request) => {
             payeeBankAccountId,
             participants,
             direction,
+            lineItems,
+            claims,
         }: {
             title: string;
             totalAmount: number;
@@ -84,6 +124,8 @@ Deno.serve(async (req: Request) => {
             payeeBankAccountId: string | null;
             participants: ParticipantInput[];
             direction?: 'owed_to_me' | 'i_owe_them';
+            lineItems?: LineItemInput[];
+            claims?: ClaimInput[];
         } = body as {
             title: string;
             totalAmount: number;
@@ -91,6 +133,8 @@ Deno.serve(async (req: Request) => {
             payeeBankAccountId: string | null;
             participants: ParticipantInput[];
             direction?: 'owed_to_me' | 'i_owe_them';
+            lineItems?: LineItemInput[];
+            claims?: ClaimInput[];
         };
 
         const resolvedDirection: 'owed_to_me' | 'i_owe_them' =
@@ -124,7 +168,76 @@ Deno.serve(async (req: Request) => {
         }
 
         const sumOwed = participants.reduce((s, p) => s + (Number(p.amountOwed) || 0), 0);
-        if (Math.abs(sumOwed - totalAmount) > 0.01) {
+
+        // Validate optional lineItems / claims when present
+        const hasLineItems = Array.isArray(lineItems) && lineItems.length > 0;
+        const hasClaims = Array.isArray(claims) && claims.length > 0;
+
+        if (hasLineItems) {
+            // Each item must have finite numbers, valid kind, unique ref
+            const refs = new Set<number>();
+            for (const li of lineItems!) {
+                if (!li || typeof li.ref !== 'number' || !Number.isFinite(li.ref)) {
+                    return jsonError(400, 'Each lineItem must have a finite numeric ref.', 'validation_failed', cors);
+                }
+                if (refs.has(li.ref)) {
+                    return jsonError(400, `Duplicate lineItem ref: ${li.ref}.`, 'validation_failed', cors);
+                }
+                refs.add(li.ref);
+                if (typeof li.name !== 'string' || !li.name.trim()) {
+                    return jsonError(400, 'Each lineItem must have a name.', 'validation_failed', cors);
+                }
+                if (!Number.isFinite(li.quantity) || !Number.isFinite(li.unitPrice) || !Number.isFinite(li.lineTotal)) {
+                    return jsonError(400, 'lineItem quantity, unitPrice, and lineTotal must be finite numbers.', 'validation_failed', cors);
+                }
+                if (!VALID_KINDS.has(li.kind)) {
+                    return jsonError(400, `lineItem kind must be one of: item, tax, service, discount. Got: ${li.kind}`, 'validation_failed', cors);
+                }
+            }
+        }
+
+        if (hasClaims) {
+            const lineItemRefSet = new Set((lineItems ?? []).map((li) => li.ref));
+            const participantNameSet = new Set(participants.map((p) => p.contactName.trim()));
+            for (const c of claims!) {
+                if (!Number.isFinite(c.lineItemRef) || !lineItemRefSet.has(c.lineItemRef)) {
+                    return jsonError(400, `Claim references unknown lineItemRef: ${c.lineItemRef}.`, 'validation_failed', cors);
+                }
+                if (typeof c.participantName !== 'string' || !participantNameSet.has(c.participantName.trim())) {
+                    return jsonError(400, `Claim participantName "${c.participantName}" does not match any participant.`, 'validation_failed', cors);
+                }
+                if (!Number.isFinite(c.claimedQty) || c.claimedQty < 0) {
+                    return jsonError(400, 'claimedQty must be a non-negative finite number.', 'validation_failed', cors);
+                }
+                if (!Number.isFinite(c.claimedAmount) || c.claimedAmount < 0) {
+                    return jsonError(400, 'claimedAmount must be a non-negative finite number.', 'validation_failed', cors);
+                }
+            }
+        }
+
+        // Sum-owed check:
+        // - Without lineItems: participant amounts must sum exactly to totalAmount (±0.01).
+        // - With lineItems: unclaimed item remainder is allowed, so we only require
+        //   sumOwed > 0 and sumOwed <= totalAmount + 0.01 (participants share the
+        //   claimed portion; the unclaimed portion stays on the bill for settlement).
+        if (hasLineItems) {
+            if (sumOwed <= 0) {
+                return jsonError(
+                    400,
+                    'At least one participant must owe an amount greater than 0.',
+                    'validation_failed',
+                    cors,
+                );
+            }
+            if (sumOwed > totalAmount + 0.01) {
+                return jsonError(
+                    400,
+                    `Participant amounts (${sumOwed.toFixed(2)}) exceed the bill total (${totalAmount.toFixed(2)}).`,
+                    'validation_failed',
+                    cors,
+                );
+            }
+        } else if (Math.abs(sumOwed - totalAmount) > 0.01) {
             return jsonError(
                 400,
                 `Participant amounts (${sumOwed.toFixed(2)}) must sum to total (${totalAmount.toFixed(2)}).`,
@@ -236,11 +349,14 @@ Deno.serve(async (req: Request) => {
             user_id: p.userId && p.userId !== ctx.user.id ? p.userId : null,
         }));
 
-        const { error: partErr } = await ctx.serviceClient
+        // Use .select('id, contact_name') so we can map contactName → participantId
+        // for claim inserts when lineItems are present.
+        const { data: insertedParticipants, error: partErr } = await ctx.serviceClient
             .from('split_bill_participants')
-            .insert(rows);
+            .insert(rows)
+            .select('id, contact_name');
 
-        if (partErr) {
+        if (partErr || !insertedParticipants) {
             console.error('[splitbill-create] participants insert failed:', partErr);
             // Rollback the bill
             await ctx.serviceClient.from('split_bills').delete().eq('id', bill.id);
@@ -252,9 +368,87 @@ Deno.serve(async (req: Request) => {
             );
         }
 
+        // ── Optional: insert line items + claims ──────────────────────────────
+        if (hasLineItems) {
+            // Build name → participant id map (trim to match contactName)
+            const nameToParticipantId = new Map<string, string>();
+            for (const inserted of insertedParticipants as { id: string; contact_name: string }[]) {
+                nameToParticipantId.set(inserted.contact_name.trim(), inserted.id);
+            }
+
+            // Insert line items in ref order, collect ref → line_item_id mapping
+            const lineItemRows = (lineItems ?? []).map((li) => ({
+                split_bill_id: bill.id,
+                name: li.name.trim(),
+                quantity: li.quantity,
+                unit_price: li.unitPrice,
+                line_total: li.lineTotal,
+                currency: billCurrency,
+                kind: li.kind,
+            }));
+
+            const { data: insertedLineItems, error: liErr } = await ctx.serviceClient
+                .from('split_line_items')
+                .insert(lineItemRows)
+                .select('id');
+
+            if (liErr || !insertedLineItems) {
+                console.error('[splitbill-create] line items insert failed:', liErr);
+                // Rollback the bill (cascade removes participants too)
+                await ctx.serviceClient.from('split_bills').delete().eq('id', bill.id);
+                return jsonError(500, 'Could not save receipt items.', 'line_items_failed', cors);
+            }
+
+            // Map ref → line_item_id (insert order preserved by Supabase/PG)
+            const refToLineItemId = new Map<number, string>();
+            (lineItems ?? []).forEach((li, idx) => {
+                const inserted = (insertedLineItems as { id: string }[])[idx];
+                if (inserted) refToLineItemId.set(li.ref, inserted.id);
+            });
+
+            // Insert claims if present
+            if (hasClaims && (claims ?? []).length > 0) {
+                const claimRows: {
+                    line_item_id: string;
+                    participant_id: string;
+                    claimed_qty: number;
+                    claimed_amount: number;
+                }[] = [];
+
+                for (const c of claims ?? []) {
+                    const lineItemId = refToLineItemId.get(c.lineItemRef);
+                    const participantId = nameToParticipantId.get(c.participantName.trim());
+                    if (!lineItemId || !participantId) {
+                        // Validation already guarded this — safety net rollback
+                        await ctx.serviceClient.from('split_bills').delete().eq('id', bill.id);
+                        return jsonError(500, 'Could not save receipt items.', 'line_items_failed', cors);
+                    }
+                    claimRows.push({
+                        line_item_id: lineItemId,
+                        participant_id: participantId,
+                        claimed_qty: c.claimedQty,
+                        claimed_amount: c.claimedAmount,
+                    });
+                }
+
+                const { error: claimErr } = await ctx.serviceClient
+                    .from('split_item_claims')
+                    .insert(claimRows);
+
+                if (claimErr) {
+                    console.error('[splitbill-create] claims insert failed:', claimErr);
+                    // Rollback the bill (cascade removes line_items + participants)
+                    await ctx.serviceClient.from('split_bills').delete().eq('id', bill.id);
+                    return jsonError(500, 'Could not save receipt items.', 'line_items_failed', cors);
+                }
+            }
+        }
+
         console.log('[splitbill-create] success', {
             billId: bill.id,
             participantCount: rows.length,
+            lineItemCount: lineItems?.length ?? 0,
+            claimCount: claims?.length ?? 0,
         });
 
         return new Response(JSON.stringify({

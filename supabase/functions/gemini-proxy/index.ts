@@ -85,6 +85,7 @@ const PRO_ACTIONS = new Set<string>([
     'simulate',
     'budget',
     'scan_transactions',       // Screenshot scan — Gemini vision extracts transactions from bank-app screenshots
+    'scan_receipt_items',      // Receipt OCR — Gemini vision extracts itemized receipt data for split-bill
 ]);
 
 const ALLOWED_ORIGINS = [
@@ -1377,6 +1378,64 @@ Return ONLY valid JSON — no markdown fences, no extra text:
                     pdRaw = pdRaw.slice(pdFirst, pdLast + 1);
                 }
                 result = pdRaw || '{"products":[]}';
+                break;
+            }
+
+            // ── Scan Receipt Items (receipt photo → itemized split-bill data) ─────
+            case 'scan_receipt_items': {
+                const { images, currencyCode = 'GBP' } = payload as {
+                    images?: { data?: string; mimeType?: string }[];
+                    currencyCode?: string;
+                };
+
+                const ALLOWED_SCAN_MIMES = new Set(['image/jpeg', 'image/jpg', 'image/png', 'image/webp', 'image/heic', 'image/heif']);
+                const MAX_SCAN_IMAGES = 6;
+                // ~5 MB binary per image once base64-decoded (base64 inflates 4/3).
+                const MAX_SCAN_IMAGE_B64_CHARS = 7_000_000;
+
+                if (!Array.isArray(images) || images.length === 0) {
+                    return json({ error: 'No images provided' }, 400, req);
+                }
+                if (images.length > MAX_SCAN_IMAGES) {
+                    return json({ error: `Too many images (max ${MAX_SCAN_IMAGES})` }, 400, req);
+                }
+
+                const imageParts: { inlineData: { mimeType: string; data: string } }[] = [];
+                for (const img of images) {
+                    const mime = (img?.mimeType ?? '').toLowerCase().trim();
+                    // Strip a data-URL prefix if the client passed one.
+                    const data = typeof img?.data === 'string' ? img.data.replace(/^data:[^;]+;base64,/, '').trim() : '';
+                    if (!ALLOWED_SCAN_MIMES.has(mime)) {
+                        return json({ error: `Unsupported image type: ${mime || 'unknown'}` }, 400, req);
+                    }
+                    if (!data || data.length > MAX_SCAN_IMAGE_B64_CHARS) {
+                        return json({ error: 'Image missing or too large (max ~5MB each)' }, 400, req);
+                    }
+                    imageParts.push({ inlineData: { mimeType: mime, data } });
+                }
+
+                const receiptCurrency = String(currencyCode).toUpperCase().slice(0, 3);
+
+                const receiptPrompt = `You are a precise receipt OCR engine. Extract the itemized receipt from the image(s). USER CURRENCY: ${receiptCurrency}. Return ONLY JSON: {"merchant":string,"total":number,"currency":string(ISO),"date":"YYYY-MM-DD"|null,"line_items":[{"name":string,"qty":number,"unit_price":number,"line_total":number}],"tax":number,"service":number,"discount":number}. Rules: qty defaults to 1 if not shown; line_total = qty×unit_price (use the printed line total if present); tax=sum of taxes/VAT shown (0 if none); service=service charge/gratuity (0 if none); discount=sum of discounts as a POSITIVE number (0 if none); total = the FINAL amount charged printed on the receipt (source of truth); amounts are numbers, no currency symbols; omit non-item lines (subtotal, change, card info) from line_items. If unreadable, return line_items:[] with total:0.`;
+
+                const receiptModel = genAI.getGenerativeModel({
+                    model: DEFAULT_GEMINI_MODEL,
+                    generationConfig: {
+                        temperature: 0.1,
+                        maxOutputTokens: 8192,
+                        responseMimeType: 'application/json',
+                        ...({ thinkingConfig: { thinkingBudget: 0 } } as any),
+                    },
+                });
+
+                const receiptRes = await receiptModel.generateContent([...imageParts, { text: receiptPrompt }]);
+                let receiptRaw = receiptRes.response.text()?.trim() ?? '';
+                receiptRaw = receiptRaw.replace(/```json?\s*/g, '').replace(/```/g, '').trim();
+                const rFirst = receiptRaw.indexOf('{');
+                const rLast = receiptRaw.lastIndexOf('}');
+                if (rFirst !== -1 && rLast > rFirst) receiptRaw = receiptRaw.slice(rFirst, rLast + 1);
+
+                result = receiptRaw || `{"merchant":"","total":0,"currency":"${receiptCurrency}","date":null,"line_items":[],"tax":0,"service":0,"discount":0}`;
                 break;
             }
 
