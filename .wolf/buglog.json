@@ -19060,6 +19060,25 @@
       "related_bugs": [],
       "occurrences": 1,
       "last_seen": "2026-06-21T01:25:00.000Z"
+    },
+    {
+      "id": "bug-cron-guc-001",
+      "timestamp": "2026-06-21T04:25:00.000Z",
+      "error_message": "notify-merchant-nudge cron failed: unrecognized configuration parameter \"app.supabase_functions_base_url\"",
+      "file": "supabase/migrations/20260621000001_merchant_nudge_push.sql",
+      "root_cause": "The cron migrations declare net.http_post with current_setting('app.supabase_functions_base_url'/'app.truelayer_cron_secret'), but those GUCs are NOT configured in this Supabase project. The live working notify-* crons were all manually re-pointed with hardcoded URL + Bearer secret.",
+      "fix": "Re-pointed the live notify-merchant-nudge cron by copying a working cron's command: cron.schedule('notify-merchant-nudge','0 18 * * 0', replace(command,'notify-card-alerts','notify-merchant-nudge')) FROM cron.job WHERE jobname='notify-card-alerts'. Verified via temp test cron -> fn 200, 2 candidates found + pushed.",
+      "tags": [
+        "pg_cron",
+        "pg_net",
+        "guc",
+        "edge-function",
+        "merchant-nudge",
+        "deploy"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-06-21T04:25:00.000Z"
     }
   ]
 }

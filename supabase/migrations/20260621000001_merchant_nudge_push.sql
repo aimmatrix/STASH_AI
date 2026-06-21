@@ -4,9 +4,18 @@
 -- Companion to supabase/functions/notify-merchant-nudge/index.ts.
 -- Do NOT apply manually — Opus applies after review.
 --
--- Runtime database settings required (already set from prior migrations):
---   app.supabase_functions_base_url = https://<project>.supabase.co/functions/v1
---   app.truelayer_cron_secret       = same value as TRUELAYER_CRON_SECRET
+-- GOTCHA (verified 2026-06-21): the `current_setting('app.*')` GUCs below are
+-- NOT actually configured in this project — they throw "unrecognized configuration
+-- parameter" at cron runtime. Every LIVE notify-* cron in prod was manually
+-- re-pointed with a HARDCODED base URL + Bearer secret (copied from a working
+-- notify-* cron), NOT the current_setting form the migrations declare. So after
+-- applying this migration you MUST re-point the live cron, e.g.:
+--   SELECT cron.schedule('notify-merchant-nudge','0 18 * * 0',
+--     replace(command,'notify-card-alerts','notify-merchant-nudge'))
+--   FROM cron.job WHERE jobname='notify-card-alerts';
+-- (kept as current_setting here only for parity with the sibling cron migrations
+--  and to avoid committing the secret to the repo). The prod cron is already
+--  re-pointed + verified (a manual run found 2 candidates and sent pushes).
 -- ============================================================================
 
 -- Dedup/send log (service-role only — RLS deny-all)
