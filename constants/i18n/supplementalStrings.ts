@@ -9,6 +9,11 @@ import type { LanguageCode } from './languages';
 
 export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<string, string>>> = {
   "ar": {
+    "this purchase": "هذا الشراء",
+    "Planned purchase": "عملية شراء مخططة",
+    "Could not add": "تعذّرت الإضافة",
+    "Please try again.": "يرجى المحاولة مرة أخرى.",
+    "Logged as a planned expense — your safe-to-spend is updated.": "تم تسجيلها كمصروف مخطط — تم تحديث المبلغ الآمن للإنفاق.",
     // Dashboard customization + Add money — added 2026-06-19
     "Customize dashboard": "تخصيص لوحة التحكم",
     "Show only what matters. Hide, reorder, or pin to the top.": "أظهر ما يهمّك فقط. أخفِ أو أعد الترتيب أو ثبّت في الأعلى.",
@@ -826,6 +831,11 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "unassigned — not included in the bill": "غير مُعيَّن — لم يُدرج في الفاتورة",
   },
   "de": {
+    "this purchase": "diesen Kauf",
+    "Planned purchase": "Geplanter Kauf",
+    "Could not add": "Konnte nicht hinzugefügt werden",
+    "Please try again.": "Bitte versuche es erneut.",
+    "Logged as a planned expense — your safe-to-spend is updated.": "Als geplante Ausgabe erfasst — dein verfügbarer Betrag wurde aktualisiert.",
     // Dashboard customization + Add money — added 2026-06-19
     "Customize dashboard": "Dashboard anpassen",
     "Show only what matters. Hide, reorder, or pin to the top.": "Zeige nur, was zählt. Ausblenden, neu anordnen oder oben anheften.",
@@ -1637,6 +1647,11 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "unassigned — not included in the bill": "nicht zugewiesen — nicht in der Rechnung enthalten",
   },
   "fr": {
+    "this purchase": "cet achat",
+    "Planned purchase": "Achat prévu",
+    "Could not add": "Impossible d'ajouter",
+    "Please try again.": "Veuillez réessayer.",
+    "Logged as a planned expense — your safe-to-spend is updated.": "Enregistré comme dépense prévue — votre montant disponible est mis à jour.",
     // Dashboard customization + Add money — added 2026-06-19
     "Customize dashboard": "Personnaliser le tableau de bord",
     "Show only what matters. Hide, reorder, or pin to the top.": "Affichez uniquement l'essentiel. Masquez, réorganisez ou épinglez en haut.",
@@ -2448,6 +2463,11 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "unassigned — not included in the bill": "non attribué — non inclus dans la facture",
   },
   "es": {
+    "this purchase": "esta compra",
+    "Planned purchase": "Compra planificada",
+    "Could not add": "No se pudo añadir",
+    "Please try again.": "Inténtalo de nuevo.",
+    "Logged as a planned expense — your safe-to-spend is updated.": "Registrado como gasto planificado: tu dinero disponible se ha actualizado.",
     // Dashboard customization + Add money — added 2026-06-19
     "Customize dashboard": "Personalizar panel",
     "Show only what matters. Hide, reorder, or pin to the top.": "Muestra solo lo que importa. Oculta, reordena o fija arriba.",
@@ -3263,6 +3283,11 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "unassigned — not included in the bill": "sin asignar — no incluido en la factura",
   },
   "it": {
+    "this purchase": "questo acquisto",
+    "Planned purchase": "Acquisto pianificato",
+    "Could not add": "Impossibile aggiungere",
+    "Please try again.": "Riprova.",
+    "Logged as a planned expense — your safe-to-spend is updated.": "Registrato come spesa pianificata — il tuo importo disponibile è aggiornato.",
     // Dashboard customization + Add money — added 2026-06-19
     "Customize dashboard": "Personalizza dashboard",
     "Show only what matters. Hide, reorder, or pin to the top.": "Mostra solo ciò che conta. Nascondi, riordina o fissa in alto.",
@@ -4077,6 +4102,11 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "unassigned — not included in the bill": "non assegnato — non incluso nel conto",
   },
   "nl": {
+    "this purchase": "deze aankoop",
+    "Planned purchase": "Geplande aankoop",
+    "Could not add": "Kon niet toevoegen",
+    "Please try again.": "Probeer het opnieuw.",
+    "Logged as a planned expense — your safe-to-spend is updated.": "Vastgelegd als geplande uitgave — je besteedbaar bedrag is bijgewerkt.",
     // Dashboard customization + Add money — added 2026-06-19
     "Customize dashboard": "Dashboard aanpassen",
     "Show only what matters. Hide, reorder, or pin to the top.": "Toon alleen wat ertoe doet. Verberg, herschik of zet bovenaan vast.",
@@ -4886,6 +4916,11 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "unassigned — not included in the bill": "niet toegewezen — niet opgenomen in de rekening",
   },
   "tr": {
+    "this purchase": "bu satın alma",
+    "Planned purchase": "Planlanan satın alma",
+    "Could not add": "Eklenemedi",
+    "Please try again.": "Lütfen tekrar deneyin.",
+    "Logged as a planned expense — your safe-to-spend is updated.": "Planlanan harcama olarak kaydedildi — harcanabilir tutarın güncellendi.",
     // Dashboard customization + Add money — added 2026-06-19
     "Customize dashboard": "Panoyu özelleştir",
     "Show only what matters. Hide, reorder, or pin to the top.": "Yalnızca önemli olanı gösterin. Gizleyin, yeniden sıralayın veya en üste sabitleyin.",

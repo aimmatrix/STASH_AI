@@ -535,6 +535,26 @@ export default function Chat() {
         bottomSheetRef.current?.expand();
     };
 
+    // Affordability RED → "Start a Save Plan": prefill + open the same goal sheet
+    // the simulation flow uses (stays in chat — no navigation away). Target date is
+    // derived from the save plan's weeks so the goal sheet shows a realistic horizon.
+    const handleCreateSavePlan = (result: AffordabilityResult, itemLabel: string | null) => {
+        let targetDate: Date | null = null;
+        const weeks = result.savePlan?.weeks ?? 0;
+        if (weeks > 0) {
+            const d = new Date();
+            d.setDate(d.getDate() + weeks * 7);
+            targetDate = d;
+        }
+        const label = itemLabel ? itemLabel.replace(/^an?\s+/i, '') : translateUiString('this purchase');
+        setGoalData({
+            name: `${translateUiString('Save for')} ${label}`.trim(),
+            targetAmount: String(result.price ?? 0),
+            targetDate,
+        });
+        bottomSheetRef.current?.expand();
+    };
+
     // Fetch financial context — called on focus and after mutations (e.g. adding a pot)
     const fetchContext = useCallback(async () => {
                 if (!user) return;
@@ -1050,6 +1070,35 @@ export default function Chat() {
 
     // Re-fetch whenever the screen gains focus
     useFocusEffect(useCallback(() => { fetchContext(); }, [fetchContext]));
+
+    // Affordability AMBER → "Go ahead" / "Add as planned expense": the user has
+    // decided to make the purchase, so we log it as a one-off expense (type drives
+    // the balance update — see cerebrum transactions.type) and refresh the chat
+    // context so safe-to-spend immediately reflects it.
+    const handleAddPlannedExpense = useCallback(async (result: AffordabilityResult, itemLabel: string | null) => {
+        if (!user || result.price == null || result.price <= 0) return;
+        const label = itemLabel ? itemLabel.replace(/^an?\s+/i, '').trim() : translateUiString('Planned purchase');
+        try {
+            const { error } = await supabase.from('transactions').insert({
+                user_id: user.id,
+                amount: -Math.abs(result.price),
+                merchant: label,
+                category: 'Shopping',
+                type: 'expense',
+                is_one_off: true,
+                created_at: new Date().toISOString(),
+            });
+            if (error) throw error;
+            try { Analytics.transactionLogged({ category: 'Shopping', amount: result.price, currency: context?.currencySymbol ?? '£' }); } catch { /* best-effort */ }
+            await fetchContext();
+            Alert.alert(
+                translateUiString('Added'),
+                translateUiString('Logged as a planned expense — your safe-to-spend is updated.'),
+            );
+        } catch {
+            Alert.alert(translateUiString('Could not add'), translateUiString('Please try again.'));
+        }
+    }, [user, fetchContext, context?.currencySymbol]);
 
     // Funnel: fire once per mount when the user opens the Atlas assistant.
     const atlasOpenedRef = useRef(false);
@@ -1819,12 +1868,12 @@ export default function Chat() {
                                     weeks: r.savePlan?.weeks ?? 0,
                                 });
                             } catch { /* best-effort */ }
-                            // Navigate to goal create; prefill is best-effort
-                            // TODO: wire affordability itemLabel + price as query params
-                            // once GoalBottomSheet/goals/new supports deep-link prefill
-                            router.push('/goals/new' as never);
+                            // Prefill + open the in-chat goal sheet (same flow as the
+                            // simulation "Create Sinking Fund") — name "Save for <item>"
+                            // and target = the price, horizon = the save plan's weeks.
+                            handleCreateSavePlan(r, affEntry.itemLabel);
                         }}
-                        onAddPlannedExpense={undefined}
+                        onAddPlannedExpense={() => handleAddPlannedExpense(affEntry.result, affEntry.itemLabel)}
                         onRemindPress={undefined}
                     />
                 </View>
