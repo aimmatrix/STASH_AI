@@ -253,6 +253,20 @@ export const Analytics = {
     track('merchant_nudge_clicked', p),
   merchantNudgeDismissed: (p: { category: string; reason: 'dismiss' | 'optout' }) =>
     track('merchant_nudge_dismissed', p),
+
+  // Receipt scan → split bill (Feature C) — added 2026-06-21.
+  // `receiptScanned` fires after the AI returns parsed items (capture step).
+  // `splitItemsCreated` fires when the user confirms the item list (review step).
+  // `splitClaimMade` fires each time a participant claims an item (claim step).
+  // `splitFinalized` fires on successful split bill creation (confirm step).
+  receiptScanned: (p: { items: number }) =>
+    track('receipt_scanned', p),
+  splitItemsCreated: (p: { count: number }) =>
+    track('split_items_created', p),
+  splitClaimMade: (p: { item: string; even: boolean }) =>
+    track('split_claim_made', p),
+  splitFinalized: (p: { item_count: number; participant_count: number }) =>
+    track('split_finalized', p),
 };
 
 // ─── Activation (fire once per install) ───────────────────────────────────────

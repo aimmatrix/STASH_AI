@@ -468,7 +468,8 @@
 
 - `[id].tsx` — app/split-bill/[id].tsx (~8700 tok)
 - `create.tsx` — Marks the signed-in user's own row. Always present, always at index 0. (~9190 tok)
-- `index.tsx` — app/split-bill/index.tsx (~3319 tok)
+- `index.tsx` — split-bill list screen; "Scan a receipt" (ScanLine icon) + "Create" (+) buttons in header + empty-state. (~3400 tok)
+- `scan.tsx` — Feature C: 5-step receipt-scan→split-bill stepper (capture/review/participants/claim/confirm); uses FriendPicker, computeSplit, invokeAuthedFunction('splitbill-create', {lineItems,claims}). (~7500 tok)
 
 ## app/split-bill/edit/
 
@@ -1325,6 +1326,7 @@
 - `regionService.ts` — Exports RegionSource, ResolvedRegion, resolveRegion, setUserRegionOverride + 3 more (~1124 tok)
 - `reviewPrompt.ts` — Note this externally if a Sentry/Crashlytics error fires; reviewPrompt (~1295 tok)
 - `scanParsing.ts` — Stable local id for list keys / edits (not persisted). (~2319 tok)
+- `receiptScan.ts` — Feature C IO: captureReceiptImage(mode) + scanReceipt(images,currencyCode) → ScannedReceipt; lazy expo-image-picker, invokeGeminiProxy('scan_receipt_items'). (~1200 tok)
 - `scanTransactions.ts` — Multi-select screenshots from the photo library. Returns [] when cancelled (~2572 tok)
 - `security.ts` — **activateKillSwitch** – The "nuclear" function. (~1518 tok)
 - `sentryDebug.ts` — Sends a synthetic exception + a synthetic message to Sentry. Returns details (~1014 tok)

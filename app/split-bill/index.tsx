@@ -11,6 +11,7 @@ import {
     Crown,
     Plus,
     Receipt,
+    ScanLine,
     Users,
 } from 'lucide-react-native';
 import { ActivityIndicator, Alert, FlatList, Pressable, RefreshControl, StyleSheet, View } from 'react-native';
@@ -43,6 +44,14 @@ export default function SplitBillsListScreen() {
             return;
         }
         router.push('/split-bill/create');
+    };
+
+    const handleScanPress = () => {
+        if (!viewerIsPro) {
+            openPaywall('splitBills');
+            return;
+        }
+        router.push('/split-bill/scan' as any);
     };
 
     useEffect(() => {
@@ -118,16 +127,28 @@ export default function SplitBillsListScreen() {
                     <ArrowLeft size={24} color={C.text} />
                 </Pressable>
                 <Text style={styles.headerTitle}>Split Bills</Text>
-                <Pressable
-                    onPress={handleCreatePress}
-                    hitSlop={12}
-                    accessibilityRole="button"
-                    accessibilityLabel={viewerIsPro ? 'Create split bill' : 'Create split bill (Stash Pro)'}
-                    style={styles.headerCreate}
-                >
-                    <Plus size={24} color={C.emerald} />
-                    {!viewerIsPro && <Crown size={13} color="#FBBF24" fill="#FBBF24" />}
-                </Pressable>
+                <View style={styles.headerActions}>
+                    <Pressable
+                        onPress={handleScanPress}
+                        hitSlop={12}
+                        accessibilityRole="button"
+                        accessibilityLabel={viewerIsPro ? 'Scan a receipt' : 'Scan a receipt (Stash Pro)'}
+                        style={styles.headerCreate}
+                    >
+                        <ScanLine size={22} color={C.emerald} />
+                        {!viewerIsPro && <Crown size={13} color="#FBBF24" fill="#FBBF24" />}
+                    </Pressable>
+                    <Pressable
+                        onPress={handleCreatePress}
+                        hitSlop={12}
+                        accessibilityRole="button"
+                        accessibilityLabel={viewerIsPro ? 'Create split bill' : 'Create split bill (Stash Pro)'}
+                        style={styles.headerCreate}
+                    >
+                        <Plus size={24} color={C.emerald} />
+                        {!viewerIsPro && <Crown size={13} color="#FBBF24" fill="#FBBF24" />}
+                    </Pressable>
+                </View>
             </View>
 
             {loading ? (
@@ -185,6 +206,16 @@ export default function SplitBillsListScreen() {
                                 <Text style={styles.emptyBtnText}>Create your first split bill</Text>
                                 {!viewerIsPro && <Text style={styles.emptyBtnPro}>Pro</Text>}
                             </Pressable>
+                            <Pressable
+                                onPress={handleScanPress}
+                                style={[styles.emptyBtn, styles.emptyBtnOutline]}
+                                accessibilityRole="button"
+                                accessibilityLabel={viewerIsPro ? 'Scan a receipt' : 'Scan a receipt (Stash Pro)'}
+                            >
+                                <ScanLine size={15} color={C.emerald} />
+                                <Text style={[styles.emptyBtnText, { color: C.emerald }]}>Scan a receipt</Text>
+                                {!viewerIsPro && <Text style={[styles.emptyBtnPro, { color: C.emerald, backgroundColor: 'rgba(16,185,129,0.15)' }]}>Pro</Text>}
+                            </Pressable>
                         </View>
                     }
                 />
@@ -226,7 +257,11 @@ const styles = StyleSheet.create({
         color: C.bg, fontSize: 11, fontWeight: '800', letterSpacing: 0.5,
         backgroundColor: 'rgba(0,0,0,0.12)', paddingHorizontal: 6, paddingVertical: 2, borderRadius: 6, overflow: 'hidden',
     },
+    emptyBtnOutline: {
+        backgroundColor: 'transparent', borderWidth: 1.5, borderColor: C.emerald,
+    },
     headerCreate: { flexDirection: 'row', alignItems: 'center', gap: 2 },
+    headerActions: { flexDirection: 'row', alignItems: 'center', gap: 12 },
     joinCard: {
         backgroundColor: 'rgba(16, 185, 129, 0.07)',
         borderRadius: 12,
