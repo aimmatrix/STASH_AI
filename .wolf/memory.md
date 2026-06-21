@@ -6944,3 +6944,4 @@ File ownership boundaries explicit in each prompt to prevent overlap.
 | 11:09 | C2 self-claim join picker (claim_mode branch + item stepper + self-add) | app/join-split/[code].tsx | tsc/eslint clean on file | ~9k |
 | 11:09 | C3 self-claim: useSplitBillClaims hook (items+claims+realtime) + detail live-shares/Finalize | hooks/useSplitBills.ts, app/split-bill/[id].tsx | tsc 0 / eslint clean (1 pre-existing warn) / 15 splitMath tests pass | ~9k |
 | 11:16 | i18n gap-fill: 58 new split-bill keys ×7 langs (self-claim scan/join/finalize) | constants/i18n/supplementalStrings.ts | tsc clean, eslint 0 err/1 pre-existing warn | ~9k |
+| 10:25 | Self-claim split bill SHIPPED (backend+client, multi-agent workflows); sim-verified live shares £19.19 + Unassigned chip + join picker; caught+fixed amount_owed>0 CHECK | migrations, splitbill-self-claim/finalize, scan/join/[id], hook | LIVE+verified | ~12k |

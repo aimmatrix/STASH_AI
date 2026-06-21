@@ -19119,6 +19119,24 @@
       ],
       "occurrences": 1,
       "last_seen": "2026-06-21T06:24:00.000Z"
+    },
+    {
+      "id": "bug-selfclaim-001",
+      "timestamp": "2026-06-21T10:25:00.000Z",
+      "error_message": "split_bill_participants_amount_owed_check violated: new self-claim participants insert amount_owed=0 but CHECK was (amount_owed > 0)",
+      "file": "supabase/migrations/20260621000003_split_participant_amount_owed_zero.sql",
+      "root_cause": "Self-claim split bills create participants (organizer is_self slot, pre-added friends, self-added joiners) with amount_owed=0 \u2014 the real owed amount is only known after they claim items + organizer finalizes. The pre-existing CHECK(amount_owed > 0) blocked the INSERT in splitbill-create (self mode) and splitbill-self-claim (self-add). Unit tests (client splitMath) couldn't catch it; found by seeding a self-claim bill during sim verification.",
+      "fix": "Migration relaxes the check to CHECK(amount_owed >= 0). Backward compatible (existing rows >0; creator-assign flow still validates >0 client+server). Re-verified: detail screen shows live shares (\u00a319.19 exact) + Unassigned chip; join screen shows pick-slot + self-add.",
+      "tags": [
+        "split-bill",
+        "self-claim",
+        "check-constraint",
+        "integration-bug",
+        "verification-caught"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-06-21T10:25:00.000Z"
     }
   ]
 }
