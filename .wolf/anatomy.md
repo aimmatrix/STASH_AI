@@ -1478,6 +1478,7 @@
 
 - `benchHelpers.ts` — Shared helpers for the four solon-bench-* edge functions. (~1714 tok)
 - `hmrcKnowledge.ts` — Keep in sync with lib/tax/hmrcKnowledge.ts — used by gemini-proxy uk_tax_chat. (~1612 tok)
+- `merchantNudge.ts` — Pure Deno port of lib/merchantNormalize.ts + lib/merchantInsights.ts; exports normalizeMerchant + findTopMerchantNudge (identical thresholds/exclusions to client). (~280 tok)
 - `regionTaxKnowledge.ts` — Per-region tax reference knowledge — used by gemini-proxy `tax_chat`. (~21028 tok)
 - `trueLayerClient.ts` — Shared TrueLayer API client for Stash edge functions. (~3066 tok)
 
@@ -1541,6 +1542,10 @@
 ## supabase/functions/notify-large-transaction/
 
 - `index.ts` — supabase/functions/notify-large-transaction/index.ts (~3705 tok)
+
+## supabase/functions/notify-merchant-nudge/
+
+- `index.ts` — Weekly cron (Sunday 18:00 UTC) Expo push: top smart-swap merchant nudge per user; 8-lang copy; 28d dedup via merchant_nudge_log; mirrors lifecycle-push helper pattern. (~320 tok)
 
 ## supabase/functions/notify-split-bill-invite/
 
@@ -1692,6 +1697,7 @@
 - `20260610000002_stale_pro_rpc_guards.sql` — 20260610000002_stale_pro_rpc_guards.sql (~1583 tok)
 - `20260610100000_add_income_to_account_rpc.sql` — ============================================================================ (~729 tok)
 - `20260610110000_subscription_currency_code.sql` — ============================================================================ (~400 tok)
+- `20260621000001_merchant_nudge_push.sql` — merchant_nudge_log table + RLS deny-all + profiles.merchant_nudge_push_enabled col (default true) + Sunday 18:00 UTC pg_cron job for notify-merchant-nudge. (~280 tok)
 - `create_obligations_engine.sql` — ============================================================================ (~3168 tok)
 - `fix_shared_goal_withdraw_negative_contribution_insert.sql` — Shared-goal withdrawals were aborting with (~2120 tok)
 - `shared_goal_detail_prefer_nickname.sql` — Contributor + contribution names in the shared-goal detail (get_shared_goal_detail) (~1186 tok)
