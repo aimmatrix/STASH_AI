@@ -8,8 +8,8 @@ import { cacheDashboardData, getCachedDashboardData, getQueue } from '../lib/off
 import { getUpcomingSubscriptionTotal } from '../lib/subscriptionDetector';
 import { supabase } from '../lib/supabase';
 import { isCountableIncome, isCountableSpend } from '../lib/transactionFilters';
-import { calculateDailyAllowance, calculateDailySafeToSpend, daysUntilPayday, getPayCycle } from '../utils/payCycle';
-import { shouldUseStretchMode } from '../utils/paydayLogic';
+import { calculateDailySafeToSpend, daysUntilPayday, getPayCycle } from '../utils/payCycle';
+import { deriveSafeToSpend } from '../lib/safeToSpend';
 
 export interface DashboardData {
     monthlyIncome: number;
@@ -422,8 +422,19 @@ export function useDashboardData() {
             const totalGoalContributions = goalsData?.reduce((sum, goal) => sum + Number(goal.current_amount || 0), 0) || 0;
 
             const allTransactions = transactions || [];
-            const cycleTransactions = allTransactions.filter(t => new Date(t.created_at) >= payCycle.cycleStart);
             const monthTransactions = allTransactions.filter(t => new Date(t.created_at) >= startOfMonth);
+
+            // THE single source of truth for daily safe-to-spend
+            // (lib/safeToSpend.ts) — the same function powers Atlas
+            // (useChatContext + app/assistant/[id].tsx), so the dashboard and
+            // the assistant can never diverge on this figure.
+            const sts = deriveSafeToSpend({
+                profile,
+                transactions: allTransactions,
+                totalLocked,
+                walletBalance,
+                now,
+            });
 
             // Calculate Total Spent This Month (sum of real outflows).
             // Exclude internal pot/goal transfers — those are already accounted
@@ -433,17 +444,13 @@ export function useDashboardData() {
                 .filter(isCountableSpend)
                 .reduce((sum, t) => sum + Math.abs(Number(t.amount)), 0);
 
-            const totalSpentThisPayCycle = cycleTransactions
-                .filter(isCountableSpend)
-                .reduce((sum, t) => sum + Math.abs(Number(t.amount)), 0);
+            const totalSpentThisPayCycle = sts.cycleSpent;
 
             // Calculate Today's Spending
             const today = new Date();
             today.setHours(0, 0, 0, 0);
 
-            const todaySpending = allTransactions
-                .filter(t => new Date(t.created_at) >= today && isCountableSpend(t))
-                .reduce((sum, t) => sum + Math.abs(Number(t.amount)), 0);
+            const todaySpending = sts.todaySpending;
 
             const acctNameById = new Map(bankRows.map(b => [b.id, b.account_name?.trim() || null]));
 
@@ -496,17 +503,13 @@ export function useDashboardData() {
             // bypasses cycle math entirely: their daily figure is just
             // (wallet - locked) divided by their chosen stretch_horizon_days.
             const daysRemaining = payCycle.daysRemaining;
-            const isStretchMode = shouldUseStretchMode(profile);
+            const isStretchMode = sts.isStretchMode;
             const stretchHorizonDays = Number((profile as any)?.stretch_horizon_days) || 30;
             if (__DEV__) console.log("Budget:", monthlyBudget, "Pay cycle spent:", totalSpentThisPayCycle, "Today:", todaySpending, "Days to payday:", daysRemaining, "Stretch:", isStretchMode);
-            const safeToSpend = isStretchMode
-                ? Math.max(0, (walletBalance - totalLocked) / Math.max(1, stretchHorizonDays))
-                : calculateDailySafeToSpend(monthlyBudget, totalSpentThisPayCycle, todaySpending, daysRemaining);
+            const safeToSpend = sts.safeToSpend;
             // The full per-day allowance the ring drains against. In stretch
             // mode the stretch figure IS the day's allowance.
-            const dailyAllowance = isStretchMode
-                ? safeToSpend
-                : calculateDailyAllowance(monthlyBudget, totalSpentThisPayCycle, todaySpending, daysRemaining);
+            const dailyAllowance = sts.dailyAllowance;
 
             const daysDivSts = isStretchMode ? Math.max(1, stretchHorizonDays) : Math.max(1, daysRemaining);
             // Show one page per credit card first, then linked cash accounts, then a final "Total"

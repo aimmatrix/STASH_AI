@@ -32,8 +32,9 @@ import { redeemPendingReferral } from '../../lib/referral';
 import { PotBottomSheet } from '../../components/PotBottomSheet';
 import { supabase } from '../../lib/supabase';
 import { isCountableSpend } from '../../lib/transactionFilters';
-import { getPayCycle, calculateDailySafeToSpend } from '../../utils/payCycle';
-import { hasIncomeEstimate, isIrregularFrequency, shouldUseStretchMode } from '../../utils/paydayLogic';
+import { deriveSafeToSpend } from '../../lib/safeToSpend';
+import { getPayCycle } from '../../utils/payCycle';
+import { hasIncomeEstimate, isIrregularFrequency } from '../../utils/paydayLogic';
 import { ProPaywallModal } from '../../components/ProPaywallModal';
 import { evaluateAffordability } from '../../lib/affordability';
 import type { AffordabilityResult } from '../../lib/affordability';
@@ -743,9 +744,6 @@ export default function Chat() {
                     const spent = realSpend
                         .filter(t => new Date(t.created_at) >= startOfMonth)
                         .reduce((sum, t) => sum + Math.abs(t.amount), 0);
-                    const cycleSpent = realSpend
-                        .filter(t => new Date(t.created_at) >= payCycle.cycleStart)
-                        .reduce((sum, t) => sum + Math.abs(t.amount), 0);
                     const totalLocked = pots?.reduce((sum, p) => sum + p.amount_locked, 0) ?? 0;
                     const goalContributions = goals?.reduce((sum, g) => sum + g.current_amount, 0) ?? 0;
 
@@ -755,36 +753,23 @@ export default function Chat() {
                         ? rawManual
                         : (Number(profile?.wallet_balance) ?? 0);
 
-                    // Income-based daily safe-to-spend, spread across the
-                    // user's actual pay cycle (not the calendar month).
-                    // Bug-fix: previously divided by `lastDayOfMonth - today + 1`
-                    // which collapsed to /1 on the last day of every month.
-                    //
-                    // Stretch mode (irregular-income users WITHOUT a monthly estimate)
-                    // bypasses cycle math: daily figure = (wallet - locked) ÷ stretch_horizon_days.
+                    // Irregular-income flags surfaced to Atlas for framing only.
                     const income = profile?.monthly_income ?? 0;
-                    const monthlyBudget = Number((profile as any)?.monthly_budget) || 0;
                     const isIrregularIncome = isIrregularFrequency((profile as any)?.pay_frequency);
                     const hasEstimate = hasIncomeEstimate(profile);
                     const stretchHorizonDays = Number((profile as any)?.stretch_horizon_days) || 30;
-                    const stretch = shouldUseStretchMode(profile);
 
-                    // Today's real spend (for the canonical daily-allowance math).
-                    const todayStart = new Date(now); todayStart.setHours(0, 0, 0, 0);
-                    const todaySpending = realSpend
-                        .filter(t => new Date(t.created_at) >= todayStart)
-                        .reduce((sum, t) => sum + Math.abs(t.amount), 0);
-
-                    // UNIFIED with the dashboard (hooks/useDashboardData.ts): a
-                    // budget-based daily safe-to-spend spread across the pay cycle.
-                    // The chat previously diverged — it used monthly_income and
-                    // subtracted the full locked-pot + goal STOCK, which collapses
-                    // to £0 whenever accumulated savings exceed one month's income
-                    // (pots are funded over time from the balance, not this month's
-                    // income). Stretch mode keeps (wallet - locked) ÷ horizon.
-                    const safeToSpend = stretch
-                        ? Math.max(0, (walletBalance - totalLocked) / Math.max(1, stretchHorizonDays))
-                        : calculateDailySafeToSpend(monthlyBudget, cycleSpent, todaySpending, payCycle.daysRemaining);
+                    // Daily safe-to-spend — THE single source of truth
+                    // (lib/safeToSpend.ts), identical to the dashboard
+                    // (useDashboardData) and useChatContext so Atlas can never
+                    // report a different figure than the dashboard.
+                    const safeToSpend = deriveSafeToSpend({
+                        profile,
+                        transactions: transactions ?? [],
+                        totalLocked,
+                        walletBalance,
+                        now,
+                    }).safeToSpend;
 
                     // Upcoming obligations (due within 30 days)
                     const todayMidnight = new Date(); todayMidnight.setHours(0, 0, 0, 0);

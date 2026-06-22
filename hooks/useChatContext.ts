@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { supabase } from '../lib/supabase';
-import { isInternalTransfer } from '../lib/transactionFilters';
+import { isCountableSpend } from '../lib/transactionFilters';
 import type { CashflowSummary } from './useCashflowSummary';
 import type { NetWorthResponse } from './useNetWorth';
-import { getPayCycle, calculateDailySafeToSpend } from '../utils/payCycle';
-import { hasIncomeEstimate, isIrregularFrequency, shouldUseStretchMode } from '../utils/paydayLogic';
+import { getPayCycle } from '../utils/payCycle';
+import { deriveSafeToSpend } from '../lib/safeToSpend';
+import { hasIncomeEstimate, isIrregularFrequency } from '../utils/paydayLogic';
 
 /**
  * Module-level 60-second cache for the `cashflow-summary` edge function so
@@ -191,7 +192,7 @@ export function useChatContext(): ChatContext {
                 // month — see __tests__/payCycle.test.ts).
                 const { data: profile } = await supabase
                     .from('profiles')
-                    .select('monthly_income, monthly_budget, region, currency_code, currency_symbol, pay_day, next_payday, working_days_only, pay_frequency, stretch_horizon_days')
+                    .select('monthly_income, monthly_budget, region, currency_code, currency_symbol, pay_day, next_payday, working_days_only, pay_frequency, stretch_horizon_days, manual_wallet_balance, wallet_balance')
                     .eq('id', user.id)
                     .single();
 
@@ -360,55 +361,38 @@ export function useChatContext(): ChatContext {
                     .gte('created_at', fetchFrom.toISOString())
                     .lt('amount', 0); // Only spending (negative amounts)
 
-                // Internal transfers (Manual Stash / Goal) already reduce
-                // safe-to-spend via totalLocked / goalContributions — counting
-                // them as spend would double-deduct the same move.
+                // isCountableSpend excludes internal transfers (Manual Stash /
+                // Goal — already reduce safe-to-spend via totalLocked /
+                // goalContributions) AND manual balance 'Adjustment' rows.
+                // realSpend is still needed for the calendar-month total; the
+                // pay-cycle safe-to-spend figure comes from the shared
+                // deriveSafeToSpend below.
                 const realSpend = (transactions || [])
-                    .filter(t => !isInternalTransfer(t.category));
+                    .filter(t => isCountableSpend({ amount: t.amount, category: t.category }));
                 const monthSpent = realSpend
                     .filter(t => new Date(t.created_at) >= startOfMonth)
                     .reduce((sum, t) => sum + Math.abs(t.amount), 0);
-                const cycleSpent = realSpend
-                    .filter(t => new Date(t.created_at) >= payCycle.cycleStart)
-                    .reduce((sum, t) => sum + Math.abs(t.amount), 0);
-                const todayStart = new Date(now); todayStart.setHours(0, 0, 0, 0);
-                const todaySpending = realSpend
-                    .filter(t => new Date(t.created_at) >= todayStart)
-                    .reduce((sum, t) => sum + Math.abs(t.amount), 0);
                 setTotalSpentThisMonth(monthSpent);
 
-                // Safe-to-spend uses pay-cycle days, not calendar-month days.
-                // Bug-fix: previously divided by `lastDayOfMonth - today + 1`
-                // which collapsed to /1 on the last day of the month.
-                //
-                // Stretch mode (irregular-income users WITHOUT a monthly estimate)
-                // bypasses cycle math: daily figure = (wallet - locked) ÷ stretch_horizon_days.
-                // Wallet balance is fetched separately for stretch mode since this
-                // hook does not normally read it.
                 const totalLocked = potsData?.reduce((sum, p) => sum + p.amount_locked, 0) || 0;
+                // Wallet balance (manual_wallet_balance with legacy fallback);
+                // only the stretch-mode branch of deriveSafeToSpend reads it.
+                const rawManual = Number((profile as any)?.manual_wallet_balance);
+                const walletBalance = (!isNaN(rawManual) && rawManual !== 0)
+                    ? rawManual
+                    : (Number((profile as any)?.wallet_balance) || 0);
 
-                const stretch = shouldUseStretchMode(profile);
-                const horizon = Number((profile as any)?.stretch_horizon_days) || 30;
-
-                let safe: number;
-                if (stretch) {
-                    const { data: walletProfile } = await supabase
-                        .from('profiles')
-                        .select('manual_wallet_balance, wallet_balance')
-                        .eq('id', user.id)
-                        .single();
-                    const wallet = Number(walletProfile?.manual_wallet_balance ?? walletProfile?.wallet_balance ?? 0);
-                    safe = Math.max(0, (wallet - totalLocked) / Math.max(1, horizon));
-                } else {
-                    // UNIFIED with the dashboard (hooks/useDashboardData.ts): a
-                    // budget-based daily safe-to-spend. Previously this used
-                    // monthly_income and subtracted the full locked-pot + goal
-                    // STOCK, which collapsed safe-to-spend to £0 whenever
-                    // accumulated savings exceeded one month's income (pots are
-                    // funded over time from the balance, not this month's income).
-                    const monthlyBudget = Number((profile as any)?.monthly_budget) || 0;
-                    safe = calculateDailySafeToSpend(monthlyBudget, cycleSpent, todaySpending, payCycle.daysRemaining);
-                }
+                // THE single source of truth for daily safe-to-spend
+                // (lib/safeToSpend.ts) — identical to the dashboard
+                // (useDashboardData) and app/assistant/[id].tsx, so Atlas and the
+                // dashboard can never report a different figure.
+                const safe = deriveSafeToSpend({
+                    profile,
+                    transactions: transactions || [],
+                    totalLocked,
+                    walletBalance,
+                    now,
+                }).safeToSpend;
                 setSafeToSpend(safe);
 
                 // Cashflow Hub rollup — 60s cache. Used by Atlas to ground
