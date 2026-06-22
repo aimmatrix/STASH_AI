@@ -1,0 +1,60 @@
+import {
+    isCountableSpend,
+    isCountableIncome,
+    isInternalTransfer,
+} from '../lib/transactionFilters';
+
+describe('isCountableSpend', () => {
+    it('counts a normal negative expense', () => {
+        expect(isCountableSpend({ amount: -12.5, category: 'Food' })).toBe(true);
+    });
+
+    it('ignores positive amounts (income / refunds)', () => {
+        expect(isCountableSpend({ amount: 6, category: 'Split bill' })).toBe(false);
+        expect(isCountableSpend({ amount: 0, category: 'Food' })).toBe(false);
+    });
+
+    it('excludes internal transfers (pot / goal moves)', () => {
+        expect(isCountableSpend({ amount: -99.98, category: 'Manual Stash' })).toBe(false);
+        expect(isCountableSpend({ amount: -335, category: 'Goal' })).toBe(false);
+    });
+
+    // Regression: a downward "Manual Balance Adjustment" (EditWalletModal) must
+    // NOT count as spend, or it inflates cycle/monthly spend and zeroes
+    // safe-to-spend. Symmetric with isCountableIncome.
+    it('excludes manual balance Adjustment rows', () => {
+        expect(isCountableSpend({ amount: -5908.54, category: 'Adjustment' })).toBe(false);
+    });
+
+    it('handles string and nullish amounts safely', () => {
+        expect(isCountableSpend({ amount: '-10.00', category: 'Food' })).toBe(true);
+        expect(isCountableSpend({ amount: null, category: 'Food' })).toBe(false);
+        expect(isCountableSpend({ amount: undefined, category: 'Food' })).toBe(false);
+    });
+});
+
+describe('isCountableIncome', () => {
+    it('counts a normal positive income row', () => {
+        expect(isCountableIncome({ amount: 800, category: 'Income' })).toBe(true);
+    });
+
+    it('excludes Adjustment and internal transfers', () => {
+        expect(isCountableIncome({ amount: 5908.54, category: 'Adjustment' })).toBe(false);
+        expect(isCountableIncome({ amount: 99.98, category: 'Manual Stash' })).toBe(false);
+        expect(isCountableIncome({ amount: 335, category: 'Goal' })).toBe(false);
+    });
+
+    it('ignores negative amounts', () => {
+        expect(isCountableIncome({ amount: -10, category: 'Food' })).toBe(false);
+    });
+});
+
+describe('isInternalTransfer', () => {
+    it('flags Manual Stash and Goal only', () => {
+        expect(isInternalTransfer('Manual Stash')).toBe(true);
+        expect(isInternalTransfer('Goal')).toBe(true);
+        expect(isInternalTransfer('Adjustment')).toBe(false);
+        expect(isInternalTransfer('Food')).toBe(false);
+        expect(isInternalTransfer(null)).toBe(false);
+    });
+});

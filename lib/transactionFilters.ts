@@ -24,12 +24,20 @@ export function isInternalTransfer(category: string | null | undefined): boolean
     return INTERNAL_TRANSFER_CATEGORIES.has(category);
 }
 
-/** True when the row represents a real outflow (negative amount, not a transfer). */
+/** True when the row represents a real outflow (negative amount, not a transfer).
+ *
+ * 'Adjustment' rows are manual balance reconciliations (EditWalletModal), not
+ * real spending — the new wallet balance is already stored on the profile, so
+ * the row exists only to explain the shift in history. Counting a downward
+ * adjustment as spend inflates cycle/monthly spend and zeroes safe-to-spend.
+ * Excluded here to stay symmetric with isCountableIncome, which already skips
+ * 'Adjustment'. */
 export function isCountableSpend(
     tx: { amount: number | string | null | undefined; category?: string | null },
 ): boolean {
     const amt = Number(tx.amount);
     if (!Number.isFinite(amt) || amt >= 0) return false;
+    if (tx.category === 'Adjustment') return false;
     return !isInternalTransfer(tx.category ?? null);
 }
 
