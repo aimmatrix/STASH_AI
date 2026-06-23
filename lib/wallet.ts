@@ -21,6 +21,31 @@ export interface WalletOperationResult {
  * Fetch the current manual_wallet_balance for a user.
  * Falls back to wallet_balance if manual_wallet_balance hasn't been seeded yet.
  */
+/**
+ * Pure: derive the wallet balance from an already-fetched profile row.
+ *
+ * manual_wallet_balance is the source of truth whenever it has been set
+ * (including explicitly 0). Only fall back to legacy wallet_balance when
+ * manual_wallet_balance is NULL (user hasn't migrated yet).
+ *
+ * THE single rule for wallet derivation — use this everywhere instead of
+ * re-deriving inline, so the dashboard and the Atlas context builders never
+ * disagree (some previously treated an explicit 0 as "fall back to legacy").
+ */
+export function manualWalletFromProfile(
+    profile:
+        | { manual_wallet_balance?: number | string | null; wallet_balance?: number | string | null }
+        | null
+        | undefined,
+): number {
+    const rawManual = profile?.manual_wallet_balance;
+    if (rawManual !== null && rawManual !== undefined) {
+        const manual = Number(rawManual);
+        if (!isNaN(manual)) return manual;
+    }
+    return Number(profile?.wallet_balance) || 0;
+}
+
 export async function getManualWalletBalance(userId: string): Promise<number> {
     const { data, error } = await supabase
         .from('profiles')
@@ -30,15 +55,7 @@ export async function getManualWalletBalance(userId: string): Promise<number> {
 
     if (error || !data) return 0;
 
-    // Treat manual_wallet_balance as the source of truth whenever it has been
-    // set (including explicitly 0). Only fall back to legacy wallet_balance
-    // when manual_wallet_balance is NULL (user hasn't migrated yet).
-    if (data.manual_wallet_balance !== null && data.manual_wallet_balance !== undefined) {
-        const manual = Number(data.manual_wallet_balance);
-        if (!isNaN(manual)) return manual;
-    }
-
-    return Number(data.wallet_balance) || 0;
+    return manualWalletFromProfile(data);
 }
 
 /**

@@ -10,6 +10,7 @@ import { supabase } from '../lib/supabase';
 import { isCountableIncome, isCountableSpend } from '../lib/transactionFilters';
 import { calculateDailySafeToSpend, daysUntilPayday, getPayCycle } from '../utils/payCycle';
 import { deriveSafeToSpend } from '../lib/safeToSpend';
+import { manualWalletFromProfile } from '../lib/wallet';
 
 export interface DashboardData {
     monthlyIncome: number;
@@ -243,12 +244,7 @@ export function useDashboardData() {
             // Mirrors getManualWalletBalance(): manual_wallet_balance is the
             // source of truth when set (including an explicit 0); fall back to the
             // legacy wallet_balance column only when manual is null/undefined.
-            const rawManualWallet = (profile as any)?.manual_wallet_balance;
-            if (rawManualWallet !== null && rawManualWallet !== undefined && !isNaN(Number(rawManualWallet))) {
-                walletBalance = Number(rawManualWallet);
-            } else {
-                walletBalance = Number((profile as any)?.wallet_balance) || 0;
-            }
+            walletBalance = manualWalletFromProfile(profile);
 
             // ── One-time manual_wallet_balance sync ───────────────────
             // If manual_wallet_balance is 0 but transactions exist,

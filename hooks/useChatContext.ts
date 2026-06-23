@@ -6,6 +6,7 @@ import type { CashflowSummary } from './useCashflowSummary';
 import type { NetWorthResponse } from './useNetWorth';
 import { getPayCycle } from '../utils/payCycle';
 import { deriveSafeToSpend } from '../lib/safeToSpend';
+import { manualWalletFromProfile } from '../lib/wallet';
 import { hasIncomeEstimate, isIrregularFrequency } from '../utils/paydayLogic';
 
 /**
@@ -375,12 +376,9 @@ export function useChatContext(): ChatContext {
                 setTotalSpentThisMonth(monthSpent);
 
                 const totalLocked = potsData?.reduce((sum, p) => sum + p.amount_locked, 0) || 0;
-                // Wallet balance (manual_wallet_balance with legacy fallback);
-                // only the stretch-mode branch of deriveSafeToSpend reads it.
-                const rawManual = Number((profile as any)?.manual_wallet_balance);
-                const walletBalance = (!isNaN(rawManual) && rawManual !== 0)
-                    ? rawManual
-                    : (Number((profile as any)?.wallet_balance) || 0);
+                // Wallet balance (only the stretch-mode branch of
+                // deriveSafeToSpend reads it). Shared rule — see lib/wallet.ts.
+                const walletBalance = manualWalletFromProfile(profile);
 
                 // THE single source of truth for daily safe-to-spend
                 // (lib/safeToSpend.ts) — identical to the dashboard

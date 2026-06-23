@@ -33,6 +33,7 @@ import { PotBottomSheet } from '../../components/PotBottomSheet';
 import { supabase } from '../../lib/supabase';
 import { isCountableSpend } from '../../lib/transactionFilters';
 import { deriveSafeToSpend } from '../../lib/safeToSpend';
+import { manualWalletFromProfile } from '../../lib/wallet';
 import { getPayCycle } from '../../utils/payCycle';
 import { hasIncomeEstimate, isIrregularFrequency } from '../../utils/paydayLogic';
 import { ProPaywallModal } from '../../components/ProPaywallModal';
@@ -747,11 +748,8 @@ export default function Chat() {
                     const totalLocked = pots?.reduce((sum, p) => sum + p.amount_locked, 0) ?? 0;
                     const goalContributions = goals?.reduce((sum, g) => sum + g.current_amount, 0) ?? 0;
 
-                    // Wallet balance (manual_wallet_balance with legacy fallback)
-                    const rawManual = Number(profile?.manual_wallet_balance);
-                    const walletBalance = (!isNaN(rawManual) && rawManual !== 0)
-                        ? rawManual
-                        : (Number(profile?.wallet_balance) ?? 0);
+                    // Wallet balance — shared rule (see lib/wallet.ts).
+                    const walletBalance = manualWalletFromProfile(profile);
 
                     // Irregular-income flags surfaced to Atlas for framing only.
                     const income = profile?.monthly_income ?? 0;
