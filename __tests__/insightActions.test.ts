@@ -75,16 +75,17 @@ describe('resolveInsightAction', () => {
     ).toBe('open_auto_save');
   });
 
-  it('maps additive goal keyword (create) → open_goals', () => {
+  // 2026-06-24: goal insights no longer deep-link into /goals — they hand off to Atlas.
+  it('additive goal keyword (create) → ask_atlas (no Goals navigation)', () => {
     expect(
       resolveInsightAction({ action: 'Create a goal for your holiday' }).type,
-    ).toBe('open_goals');
+    ).toBe('ask_atlas');
   });
 
-  it('maps additive goal keyword (new goal) → open_goals', () => {
+  it('additive goal keyword (new goal) → ask_atlas (no Goals navigation)', () => {
     expect(
       resolveInsightAction({ action: 'Set a new goal for this year' }).type,
-    ).toBe('open_goals');
+    ).toBe('ask_atlas');
   });
 
   it('"Review goal funding strategy" → ask_atlas (not open_goals)', () => {
@@ -99,16 +100,30 @@ describe('resolveInsightAction', () => {
     ).toBe('ask_atlas');
   });
 
-  it('maps spending / budget keyword → open_spending', () => {
+  // 2026-06-24: spending/budget/category insights no longer deep-link into Pots (/spending) —
+  // they hand off to Atlas so it can analyse the spend in context.
+  it('spending / budget keyword → ask_atlas (no Pots navigation)', () => {
     expect(
       resolveInsightAction({ action: 'See your category spending breakdown' }).type,
-    ).toBe('open_spending');
+    ).toBe('ask_atlas');
   });
 
-  it('maps "merchant" in summary → open_spending', () => {
+  it('"merchant" in summary → ask_atlas (no Pots navigation)', () => {
     expect(
       resolveInsightAction({ summary: 'You spend more at this merchant than average.' }).type,
-    ).toBe('open_spending');
+    ).toBe('ask_atlas');
+  });
+
+  // Regression for the exact reported bug: an AI "Review flagged transaction" insight whose
+  // summary mentions a category/merchant must go to Atlas, NOT the Pots screen.
+  it('"Review flagged transaction" with category text → ask_atlas (not open_spending/Pots)', () => {
+    expect(
+      resolveInsightAction({
+        title: 'Review flagged transaction',
+        summary: 'A £42 charge at this merchant looks unusual for your Shopping category.',
+        action: 'Review flagged transaction',
+      }).type,
+    ).toBe('ask_atlas');
   });
 
   it('maps "Analyse food spending" → ask_atlas', () => {
@@ -155,20 +170,20 @@ describe('resolveInsightAction', () => {
     expect(result.label).toBe('Check your pot settings');
   });
 
-  it('falls back to DEFAULT_ACTION_LABEL[open_goals] when action is empty and additive goal', () => {
+  it('falls back to DEFAULT_ACTION_LABEL[ask_atlas] when action is empty (goal insight → Atlas)', () => {
     const result = resolveInsightAction({
       action: '',
       summary: 'You could create a new goal for savings.',
     });
-    expect(result.label).toBe(DEFAULT_ACTION_LABEL['open_goals']);
+    expect(result.label).toBe(DEFAULT_ACTION_LABEL['ask_atlas']);
   });
 
-  it('falls back to DEFAULT_ACTION_LABEL when action is null', () => {
+  it('falls back to DEFAULT_ACTION_LABEL[ask_atlas] when action is null (spending insight → Atlas)', () => {
     const result = resolveInsightAction({
       action: null,
       title: 'Overspend alert',
     });
-    expect(result.label).toBe(DEFAULT_ACTION_LABEL['open_spending']);
+    expect(result.label).toBe(DEFAULT_ACTION_LABEL['ask_atlas']);
   });
 
   // ── askSeed ─────────────────────────────────────────────────────────────────

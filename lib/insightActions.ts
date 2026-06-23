@@ -7,6 +7,11 @@
  * Added 2026-06-23 (Feature F: Aggregation-to-Action).
  * Updated 2026-06-23: category-specific Atlas seeds, open_audit_subscriptions action,
  *   goal routing narrowed to additive intents only.
+ * Updated 2026-06-24: spending (Pots) + goals navigation REMOVED from auto-classification.
+ *   The AI audit carousel must never deep-link into the Pots (/spending) or Goals screens;
+ *   spending/budget/category and goal insights now hand off to Atlas (ask_atlas) with a
+ *   category-specific seed so Atlas can analyse them in context. The open_spending/open_goals
+ *   action types still exist for explicit dispatch but no free-text insight resolves to them.
  */
 
 // ── Types ─────────────────────────────────────────────────────────────────────
@@ -89,9 +94,11 @@ const COMPLAINT_RE =
 const SUB_AUDIT_RE = /audit.*sub|sub.*audit|subscription audit/i;
 const SUBSCRIPTION_RE = /subscription|recurring|streaming|downgrade/i;
 const AUTO_SAVE_RE = /round[- ]?up|auto[- ]?save|pay ?day|pot\b/i;
-// Goal: additive intents only (create/set/add/new). Review/analyse falls through to ask_atlas.
-const GOALS_ADDITIVE_RE = /create.*goal|set.*goal|add.*saving|new.*goal/i;
-const SPENDING_RE = /overspend|budget|category|merchant|swap|spending breakdown|spending alert/i;
+// NOTE (2026-06-24): Spending (→ Pots /spending) and Goals navigation are intentionally
+// NOT classified here. Product decision: an audit-carousel insight must never deep-link the
+// user into the raw Pots or Goals screen. Spending/budget/category and goal insights instead
+// fall through to ask_atlas (the final fallback in resolveInsightAction), where buildAtlasSeed
+// hands Atlas a category-specific question so it can analyse the spend/goal in context.
 
 // ── Core resolver ─────────────────────────────────────────────────────────────
 
@@ -102,8 +109,8 @@ function classify(text: string): InsightActionType | null {
   if (SUB_AUDIT_RE.test(text)) return 'open_audit_subscriptions';
   if (SUBSCRIPTION_RE.test(text)) return 'open_subscriptions';
   if (AUTO_SAVE_RE.test(text)) return 'open_auto_save';
-  if (GOALS_ADDITIVE_RE.test(text)) return 'open_goals';
-  if (SPENDING_RE.test(text)) return 'open_spending';
+  // Goals & spending insights deliberately fall through to ask_atlas (see note above) so the
+  // carousel never navigates to the Goals or Pots (/spending) screen.
   return null;
 }
 
