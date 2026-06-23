@@ -20,12 +20,18 @@ interface CompareCardProps {
   stashPrice?: string | null;
   /** When true, reduce padding and font sizes for inline paywall use. */
   compact?: boolean;
+  /**
+   * When true, hide the internal "How STASH compares" title — used on the full
+   * compare screen, where the navigation header already provides that title and
+   * a second one would be redundant.
+   */
+  hideTitle?: boolean;
 }
 
 const CHECK = '✓';
 const DASH = '—';
 
-export function CompareCard({ stashPrice, compact = false }: CompareCardProps) {
+export function CompareCard({ stashPrice, compact = false, hideTitle = false }: CompareCardProps) {
   const rows = buildCompareRows(stashPrice ?? null);
 
   const colHeaders = [
@@ -36,9 +42,11 @@ export function CompareCard({ stashPrice, compact = false }: CompareCardProps) {
 
   return (
     <View style={[styles.card, compact && styles.cardCompact]}>
-      <Text style={[styles.cardTitle, compact && styles.cardTitleCompact]}>
-        {translateUiString('How STASH compares')}
-      </Text>
+      {!hideTitle && (
+        <Text style={[styles.cardTitle, compact && styles.cardTitleCompact]}>
+          {translateUiString('How STASH compares')}
+        </Text>
+      )}
 
       {/* Column headers */}
       <View style={styles.headerRow}>

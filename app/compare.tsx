@@ -84,7 +84,9 @@ export default function CompareScreen() {
         >
           <ArrowLeft size={22} color="#F9FAFB" />
         </Pressable>
-        <Text style={styles.headerTitle}>{translateUiString('Why STASH')}</Text>
+        <Text style={styles.headerTitle} numberOfLines={1}>
+          {translateUiString('How STASH compares')}
+        </Text>
         <View style={styles.backBtn} />
       </View>
 
@@ -95,8 +97,9 @@ export default function CompareScreen() {
         ]}
         showsVerticalScrollIndicator={false}
       >
-        {/* Comparison table + trust line */}
-        <CompareCard stashPrice={stashPrice} />
+        {/* Comparison table + trust line — title suppressed; the header above
+            already reads "How STASH compares". */}
+        <CompareCard stashPrice={stashPrice} hideTitle />
 
       {/* Student / invite CTA */}
       <View style={styles.inviteSection}>
