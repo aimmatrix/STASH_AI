@@ -20,6 +20,10 @@ import Animated, {
 } from 'react-native-reanimated';
 import Svg, { Circle, Defs, RadialGradient, Stop } from 'react-native-svg';
 import { Text } from './Text';
+import { Pressable } from './Pressable';
+import { resolveInsightAction } from '../lib/insightActions';
+import { useInsightAction } from '../hooks/useInsightAction';
+import { translateUiString } from '../lib/i18n/translationStore';
 import type { AIAudit, AIInsight, InsightSeverity } from '../lib/gemini_v2';
 
 const { width } = Dimensions.get('window');
@@ -142,8 +146,17 @@ const ScoreRing = memo(function ScoreRing({
 });
 
 // ── Insight card ─────────────────────────────────────────────────────────────
-const InsightCard = memo(function InsightCard({ item }: { item: AIInsight }) {
+const InsightCard = memo(function InsightCard({
+    item,
+    onAction,
+}: {
+    item: AIInsight;
+    onAction: (item: AIInsight) => void;
+}) {
     const sev = sevOf(item.severity);
+    const resolved = resolveInsightAction(item);
+    const actionLabel = translateUiString(item.action && item.action.trim() ? item.action.trim() : resolved.label);
+
     return (
         <View style={styles.cardOuter}>
             <View style={styles.card}>
@@ -164,12 +177,17 @@ const InsightCard = memo(function InsightCard({ item }: { item: AIInsight }) {
                     ) : null}
                     <Text style={styles.cardSummary} numberOfLines={4}>{item.summary}</Text>
 
-                    {item.action ? (
-                        <View style={styles.actionRow}>
-                            <Text style={[styles.actionArrow, { color: sev.color }]}>→</Text>
-                            <Text style={styles.actionText} numberOfLines={2}>{item.action}</Text>
-                        </View>
-                    ) : null}
+                    <Pressable
+                        style={styles.actionRow}
+                        onPress={() => onAction(item)}
+                        accessibilityRole="button"
+                        accessibilityLabel={actionLabel}
+                        hitSlop={6}
+                    >
+                        <Text style={[styles.actionArrow, { color: sev.color }]}>→</Text>
+                        <Text style={styles.actionText} numberOfLines={2}>{actionLabel}</Text>
+                        <Text style={[styles.actionChevron, { color: sev.color }]}>›</Text>
+                    </Pressable>
                 </View>
             </View>
         </View>
@@ -188,13 +206,25 @@ function AIAuditCarousel({ audit, audits }: AIAuditCarouselProps) {
     const score = audit?.score ?? null;
     const [currentIndex, setCurrentIndex] = useState(0);
 
+    const dispatch = useInsightAction();
+    const handleAction = useCallback(
+        (item: AIInsight) => {
+            const action = resolveInsightAction(item);
+            dispatch(action, 'audit_insight');
+        },
+        [dispatch],
+    );
+
     const onViewableItemsChanged = useRef(({ viewableItems }: any) => {
         if (viewableItems.length > 0 && viewableItems[0].index != null) {
             setCurrentIndex(viewableItems[0].index);
         }
     }).current;
     const viewabilityConfig = useRef({ itemVisiblePercentThreshold: 55 }).current;
-    const renderItem = useCallback(({ item }: { item: AIInsight }) => <InsightCard item={item} />, []);
+    const renderItem = useCallback(
+        ({ item }: { item: AIInsight }) => <InsightCard item={item} onAction={handleAction} />,
+        [handleAction],
+    );
 
     if (insights.length === 0 && score === null) return null;
 
@@ -322,6 +352,13 @@ const styles = StyleSheet.create({
         fontWeight: '600',
         fontFamily: 'Inter_600SemiBold',
         lineHeight: 19,
+    },
+    actionChevron: {
+        fontSize: 18,
+        fontWeight: '600',
+        fontFamily: 'Inter_600SemiBold',
+        lineHeight: 19,
+        opacity: 0.7,
     },
 
     // Dots

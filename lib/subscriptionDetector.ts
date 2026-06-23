@@ -35,6 +35,25 @@ export interface Subscription {
      * the user's display currency (every manually tracked row).
      */
     currency_code?: string | null;
+    // ── BNPL installment plan (subscriptions table) ──────────────────────────
+    /** True when this subscription is a finite Buy-Now-Pay-Later plan. */
+    is_bnpl?: boolean;
+    bnpl_provider?: string | null;
+    /** Total number of installments (n). */
+    bnpl_installment_count?: number | null;
+    /** Installments paid so far (0..n). Plan completes (is_active=false) at n. */
+    bnpl_installments_paid?: number;
+    /** Total cost of the plan; `amount` is the per-installment charge. */
+    bnpl_total_amount?: number | null;
+}
+
+/** Options for marking a confirmed subscription as a BNPL installment plan. */
+export interface ConfirmSubscriptionBnpl {
+    provider?: string | null;
+    /** Number of installments (must be >= 1). */
+    installmentCount: number;
+    /** Total cost across all installments. */
+    totalAmount: number;
 }
 
 export interface ConfirmSubscriptionTrial {
@@ -181,7 +200,8 @@ export async function confirmSubscription(
     billingDay: number,
     cycle: 'weekly' | 'biweekly' | 'monthly' | 'yearly',
     nextBillingDateOverride?: Date,
-    trial?: ConfirmSubscriptionTrial
+    trial?: ConfirmSubscriptionTrial,
+    bnpl?: ConfirmSubscriptionBnpl
 ): Promise<boolean> {
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return false;
@@ -194,6 +214,20 @@ export async function confirmSubscription(
     const nextBillingDate = trialActive
         ? trial!.trialEndDate!
         : (nextBillingDateOverride || getNextBillingDate(billingDay, cycle));
+
+    // BNPL: store the finite installment plan on the subscription itself so it
+    // shows progress in the subscriptions list and auto-removes (is_active=false)
+    // when the last installment is paid. `amount` is the per-installment charge.
+    const bnplCount = bnpl && bnpl.installmentCount > 0 ? Math.floor(bnpl.installmentCount) : null;
+    const bnplCols = bnplCount
+        ? {
+            is_bnpl: true,
+            bnpl_provider: bnpl!.provider?.trim() || null,
+            bnpl_installment_count: bnplCount,
+            bnpl_installments_paid: 0,
+            bnpl_total_amount: bnpl!.totalAmount > 0 ? bnpl!.totalAmount : amount * bnplCount,
+        }
+        : {};
 
     const { data: insertedData, error } = await supabase
         .from('subscriptions')
@@ -209,6 +243,7 @@ export async function confirmSubscription(
             is_active: true,
             is_free_trial: trialActive,
             trial_end_date: trialActive ? trial!.trialEndDate!.toISOString() : null,
+            ...bnplCols,
         })
         .select('id')
         .single();

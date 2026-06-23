@@ -1,8 +1,9 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { CheckCircle, RefreshCw, Scissors, ShieldAlert, Sparkles, Tag, Trash2 } from 'lucide-react-native';
+import { CheckCircle, ChevronRight, RefreshCw, Scissors, ShieldAlert, Sparkles, Tag, Trash2 } from 'lucide-react-native';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { detectDuplicateSubscriptions } from '../lib/duplicateSubscriptions';
-import { Alert, Animated, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Alert, Animated, ScrollView, StyleSheet, View } from 'react-native';
+import { Pressable } from './Pressable';
 import { Text } from './Text';
 import { formatMoney, formatMoneyAnyCurrency, type CurrencyCode } from '../constants/Currencies';
 import { useGoals } from '../hooks/useGoals';
@@ -12,6 +13,10 @@ import {
     SubscriptionAuditResult,
 } from '../lib/gemini_v2';
 import { getSubscriptionStatus } from '../lib/subscription';
+import { Analytics } from '../lib/analytics';
+import { useInsightAction } from '../hooks/useInsightAction';
+import { translateUiString } from '../lib/i18n/translationStore';
+import type { InsightAction } from '../lib/insightActions';
 import { isForeignCurrencyRow, monthlyAmountOf, monthlyTotalInDisplayCurrency } from '../lib/subscriptionMath';
 import { supabase } from '../lib/supabase';
 
@@ -35,6 +40,28 @@ export function SubscriptionAuditCard({ currencySymbol, currencyCode, refreshKey
     const scrollRef = useRef<ScrollView>(null);
     const { goals } = useGoals();
     const pulseAnim = useRef(new Animated.Value(0.3)).current;
+    const dispatchInsightAction = useInsightAction();
+
+    const handleItemAction = useCallback(
+        (item: SubscriptionAuditItem) => {
+            // Map verdict → action semantics.
+            // 'cut'           → cancel + refund check
+            // 'keep' | 'renegotiate' → cheaper alternative / worth-it check
+            const isCut = item.verdict === 'cut';
+            const askSeed = isCut
+                ? `Help me cancel my ${item.merchant} subscription and check if I'm owed a refund.`
+                : `Find me a cheaper alternative to ${item.merchant} and tell me if it's still worth it.`;
+            const label = isCut
+                ? translateUiString('Help me cancel this')
+                : translateUiString('Find a cheaper option');
+            const action: InsightAction = { type: 'ask_atlas', label, askSeed };
+            // Analytics: both the generic insight_action_tapped (via dispatchInsightAction)
+            // and the sub-audit-specific sub_audit_action_tapped.
+            Analytics.subAuditActionTapped({ suggestion: item.verdict });
+            dispatchInsightAction(action, 'subscription_audit');
+        },
+        [dispatchInsightAction],
+    );
 
     useEffect(() => {
         Animated.loop(
@@ -385,6 +412,23 @@ export function SubscriptionAuditCard({ currencySymbol, currencyCode, refreshKey
                                 </View>
                             </View>
                             <Text style={styles.subReason}>{item.reason}</Text>
+                            <Pressable
+                                style={styles.actionRow}
+                                onPress={() => handleItemAction(item)}
+                                accessibilityRole="button"
+                                accessibilityLabel={
+                                    item.verdict === 'cut'
+                                        ? `Help me cancel ${item.merchant}`
+                                        : `Find a cheaper option for ${item.merchant}`
+                                }
+                            >
+                                <Text style={styles.actionRowText}>
+                                    {item.verdict === 'cut'
+                                        ? translateUiString('Help me cancel this')
+                                        : translateUiString('Find a cheaper option')}
+                                </Text>
+                                <ChevronRight size={13} color="#10B981" />
+                            </Pressable>
                         </View>
                     );
                 }) : null}
@@ -577,6 +621,22 @@ const styles = StyleSheet.create({
         color: '#888',
         lineHeight: 18,
         fontFamily: 'Inter_400Regular',
+    },
+    actionRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'flex-end',
+        gap: 4,
+        marginTop: 4,
+        paddingTop: 6,
+        borderTopWidth: 1,
+        borderTopColor: '#1A1A1A',
+    },
+    actionRowText: {
+        fontSize: 12,
+        color: '#10B981',
+        fontFamily: 'Inter_600SemiBold',
+        letterSpacing: 0.2,
     },
     acceleratorCard: {
         backgroundColor: '#10B98110',

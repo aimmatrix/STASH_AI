@@ -1,6 +1,8 @@
 import { supabase } from './supabase';
 import { Subscription } from './subscriptionDetector';
 import { scheduleSubscriptionReminder } from './subscriptionNotifications';
+import { applyBnplPayment, catchUpBnpl, type BnplAdvance } from './bnpl';
+import { notifySubscriptionsChanged } from './subscriptionEvents';
 
 export interface BilledSubscription {
     id: string;
@@ -86,6 +88,38 @@ export async function processSubscriptionBilling(): Promise<BillingResult | null
         let totalDeducted = 0;
 
         for (const sub of dueSubs as Subscription[]) {
+            // --- BNPL installment plans: tracked, never wallet-billed ---
+            // Advance the installment counter for every due date that has passed
+            // (catch-up after the app was closed) and deactivate the plan once the
+            // final installment lands so it leaves the subscriptions list.
+            if (sub.is_bnpl && sub.bnpl_installment_count && sub.bnpl_installment_count > 0) {
+                const adv = catchUpBnpl(
+                    {
+                        paid: sub.bnpl_installments_paid ?? 0,
+                        count: sub.bnpl_installment_count,
+                        nextDueISO: sub.next_billing_date,
+                        cycle: sub.cycle,
+                        billingDay: sub.billing_day,
+                    },
+                    new Date().toISOString(),
+                );
+                if (adv.installmentsBilled > 0) {
+                    await supabase
+                        .from('subscriptions')
+                        .update({
+                            bnpl_installments_paid: adv.paid,
+                            next_billing_date: adv.nextBillingISO,
+                            is_active: adv.isActive,
+                        })
+                        .eq('id', sub.id);
+                    if (adv.isComplete) await cleanupBnplRecurringRow(user.id, sub.merchant);
+                    // Tell the subscriptions carousel to refetch so the advanced
+                    // progress (or a now-completed plan) shows without an app restart.
+                    notifySubscriptionsChanged();
+                }
+                continue;
+            }
+
             const amount = Number(sub.amount);
 
             // --- Idempotency: skip if already billed today ---
@@ -198,5 +232,61 @@ export async function advanceSubscriptionIfMatch(userId: string, merchantName: s
         if (__DEV__) console.log(`[SubBilling] Advanced ${match.merchant} next billing to ${nextDate.toDateString()}`);
     } catch (err) {
         if (__DEV__) console.warn('[SubBilling] advanceSubscriptionIfMatch error:', err);
+    }
+}
+
+/**
+ * Delete the loose `recurring_payments` BNPL shadow row (kept only for the
+ * obligations "BNPL" badge) once an installment plan completes, so the plan
+ * disappears from every surface — matched by name since there is no FK.
+ */
+async function cleanupBnplRecurringRow(userId: string, merchant: string): Promise<void> {
+    try {
+        await supabase
+            .from('recurring_payments')
+            .delete()
+            .eq('user_id', userId)
+            .eq('is_bnpl', true)
+            .eq('name', merchant);
+    } catch (err) {
+        if (__DEV__) console.warn('[SubBilling] cleanupBnplRecurringRow error:', err);
+    }
+}
+
+/**
+ * Manual "Mark paid": records ONE BNPL installment as paid, advances the due
+ * date, and — when the final installment is reached — deactivates the plan
+ * (is_active=false) and removes its obligations shadow row. Returns the new
+ * plan state so the caller can update UI optimistically, or null on failure.
+ */
+export async function markBnplInstallmentPaid(sub: Subscription): Promise<BnplAdvance | null> {
+    if (!sub.is_bnpl || !sub.bnpl_installment_count || sub.bnpl_installment_count <= 0) return null;
+    try {
+        const { data: { user } } = await supabase.auth.getUser();
+        if (!user) return null;
+
+        const adv = applyBnplPayment({
+            paid: sub.bnpl_installments_paid ?? 0,
+            count: sub.bnpl_installment_count,
+            nextDueISO: sub.next_billing_date,
+            cycle: sub.cycle,
+            billingDay: sub.billing_day,
+        });
+
+        const { error } = await supabase
+            .from('subscriptions')
+            .update({
+                bnpl_installments_paid: adv.paid,
+                next_billing_date: adv.nextBillingISO,
+                is_active: adv.isActive,
+            })
+            .eq('id', sub.id);
+        if (error) return null;
+
+        if (adv.isComplete) await cleanupBnplRecurringRow(user.id, sub.merchant);
+        return adv;
+    } catch (err) {
+        if (__DEV__) console.warn('[SubBilling] markBnplInstallmentPaid error:', err);
+        return null;
     }
 }

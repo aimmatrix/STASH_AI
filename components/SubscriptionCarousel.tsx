@@ -31,6 +31,8 @@ import { DEMO_SUBSCRIPTIONS, USE_DEMO_DATA } from '../lib/demoData';
 import { isForeignCurrencyRow, monthlyAmountOf } from '../lib/subscriptionMath';
 import { NUDGE_KEYS } from '../lib/featureNudges';
 import { confirmSubscription, Subscription } from '../lib/subscriptionDetector';
+import { markBnplInstallmentPaid } from '../lib/subscriptionBilling';
+import { bnplProgress, bnplCountLabel, formatBnplBadge } from '../lib/bnpl';
 import { notifySubscriptionsChanged, subscribeToSubscriptionChanges } from '../lib/subscriptionEvents';
 import {
     cancelFreeTrialEndingReminder,
@@ -89,11 +91,15 @@ const SubRow = React.memo(function SubRow({
     currencyCode,
     onEdit,
     onRemove,
+    onMarkPaid,
+    markingPaid,
 }: {
     sub: Subscription;
     currencyCode: string;
     onEdit: (sub: Subscription) => void;
     onRemove: (sub: Subscription) => void;
+    onMarkPaid: (sub: Subscription) => void;
+    markingPaid: boolean;
 }) {
     const IconComp = getCategoryIcon(sub.category);
     const daysUntil = getDaysUntil(sub.next_billing_date);
@@ -105,6 +111,17 @@ const SubRow = React.memo(function SubRow({
             : new Date(sub.next_billing_date).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
     const isUrgent = daysUntil > 0 && daysUntil <= 5;
 
+    // BNPL installment plan: render progress + a "Mark paid" action.
+    const isBnplPlan = !!(sub.is_bnpl && sub.bnpl_installment_count && sub.bnpl_installment_count > 0);
+    const progress = isBnplPlan
+        ? bnplProgress({
+            paid: sub.bnpl_installments_paid ?? 0,
+            count: sub.bnpl_installment_count!,
+            perInstallment: Number(sub.amount),
+            total: sub.bnpl_total_amount,
+        })
+        : null;
+
     return (
         <Pressable
             style={({ pressed }) => [
@@ -115,7 +132,7 @@ const SubRow = React.memo(function SubRow({
         >
             <View style={styles.subRowLeft}>
                 <View style={styles.subRowIcon}>
-                    <IconComp size={17} color="#10B981" />
+                    <IconComp size={17} color={isBnplPlan ? '#F59E0B' : '#10B981'} />
                 </View>
                 <View style={styles.subRowInfo}>
                     <Text style={styles.subRowName}>{sub.merchant}</Text>
@@ -134,6 +151,31 @@ const SubRow = React.memo(function SubRow({
                             </View>
                         )}
                     </View>
+                    {progress && (
+                        <View style={styles.bnplBlock}>
+                            <Text style={styles.bnplBadgeText}>
+                                {formatBnplBadge(sub.bnpl_provider)} · {bnplCountLabel(progress.paidCount, progress.totalCount)}
+                            </Text>
+                            <View style={styles.bnplProgressTrack}>
+                                <View style={[styles.bnplProgressFill, { width: `${Math.round(progress.fraction * 100)}%` }]} />
+                            </View>
+                            <View style={styles.bnplProgressFooter}>
+                                <Text style={styles.bnplPaidText}>
+                                    {formatMoneyAnyCurrency(progress.paidAmount, sub.currency_code || currencyCode)} of {formatMoneyAnyCurrency(progress.totalAmount, sub.currency_code || currencyCode)}
+                                </Text>
+                                <Pressable
+                                    style={({ pressed }) => [styles.markPaidBtn, (pressed || markingPaid) && { opacity: 0.6 }]}
+                                    onPress={(e) => { e.stopPropagation(); if (!markingPaid) onMarkPaid(sub); }}
+                                    disabled={markingPaid}
+                                    hitSlop={8}
+                                    accessibilityRole="button"
+                                    accessibilityLabel={`Mark a ${sub.merchant} payment as paid`}
+                                >
+                                    <Text style={styles.markPaidText}>{markingPaid ? '…' : 'Mark paid'}</Text>
+                                </Pressable>
+                            </View>
+                        </View>
+                    )}
                 </View>
             </View>
             <View style={styles.subRowRight}>
@@ -143,6 +185,7 @@ const SubRow = React.memo(function SubRow({
                         not the display one (₦9,900 must never show as £9,900). */}
                     {formatMoneyAnyCurrency(Number(sub.amount), sub.currency_code || currencyCode)}
                 </Text>
+                {isBnplPlan && <Text style={styles.subRowPerLabel}>/ payment</Text>}
                 <Pressable
                     style={({ pressed }) => [styles.inlineDeleteBtn, pressed && { opacity: 0.7 }]}
                     onPress={(e) => {
@@ -197,6 +240,8 @@ function SubscriptionCarouselBase({ currencySymbol, currencyCode, onUpdate, comp
     const [addSaving, setAddSaving] = useState(false);
     const [addIsBnpl, setAddIsBnpl] = useState(false);
     const [addBnplProvider, setAddBnplProvider] = useState('');
+    const [addBnplInstallments, setAddBnplInstallments] = useState('');
+    const [markingPaidId, setMarkingPaidId] = useState<string | null>(null);
 
     const fetchSubscriptions = useCallback(async () => {
         if (__DEV__ && USE_DEMO_DATA) {
@@ -275,6 +320,33 @@ function SubscriptionCarouselBase({ currencySymbol, currencyCode, onUpdate, comp
             ]
         );
     }, [onUpdate]);
+
+    // Manual "Mark paid" on a BNPL row: records one installment, advances the
+    // plan, and — on the final payment — removes it from the list entirely.
+    const handleMarkBnplPaid = useCallback(async (sub: Subscription) => {
+        if (markingPaidId) return;
+        setMarkingPaidId(sub.id);
+        try {
+            const adv = await markBnplInstallmentPaid(sub);
+            if (!adv) {
+                Alert.alert('Could not update', 'That payment could not be recorded. Please try again.');
+                return;
+            }
+            Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+            if (adv.isComplete) {
+                await cancelSubscriptionReminder(sub.id);
+                setSubscriptions(prev => prev.filter(s => s.id !== sub.id));
+            } else {
+                setSubscriptions(prev => prev.map(s => s.id === sub.id
+                    ? { ...s, bnpl_installments_paid: adv.paid, next_billing_date: adv.nextBillingISO }
+                    : s));
+            }
+            notifySubscriptionsChanged();
+            onUpdate?.();
+        } finally {
+            setMarkingPaidId(null);
+        }
+    }, [markingPaidId, onUpdate]);
 
     const handleOpenEdit = useCallback((sub: Subscription) => {
         setSelectedSub(sub);
@@ -388,6 +460,7 @@ function SubscriptionCarouselBase({ currencySymbol, currencyCode, onUpdate, comp
         setShowAddTrialDatePicker(false);
         setAddIsBnpl(false);
         setAddBnplProvider('');
+        setAddBnplInstallments('');
         setModalMode('add');
     };
 
@@ -409,6 +482,11 @@ function SubscriptionCarouselBase({ currencySymbol, currencyCode, onUpdate, comp
             Alert.alert('Error', 'The free-trial end date must be in the future');
             return;
         }
+        const bnplCount = addIsBnpl ? parseInt(addBnplInstallments, 10) : 0;
+        if (addIsBnpl && (!Number.isFinite(bnplCount) || bnplCount < 1)) {
+            Alert.alert('How many payments?', 'Enter the number of installments for this Buy Now, Pay Later plan.');
+            return;
+        }
 
         setAddSaving(true);
         const success = await confirmSubscription(
@@ -420,7 +498,14 @@ function SubscriptionCarouselBase({ currencySymbol, currencyCode, onUpdate, comp
             addIsFreeTrial ? addTrialEndDate : addNextDate,
             addIsFreeTrial
                 ? { isFreeTrial: true, trialEndDate: addTrialEndDate }
-                : { isFreeTrial: false, trialEndDate: null }
+                : { isFreeTrial: false, trialEndDate: null },
+            addIsBnpl && bnplCount >= 1
+                ? {
+                    provider: addBnplProvider.trim() || null,
+                    installmentCount: bnplCount,
+                    totalAmount: Math.round(amount * bnplCount * 100) / 100,
+                }
+                : undefined
         );
         if (success) {
             await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
@@ -578,6 +663,8 @@ function SubscriptionCarouselBase({ currencySymbol, currencyCode, onUpdate, comp
                                         currencyCode={currencyCode}
                                         onEdit={handleOpenEdit}
                                         onRemove={handleRemove}
+                                        onMarkPaid={handleMarkBnplPaid}
+                                        markingPaid={markingPaidId === item.id}
                                     />
                                 )}
                                 style={styles.sheetScroll}
@@ -987,16 +1074,46 @@ function SubscriptionCarouselBase({ currencySymbol, currencyCode, onUpdate, comp
                                         />
                                     </View>
                                     {addIsBnpl && (
-                                        <TextInput
-                                            style={styles.addInput}
-                                            placeholder={translateUiString('BNPL provider (optional)')}
-                                            placeholderTextColor="#555555"
-                                            value={addBnplProvider}
-                                            onChangeText={setAddBnplProvider}
-                                            returnKeyType="done"
-                                            inputAccessoryViewID={INPUT_ACCESSORY_ID}
-                                            maxLength={40}
-                                        />
+                                        <>
+                                            <TextInput
+                                                style={styles.addInput}
+                                                placeholder={translateUiString('BNPL provider (optional)')}
+                                                placeholderTextColor="#555555"
+                                                value={addBnplProvider}
+                                                onChangeText={setAddBnplProvider}
+                                                returnKeyType="next"
+                                                inputAccessoryViewID={INPUT_ACCESSORY_ID}
+                                                maxLength={40}
+                                            />
+                                            <TextInput
+                                                style={[styles.addInput, { marginTop: 8 }]}
+                                                placeholder={translateUiString('Number of payments (e.g. 4)')}
+                                                placeholderTextColor="#555555"
+                                                value={addBnplInstallments}
+                                                onChangeText={(t) => setAddBnplInstallments(t.replace(/[^0-9]/g, ''))}
+                                                keyboardType="number-pad"
+                                                returnKeyType="done"
+                                                inputAccessoryViewID={INPUT_ACCESSORY_ID}
+                                                maxLength={3}
+                                            />
+                                            {(() => {
+                                                const count = parseInt(addBnplInstallments, 10);
+                                                const per = parseMoneyInput(addAmount);
+                                                if (!Number.isFinite(count) || count < 1 || !Number.isFinite(per) || per <= 0) {
+                                                    return (
+                                                        <Text style={styles.trialHint}>
+                                                            {translateUiString('We track each installment and remove this once the plan is paid off.')}
+                                                        </Text>
+                                                    );
+                                                }
+                                                const total = Math.round(per * count * 100) / 100;
+                                                return (
+                                                    <Text style={styles.bnplTotalText}>
+                                                        {count} × {currencySymbol}{per.toFixed(2)} = {currencySymbol}{total.toFixed(2)} {translateUiString('total')}
+                                                    </Text>
+                                                );
+                                            })()}
+                                        </>
                                     )}
                                 </View>
 
@@ -1291,6 +1408,65 @@ const styles = StyleSheet.create({
         fontSize: 15,
         fontWeight: '700',
         fontFamily: 'Inter_700Bold',
+    },
+    subRowPerLabel: {
+        color: '#6B7280',
+        fontSize: 10,
+        fontFamily: 'Inter_400Regular',
+        marginTop: 1,
+    },
+    bnplBlock: {
+        marginTop: 8,
+        gap: 5,
+    },
+    bnplBadgeText: {
+        color: '#F59E0B',
+        fontSize: 11,
+        fontWeight: '600',
+        fontFamily: 'Inter_600SemiBold',
+    },
+    bnplProgressTrack: {
+        height: 5,
+        borderRadius: 3,
+        backgroundColor: 'rgba(245, 158, 11, 0.15)',
+        overflow: 'hidden',
+    },
+    bnplProgressFill: {
+        height: 5,
+        borderRadius: 3,
+        backgroundColor: '#F59E0B',
+    },
+    bnplProgressFooter: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+    },
+    bnplPaidText: {
+        color: '#9CA3AF',
+        fontSize: 11,
+        fontFamily: 'Inter_400Regular',
+        flexShrink: 1,
+    },
+    markPaidBtn: {
+        paddingHorizontal: 10,
+        paddingVertical: 5,
+        borderRadius: 7,
+        backgroundColor: 'rgba(245, 158, 11, 0.14)',
+        borderWidth: 1,
+        borderColor: 'rgba(245, 158, 11, 0.35)',
+        marginLeft: 8,
+    },
+    markPaidText: {
+        color: '#F59E0B',
+        fontSize: 11,
+        fontWeight: '700',
+        fontFamily: 'Inter_600SemiBold',
+    },
+    bnplTotalText: {
+        fontSize: 13,
+        color: '#F59E0B',
+        fontFamily: 'Inter_600SemiBold',
+        marginTop: 8,
     },
     inlineDeleteBtn: {
         padding: 7,

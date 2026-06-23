@@ -13,6 +13,9 @@ import { NUDGE_KEYS } from '../lib/featureNudges';
 import { parseMoneyInput } from '../lib/parseMoneyInput';
 import { confirmSubscription } from '../lib/subscriptionDetector';
 import { notifySubscriptionsChanged } from '../lib/subscriptionEvents';
+import { Analytics } from '../lib/analytics';
+import { translateUiString } from '../lib/i18n/translationStore';
+import { supabase } from '../lib/supabase';
 import { invalidate, buildKey } from '../lib/cache/persistentCache';
 import { FeatureNudgeCard } from './FeatureNudgeCard';
 import { SiriShortcutSetupSheet } from './SiriShortcutSetupSheet';
@@ -47,6 +50,9 @@ export function QuickSubscriptionModal({ visible, onClose }: QuickSubscriptionMo
     const [category, setCategory] = useState('Subscriptions');
     const [cycle, setCycle] = useState<'weekly' | 'biweekly' | 'monthly' | 'yearly'>('monthly');
     const [isFreeTrial, setIsFreeTrial] = useState(false);
+    const [isBnpl, setIsBnpl] = useState(false);
+    const [bnplProvider, setBnplProvider] = useState('');
+    const [bnplInstallments, setBnplInstallments] = useState('');
     const [trialEndDate, setTrialEndDate] = useState<Date>(() => {
         // Default trial end: 7 days from now (most common free-trial length).
         const d = new Date();
@@ -65,6 +71,9 @@ export function QuickSubscriptionModal({ visible, onClose }: QuickSubscriptionMo
             setCategory('Subscriptions');
             setCycle('monthly');
             setIsFreeTrial(false);
+            setIsBnpl(false);
+            setBnplProvider('');
+            setBnplInstallments('');
             setShowDatePicker(false);
             const fresh = new Date();
             fresh.setDate(fresh.getDate() + 7);
@@ -91,6 +100,11 @@ export function QuickSubscriptionModal({ visible, onClose }: QuickSubscriptionMo
         }
         if (isFreeTrial && trialEndDate.getTime() <= Date.now()) {
             Alert.alert('Invalid Trial Date', 'The free-trial end date must be in the future.');
+            return;
+        }
+        const bnplCount = isBnpl ? parseInt(bnplInstallments, 10) : 0;
+        if (isBnpl && (!Number.isFinite(bnplCount) || bnplCount < 1)) {
+            Alert.alert('How many payments?', 'Enter the number of installments for this Buy Now, Pay Later plan.');
             return;
         }
         if (!user) return;
@@ -120,7 +134,15 @@ export function QuickSubscriptionModal({ visible, onClose }: QuickSubscriptionMo
                 isFreeTrial ? trialEndDate : undefined,
                 isFreeTrial
                     ? { isFreeTrial: true, trialEndDate }
-                    : { isFreeTrial: false, trialEndDate: null }
+                    : { isFreeTrial: false, trialEndDate: null },
+                isBnpl && bnplCount >= 1
+                    ? {
+                        provider: bnplProvider.trim() || null,
+                        installmentCount: bnplCount,
+                        // `amount` is the per-installment charge → total spreads over the plan.
+                        totalAmount: Math.round(snapshot.amountValue * bnplCount * 100) / 100,
+                    }
+                    : undefined
             );
 
             if (!ok) {
@@ -132,6 +154,27 @@ export function QuickSubscriptionModal({ visible, onClose }: QuickSubscriptionMo
             }
             // Re-emit so any listeners that mounted after handleClose still get it.
             notifySubscriptionsChanged();
+
+            // Write BNPL flag to recurring_payments (billing tracker).
+            if (isBnpl) {
+                const nextDueDate = isFreeTrial ? trialEndDate : anchorDate;
+                const nextDueDateIso = nextDueDate.toISOString().slice(0, 10);
+                try {
+                    await supabase.from('recurring_payments').insert({
+                        user_id: user.id,
+                        name: snapshot.merchant,
+                        amount: snapshot.amountValue,
+                        frequency: cycle,
+                        next_due_date: nextDueDateIso,
+                        source: 'manual',
+                        is_bnpl: true,
+                        bnpl_provider: bnplProvider.trim() || null,
+                    });
+                } catch {
+                    // Best-effort — BNPL metadata write failure does not block the main save.
+                }
+                Analytics.bnplMarked({ provider: bnplProvider.trim() || null });
+            }
         } catch {
             Alert.alert(
                 "Couldn't save subscription",
@@ -317,6 +360,69 @@ export function QuickSubscriptionModal({ visible, onClose }: QuickSubscriptionMo
                                     </View>
                                 )}
                             </>
+                        )}
+                    </View>
+
+                    {/* BNPL toggle */}
+                    <View style={styles.trialCard}>
+                        <View style={styles.trialHeader}>
+                            <View style={styles.trialHeaderLeft}>
+                                <CreditCard color="#F59E0B" size={18} />
+                                <View style={{ flex: 1 }}>
+                                    <Text style={styles.trialTitle}>{translateUiString('Buy Now, Pay Later')}</Text>
+                                    <Text style={styles.trialHint}>
+                                        Klarna, Clearpay, Paidy, etc.
+                                    </Text>
+                                </View>
+                            </View>
+                            <Switch
+                                value={isBnpl}
+                                onValueChange={setIsBnpl}
+                                trackColor={{ false: '#374151', true: '#F59E0B' }}
+                                thumbColor={Platform.OS === 'android' ? (isBnpl ? '#FFFFFF' : '#9CA3AF') : undefined}
+                            />
+                        </View>
+                        {isBnpl && (
+                            <View style={styles.bnplProviderRow}>
+                                <TextInput
+                                    style={styles.input}
+                                    placeholder={translateUiString('BNPL provider (optional)')}
+                                    placeholderTextColor="#555555"
+                                    value={bnplProvider}
+                                    onChangeText={setBnplProvider}
+                                    returnKeyType="next"
+                                    inputAccessoryViewID={INPUT_ACCESSORY_ID}
+                                    maxLength={40}
+                                />
+                                <TextInput
+                                    style={[styles.input, { marginTop: 8 }]}
+                                    placeholder={translateUiString('Number of payments (e.g. 4)')}
+                                    placeholderTextColor="#555555"
+                                    value={bnplInstallments}
+                                    onChangeText={(t) => setBnplInstallments(t.replace(/[^0-9]/g, ''))}
+                                    keyboardType="number-pad"
+                                    returnKeyType="done"
+                                    inputAccessoryViewID={INPUT_ACCESSORY_ID}
+                                    maxLength={3}
+                                />
+                                {(() => {
+                                    const count = parseInt(bnplInstallments, 10);
+                                    const per = parseMoneyInput(amount);
+                                    if (!Number.isFinite(count) || count < 1 || !Number.isFinite(per) || per <= 0) {
+                                        return (
+                                            <Text style={styles.trialHint}>
+                                                {translateUiString('We track each installment and remove this once the plan is paid off.')}
+                                            </Text>
+                                        );
+                                    }
+                                    const total = Math.round(per * count * 100) / 100;
+                                    return (
+                                        <Text style={styles.bnplTotalText}>
+                                            {count} × {currencySymbol}{per.toFixed(2)} = {currencySymbol}{total.toFixed(2)} {translateUiString('total')}
+                                        </Text>
+                                    );
+                                })()}
+                            </View>
                         )}
                     </View>
 
@@ -512,6 +618,12 @@ const styles = StyleSheet.create({
         fontFamily: 'Inter_400Regular',
         marginTop: 2,
     },
+    bnplTotalText: {
+        fontSize: 13,
+        color: '#F59E0B',
+        fontFamily: 'Inter_600SemiBold',
+        marginTop: 8,
+    },
     datePickerBtn: {
         flexDirection: 'row',
         alignItems: 'center',
@@ -532,6 +644,9 @@ const styles = StyleSheet.create({
         backgroundColor: '#1A2332',
         borderRadius: 12,
         overflow: 'hidden',
+    },
+    bnplProviderRow: {
+        marginTop: 10,
     },
     saveBtn: {
         backgroundColor: '#10B981',
