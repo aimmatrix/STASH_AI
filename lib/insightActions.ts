@@ -54,6 +54,17 @@ const SPENDING_RE = /overspend|spending|budget|category|merchant|swap/i;
 
 // ── Core resolver ─────────────────────────────────────────────────────────────
 
+/** Match routing keywords against one piece of text (priority order). */
+function classify(text: string): InsightActionType | null {
+  if (!text) return null;
+  if (COMPLAINT_RE.test(text)) return 'draft_complaint';
+  if (SUBSCRIPTION_RE.test(text)) return 'open_subscriptions';
+  if (AUTO_SAVE_RE.test(text)) return 'open_auto_save';
+  if (GOALS_RE.test(text)) return 'open_goals';
+  if (SPENDING_RE.test(text)) return 'open_spending';
+  return null;
+}
+
 /**
  * Deterministically resolves an insight to an in-app action.
  * Pure function — side-effect free.
@@ -64,21 +75,13 @@ export function resolveInsightAction(input: InsightActionInput): InsightAction {
     .join(' ')
     .toLowerCase();
 
-  let type: InsightActionType;
-
-  if (COMPLAINT_RE.test(haystack)) {
-    type = 'draft_complaint';
-  } else if (SUBSCRIPTION_RE.test(haystack)) {
-    type = 'open_subscriptions';
-  } else if (AUTO_SAVE_RE.test(haystack)) {
-    type = 'open_auto_save';
-  } else if (GOALS_RE.test(haystack)) {
-    type = 'open_goals';
-  } else if (SPENDING_RE.test(haystack)) {
-    type = 'open_spending';
-  } else {
-    type = 'ask_atlas';
-  }
+  // The action text is the explicit CTA the user reads and taps, so let it drive
+  // routing first; only fall back to the broader insight text when the action has
+  // no routing keyword. Prevents an incidental summary keyword from hijacking a
+  // clearly-labelled action (e.g. "Review goal funding strategy" -> goals, not a
+  // complaint just because the summary happened to mention a refund).
+  const type: InsightActionType =
+    classify((input.action ?? '').toLowerCase()) ?? classify(haystack) ?? 'ask_atlas';
 
   // Use the insight's own action text as label when available; fall back to default.
   const label =
