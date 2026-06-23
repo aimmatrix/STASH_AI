@@ -12,6 +12,7 @@ import {
     isPushSendableHour,
     PUSH_TOUCHES,
     EMAIL_TOUCHES,
+    INACTIVITY_TOUCHES,
     type CohortUser,
 } from '../supabase/functions/_shared/lifecycleTouches';
 
@@ -26,6 +27,7 @@ const baseUser: CohortUser = {
     has_push: true,
     activated: false,
     account_age_hours: 1,
+    days_inactive: 0,
 };
 
 const at = (overrides: Partial<CohortUser>): CohortUser => ({ ...baseUser, ...overrides });
@@ -77,6 +79,53 @@ describe('selectDueTouches — push windows', () => {
     it('suppresses already-sent touches', () => {
         const u = at({ account_age_hours: 12 });
         expect(keys(selectDueTouches(u, { channel: 'push', nowUtcHour: DAY, sentKeys: new Set(['d0_intro', 'd0_solon']) }))).toEqual([]);
+    });
+});
+
+describe('selectDueTouches — inactivity win-back ladder', () => {
+    const DAY = 10; // a daytime UTC hour
+    // An established (40-day-old) account, dormant by `days_inactive`.
+    const dormant = (daysInactive: number) =>
+        at({ account_age_hours: 40 * 24, days_inactive: daysInactive });
+
+    it('is OFF by default — no inactivity touch unless includeInactivity is set', () => {
+        expect(keys(selectDueTouches(dormant(3), { channel: 'push', nowUtcHour: DAY }))).toEqual([]);
+        expect(keys(selectDueTouches(dormant(3), { channel: 'push', nowUtcHour: DAY, includeInactivity: true }))).toEqual(['inactive_2d']);
+    });
+
+    it('walks the 2d → 7d → 21d ladder as dormancy deepens (bands are exclusive)', () => {
+        const opts = { channel: 'push' as const, nowUtcHour: DAY, includeInactivity: true };
+        expect(keys(selectDueTouches(dormant(2), opts))).toEqual(['inactive_2d']);
+        expect(keys(selectDueTouches(dormant(6.9), opts))).toEqual(['inactive_2d']);
+        expect(keys(selectDueTouches(dormant(7), opts))).toEqual(['inactive_7d']);
+        expect(keys(selectDueTouches(dormant(20), opts))).toEqual(['inactive_7d']);
+        expect(keys(selectDueTouches(dormant(21), opts))).toEqual(['inactive_21d']);
+        expect(keys(selectDueTouches(dormant(119), opts))).toEqual(['inactive_21d']);
+    });
+
+    it('does not fire below 2 days idle or past the 120-day ceiling', () => {
+        const opts = { channel: 'push' as const, nowUtcHour: DAY, includeInactivity: true };
+        expect(keys(selectDueTouches(dormant(1.9), opts))).toEqual([]);
+        expect(keys(selectDueTouches(dormant(200), opts))).toEqual([]);
+    });
+
+    it('never overlaps onboarding — a still-onboarding dormant user gets the onboarding touch, not the ladder', () => {
+        // 10-day-old account (240h) below the 18-day inactivity floor, dormant 3d.
+        // It should ONLY match its onboarding window (d8_winback), never inactive_2d.
+        const onboardingAge = at({ account_age_hours: 240, days_inactive: 3 });
+        expect(keys(selectDueTouches(onboardingAge, { channel: 'push', nowUtcHour: DAY, includeInactivity: true }))).toEqual(['d8_winback']);
+    });
+
+    it('suppresses an already-sent rung (re-arm happens server-side on re-activation)', () => {
+        expect(keys(selectDueTouches(dormant(3), { channel: 'push', nowUtcHour: DAY, includeInactivity: true, sentKeys: ['inactive_2d'] }))).toEqual([]);
+    });
+
+    it('still respects the daytime UTC gate', () => {
+        expect(keys(selectDueTouches(dormant(3), { channel: 'push', nowUtcHour: 3, includeInactivity: true }))).toEqual([]);
+    });
+
+    it('is push-only — never surfaces on the email channel', () => {
+        expect(keys(selectDueTouches(dormant(3), { channel: 'email' }))).toEqual([]);
     });
 });
 
@@ -160,11 +209,25 @@ describe('copy', () => {
 
 describe('catalog integrity', () => {
     it('every push touch has copy and a target', () => {
-        for (const t of PUSH_TOUCHES) {
+        for (const t of [...PUSH_TOUCHES, ...INACTIVITY_TOUCHES]) {
             const copy = getPushCopy(t.key, 'en', baseUser);
             expect(copy.title.length).toBeGreaterThan(0);
             expect(copy.body.length).toBeGreaterThan(0);
             expect(t.target).toBeTruthy();
+        }
+    });
+
+    it('localizes every inactivity rung for all supported locales (no English fallback)', () => {
+        for (const t of INACTIVITY_TOUCHES) {
+            const en = getPushCopy(t.key, 'en', baseUser);
+            expect(en.title.length).toBeGreaterThan(0);
+            expect(en.body.length).toBeGreaterThan(0);
+            for (const lang of ['es', 'fr', 'de', 'it', 'nl', 'tr', 'ar']) {
+                const loc = getPushCopy(t.key, lang, baseUser);
+                expect(loc.title.length).toBeGreaterThan(0);
+                expect(loc.body.length).toBeGreaterThan(0);
+                expect(loc.title).not.toBe(en.title);
+            }
         }
     });
 

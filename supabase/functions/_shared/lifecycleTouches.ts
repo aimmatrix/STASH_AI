@@ -44,6 +44,14 @@ export interface LifecycleTouch {
     requires?: TouchRequirement[];
     /** Push-only: deep-link target for the tap. */
     target?: LifecycleTarget;
+    /**
+     * Inactivity touches only — inclusive lower bound on days since last app
+     * open. When set, the touch is ALSO gated on days_inactive ∈
+     * [minInactiveDays, maxInactiveDays). Onboarding touches leave these unset.
+     */
+    minInactiveDays?: number;
+    /** Exclusive upper bound on days_inactive (defaults to +∞). */
+    maxInactiveDays?: number;
 }
 
 /** Cohort row returned by the get_lifecycle_cohort() SQL function. */
@@ -58,6 +66,12 @@ export interface CohortUser {
     has_push: boolean;
     activated: boolean;
     account_age_hours: number;
+    /**
+     * Whole + fractional days since the user last opened the app (from
+     * profiles.last_active_at, falling back to created_at). Drives the inactivity
+     * win-back ladder. 0 for a brand-new / currently-active user.
+     */
+    days_inactive: number;
 }
 
 // ─── Touch catalog ──────────────────────────────────────────────────────────
@@ -80,6 +94,30 @@ export const PUSH_TOUCHES: LifecycleTouch[] = [
     { key: 'd6_checkin', channel: 'push', minAgeHours: 132, maxAgeHours: 168, target: 'weekly' },
     // D8–D14 — dormant win-back.
     { key: 'd8_winback', channel: 'push', minAgeHours: 192, maxAgeHours: 360, target: 'atlas' },
+];
+
+// ─── Inactivity win-back ladder (days_inactive-keyed) ────────────────────────
+// "Don't give up on your budget" re-engagement nudges for ESTABLISHED users who
+// have gone quiet. Unlike PUSH_TOUCHES (keyed on account age), these key on
+// days_inactive. They are GATED: selectDueTouches only considers them when
+// opts.includeInactivity is true (the edge fn passes its INACTIVITY_PUSH_ENABLED
+// env), and the cohort SQL only returns dormant users when p_include_dormant.
+//
+//   • Account-age FLOOR of 18 days (432h) — the onboarding drip covers age < 18d,
+//     so the two never overlap and a still-onboarding user is never double-served.
+//   • Bands are mutually EXCLUSIVE, so at most one rung is ever due for a user.
+//   • The 21d rung stops at 120 days (matches the cohort's dormancy ceiling) so
+//     long-churned accounts aren't pinged forever.
+//   • Re-arms PER EPISODE: the trg_clear_inactivity_claims trigger wipes these
+//     claims when the user re-opens the app, so a later lapse fires the ladder
+//     again (lifecycle_messages dedupe alone would fire it once per lifetime).
+const INACTIVITY_AGE_FLOOR_HOURS = 18 * 24; // 432 — strictly after onboarding
+const INACTIVITY_AGE_CEILING_HOURS = 100 * 365 * 24; // effectively +∞ on age
+
+export const INACTIVITY_TOUCHES: LifecycleTouch[] = [
+    { key: 'inactive_2d', channel: 'push', minAgeHours: INACTIVITY_AGE_FLOOR_HOURS, maxAgeHours: INACTIVITY_AGE_CEILING_HOURS, minInactiveDays: 2, maxInactiveDays: 7, target: 'dashboard' },
+    { key: 'inactive_7d', channel: 'push', minAgeHours: INACTIVITY_AGE_FLOOR_HOURS, maxAgeHours: INACTIVITY_AGE_CEILING_HOURS, minInactiveDays: 7, maxInactiveDays: 21, target: 'dashboard' },
+    { key: 'inactive_21d', channel: 'push', minAgeHours: INACTIVITY_AGE_FLOOR_HOURS, maxAgeHours: INACTIVITY_AGE_CEILING_HOURS, minInactiveDays: 21, maxInactiveDays: 120, target: 'audit' },
 ];
 
 export const EMAIL_TOUCHES: LifecycleTouch[] = [
@@ -112,6 +150,16 @@ function inWindow(touch: LifecycleTouch, ageHours: number): boolean {
     return ageHours >= touch.minAgeHours && ageHours < touch.maxAgeHours;
 }
 
+/**
+ * Inactivity gate. Onboarding touches (no minInactiveDays) always pass; an
+ * inactivity touch passes only when days_inactive is inside its exclusive band.
+ */
+function inInactivityBand(touch: LifecycleTouch, daysInactive: number): boolean {
+    if (touch.minInactiveDays === undefined) return true;
+    const max = touch.maxInactiveDays ?? Infinity;
+    return daysInactive >= touch.minInactiveDays && daysInactive < max;
+}
+
 export interface SelectOptions {
     channel: LifecycleChannel;
     /** Touch keys already recorded as sent for this user+channel. */
@@ -122,6 +170,12 @@ export interface SelectOptions {
      * ignored for email (email is hour-insensitive).
      */
     nowUtcHour?: number;
+    /**
+     * Push only — include the inactivity win-back ladder (INACTIVITY_TOUCHES) in
+     * the candidate set. The edge fn passes its INACTIVITY_PUSH_ENABLED flag.
+     * Default false keeps the onboarding-only behaviour unchanged.
+     */
+    includeInactivity?: boolean;
 }
 
 /** Daytime gate for push: 08:00–20:59 UTC covers UK/EU daytime. */
@@ -150,10 +204,13 @@ export function selectDueTouches(user: CohortUser, opts: SelectOptions): Lifecyc
         return [];
     }
 
-    const catalog = opts.channel === 'push' ? PUSH_TOUCHES : EMAIL_TOUCHES;
+    const catalog = opts.channel === 'push'
+        ? (opts.includeInactivity ? [...PUSH_TOUCHES, ...INACTIVITY_TOUCHES] : PUSH_TOUCHES)
+        : EMAIL_TOUCHES;
     return catalog.filter((touch) =>
         !sent.has(touch.key) &&
         inWindow(touch, user.account_age_hours) &&
+        inInactivityBand(touch, user.days_inactive) &&
         meetsRequirements(touch, user)
     );
 }
@@ -209,6 +266,19 @@ const PUSH_COPY_EN: Record<string, PushCopy> = {
     d8_winback: {
         title: 'Atlas spotted a couple of things',
         body: "It's been a few days. Atlas looked over your spending — come see what it found.",
+    },
+    // Inactivity win-back ladder (gated behind INACTIVITY_PUSH_ENABLED).
+    inactive_2d: {
+        title: "Don't give up on your budget",
+        body: "You've got this. A 30-second check-in keeps your money on track — pick up right where you left off.",
+    },
+    inactive_7d: {
+        title: 'Your money team is still here',
+        body: "It's been a week — no judgement. One tap and Atlas helps you pick things back up.",
+    },
+    inactive_21d: {
+        title: "Your budget's waiting for you",
+        body: "It's been a few weeks. Atlas looked over your spending — come see where you stand and start fresh.",
     },
 };
 
@@ -394,6 +464,54 @@ const EMAIL_COPY: EmailCatalog = { en: EMAIL_COPY_EN };
 for (const [lang, cat] of Object.entries(LOCALIZED)) {
     PUSH_COPY[lang] = cat.push;
     EMAIL_COPY[lang] = cat.email;
+}
+
+// ─── Localized inactivity win-back copy (added 2026-06-22) ───────────────────
+// Kept in a separate blob (rather than editing the 2026-06-15 LOCALIZED JSON) so
+// the original onboarding translations stay untouched. Merged onto each locale's
+// push catalog below. English (PUSH_COPY_EN above) stays authoritative; any
+// locale/key missing here falls back to English per-key. "Atlas" stays Latin in
+// every locale (matching the existing catalog, incl. Arabic).
+const INACTIVITY_LOCALIZED = JSON.parse(String.raw`{
+"es": {
+"inactive_2d": {"title":"No te rindas con tu presupuesto","body":"Tú puedes. Un repaso de 30 segundos mantiene tu dinero bajo control: retoma justo donde lo dejaste."},
+"inactive_7d": {"title":"Tu equipo de finanzas sigue aquí","body":"Ha pasado una semana, sin reproches. Un toque y Atlas te ayuda a retomarlo."},
+"inactive_21d": {"title":"Tu presupuesto te espera","body":"Han pasado unas semanas. Atlas revisó tus gastos: ven a ver cómo estás y empieza de nuevo."}
+},
+"fr": {
+"inactive_2d": {"title":"N'abandonne pas ton budget","body":"Tu vas y arriver. Un point de 30 secondes garde ton argent sur les rails — reprends là où tu t'es arrêté."},
+"inactive_7d": {"title":"Ton équipe argent est toujours là","body":"Ça fait une semaine, sans jugement. Un geste et Atlas t'aide à reprendre le fil."},
+"inactive_21d": {"title":"Ton budget t'attend","body":"Ça fait quelques semaines. Atlas a jeté un œil à tes dépenses — viens voir où tu en es et repars du bon pied."}
+},
+"de": {
+"inactive_2d": {"title":"Gib dein Budget nicht auf","body":"Du schaffst das. Ein 30-Sekunden-Check-in hält dein Geld auf Kurs — mach genau da weiter, wo du aufgehört hast."},
+"inactive_7d": {"title":"Dein Geldteam ist immer noch da","body":"Eine Woche ist um — ganz ohne Vorwürfe. Ein Tipp und Atlas hilft dir, wieder reinzukommen."},
+"inactive_21d": {"title":"Dein Budget wartet auf dich","body":"Ein paar Wochen sind vergangen. Atlas hat sich deine Ausgaben angeschaut — schau, wo du stehst, und starte neu."}
+},
+"it": {
+"inactive_2d": {"title":"Non mollare il tuo budget","body":"Ce la fai. Un check-in di 30 secondi tiene i tuoi soldi in carreggiata: riprendi da dove avevi lasciato."},
+"inactive_7d": {"title":"Il tuo team per i soldi è ancora qui","body":"È passata una settimana, nessun giudizio. Un tocco e Atlas ti aiuta a riprendere."},
+"inactive_21d": {"title":"Il tuo budget ti aspetta","body":"Sono passate alcune settimane. Atlas ha dato un'occhiata alle tue spese: vieni a vedere come stai e riparti."}
+},
+"nl": {
+"inactive_2d": {"title":"Geef je budget niet op","body":"Je kunt dit. Een check-in van 30 seconden houdt je geld op koers — pak het op waar je gebleven was."},
+"inactive_7d": {"title":"Je geldteam is er nog steeds","body":"Het is een week geleden — geen oordeel. Eén tik en Atlas helpt je weer op weg."},
+"inactive_21d": {"title":"Je budget wacht op je","body":"Het is een paar weken geleden. Atlas heeft naar je uitgaven gekeken — kom kijken hoe je ervoor staat en begin fris."}
+},
+"tr": {
+"inactive_2d": {"title":"Bütçenden vazgeçme","body":"Yaparsın. 30 saniyelik bir kontrol paranı yolunda tutar — kaldığın yerden devam et."},
+"inactive_7d": {"title":"Para ekibin hâlâ burada","body":"Bir hafta oldu — yargılamak yok. Tek dokunuşla Atlas toparlamana yardım eder."},
+"inactive_21d": {"title":"Bütçen seni bekliyor","body":"Birkaç hafta oldu. Atlas harcamalarına göz attı — durumunu gör ve yeniden başla."}
+},
+"ar": {
+"inactive_2d": {"title":"لا تتخلَّ عن ميزانيتك","body":"أنت قادر على ذلك. مراجعة سريعة من 30 ثانية تُبقي أموالك في المسار الصحيح — تابع من حيث توقفت."},
+"inactive_7d": {"title":"فريقك المالي ما زال هنا","body":"مرّ أسبوع — دون أي لوم. نقرة واحدة و Atlas يساعدك على العودة."},
+"inactive_21d": {"title":"ميزانيتك في انتظارك","body":"مرّت بضعة أسابيع. راجع Atlas مصروفاتك — تعال لترى أين أنت وابدأ من جديد."}
+}
+}`) as Record<string, Record<string, PushCopy>>;
+
+for (const [lang, copy] of Object.entries(INACTIVITY_LOCALIZED)) {
+    PUSH_COPY[lang] = { ...(PUSH_COPY[lang] ?? {}), ...copy };
 }
 
 /** Normalise a profiles.language value (e.g. "en-GB", "AR") to a catalog key. */

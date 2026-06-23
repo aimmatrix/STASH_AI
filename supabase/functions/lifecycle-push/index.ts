@@ -108,8 +108,15 @@ function chunkArray<T>(values: T[], size: number): T[][] {
 
 // ─── Cohort ──────────────────────────────────────────────────────────────────
 
-async function fetchCohort(serviceClient: SupabaseClient, nowIso: string): Promise<CohortUser[]> {
-    const { data, error } = await serviceClient.rpc('get_lifecycle_cohort', { p_now: nowIso });
+async function fetchCohort(
+    serviceClient: SupabaseClient,
+    nowIso: string,
+    includeDormant: boolean,
+): Promise<CohortUser[]> {
+    const { data, error } = await serviceClient.rpc('get_lifecycle_cohort', {
+        p_now: nowIso,
+        p_include_dormant: includeDormant,
+    });
     if (error) {
         console.error('[lifecycle-push] cohort fetch failed:', error);
         throw new Error(`Failed to fetch lifecycle cohort: ${error.message}`);
@@ -303,17 +310,31 @@ interface RunSummary {
     email_sent: number;
     skipped: number;
     email_enabled: boolean;
+    inactivity_enabled: boolean;
     errors: string[];
+}
+
+// Inactivity win-back ladder kill-switch. OFF by default: with this unset the
+// cohort is NOT widened to dormant users and the inactivity touches are never
+// selected, so behaviour is identical to the onboarding-only drip. Flip to
+// 'true' only after the touchLastActive() client writer has been live long
+// enough for real last_active_at data to accumulate (backfilled sign-in dates
+// overstate dormancy).
+function isInactivityEnabled(): boolean {
+    const v = (optionalEnv('INACTIVITY_PUSH_ENABLED') ?? '').toLowerCase();
+    return v === 'true' || v === '1';
 }
 
 async function runLifecycleJob(serviceClient: SupabaseClient): Promise<RunSummary> {
     const now = new Date();
     const nowUtcHour = now.getUTCHours();
+    const inactivityEnabled = isInactivityEnabled();
     const summary: RunSummary = {
-        cohort: 0, push_sent: 0, email_sent: 0, skipped: 0, email_enabled: false, errors: [],
+        cohort: 0, push_sent: 0, email_sent: 0, skipped: 0,
+        email_enabled: false, inactivity_enabled: inactivityEnabled, errors: [],
     };
 
-    const cohort = await fetchCohort(serviceClient, now.toISOString());
+    const cohort = await fetchCohort(serviceClient, now.toISOString(), inactivityEnabled);
     summary.cohort = cohort.length;
     if (cohort.length === 0) return summary;
 
@@ -339,7 +360,7 @@ async function runLifecycleJob(serviceClient: SupabaseClient): Promise<RunSummar
         // ── Push (one per run) ──────────────────────────────────────────────
         const tokens = pushTokensByUser.get(user.user_id) ?? [];
         if (user.has_push && tokens.length > 0) {
-            const duePush = selectDueTouches(user, { channel: 'push', sentKeys: pushSentKeys, nowUtcHour });
+            const duePush = selectDueTouches(user, { channel: 'push', sentKeys: pushSentKeys, nowUtcHour, includeInactivity: inactivityEnabled });
             const touch = duePush[0];
             if (touch) {
                 await trySendPush(serviceClient, user, touch, tokens, summary);
@@ -445,6 +466,6 @@ Deno.serve(async (req: Request) => {
     } catch (err) {
         const message = getErrorMessage(err);
         console.error('[lifecycle-push] run failed:', message);
-        return json({ cohort: 0, push_sent: 0, email_sent: 0, skipped: 0, email_enabled: false, errors: [message] }, 500, req);
+        return json({ cohort: 0, push_sent: 0, email_sent: 0, skipped: 0, email_enabled: false, inactivity_enabled: false, errors: [message] }, 500, req);
     }
 });

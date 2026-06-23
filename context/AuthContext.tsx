@@ -3,6 +3,7 @@ import * as AuthSession from 'expo-auth-session';
 import * as Notifications from 'expo-notifications';
 import * as WebBrowser from 'expo-web-browser';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { AppState } from 'react-native';
 import { Session, User } from '@supabase/supabase-js';
 import { useRootNavigationState, useRouter, useSegments } from 'expo-router';
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
@@ -10,6 +11,7 @@ import { supabase } from '../lib/supabase';
 import { isPasswordRecoveryInProgress, consumeRecoveryPendingMarker } from '../lib/recoveryFlow';
 import { initRevenueCat, logOutRevenueCat, resetProSyncState } from '../lib/subscription';
 import { registerPushToken } from '../lib/notificationService';
+import { touchLastActive } from '../lib/lastActive';
 import { posthog } from '../lib/posthog';
 import { Analytics } from '../lib/analytics';
 import { invalidate as invalidateSWRCache } from '../lib/cache/persistentCache';
@@ -239,6 +241,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
             initRevenueCat(authUser.id).catch(() => {});
             registerPushToken(authUser.id).catch(() => {});
+            // Record "active now" so the lifecycle win-back cron knows this user
+            // isn't dormant. Debounced (6h) + best-effort — see lib/lastActive.
+            touchLastActive(authUser.id).catch(() => {});
         };
 
         const applySession = async (
@@ -394,6 +399,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }, [fetchProfileStatus, retryTick]);
 
     useProtectedRoute(user, isLoading, hasCompletedOnboarding);
+
+    // Mark the user "active" on every foreground (debounced in lib/lastActive),
+    // so the server win-back ladder re-arms and dormancy is measured from the
+    // last real app open — not just the last auth event.
+    useEffect(() => {
+        const uid = user?.id;
+        if (!uid) return;
+        touchLastActive(uid).catch(() => {});
+        const sub = AppState.addEventListener('change', (next) => {
+            if (next === 'active') touchLastActive(uid).catch(() => {});
+        });
+        return () => sub.remove();
+    }, [user?.id]);
 
     const refreshProfile = useCallback(async () => {
         const userId = user?.id;

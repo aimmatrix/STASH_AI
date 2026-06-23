@@ -77,6 +77,46 @@ arm (Resend) is **inert until you provide a key**.
    Expect `{ cohort, push_sent, email_sent, skipped, email_enabled, errors }`. Then
    check the `lifecycle_messages` table for the claimed sends.
 
+## Inactivity win-back ladder (re-engagement — added 2026-06-22)
+
+A second push family layered on the SAME pipeline (no new cron/fn/table): when an
+**established** user goes quiet, send an encouraging *"don't give up on your budget"*
+nudge. Keyed on **days since last app open**, not account age.
+
+- **Touches** (`INACTIVITY_TOUCHES` in `../_shared/lifecycleTouches.ts`):
+  `inactive_2d` (2–7d idle → dashboard), `inactive_7d` (7–21d → dashboard),
+  `inactive_21d` (21–120d → audit). Bands are mutually exclusive; account-age floor
+  of 18 days keeps them strictly *after* the onboarding drip (no overlap, no
+  double-send). Localized in all 8 languages.
+- **Trigger data:** `profiles.last_active_at`, written by the debounced
+  `lib/lastActive.ts` client writer (on login + every foreground, throttled 6h).
+  Needs the `GRANT UPDATE (last_active_at)` column grant (migration handles it).
+- **Re-arms per dormancy episode:** the `trg_clear_inactivity_claims` trigger wipes a
+  user's `inactive_*` claims when they re-open the app, so a later lapse fires the
+  ladder again (raw `lifecycle_messages` dedupe alone would fire it once per lifetime).
+- **DB migration `20260622000000_inactivity_winback_push.sql` is APPLIED to prod**
+  (`last_active_at` + grant + backfill, `get_lifecycle_cohort` gains a
+  `p_include_dormant` arg + `days_inactive` col, the re-arm trigger). With the flag
+  off it returns **exactly** the old onboarding rows (verified live: 49 → 49).
+
+### Kill-switch + go-live (OFF by default)
+
+The ladder is **dark** until you flip `INACTIVITY_PUSH_ENABLED`. It's gated at BOTH
+layers: the cohort SQL only widens to dormant users when `p_include_dormant=true`, AND
+`selectDueTouches` only includes the touches when `includeInactivity=true`. The edge fn
+drives both from the one env flag.
+
+1. **Ship the client** (EAS build) so `touchLastActive()` starts writing real
+   `last_active_at`. Until then the backfill (`last_sign_in_at`) **overstates dormancy**
+   — flipping the flag early would nudge recently-active users.
+2. **Redeploy `lifecycle-push`** (`verify_jwt=false`) so it reads `INACTIVITY_PUSH_ENABLED`
+   and passes `p_include_dormant`. (The currently-deployed v5 is safe meanwhile — a
+   1-arg cohort call resolves to the new fn with dormant OFF.)
+3. **Wait ~3–5 days** for genuine opens to accumulate.
+4. **Enable:** set edge-fn secret `INACTIVITY_PUSH_ENABLED=true`. Watch the run summary
+   (`inactivity_enabled`, `push_sent`) and `lifecycle_messages` for `inactive_*` keys.
+   To pause, unset it — the feature goes dark again with no redeploy.
+
 ## Coupling (read before deploying)
 
 The client release **gates the local weekly summary to accounts > 15 days** so the
