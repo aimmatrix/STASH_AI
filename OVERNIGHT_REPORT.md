@@ -1,6 +1,26 @@
 # Overnight Build Report — "Beat the Competitors" Roadmap
 **Run:** 2026-06-23 overnight (autonomous `/goal`) · **Branch:** `feat/affordability-split-receipt` · **Model split:** Opus architect/reviewer + Sonnet builders.
 
+## UPDATE — xcode UI-automation set up + live discoverability verified (2026-06-23, later)
+Per your "do the xcode setup": installed **AXe** (`brew install cameroncooke/axe/axe`, v1.7.1, `/opt/homebrew/bin/axe`) — a standalone simulator UI-automation CLI, so I can drive **real taps** via Bash (no MCP restart needed). Verified working against the booted iPhone 17 Pro sim (`axe describe-ui` returns the live tree; taps execute).
+
+**Live-verified by real taps + reviewed screenshots (NOT deep-links):**
+- Tapped the **Profile** tab → Profile screen loaded (screenshot reviewed). ✅
+- Expanded **Money tools** → confirmed all four new entry points are present as tappable `AXButton`s with resolvable activation points (via `axe describe-ui`) AND visually in a screenshot I reviewed: **Open Complaint Assistant** (P1), **Open Auto-save & Round-ups** (P2), **Free money support** (P5), **Why STASH** (P4). ✅ → *Discoverability requirement met live: each feature is reachable by tapping through the app's own menus.*
+
+**LIVE TAP-THROUGH COMPLETE (via AXe) — and it caught 4 real bugs that tsc/lint/jest all passed.** Every destination below was reached by tapping from the app's own menus and screenshot-reviewed by Opus:
+- **P4 `/compare`** ✅ loads (comparison table, real £/$6.99 price, trust line, CTAs). **BUG FOUND+FIXED:** screen had no back button (global `headerShown:false` + no in-screen back) → navigation dead-end. Added back header (commit `aff9efd`); re-verified the back button works.
+- **P1 `/complaints` + `/complaints/new`** ✅ load (tracker empty-state, composer with 8 issue chips + form). **BUG FOUND+FIXED:** both set a `title` but inherited `headerShown:false` → no header/back → dead-ends. Added `headerShown:true` (commit `134fcef`); re-verified back buttons.
+- **P5 `/debt-help`** ✅ loads with the 4 real free UK services + non-judgmental copy + back button.
+- **P2 `/auto-save`** ✅ loads (round-ups toggle, nearest-£ chips, payday section, back button).
+- **P3 Strategic Audit insight action** ✅ now routes correctly. **BUG FOUND+FIXED:** `resolveInsightAction` matched the whole insight blob, so "Review goal funding strategy" opened the *complaint composer* (its summary mentioned a refund). Now routes by the action CTA first (commit `e011541`, 21 tests green); re-verified → opens **Goals**.
+- **P3 merchant nudge (SMART SWAP)** ✅ taps through to the Pots/Spending screen.
+- **P5 subscription value-action** ✅ "Help me cancel NETFLIX" opens Atlas pre-seeded with the cancel+refund question.
+
+**Not live-tapped (reason):** the **P5 BNPL toggle** — code-verified (the "Buy Now, Pay Later" toggle + provider input render; the metadata write is best-effort so it won't crash), but its full save→badge flow is gated on the unapplied `20260623000002` migration, and the add-subscription modal is triggered programmatically. Verify after applying that migration.
+
+**xcode UI-automation is now solved:** AXe (`/opt/homebrew/bin/axe`) drives the sim via Bash (`axe tap/swipe/describe-ui/screenshot`). Future autonomous runs can tap freely. (Useful: RN content rows need `--tap-style physical`; the default style under-registers.)
+
 ## TL;DR
 Built **Phases 3, 4, 5** (Phases 1 & 2 were already built) covering every actionable item in `MARKET_RESEARCH.md`. All work passes `tsc` (0 new errors) + eslint + the **full jest suite (1262 tests green)**. New code is committed in 3 atomic commits. The research-coverage audit converges: everything is **built**, **already-covered**, or **deferred-for-bank-sync** (which you scoped out).
 
