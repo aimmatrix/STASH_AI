@@ -123,6 +123,7 @@ export default function ComplaintsIndexScreen() {
     <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
       <Stack.Screen
         options={{
+          headerShown: true,
           title: translateUiString('Complaint Assistant'),
           headerStyle: { backgroundColor: '#0D1117' },
           headerTintColor: '#FFF',

@@ -238,6 +238,7 @@ export default function NewComplaintScreen() {
     <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
       <Stack.Screen
         options={{
+          headerShown: true,
           title: translateUiString('New complaint'),
           headerStyle: { backgroundColor: '#0D1117' },
           headerTintColor: '#FFF',
