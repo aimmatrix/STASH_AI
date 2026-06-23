@@ -1051,6 +1051,10 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "No email app is set up here. The complaint text has been copied — paste it into any email app.": "لا يوجد تطبيق بريد إلكتروني مُهيَّأ هنا. تم نسخ نص الشكوى — الصقه في أي تطبيق بريد.",
     "Copy failed": "فشل النسخ",
     "Could not copy. Please try again.": "تعذّر النسخ. يرجى المحاولة مرة أخرى.",
+    // Bills & Subscriptions unified screen — added 2026-06-23
+    "Bills & Subscriptions": "الفواتير والاشتراكات",
+    "Committed monthly": "الالتزامات الشهرية",
+    "See all bills & subscriptions": "عرض كل الفواتير والاشتراكات",
   },
   "de": {
     "supermarket": "Supermarkt",
@@ -2089,6 +2093,10 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "No email app is set up here. The complaint text has been copied — paste it into any email app.": "Hier ist keine E-Mail-App eingerichtet. Der Beschwerdetext wurde kopiert — füge ihn in eine E-Mail-App ein.",
     "Copy failed": "Kopieren fehlgeschlagen",
     "Could not copy. Please try again.": "Konnte nicht kopiert werden. Bitte versuche es erneut.",
+    // Bills & Subscriptions unified screen — added 2026-06-23
+    "Bills & Subscriptions": "Rechnungen & Abonnements",
+    "Committed monthly": "Monatliche Verpflichtungen",
+    "See all bills & subscriptions": "Alle Rechnungen & Abos anzeigen",
   },
   "fr": {
     "supermarket": "supermarché",
@@ -3127,6 +3135,10 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "No email app is set up here. The complaint text has been copied — paste it into any email app.": "Aucune application de messagerie n'est configurée ici. Le texte de la plainte a été copié — collez-le dans n'importe quelle application de messagerie.",
     "Copy failed": "Échec de la copie",
     "Could not copy. Please try again.": "Impossible de copier. Veuillez réessayer.",
+    // Bills & Subscriptions unified screen — added 2026-06-23
+    "Bills & Subscriptions": "Factures & Abonnements",
+    "Committed monthly": "Engagements mensuels",
+    "See all bills & subscriptions": "Voir toutes les factures & abonnements",
   },
   "es": {
     "supermarket": "supermercado",
@@ -4169,6 +4181,10 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "No email app is set up here. The complaint text has been copied — paste it into any email app.": "No hay ninguna aplicación de correo configurada aquí. El texto de la queja ha sido copiado — pégalo en cualquier aplicación de correo.",
     "Copy failed": "Error al copiar",
     "Could not copy. Please try again.": "No se pudo copiar. Por favor, inténtalo de nuevo.",
+    // Bills & Subscriptions unified screen — added 2026-06-23
+    "Bills & Subscriptions": "Facturas y Suscripciones",
+    "Committed monthly": "Compromisos mensuales",
+    "See all bills & subscriptions": "Ver todas las facturas y suscripciones",
   },
   "it": {
     "supermarket": "supermercato",
@@ -5210,6 +5226,10 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "No email app is set up here. The complaint text has been copied — paste it into any email app.": "Nessuna app di posta è configurata qui. Il testo del reclamo è stato copiato — incollalo in qualsiasi app di posta.",
     "Copy failed": "Copia non riuscita",
     "Could not copy. Please try again.": "Impossibile copiare. Riprova.",
+    // Bills & Subscriptions unified screen — added 2026-06-23
+    "Bills & Subscriptions": "Fatture e Abbonamenti",
+    "Committed monthly": "Impegni mensili",
+    "See all bills & subscriptions": "Vedi tutte le fatture e abbonamenti",
   },
   "nl": {
     "supermarket": "supermarkt",
@@ -6246,6 +6266,10 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "No email app is set up here. The complaint text has been copied — paste it into any email app.": "Er is hier geen e-mailapp ingesteld. De tekst van de klacht is gekopieerd — plak het in een e-mailapp.",
     "Copy failed": "Kopiëren mislukt",
     "Could not copy. Please try again.": "Kan niet kopiëren. Probeer het opnieuw.",
+    // Bills & Subscriptions unified screen — added 2026-06-23
+    "Bills & Subscriptions": "Rekeningen & Abonnementen",
+    "Committed monthly": "Maandelijkse verplichtingen",
+    "See all bills & subscriptions": "Bekijk alle rekeningen & abonnementen",
   },
   "tr": {
     "supermarket": "market",
@@ -7288,5 +7312,9 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "No email app is set up here. The complaint text has been copied — paste it into any email app.": "Burada bir e-posta uygulaması ayarlanmamış. Şikayet metni kopyalandı — herhangi bir e-posta uygulamasına yapıştırın.",
     "Copy failed": "Kopyalama başarısız",
     "Could not copy. Please try again.": "Kopyalanamadı. Lütfen tekrar deneyin.",
+    // Bills & Subscriptions unified screen — added 2026-06-23
+    "Bills & Subscriptions": "Faturalar ve Abonelikler",
+    "Committed monthly": "Aylık taahhütler",
+    "See all bills & subscriptions": "Tüm faturaları ve abonelikleri gör",
   },
 };

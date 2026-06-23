@@ -26,6 +26,9 @@ import { CategoryBudgetProgress } from '../../components/CategoryBudgetProgress'
 import { EditBudgetModal } from '../../components/EditBudgetModal';
 import { EditWalletModal } from '../../components/EditWalletModal';
 import { MonthlyReviewCardNew } from '../../components/MonthlyReviewCardNew';
+import { HabitChangeCard } from '../../components/HabitChangeCard';
+import { MoneyProfileTile } from '../../components/MoneyProfileTile';
+import { BudgetRebalanceCard } from '../../components/BudgetRebalanceCard';
 import ReviewTransactionsBtn from '../../components/ReviewTransactionsBtn';
 import { SolonFlagsCard } from '../../components/SolonFlagsCard';
 import { SubscriptionCarousel } from '../../components/SubscriptionCarousel';
@@ -48,7 +51,6 @@ import { DebtBottomSheet } from '../../components/DebtBottomSheet';
 import { DebtSummaryCard } from '../../components/DebtSummaryCard';
 import { DebtPaidCelebration } from '../../components/DebtPaidCelebration';
 import { SplitBillCard } from '../../components/SplitBillCard';
-import { UpcomingBillsCard } from '../../components/UpcomingBillsCard';
 import { SolonImpulseModal } from '../../components/SolonImpulseModal';
 import { TransactionBottomSheet } from '../../components/TransactionBottomSheet';
 import { WeeklyRecapModal } from '../../components/WeeklyRecapModal';
@@ -281,6 +283,9 @@ export default function DashboardScreen() {
   const [topUpLoading, setTopUpLoading] = useState<number | null>(null);
   const [activityModalVisible, setActivityModalVisible] = useState(false);
   const [budgetModalVisible, setBudgetModalVisible] = useState(false);
+  // Phase 3: when set, EditBudgetModal opens seeded with this proposed rebalance
+  // for the user to review + approve (cleared on close → normal edit otherwise).
+  const [budgetProposal, setBudgetProposal] = useState<{ limits: Record<string, number>; rationale: string } | null>(null);
   const [walletModalVisible, setWalletModalVisible] = useState(false);
   // Debt-paid celebration — hoisted to the dashboard so the modal isn't
   // unmounted when the paid-off debt is removed from DebtSummaryCard.
@@ -1303,6 +1308,27 @@ export default function DashboardScreen() {
           </Pressable>
         ) : null;
 
+      case 'habitChange':
+        return (
+          <HabitChangeCard
+            onOpenDetail={() => router.push('/money-personality' as Href)}
+          />
+        );
+
+      case 'budgetRebalance':
+        return (
+          <BudgetRebalanceCard
+            currentBudgets={Object.fromEntries((d.categoryBudgets ?? []).map((b) => [b.category, b.monthlyLimit]))}
+            monthlyIncome={d.monthlyIncome}
+            goals={goals}
+            currencySymbol={currencySymbol}
+            onApply={(limits, rationale) => {
+              setBudgetProposal({ limits, rationale });
+              setBudgetModalVisible(true);
+            }}
+          />
+        );
+
       case 'solonFlags':
         return (
           <SolonFlagsCard
@@ -1523,10 +1549,10 @@ export default function DashboardScreen() {
               />
             )}
 
-            {/* Upcoming bills (Obligations Engine surface). Renders its own
-                empty-state nudge when the user has no obligations yet, so the
-                feature is discoverable without browsing Profile. */}
-            <UpcomingBillsCard />
+            {/* UpcomingBillsCard removed (Feature I) — the unified
+                /obligations screen is now the single surface for bills,
+                subscriptions, and BNPL. Discoverable via the carousel
+                "See all" link below. */}
 
             {/* Bottom Grid (Budget, Wallet, Locked, Goals, Activity) */}
             <View style={styles.grid}>
@@ -1617,7 +1643,9 @@ export default function DashboardScreen() {
                 </View>
               </Pressable>
 
-              {/* Subscriptions Card — interactive carousel */}
+              {/* Subscriptions Card — interactive carousel.
+                  Footer "See all" links to the unified Bills & Subscriptions
+                  screen (Feature I). */}
               <View style={[styles.card, styles.cardHalf, { padding: 0, overflow: 'hidden' }]}>
                 <SubscriptionCarousel
                   key={`sub-carousel-${subRefreshKey}`}
@@ -1626,11 +1654,24 @@ export default function DashboardScreen() {
                   onUpdate={refetch}
                   compact={true}
                 />
+                <Pressable
+                  onPress={() => router.push('/obligations' as Href)}
+                  style={styles.seeAllBillsLink}
+                  accessibilityRole="button"
+                  accessibilityLabel={translateUiString('See all bills & subscriptions')}
+                >
+                  <Text style={styles.seeAllBillsText}>{translateUiString('See all bills & subscriptions')}</Text>
+                  <ChevronRight size={12} color="#4B5563" />
+                </Pressable>
               </View>
 
               {/* Split Bills Card — taps through to /split-bill where the user
                   can create new bills or open one to mark paid. */}
               <SplitBillCard userId={user?.id} currencyCode={currencyCode} />
+
+              {/* Money Profile — compact entry to the full archetype / baselines
+                  / drift screen (replaces the old full-width card). */}
+              <MoneyProfileTile onPress={() => router.push('/money-personality' as Href)} />
             </View>
 
 
@@ -1736,11 +1777,14 @@ export default function DashboardScreen() {
           {/* Budget Edit Modal */}
           <EditBudgetModal
             visible={budgetModalVisible}
-            onClose={() => setBudgetModalVisible(false)}
+            onClose={() => { setBudgetModalVisible(false); setBudgetProposal(null); }}
             monthlyBudget={data.monthlyBudget}
             currencySymbol={currencySymbol}
             currencyCode={currencyCode}
             onUpdateBudget={updateBudget}
+            onSaved={refetch}
+            proposedCategoryLimits={budgetProposal?.limits}
+            proposalRationale={budgetProposal?.rationale}
           />
 
           {/* Wallet Balance Edit Modal */}
@@ -2374,6 +2418,21 @@ const styles = StyleSheet.create({
     color: '#6B7280',
     fontFamily: 'Inter_400Regular',
     marginTop: 4,
+  },
+  // Feature I — "See all bills & subscriptions" footer under SubscriptionCarousel
+  seeAllBillsLink: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
+    paddingVertical: 8,
+    borderTopWidth: 1,
+    borderTopColor: '#1F2937',
+  },
+  seeAllBillsText: {
+    fontSize: 11,
+    color: '#4B5563',
+    fontFamily: 'Inter_400Regular',
   },
   progressBar: {
     height: 6,

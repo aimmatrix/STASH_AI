@@ -17,10 +17,13 @@ import DateTimePicker from '@react-native-community/datetimepicker';
 import { Stack } from 'expo-router';
 import { HOME_ROUTE, safeGoBack } from '../lib/navigation';
 import { parseMoneyInput } from '../lib/parseMoneyInput';
-import { currencyFractionDigits } from '../constants/Currencies';
-import { AlertTriangle, ArrowLeft, Bell, Calendar, Crown, Plus, Trash2, X } from 'lucide-react-native';
-import { useMemo, useState } from 'react';
-import { Alert, FlatList, Modal, Platform, Pressable, RefreshControl, StyleSheet, Switch, View } from 'react-native';
+import { currencyFractionDigits, formatMoneyAnyCurrency } from '../constants/Currencies';
+import { AlertTriangle, ArrowLeft, Bell, Calendar, CreditCard, Plus, Trash2, X } from 'lucide-react-native';
+import { useMemo, useState, useEffect, useCallback } from 'react';
+import { Alert, FlatList, Modal, Platform, RefreshControl, ScrollView, StyleSheet, Switch, View } from 'react-native';
+import { Pressable } from '../components/Pressable';
+import { formatBnplBadge } from '../lib/bnpl';
+import { supabase } from '../lib/supabase';
 import { TextInput } from '../components/TextInput';
 import { Text } from '../components/Text';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -37,7 +40,12 @@ import {
     ObligationFrequency,
     useObligations,
 } from '../hooks/useObligations';
-import { useProStatus } from '../context/ProStatusContext';
+import { useCurrency } from '../context/CurrencyContext';
+import { translateUiString } from '../lib/i18n/translationStore';
+import { Subscription } from '../lib/subscriptionDetector';
+import { monthlyTotalInDisplayCurrency } from '../lib/subscriptionMath';
+import { requestQuickSubscriptionOpen } from '../lib/quickSubscriptionEvents';
+import { DEMO_SUBSCRIPTIONS, USE_DEMO_DATA } from '../lib/demoData';
 
 const COLORS = {
     bg: '#0F172A',
@@ -108,6 +116,15 @@ function daysCopy(days: number): string {
     return `Due in ~${months} mo`;
 }
 
+/** Days until a subscription billing date (mirrors SubscriptionCarousel logic). */
+function getDaysUntilBilling(dateStr: string): number {
+    const now = new Date();
+    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const target = new Date(dateStr);
+    const targetDay = new Date(target.getFullYear(), target.getMonth(), target.getDate());
+    return Math.ceil((targetDay.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
+}
+
 export default function ObligationsScreen() {
     const {
         obligations,
@@ -122,7 +139,66 @@ export default function ObligationsScreen() {
         remindersPersisted,
     } = useObligations();
 
-    const { viewerIsPro, openPaywall } = useProStatus();
+    const { currencyCode: displayCurrency } = useCurrency();
+
+    // ── Subscriptions (reuse same fetch as SubscriptionCarousel) ─────────────
+    const [subscriptions, setSubscriptions] = useState<Subscription[]>([]);
+    const [subsLoading, setSubsLoading] = useState(true);
+
+    const fetchSubscriptions = useCallback(async () => {
+        if (__DEV__ && USE_DEMO_DATA) {
+            setSubscriptions(DEMO_SUBSCRIPTIONS);
+            setSubsLoading(false);
+            return;
+        }
+        try {
+            const { data: { user } } = await supabase.auth.getUser();
+            if (!user) return;
+            const { data, error: fetchError } = await supabase
+                .from('subscriptions')
+                .select('*')
+                .eq('user_id', user.id)
+                .eq('is_active', true)
+                .order('next_billing_date', { ascending: true });
+            if (!fetchError && data) {
+                setSubscriptions(data as Subscription[]);
+            }
+        } catch {
+            // best-effort
+        } finally {
+            setSubsLoading(false);
+        }
+    }, []);
+
+    useEffect(() => {
+        fetchSubscriptions();
+    }, [fetchSubscriptions]);
+
+    // ── Combined "Committed monthly" total ───────────────────────────────────
+    // Two separate tables — subscriptions + obligations. A merchant appearing
+    // in both would double-count (known MVP limitation — acceptable for now).
+    const subsMonthlyTotal = useMemo(
+        () => monthlyTotalInDisplayCurrency(subscriptions, displayCurrency),
+        [subscriptions, displayCurrency],
+    );
+    const billsMonthlyTotal = summary?.total_monthly_needed ?? 0;
+    // Use obligations currency_code if available; fall back to display currency.
+    const combinedCurrencyCode = summary?.currency_code ?? displayCurrency;
+    const combinedMonthly = subsMonthlyTotal + billsMonthlyTotal;
+
+    // BNPL rows from recurring_payments (Feature H-B)
+    const [bnplRows, setBnplRows] = useState<{ id: string; name: string; next_due_date: string | null; bnpl_provider: string | null; currency_code: string | null }[]>([]);
+    useEffect(() => {
+        supabase.auth.getUser().then(({ data: { user } }) => {
+            if (!user) return;
+            supabase
+                .from('recurring_payments')
+                .select('id, name, next_due_date, bnpl_provider, currency_code')
+                .eq('user_id', user.id)
+                .eq('is_bnpl', true)
+                .then(({ data }) => { if (data) setBnplRows(data); });
+        });
+    }, []);
 
     const [editorOpen, setEditorOpen] = useState(false);
     const [form, setForm] = useState<FormState>(EMPTY_FORM);
@@ -146,13 +222,8 @@ export default function ObligationsScreen() {
     );
 
     const openCreate = () => {
-        // Creating a new obligation is Pro. Free users keep full read/edit access
-        // to bills they already have (server RLS also blocks free INSERT), so the
-        // "+ Add" door opens the shared paywall instead of the editor.
-        if (!viewerIsPro) {
-            openPaywall('obligations');
-            return;
-        }
+        // Feature I: adding a bill is now FREE — paywall removed.
+        // Server RLS was already permissive for INSERT on obligations.
         setForm(EMPTY_FORM);
         setEditorOpen(true);
     };
@@ -303,76 +374,163 @@ export default function ObligationsScreen() {
                 <Pressable onPress={() => safeGoBack(HOME_ROUTE)} hitSlop={10} style={styles.iconBtn} accessibilityRole="button" accessibilityLabel="Go back">
                     <ArrowLeft size={22} color={COLORS.text} />
                 </Pressable>
-                <Text style={styles.headerTitle}>Bills & Obligations</Text>
+                <Text style={styles.headerTitle}>{translateUiString('Bills & Subscriptions')}</Text>
                 <View style={styles.iconBtn} />
             </View>
 
-            <FlatList
-                data={obligations}
-                keyExtractor={o => o.id}
-                renderItem={renderItem}
+            {/* Outer scroll — combines the subscriptions section + the bills
+                FlatList (scrollEnabled=false) so everything scrolls together
+                with a single pull-to-refresh on the outer scroll. */}
+            <ScrollView
                 contentContainerStyle={styles.list}
                 refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refetch} tintColor={COLORS.emerald} />}
-                ListHeaderComponent={
-                    <View>
-                        {summary && summary.total_monthly_needed > 0 ? (
-                            <View style={styles.summaryCard}>
-                                <Text style={styles.summaryLabel}>Total to set aside this month</Text>
-                                <Text style={styles.summaryAmount}>{fmtMoney(summary.total_monthly_needed, summary.currency_code)}</Text>
-                                <Text style={styles.summaryBody}>
-                                    Across {summary.obligations.length} active bill{summary.obligations.length === 1 ? '' : 's'}
-                                    {urgentCount > 0 ? ` · ${urgentCount} due in <30 days` : ''}.
-                                </Text>
-                            </View>
-                        ) : null}
-                        <View style={styles.intro}>
-                            <Text style={styles.introBody}>
-                                Track recurring bills (insurance, tax, MOT) and the monthly contribution to stay ready. Quarterly+ bills get an auto-created Sinking Fund pot.
-                            </Text>
-                            {error ? <Text style={styles.error}>{error}</Text> : null}
-                        </View>
+                showsVerticalScrollIndicator={false}
+            >
+                {/* Combined "Committed monthly" summary tile */}
+                {combinedMonthly > 0 ? (
+                    <View style={styles.summaryCard}>
+                        <Text style={styles.summaryLabel}>{translateUiString('Committed monthly')}</Text>
+                        <Text style={styles.summaryAmount}>{fmtMoney(combinedMonthly, combinedCurrencyCode)}</Text>
+                        <Text style={styles.summaryBody}>
+                            {subscriptions.length > 0 ? `${subscriptions.length} subscription${subscriptions.length === 1 ? '' : 's'}` : ''}
+                            {subscriptions.length > 0 && (summary?.obligations.length ?? 0) > 0 ? ' · ' : ''}
+                            {(summary?.obligations.length ?? 0) > 0 ? `${summary!.obligations.length} bill${summary!.obligations.length === 1 ? '' : 's'}` : ''}
+                            {urgentCount > 0 ? ` · ${urgentCount} due soon` : ''}
+                        </Text>
+                        {/* NOTE: a merchant appearing in both subscriptions and
+                            obligations tables would be double-counted here.
+                            Acceptable for MVP — separate tables, separate totals. */}
                     </View>
-                }
-                ListEmptyComponent={
-                    !loading ? (
-                        !viewerIsPro ? (
-                            <View style={styles.lockHintCard}>
-                                <View style={styles.lockHintIconRing}>
-                                    <Crown size={20} color="#FBBF24" fill="#FBBF24" />
+                ) : null}
+
+                {error ? <Text style={styles.error}>{error}</Text> : null}
+
+                {/* ── Subscriptions section ── */}
+                <View style={styles.sectionHeader}>
+                    <CreditCard size={14} color={COLORS.emerald} />
+                    <Text style={styles.sectionTitle}>{translateUiString('Subscriptions')}</Text>
+                    <Pressable
+                        onPress={requestQuickSubscriptionOpen}
+                        style={styles.sectionAddBtn}
+                        hitSlop={10}
+                        accessibilityRole="button"
+                        accessibilityLabel="Add subscription"
+                    >
+                        <Plus size={14} color={COLORS.emerald} />
+                    </Pressable>
+                </View>
+
+                {subsLoading ? null : subscriptions.length === 0 ? (
+                    <View style={styles.sectionEmpty}>
+                        <Text style={styles.sectionEmptyText}>No subscriptions tracked yet.</Text>
+                        <Pressable
+                            onPress={requestQuickSubscriptionOpen}
+                            style={styles.sectionEmptyBtn}
+                            accessibilityRole="button"
+                            accessibilityLabel="Add your first subscription"
+                        >
+                            <Plus size={13} color={COLORS.emerald} />
+                            <Text style={styles.sectionEmptyBtnText}>Add subscription</Text>
+                        </Pressable>
+                    </View>
+                ) : (
+                    <View>
+                        {subscriptions.map(sub => {
+                            const daysUntilBilling = getDaysUntilBilling(sub.next_billing_date);
+                            const isUrgent = daysUntilBilling > 0 && daysUntilBilling <= 5;
+                            const isDue = daysUntilBilling <= 0;
+                            const cycleLabel = sub.cycle.charAt(0).toUpperCase() + sub.cycle.slice(1);
+                            const dateLabel = isDue
+                                ? 'Due today'
+                                : daysUntilBilling === 1
+                                    ? 'Tomorrow'
+                                    : new Date(sub.next_billing_date).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+                            return (
+                                <View key={sub.id} style={styles.subRow}>
+                                    <View style={styles.subRowInfo}>
+                                        <Text style={styles.subRowName} numberOfLines={1}>{sub.merchant}</Text>
+                                        <View style={styles.subRowMeta}>
+                                            <Text style={styles.subRowMetaText}>{cycleLabel}</Text>
+                                            <View style={styles.metaDot} />
+                                            <Text style={[styles.subRowMetaText, isUrgent && styles.subRowMetaUrgent, isDue && styles.subRowMetaDue]}>{dateLabel}</Text>
+                                        </View>
+                                    </View>
+                                    <Text style={styles.subRowAmount}>
+                                        {formatMoneyAnyCurrency(Number(sub.amount), sub.currency_code || displayCurrency)}
+                                    </Text>
                                 </View>
-                                <Text style={styles.lockHintTitle}>Track recurring bills, reminders &amp; sinking funds — Pro</Text>
-                                <Pressable
-                                    onPress={() => openPaywall('obligations')}
-                                    style={styles.lockHintBtn}
-                                    accessibilityRole="button"
-                                    accessibilityLabel="Upgrade to Stash Pro to track bills"
-                                >
-                                    <Crown size={14} color="#0F172A" fill="#0F172A" />
-                                    <Text style={styles.lockHintBtnText}>Upgrade</Text>
-                                </Pressable>
-                            </View>
-                        ) : (
+                            );
+                        })}
+                        {/* "Manage" hint — full edit lives in the dashboard carousel */}
+                        <Text style={styles.subsManageHint}>To edit or remove a subscription, tap the Subscriptions card on the dashboard.</Text>
+                    </View>
+                )}
+
+                {/* ── Bills section ── */}
+                <View style={styles.sectionHeader}>
+                    <Calendar size={14} color={COLORS.amber} />
+                    <Text style={styles.sectionTitle}>{translateUiString('Bills')}</Text>
+                    <Pressable
+                        onPress={openCreate}
+                        style={styles.sectionAddBtn}
+                        hitSlop={10}
+                        accessibilityRole="button"
+                        accessibilityLabel="Add new bill"
+                    >
+                        <Plus size={14} color={COLORS.amber} />
+                    </Pressable>
+                </View>
+
+                <View style={styles.intro}>
+                    <Text style={styles.introBody}>
+                        Track recurring bills (insurance, tax, MOT) and the monthly contribution to stay ready. Quarterly+ bills get an auto-created Sinking Fund pot.
+                    </Text>
+                </View>
+
+                {/* Bills list — using FlatList with scrollEnabled=false so the
+                    outer ScrollView handles scrolling. */}
+                <FlatList
+                    data={obligations}
+                    keyExtractor={o => o.id}
+                    renderItem={renderItem}
+                    scrollEnabled={false}
+                    ListEmptyComponent={
+                        !loading ? (
                             <View style={styles.empty}>
                                 <Text style={styles.emptyTitle}>No bills tracked</Text>
                                 <Text style={styles.emptyBody}>Tap + to add a recurring bill — e.g. car insurance, MOT, council tax.</Text>
                             </View>
-                        )
-                    ) : null
-                }
-            />
+                        ) : null
+                    }
+                />
 
+                {/* ── Buy Now, Pay Later section ── */}
+                {bnplRows.length > 0 && (
+                    <View style={styles.bnplSection}>
+                        <Text style={styles.bnplSectionTitle}>{translateUiString('Buy Now, Pay Later')}</Text>
+                        {bnplRows.map(row => (
+                            <View key={row.id} style={styles.bnplRow}>
+                                <View style={styles.bnplBadge}>
+                                    <Text style={styles.bnplBadgeText}>{formatBnplBadge(row.bnpl_provider)}</Text>
+                                </View>
+                                <Text style={styles.bnplName} numberOfLines={1}>{row.name}</Text>
+                                {row.next_due_date ? (
+                                    <Text style={styles.bnplDue}>Due {new Date(row.next_due_date).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}</Text>
+                                ) : null}
+                            </View>
+                        ))}
+                    </View>
+                )}
+            </ScrollView>
+
+            {/* FAB — Add bill (free, no Pro badge) */}
             <Pressable
                 onPress={openCreate}
                 style={styles.fab}
                 accessibilityRole="button"
-                accessibilityLabel={viewerIsPro ? 'Add new bill' : 'Add new bill (Stash Pro)'}
+                accessibilityLabel="Add new bill"
             >
                 <Plus size={24} color="#0F172A" />
-                {!viewerIsPro ? (
-                    <View style={styles.fabProBadge}>
-                        <Crown size={11} color="#0F172A" fill="#0F172A" />
-                    </View>
-                ) : null}
             </Pressable>
 
             <ObligationEditorModal
@@ -647,31 +805,48 @@ const styles = StyleSheet.create({
         shadowColor: '#000', shadowOpacity: 0.3, shadowOffset: { width: 0, height: 4 }, shadowRadius: 8,
         elevation: 6,
     },
-    fabProBadge: {
-        position: 'absolute', top: -2, right: -2,
-        width: 22, height: 22, borderRadius: 11,
-        backgroundColor: '#FBBF24',
+    // ── Section headers (Subscriptions / Bills / BNPL) ──
+    sectionHeader: {
+        flexDirection: 'row', alignItems: 'center', gap: 8,
+        marginTop: 20, marginBottom: 10,
+    },
+    sectionTitle: {
+        color: COLORS.text, fontSize: 13, fontWeight: '700',
+        letterSpacing: 0.5, textTransform: 'uppercase', flex: 1,
+    },
+    sectionAddBtn: {
+        width: 28, height: 28, borderRadius: 8,
         alignItems: 'center', justifyContent: 'center',
-        borderWidth: 2, borderColor: COLORS.bg,
+        backgroundColor: 'rgba(16, 185, 129, 0.10)',
+        borderWidth: 1, borderColor: 'rgba(16, 185, 129, 0.25)',
     },
-    lockHintCard: {
-        alignItems: 'center', gap: 12,
-        marginTop: 24, padding: 24, borderRadius: 16,
-        backgroundColor: '#1F2937',
-        borderWidth: 1, borderColor: '#FBBF2440',
+    sectionEmpty: { alignItems: 'flex-start', paddingVertical: 8, gap: 10 },
+    sectionEmptyText: { color: COLORS.textMuted, fontSize: 13 },
+    sectionEmptyBtn: {
+        flexDirection: 'row', alignItems: 'center', gap: 6,
+        paddingHorizontal: 12, paddingVertical: 8, borderRadius: 8,
+        backgroundColor: 'rgba(16, 185, 129, 0.10)',
+        borderWidth: 1, borderColor: 'rgba(16, 185, 129, 0.25)',
     },
-    lockHintIconRing: {
-        width: 48, height: 48, borderRadius: 24,
-        alignItems: 'center', justifyContent: 'center',
-        backgroundColor: 'rgba(251,191,36,0.10)',
-        borderWidth: 1, borderColor: 'rgba(251,191,36,0.25)',
+    sectionEmptyBtnText: { color: COLORS.emerald, fontSize: 13, fontWeight: '600' },
+    // ── Subscription row (read-only list inside unified screen) ──
+    subRow: {
+        flexDirection: 'row', alignItems: 'center',
+        backgroundColor: COLORS.surface, borderRadius: 12, padding: 12,
+        marginBottom: 8, borderWidth: 1, borderColor: COLORS.border,
     },
-    lockHintTitle: { color: COLORS.text, fontSize: 14, fontWeight: '600', textAlign: 'center', lineHeight: 20 },
-    lockHintBtn: {
-        flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 2,
-        backgroundColor: '#FBBF24', paddingHorizontal: 20, paddingVertical: 10, borderRadius: 12,
+    subRowInfo: { flex: 1, gap: 4 },
+    subRowName: { color: COLORS.text, fontSize: 14, fontWeight: '600' },
+    subRowMeta: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+    subRowMetaText: { color: COLORS.textMuted, fontSize: 12 },
+    subRowMetaUrgent: { color: COLORS.rose, fontWeight: '600' },
+    subRowMetaDue: { color: COLORS.amber, fontWeight: '600' },
+    metaDot: { width: 3, height: 3, borderRadius: 1.5, backgroundColor: COLORS.border },
+    subRowAmount: { color: COLORS.text, fontSize: 14, fontWeight: '700' },
+    subsManageHint: {
+        color: COLORS.textMuted, fontSize: 11, fontStyle: 'italic',
+        marginTop: 4, marginBottom: 4,
     },
-    lockHintBtnText: { color: '#0F172A', fontSize: 14, fontWeight: '800' },
     formBody: { paddingHorizontal: 16, paddingTop: 16, flex: 1 },
     label: { color: COLORS.text, fontSize: 14, fontWeight: '600', marginBottom: 6 },
     labelMt: { marginTop: 18 },
@@ -703,4 +878,31 @@ const styles = StyleSheet.create({
         backgroundColor: COLORS.emerald, alignItems: 'center', justifyContent: 'center',
     },
     saveBtnText: { color: '#0F172A', fontSize: 16, fontWeight: '700' },
+    bnplSection: {
+        marginHorizontal: 16, marginTop: 12, marginBottom: 4,
+        backgroundColor: '#1E293B', borderRadius: 12, padding: 12, gap: 8,
+        borderWidth: 1, borderColor: '#F59E0B30',
+    },
+    bnplSectionTitle: {
+        fontSize: 12, fontWeight: '700', color: '#F59E0B',
+        letterSpacing: 0.5, textTransform: 'uppercase',
+        marginBottom: 4,
+    },
+    bnplRow: {
+        flexDirection: 'row', alignItems: 'center', gap: 8,
+    },
+    bnplBadge: {
+        backgroundColor: '#F59E0B20', borderRadius: 6, paddingHorizontal: 8, paddingVertical: 3,
+        borderWidth: 1, borderColor: '#F59E0B40',
+    },
+    bnplBadgeText: {
+        fontSize: 11, fontWeight: '700', color: '#F59E0B',
+        letterSpacing: 0.3,
+    },
+    bnplName: {
+        flex: 1, fontSize: 13, color: COLORS.text,
+    },
+    bnplDue: {
+        fontSize: 12, color: COLORS.textMuted,
+    },
 });

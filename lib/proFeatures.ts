@@ -38,11 +38,13 @@ export const PRO_FEATURES: ProFeature[] = [
   { key: 'cashflow', title: 'Cashflow forecast', blurb: 'See your pay-cycle future before it happens.', icon: 'Activity', category: 'planning' },
   { key: 'simulator', title: 'Time-travel simulator', blurb: 'Model any “what if?” on your money.', icon: 'Wand2', category: 'planning' },
   { key: 'debtPlanner', title: 'AI debt planner', blurb: 'Snowball / avalanche payoff strategy and projected debt-free date.', icon: 'TrendingDown', category: 'planning' },
-  { key: 'obligations', title: 'Bills & obligations', blurb: 'Track recurring bills, reminders and sinking funds.', icon: 'CalendarClock', category: 'planning' },
+  // 'obligations' intentionally removed — adding bills is now FREE (Feature I).
+  // The AI subscription audit (audit tab) stays Pro.
   { key: 'splitBills', title: 'Split bills', blurb: 'Split and settle expenses with friends.', icon: 'Users', category: 'social' },
   { key: 'sharedGoals', title: 'Shared goals + sub-goals', blurb: 'Save together, with group chat and milestone sub-goals.', icon: 'Target', category: 'social' },
   { key: 'scanReceipts', title: 'Screenshot scan', blurb: 'Snap your bank app — AI logs every transaction for you.', icon: 'Camera', category: 'ai' },
   { key: 'insights', title: 'Live AI insights & audits', blurb: 'Monthly audits, reports and subscription audits, on demand.', icon: 'ScanLine', category: 'ai' },
+  { key: 'moneyPersonality', title: 'Money Profile', blurb: 'Stash learns how you really spend, notices when your habits shift, and coaches you on it.', icon: 'Brain', category: 'ai' },
   { key: 'unlimited', title: 'Unlimited pots & goals', blurb: 'No 3-pot / 3-goal limit, plus CSV/PDF export.', icon: 'Infinity', category: 'core' },
 ];
 
@@ -56,9 +58,10 @@ export const FREE_VS_PRO: { label: string; free: string; pro: string }[] = [
   { label: 'Tax calculator', free: '✓', pro: '✓' },
   { label: 'AI tax assistant + scenarios', free: '—', pro: '✓' },
   { label: 'Net worth & cashflow', free: '—', pro: '✓' },
+  { label: 'Money Profile engine', free: '—', pro: '✓' },
   { label: 'Time-travel simulator', free: '—', pro: '✓' },
   { label: 'AI debt planner', free: 'Basic tracking', pro: 'AI strategy' },
-  { label: 'Bills & obligations', free: 'View', pro: 'Manage' },
+  { label: 'Bills & obligations', free: '✓', pro: '✓' },
   { label: 'Split bills', free: 'Join only', pro: 'Create & manage' },
   { label: 'Shared goals + sub-goals', free: '—', pro: '✓' },
   { label: 'Group chat history', free: 'Last 50', pro: 'Unlimited' },
@@ -73,12 +76,13 @@ export const GATE_COPY: Record<string, { title: string; description: string }> =
   simulator: { title: 'Time-Travel Simulator', description: 'Model any “what if?” on your money — with Stash Pro.' },
   splitBills: { title: 'Split Bills', description: 'Create and settle split bills with friends — with Stash Pro. You can still join a bill you’re invited to.' },
   tax: { title: 'AI Tax Assistant', description: 'Ask follow-up tax questions and run scenarios — with Stash Pro. The tax calculator stays free.' },
-  obligations: { title: 'Bills & Obligations', description: 'Track recurring bills, reminders and sinking funds — with Stash Pro.' },
+  // 'obligations' gate removed — bills & subscriptions are now free (Feature I).
   debtPlanner: { title: 'AI Debt Planner', description: 'Optimize payoff with snowball / avalanche strategy and a projected debt-free date — with Stash Pro.' },
   subGoals: { title: 'Sub-goals', description: 'Break a goal into milestones — with Stash Pro.' },
   chatHistory: { title: 'Full chat history', description: 'Read your group goal chat beyond the last 50 messages — with Stash Pro.' },
   banking: { title: 'Bank Sync', description: 'Auto-import transactions and link multiple accounts — with Stash Pro.' },
   scanReceipts: { title: 'Screenshot Scan', description: 'Upload screenshots of your bank app and let the AI log every transaction — reviewed by you, deducted from the right account — with Stash Pro.' },
+  moneyPersonality: { title: 'Your Money Profile', description: 'Stash learns how you really spend, what trips up your budget, and how your habits change over time — and Atlas coaches you on it. With Stash Pro.' },
 };
 
 export function getGateCopy(key?: string): { title: string; description: string } | null {
