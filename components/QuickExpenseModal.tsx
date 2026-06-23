@@ -2,7 +2,8 @@ import * as Haptics from 'expo-haptics';
 import { useRouter } from 'expo-router';
 import { Check, WifiOff, X, Zap } from 'lucide-react-native';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, InputAccessoryView, Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Alert, InputAccessoryView, Keyboard, KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, View } from 'react-native';
+import { Pressable } from './Pressable';
 import { TextInput } from './TextInput';
 import { Text } from './Text';
 import { FeatureNudgeCard } from './FeatureNudgeCard';
@@ -22,6 +23,11 @@ import { parseMoneyInput } from '../lib/parseMoneyInput';
 import { Analytics, markActivatedOnce } from '../lib/analytics';
 import { bumpLoggingStreak } from '../lib/loggingStreak';
 import { redeemPendingReferral } from '../lib/referral';
+import { FEATURE_FLAGS } from '../constants/featureFlags';
+import { getRoundupRule, type RoundupRule } from '../lib/autoSaveRules';
+import { computeRoundup } from '../lib/roundup';
+import { moveMoneyToPot } from '../lib/wallet';
+import { INTERNAL_TRANSFER_CATEGORIES } from '../lib/transactionFilters';
 import 'react-native-get-random-values';
 import { v4 as uuidv4 } from 'uuid';
 
@@ -51,6 +57,37 @@ export function QuickExpenseModal({ visible, onClose }: QuickExpenseModalProps) 
     });
 
     const merchantRef = useRef<TextInput>(null);
+
+    // ── Roundup rule — loaded once when the modal first mounts ───────────────
+    // Must NOT be refetched per-expense (spec). Stored in state; stale-while-valid.
+    const [roundupRule, setRoundupRule] = useState<RoundupRule | null>(null);
+
+    useEffect(() => {
+        if (!FEATURE_FLAGS.roundups) return;
+        getRoundupRule().then((r) => setRoundupRule(r)).catch(() => {});
+    }, []); // intentionally empty — load once at mount
+
+    /**
+     * Best-effort roundup sweep. Fires after a successful expense insert.
+     * Never throws. Silently skips if the rule is disabled, no pot is set,
+     * or the category is an internal transfer.
+     */
+    const sweepRoundup = (amountValue: number, expenseCategory: string) => {
+        if (!FEATURE_FLAGS.roundups) return;
+        if (!roundupRule?.enabled || !roundupRule.destinationPotId) return;
+        // Only sweep genuine expense rows — skip internal transfers.
+        if (INTERNAL_TRANSFER_CATEGORIES.has(expenseCategory)) return;
+        const { roundup } = computeRoundup(amountValue, roundupRule.roundTo, roundupRule.minExpense);
+        if (roundup <= 0 || !user?.id) return;
+        const potId = roundupRule.destinationPotId;
+        moveMoneyToPot(user.id, roundup, potId)
+            .then((result) => {
+                if (result.success) {
+                    Analytics.roundupSwept({ amount: roundup });
+                }
+            })
+            .catch(() => {}); // best-effort — never block
+    };
 
     // Reset form and focus merchant input whenever modal opens
     useEffect(() => {
@@ -127,6 +164,8 @@ export function QuickExpenseModal({ visible, onClose }: QuickExpenseModalProps) 
                 markActivatedOnce('transaction_logged').catch(() => {});
                 void bumpLoggingStreak(user?.id ?? '').catch(() => {});
                 void redeemPendingReferral({ force: true });
+                // ── Roundup sweep (offline path) — best-effort, never blocks ──
+                sweepRoundup(amountValue, category);
                 handleClose();
             } catch {
                 Alert.alert('Error', 'Something went wrong. Please try again.');
@@ -189,6 +228,8 @@ export function QuickExpenseModal({ visible, onClose }: QuickExpenseModalProps) 
             markActivatedOnce('transaction_logged').catch(() => {});
             void bumpLoggingStreak(user?.id ?? '').catch(() => {});
             void redeemPendingReferral({ force: true });
+            // ── Roundup sweep (online path) — best-effort, never blocks ──
+            sweepRoundup(amountValue, expenseSnapshot.category);
 
             // Solon evaluation is a side effect — fire-and-forget either way.
             evaluateTransactionForSolon(inserted.id).catch((e) => {

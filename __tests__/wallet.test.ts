@@ -154,9 +154,31 @@ describe('moveMoneyToPot', () => {
 // ---------------------------------------------------------------------------
 
 describe('withdrawFromPot', () => {
+  // withdrawFromPot now runs a lock guard BEFORE the RPC:
+  //   supabase.from('pots').select('lock_until').eq().eq().maybeSingle()
+  // and inserts the audit log on success via from('transactions').insert().
+  // This mock routes by table name so both paths resolve.
+  function setupWithdrawMocks({ lockUntil = null as string | null, insertError = null as any } = {}) {
+    supabase.from.mockImplementation((table: string) => {
+      if (table === 'pots') {
+        return {
+          select: () => ({
+            eq: () => ({
+              eq: () => ({
+                maybeSingle: () => Promise.resolve({ data: { lock_until: lockUntil }, error: null }),
+              }),
+            }),
+          }),
+        } as any;
+      }
+      // 'transactions' audit-log insert
+      return { insert: jest.fn().mockResolvedValue({ error: insertError }) } as any;
+    });
+  }
+
   beforeEach(() => {
     jest.clearAllMocks();
-    mockFromInsert();
+    setupWithdrawMocks(); // unlocked pot + audit insert succeeds by default
   });
 
   it('returns error when amount is 0', async () => {
@@ -230,6 +252,33 @@ describe('withdrawFromPot', () => {
 
     expect(result.success).toBe(false);
     expect(result.error).toContain('Withdrawal failed');
-    expect(supabase.from).not.toHaveBeenCalled(); // no audit log on failure
+    // The lock guard reads from('pots'), but NO audit-log insert on failure.
+    expect(supabase.from).not.toHaveBeenCalledWith('transactions');
+  });
+
+  it('blocks withdrawal when the pot is locked and force is not set', async () => {
+    const future = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
+    setupWithdrawMocks({ lockUntil: future });
+
+    const result = await withdrawFromPot('user-1', 50, 'pot-1');
+
+    expect(result.success).toBe(false);
+    expect(result.locked).toBe(true);
+    expect(result.lockUntil).toBe(future);
+    expect(supabase.rpc).not.toHaveBeenCalled(); // never reaches the RPC while locked
+  });
+
+  it('allows withdrawal from a locked pot when force is set', async () => {
+    const future = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
+    setupWithdrawMocks({ lockUntil: future });
+    supabase.rpc.mockResolvedValue({
+      data: { new_wallet_balance: 150, new_pot_amount: 50, actual_amount: 100 },
+      error: null,
+    });
+
+    const result = await withdrawFromPot('user-1', 100, 'pot-1', 'Savings', { force: true });
+
+    expect(result.success).toBe(true);
+    expect(supabase.rpc).toHaveBeenCalled();
   });
 });

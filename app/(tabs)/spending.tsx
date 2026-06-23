@@ -313,6 +313,43 @@ export default function SpendingScreen() {
             setAmountLoading(false);
 
             if (!result.success) {
+                // Pot is locked — offer an override confirm
+                if (result.locked) {
+                    const lockedUntil = result.lockUntil
+                        ? new Date(result.lockUntil).toLocaleDateString()
+                        : 'a future date';
+                    confirmAction(
+                        'Pot is locked',
+                        `This pot is locked until ${lockedUntil}. Withdraw anyway?`,
+                        [
+                            { text: 'Cancel', style: 'cancel' },
+                            {
+                                text: 'Withdraw anyway',
+                                style: 'destructive',
+                                onPress: async () => {
+                                    setAmountLoading(true);
+                                    const forced = await withdrawFromPot(
+                                        user.id,
+                                        pending.amount,
+                                        pending.potId,
+                                        pot.name,
+                                        { force: true },
+                                    );
+                                    setAmountLoading(false);
+                                    if (!forced.success) {
+                                        Alert.alert('Error', forced.error || 'Failed to withdraw');
+                                        return;
+                                    }
+                                    await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+                                    Analytics.potWithdrawn({ amount: pending.amount, pot_name: pot.name, reason });
+                                    Analytics.potEarlyWithdraw();
+                                    fetchPots();
+                                },
+                            },
+                        ],
+                    );
+                    return;
+                }
                 Alert.alert('Error', result.error || 'Failed to withdraw');
                 return;
             }

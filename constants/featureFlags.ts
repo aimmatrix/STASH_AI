@@ -4,4 +4,7 @@ export const FEATURE_FLAGS = {
   productDiscovery: true,      // AI product discovery (FREE)
   sponsoredProducts: false,    // Thrad sponsored slot — OFF; when ON, free-tier only
   complaintAssistant: true,    // AI Complaint Assistant (Pro; 1 free draft/user)
+  roundups: true,              // Phase 2 — round-up spare change to a pot (FREE)
+  paydayAutoSave: true,        // Phase 2 — payday sweep to a pot (FREE)
+  potLocking: true,            // Phase 2 — lock a pot until a date (FREE)
 } as const;

@@ -11,16 +11,16 @@ export interface WalletOperationResult {
     newWalletBalance?: number;
     /** Updated pot amount_locked after the operation */
     newPotAmount?: number;
+    /** True when the withdrawal was blocked by an active pot lock. */
+    locked?: boolean;
+    /** ISO timestamp of the active lock (present when locked=true). */
+    lockUntil?: string;
 }
 
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
 
-/**
- * Fetch the current manual_wallet_balance for a user.
- * Falls back to wallet_balance if manual_wallet_balance hasn't been seeded yet.
- */
 /**
  * Pure: derive the wallet balance from an already-fetched profile row.
  *
@@ -46,6 +46,10 @@ export function manualWalletFromProfile(
     return Number(profile?.wallet_balance) || 0;
 }
 
+/**
+ * Fetch the current manual_wallet_balance for a user.
+ * Falls back to wallet_balance if manual_wallet_balance hasn't been seeded yet.
+ */
 export async function getManualWalletBalance(userId: string): Promise<number> {
     const { data, error } = await supabase
         .from('profiles')
@@ -167,16 +171,36 @@ export async function moveMoneyToPot(
  * @param amount  Positive number to transfer
  * @param potId   Source pot ID
  * @param potName Optional pot name for the transaction description
+ * @param opts    Optional flags — pass { force: true } to override an active lock.
  */
 export async function withdrawFromPot(
     userId: string,
     amount: number,
     potId: string,
     potName?: string,
+    opts?: { force?: boolean },
 ): Promise<WalletOperationResult> {
     try {
         if (amount <= 0) {
             return { success: false, error: 'Amount must be greater than zero' };
+        }
+
+        // ── Lock guard ────────────────────────────────────────────────
+        // Fetch the pot's lock_until; if it's in the future and the caller
+        // hasn't passed { force: true }, return a typed non-throwing result
+        // so the UI can prompt the user before retrying with force=true.
+        if (!opts?.force) {
+            const { data: potRow } = await supabase
+                .from('pots')
+                .select('lock_until')
+                .eq('id', potId)
+                .eq('user_id', userId)
+                .maybeSingle();
+
+            const lockUntil: string | null | undefined = potRow?.lock_until;
+            if (lockUntil && new Date(lockUntil) > new Date()) {
+                return { success: false, locked: true, lockUntil };
+            }
         }
 
         // ── 1-5. Atomic clamp + transfer via RPC ─────────────────────
