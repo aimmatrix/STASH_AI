@@ -13,7 +13,9 @@
 
 import React, { useEffect, useState } from 'react';
 import { ScrollView, StyleSheet, View } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Stack } from 'expo-router';
+import { ArrowLeft } from 'lucide-react-native';
 import { PACKAGE_TYPE } from 'react-native-purchases';
 import { Pressable } from '../components/Pressable';
 import { Text } from '../components/Text';
@@ -25,6 +27,7 @@ import { useProStatus } from '../context/ProStatusContext';
 import { useAuth } from '../context/AuthContext';
 import { translateUiString } from '../lib/i18n/translationStore';
 import { STASH_STUDENT_LINE } from '../lib/compareData';
+import { HOME_ROUTE, safeGoBack } from '../lib/navigation';
 
 export default function CompareScreen() {
   const insets = useSafeAreaInsets();
@@ -66,15 +69,34 @@ export default function CompareScreen() {
   };
 
   return (
-    <ScrollView
-      contentContainerStyle={[
-        styles.container,
-        { paddingTop: 16, paddingBottom: insets.bottom + 32 },
-      ]}
-      showsVerticalScrollIndicator={false}
-    >
-      {/* Comparison table + trust line */}
-      <CompareCard stashPrice={stashPrice} />
+    <SafeAreaView style={styles.screen} edges={['top']}>
+      <Stack.Screen options={{ headerShown: false }} />
+
+      {/* Header with back button (global Stack has headerShown:false, so screens
+          must provide their own way back — mirrors debt-help.tsx). */}
+      <View style={styles.header}>
+        <Pressable
+          onPress={() => safeGoBack(HOME_ROUTE)}
+          hitSlop={10}
+          style={styles.backBtn}
+          accessibilityRole="button"
+          accessibilityLabel="Go back"
+        >
+          <ArrowLeft size={22} color="#F9FAFB" />
+        </Pressable>
+        <Text style={styles.headerTitle}>{translateUiString('Why STASH')}</Text>
+        <View style={styles.backBtn} />
+      </View>
+
+      <ScrollView
+        contentContainerStyle={[
+          styles.container,
+          { paddingTop: 4, paddingBottom: insets.bottom + 32 },
+        ]}
+        showsVerticalScrollIndicator={false}
+      >
+        {/* Comparison table + trust line */}
+        <CompareCard stashPrice={stashPrice} />
 
       {/* Student / invite CTA */}
       <View style={styles.inviteSection}>
@@ -106,11 +128,36 @@ export default function CompareScreen() {
           {translateUiString('See Pro')}
         </Text>
       </Pressable>
-    </ScrollView>
+      </ScrollView>
+    </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
+  screen: {
+    flex: 1,
+    backgroundColor: '#111827',
+  },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+    gap: 12,
+  },
+  backBtn: {
+    width: 40,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  headerTitle: {
+    flex: 1,
+    fontSize: 18,
+    fontWeight: '700',
+    color: '#F9FAFB',
+    fontFamily: 'Inter_700Bold',
+    textAlign: 'center',
+  },
   container: {
     paddingHorizontal: 16,
   },
