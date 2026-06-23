@@ -3,6 +3,7 @@
  */
 
 import { FEATURE_FLAGS } from '../constants/featureFlags';
+import { countryByValue } from '../constants/Currencies';
 import { invokeGeminiProxy } from './gemini_v2';
 import { buildProductUrl, wrapAffiliate, AFFILIATE_DISCLOSURE } from './affiliate';
 
@@ -49,6 +50,9 @@ export async function getAffiliateProducts(p: ProductDiscoveryParams): Promise<P
 
   if (!Array.isArray(parsed?.products)) return [];
 
+  // Resolve the user's Amazon marketplace from their stored country (region).
+  const regionCode = countryByValue(p.region)?.code;
+
   const results: ProductPick[] = [];
   for (const item of parsed.products) {
     const estPrice = Number(item?.est_price) || 0;
@@ -59,7 +63,7 @@ export async function getAffiliateProducts(p: ProductDiscoveryParams): Promise<P
     const retailer = String(item?.retailer ?? '');
     const whyItFits = String(item?.why_it_fits ?? '');
     const fitTag: 'green' | 'amber' = estPrice <= p.greenCeiling ? 'green' : 'amber';
-    const url = wrapAffiliate(buildProductUrl({ name, retailer }));
+    const url = wrapAffiliate(buildProductUrl({ name, retailer, regionCode }));
 
     results.push({ name, estPrice, retailer, whyItFits, fitTag, url });
     if (results.length >= 4) break;

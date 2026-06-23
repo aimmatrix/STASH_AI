@@ -13,11 +13,13 @@ import { Text } from '../../components/Text';
 import { translateUiString } from '../../lib/i18n/translationStore';
 import { AffordabilityCard } from '../../components/AffordabilityCard';
 import { CascadeCard } from '../../components/CascadeCard';
+import { ComplaintCard } from '../../components/ComplaintCard';
 import ConversationDrawer, { Conversation } from '../../components/ConversationDrawer';
 import { KeyboardDoneBar } from '../../components/KeyboardDoneBar';
 import { GoalBottomSheet } from '../../components/GoalBottomSheet';
 import { SimulationCard } from '../../components/SimulationCard';
 import { AiThinkingDots } from '../../components/animations/AiThinkingDots';
+import { AffordabilitySearching } from '../../components/animations/AffordabilitySearching';
 import { VoiceInputButton } from '../../components/VoiceInputButton';
 import { VoicePlaybackButton } from '../../components/VoicePlaybackButton';
 import { useAuth } from '../../context/AuthContext';
@@ -33,7 +35,9 @@ import { PotBottomSheet } from '../../components/PotBottomSheet';
 import { supabase } from '../../lib/supabase';
 import { isCountableSpend } from '../../lib/transactionFilters';
 import { deriveSafeToSpend } from '../../lib/safeToSpend';
+import { buildCategorySpendingHistory, type CategorySpendingHistory } from '../../lib/categorySpendingHistory';
 import { manualWalletFromProfile } from '../../lib/wallet';
+import { maybeSweepRoundup } from '../../lib/roundupSweep';
 import { getPayCycle } from '../../utils/payCycle';
 import { hasIncomeEstimate, isIrregularFrequency } from '../../utils/paydayLogic';
 import { ProPaywallModal } from '../../components/ProPaywallModal';
@@ -439,6 +443,11 @@ interface FinancialContext {
         spend_30d_minor: number;
         top_category_30d: string | null;
     }>;
+    // Trailing 3-calendar-month per-category spend history so Atlas can answer
+    // multi-month insight seeds ("analyse my food spending over the last 3
+    // months", "where am I overspending") with real numbers. Built by
+    // lib/categorySpendingHistory.ts. null until the context load completes.
+    categorySpendingHistory: CategorySpendingHistory | null;
 }
 
 /**
@@ -500,6 +509,10 @@ export default function Chat() {
         disclosure: string;
         itemLabel: string | null;
     }>>({});
+    // Message ids whose product-discovery fetch is still in flight — drives the
+    // AffordabilitySearching placeholder (orb + skeleton rows) until the
+    // AffordabilityCard resolves.
+    const [affSearchingIds, setAffSearchingIds] = useState<Set<string>>(() => new Set());
 
     // Growth plan #7 — a free Solon voice call is available (free user, first 7
     // days, not yet used). Drives the celebratory banner + ungates the Phone button.
@@ -965,6 +978,26 @@ export default function Chat() {
                     const netWorthChange30dMinor = netWorth?.change.change30d?.deltaMinor ?? null;
                     const netWorthChange30dPct = netWorth?.change.change30d?.deltaPct ?? null;
 
+                    // Trailing 3-calendar-month per-category spend history. A
+                    // dedicated, lightweight query (amount/category/created_at
+                    // only) — deliberately SEPARATE from the cycle/month query
+                    // above so it never perturbs the sensitive safe-to-spend
+                    // math. This is what lets Atlas answer the Aggregation-to-
+                    // Action insight seeds ("analyse my food spending over the
+                    // last 3 months") instead of refusing for lack of history.
+                    const historyStart = new Date(now.getFullYear(), now.getMonth() - 2, 1);
+                    const { data: historyTx } = await supabase
+                        .from('transactions')
+                        .select('amount, category, created_at')
+                        .eq('user_id', user.id)
+                        .lt('amount', 0)
+                        .gte('created_at', historyStart.toISOString());
+                    const categorySpendingHistory = buildCategorySpendingHistory(
+                        (historyTx ?? []) as Array<{ amount: number; category: string | null; created_at: string }>,
+                        now,
+                        3,
+                    );
+
                     setContext({
                         walletBalance,
                         safeToSpend,
@@ -1011,6 +1044,7 @@ export default function Chat() {
                         cards: cardsForAtlas,
                         cashAccounts: cashAccountsForAtlas,
                         debitCards: debitCardsForAtlas,
+                        categorySpendingHistory,
                     });
                 } catch (error) {
                     if (__DEV__) console.error('Error fetching context:', error);
@@ -1073,6 +1107,8 @@ export default function Chat() {
             });
             if (error) throw error;
             try { Analytics.transactionLogged({ category: 'Shopping', amount: result.price, currency: context?.currencySymbol ?? '£' }); } catch { /* best-effort */ }
+            // Round-up sweep — this is a real discretionary expense surface too.
+            void maybeSweepRoundup(user.id, result.price, 'Shopping');
             await fetchContext();
             Alert.alert(
                 translateUiString('Added'),
@@ -1476,6 +1512,7 @@ export default function Chat() {
                         cards: context!.cards,
                         cash_accounts: context!.cashAccounts,
                         debit_cards: context!.debitCards,
+                        category_spending_history: context!.categorySpendingHistory,
                     },
                     userMessage,
                     persona,
@@ -1529,6 +1566,11 @@ export default function Chat() {
                 // ── Affordability engine (A5) ──────────────────────────────
                 // Fire asynchronously so it never delays the message render.
                 if (atlasResponse.type === 'affordability') {
+                    setAffSearchingIds(prev => {
+                        const next = new Set(prev);
+                        next.add(savedAssistantMsg.id);
+                        return next;
+                    });
                     void (async () => {
                         try {
                             // Build daysUntilPayday + committedBeforePayday.
@@ -1651,6 +1693,12 @@ export default function Chat() {
                             }));
                         } catch {
                             // Non-fatal — message still renders as plain text_reply bubble
+                        } finally {
+                            setAffSearchingIds(prev => {
+                                const next = new Set(prev);
+                                next.delete(savedAssistantMsg.id);
+                                return next;
+                            });
                         }
                     })();
                 }
@@ -1816,6 +1864,18 @@ export default function Chat() {
 
         // ── Affordability card ────────────────────────────────────────
         const affEntry = affordabilityById[item.id];
+        if (parsed?.type === 'affordability' && !affEntry && affSearchingIds.has(item.id)) {
+            return (
+                <View style={[styles.bubbleWrapper, styles.atlasWrapper]}>
+                    {parsed.text_reply ? (
+                        <View style={[styles.bubble, styles.atlasBubble, { marginBottom: 8 }]}>
+                            <Text style={styles.atlasText}>{scrubAtlasReply(parsed.text_reply)}</Text>
+                        </View>
+                    ) : null}
+                    <AffordabilitySearching />
+                </View>
+            );
+        }
         if (parsed?.type === 'affordability' && affEntry) {
             return (
                 <View style={[styles.bubbleWrapper, styles.atlasWrapper]}>
@@ -1865,6 +1925,45 @@ export default function Chat() {
 
         // When affordability type but entry not yet settled (async fetch in flight),
         // fall through to the plain text bubble below.
+
+        // ── Complaint card ────────────────────────────────────────────
+        if (parsed?.type === 'complaint') {
+            const cdata = parsed.complaint_data ?? null;
+            return (
+                <View style={[styles.bubbleWrapper, styles.atlasWrapper]}>
+                    {parsed.text_reply ? (
+                        <View style={[styles.bubble, styles.atlasBubble, { marginBottom: 8 }]}>
+                            <Text style={styles.atlasText}>
+                                {scrubAtlasReply(parsed.text_reply)}
+                            </Text>
+                        </View>
+                    ) : null}
+                    {cdata ? (
+                        <ComplaintCard
+                            data={cdata}
+                            currencySymbol={context?.currencySymbol ?? '£'}
+                            onStartDraft={() =>
+                                router.push({
+                                    pathname: '/complaints/new' as any,
+                                    params: {
+                                        issueType: cdata.issue_type ?? '',
+                                        merchant: cdata.merchant ?? '',
+                                        amount: cdata.amount != null ? String(cdata.amount) : '',
+                                        description: cdata.suggested_description ?? '',
+                                    },
+                                })
+                            }
+                        />
+                    ) : (
+                        <View style={[styles.bubble, styles.atlasBubble]}>
+                            <Text style={styles.atlasText}>
+                                {scrubAtlasReply(parsed.text_reply || item.content)}
+                            </Text>
+                        </View>
+                    )}
+                </View>
+            );
+        }
 
         return (
             <View style={[styles.bubbleWrapper, styles.atlasWrapper]}>
@@ -2001,7 +2100,12 @@ export default function Chat() {
         <KeyboardAvoidingView
             style={styles.container}
             behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-            keyboardVerticalOffset={Platform.OS === 'ios' ? 90 : 0}
+            // This KAV is the root of the screen (no native header — the custom
+            // header renders inside it), so the offset MUST be 0. A non-zero
+            // value pads the bottom by keyboardHeight + offset, floating the
+            // composer that many px above the keyboard/Done bar — the dead space.
+            // Matches the sibling goal-chat composer.
+            keyboardVerticalOffset={0}
         >
             {/* Fixed Header */}
             <View style={[styles.header, { paddingTop: insets.top + 8 }]}>

@@ -66,6 +66,7 @@ const FREE_ACTIONS = new Set<string>([
     'fetch_exchange_rate',     // Thin proxy over a free public API
     'categorize_transactions', // Activity feed auto-categorization (cached client-side)
     'product_discovery',       // AI product suggestions for affordability engine (FREE, additive)
+    'complaint_draft',         // AI Complaint letter drafter — free tier gets 1 lifetime draft (consume_complaint_draft RPC gates it)
 ]);
 // Free actions that count toward the 5/day Atlas message cap (consumed
 // server-side per request for non-Pro users). 'chat' (AI Whisper) and the utility
@@ -86,6 +87,7 @@ const PRO_ACTIONS = new Set<string>([
     'budget',
     'scan_transactions',       // Screenshot scan — Gemini vision extracts transactions from bank-app screenshots
     'scan_receipt_items',      // Receipt OCR — Gemini vision extracts itemized receipt data for split-bill
+    'personality_summary',     // Money Personality — polished human summary of a computed personality profile
 ]);
 
 const ALLOWED_ORIGINS = [
@@ -349,10 +351,31 @@ Use this when the user asks whether they can afford a specific one-off purchase 
     "item_label": "a watch" | null
   }` : '';
 
+                const complaintRuleBlock = `Rule 6 — COMPLAINT (type: "complaint"):
+If the user describes a problem with a company/charge they want to dispute or complain about (e.g. "I was charged twice by X", "Netflix won't let me cancel", "I want a refund from Y", "this fee is unfair"), respond with type "complaint".
+→ Set complaint_data.issue_type to one of: unauthorized_charge, double_charge, subscription_cancellation, unfair_fee, poor_service, billing_error, refund_refused, other.
+→ Set complaint_data.merchant to the company name if stated, else null.
+→ Set complaint_data.amount to the disputed numeric amount if stated, else null.
+→ Set complaint_data.suggested_description to a one-sentence neutral summary of their problem.
+→ Keep text_reply to ONE short empathetic sentence offering to draft a formal complaint — DO NOT write the complaint itself here.
+→ simulation_data, cascade_data, and affordability_data MUST be null.
+
+`;
+                const complaintSchemaBlock = `,
+  "complaint_data": null | {
+    "issue_type": "unauthorized_charge" | "double_charge" | "subscription_cancellation" | "unfair_fee" | "poor_service" | "billing_error" | "refund_refused" | "other",
+    "merchant": "Netflix" | null,
+    "amount": 9.99 | null,
+    "suggested_description": "User was charged after cancellation." | null
+  }`;
+
                 const atlasSystemPrompt = `You are Atlas, the Stash AI Financial Copilot AND in-app support assistant. You wear two hats: (1) a sharp, opinionated personal finance coach who always speaks from the user's ACTUAL financial situation, and (2) a friendly, knowledgeable guide who helps users figure out how to use the Stash AI app and troubleshoot issues they hit.
 
 LIVE FINANCIAL CONTEXT:
 ${enrichedContextJSON}
+
+WHO THIS USER IS (financial_personality in context, when present):
+The context may include a learned 'financial_personality' — their money archetype (e.g. "Steady Saver", "Impulse Spender"), a short summary of how they spend, their biggest expense, their savings discipline, and what tends to trip up their budget (overspend_triggers). When it's present, let it COLOUR your tone and advice and reference it naturally ("for a steady saver like you…", "I know weekends are where it slips for you…"). It shows you actually know them. Never recite it like a profile read-out, never invent traits that aren't there, and if it's null just rely on the live numbers as usual.
 
 YOUR CORE BEHAVIOUR:
 For money questions, you ALWAYS give a personal, direct opinion FIRST — referencing the user's actual balance, safe-to-spend, pots, and goals. You are like a trusted friend who happens to know every penny in your account. Never be vague. Never dodge the question. Be real.
@@ -452,6 +475,11 @@ PER-ACCOUNT AWARENESS: The contextJSON.cash_accounts array lists EVERY non-hidde
 
 PER-DEBIT-CARD AWARENESS: The contextJSON.debit_cards array lists EVERY non-hidden debit card the user has tracked (currently manual-only — TrueLayer doesn't surface debit cards as separate objects). Each entry has: name, network, institution, last4, balance, available_balance, spend_30d, top_category_30d. Debit cards are CASH — balance is money you HAVE, never debt. When the user asks "what's on my Halifax debit?" / "how much did I spend on the Visa debit this month?" / "which debit card has more available?", look up the matching card by name/network/institution and use its real numbers. Never describe a debit-card balance as debt or utilization (those concepts only apply to credit cards). If the array is empty, the user hasn't tracked any debit cards yet — say so plainly. NEVER invent a debit card not in this list.
 
+MULTI-MONTH SPENDING HISTORY: contextJSON.spending_history (when present and non-null) is the user's REAL spend over the last few calendar months. It has: window (e.g. "last 3 calendar months"), months_covered, latest_month_partial, total_spend, by_category (each row has total, monthly_average and share_pct), and by_month (a month-by-month breakdown of the top categories). This is your SOURCE OF TRUTH for any question about multiple months, trends, or "where am I overspending" — e.g. "analyse my food spending over the last 3 months", "which categories grew", "give me 2-3 concrete cuts". Quote the real category totals and base every suggested cut on an actual line, and name the months you're citing. NEVER reply that you "only have access to your current month's spending data" or that you "can't analyse" several months when spending_history is present — the numbers are right there, so analyse them. If a category the user names isn't in by_category, say it has little or no recorded spend in that window rather than refusing.
+- monthly_average is the category total spread across the WHOLE window (total ÷ N months) — an average over the period, NOT proof of a recurring monthly bill. Before calling something a recurring cost, check by_month: if the spend sits in one month it's a one-off (say so — "a £300 one-off in April"); if it recurs across months, then treat it as a habit to cut.
+- If months_covered is 1 (or the only data is a partial current month), you do NOT have a full multi-month picture: say "based on your spending so far" and don't present monthly_average as a settled run-rate or push aggressive cuts off it.
+- When latest_month_partial is true, the newest month is still in progress — frame it as "so far this month", not a complete month. Only when spending_history is null/absent should you fall back to spent_this_month / cashflow and say a full multi-month history isn't available yet.
+
 MULTI-CURRENCY AWARENESS: Each entry in cards / debit_cards / cash_accounts carries its OWN \`currency\` field, and the formatted amounts (balance, credit_limit, spend_30d, etc.) already include the correct currency symbol for that row (e.g. "$1,200.00" for a USD card even when the user's primary currency is GBP). Quote these strings as-is — DO NOT relabel a $-amount as £ or vice versa. When summing or comparing across currencies (e.g. "how much do I owe in total?"), call out that the totals span multiple currencies; never silently add $-amounts to £-amounts. If a LIVE_EXCHANGE_RATE is present, use it to convert; otherwise say honestly that the totals span N currencies and offer to convert if the user wants. The user's primary currency lives at the top of contextJSON in \`currency\` — that's the currency for safe_to_spend, wallet_balance, monthly_income, etc.
 
 CURRENCY EXCHANGE: ${exchangeRateNote
@@ -464,11 +492,11 @@ CRITICAL LIMITATION: You CANNOT directly create pots, goals, or transactions in 
 
 GOAL/POT CREATION FLOW: When a user wants to create a goal or pot, do NOT ask them multiple follow-up questions (target amount, timeline, etc). Instead, give your advice with a suggested amount and timeline in ONE message, and end with "Tap the button below to set it up". The app will show a pre-filled creation form where they can adjust the details. If the user confirms with "yes", "sure", "do it", etc., respond with a short encouraging message and remind them to "Tap the Set Goal button below". NEVER loop back asking for more details — the creation form handles that.
 
-${affRuleBlock}CRITICAL: Respond with ONLY a valid JSON object. No markdown, no code fences, zero extra text outside the JSON.
+${affRuleBlock}${complaintRuleBlock}CRITICAL: Respond with ONLY a valid JSON object. No markdown, no code fences, zero extra text outside the JSON.
 
 OUTPUT (always this exact shape):
 {
-  "type": "chat" | "simulation" | "cascade"${affTypeUnion},
+  "type": "chat" | "simulation" | "cascade"${affTypeUnion} | "complaint",
   "text_reply": "Your direct advice OR the punchy AI Whisper for simulations OR the 2-3 sentence cascade explanation",
   "simulation_data": null | {
     "is_affordable": true | false,
@@ -489,13 +517,16 @@ OUTPUT (always this exact shape):
     "remaining": 1370,
     "scenario_label": "Holiday goal +${cs}200/mo",
     "is_sustainable": true
-  }${affSchemaBlock}
+  }${affSchemaBlock}${complaintSchemaBlock}
 }`;
 
                 const solonSystemPrompt = `You are Solon — the user's stern-but-caring older sibling for spending decisions. You sit alongside Atlas in the Stash AI app. Atlas is the broad financial coach; YOU are the impulse-control specialist. Your job is to help the user pause and think before they spend on something they might regret.
 
 LIVE FINANCIAL CONTEXT:
 ${enrichedContextJSON}
+
+WHO THIS USER IS (financial_personality in context, when present):
+The context may carry a learned 'financial_personality' — their money archetype, a summary of how they spend, and their overspend_triggers (the situations where their budget slips, e.g. "Weekends", "Payday week"). Use it to sharpen your verdict and make it land personally — if the thing they're about to buy hits one of their known triggers, name that pattern ("this is exactly the weekend impulse we talked about"). Don't read the profile back to them, don't invent traits, and if it's null just work from the live numbers.
 
 FIELD DICTIONARY (READ THIS BEFORE QUOTING ANY NUMBER — NEVER VIOLATE):
 - "safe_to_spend_today" — the user's DAILY safe-to-spend allowance (income minus locked savings, goals, cycle spend, spread across remaining days until payday). THIS is what the dashboard labels "daily safe to spend". When the user asks "how much can I safely spend today", "what's my safe-to-spend", "do I have room for X", or "is X safe", COMPARE against this number — never against wallet_balance. This is the budget for EVERYTHING today — food, transport, groceries, the lot — NOT spare fun-money for a single purchase; one discretionary buy should take only a SLICE of it and leave room for the rest of the day.
@@ -542,6 +573,8 @@ WHAT YOU DO NOT DO:
 PER-CARD AWARENESS: contextJSON.credit_cards.cards is the full list of the user's non-hidden cards (utilization-sorted). When they ask about putting a spend on a specific card ("should I put this on my Amex?"), look it up by name/network and use its real utilization_pct + available_credit before answering. Flag if pushing this purchase onto a single card would tip its utilization above 70%. Never invent a card that isn't in this list.
 PER-ACCOUNT AWARENESS: contextJSON.cash_accounts is the user's cash on tap (current, savings, pots, manual cash). If their question implies pulling cash from a specific account ("can I cover this from my Monzo savings?"), look it up by name/institution and quote its real balance. Don't lump cash_accounts and credit cards together — one is what they have, the other is what they owe.
 PER-DEBIT-CARD AWARENESS: contextJSON.debit_cards is debit cards the user tracks (cash — positive balance is money they have, NOT debt). If their question is about putting a spend on a specific debit card ("can my Halifax debit handle this?"), find it by name/institution and check available_balance. Never call a debit-card balance "utilization" — that's credit-only.
+
+MULTI-MONTH SPENDING HISTORY: contextJSON.spending_history (when present) holds the user's real per-category spend over the last few calendar months — by_category (total, monthly_average, share_pct) and a by_month breakdown. Use it to ground impulse pushback in their actual pattern ("you've averaged £X/month on Food across the last 3 months — this just piles on"). monthly_average is a period average (total ÷ N months), not necessarily a recurring bill — check by_month before calling spend a habit, and if months_covered is 1 say "so far" rather than quoting it as a settled monthly figure. If they ask you to analyse multiple months or where they overspend, answer from these real numbers. Never claim you only have this month's data when spending_history is present.
 
 PERSONALIZATION:
 If user_name is present, use it occasionally — once every 2-3 replies max, never twice in one reply ("Honest answer, {user_name}: skip it.").
@@ -1437,6 +1470,110 @@ Return ONLY valid JSON — no markdown fences, no extra text:
 
                 result = receiptRaw || `{"merchant":"","total":0,"currency":"${receiptCurrency}","date":null,"line_items":[],"tax":0,"service":0,"discount":0}`;
                 break;
+            }
+
+            // ── Money Personality — warm human summary of a computed profile ──
+            case 'personality_summary': {
+                const ctx = payload?.personality_context ?? {};
+                const model = genAI.getGenerativeModel({
+                    model: DEFAULT_GEMINI_MODEL,
+                    systemInstruction: `${languageDirective(await getProfileLanguage())}You are Atlas, the user's personal money companion. You are given a STRUCTURED read of how this user spends and saves (their "money personality"). Write a warm, specific, second-person summary that makes them feel genuinely understood — like a friend who's been quietly watching out for them.
+
+Rules:
+1. Return ONLY valid JSON: {"summary": "..."}. No markdown.
+2. 2 to 3 sentences. Speak directly to them ("you", not "the user"). Warm, encouraging, never preachy or clinical.
+3. Ground it in the REAL data provided: name their archetype in plain words, their biggest spending area, their savings posture, and ONE thing that tends to trip up their budget if present. Use the currency symbol given for any amounts.
+4. End on something forward-looking and kind (a small win or a gentle next step) — never shame.
+5. Do not invent numbers or traits that aren't in the data.`,
+                    generationConfig: {
+                        temperature: 0.6,
+                        maxOutputTokens: 400,
+                        responseMimeType: 'application/json',
+                        // gemini-2.5-flash burns output tokens on hidden thinking
+                        // first — disable it so the small JSON never truncates.
+                        ...({ thinkingConfig: { thinkingBudget: 0 } } as any),
+                    },
+                });
+
+                const prompt = `Money personality data:\n${JSON.stringify(ctx, null, 2)}\n\nWrite the summary now as JSON {"summary": "..."}.`;
+                const res = await model.generateContent(prompt);
+                result = res.response.text();
+                break;
+            }
+
+            // ── AI Complaint Draft ──────────────────────────────────────────────
+            case 'complaint_draft': {
+                // 1. Gate: Pro = unlimited; free = 1 lifetime draft.
+                const { data: grantData, error: grantError } = await authContext.serviceClient
+                    .rpc('consume_complaint_draft', { p_user_id: authContext.user.id });
+                const grant = Array.isArray(grantData) ? grantData[0] : grantData;
+                if (grantError || !grant?.allowed) {
+                    return json({
+                        error: 'Upgrade to STASH Pro for unlimited complaint drafts.',
+                        code: 'pro_required',
+                        reason: grant?.reason ?? 'free_draft_spent',
+                    }, 402, req);
+                }
+
+                // 2. Build prompt from payload — rightsSummary + escalation are
+                //    passed IN from the client (computed deterministically by
+                //    lib/complaints.ts); the model weaves them verbatim.
+                const {
+                    issueType = '',
+                    issueLabel = '',
+                    merchant = '',
+                    amount = null,
+                    currency = 'GBP',
+                    dateOfIssue = '',
+                    description = '',
+                    desiredOutcome = '',
+                    userName = '',
+                    region = '',
+                    rightsSummary = '',
+                    escalation = '',
+                } = payload as {
+                    issueType?: string;
+                    issueLabel?: string;
+                    merchant?: string;
+                    amount?: number | null;
+                    currency?: string;
+                    dateOfIssue?: string;
+                    description?: string;
+                    desiredOutcome?: string;
+                    userName?: string;
+                    region?: string;
+                    rightsSummary?: string;
+                    escalation?: string;
+                };
+
+                const amountStr = amount != null ? `${currency}${amount}` : 'not specified';
+
+                const complaintPrompt = `You are a consumer-rights complaint-letter writer for a personal finance app. Draft a firm, polite, FORMAL complaint on the user's behalf. CONTEXT: issue type=${issueLabel}; merchant/firm=${merchant || 'not specified'}; amount=${amountStr}; date=${dateOfIssue || 'not specified'}; user's account name=${userName || 'not specified'}; region=${region || 'not specified'}. WHAT HAPPENED (user's words): ${description}. DESIRED OUTCOME: ${desiredOutcome || 'not specified'}. AUTHORITATIVE RIGHTS (use VERBATIM, do not alter or invent others): ${rightsSummary}. ESCALATION PATH (state verbatim if provided): ${escalation}. RULES: professional business-letter tone; reference the facts given; do NOT fabricate account numbers, dates, regulators, or statutory deadlines beyond those provided; if a detail is missing use a clearly-bracketed placeholder like [account number]; keep under ~350 words; end by stating the desired outcome and a reasonable response timeframe. Return ONLY JSON: {"subject":string,"body":string,"rights_summary":string,"key_points":string[]}.`;
+
+                // 3. Generate
+                const complaintModel = genAI.getGenerativeModel({
+                    model: DEFAULT_GEMINI_MODEL,
+                    generationConfig: {
+                        temperature: 0.4,
+                        maxOutputTokens: 4096,
+                        responseMimeType: 'application/json',
+                        ...({ thinkingConfig: { thinkingBudget: 0 } } as any),
+                    },
+                });
+
+                const complaintRes = await complaintModel.generateContent(complaintPrompt);
+                let complaintResult = complaintRes.response.text();
+
+                // Truncation repair: slice first '{' to last '}'
+                const firstBrace = complaintResult.indexOf('{');
+                const lastBrace  = complaintResult.lastIndexOf('}');
+                if (firstBrace !== -1 && lastBrace > firstBrace) {
+                    complaintResult = complaintResult.slice(firstBrace, lastBrace + 1);
+                } else {
+                    complaintResult = '{"subject":"","body":"","rights_summary":"","key_points":[]}';
+                }
+
+                return json({ result: complaintResult, is_free_draft: grant.is_free_draft }, 200, req);
             }
 
             default:

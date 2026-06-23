@@ -22,6 +22,7 @@
 import type { AtlasFinancialContext } from './gemini_v2';
 import { supabase } from './supabase';
 import { isCountableSpend } from './transactionFilters';
+import { buildCategorySpendingHistory } from './categorySpendingHistory';
 import { calculateDailySafeToSpend, getPayCycle } from '../utils/payCycle';
 import { hasIncomeEstimate, isIrregularFrequency, shouldUseStretchMode } from '../utils/paydayLogic';
 import type { CashflowSummary } from '../hooks/useCashflowSummary';
@@ -129,6 +130,7 @@ function minimalContext(
         cards: [],
         cash_accounts: [],
         debit_cards: [],
+        category_spending_history: null,
     };
 }
 
@@ -588,6 +590,23 @@ export async function buildAtlasContext(userId: string): Promise<AtlasFinancialC
         const netWorthChange30dMinor = netWorth?.change.change30d?.deltaMinor ?? null;
         const netWorthChange30dPct = netWorth?.change.change30d?.deltaPct ?? null;
 
+        // Trailing 3-calendar-month per-category spend history — same dedicated
+        // lightweight query the text chat uses, kept separate from the
+        // cycle/month query above so it can't perturb safe-to-spend. Lets voice
+        // Solon answer multi-month "where am I overspending" questions too.
+        const historyStart = new Date(now.getFullYear(), now.getMonth() - 2, 1);
+        const { data: historyTx } = await supabase
+            .from('transactions')
+            .select('amount, category, created_at')
+            .eq('user_id', userId)
+            .lt('amount', 0)
+            .gte('created_at', historyStart.toISOString());
+        const categorySpendingHistory = buildCategorySpendingHistory(
+            (historyTx ?? []) as Array<{ amount: number; category: string | null; created_at: string }>,
+            now,
+            3,
+        );
+
         // camelCase → snake_case mapping (mirrors the getAtlasResponse call
         // site in app/assistant/[id].tsx). Returns AtlasFinancialContext directly.
         return {
@@ -635,6 +654,7 @@ export async function buildAtlasContext(userId: string): Promise<AtlasFinancialC
             cards: cardsForAtlas,
             cash_accounts: cashAccountsForAtlas,
             debit_cards: debitCardsForAtlas,
+            category_spending_history: categorySpendingHistory,
         };
     } catch (error) {
         if (__DEV__) console.error('buildAtlasContext failed; using minimal context:', error);

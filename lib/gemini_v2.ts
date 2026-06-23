@@ -9,6 +9,7 @@ import { formatBalance } from './banking/trueLayer';
 import { invokeAuthedFunction } from './functionAuth';
 import { monthlyAmountOf } from './subscriptionMath';
 import { getAtlasPersonalityContext, type AtlasPersonality } from './financialPersonality';
+import type { CategorySpendingHistory } from './categorySpendingHistory';
 
 // ── Proxy helper ─────────────────────────────────────────────────────────────
 
@@ -671,6 +672,14 @@ export interface AtlasFinancialContext {
     net_worth_debt_minor?: number;
     net_worth_change_30d_minor?: number | null;
     net_worth_change_30d_pct?: number | null;
+    // Trailing multi-month per-category spend history (default last 3 calendar
+    // months). Built by lib/categorySpendingHistory.ts from the `transactions`
+    // table using the SAME countable-spend filter as the dashboard, so it
+    // reconciles with every other total. This is what lets Atlas/Solon honour
+    // the Aggregation-to-Action insight seeds ("analyse my food spending over
+    // the last 3 months", "where am I overspending") with real numbers instead
+    // of refusing with "I only have this month's data". null = not computed.
+    category_spending_history?: CategorySpendingHistory | null;
     // Learned financial personality (Phase 1) — archetype + summary + overspend
     // triggers so Atlas/Solon speak like they actually know the user. Optional:
     // callers that don't set it have it lazily fetched (and cached) inside
@@ -975,6 +984,38 @@ export const getAtlasResponse = async (
                 : null,
             change_30d_pct: context.net_worth_change_30d_pct ?? null,
         },
+        // Trailing multi-month per-category spend history (default last 3
+        // calendar months). THE source of truth for any "over the last N
+        // months", "where am I overspending", "what's my trend", or "give me
+        // concrete cuts" question — Atlas/Solon must answer from these REAL
+        // numbers, never refuse for lack of history. by_category is the
+        // 3-month rollup (total / monthly_average / % share), by_month is the
+        // month-by-month breakdown of the top categories. null = not computed
+        // (older clients) — the system prompt treats null as "fall back to the
+        // single-month figures" and is unaffected.
+        spending_history: context.category_spending_history
+            ? {
+                window: `last ${context.category_spending_history.months} calendar months`,
+                months_covered: context.category_spending_history.months_covered,
+                latest_month_partial: context.category_spending_history.latest_month_partial,
+                total_spend: `${cs}${context.category_spending_history.total.toFixed(2)}`,
+                by_category: context.category_spending_history.by_category
+                    .slice(0, 12)
+                    .map(c => ({
+                        category: c.category,
+                        total: `${cs}${c.total.toFixed(2)}`,
+                        monthly_average: `${cs}${c.monthly_average.toFixed(2)}`,
+                        share_pct: c.share_pct,
+                    })),
+                by_month: context.category_spending_history.by_month.map(m => ({
+                    month: m.label,
+                    total: `${cs}${m.total.toFixed(2)}`,
+                    by_category: Object.fromEntries(
+                        Object.entries(m.by_category).map(([k, v]) => [k, `${cs}${v.toFixed(2)}`]),
+                    ),
+                })),
+            }
+            : null,
     }, null, 2);
 
     // If the user is asking about currency exchange, fetch a live rate and inject it.

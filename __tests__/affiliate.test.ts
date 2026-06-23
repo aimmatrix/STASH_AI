@@ -34,6 +34,44 @@ describe('buildProductUrl', () => {
   });
 });
 
+describe('buildProductUrl — Amazon retailer (region-aware)', () => {
+  it('builds an amazon.co.uk search URL for a GB user', () => {
+    const r = buildProductUrl({ name: 'Casio Watch', retailer: 'Amazon', regionCode: 'GB' });
+    expect(r).toContain('https://www.amazon.co.uk/s?k=');
+    expect(decodeURIComponent(r)).toContain('Casio Watch');
+  });
+
+  it('builds an amazon.com search URL for a US user', () => {
+    const r = buildProductUrl({ name: 'Watch', retailer: 'Amazon.com', regionCode: 'US' });
+    expect(r).toContain('https://www.amazon.com/s?k=');
+  });
+
+  it('builds an amazon.de search URL for a German user', () => {
+    const r = buildProductUrl({ name: 'Uhr', retailer: 'Amazon', regionCode: 'DE' });
+    expect(r).toContain('https://www.amazon.de/s?k=');
+  });
+
+  it('falls back to amazon.co.uk for a country with no local Amazon (Nigeria)', () => {
+    const r = buildProductUrl({ name: 'Watch', retailer: 'Amazon', regionCode: 'NG' });
+    expect(r).toContain('https://www.amazon.co.uk/s?k=');
+  });
+
+  it('falls back to amazon.co.uk when region is missing', () => {
+    const r = buildProductUrl({ name: 'Watch', retailer: 'Amazon' });
+    expect(r).toContain('https://www.amazon.co.uk/s?k=');
+  });
+
+  it('still uses Google Shopping for non-Amazon retailers', () => {
+    const r = buildProductUrl({ name: 'Watch', retailer: 'Argos', regionCode: 'GB' });
+    expect(r).toContain('google.com/search');
+  });
+
+  it('prefers an explicit http url over building an Amazon search', () => {
+    const url = 'https://www.amazon.co.uk/dp/B0EXAMPLE';
+    expect(buildProductUrl({ name: 'Watch', retailer: 'Amazon', url, regionCode: 'GB' })).toBe(url);
+  });
+});
+
 describe('wrapAffiliate (no keys configured)', () => {
   it('returns url unchanged when no affiliate keys are configured', () => {
     const url = 'https://www.amazon.co.uk/dp/B0EXAMPLE';

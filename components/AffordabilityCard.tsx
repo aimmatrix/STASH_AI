@@ -1,5 +1,14 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
+import Animated, {
+  Easing,
+  FadeInDown,
+  interpolate,
+  useAnimatedStyle,
+  useSharedValue,
+  withRepeat,
+  withTiming,
+} from 'react-native-reanimated';
 import { Pressable } from './Pressable';
 import { Text } from './Text';
 import { translateUiString } from '../lib/i18n/translationStore';
@@ -8,7 +17,7 @@ import type { ProductPick } from '../lib/productSuggestions';
 
 // Verdict accent colors — mirrored from SimulationCard emerald/crimson palette
 const VERDICT_COLOR: Record<string, string> = {
-  green: '#10B981',
+  green: '#2FD98F',
   amber: '#F59E0B',
   red:   '#EF4444',
 };
@@ -25,6 +34,26 @@ function fill(key: string, vars: Record<string, string>): string {
 // Format a number to at most 2 decimal places, trimming trailing zeros
 function fmt(n: number): string {
   return n % 1 === 0 ? String(n) : n.toFixed(2).replace(/\.?0+$/, '');
+}
+
+// Animate a number from 0 → target once on mount (ease-out cubic), driven on the
+// JS thread via requestAnimationFrame. Used for the product prices.
+function useCountUp(target: number, duration = 650): number {
+  const [val, setVal] = useState(0);
+  useEffect(() => {
+    let raf = 0;
+    let start: number | null = null;
+    const tick = (ts: number) => {
+      if (start === null) start = ts;
+      const t = Math.min(1, (ts - start) / duration);
+      setVal(target * (1 - Math.pow(1 - t, 3)));
+      if (t < 1) raf = requestAnimationFrame(tick);
+      else setVal(target);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [target, duration]);
+  return val;
 }
 
 interface AffordabilityCardProps {
@@ -56,6 +85,17 @@ export const AffordabilityCard = ({
   const { verdict } = result;
   const accentColor = VERDICT_COLOR[verdict] ?? '#10B981';
   const sym = currencySymbol;
+
+  // Breathing accent glow on the card outline.
+  const glow = useSharedValue(0);
+  useEffect(() => {
+    glow.value = withRepeat(
+      withTiming(1, { duration: 1900, easing: Easing.inOut(Easing.ease) }),
+      -1,
+      true,
+    );
+  }, [glow]);
+  const glowStyle = useAnimatedStyle(() => ({ opacity: interpolate(glow.value, [0, 1], [0.18, 0.6]) }));
 
   const allProducts = [...(products ?? []), ...(sponsored ?? [])];
   const showProducts = allProducts.length > 0;
@@ -105,7 +145,7 @@ export const AffordabilityCard = ({
   }
 
   return (
-    <View style={[styles.card, { borderColor: accentColor }]}>
+    <Animated.View entering={FadeInDown.duration(380)} style={[styles.card, { borderColor: accentColor }]}>
       {/* Header: verdict pill */}
       <View style={styles.pillRow}>
         <View style={[styles.verdictPill, { backgroundColor: accentColor }]}>
@@ -212,6 +252,7 @@ export const AffordabilityCard = ({
               key={`aff-${idx}`}
               product={p}
               sym={sym}
+              index={idx}
               onPress={() => onProductPress(p)}
             />
           ))}
@@ -224,6 +265,7 @@ export const AffordabilityCard = ({
                   key={`sp-${idx}`}
                   product={{ ...p, sponsored: true }}
                   sym={sym}
+                  index={(products?.length ?? 0) + idx}
                   onPress={() => onProductPress(p)}
                 />
               ))}
@@ -236,7 +278,13 @@ export const AffordabilityCard = ({
           ) : null}
         </View>
       ) : null}
-    </View>
+
+      {/* Breathing accent outline */}
+      <Animated.View
+        pointerEvents="none"
+        style={[StyleSheet.absoluteFill, styles.glowBorder, { borderColor: accentColor }, glowStyle]}
+      />
+    </Animated.View>
   );
 };
 
@@ -246,31 +294,39 @@ interface ProductCardProps {
   product: ProductPick;
   sym: string;
   onPress: () => void;
+  index?: number;
 }
 
-const ProductCard = ({ product, sym, onPress }: ProductCardProps) => (
-  <Pressable style={styles.productCard} onPress={onPress}>
-    <View style={styles.productCardTop}>
-      <Text style={styles.productName} numberOfLines={1}>{product.name}</Text>
-      <Text style={styles.productPrice}>~{sym}{product.estPrice}</Text>
-    </View>
-    <Text style={styles.productRetailer}>{product.retailer}</Text>
-    <Text style={styles.productWhy} numberOfLines={1}>{product.whyItFits}</Text>
-    <View style={styles.productChipRow}>
-      <View style={[
-        styles.fitChip,
-        { backgroundColor: product.fitTag === 'green' ? '#10B981' : '#F59E0B' },
-      ]}>
-        <Text style={styles.fitChipText}>{product.fitTag}</Text>
-      </View>
-      {product.sponsored && (
-        <View style={styles.sponsoredChip}>
-          <Text style={styles.sponsoredChipText}>{translateUiString('Sponsored')}</Text>
+const ProductCard = ({ product, sym, onPress, index = 0 }: ProductCardProps) => {
+  const numeric = Number(product.estPrice);
+  const isNum = String(product.estPrice ?? '').trim() !== '' && Number.isFinite(numeric);
+  const shown = useCountUp(isNum ? numeric : 0);
+  return (
+    <Animated.View entering={FadeInDown.delay(120 + index * 70).duration(320)}>
+      <Pressable style={styles.productCard} onPress={onPress}>
+        <View style={styles.productCardTop}>
+          <Text style={styles.productName} numberOfLines={1}>{product.name}</Text>
+          <Text style={styles.productPrice}>~{sym}{isNum ? Math.round(shown).toLocaleString() : product.estPrice}</Text>
         </View>
-      )}
-    </View>
-  </Pressable>
-);
+        <Text style={styles.productRetailer}>{product.retailer}</Text>
+        <Text style={styles.productWhy} numberOfLines={1}>{product.whyItFits}</Text>
+        <View style={styles.productChipRow}>
+          <View style={[
+            styles.fitChip,
+            { backgroundColor: product.fitTag === 'green' ? '#2FD98F' : '#F59E0B' },
+          ]}>
+            <Text style={styles.fitChipText}>{product.fitTag}</Text>
+          </View>
+          {product.sponsored && (
+            <View style={styles.sponsoredChip}>
+              <Text style={styles.sponsoredChipText}>{translateUiString('Sponsored')}</Text>
+            </View>
+          )}
+        </View>
+      </Pressable>
+    </Animated.View>
+  );
+};
 
 // ─── Styles ──────────────────────────────────────────────────────────────────
 // Mirrors SimulationCard tokens: dark bg #1A1A1A, borderRadius 12, padding 16,
@@ -278,7 +334,7 @@ const ProductCard = ({ product, sym, onPress }: ProductCardProps) => (
 
 const styles = StyleSheet.create({
   card: {
-    backgroundColor: '#1A1A1A',
+    backgroundColor: '#161E2B',
     borderRadius: 12,
     borderWidth: 1,
     padding: 16,
@@ -311,7 +367,7 @@ const styles = StyleSheet.create({
     flexShrink: 1,
   },
   headlineText: {
-    color: '#E5E7EB',
+    color: '#C7CFDB',
     fontSize: 14,
     lineHeight: 22,
     marginBottom: 12,
@@ -395,11 +451,11 @@ const styles = StyleSheet.create({
   },
   divider: {
     height: 1,
-    backgroundColor: '#333',
+    backgroundColor: '#232d3d',
     marginVertical: 12,
   },
   productsSectionHeader: {
-    color: '#9CA3AF',
+    color: '#5A6475',
     fontSize: 11,
     fontWeight: '700',
     letterSpacing: 0.8,
@@ -407,7 +463,7 @@ const styles = StyleSheet.create({
     marginBottom: 10,
   },
   productCard: {
-    backgroundColor: '#2D2D2D',
+    backgroundColor: '#1A2230',
     borderRadius: 8,
     padding: 10,
     marginBottom: 8,
@@ -426,17 +482,19 @@ const styles = StyleSheet.create({
     marginRight: 8,
   },
   productPrice: {
-    color: '#10B981',
+    color: '#3DDC97',
     fontSize: 13,
-    fontWeight: '600',
+    fontWeight: '700',
+    fontFamily: 'monospace',
+    letterSpacing: 0.2,
   },
   productRetailer: {
-    color: '#6B7280',
+    color: '#5A6475',
     fontSize: 11,
     marginBottom: 2,
   },
   productWhy: {
-    color: '#9CA3AF',
+    color: '#8B95A5',
     fontSize: 12,
     lineHeight: 18,
     marginBottom: 6,
@@ -469,9 +527,13 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   disclosure: {
-    color: '#4B5563',
+    color: '#5A6475',
     fontSize: 10,
     lineHeight: 15,
     marginTop: 4,
+  },
+  glowBorder: {
+    borderRadius: 12,
+    borderWidth: 1.5,
   },
 });
