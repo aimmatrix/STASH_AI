@@ -45,3 +45,154 @@ export function formatBnplBadge(provider?: string | null): string {
   const trimmed = provider?.trim();
   return trimmed ? `BNPL · ${trimmed}` : 'BNPL';
 }
+
+// ─── Installment plans ────────────────────────────────────────────────────────
+// A BNPL subscription is a FINITE plan: `count` installments of `perInstallment`
+// charged every `cycle`. Progress is tracked by `paid` (0..count). When paid
+// reaches count the plan is complete and the caller deactivates the row
+// (is_active=false) so it leaves the active subscriptions list.
+
+export type BnplCycle = 'weekly' | 'biweekly' | 'monthly' | 'yearly';
+
+/** Per-installment amount for a total spread over `count` payments (2dp, never negative). */
+export function installmentAmount(total: number, count: number): number {
+  const n = Math.floor(count || 0);
+  if (n <= 0) return 0;
+  return Math.round((Math.max(0, total || 0) / n) * 100) / 100;
+}
+
+/** Total cost of a plan of `count` payments of `perInstallment` (2dp). */
+export function planTotal(perInstallment: number, count: number): number {
+  return Math.round(Math.max(0, perInstallment || 0) * Math.max(0, Math.floor(count || 0)) * 100) / 100;
+}
+
+export interface BnplProgress {
+  paidCount: number;
+  totalCount: number;
+  remainingCount: number;
+  perInstallment: number;
+  paidAmount: number;
+  totalAmount: number;
+  remainingAmount: number;
+  /** 0..1 share of installments paid. */
+  fraction: number;
+  isComplete: boolean;
+}
+
+/**
+ * Derive display progress for a BNPL plan. `total` overrides the derived
+ * perInstallment * count when supplied (e.g. a stored total with rounding).
+ */
+export function bnplProgress(input: {
+  paid: number;
+  count: number;
+  perInstallment: number;
+  total?: number | null;
+}): BnplProgress {
+  const totalCount = Math.max(0, Math.floor(input.count || 0));
+  const paidCount = Math.max(0, Math.min(totalCount, Math.floor(input.paid || 0)));
+  const perInstallment = Math.max(0, input.perInstallment || 0);
+  const totalAmount = input.total != null && input.total > 0
+    ? Math.round(input.total * 100) / 100
+    : planTotal(perInstallment, totalCount);
+  const paidAmount = Math.round(perInstallment * paidCount * 100) / 100;
+  return {
+    paidCount,
+    totalCount,
+    remainingCount: Math.max(0, totalCount - paidCount),
+    perInstallment,
+    paidAmount,
+    totalAmount,
+    remainingAmount: Math.round(Math.max(0, totalAmount - paidAmount) * 100) / 100,
+    fraction: totalCount > 0 ? paidCount / totalCount : 0,
+    isComplete: totalCount > 0 && paidCount >= totalCount,
+  };
+}
+
+/** Human "k of n paid" label. */
+export function bnplCountLabel(paid: number, count: number): string {
+  const totalCount = Math.max(0, Math.floor(count || 0));
+  const paidCount = Math.max(0, Math.min(totalCount, Math.floor(paid || 0)));
+  return `${paidCount} of ${totalCount} paid`;
+}
+
+/**
+ * Advance a due date by one billing cycle. Pure mirror of
+ * subscriptionBilling.getNextCycleDate so this module stays IO-free (importing
+ * that file would pull supabase into a unit-tested module).
+ */
+export function advanceCycle(fromISO: string, cycle: BnplCycle, billingDay: number): string {
+  const next = new Date(fromISO);
+  if (cycle === 'weekly') {
+    next.setDate(next.getDate() + 7);
+  } else if (cycle === 'biweekly') {
+    next.setDate(next.getDate() + 14);
+  } else if (cycle === 'yearly') {
+    next.setFullYear(next.getFullYear() + 1);
+  } else {
+    const nextMonth = next.getMonth() + 1;
+    const nextYear = nextMonth > 11 ? next.getFullYear() + 1 : next.getFullYear();
+    const lastDayOfNextMonth = new Date(nextYear, (nextMonth % 12) + 1, 0).getDate();
+    next.setFullYear(nextYear, nextMonth % 12, Math.min(billingDay, lastDayOfNextMonth));
+  }
+  return next.toISOString();
+}
+
+export interface BnplAdvance {
+  /** New installments_paid value. */
+  paid: number;
+  /** Next due date (ISO). Held at the final installment date once complete. */
+  nextBillingISO: string;
+  /** false once the plan is complete — caller sets is_active to this. */
+  isActive: boolean;
+  isComplete: boolean;
+}
+
+/**
+ * Record ONE installment as paid (the manual "Mark paid" action). Increments
+ * paid, advances the due date by a cycle, and flags completion when paid
+ * reaches count.
+ */
+export function applyBnplPayment(input: {
+  paid: number;
+  count: number;
+  nextDueISO: string;
+  cycle: BnplCycle;
+  billingDay: number;
+}): BnplAdvance {
+  const count = Math.max(1, Math.floor(input.count || 1));
+  const paid = Math.min(count, Math.max(0, Math.floor(input.paid || 0)) + 1);
+  const isComplete = paid >= count;
+  return {
+    paid,
+    nextBillingISO: isComplete ? input.nextDueISO : advanceCycle(input.nextDueISO, input.cycle, input.billingDay),
+    isActive: !isComplete,
+    isComplete,
+  };
+}
+
+/**
+ * Auto progression: count one installment paid for every due date that has
+ * already arrived (catch-up after the app was closed for several cycles),
+ * capped at `count`. Used by the on-app-open billing pass.
+ */
+export function catchUpBnpl(
+  input: { paid: number; count: number; nextDueISO: string; cycle: BnplCycle; billingDay: number },
+  nowISO: string,
+): BnplAdvance & { installmentsBilled: number } {
+  const count = Math.max(1, Math.floor(input.count || 1));
+  let paid = Math.max(0, Math.floor(input.paid || 0));
+  let dueISO = input.nextDueISO;
+  const cutoff = new Date(nowISO);
+  cutoff.setHours(23, 59, 59, 999); // an installment due today counts as arrived
+  let installmentsBilled = 0;
+
+  while (paid < count && new Date(dueISO).getTime() <= cutoff.getTime()) {
+    paid += 1;
+    installmentsBilled += 1;
+    if (paid < count) dueISO = advanceCycle(dueISO, input.cycle, input.billingDay);
+  }
+
+  const isComplete = paid >= count;
+  return { paid, nextBillingISO: dueISO, isActive: !isComplete, isComplete, installmentsBilled };
+}
