@@ -45,6 +45,7 @@ import { ProBadge } from '../../components/ProBadge';
 import { VerifiedBadge } from '../../components/VerifiedBadge';
 import { ExitSurveyModal, type ExitSurveyResult } from '../../components/ExitSurveyModal';
 import { resetAllNudges } from '../../lib/featureNudges';
+import { resetWhatsNew } from '../../lib/whatsNew';
 import { PRO_FEATURES } from '../../lib/proFeatures';
 import { ACCOUNT_DELETE_REASONS } from '../../lib/exitSurveyReasons';
 import { recordExitSurvey } from '../../lib/exitSurvey';
@@ -1836,6 +1837,7 @@ export default function Profile() {
                         onPress={async () => {
                             if (!user?.id) return;
                             await resetAllNudges(user.id);
+                            await resetWhatsNew();
                             Alert.alert(
                                 'Tips reset',
                                 'All in-app feature tips will show again the next time you visit those screens.',

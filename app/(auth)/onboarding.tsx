@@ -5,6 +5,7 @@ import { StyleSheet, View } from 'react-native';
 import { OnboardingFlow } from '../../components/onboarding/OnboardingFlow';
 import { useAuth } from '../../context/AuthContext';
 import { markWelcomeTourPending } from '../../lib/featureTour';
+import { markWhatsNewSeen } from '../../lib/whatsNew';
 import { translateUiString } from '../../lib/i18n/translationStore';
 
 // Set by OnboardingFlow when the user taps "Ask Atlas about my plan" on the
@@ -20,6 +21,10 @@ const OnboardingScreen = () => {
         // the dashboard's tour check runs well after this tiny write lands, and
         // the fallback (what's-new intro copy) is harmless anyway.
         void markWelcomeTourPending();
+        // Brand-new users meet these features in onboarding + the welcome tour,
+        // so don't greet them with "What's New" release notes for the build they
+        // just installed. Stamp the current version seen now.
+        void markWhatsNewSeen();
         // Resolve the Atlas-handoff flag BEFORE flipping onboarding state, so we
         // control the transition deterministically (no race with useProtectedRoute).
         AsyncStorage.getItem(ASK_ATLAS_FLAG)
