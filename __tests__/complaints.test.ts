@@ -6,6 +6,7 @@ import {
     daysUntilEscalation,
     nextStatuses,
     validateComplaintInput,
+    toIsoDateOnly,
     ComplaintIssueType,
     ComplaintStatus,
 } from '../lib/complaints';
@@ -250,5 +251,57 @@ describe('validateComplaintInput', () => {
     it('error message is the canonical string from spec', () => {
         const result = validateComplaintInput({ issueType: 'other', description: 'short' });
         expect(result.error).toBe('Add a bit more detail so I can draft a strong complaint.');
+    });
+});
+
+// ─── toIsoDateOnly — DB-safe date normalisation ───────────────────────────────
+// Regression guard for the "date/time field value out of range" (Postgres 22008)
+// crash: a UK user typing "23/06/2026" into the old free-text date field sent
+// the raw string to a `date` column, which read 23 as the month.
+
+describe('toIsoDateOnly', () => {
+    it('passes a valid ISO date through unchanged', () => {
+        expect(toIsoDateOnly('2026-06-23')).toBe('2026-06-23');
+    });
+
+    it('discards a trailing time component on an ISO datetime', () => {
+        expect(toIsoDateOnly('2026-06-23T10:30:00.000Z')).toBe('2026-06-23');
+    });
+
+    it('converts UK DD/MM/YYYY to ISO (the exact input that crashed the insert)', () => {
+        expect(toIsoDateOnly('23/06/2026')).toBe('2026-06-23');
+    });
+
+    it('converts UK DD-MM-YYYY to ISO', () => {
+        expect(toIsoDateOnly('05-12-2025')).toBe('2025-12-05');
+    });
+
+    it('pads single-digit UK day/month', () => {
+        expect(toIsoDateOnly('3/7/2026')).toBe('2026-07-03');
+    });
+
+    it('returns null for empty, whitespace, and nullish input', () => {
+        expect(toIsoDateOnly('')).toBeNull();
+        expect(toIsoDateOnly('   ')).toBeNull();
+        expect(toIsoDateOnly(null)).toBeNull();
+        expect(toIsoDateOnly(undefined)).toBeNull();
+    });
+
+    it('returns null for an impossible ISO date (month 13) rather than passing it on', () => {
+        expect(toIsoDateOnly('2026-13-01')).toBeNull();
+    });
+
+    it('returns null for an out-of-range or unparseable string instead of throwing', () => {
+        expect(toIsoDateOnly('45/45/2026')).toBeNull();
+        expect(toIsoDateOnly('99/99/9999')).toBeNull();
+        expect(toIsoDateOnly('not a date')).toBeNull();
+    });
+
+    it('only ever returns null or a strict YYYY-MM-DD string Postgres will accept', () => {
+        const inputs = ['2026-06-23', '23/06/2026', '01-02-2026', 'garbage', '', '13/13/2026', '2026-02-30'];
+        for (const v of inputs) {
+            const out = toIsoDateOnly(v);
+            expect(out === null || /^\d{4}-\d{2}-\d{2}$/.test(out)).toBe(true);
+        }
     });
 });

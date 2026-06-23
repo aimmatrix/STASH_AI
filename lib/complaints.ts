@@ -312,3 +312,51 @@ export function validateComplaintInput(i: {
     }
     return { ok: true };
 }
+
+/**
+ * Normalise a user- or AI-supplied date into a Postgres-safe `YYYY-MM-DD`
+ * string, or `null` when it can't be confidently parsed.
+ *
+ * Postgres `date` columns reject ambiguous free text: "23/06/2026" is read as
+ * month 23 and raises 22008 "date/time field value out of range". The complaint
+ * composer now uses a calendar picker (which always yields ISO), but this guard
+ * ensures no caller — including AI-prefilled cards — can ever push an invalid
+ * string into `complaints.date_of_issue`.
+ *
+ * Accepts ISO `YYYY-MM-DD` (with an optional time suffix that is discarded) and
+ * UK day-first `DD/MM/YYYY` or `DD-MM-YYYY`; anything else falls back to a
+ * best-effort Date parse, then to `null`. Deterministic — depends only on its
+ * argument — and never throws.
+ */
+export function toIsoDateOnly(value: string | null | undefined): string | null {
+    if (value == null) return null;
+    const s = String(value).trim();
+    if (s === '') return null;
+
+    const pad = (n: number): string => String(n).padStart(2, '0');
+    const isValidYmd = (y: number, m: number, d: number): boolean => {
+        if (m < 1 || m > 12 || d < 1 || d > 31) return false;
+        const probe = new Date(y, m - 1, d);
+        return probe.getFullYear() === y && probe.getMonth() === m - 1 && probe.getDate() === d;
+    };
+
+    // Already ISO (YYYY-MM-DD), tolerating a trailing time component.
+    const iso = /^(\d{4})-(\d{2})-(\d{2})/.exec(s);
+    if (iso) {
+        const y = Number(iso[1]); const m = Number(iso[2]); const d = Number(iso[3]);
+        return isValidYmd(y, m, d) ? `${iso[1]}-${iso[2]}-${iso[3]}` : null;
+    }
+
+    // UK day-first: DD/MM/YYYY or DD-MM-YYYY (matches the old free-text placeholder).
+    const dmy = /^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/.exec(s);
+    if (dmy) {
+        const d = Number(dmy[1]); const m = Number(dmy[2]); const y = Number(dmy[3]);
+        return isValidYmd(y, m, d) ? `${y}-${pad(m)}-${pad(d)}` : null;
+    }
+
+    // Best-effort parse for anything else (e.g. "23 June 2026"); local
+    // components so a parsed day never shifts across the date line.
+    const parsed = new Date(s);
+    if (Number.isNaN(parsed.getTime())) return null;
+    return `${parsed.getFullYear()}-${pad(parsed.getMonth() + 1)}-${pad(parsed.getDate())}`;
+}

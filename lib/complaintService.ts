@@ -8,7 +8,7 @@
 import { supabase } from './supabase';
 import { invokeGeminiProxy } from './gemini_v2';
 import { isProRequiredError } from './functionsErrorInfo';
-import { getRightsInfo } from './complaints';
+import { getRightsInfo, toIsoDateOnly } from './complaints';
 import type { ComplaintIssueType, ComplaintStatus } from './complaints';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -176,13 +176,26 @@ export async function draftComplaint(params: {
  * RLS ensures user_id is always the auth'd user.
  */
 export async function saveComplaint(row: Partial<ComplaintRow>): Promise<ComplaintRow> {
+    // `complaints.user_id` is NOT NULL with no auth.uid() default, and the
+    // insert/update RLS policies enforce WITH CHECK (auth.uid() = user_id).
+    // The owner must therefore be set explicitly — matching how goals/journals
+    // are written — or every save is rejected with "new row violates row-level
+    // security policy for table \"complaints\"".
+    const { data: { user }, error: authError } = await supabase.auth.getUser();
+    if (authError || !user) {
+        throw new Error('You need to be signed in to save a complaint.');
+    }
+
     const dbRow: Record<string, unknown> = {
+        user_id: user.id,
         issue_type: row.issueType ?? 'other',
         merchant: row.merchant ?? null,
         amount: row.amount ?? null,
         currency: row.currency ?? null,
         region: row.region ?? null,
-        date_of_issue: row.dateOfIssue ?? null,
+        // Normalise to ISO YYYY-MM-DD (or null) so a free-text / ambiguous date
+        // can never reach the Postgres `date` column and raise 22008.
+        date_of_issue: toIsoDateOnly(row.dateOfIssue),
         description: row.description ?? '',
         desired_outcome: row.desiredOutcome ?? null,
         subject: row.subject ?? null,

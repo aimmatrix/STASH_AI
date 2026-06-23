@@ -11,8 +11,10 @@
  * Copy: uses expo-clipboard (expo-clipboard ~8.0.8 is installed).
  */
 
+import DateTimePicker from '@react-native-community/datetimepicker';
 import * as Clipboard from 'expo-clipboard';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
+import { Calendar } from 'lucide-react-native';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -44,6 +46,7 @@ import { parseMoneyInput } from '../../lib/parseMoneyInput';
 import { useProStatus } from '../../context/ProStatusContext';
 import { useCurrency } from '../../context/CurrencyContext';
 import { supabase } from '../../lib/supabase';
+import { toDateString } from '../../utils/paydayLogic';
 
 type Step = 'describe' | 'drafting' | 'review';
 
@@ -91,7 +94,8 @@ export default function NewComplaintScreen() {
   );
   const [merchant, setMerchant] = useState(params.merchant ?? '');
   const [amountRaw, setAmountRaw] = useState(params.amount ?? '');
-  const [dateOfIssue, setDateOfIssue] = useState('');
+  const [dateOfIssue, setDateOfIssue] = useState<Date | null>(null);
+  const [showDatePicker, setShowDatePicker] = useState(false);
   const [description, setDescription] = useState(params.description ?? '');
   const [desiredOutcome, setDesiredOutcome] = useState('');
   const [validationError, setValidationError] = useState<string | null>(null);
@@ -133,7 +137,9 @@ export default function NewComplaintScreen() {
         merchant: merchant.trim() || undefined,
         amount: amount ?? null,
         currency: currencyCode ?? 'GBP',
-        dateOfIssue: dateOfIssue.trim() || undefined,
+        dateOfIssue: dateOfIssue
+          ? dateOfIssue.toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' })
+          : undefined,
         description,
         desiredOutcome: desiredOutcome.trim() || undefined,
         userName,
@@ -211,7 +217,7 @@ export default function NewComplaintScreen() {
         amount: amount ?? null,
         currency: currencyCode ?? 'GBP',
         region: region || null,
-        dateOfIssue: dateOfIssue.trim() || null,
+        dateOfIssue: dateOfIssue ? toDateString(dateOfIssue) : null,
         description,
         desiredOutcome: desiredOutcome.trim() || null,
         subject: draftSubject,
@@ -317,16 +323,69 @@ export default function NewComplaintScreen() {
             returnKeyType="next"
           />
 
-          {/* Date */}
+          {/* Date — calendar picker so the saved value is always a valid
+              ISO date (free text like "23/06/2026" made Postgres reject the
+              insert with 22008 "date/time field value out of range"). */}
           <Text style={styles.fieldLabel}>{translateUiString('When did it happen?')}</Text>
-          <TextInput
-            style={styles.input}
-            value={dateOfIssue}
-            onChangeText={setDateOfIssue}
-            placeholder="DD/MM/YYYY"
-            placeholderTextColor="#4B5563"
-            returnKeyType="next"
-          />
+          <View style={styles.dateRow}>
+            <Pressable
+              style={[styles.input, styles.dateBtn]}
+              onPress={() => setShowDatePicker((v) => !v)}
+              accessibilityRole="button"
+              accessibilityLabel={
+                dateOfIssue
+                  ? `${translateUiString('When did it happen?')} ${dateOfIssue.toLocaleDateString()}`
+                  : translateUiString('Select a date')
+              }
+            >
+              <Calendar size={16} color="#9CA3AF" />
+              <Text style={[styles.dateBtnText, !dateOfIssue && styles.dateBtnPlaceholder]}>
+                {dateOfIssue
+                  ? dateOfIssue.toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' })
+                  : translateUiString('Select a date')}
+              </Text>
+            </Pressable>
+            {dateOfIssue ? (
+              <Pressable
+                style={styles.dateClearBtn}
+                onPress={() => { setDateOfIssue(null); setShowDatePicker(false); }}
+                hitSlop={8}
+                accessibilityRole="button"
+                accessibilityLabel={translateUiString('Clear')}
+              >
+                <Text style={styles.dateClearText}>{translateUiString('Clear')}</Text>
+              </Pressable>
+            ) : null}
+          </View>
+          {showDatePicker && (
+            <View style={styles.datePickerWrap}>
+              <DateTimePicker
+                value={dateOfIssue ?? new Date()}
+                mode="date"
+                display={Platform.OS === 'ios' ? 'spinner' : 'default'}
+                maximumDate={new Date()}
+                themeVariant="dark"
+                onChange={(event, date) => {
+                  if (Platform.OS === 'android') {
+                    setShowDatePicker(false);
+                    if (event.type === 'set' && date) setDateOfIssue(date);
+                  } else if (date) {
+                    setDateOfIssue(date);
+                  }
+                }}
+              />
+              {Platform.OS === 'ios' && (
+                <Pressable
+                  style={styles.datePickerDone}
+                  onPress={() => setShowDatePicker(false)}
+                  accessibilityRole="button"
+                  accessibilityLabel={translateUiString('Done')}
+                >
+                  <Text style={styles.datePickerDoneText}>{translateUiString('Done')}</Text>
+                </Pressable>
+              )}
+            </View>
+          )}
 
           {/* Description */}
           <Text style={styles.fieldLabel}>{translateUiString('What happened?')}</Text>
@@ -548,6 +607,53 @@ const styles = StyleSheet.create({
   multiline: {
     minHeight: 90,
     paddingTop: 12,
+  },
+  dateRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  dateBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  dateBtnText: {
+    color: '#E5E7EB',
+    fontSize: 14,
+    letterSpacing: 0,
+    flexShrink: 1,
+  },
+  dateBtnPlaceholder: {
+    color: '#4B5563',
+  },
+  dateClearBtn: {
+    paddingHorizontal: 10,
+    paddingVertical: 10,
+  },
+  dateClearText: {
+    color: '#9CA3AF',
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  datePickerWrap: {
+    backgroundColor: '#161E2B',
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#2D3748',
+    marginTop: 8,
+    overflow: 'hidden',
+  },
+  datePickerDone: {
+    alignSelf: 'flex-end',
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+  },
+  datePickerDoneText: {
+    color: ACCENT,
+    fontWeight: '700',
+    fontSize: 14,
   },
   letterBody: {
     minHeight: 220,
