@@ -216,7 +216,7 @@ export async function shareInvite(
   }
 
   const code = await getMyReferralCode();
-  const { deepLink, webLink } = buildAddFriendLinks(username, code);
+  const { webLink } = buildAddFriendLinks(username, code);
 
   const lead = translateUiString(
     'Save money together on Stash AI — invite a friend to a shared goal and you both get 14 days of Pro, free. 🤝',
@@ -231,7 +231,12 @@ export async function shareInvite(
   const message = `${lead}\n${webLink}${codeLine}`;
 
   try {
-    const res = await Share.share({ message, url: deepLink, title }, { subject: title });
+    // Share the https UNIVERSAL link (not the stashai:// deep link): most share
+    // targets surface this `url` as the tappable link, and a custom-scheme URL
+    // opens nothing for a friend who doesn't have the app yet — i.e. exactly the
+    // people you refer. The universal link opens the app when installed (AASA
+    // covers /add-friend/*) and falls through to the web page → App Store when not.
+    const res = await Share.share({ message, url: webLink, title }, { subject: title });
     // Only count a genuine share, not a cancel.
     if (res.action === Share.sharedAction) {
       Analytics.referralLinkShared({ context, has_code: !!code });

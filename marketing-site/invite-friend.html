@@ -154,7 +154,7 @@
       </button>
       <div class="flex gap-4 justify-center items-center">
         <a href="https://apps.apple.com/app/id6760971684" rel="noopener" class="bg-surface-container border border-border-muted rounded-lg px-4 py-2 flex items-center gap-2 hover:bg-surface-container-highest transition-colors focus-ring">
-          <span class="material-symbols-outlined text-text-primary" aria-hidden="true">apple</span>
+          <svg viewBox="0 0 384 512" width="16" height="16" fill="currentColor" class="text-text-primary" aria-hidden="true"><path d="M318.7 268.7c-.2-36.7 16.4-64.4 50-84.8-18.8-26.9-47.2-41.7-84.7-44.6-35.5-2.8-74.3 20.7-88.5 20.7-15 0-49.4-19.7-76.4-19.7C63.3 141.2 4 184.8 4 273.5q0 39.3 14.4 81.2c12.8 36.7 59 126.7 107.2 125.2 25.2-.6 43-17.9 75.8-17.9 31.8 0 48.3 17.9 76.4 17.9 48.6-.7 90.4-82.5 102.6-119.3-65.2-30.7-61.7-90-61.7-91.9zm-56.6-164.2c27.3-32.4 24.8-61.9 24-72.5-24.1 1.4-52 16.4-67.9 34.9-17.5 19.8-27.8 44.3-25.6 71.9 26.1 2 49.9-11.4 69.5-34.3z"/></svg>
           <span class="font-label-sm text-text-primary">App Store</span>
         </a>
         <button type="button" disabled aria-disabled="true" class="bg-surface-container/50 border border-border-muted/50 rounded-lg px-4 py-2 flex items-center gap-2 opacity-50 cursor-not-allowed">
@@ -175,20 +175,36 @@
   </div>
 </section>
 
-<!-- Expired state (hidden by default; revealed if code is malformed/expired) -->
+<!-- No-code / fallback state (hidden by default; revealed when the ?ref code is
+     missing or malformed). NEVER dead-end here: a brand-new install can't carry
+     the ?ref code across the App Store boundary, and links sometimes arrive with
+     the query string stripped — so instead of a discouraging "expired" message we
+     always funnel the visitor to download the app and claim via the onboarding
+     "Have an invite code?" field. -->
 <section class="hidden flex-grow flex-col items-center justify-center px-container-margin py-stack-lg relative overflow-hidden" id="expired-state">
+  <!-- Emerald glow -->
+  <div class="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[600px] h-[600px] bg-primary-container/10 rounded-full blur-[100px] pointer-events-none z-0"></div>
   <div class="relative z-10 w-full max-w-md flex flex-col items-center text-center gap-stack-lg">
-    <div class="w-24 h-24 rounded-full bg-surface-container border-2 border-border-muted flex items-center justify-center mb-4">
-      <span class="material-symbols-outlined text-text-secondary text-[40px]" aria-hidden="true">link_off</span>
+    <div class="w-24 h-24 rounded-full bg-surface-container-high border-4 border-surface-container-highest flex items-center justify-center shadow-[0_0_20px_rgba(16,185,129,0.1)]">
+      <span class="material-symbols-outlined text-primary-container text-[40px]" style="font-variation-settings: 'FILL' 1;" aria-hidden="true">favorite</span>
     </div>
     <div class="flex flex-col gap-2">
-      <h1 class="font-headline-lg text-headline-lg text-text-primary tracking-tight">This invite isn't active any more.</h1>
-      <p class="font-body-lg text-body-lg text-text-secondary">Ask your friend to send a new one through the app.</p>
+      <h1 class="font-headline-lg text-headline-lg text-text-primary tracking-tight">You're invited to Stash AI.</h1>
+      <p class="font-body-lg text-body-lg text-text-secondary">Download the app, then enter your friend's invite code when you sign up — you'll <span class="text-primary font-semibold">both get 14 days of Pro, free.</span></p>
     </div>
-    <a href="https://apps.apple.com/app/id6760971684" rel="noopener" class="mt-4 text-primary font-body-md flex items-center gap-2 hover:underline focus-ring rounded">
-      Already have Stash AI? Open the app
-      <span class="material-symbols-outlined text-[18px]" aria-hidden="true">arrow_forward</span>
-    </a>
+    <div class="w-full flex flex-col gap-stack-md">
+      <a href="https://apps.apple.com/app/id6760971684" rel="noopener" class="w-full bg-primary-container text-on-primary-container font-headline-lg text-[20px] font-semibold py-4 rounded-lg hover:brightness-110 active:scale-[0.98] transition-all flex items-center justify-center gap-2 shadow-[0_0_15px_rgba(16,185,129,0.2)] focus-ring">
+        <svg viewBox="0 0 384 512" width="22" height="22" fill="currentColor" aria-hidden="true"><path d="M318.7 268.7c-.2-36.7 16.4-64.4 50-84.8-18.8-26.9-47.2-41.7-84.7-44.6-35.5-2.8-74.3 20.7-88.5 20.7-15 0-49.4-19.7-76.4-19.7C63.3 141.2 4 184.8 4 273.5q0 39.3 14.4 81.2c12.8 36.7 59 126.7 107.2 125.2 25.2-.6 43-17.9 75.8-17.9 31.8 0 48.3 17.9 76.4 17.9 48.6-.7 90.4-82.5 102.6-119.3-65.2-30.7-61.7-90-61.7-91.9zm-56.6-164.2c27.3-32.4 24.8-61.9 24-72.5-24.1 1.4-52 16.4-67.9 34.9-17.5 19.8-27.8 44.3-25.6 71.9 26.1 2 49.9-11.4 69.5-34.3z"/></svg>
+        Download on the App Store
+      </a>
+      <button type="button" disabled aria-disabled="true" class="w-full bg-surface-container/50 border border-border-muted/50 rounded-lg px-4 py-3 flex items-center justify-center gap-2 opacity-50 cursor-not-allowed">
+        <span class="material-symbols-outlined text-text-secondary" aria-hidden="true">android</span>
+        <span class="font-label-sm text-text-secondary">Google Play (Coming Soon)</span>
+      </button>
+    </div>
+    <p class="font-label-sm text-text-secondary text-center leading-relaxed max-w-sm">
+      No code yet? Ask your friend to resend their invite from the app — their code is on their Stash AI profile.
+    </p>
   </div>
 </section>
 
