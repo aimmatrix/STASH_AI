@@ -2,11 +2,12 @@
  * __tests__/insightActions.test.ts
  *
  * Tests for lib/insightActions.ts (Feature F: Aggregation-to-Action).
- * ≥10 assertions covering keyword mapping, precedence, fallback, labels, askSeed.
+ * Covers keyword mapping, precedence, fallback, labels, askSeed, buildAtlasSeed.
  */
 
 import {
   resolveInsightAction,
+  buildAtlasSeed,
   DEFAULT_ACTION_LABEL,
   type InsightActionType,
 } from '../lib/insightActions';
@@ -32,7 +33,25 @@ describe('resolveInsightAction', () => {
     ).toBe('draft_complaint');
   });
 
-  it('maps subscription keywords → open_subscriptions', () => {
+  it('maps subscription audit keywords → open_audit_subscriptions', () => {
+    expect(
+      resolveInsightAction({ action: 'Audit all active subscriptions' }).type,
+    ).toBe('open_audit_subscriptions');
+  });
+
+  it('maps "subscription audit" in title → open_audit_subscriptions', () => {
+    expect(
+      resolveInsightAction({ title: 'Your subscription audit is ready' }).type,
+    ).toBe('open_audit_subscriptions');
+  });
+
+  it('maps "run a subscription audit" → open_audit_subscriptions', () => {
+    expect(
+      resolveInsightAction({ action: 'Run a subscription audit now' }).type,
+    ).toBe('open_audit_subscriptions');
+  });
+
+  it('maps subscription keywords (non-audit) → open_subscriptions', () => {
     expect(
       resolveInsightAction({ action: 'Review your streaming subscriptions' }).type,
     ).toBe('open_subscriptions');
@@ -56,16 +75,28 @@ describe('resolveInsightAction', () => {
     ).toBe('open_auto_save');
   });
 
-  it('maps "goal" keywords → open_goals', () => {
+  it('maps additive goal keyword (create) → open_goals', () => {
     expect(
-      resolveInsightAction({ summary: 'You could be saving up towards a goal.' }).type,
+      resolveInsightAction({ action: 'Create a goal for your holiday' }).type,
     ).toBe('open_goals');
   });
 
-  it('maps "sinking fund" → open_goals', () => {
+  it('maps additive goal keyword (new goal) → open_goals', () => {
     expect(
-      resolveInsightAction({ action: 'Create a sinking fund for annual costs' }).type,
+      resolveInsightAction({ action: 'Set a new goal for this year' }).type,
     ).toBe('open_goals');
+  });
+
+  it('"Review goal funding strategy" → ask_atlas (not open_goals)', () => {
+    expect(
+      resolveInsightAction({ action: 'Review goal funding strategy' }).type,
+    ).toBe('ask_atlas');
+  });
+
+  it('"saving" in summary without additive intent → ask_atlas (not open_goals)', () => {
+    expect(
+      resolveInsightAction({ title: 'Review goal funding strategy', summary: 'You have saving potential.' }).type,
+    ).toBe('ask_atlas');
   });
 
   it('maps spending / budget keyword → open_spending', () => {
@@ -80,6 +111,12 @@ describe('resolveInsightAction', () => {
     ).toBe('open_spending');
   });
 
+  it('maps "Analyse food spending" → ask_atlas', () => {
+    expect(
+      resolveInsightAction({ action: 'Analyse food spending' }).type,
+    ).toBe('ask_atlas');
+  });
+
   it('falls back to ask_atlas for unrecognised text', () => {
     expect(
       resolveInsightAction({ title: 'Great month overall', summary: 'Well done!' }).type,
@@ -90,14 +127,22 @@ describe('resolveInsightAction', () => {
     expect(resolveInsightAction({}).type).toBe('ask_atlas');
   });
 
-  // ── Precedence: complaint beats subscription ────────────────────────────────
+  // ── Precedence: complaint beats subscription audit ─────────────────────────
 
-  it('complaint keywords beat subscription keywords (precedence order)', () => {
+  it('complaint keywords beat subscription audit (precedence order)', () => {
     expect(
       resolveInsightAction({
-        action: 'Cancel this subscription — you were charged unfair fee',
+        action: 'Audit subscriptions — you were charged unfair fee',
       }).type,
     ).toBe('draft_complaint');
+  });
+
+  // ── Precedence: sub audit beats subscription (via title when action is neutral) ─
+
+  it('sub-audit in title routes to open_audit_subscriptions when action is neutral', () => {
+    expect(
+      resolveInsightAction({ title: 'Subscription audit due', action: 'View details' }).type,
+    ).toBe('open_audit_subscriptions');
   });
 
   // ── Label resolution ────────────────────────────────────────────────────────
@@ -110,10 +155,10 @@ describe('resolveInsightAction', () => {
     expect(result.label).toBe('Check your pot settings');
   });
 
-  it('falls back to DEFAULT_ACTION_LABEL when action is empty', () => {
+  it('falls back to DEFAULT_ACTION_LABEL[open_goals] when action is empty and additive goal', () => {
     const result = resolveInsightAction({
       action: '',
-      summary: 'You could create a savings goal.',
+      summary: 'You could create a new goal for savings.',
     });
     expect(result.label).toBe(DEFAULT_ACTION_LABEL['open_goals']);
   });
@@ -156,6 +201,7 @@ describe('resolveInsightAction', () => {
       'draft_complaint',
       'open_auto_save',
       'open_subscriptions',
+      'open_audit_subscriptions',
       'open_goals',
       'open_audit',
       'open_spending',
@@ -163,5 +209,43 @@ describe('resolveInsightAction', () => {
     for (const t of types) {
       expect(DEFAULT_ACTION_LABEL[t]).toBeTruthy();
     }
+  });
+});
+
+describe('buildAtlasSeed', () => {
+  it('food input → contains "food and dining"', () => {
+    const seed = buildAtlasSeed('Food spending is high', 'You spent £200 on dining');
+    expect(seed).toContain('food and dining');
+  });
+
+  it('goal input → contains "savings goals"', () => {
+    const seed = buildAtlasSeed('Review goal funding strategy', 'Your saving rate is low');
+    expect(seed).toContain('savings goals');
+  });
+
+  it('budget/overspend input → contains "biggest leak"', () => {
+    const seed = buildAtlasSeed('Budget overspend detected', 'Category spending is up');
+    expect(seed).toContain('biggest leak');
+  });
+
+  it('subscription input → contains "Audit my subscriptions"', () => {
+    const seed = buildAtlasSeed('Streaming subscriptions', 'Recurring costs detected');
+    expect(seed).toContain('Audit my subscriptions');
+  });
+
+  it('invest/wealth input → contains "financial health"', () => {
+    const seed = buildAtlasSeed('Net worth breakdown', 'Invest more to grow wealth');
+    expect(seed).toContain('financial health');
+  });
+
+  it('generic fallback contains the title', () => {
+    const seed = buildAtlasSeed('Excellent financial month', 'You did well');
+    expect(seed).toContain('Excellent financial month');
+  });
+
+  it('generic fallback truncated at 220 chars', () => {
+    const seed = buildAtlasSeed('X'.repeat(150), 'Y'.repeat(150));
+    expect(seed.length).toBeLessThanOrEqual(220);
+    expect(seed.endsWith('...')).toBe(true);
   });
 });

@@ -22,6 +22,10 @@ export interface DebtResource {
   name: string;
   /** One-line description of what they offer. */
   what: string;
+  /** Official website URL (open in in-app browser). */
+  url?: string;
+  /** Phone number in tel: URI format (open dialler). */
+  tel?: string;
 }
 
 export interface DebtAdviceInfo {
@@ -56,18 +60,25 @@ const UK_RESOURCES: DebtResource[] = [
   {
     name: 'StepChange Debt Charity',
     what: 'Free, confidential debt advice',
+    url: 'https://www.stepchange.org',
+    tel: 'tel:08001386666',
   },
   {
     name: 'National Debtline',
     what: 'Free debt advice over the phone and online',
+    url: 'https://www.nationaldebtline.org',
+    tel: 'tel:08088084000',
   },
   {
     name: 'MoneyHelper',
     what: 'Free government-backed money guidance',
+    url: 'https://www.moneyhelper.org.uk',
+    tel: 'tel:08001387777',
   },
   {
     name: 'Citizens Advice',
     what: 'Free local advice on debt and benefits',
+    url: 'https://www.citizensadvice.org.uk',
   },
 ];
 

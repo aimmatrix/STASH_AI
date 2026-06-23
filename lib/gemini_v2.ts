@@ -8,6 +8,7 @@ import { SUPPORTED_CURRENCIES } from '../constants/Currencies';
 import { formatBalance } from './banking/trueLayer';
 import { invokeAuthedFunction } from './functionAuth';
 import { monthlyAmountOf } from './subscriptionMath';
+import { getAtlasPersonalityContext, type AtlasPersonality } from './financialPersonality';
 
 // ── Proxy helper ─────────────────────────────────────────────────────────────
 
@@ -498,7 +499,7 @@ export interface CascadeData {
 }
 
 export interface AtlasResponse {
-    type: 'chat' | 'simulation' | 'cascade' | 'affordability';
+    type: 'chat' | 'simulation' | 'cascade' | 'affordability' | 'complaint';
     text_reply: string;
     simulation_data: {
         is_affordable: boolean;
@@ -519,6 +520,19 @@ export interface AtlasResponse {
         price: number | null;
         item_query: string | null;
         item_label: string | null;
+    } | null;
+    /**
+     * Present when type === 'complaint'.
+     * issue_type: one of the ComplaintIssueType values.
+     * merchant: the firm being complained about, or null.
+     * amount: the disputed amount, or null.
+     * suggested_description: a one-sentence neutral summary of the problem, or null.
+     */
+    complaint_data?: {
+        issue_type: string;
+        merchant: string | null;
+        amount: number | null;
+        suggested_description: string | null;
     } | null;
 }
 
@@ -657,6 +671,11 @@ export interface AtlasFinancialContext {
     net_worth_debt_minor?: number;
     net_worth_change_30d_minor?: number | null;
     net_worth_change_30d_pct?: number | null;
+    // Learned financial personality (Phase 1) — archetype + summary + overspend
+    // triggers so Atlas/Solon speak like they actually know the user. Optional:
+    // callers that don't set it have it lazily fetched (and cached) inside
+    // getAtlasResponse. null = free user / not yet computed.
+    financial_personality?: AtlasPersonality | null;
 }
 
 /**
@@ -736,9 +755,26 @@ export const getAtlasResponse = async (
     });
     const currentMonth = now.toLocaleString('en-GB', { month: 'long', year: 'numeric' });
 
+    // Learned financial personality — use what the caller passed, else lazily
+    // fetch (cached) so both the text chat and voice paths get it without each
+    // call site having to wire it. Fail-soft: null when free / not computed.
+    const personality: AtlasPersonality | null =
+        context.financial_personality ?? (await getAtlasPersonalityContext());
+
     // Build the context JSON string that the edge function will inject into the system prompt
     const contextJSON = JSON.stringify({
         user_name: (context.user_name ?? '').trim() || null,
+        // Who this user IS with money — Atlas/Solon should let this colour their
+        // tone and reference it naturally ("for a steady saver like you…").
+        financial_personality: personality
+            ? {
+                type: personality.archetype_label,
+                summary: personality.summary,
+                biggest_expense: personality.top_category,
+                savings_discipline: personality.savings_discipline,
+                overspend_triggers: personality.top_triggers,
+            }
+            : null,
         current_date: currentDate,
         current_month: currentMonth,
         wallet_balance: `${cs}${context.wallet_balance.toFixed(2)}`,
@@ -993,6 +1029,7 @@ export const getAtlasResponse = async (
             parsed.type === 'simulation' ? 'simulation'
             : parsed.type === 'cascade' ? 'cascade'
             : parsed.type === 'affordability' ? 'affordability'
+            : parsed.type === 'complaint' ? 'complaint'
             : 'chat';
 
         return {
@@ -1040,6 +1077,14 @@ export const getAtlasResponse = async (
                         ? String(parsed.affordability_data.item_label)
                         : null,
                 }
+                : null,
+            complaint_data: responseType === 'complaint' && parsed.complaint_data
+                ? {
+                    issue_type: String(parsed.complaint_data.issue_type ?? 'other'),
+                    merchant: parsed.complaint_data.merchant != null ? String(parsed.complaint_data.merchant) : null,
+                    amount: parsed.complaint_data.amount != null ? Number(parsed.complaint_data.amount) : null,
+                    suggested_description: parsed.complaint_data.suggested_description != null ? String(parsed.complaint_data.suggested_description) : null,
+                  }
                 : null,
         };
     } catch (error: any) {

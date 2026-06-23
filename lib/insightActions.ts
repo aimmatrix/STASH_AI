@@ -5,6 +5,8 @@
  * Resolves every AI insight to a tappable in-app action.
  *
  * Added 2026-06-23 (Feature F: Aggregation-to-Action).
+ * Updated 2026-06-23: category-specific Atlas seeds, open_audit_subscriptions action,
+ *   goal routing narrowed to additive intents only.
  */
 
 // ── Types ─────────────────────────────────────────────────────────────────────
@@ -14,6 +16,7 @@ export type InsightActionType =
   | 'draft_complaint'
   | 'open_auto_save'
   | 'open_subscriptions'
+  | 'open_audit_subscriptions'
   | 'open_goals'
   | 'open_audit'
   | 'open_spending';
@@ -37,20 +40,58 @@ export const DEFAULT_ACTION_LABEL: Record<InsightActionType, string> = {
   ask_atlas: 'Ask Atlas about this',
   draft_complaint: 'Draft a complaint',
   open_subscriptions: 'Review subscriptions',
+  open_audit_subscriptions: 'See subscription audit',
   open_auto_save: 'Set up auto-save',
   open_goals: 'Open goals',
   open_spending: 'See spending',
   open_audit: 'Open audit',
 };
 
+// ── Atlas seed builder ────────────────────────────────────────────────────────
+
+/**
+ * Picks a category-specific seed question for Atlas based on keywords in the
+ * insight title/summary.  Falls back to a generic question capped at 220 chars.
+ */
+export function buildAtlasSeed(title: string, summary?: string): string {
+  const text = `${title} ${summary ?? ''}`.toLowerCase();
+
+  if (/food|dining|restaurant|takeaway|eat/i.test(text)) {
+    return 'Analyse my food and dining spending over the last 3 months. Where am I overspending and what are 2-3 concrete cuts?';
+  }
+  if (/goal|saving|fund|save up/i.test(text)) {
+    return 'Review my savings goals — am I on track given my income and spending? Suggest monthly contribution adjustments.';
+  }
+  if (/budget|overspend|category|spending/i.test(text)) {
+    return 'Break down my last 30 days by category, find the biggest leak, and tell me exactly how to fix it.';
+  }
+  if (/subscription|recurring|streaming/i.test(text)) {
+    return 'Audit my subscriptions — which cost more than I realise and which to cancel or renegotiate?';
+  }
+  if (/invest|wealth|net worth/i.test(text)) {
+    return "What's my financial health and the single highest-leverage move to improve it this month?";
+  }
+
+  // Generic fallback
+  const raw = `${title}${summary ? ` — ${summary}` : ''}. Give me a specific, actionable plan.`
+    .replace(/\s+/g, ' ')
+    .trim();
+  return raw.length > 220 ? raw.slice(0, 217) + '...' : raw;
+}
+
 // ── Keyword patterns (checked in priority order) ──────────────────────────────
 
 const COMPLAINT_RE =
   /refund|charged|charge twice|double charge|complain|dispute|unfair fee|unauthor|cancel.*(sub|charge)/i;
+// Subscription audit (more specific) — must come BEFORE the broad SUBSCRIPTION_RE.
+// Matches explicit audit-of-subscriptions phrasing only. "review.*sub" is intentionally
+// excluded because "Review your streaming subscriptions" should route to open_subscriptions.
+const SUB_AUDIT_RE = /audit.*sub|sub.*audit|subscription audit/i;
 const SUBSCRIPTION_RE = /subscription|recurring|streaming|downgrade/i;
 const AUTO_SAVE_RE = /round[- ]?up|auto[- ]?save|pay ?day|pot\b/i;
-const GOALS_RE = /goal|saving|save up|sinking fund/i;
-const SPENDING_RE = /overspend|spending|budget|category|merchant|swap/i;
+// Goal: additive intents only (create/set/add/new). Review/analyse falls through to ask_atlas.
+const GOALS_ADDITIVE_RE = /create.*goal|set.*goal|add.*saving|new.*goal/i;
+const SPENDING_RE = /overspend|budget|category|merchant|swap|spending breakdown|spending alert/i;
 
 // ── Core resolver ─────────────────────────────────────────────────────────────
 
@@ -58,9 +99,10 @@ const SPENDING_RE = /overspend|spending|budget|category|merchant|swap/i;
 function classify(text: string): InsightActionType | null {
   if (!text) return null;
   if (COMPLAINT_RE.test(text)) return 'draft_complaint';
+  if (SUB_AUDIT_RE.test(text)) return 'open_audit_subscriptions';
   if (SUBSCRIPTION_RE.test(text)) return 'open_subscriptions';
   if (AUTO_SAVE_RE.test(text)) return 'open_auto_save';
-  if (GOALS_RE.test(text)) return 'open_goals';
+  if (GOALS_ADDITIVE_RE.test(text)) return 'open_goals';
   if (SPENDING_RE.test(text)) return 'open_spending';
   return null;
 }
@@ -78,8 +120,8 @@ export function resolveInsightAction(input: InsightActionInput): InsightAction {
   // The action text is the explicit CTA the user reads and taps, so let it drive
   // routing first; only fall back to the broader insight text when the action has
   // no routing keyword. Prevents an incidental summary keyword from hijacking a
-  // clearly-labelled action (e.g. "Review goal funding strategy" -> goals, not a
-  // complaint just because the summary happened to mention a refund).
+  // clearly-labelled action (e.g. "Review goal funding strategy" -> ask_atlas, not
+  // open_goals — it's analytical, not additive).
   const type: InsightActionType =
     classify((input.action ?? '').toLowerCase()) ?? classify(haystack) ?? 'ask_atlas';
 
@@ -89,10 +131,8 @@ export function resolveInsightAction(input: InsightActionInput): InsightAction {
       ? input.action.trim()
       : DEFAULT_ACTION_LABEL[type];
 
-  // askSeed: a one-line question from title/summary, capped at ~200 chars.
-  const rawSeed = `About this insight: ${input.title ?? ''} — ${input.summary ?? ''}. What should I do?`
-    .replace(/\s+/g, ' ')
-    .trim();
+  // askSeed: category-specific question for Atlas, capped at 200 chars.
+  const rawSeed = buildAtlasSeed(input.title ?? '', input.summary ?? undefined);
   const askSeed = rawSeed.length > 200 ? rawSeed.slice(0, 197) + '...' : rawSeed;
 
   return { type, label, askSeed };

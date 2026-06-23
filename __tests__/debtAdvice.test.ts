@@ -30,6 +30,25 @@ describe('getDebtAdvice — UK regions', () => {
     expect(names).toContain('Citizens Advice');
   });
 
+  it('UK resources have the correct official URLs', () => {
+    const { resources } = getDebtAdvice('uk');
+    const byName = Object.fromEntries(resources.map(r => [r.name, r]));
+    expect(byName['StepChange Debt Charity'].url).toBe('https://www.stepchange.org');
+    expect(byName['National Debtline'].url).toBe('https://www.nationaldebtline.org');
+    expect(byName['MoneyHelper'].url).toBe('https://www.moneyhelper.org.uk');
+    expect(byName['Citizens Advice'].url).toBe('https://www.citizensadvice.org.uk');
+  });
+
+  it('StepChange, National Debtline, MoneyHelper have tel URIs', () => {
+    const { resources } = getDebtAdvice('uk');
+    const byName = Object.fromEntries(resources.map(r => [r.name, r]));
+    expect(byName['StepChange Debt Charity'].tel).toBe('tel:08001386666');
+    expect(byName['National Debtline'].tel).toBe('tel:08088084000');
+    expect(byName['MoneyHelper'].tel).toBe('tel:08001387777');
+    // Citizens Advice has no tel
+    expect(byName['Citizens Advice'].tel).toBeUndefined();
+  });
+
   it('all UK resources have a non-empty what field', () => {
     const { resources } = getDebtAdvice('United Kingdom');
     resources.forEach(r => {

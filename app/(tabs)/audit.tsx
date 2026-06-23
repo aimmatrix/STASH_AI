@@ -1,7 +1,8 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useFocusEffect } from '@react-navigation/native';
+import { useLocalSearchParams } from 'expo-router';
 import { FileText, PartyPopper, RefreshCw } from 'lucide-react-native';
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { Text } from '../../components/Text';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -27,12 +28,30 @@ interface PaydayBannerState {
 
 export default function AuditScreen() {
     const { currencySymbol, currencyCode } = useCurrency();
+    const { section } = useLocalSearchParams<{ section?: string }>();
     const [loading, setLoading] = useState(true);
     const [audit, setAudit] = useState<AIAudit | null>(null);
     const [allTransactions, setAllTransactions] = useState<any[]>([]);
     const [subAuditRefreshKey, setSubAuditRefreshKey] = useState(0);
     const [paydayBanner, setPaydayBanner] = useState<PaydayBannerState | null>(null);
     const [userId, setUserId] = useState<string | null>(null);
+
+    // Scroll-to-subscriptions wiring (for open_audit_subscriptions action)
+    const scrollRef = useRef<ScrollView>(null);
+    const subAuditRef = useRef<View>(null);
+
+    useEffect(() => {
+        if (section === 'subscriptions') {
+            const timer = setTimeout(() => {
+                subAuditRef.current?.measureLayout(
+                    scrollRef.current as any,
+                    (_x: number, y: number) => scrollRef.current?.scrollTo({ y, animated: true }),
+                    () => {},
+                );
+            }, 400);
+            return () => clearTimeout(timer);
+        }
+    }, [section]);
 
     // Merchant savings nudge (Feature B)
     const { candidate: nudgeCandidate, dismiss: dismissNudge, optOut: optOutNudge } = useMerchantNudge(userId);
@@ -237,7 +256,7 @@ export default function AuditScreen() {
 
     return (
         <SafeAreaView style={styles.container} edges={['bottom']}>
-            <ScrollView contentContainerStyle={styles.content}>
+            <ScrollView ref={scrollRef} contentContainerStyle={styles.content}>
                 <View style={styles.header}>
                     <FileText color="#10B981" size={24} />
                     <Text style={styles.headerTitle}>Strategic Audit</Text>
@@ -294,7 +313,9 @@ export default function AuditScreen() {
                 <AIAuditCarousel audit={audit} />
 
                 {/* AI Subscription Audit */}
-                <SubscriptionAuditCard currencySymbol={currencySymbol} currencyCode={currencyCode} refreshKey={subAuditRefreshKey} />
+                <View ref={subAuditRef}>
+                    <SubscriptionAuditCard currencySymbol={currencySymbol} currencyCode={currencyCode} refreshKey={subAuditRefreshKey} />
+                </View>
             </ScrollView>
         </SafeAreaView>
     );

@@ -41,7 +41,6 @@ import { ROUND_TO_OPTIONS, DEFAULT_ROUND_TO } from '../lib/roundup';
 interface Pot {
     id: string;
     name: string;
-    emoji: string | null;
     amount_locked: number;
     lock_until: string | null;
 }
@@ -62,13 +61,13 @@ export default function AutoSaveScreen() {
         try {
             const { data, error } = await supabase
                 .from('pots')
-                .select('id, name, emoji, amount_locked, lock_until')
+                .select('id, name, amount_locked, lock_until')
                 .eq('user_id', user.id)
                 .neq('goal_type', 'debt_payoff')
                 .order('created_at', { ascending: false });
             if (!error && data) setPots(data as Pot[]);
-        } catch {
-            // non-fatal
+        } catch (err) {
+            if (__DEV__) console.error('[AutoSave] fetchPots error:', err);
         } finally {
             setPotsLoading(false);
         }
@@ -261,7 +260,7 @@ export default function AutoSaveScreen() {
                                     accessibilityRole="button"
                                     accessibilityState={{ selected: active }}
                                 >
-                                    {pot.emoji ? <Text style={styles.potChipEmoji}>{pot.emoji}</Text> : null}
+                                    <Text style={styles.potChipEmoji}>{'🪙'}</Text>
                                     <Text style={[styles.potChipText, active && styles.potChipTextActive]} numberOfLines={1}>
                                         {pot.name}
                                     </Text>
@@ -272,7 +271,7 @@ export default function AutoSaveScreen() {
                 )}
                 {selected && (
                     <Text style={styles.potChipDesc}>
-                        {selected.emoji ?? '🪙'} {selected.name}
+                        {'🪙'} {selected.name}
                         {' · '}
                         {currencySymbol}{selected.amount_locked.toFixed(2)} {translateUiString('saved')}
                     </Text>
@@ -376,7 +375,7 @@ export default function AutoSaveScreen() {
                                 {roundupPot && (
                                     <Text style={styles.descLine}>
                                         {translateUiString('Rounds each expense up to the nearest')} {currencySymbol}{roundTo}{' '}
-                                        {translateUiString('and tucks the change into')} {roundupPot.emoji ?? '🪙'} {roundupPot.name}.
+                                        {translateUiString('and tucks the change into')} {'🪙'} {roundupPot.name}.
                                     </Text>
                                 )}
                             </>
@@ -460,8 +459,8 @@ export default function AutoSaveScreen() {
                                 {sweepPot && sweepAmountStr.length > 0 && (
                                     <Text style={styles.descLine}>
                                         {sweepMode === 'fixed'
-                                            ? `${translateUiString('On payday we\'ll move')} ${currencySymbol}${sweepAmountStr} ${translateUiString('into')} ${sweepPot.emoji ?? '🪙'} ${sweepPot.name}.`
-                                            : `${translateUiString('On payday we\'ll top up')} ${sweepPot.emoji ?? '🪙'} ${sweepPot.name} ${translateUiString('to')} ${currencySymbol}${sweepAmountStr}.`
+                                            ? `${translateUiString('On payday we\'ll move')} ${currencySymbol}${sweepAmountStr} ${translateUiString('into')} ${'🪙'} ${sweepPot.name}.`
+                                            : `${translateUiString('On payday we\'ll top up')} ${'🪙'} ${sweepPot.name} ${translateUiString('to')} ${currencySymbol}${sweepAmountStr}.`
                                         }
                                     </Text>
                                 )}
@@ -500,7 +499,7 @@ export default function AutoSaveScreen() {
                                         <View key={pot.id} style={styles.potLockRow}>
                                             <View style={{ flex: 1 }}>
                                                 <Text style={styles.potLockName}>
-                                                    {pot.emoji ?? '🪙'} {pot.name}
+                                                    {'🪙'} {pot.name}
                                                 </Text>
                                                 {locked && lockLabel ? (
                                                     <Text style={styles.potLockUntil}>

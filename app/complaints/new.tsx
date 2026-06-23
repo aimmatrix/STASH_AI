@@ -20,6 +20,7 @@ import {
   Linking,
   Platform,
   ScrollView,
+  Share,
   StyleSheet,
   View,
 } from 'react-native';
@@ -174,18 +175,30 @@ export default function NewComplaintScreen() {
   ]);
 
   const handleCopy = useCallback(async () => {
-    const text = `Subject: ${draftSubject}\n\n${draftBody}`;
-    await Clipboard.setStringAsync(text);
-    setCopyDone(true);
-    setTimeout(() => setCopyDone(false), 2000);
-    try { Analytics.complaintCopied({ issue_type: issueType }); } catch { /* best-effort */ }
+    try {
+      const text = `Subject: ${draftSubject}\n\n${draftBody}`;
+      await Clipboard.setStringAsync(text);
+      setCopyDone(true);
+      setTimeout(() => setCopyDone(false), 2000);
+      try { Analytics.complaintCopied({ issue_type: issueType }); } catch { /* best-effort */ }
+    } catch {
+      Alert.alert(translateUiString('Copy failed'), translateUiString('Could not copy. Please try again.'));
+    }
   }, [draftSubject, draftBody, issueType]);
 
-  const handleEmail = useCallback(() => {
+  const handleEmail = useCallback(async () => {
     const subject = encodeURIComponent(draftSubject);
     const body = encodeURIComponent(draftBody);
-    void Linking.openURL(`mailto:?subject=${subject}&body=${body}`);
-    try { Analytics.complaintEmailed({ issue_type: issueType }); } catch { /* best-effort */ }
+    const mailtoUrl = `mailto:?subject=${subject}&body=${body}`;
+    try {
+      const canOpen = await Linking.canOpenURL(mailtoUrl);
+      if (canOpen) { await Linking.openURL(mailtoUrl); }
+      else { await Share.share({ title: draftSubject, message: `Subject: ${draftSubject}\n\n${draftBody}` }); }
+      try { Analytics.complaintEmailed({ issue_type: issueType }); } catch {}
+    } catch {
+      Alert.alert(translateUiString('Could not open Mail'), translateUiString('No email app is set up here. The complaint text has been copied — paste it into any email app.'));
+      try { await Clipboard.setStringAsync(`Subject: ${draftSubject}\n\n${draftBody}`); } catch {}
+    }
   }, [draftSubject, draftBody, issueType]);
 
   const handleSave = useCallback(async () => {

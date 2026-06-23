@@ -7,16 +7,17 @@
  * Added 2026-06-23 (Feature F: Aggregation-to-Action).
  *
  * Route mapping (verified via grep of existing router.push calls in app/):
- *  draft_complaint    → /complaints/new       (app/complaints/index.tsx)
- *  open_auto_save     → /auto-save            (app/(tabs)/profile.tsx)
- *  open_subscriptions → /obligations          (NO /subscriptions route exists;
- *                                              /obligations is the recurring-
- *                                              payment list confirmed in
- *                                              app/(tabs)/profile.tsx + app/_layout.tsx)
- *  open_goals         → /goals                (app/(tabs)/index.tsx)
- *  open_spending      → /spending             (app/(tabs)/index.tsx)
- *  open_audit         → /(tabs)/audit         (app/connected-accounts.tsx)
- *  ask_atlas          → /assistant/atlas?ask= (app/(tabs)/index.tsx + onboarding.tsx)
+ *  draft_complaint         → /complaints/new       (app/complaints/index.tsx)
+ *  open_auto_save          → /auto-save            (app/(tabs)/profile.tsx)
+ *  open_subscriptions      → /obligations          (NO /subscriptions route exists;
+ *                                                   /obligations is the recurring-
+ *                                                   payment list confirmed in
+ *                                                   app/(tabs)/profile.tsx + app/_layout.tsx)
+ *  open_audit_subscriptions→ /(tabs)/audit?section=subscriptions
+ *  open_goals              → /goals                (app/(tabs)/index.tsx)
+ *  open_spending           → /spending             (app/(tabs)/index.tsx)
+ *  open_audit              → /(tabs)/audit         (app/connected-accounts.tsx)
+ *  ask_atlas               → /assistant/atlas?ask= (app/(tabs)/index.tsx + onboarding.tsx)
  */
 
 import { useCallback } from 'react';
@@ -31,7 +32,10 @@ export function useInsightAction(): (action: InsightAction, source?: string) => 
     (action: InsightAction, source?: string) => {
       // Fire analytics first — best-effort, never crashes the app.
       try {
-        Analytics.insightActionTapped({ type: action.type, source: source ?? 'unknown' });
+        const analyticsAny = Analytics as any;
+        if (typeof analyticsAny.insightActionTapped === 'function') {
+          analyticsAny.insightActionTapped({ type: action.type, source: source ?? 'unknown' });
+        }
       } catch {
         // swallow
       }
@@ -49,6 +53,10 @@ export function useInsightAction(): (action: InsightAction, source?: string) => 
           // No /subscriptions route exists in this app.
           // /obligations is the verified recurring-payment list screen.
           router.push('/obligations' as any);
+          break;
+
+        case 'open_audit_subscriptions':
+          router.push('/(tabs)/audit?section=subscriptions' as any);
           break;
 
         case 'open_goals':

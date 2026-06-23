@@ -39,6 +39,7 @@ import {
     scheduleSubscriptionReminder,
 } from '../lib/subscriptionNotifications';
 import { supabase } from '../lib/supabase';
+import { Analytics } from '../lib/analytics';
 import { useFeatureNudge } from '../hooks/useFeatureNudge';
 import { FeatureNudgeCard } from './FeatureNudgeCard';
 import { KeyboardDoneBar } from './KeyboardDoneBar';
@@ -194,6 +195,8 @@ function SubscriptionCarouselBase({ currencySymbol, currencyCode, onUpdate, comp
     });
     const [showAddTrialDatePicker, setShowAddTrialDatePicker] = useState(false);
     const [addSaving, setAddSaving] = useState(false);
+    const [addIsBnpl, setAddIsBnpl] = useState(false);
+    const [addBnplProvider, setAddBnplProvider] = useState('');
 
     const fetchSubscriptions = useCallback(async () => {
         if (__DEV__ && USE_DEMO_DATA) {
@@ -383,6 +386,8 @@ function SubscriptionCarouselBase({ currencySymbol, currencyCode, onUpdate, comp
         fresh.setDate(fresh.getDate() + 7);
         setAddTrialEndDate(fresh);
         setShowAddTrialDatePicker(false);
+        setAddIsBnpl(false);
+        setAddBnplProvider('');
         setModalMode('add');
     };
 
@@ -422,6 +427,30 @@ function SubscriptionCarouselBase({ currencySymbol, currencyCode, onUpdate, comp
             await fetchSubscriptions();
             notifySubscriptionsChanged();
             onUpdate?.();
+
+            // Write BNPL flag to recurring_payments (billing tracker).
+            if (addIsBnpl) {
+                const nextDueDate = addIsFreeTrial ? addTrialEndDate : addNextDate;
+                const nextDueDateIso = nextDueDate.toISOString().slice(0, 10);
+                try {
+                    const { data: { user: bnplUser } } = await supabase.auth.getUser();
+                    if (bnplUser) {
+                        await supabase.from('recurring_payments').insert({
+                            user_id: bnplUser.id,
+                            name: merchant,
+                            amount,
+                            frequency: addCycle,
+                            next_due_date: nextDueDateIso,
+                            source: 'manual',
+                            is_bnpl: true,
+                            bnpl_provider: addBnplProvider.trim() || null,
+                        });
+                    }
+                } catch {
+                    // Best-effort — BNPL metadata write failure does not block the main save.
+                }
+                Analytics.bnplMarked({ provider: addBnplProvider.trim() || null });
+            }
         } else {
             Alert.alert('Error', 'Failed to add subscription. Please try again.');
         }
@@ -937,6 +966,37 @@ function SubscriptionCarouselBase({ currencySymbol, currencyCode, onUpdate, comp
                                                 </View>
                                             )}
                                         </>
+                                    )}
+                                </View>
+
+                                {/* BNPL toggle */}
+                                <View style={styles.trialCard}>
+                                    <View style={styles.trialHeaderRow}>
+                                        <View style={styles.trialHeaderLeft}>
+                                            <CreditCard color="#F59E0B" size={15} />
+                                            <View style={{ flex: 1 }}>
+                                                <Text style={styles.trialTitle}>{translateUiString('Buy Now, Pay Later')}</Text>
+                                                <Text style={styles.trialHint}>Klarna, Clearpay, Paidy, etc.</Text>
+                                            </View>
+                                        </View>
+                                        <Switch
+                                            value={addIsBnpl}
+                                            onValueChange={setAddIsBnpl}
+                                            trackColor={{ false: '#1F2937', true: '#F59E0B' }}
+                                            thumbColor={Platform.OS === 'android' ? (addIsBnpl ? '#FFFFFF' : '#9CA3AF') : undefined}
+                                        />
+                                    </View>
+                                    {addIsBnpl && (
+                                        <TextInput
+                                            style={styles.addInput}
+                                            placeholder={translateUiString('BNPL provider (optional)')}
+                                            placeholderTextColor="#555555"
+                                            value={addBnplProvider}
+                                            onChangeText={setAddBnplProvider}
+                                            returnKeyType="done"
+                                            inputAccessoryViewID={INPUT_ACCESSORY_ID}
+                                            maxLength={40}
+                                        />
                                     )}
                                 </View>
 
