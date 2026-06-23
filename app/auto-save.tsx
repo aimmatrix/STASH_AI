@@ -81,7 +81,6 @@ export default function AutoSaveScreen() {
     const [minExpense, setMinExpense] = useState('0');
     const [roundupPotId, setRoundupPotId] = useState<string | null>(null);
     const [roundupLoading, setRoundupLoading] = useState(true);
-    const [roundupSaving, setRoundupSaving] = useState(false);
 
     useEffect(() => {
         getRoundupRule().then((r) => {
@@ -94,39 +93,12 @@ export default function AutoSaveScreen() {
         }).catch(() => {}).finally(() => setRoundupLoading(false));
     }, []);
 
-    const handleSaveRoundup = async () => {
-        if (roundupEnabled && !roundupPotId) {
-            Alert.alert(
-                translateUiString('Select a pot'),
-                translateUiString('Please choose a destination pot for your round-ups.'),
-            );
-            return;
-        }
-        setRoundupSaving(true);
-        try {
-            const rule: RoundupRule = {
-                enabled: roundupEnabled,
-                destinationPotId: roundupPotId,
-                roundTo,
-                minExpense: parseMoneyInput(minExpense) || 0,
-            };
-            await upsertRoundupRule(rule);
-            Analytics.roundupRuleSaved({ round_to: roundTo, enabled: roundupEnabled });
-            Alert.alert(translateUiString('Saved'), translateUiString('Round-up settings saved.'));
-        } catch {
-            Alert.alert(translateUiString('Error'), translateUiString('Failed to save. Please try again.'));
-        } finally {
-            setRoundupSaving(false);
-        }
-    };
-
     // ── Payday sweep rule ─────────────────────────────────────────────────────
     const [sweepEnabled, setSweepEnabled] = useState(false);
     const [sweepMode, setSweepMode] = useState<'fixed' | 'topup_to'>('fixed');
     const [sweepAmountStr, setSweepAmountStr] = useState('');
     const [sweepPotId, setSweepPotId] = useState<string | null>(null);
     const [sweepLoading, setSweepLoading] = useState(true);
-    const [sweepSaving, setSweepSaving] = useState(false);
 
     useEffect(() => {
         getPaydaySweepRule().then((r) => {
@@ -139,7 +111,20 @@ export default function AutoSaveScreen() {
         }).catch(() => {}).finally(() => setSweepLoading(false));
     }, []);
 
-    const handleSaveSweep = async () => {
+    // ── Unified save — persists BOTH rules in one tap ─────────────────────────
+    // Previously each section had its own Save button, so enabling payday
+    // auto-save and tapping the round-up Save (or vice-versa) silently dropped
+    // the other section. One button now saves both, so nothing is lost.
+    const [saving, setSaving] = useState(false);
+
+    const handleSaveAll = async () => {
+        if (roundupEnabled && !roundupPotId) {
+            Alert.alert(
+                translateUiString('Select a pot'),
+                translateUiString('Please choose a destination pot for your round-ups.'),
+            );
+            return;
+        }
         const sweepAmount = parseMoneyInput(sweepAmountStr);
         if (sweepEnabled && (isNaN(sweepAmount) || sweepAmount <= 0)) {
             Alert.alert(
@@ -155,21 +140,29 @@ export default function AutoSaveScreen() {
             );
             return;
         }
-        setSweepSaving(true);
+        setSaving(true);
         try {
-            const rule: PaydaySweepRule = {
+            const roundupRule: RoundupRule = {
+                enabled: roundupEnabled,
+                destinationPotId: roundupPotId,
+                roundTo,
+                minExpense: parseMoneyInput(minExpense) || 0,
+            };
+            const paydayRule: PaydaySweepRule = {
                 enabled: sweepEnabled,
                 destinationPotId: sweepPotId,
                 sweepMode,
                 sweepAmount: sweepAmount || 0,
             };
-            await upsertPaydaySweepRule(rule);
+            await upsertRoundupRule(roundupRule);
+            await upsertPaydaySweepRule(paydayRule);
+            Analytics.roundupRuleSaved({ round_to: roundTo, enabled: roundupEnabled });
             Analytics.paydaySweepRuleSaved({ mode: sweepMode, enabled: sweepEnabled });
-            Alert.alert(translateUiString('Saved'), translateUiString('Payday auto-save settings saved.'));
+            Alert.alert(translateUiString('Saved'), translateUiString('Your auto-save settings are saved.'));
         } catch {
             Alert.alert(translateUiString('Error'), translateUiString('Failed to save. Please try again.'));
         } finally {
-            setSweepSaving(false);
+            setSaving(false);
         }
     };
 
@@ -380,17 +373,6 @@ export default function AutoSaveScreen() {
                                 )}
                             </>
                         )}
-
-                        <Pressable
-                            style={[styles.saveBtn, roundupSaving && styles.saveBtnDisabled]}
-                            onPress={handleSaveRoundup}
-                            disabled={roundupSaving}
-                        >
-                            {roundupSaving
-                                ? <ActivityIndicator color="#000000" />
-                                : <Text style={styles.saveBtnText}>{translateUiString('Save round-up settings')}</Text>
-                            }
-                        </Pressable>
                     </View>
 
                     {/* ── SECTION: Payday Auto-Save ──────────────────────────── */}
@@ -467,17 +449,24 @@ export default function AutoSaveScreen() {
                             </>
                         )}
 
-                        <Pressable
-                            style={[styles.saveBtn, sweepSaving && styles.saveBtnDisabled]}
-                            onPress={handleSaveSweep}
-                            disabled={sweepSaving}
-                        >
-                            {sweepSaving
-                                ? <ActivityIndicator color="#000000" />
-                                : <Text style={styles.saveBtnText}>{translateUiString('Save payday settings')}</Text>
-                            }
-                        </Pressable>
+                        {sweepEnabled && (
+                            <Text style={styles.hint}>
+                                {translateUiString('Runs automatically on your payday — separate from round-ups, which save spare change every time you log an expense.')}
+                            </Text>
+                        )}
                     </View>
+
+                    {/* ── Unified save (both sections) ───────────────────────── */}
+                    <Pressable
+                        style={[styles.saveBtn, styles.saveBtnWide, saving && styles.saveBtnDisabled]}
+                        onPress={handleSaveAll}
+                        disabled={saving}
+                    >
+                        {saving
+                            ? <ActivityIndicator color="#000000" />
+                            : <Text style={styles.saveBtnText}>{translateUiString('Save auto-save settings')}</Text>
+                        }
+                    </Pressable>
 
                     {/* ── SECTION: Pot Locks ─────────────────────────────────── */}
                     {pots.length > 0 && (
@@ -727,6 +716,9 @@ const styles = StyleSheet.create({
         borderRadius: 12,
         paddingVertical: 14,
         alignItems: 'center',
+    },
+    saveBtnWide: {
+        marginTop: 16,
     },
     saveBtnDisabled: {
         opacity: 0.5,
