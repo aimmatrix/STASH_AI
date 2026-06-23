@@ -65,6 +65,48 @@ export function isCanonicalBudgetCategory(name: string): boolean {
     return CATEGORY_NAMES.includes(name);
 }
 
+/**
+ * The canonical category that holds money set aside, not spent. It is excluded
+ * from the *spendable* budget everywhere — the dashboard "Monthly budget" card,
+ * the Weekly Budgets card, the budget editor headline, and the safe-to-spend
+ * maths — and surfaced separately so the two never silently disagree.
+ */
+export const SAVINGS_CATEGORY = 'Savings';
+
+export function isSavingsCategory(name: string): boolean {
+    return canonicalizeBudgetCategory(name) === SAVINGS_CATEGORY;
+}
+
+export interface BudgetSplit {
+    /** Needs + wants — everything except Savings. The headline "budget". */
+    spendable: number;
+    /** Money set aside (the Savings category). Shown separately, never spent. */
+    savings: number;
+    /** spendable + savings. */
+    total: number;
+}
+
+/**
+ * Split a category → monthly-limit map into spendable vs savings. This is the
+ * single source of truth for "what counts as your spend budget": every surface
+ * shows `spendable` as the headline and surfaces `savings` on its own, so the
+ * dashboard, weekly card and editor can never drift apart again (the bug where
+ * the editor totalled £2,000 incl. savings while the dashboard showed £1,700).
+ * Keys are canonicalized defensively so a raw or legacy map works too; non-
+ * positive amounts are ignored.
+ */
+export function splitBudgetBySpendable(limits: Record<string, number>): BudgetSplit {
+    let spendable = 0;
+    let savings = 0;
+    for (const [category, amount] of Object.entries(limits ?? {})) {
+        const value = Number(amount) || 0;
+        if (value <= 0) continue;
+        if (canonicalizeBudgetCategory(category) === SAVINGS_CATEGORY) savings += value;
+        else spendable += value;
+    }
+    return { spendable, savings, total: spendable + savings };
+}
+
 export interface BudgetBreakdownLine {
     category: string;
     amount: number;

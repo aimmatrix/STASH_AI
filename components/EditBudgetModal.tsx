@@ -8,7 +8,7 @@ import { formatMoney, type CurrencyCode } from '../constants/Currencies';
 import { useAuth } from '../context/AuthContext';
 import { supabase } from '../lib/supabase';
 import { auditSpending, buildBudgetFromAudit, budgetToCategoryLimits, type AuditTransaction } from '../lib/spendingAudit';
-import { canonicalizeBudgetCategory, isCanonicalBudgetCategory } from '../lib/budgetCategories';
+import { canonicalizeBudgetCategory, isCanonicalBudgetCategory, splitBudgetBySpendable } from '../lib/budgetCategories';
 import { weeklyFromMonthly } from '../lib/budgetPeriod';
 import { KeyboardDoneBar } from './KeyboardDoneBar';
 import { parseMoneyInput } from '../lib/parseMoneyInput';
@@ -20,11 +20,19 @@ interface EditBudgetModalProps {
     currencySymbol: string;
     currencyCode: string;
     onUpdateBudget: (newBudget: number) => Promise<boolean>;
+    /** Phase 3 restructure: seed the form with PROPOSED limits (canonical) for
+     *  the user to review + approve, instead of fetching their saved ones. */
+    proposedCategoryLimits?: Record<string, number>;
+    /** One-line "why" banner shown above the categories when proposing. */
+    proposalRationale?: string;
+    /** Called after a successful save so the dashboard can refetch the new
+     *  category budgets (otherwise the saved limits look like they "didn't apply"). */
+    onSaved?: () => void;
 }
 
 // Categories imported from constants/Categories.ts
 
-export function EditBudgetModal({ visible, onClose, monthlyBudget, currencySymbol, currencyCode, onUpdateBudget }: EditBudgetModalProps) {
+export function EditBudgetModal({ visible, onClose, monthlyBudget, currencySymbol, currencyCode, onUpdateBudget, proposedCategoryLimits, proposalRationale, onSaved }: EditBudgetModalProps) {
     const { user } = useAuth();
     const [categoryLimits, setCategoryLimits] = useState<Record<string, number>>({});
     // Legacy freeform rows (pre-canonicalizer AI budgets, e.g. "Rent/Mortgage")
@@ -68,6 +76,31 @@ export function EditBudgetModal({ visible, onClose, monthlyBudget, currencySymbo
     const loadCategoryBudgets = async () => {
         setLoading(true);
         setAuditNote(null);
+
+        // Phase 3: opened with a restructure proposal → seed the form with the
+        // PROPOSED limits (not the saved ones) so the user reviews + approves.
+        // Nothing is written until they tap Save (handleSaveAll), so this stays
+        // strictly propose-and-approve.
+        if (proposedCategoryLimits) {
+            const limits: Record<string, number> = {};
+            CATEGORIES.forEach((c) => { limits[c.name] = 0; });
+            Object.entries(proposedCategoryLimits).forEach(([cat, amt]) => {
+                if (isCanonicalBudgetCategory(cat)) limits[cat] = Math.max(0, Math.round(Number(amt) || 0));
+            });
+            setCategoryLimits(limits);
+            setLegacyCategoryNames([]);
+            if (proposalRationale) setAuditNote(proposalRationale);
+            if (user) {
+                try {
+                    const { data: profile } = await supabase
+                        .from('profiles').select('monthly_income').eq('id', user.id).maybeSingle();
+                    setMonthlyIncome(Math.max(0, Number(profile?.monthly_income) || 0));
+                } catch { /* income is only used for on-screen ratios */ }
+            }
+            setLoading(false);
+            return;
+        }
+
         if (!user) {
             setLoading(false);
             return;
@@ -172,10 +205,6 @@ export function EditBudgetModal({ visible, onClose, monthlyBudget, currencySymbo
         }));
     };
 
-    const calculateTotal = () => {
-        return Object.values(categoryLimits).reduce((sum, val) => sum + (val || 0), 0);
-    };
-
     const calculateWeekly = (amount: number) => {
         if (!amount) return '0';
         return weeklyFromMonthly(amount).toFixed(0);
@@ -219,12 +248,14 @@ export function EditBudgetModal({ visible, onClose, monthlyBudget, currencySymbo
             // 3. Update Total Budget in Profile via props callback.
             // monthly_budget = spendable budget (needs + wants); Savings is a
             // goal, not spendable, and including it would inflate safe-to-spend.
-            const spendableBudget = Object.entries(categoryLimits)
-                .filter(([category]) => category !== 'Savings')
-                .reduce((sum, [, amount]) => sum + (amount || 0), 0);
+            // Shared splitter keeps this in lockstep with the dashboard/weekly card.
+            const { spendable: spendableBudget } = splitBudgetBySpendable(categoryLimits);
             const success = await onUpdateBudget(spendableBudget);
 
             if (success) {
+                // Refetch the dashboard so the new per-category limits show
+                // immediately (onUpdateBudget only writes profiles.monthly_budget).
+                onSaved?.();
                 onClose();
             }
         } catch (error) {
@@ -235,7 +266,10 @@ export function EditBudgetModal({ visible, onClose, monthlyBudget, currencySymbo
         }
     };
 
-    const totalBudget = calculateTotal();
+    // Headline is the SPENDABLE budget (needs + wants) so it matches the
+    // dashboard's monthly_budget exactly; Savings is shown on its own line
+    // rather than folded in (it was the £2,000-vs-£1,700 mismatch).
+    const { spendable: spendableBudget, savings: savingsBudget } = splitBudgetBySpendable(categoryLimits);
 
     return (
         <Modal
@@ -337,9 +371,17 @@ export function EditBudgetModal({ visible, onClose, monthlyBudget, currencySymbo
                             {/* Footer with Total and Save */}
                             {!keyboardVisible && (
                                 <View style={styles.footer}>
+                                    {savingsBudget > 0 && (
+                                        <View style={styles.savingsRow}>
+                                            <Text style={styles.savingsLabel}>💰 Savings (set aside)</Text>
+                                            <Text style={styles.savingsAmount}>
+                                                {formatMoney(savingsBudget, currencyCode as CurrencyCode)}
+                                            </Text>
+                                        </View>
+                                    )}
                                     <View style={styles.totalRow}>
-                                        <Text style={styles.totalLabel}>Total Monthly Budget</Text>
-                                        <Text style={styles.totalAmount}>{formatMoney(totalBudget, currencyCode as CurrencyCode)}</Text>
+                                        <Text style={styles.totalLabel}>Monthly budget to spend</Text>
+                                        <Text style={styles.totalAmount}>{formatMoney(spendableBudget, currencyCode as CurrencyCode)}</Text>
                                     </View>
                                     <Pressable
                                         style={[styles.saveBtn, saving && styles.saveBtnDisabled]}
@@ -516,6 +558,23 @@ const styles = StyleSheet.create({
         justifyContent: 'space-between',
         alignItems: 'center',
         marginBottom: 16,
+    },
+    savingsRow: {
+        flexDirection: 'row',
+        justifyContent: 'space-between',
+        alignItems: 'center',
+        marginBottom: 8,
+    },
+    savingsLabel: {
+        color: '#999',
+        fontSize: 13,
+        fontFamily: 'Inter_500Medium',
+    },
+    savingsAmount: {
+        color: '#A7F3D0',
+        fontSize: 15,
+        fontWeight: '600',
+        fontFamily: 'Inter_600SemiBold',
     },
     totalLabel: {
         color: '#999',

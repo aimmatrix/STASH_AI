@@ -19,6 +19,9 @@ import {
     canonicalizeBudgetCategory,
     foldBudgetLinesToCanonical,
     isCanonicalBudgetCategory,
+    isSavingsCategory,
+    splitBudgetBySpendable,
+    SAVINGS_CATEGORY,
 } from '../lib/budgetCategories';
 import { CATEGORY_NAMES } from '../constants/Categories';
 
@@ -163,5 +166,59 @@ describe('foldBudgetLinesToCanonical', () => {
     it('tolerates an empty/missing list', () => {
         expect(foldBudgetLinesToCanonical([])).toEqual({});
         expect(foldBudgetLinesToCanonical(undefined as any)).toEqual({});
+    });
+});
+
+// ─── splitBudgetBySpendable ───────────────────────────────────────────────────
+// Regression guard for the dashboard-vs-editor mismatch: the editor totalled
+// £2,000 (incl. Savings) while the dashboard showed £1,700 (monthly_budget,
+// excl. Savings). Both now derive their headline from this one splitter.
+
+describe('isSavingsCategory', () => {
+    it('matches the canonical Savings category and savings-like freeform names', () => {
+        expect(isSavingsCategory('Savings')).toBe(true);
+        expect(isSavingsCategory('Emergency Fund')).toBe(true);
+        expect(isSavingsCategory('Pension contributions')).toBe(true);
+        expect(SAVINGS_CATEGORY).toBe('Savings');
+    });
+
+    it('does not match spend categories', () => {
+        expect(isSavingsCategory('Food')).toBe(false);
+        expect(isSavingsCategory('Bills')).toBe(false);
+        expect(isSavingsCategory('Entertainment')).toBe(false);
+    });
+});
+
+describe('splitBudgetBySpendable', () => {
+    it('reproduces the reported case: £2,000 total splits into £1,700 spendable + £300 savings', () => {
+        const split = splitBudgetBySpendable({
+            Housing: 800, Food: 400, Bills: 300, Entertainment: 200, Savings: 300,
+        });
+        expect(split.spendable).toBe(1700);
+        expect(split.savings).toBe(300);
+        expect(split.total).toBe(2000);
+    });
+
+    it('spendable + savings always equals total', () => {
+        const split = splitBudgetBySpendable({ Food: 250, Transport: 120, Savings: 500 });
+        expect(split.spendable + split.savings).toBe(split.total);
+    });
+
+    it('folds savings-like freeform names into the savings bucket', () => {
+        const split = splitBudgetBySpendable({ Food: 200, 'Emergency Fund': 150, 'Pension': 100 });
+        expect(split.spendable).toBe(200);
+        expect(split.savings).toBe(250);
+    });
+
+    it('treats a budget with no savings as fully spendable', () => {
+        const split = splitBudgetBySpendable({ Food: 300, Bills: 200 });
+        expect(split).toEqual({ spendable: 500, savings: 0, total: 500 });
+    });
+
+    it('ignores zero / negative / missing amounts and an empty map', () => {
+        expect(splitBudgetBySpendable({ Food: 0, Savings: -10, Bills: 100 }))
+            .toEqual({ spendable: 100, savings: 0, total: 100 });
+        expect(splitBudgetBySpendable({})).toEqual({ spendable: 0, savings: 0, total: 0 });
+        expect(splitBudgetBySpendable(undefined as any)).toEqual({ spendable: 0, savings: 0, total: 0 });
     });
 });
