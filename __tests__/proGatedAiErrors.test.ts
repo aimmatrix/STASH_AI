@@ -27,6 +27,12 @@ jest.mock('../lib/banking/trueLayer', () => ({
 jest.mock('@supabase/supabase-js', () => ({
     FunctionsHttpError: class FunctionsHttpError extends Error {},
 }));
+// gemini_v2 now imports financialPersonality (for Atlas personality injection),
+// which pulls lib/supabase → expo-secure-store → the expo-modules-core jest load
+// crash. Stub it: this suite tests error classification, not personality.
+jest.mock('../lib/financialPersonality', () => ({
+    getAtlasPersonalityContext: jest.fn().mockResolvedValue(null),
+}));
 
 import { generateAIInsights } from '../lib/gemini_v2';
 import { getUkTaxChatResponse } from '../lib/tax/ukTaxChat';

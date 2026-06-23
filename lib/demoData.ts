@@ -241,6 +241,7 @@ export const DEMO_DASHBOARD_DATA: DashboardData = {
     currencySymbol: '£',
     currencyCode: 'GBP',
     monthlyBudget,
+    savingsMonthlyBudget: 0, // demo has no separate Savings category
     weeklySpending: 107.89,
     categoryBudgets: DEMO_CATEGORY_BUDGETS,
     weeklyBudget: {

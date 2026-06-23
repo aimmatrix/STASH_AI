@@ -24,6 +24,7 @@ import { evaluateTransactionForSolon } from '../lib/solonTrigger';
 import { Analytics, markActivatedOnce } from '../lib/analytics';
 import { bumpLoggingStreak } from '../lib/loggingStreak';
 import { redeemPendingReferral } from '../lib/referral';
+import { maybeSweepRoundup } from '../lib/roundupSweep';
 import 'react-native-get-random-values';
 import { v4 as uuidv4 } from 'uuid';
 
@@ -301,6 +302,8 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
                 markActivatedOnce('transaction_logged').catch(() => {});
                 void bumpLoggingStreak(user?.id ?? '').catch(() => {});
                 void redeemPendingReferral({ force: true });
+                // ── Round-up sweep — shared across all expense surfaces, best-effort ──
+                void maybeSweepRoundup(user.id, amountValue, selectedCategory);
 
                 // Advance next_billing_date if merchant matches an existing subscription
                 await advanceSubscriptionIfMatch(user.id, merchant.trim());

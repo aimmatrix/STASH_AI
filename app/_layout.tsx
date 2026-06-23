@@ -60,6 +60,7 @@ import { AnimatedSplashScreen, SPLASH_TOTAL_MS } from '../components/AnimatedSpl
 import { BiometricVault } from '../components/BiometricVault';
 import { QuickExpenseModal } from '../components/QuickExpenseModal';
 import { QuickSubscriptionModal } from '../components/QuickSubscriptionModal';
+import { RoundupToast } from '../components/RoundupToast';
 import { scheduleAppRatingNotification, scheduleWeeklySummaryNotification } from '../lib/notificationService';
 import { runEnvCheck } from '../lib/envCheck';
 import { ErrorBoundary } from '../components/ErrorBoundary';
@@ -124,7 +125,8 @@ type NotificationData =
   | { type: 'friend_accepted'; request_id: string }
   | { type: 'goal_chat_message'; goal_id: string }
   | { type: 'obligation_due'; obligationId: string; leadDays: number }
-  | { type: 'lifecycle'; touch: string; target: string };
+  | { type: 'lifecycle'; touch: string; target: string }
+  | { type: 'personality_drift'; drift_id: string; aspect: string };
 
 function isNotificationData(value: unknown): value is NotificationData {
   if (!value || typeof value !== 'object') return false;
@@ -240,6 +242,16 @@ function handleTypedNotificationTap(data: unknown): void {
     const target = typeof d.target === 'string' ? d.target : 'dashboard';
     try { Analytics.lifecyclePushTapped({ touch }); } catch { /* analytics never throws */ }
     routeLifecycleTarget(target);
+    return;
+  }
+  if (data.type === 'personality_drift') {
+    // "Your spending habits changed" → the Money Personality profile, which
+    // shows the "what's changed this month" section.
+    try {
+      router.push('/money-personality' as Href);
+    } catch {
+      try { Linking.openURL('stashai:///money-personality').catch(() => {}); } catch {}
+    }
     return;
   }
 }
@@ -612,6 +624,9 @@ function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
       <Stack.Screen name="credit-card/[id]" />
       <Stack.Screen name="cashflow" />
       <Stack.Screen name="net-worth" />
+      <Stack.Screen name="money-personality" />
+      <Stack.Screen name="compare" />
+      <Stack.Screen name="debt-help" />
       <Stack.Screen name="quick-expense" />
       <Stack.Screen name="quick-subscription" />
       <Stack.Screen name="scan-expenses" />
@@ -640,6 +655,7 @@ function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
         visible={quickSubscriptionVisible}
         onClose={() => setQuickSubscriptionVisible(false)}
       />
+      <RoundupToast />
     </>
   );
 

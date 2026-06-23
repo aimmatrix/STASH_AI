@@ -50,10 +50,11 @@ describe('resolveOrder', () => {
     for (const id of DEFAULT_WIDGET_ORDER) {
       expect(result).toContain(id);
     }
-    // Existing ids must stay at the front in original order
+    // Existing ids must keep their original RELATIVE order (newer canonical
+    // widgets may be inserted between them at their canonical position).
     expect(result[0]).toBe('aiWhisper');
-    expect(result[1]).toBe('firstWins');
-    expect(result[2]).toBe('creditCard');
+    expect(result.indexOf('aiWhisper')).toBeLessThan(result.indexOf('firstWins'));
+    expect(result.indexOf('firstWins')).toBeLessThan(result.indexOf('creditCard'));
   });
 
   it('appends a single missing id in its canonical relative position', () => {

@@ -335,7 +335,9 @@ export async function getSubscriptionStatus(options: SubscriptionStatusOptions =
       source: 'revenuecat',
     };
   } catch (e) {
-    if (__DEV__) console.error('[RevenueCat] getSubscriptionStatus error:', e);
+    // Handled + falls back below; warn (not error) so it doesn't trigger a
+    // blocking dev LogBox in the simulator where RevenueCat isn't configured.
+    if (__DEV__) console.warn('[RevenueCat] getSubscriptionStatus error (handled, using fallback):', e);
     return allowFallback
       ? readFallbackSubscriptionStatus()
       : { isPro: false, expiresAt: null, customerInfo: null, source: 'unavailable' };
@@ -354,7 +356,7 @@ export async function getCurrentOffering(): Promise<PurchasesOffering | null> {
   try {
     const offerings = await withTimeout(Purchases.getOfferings(), SYNC_NETWORK_TIMEOUT_MS, 'RC offerings');
     if (!offerings.current) {
-      if (__DEV__) console.error('[RevenueCat] Error fetching offerings:', JSON.stringify({
+      if (__DEV__) console.warn('[RevenueCat] No current offering (handled):', JSON.stringify({
         all: Object.keys(offerings.all),
         current: offerings.current,
       }));

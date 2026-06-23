@@ -24,6 +24,12 @@
       "runtimeExecutable": "node",
       "runtimeArgs": ["-e", "require('http').createServer((q,r)=>{const fs=require('fs'),p=require('path');let u=decodeURIComponent(q.url.split('?')[0]);if(u==='/')u='/index.html';const f=p.join(process.cwd(),'funding-tracker',u);fs.readFile(f,(e,d)=>{if(e){r.writeHead(404);return r.end('404')}const m={'.html':'text/html','.js':'text/javascript','.css':'text/css'}[p.extname(f)]||'text/plain';r.writeHead(200,{'Content-Type':m});r.end(d)})}).listen(8765,()=>console.log('up 8765'))"],
       "port": 8765
+    },
+    {
+      "name": "marketing-site",
+      "runtimeExecutable": "node",
+      "runtimeArgs": ["-e", "require('http').createServer((q,r)=>{const fs=require('fs'),p=require('path');let u=decodeURIComponent(q.url.split('?')[0]);if(/^\\/(add-friend|friend)(\\/|$)/.test(u))u='/invite-friend.html';else if(/^\\/join(\\/|$)/.test(u))u='/join.html';else if(u==='/')u='/index.html';const f=p.join(process.cwd(),'marketing-site',u);fs.readFile(f,(e,d)=>{if(e){r.writeHead(404);return r.end('404')}const m={'.html':'text/html','.js':'text/javascript','.css':'text/css','.json':'application/json'}[p.extname(f)]||'text/plain';r.writeHead(200,{'Content-Type':m});r.end(d)})}).listen(8766,()=>console.log('up 8766'))"],
+      "port": 8766
     }
   ]
 }

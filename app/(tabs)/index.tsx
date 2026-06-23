@@ -1557,14 +1557,20 @@ export default function DashboardScreen() {
             {/* Bottom Grid (Budget, Wallet, Locked, Goals, Activity) */}
             <View style={styles.grid}>
               {/* Monthly Budget Card — tappable to edit */}
-              <Pressable style={[styles.card, styles.cardHalf]} onPress={() => setBudgetModalVisible(true)} accessible={true} accessibilityRole="button" accessibilityLabel={`Monthly budget: ${formatMoney(data.monthlyBudget, currencyCode)}. Tap to edit`}>
+              <Pressable style={[styles.card, styles.cardHalf]} onPress={() => setBudgetModalVisible(true)} accessible={true} accessibilityRole="button" accessibilityLabel={`Monthly budget to spend: ${formatMoney(data.monthlyBudget, currencyCode)}${data.savingsMonthlyBudget > 0 ? `, plus ${formatMoney(data.savingsMonthlyBudget, currencyCode)} set aside to savings` : ''}. Tap to edit`}>
                 <View style={styles.cardHeader}>
                   <Coins color="#10B981" size={24} strokeWidth={1.5} />
                   <Text style={styles.cardTitle}>Budget</Text>
                   <Pencil size={12} color="#4B5563" style={{ marginLeft: 'auto' }} />
                 </View>
                 <Text style={styles.cardAmount} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.5}>{formatMoney(data.monthlyBudget, currencyCode)}</Text>
-                <Text style={styles.cardLabel}>Monthly Limit</Text>
+                {data.savingsMonthlyBudget > 0 ? (
+                  <Text style={[styles.cardLabel, { color: '#A7F3D0' }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>
+                    + {formatMoney(data.savingsMonthlyBudget, currencyCode)} to Savings
+                  </Text>
+                ) : (
+                  <Text style={styles.cardLabel}>Monthly Limit</Text>
+                )}
                 <Text style={styles.cardTapHint}>Tap to edit</Text>
               </Pressable>
 

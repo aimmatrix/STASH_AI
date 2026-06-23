@@ -11,6 +11,7 @@ import { Analytics } from '../lib/analytics';
 import { scheduleTrialEndingReminder } from '../lib/notificationService';
 import { LEGAL_URLS } from '../constants/Legal';
 import { PRO_FEATURES } from '../lib/proFeatures';
+import { CompareCard } from './CompareCard';
 
 // ─── Component ───────────────────────────────────────────────────────────────
 
@@ -320,6 +321,9 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
                                 </View>
                             ))}
                         </View>
+
+                        {/* ── Compare card (Feature G: positioning) ──────── */}
+                        <CompareCard stashPrice={selectedPkg?.product.priceString ?? null} compact />
 
                         {/* ── Plan selector ──────────────────────────────── */}
                         {offeringsError ? (

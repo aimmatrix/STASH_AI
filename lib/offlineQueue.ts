@@ -11,6 +11,7 @@
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import NetInfo, { NetInfoState } from '@react-native-community/netinfo';
+import { maybeSweepRoundup } from './roundupSweep';
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -136,6 +137,11 @@ export async function flushQueue(
             } else {
                 await dequeue(txn.localId);
                 synced++;
+                // Round-up the expense now that it has synced online (the offline
+                // log path can't move money into a pot, so it's applied here).
+                if (derivedType === 'expense') {
+                    void maybeSweepRoundup(txn.user_id, Math.abs(Number(txn.amount)), txn.category);
+                }
             }
         } catch (err) {
             console.warn('[OfflineQueue] Sync error for:', txn.localId, err);

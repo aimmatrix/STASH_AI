@@ -254,6 +254,27 @@ export const Analytics = {
   merchantNudgeDismissed: (p: { category: string; reason: 'dismiss' | 'optout' }) =>
     track('merchant_nudge_dismissed', p),
 
+  // Habit-drift alerts (Money Personality Phase 2) — added 2026-06-22.
+  // `habitChangeShown` fires when the HabitChangeCard mounts; `…Explored` when
+  // the user taps through to the full profile; `…Dismissed` on dismiss.
+  habitChangeShown: (p: { category: string; direction: string; severity: string; pct_change: number }) =>
+    track('habit_change_shown', p),
+  habitChangeExplored: (p: { category: string; severity: string }) =>
+    track('habit_change_explored', p),
+  habitChangeDismissed: (p: { category: string; reason: 'dismiss' | 'seen' }) =>
+    track('habit_change_dismissed', p),
+
+  // Budget restructure (Money Personality Phase 3) — added 2026-06-22.
+  // `shown` fires when the BudgetRebalanceCard surfaces a proposal; `reviewed`
+  // when the user opens the pre-filled editor; `dismissed` on dismiss. The
+  // shown→reviewed→(EditBudgetModal save) funnel measures restructure adoption.
+  budgetRebalanceShown: (p: { change_count: number; bills_covered: boolean; goals_covered: boolean }) =>
+    track('budget_rebalance_shown', p),
+  budgetRebalanceReviewed: (p: { change_count: number }) =>
+    track('budget_rebalance_reviewed', p),
+  budgetRebalanceDismissed: (p: { change_count: number }) =>
+    track('budget_rebalance_dismissed', p),
+
   // Receipt scan → split bill (Feature C) — added 2026-06-21.
   // `receiptScanned` fires after the AI returns parsed items (capture step).
   // `splitItemsCreated` fires when the user confirms the item list (review step).
@@ -267,6 +288,79 @@ export const Analytics = {
     track('split_claim_made', p),
   splitFinalized: (p: { item_count: number; participant_count: number }) =>
     track('split_finalized', p),
+
+  // Roundups + Payday Auto-Save + Pot Locking (Feature E) — added 2026-06-23.
+  // `roundupSwept` fires after each successful round-up stash (best-effort, per-expense).
+  // `roundupRuleSaved` fires when the user saves their roundup config in auto-save settings.
+  // `paydaySweepRuleSaved` fires when the user saves their payday-sweep config.
+  // `potLocked` fires when a pot is locked via the settings toggle, carrying days until unlock.
+  // `potUnlocked` fires when a pot lock is removed before its expiry date.
+  // `potEarlyWithdraw` fires when the user confirms a forced withdrawal from a locked pot.
+  // `autoSaveOpened` fires when the auto-save settings screen is viewed.
+  roundupSwept: (p: { amount: number }) =>
+    track('roundup_swept', p),
+  roundupRuleSaved: (p: { round_to: number; enabled: boolean }) =>
+    track('roundup_rule_saved', p),
+  paydaySweepRuleSaved: (p: { mode: 'fixed' | 'topup_to'; enabled: boolean }) =>
+    track('payday_sweep_rule_saved', p),
+  potLocked: (p: { days: number }) =>
+    track('pot_locked', p),
+  potUnlocked: () => track('pot_unlocked'),
+  potEarlyWithdraw: () => track('pot_early_withdraw'),
+  autoSaveOpened: () => track('auto_save_opened'),
+
+  // AI Complaint Assistant (Feature D) — added 2026-06-22.
+  // `complaintDraftRequested` fires when the user taps "Draft my complaint" (before the
+  // AI call). `complaintDrafted` fires on a successful draft, carrying whether the user
+  // consumed their one free lifetime draft. `complaintCopied` / `complaintEmailed` /
+  // `complaintSaved` fire on the respective review-step actions.
+  // `complaintStatusChanged` fires each time the tracker status is advanced.
+  // `complaintPaywallHit` fires when a 402 from the edge function surfaces the paywall.
+  complaintDraftRequested: (p: { issue_type: string }) =>
+    track('complaint_draft_requested', p),
+  complaintDrafted: (p: { issue_type: string; is_free_draft: boolean }) =>
+    track('complaint_drafted', p),
+  complaintCopied: (p: { issue_type: string }) =>
+    track('complaint_copied', p),
+  complaintEmailed: (p: { issue_type: string }) =>
+    track('complaint_emailed', p),
+  complaintSaved: (p: { issue_type: string }) =>
+    track('complaint_saved', p),
+  complaintStatusChanged: (p: { from: string; to: string }) =>
+    track('complaint_status_changed', p),
+  complaintPaywallHit: () => track('complaint_paywall_hit'),
+
+  // Insight action tapped (Feature F: Aggregation-to-Action) — added 2026-06-23.
+  // Fires whenever a user taps the action row on an AIAuditCarousel InsightCard
+  // or a MerchantNudgeCard. `type` is the InsightActionType resolved by
+  // lib/insightActions.ts; `source` is the card surface (e.g. 'audit_insight',
+  // 'merchant_nudge'). Measures how many users follow through from advice → action.
+  insightActionTapped: (p: { type: string; source: string }) =>
+    track('insight_action_tapped', p),
+
+  // Compare / positioning screen (Feature G) — added 2026-06-23.
+  // `compareViewed` fires on mount of app/compare.tsx.
+  // `compareInviteTapped` fires when the user taps the "Invite a friend" CTA.
+  compareViewed: () => track('compare_viewed'),
+  compareInviteTapped: () => track('compare_invite_tapped'),
+
+  // Subscription audit actions (Feature H-A) — added 2026-06-23.
+  // Fires when a user taps the action row on a SubscriptionAuditCard item.
+  // `suggestion` matches SubscriptionAuditItem.suggestion ('cancel'|'downgrade'|'keep'|null).
+  subAuditActionTapped: (p: { suggestion: string | null }) =>
+    track('sub_audit_action_tapped', p),
+
+  // BNPL tracking (Feature H-B) — added 2026-06-23.
+  // Fires when the user saves a subscription and toggles is_bnpl=true.
+  bnplMarked: (p: { provider: string | null }) =>
+    track('bnpl_marked', p),
+
+  // Debt-advice pointer (Feature H-C) — added 2026-06-23.
+  // `debtAdviceShown` fires on DebtAdviceCard mount; `context` is 'audit'|'debt_help'.
+  // `debtAdviceOpened` fires when the user taps the Profile row to go to the debt-help screen.
+  debtAdviceShown: (p: { context: 'audit' | 'debt_help' }) =>
+    track('debt_advice_shown', p),
+  debtAdviceOpened: () => track('debt_advice_opened'),
 };
 
 // ─── Activation (fire once per install) ───────────────────────────────────────

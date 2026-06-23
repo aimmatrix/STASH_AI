@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { CATEGORY_EMOJIS } from '../constants/Categories';
-import { canonicalizeBudgetCategory } from '../lib/budgetCategories';
+import { canonicalizeBudgetCategory, isSavingsCategory, splitBudgetBySpendable } from '../lib/budgetCategories';
 import { getWeekWindow, weeklyFromMonthly } from '../lib/budgetPeriod';
 import { DEMO_DASHBOARD_DATA, USE_DEMO_DATA } from '../lib/demoData';
 import { scheduleBankTransactionNotification, scheduleBudgetWarning } from '../lib/notificationService';
@@ -43,6 +43,9 @@ export interface DashboardData {
     currencySymbol: string;
     currencyCode: string; // Added currencyCode
     monthlyBudget: number;
+    /** Money allocated to the Savings category (monthly). Shown alongside the
+     *  spendable monthly_budget, never folded into it. */
+    savingsMonthlyBudget: number;
     weeklySpending: number;
     categoryBudgets: CategoryBudgetStatus[];
     weeklyBudget: WeeklyBudgetSummary;
@@ -652,19 +655,28 @@ export function useDashboardData() {
 
             // Prepare Category Budget Status List (emojis from constants/Categories.ts)
 
-            const categoryBudgets: CategoryBudgetStatus[] = Object.keys(categoryLimits).map(category => {
-                const monthlyLimit = categoryLimits[category] || 0;
-                const weeklyLimit = weeklyFromMonthly(monthlyLimit);
-                const spent = weeklyCategorySpending[category] || 0;
+            // Savings is money set aside, not a spending ceiling — it's surfaced
+            // separately (savingsMonthlyBudget below) and must NOT inflate the
+            // weekly spend budget or appear as a spend chip, otherwise the
+            // Weekly Budgets card disagrees with the dashboard's monthly_budget
+            // (the £500/wk vs £425/wk + £2,000 vs £1,700 bug).
+            const { savings: savingsMonthlyBudget } = splitBudgetBySpendable(categoryLimits);
 
-                return {
-                    category,
-                    limit: weeklyLimit,
-                    spent,
-                    emoji: CATEGORY_EMOJIS[category] || '💰',
-                    monthlyLimit,
-                };
-            }).filter(cb => cb.limit > 0); // Only show budgets that have a limit set
+            const categoryBudgets: CategoryBudgetStatus[] = Object.keys(categoryLimits)
+                .filter(category => !isSavingsCategory(category))
+                .map(category => {
+                    const monthlyLimit = categoryLimits[category] || 0;
+                    const weeklyLimit = weeklyFromMonthly(monthlyLimit);
+                    const spent = weeklyCategorySpending[category] || 0;
+
+                    return {
+                        category,
+                        limit: weeklyLimit,
+                        spent,
+                        emoji: CATEGORY_EMOJIS[category] || '💰',
+                        monthlyLimit,
+                    };
+                }).filter(cb => cb.limit > 0); // Only show budgets that have a limit set
 
             // Whole-week summary for the budgets card header + pace bar.
             const budgetedWeeklySpent = categoryBudgets.reduce((s, cb) => s + cb.spent, 0);
@@ -766,6 +778,7 @@ export function useDashboardData() {
                 currencySymbol,
                 currencyCode,
                 monthlyBudget,
+                savingsMonthlyBudget,
                 weeklySpending,
                 categoryBudgets,
                 weeklyBudget,

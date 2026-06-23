@@ -72,6 +72,7 @@ import { cancelPaydayMidnightNotification, cancelStreakReminder, schedulePaydayM
 import { getShakeEnabled, setShakeEnabled } from '../../lib/shakePrefs';
 import { shareInvite } from '../../lib/referral';
 import { translateUiString } from '../../lib/i18n/translationStore';
+import { Analytics } from '../../lib/analytics';
 import { getBiometricLockEnabled, setBiometricLockEnabled } from '../../lib/biometricPrefs';
 import { LEGAL_URLS } from '../../constants/Legal';
 
@@ -294,6 +295,7 @@ export default function Profile() {
     const [notifySubPriceIncrease, setNotifySubPriceIncrease] = useState(true);
     const [subPriceIncreasePct, setSubPriceIncreasePct] = useState(10);
     const [notifyOverduePayment, setNotifyOverduePayment] = useState(true);
+    const [notifyPersonalityDrift, setNotifyPersonalityDrift] = useState(true);
     const [cardPrefsLoading, setCardPrefsLoading] = useState(false);
     const [cardPrefsError, setCardPrefsError] = useState<string | null>(null);
     const cardPrefsHydratedRef = useRef(false);
@@ -395,7 +397,7 @@ export default function Profile() {
             const { data, error } = await supabase
                 .from('user_notification_prefs')
                 .select(
-                    'notify_streak_reminder, notify_card_due, card_due_lead_days, notify_card_utilization, card_utilization_threshold, notify_sub_price_increase, sub_price_increase_pct, notify_overdue_payment',
+                    'notify_streak_reminder, notify_card_due, card_due_lead_days, notify_card_utilization, card_utilization_threshold, notify_sub_price_increase, sub_price_increase_pct, notify_overdue_payment, notify_personality_drift',
                 )
                 .eq('user_id', user.id)
                 .maybeSingle();
@@ -411,6 +413,7 @@ export default function Profile() {
                 notify_sub_price_increase: boolean | null;
                 sub_price_increase_pct: number | null;
                 notify_overdue_payment: boolean | null;
+                notify_personality_drift: boolean | null;
             };
 
             if (error) {
@@ -423,6 +426,7 @@ export default function Profile() {
                 setNotifySubPriceIncrease(true);
                 setSubPriceIncreasePct(10);
                 setNotifyOverduePayment(true);
+                setNotifyPersonalityDrift(true);
                 setCardPrefsError('Could not load reminder settings.');
             } else if (!data) {
                 setNotifyStreakReminder(true);
@@ -433,6 +437,7 @@ export default function Profile() {
                 setNotifySubPriceIncrease(true);
                 setSubPriceIncreasePct(10);
                 setNotifyOverduePayment(true);
+                setNotifyPersonalityDrift(true);
                 setCardPrefsError(null);
             } else {
                 const row = data as NotificationPrefsRow;
@@ -444,6 +449,7 @@ export default function Profile() {
                 setNotifySubPriceIncrease(row.notify_sub_price_increase ?? true);
                 setSubPriceIncreasePct(normalizeSubPriceIncreasePct(row.sub_price_increase_pct));
                 setNotifyOverduePayment(row.notify_overdue_payment ?? true);
+                setNotifyPersonalityDrift(row.notify_personality_drift ?? true);
                 setCardPrefsError(null);
             }
 
@@ -481,6 +487,7 @@ export default function Profile() {
                     notify_sub_price_increase: notifySubPriceIncrease,
                     sub_price_increase_pct: subPriceIncreasePct,
                     notify_overdue_payment: notifyOverduePayment,
+                    notify_personality_drift: notifyPersonalityDrift,
                 };
                 const { error } = await supabase
                     .from('user_notification_prefs')
@@ -503,6 +510,7 @@ export default function Profile() {
         notifySubPriceIncrease,
         subPriceIncreasePct,
         notifyOverduePayment,
+        notifyPersonalityDrift,
         user?.id,
     ]);
 
@@ -1649,6 +1657,32 @@ export default function Profile() {
                         )}
                     </View>
 
+                    <View style={[styles.toggleRow, { marginBottom: 20 }]}>
+                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, flex: 1 }}>
+                            <TrendingUp size={18} color="#0EA5E9" accessible={false} />
+                            <View style={{ flex: 1 }}>
+                                <Text style={[styles.toggleLabel, { marginBottom: 2 }]}>Spending habit changes</Text>
+                                <Text style={styles.toggleHint}>A heads-up when your spending shifts from your usual</Text>
+                            </View>
+                        </View>
+                        {cardPrefsLoading ? (
+                            <ActivityIndicator color="#10B981" />
+                        ) : (
+                            <Switch
+                                value={notifyPersonalityDrift}
+                                onValueChange={(v) => {
+                                    setNotifyPersonalityDrift(v);
+                                    Haptics.selectionAsync().catch(() => {});
+                                }}
+                                trackColor={{ false: '#333333', true: '#10B981' }}
+                                thumbColor={notifyPersonalityDrift ? '#FFFFFF' : '#666666'}
+                                accessible={true}
+                                accessibilityRole="switch"
+                                accessibilityLabel="Spending habit change alerts"
+                            />
+                        )}
+                    </View>
+
                     {cardPrefsError ? (
                         <View style={styles.inlineErrorToast}>
                             <Text style={styles.inlineErrorToastText}>{cardPrefsError}</Text>
@@ -1726,6 +1760,73 @@ export default function Profile() {
                             <Text style={styles.siriShortcutTitle}>Bills & Obligations</Text>
                             <Text style={styles.siriShortcutHint}>
                                 Track annual bills + auto-create sinking-fund pots so a £600 insurance hit never wrecks safe-to-spend.
+                            </Text>
+                        </View>
+                    </Pressable>
+
+                    <Pressable
+                        style={styles.siriShortcutCard}
+                        onPress={() => router.push('/complaints' as any)}
+                        accessible={true}
+                        accessibilityRole="button"
+                        accessibilityLabel="Open Complaint Assistant"
+                    >
+                        <Text style={styles.siriShortcutEmoji}>⚖️</Text>
+                        <View style={{ flex: 1 }}>
+                            <Text style={styles.siriShortcutTitle}>{translateUiString('Complaint Assistant')}</Text>
+                            <Text style={styles.siriShortcutHint}>
+                                {translateUiString("Describe what went wrong — we'll draft a formal complaint letter with your rights and escalation options.")}
+                            </Text>
+                        </View>
+                    </Pressable>
+
+                    <Pressable
+                        style={styles.siriShortcutCard}
+                        onPress={() => router.push('/auto-save' as any)}
+                        accessible={true}
+                        accessibilityRole="button"
+                        accessibilityLabel="Open Auto-save & Round-ups"
+                    >
+                        <Text style={styles.siriShortcutEmoji}>🪙</Text>
+                        <View style={{ flex: 1 }}>
+                            <Text style={styles.siriShortcutTitle}>{translateUiString('Auto-save & Round-ups')}</Text>
+                            <Text style={styles.siriShortcutHint}>
+                                {translateUiString('Round up spare change into a pot and sweep money automatically on payday.')}
+                            </Text>
+                        </View>
+                    </Pressable>
+
+                    <Pressable
+                        style={styles.siriShortcutCard}
+                        onPress={() => {
+                            Analytics.debtAdviceOpened();
+                            router.push('/debt-help' as any);
+                        }}
+                        accessible={true}
+                        accessibilityRole="button"
+                        accessibilityLabel="Free money support — free debt advice services"
+                    >
+                        <Text style={styles.siriShortcutEmoji}>🤝</Text>
+                        <View style={{ flex: 1 }}>
+                            <Text style={styles.siriShortcutTitle}>{translateUiString('Free money support')}</Text>
+                            <Text style={styles.siriShortcutHint}>
+                                Free, independent services if money feels tight. Not financial advice.
+                            </Text>
+                        </View>
+                    </Pressable>
+
+                    <Pressable
+                        style={styles.siriShortcutCard}
+                        onPress={() => router.push('/compare' as any)}
+                        accessible={true}
+                        accessibilityRole="button"
+                        accessibilityLabel="Why STASH — see how we compare to competitors"
+                    >
+                        <Text style={styles.siriShortcutEmoji}>🏆</Text>
+                        <View style={{ flex: 1 }}>
+                            <Text style={styles.siriShortcutTitle}>{translateUiString('Why STASH')}</Text>
+                            <Text style={styles.siriShortcutHint}>
+                                {translateUiString('How STASH compares')} — AI voice · Complaint help · Affordability engine.
                             </Text>
                         </View>
                     </Pressable>

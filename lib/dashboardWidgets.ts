@@ -4,6 +4,7 @@
 
 import type { LucideIcon } from 'lucide-react-native';
 import {
+  Activity,
   CalendarDays,
   CreditCard,
   Gem,
@@ -11,6 +12,7 @@ import {
   Landmark,
   ListChecks,
   PieChart,
+  Scale,
   ShieldAlert,
   Sparkles,
   Target,
@@ -19,6 +21,8 @@ import {
 
 export type DashboardWidgetId =
   | 'aiWhisper'
+  | 'habitChange'
+  | 'budgetRebalance'
   | 'firstWins'
   | 'creditCard'
   | 'reviewTransactions'
@@ -56,6 +60,22 @@ export const DASHBOARD_WIDGETS: DashboardWidgetMeta[] = [
     description: 'Your AI-generated daily money tip based on recent spending.',
     icon: Sparkles,
     defaultHidden: false,
+  },
+  {
+    id: 'habitChange',
+    title: 'Habit change alerts',
+    description: 'A heads-up when your spending in a category jumps above your usual.',
+    icon: Activity,
+    defaultHidden: false,
+    proFeature: 'moneyPersonality',
+  },
+  {
+    id: 'budgetRebalance',
+    title: 'Budget rebalance',
+    description: 'A proposed budget that fits your real spending while protecting your bills and goals.',
+    icon: Scale,
+    defaultHidden: false,
+    proFeature: 'moneyPersonality',
   },
   {
     id: 'firstWins',

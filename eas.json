@@ -11,7 +11,9 @@
         "EXPO_PUBLIC_REVENUECAT_ANDROID_KEY": "goog_xdQSrtNSGsu0SIyViMYDNRUELJT",
         "POSTHOG_PROJECT_TOKEN": "phc_oowTK96y7boVrVCzvsYnjWrnpVmeikHYrtPxv6zhxqKE",
         "POSTHOG_HOST": "https://eu.i.posthog.com",
-        "EXPO_PUBLIC_SENTRY_DSN": "https://2b7e86c3b9edbfb50514b1d9ea34475a@o4511190755835904.ingest.de.sentry.io/4511190758916176"
+        "EXPO_PUBLIC_SENTRY_DSN": "https://2b7e86c3b9edbfb50514b1d9ea34475a@o4511190755835904.ingest.de.sentry.io/4511190758916176",
+        "EXPO_PUBLIC_SKIMLINKS_ID": "305102X1793294",
+        "EXPO_PUBLIC_AMAZON_ASSOC_TAG": "stashai-21"
       }
     },
     "preview": {
@@ -24,7 +26,9 @@
         "EXPO_PUBLIC_REVENUECAT_ANDROID_KEY": "goog_xdQSrtNSGsu0SIyViMYDNRUELJT",
         "POSTHOG_PROJECT_TOKEN": "phc_oowTK96y7boVrVCzvsYnjWrnpVmeikHYrtPxv6zhxqKE",
         "POSTHOG_HOST": "https://eu.i.posthog.com",
-        "EXPO_PUBLIC_SENTRY_DSN": "https://2b7e86c3b9edbfb50514b1d9ea34475a@o4511190755835904.ingest.de.sentry.io/4511190758916176"
+        "EXPO_PUBLIC_SENTRY_DSN": "https://2b7e86c3b9edbfb50514b1d9ea34475a@o4511190755835904.ingest.de.sentry.io/4511190758916176",
+        "EXPO_PUBLIC_SKIMLINKS_ID": "305102X1793294",
+        "EXPO_PUBLIC_AMAZON_ASSOC_TAG": "stashai-21"
       }
     },
     "production": {
@@ -38,7 +42,9 @@
         "EXPO_PUBLIC_REVENUECAT_ANDROID_KEY": "goog_xdQSrtNSGsu0SIyViMYDNRUELJT",
         "POSTHOG_PROJECT_TOKEN": "phc_oowTK96y7boVrVCzvsYnjWrnpVmeikHYrtPxv6zhxqKE",
         "POSTHOG_HOST": "https://eu.i.posthog.com",
-        "EXPO_PUBLIC_SENTRY_DSN": "https://2b7e86c3b9edbfb50514b1d9ea34475a@o4511190755835904.ingest.de.sentry.io/4511190758916176"
+        "EXPO_PUBLIC_SENTRY_DSN": "https://2b7e86c3b9edbfb50514b1d9ea34475a@o4511190755835904.ingest.de.sentry.io/4511190758916176",
+        "EXPO_PUBLIC_SKIMLINKS_ID": "305102X1793294",
+        "EXPO_PUBLIC_AMAZON_ASSOC_TAG": "stashai-21"
       },
       "ios": {
         "resourceClass": "m-medium"
