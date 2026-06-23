@@ -2,12 +2,14 @@
 //
 // Pure HTML builder for the Pro PDF statement ("Private Banking Briefing"
 // design, picked from the Stitch mockups 2026-06-12 — see
-// docs/pdf-statement-redesign-prompt.md). No imports: this module must stay
-// free of expo/react-native dependencies so the jest suite can load it.
+// docs/pdf-statement-redesign-prompt.md). Pure imports only: this module must
+// stay free of expo/react-native dependencies so the jest suite can load it.
 //
 // Page 1: dark cover — period, total liquidity, net position, daily safe spend.
 // Page 2: daily safe-to-spend + cycle progress + accounts ledger + analyst note.
 // Page 3: inflows/outflows/net, category weights, subscriptions, transactions.
+
+import { isCountableSpend } from './transactionFilters';
 
 export type StatementAccountKind = 'TRANSACTION' | 'SAVINGS' | 'CREDIT_CARD' | 'WALLET';
 
@@ -119,8 +121,11 @@ export function topCategories(
     const byCategory = new Map<string, number>();
     let total = 0;
     for (const r of rows) {
+        // Countable spend only — excludes positives, internal transfers and
+        // manual balance Adjustment rows, so the category weights match the
+        // outflows total (which already filters via isCountableSpend).
+        if (!isCountableSpend({ amount: r.amount, category: r.category })) continue;
         const amt = Number(r.amount);
-        if (!Number.isFinite(amt) || amt >= 0) continue;
         const name = (r.category || 'Other').trim() || 'Other';
         const abs = Math.abs(amt);
         byCategory.set(name, (byCategory.get(name) || 0) + abs);

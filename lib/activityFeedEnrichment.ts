@@ -7,6 +7,7 @@ import type { ActivityItem, CategorySpending } from '../hooks/useActivityFeed';
 import { emojiForCategory, isUncategorized } from './transactionEmoji';
 import { categorizeMerchantsWithAI } from './gemini_v2';
 import { cacheCategoryBatch, getCachedCategory } from './merchantCategoryCache';
+import { isCountableSpend } from './transactionFilters';
 
 const CHART_COLORS = [
     '#10B981', // Emerald 500
@@ -22,7 +23,9 @@ const CHART_COLORS = [
 export function computeCategoryPie(items: ActivityItem[]): CategorySpending[] {
     const categoryTotals: Record<string, number> = {};
     items
-        .filter(item => item.amount < 0)
+        // Spending pie — exclude internal transfers and manual balance
+        // Adjustment rows so a reconciliation doesn't show up as a category.
+        .filter(item => isCountableSpend({ amount: item.amount, category: item.category }))
         .forEach(item => {
             const category = item.category || 'Other';
             categoryTotals[category] = (categoryTotals[category] || 0) + Math.abs(item.amount);

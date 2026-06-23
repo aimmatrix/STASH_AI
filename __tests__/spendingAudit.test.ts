@@ -106,6 +106,21 @@ describe('auditSpending', () => {
     expect(a.savingsRate).toBeCloseTo(0.5, 5); // (2000 - 1000) / 2000, not deflated by the transfer
   });
 
+  it('excludes manual balance Adjustment and pot/goal transfers from spend & income', () => {
+    const a = auditSpending(
+      [
+        { amount: -100, category: 'Food', created_at: '2026-05-01' },
+        { amount: -5908.54, category: 'Adjustment', type: 'expense', created_at: '2026-05-02' },
+        { amount: -99.98, category: 'Manual Stash', type: 'expense', created_at: '2026-05-03' },
+        { amount: -335, category: 'Goal', type: 'expense', created_at: '2026-05-04' },
+        { amount: 5908.54, category: 'Adjustment', type: 'income', created_at: '2026-05-05' },
+      ],
+      { monthlyIncome: 1000 },
+    );
+    expect(a.totalMonthlySpend).toBe(100); // only Food counts as spend
+    expect(a.incomeWasEstimated).toBe(false); // the +Adjustment is not income
+  });
+
   it('does NOT estimate income from a single month of credits', () => {
     const a = auditSpending([
       { amount: 5000, type: 'income', created_at: '2026-05-01' },

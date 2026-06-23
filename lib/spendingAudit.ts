@@ -12,6 +12,7 @@
 // truth (see lib/aiService.ts + the gemini-proxy 'budget' action).
 
 import type { StashBudgetResponse } from './aiService';
+import { isInternalTransfer } from './transactionFilters';
 
 // ─── Category buckets ─────────────────────────────────────────────────────────
 // Maps the canonical categories (constants/Categories.ts) into 50/30/20 buckets.
@@ -75,8 +76,15 @@ export interface SpendingAudit {
   hasData: boolean;
 }
 
+// Manual balance Adjustment rows (reconciliations) and internal transfers
+// (Manual Stash / Goal — moves to savings, not spending) must not pollute the
+// audit's spend/income totals. Mirrors isCountableSpend / isCountableIncome.
+const isReconciliationOrTransfer = (category: string | null | undefined): boolean =>
+  category === 'Adjustment' || isInternalTransfer(category);
+
 const isExpense = (t: AuditTransaction): boolean => {
   if (t.type === 'transfer') return false;
+  if (isReconciliationOrTransfer(t.category)) return false;
   if (t.type === 'expense') return true;
   if (t.type === 'income') return false;
   return Number(t.amount) < 0; // untyped: infer from sign
@@ -84,6 +92,7 @@ const isExpense = (t: AuditTransaction): boolean => {
 
 const isIncome = (t: AuditTransaction): boolean => {
   if (t.type === 'transfer') return false;
+  if (isReconciliationOrTransfer(t.category)) return false;
   if (t.type === 'income') return true;
   if (t.type === 'expense') return false;
   return Number(t.amount) > 0;

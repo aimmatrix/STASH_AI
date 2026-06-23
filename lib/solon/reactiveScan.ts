@@ -1,7 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { calculateDailySafeToSpend, getPayCycle, type PaydayProfile } from '../../utils/payCycle';
 import { shouldUseStretchMode } from '../../utils/paydayLogic';
-import { isCountableSpend, isInternalTransfer } from '../transactionFilters';
+import { isCountableSpend } from '../transactionFilters';
 import { getManualWalletBalance } from '../wallet';
 import { evaluateReactiveTxn, type OutflowTxnLike } from './impulseRules';
 
@@ -123,11 +123,12 @@ export async function runSolonReactiveScan(client: SupabaseClient): Promise<void
     }
 
     const allForSafe = (longTx || []) as TxRow[];
-    // Skip Manual Stash / Goal transfers — moving money between user-owned
-    // buckets isn't an impulse spend and must not trigger Solon flags
-    // (bug: pot deposits were being flagged as suspicious transactions).
+    // isCountableSpend skips Manual Stash / Goal transfers (moving money between
+    // user-owned buckets isn't an impulse spend) AND manual balance Adjustment
+    // rows — neither must trigger Solon flags (bug: pot deposits / a downward
+    // balance adjustment were being flagged as suspicious transactions).
     const windowRows = (txs || []).filter(t =>
-        Number(t.amount) < 0 && !isInternalTransfer(t.category),
+        isCountableSpend({ amount: t.amount, category: t.category }),
     ) as TxRow[];
 
     const outflows7d: OutflowTxnLike[] = windowRows.map(t => ({

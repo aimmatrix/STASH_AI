@@ -1,8 +1,8 @@
 import { supabase } from '../supabase';
-import { isCountableSpend, isInternalTransfer } from '../transactionFilters';
+import { isCountableSpend } from '../transactionFilters';
 import { getManualWalletBalance } from '../wallet';
-import { calculateDailySafeToSpend, getPayCycle, type PaydayProfile } from '../../utils/payCycle';
-import { shouldUseStretchMode } from '../../utils/paydayLogic';
+import { deriveSafeToSpend } from '../safeToSpend';
+import { getPayCycle, type PaydayProfile } from '../../utils/payCycle';
 import type { OutflowTxnLike } from './impulseRules';
 
 export interface SolonSpendContext {
@@ -58,38 +58,26 @@ export async function loadSolonSpendContext(userId: string): Promise<SolonSpendC
     const totalLocked =
         potsData?.reduce((sum, pot) => sum + Number(pot.amount_locked || 0), 0) || 0;
 
-    const monthlyBudget = Number(p.monthly_budget) || 0;
     const all = transactions || [];
-    const cycleTx = all.filter(t => new Date(t.created_at as string) >= payCycle.cycleStart);
 
-    // Internal transfers (Manual Stash / Goal) are already accounted for via
-    // totalLocked / goal current_amount — never count them as cycle spend or
-    // outflows. See lib/transactionFilters.ts for the canonical list.
-    const totalSpentThisPayCycle = cycleTx
-        .filter(t => isCountableSpend({ amount: t.amount, category: t.category }))
-        .reduce((sum, t) => sum + Math.abs(Number(t.amount)), 0);
-
-    const today = new Date(now);
-    today.setHours(0, 0, 0, 0);
-    const todaySpending = all
-        .filter(t => new Date(t.created_at as string) >= today
-            && isCountableSpend({ amount: t.amount, category: t.category }))
-        .reduce((sum, t) => sum + Math.abs(Number(t.amount)), 0);
-
-    const daysRemaining = payCycle.daysRemaining;
-    const isStretchMode = shouldUseStretchMode(p);
-    const stretchHorizonDays = Number(p.stretch_horizon_days) || 30;
-
-    const safeToSpendToday = isStretchMode
-        ? Math.max(0, (walletBalance - totalLocked) / Math.max(1, stretchHorizonDays))
-        : calculateDailySafeToSpend(monthlyBudget, totalSpentThisPayCycle, todaySpending, daysRemaining);
+    // Daily safe-to-spend — THE single source of truth (lib/safeToSpend.ts),
+    // identical to the dashboard and the Atlas context builders so Solon's
+    // pre-check / reactive rules never disagree with what the user sees.
+    const safeToSpendToday = deriveSafeToSpend({
+        profile: p,
+        transactions: all,
+        totalLocked,
+        walletBalance,
+        now,
+    }).safeToSpend;
 
     const weekAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
+    // isCountableSpend excludes internal transfers AND manual balance
+    // Adjustment rows, so a reconciliation never shows up as an "outflow".
     const recentOutflows: OutflowTxnLike[] = all
         .filter(t =>
-            Number(t.amount) < 0
-            && new Date(t.created_at as string) >= weekAgo
-            && !isInternalTransfer(t.category as string | null),
+            isCountableSpend({ amount: t.amount, category: t.category })
+            && new Date(t.created_at as string) >= weekAgo,
         )
         .map(t => ({
             createdAt: new Date(t.created_at as string),
