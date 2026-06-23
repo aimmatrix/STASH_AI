@@ -16,6 +16,7 @@ import { buildKey, invalidate } from './cache/persistentCache';
 import { invokeGeminiProxy } from './gemini_v2';
 import { flagDuplicates, parseScanResult, type ScanDirection, type ScannedTransaction } from './scanParsing';
 import { advanceSubscriptionIfMatch } from './subscriptionBilling';
+import { maybeSweepRoundupBatch } from './roundupSweep';
 import { supabase } from './supabase';
 import { getManualWalletBalance } from './wallet';
 
@@ -167,6 +168,8 @@ export async function applyScannedTransactions(
     let walletDelta = 0;
     const insertedMerchants = new Set<string>();
     const savedRows: SavedScanRow[] = [];
+    // Expense rows that persisted — fed to the round-up sweep below.
+    const sweptExpenses: { amount: number; category: string }[] = [];
 
     for (const row of rows) {
         const isExpense = row.direction === 'expense';
@@ -212,6 +215,7 @@ export async function applyScannedTransactions(
         inserted += 1;
         insertedMerchants.add(row.merchant);
         savedRows.push({ merchant: row.merchant, amount: row.amount, direction: row.direction });
+        if (isExpense) sweptExpenses.push({ amount: row.amount, category: row.category });
         Analytics.transactionLogged({ category: row.category, amount: row.amount, currency: currencySymbol });
     }
 
@@ -237,6 +241,9 @@ export async function applyScannedTransactions(
         void redeemPendingReferral({ force: true });
         void invalidate(buildKey(userId, 'cashflow'));
         void invalidate(buildKey(userId, 'spending'));
+        // Round-up sweep across the whole batch — one transfer for the summed
+        // spare change. Runs after the wallet settles above; best-effort.
+        void maybeSweepRoundupBatch(userId, sweptExpenses);
         // Nudge next_billing_date forward for any merchant that matches a
         // tracked subscription — fire-and-forget.
         for (const merchant of insertedMerchants) {

@@ -45,6 +45,8 @@ import {
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { FriendPicker } from '../../components/FriendPicker';
 import { ProGate } from '../../components/ProGate';
+import { ReceiptScanBeam } from '../../components/animations/ReceiptScanBeam';
+import { avatarColor, avatarInitial } from '../../lib/avatarColor';
 import { useProStatus } from '../../context/ProStatusContext';
 import { useCurrency } from '../../context/CurrencyContext';
 import { useFriends } from '../../hooks/useFriends';
@@ -213,12 +215,14 @@ export default function ScanReceiptScreen() {
     const handleCapture = useCallback(
         async (mode: 'camera' | 'library') => {
             try {
-                setScanning(true);
                 const images = await captureReceiptImage(mode);
                 if (!images.length) {
-                    setScanning(false);
                     return;
                 }
+                // Start the scanning animation only now — a photo is selected and
+                // OCR is about to run — not while the picker is still open.
+                setScanning(true);
+                const scanStart = Date.now();
                 setCapturedUri(images[0].uri);
                 const receipt = await scanReceipt(images, currencyCode ?? 'GBP');
 
@@ -230,6 +234,14 @@ export default function ScanReceiptScreen() {
 
                 const itemCount = receipt.lineItems.filter((li) => li.kind === 'item').length;
                 Analytics.receiptScanned({ items: itemCount });
+
+                // Let the scan animation play its full transform→beam sequence even
+                // when OCR returns quickly (~1s), so it isn't cut short.
+                const elapsed = Date.now() - scanStart;
+                const MIN_SCAN_MS = 2400;
+                if (elapsed < MIN_SCAN_MS) {
+                    await new Promise((resolve) => setTimeout(resolve, MIN_SCAN_MS - elapsed));
+                }
 
                 goNext();
             } catch (err) {
@@ -628,7 +640,7 @@ export default function ScanReceiptScreen() {
                         {translateUiString("Take a photo or choose from your library — we'll read the items and split them for you.")}
                     </Text>
 
-                    {capturedUri && (
+                    {capturedUri && !scanning && (
                         <Image
                             source={{ uri: capturedUri }}
                             style={styles.previewImage}
@@ -637,10 +649,7 @@ export default function ScanReceiptScreen() {
                     )}
 
                     {scanning ? (
-                        <View style={styles.scanningBox}>
-                            <ActivityIndicator color={C.emerald} size="large" />
-                            <Text style={styles.scanningText}>{translateUiString('Reading receipt…')}</Text>
-                        </View>
+                        <ReceiptScanBeam />
                     ) : (
                         <View style={styles.captureButtons}>
                             <Pressable
@@ -1015,9 +1024,13 @@ export default function ScanReceiptScreen() {
                                         const max = myQty + remaining;
                                         return (
                                             <View key={p.id} style={styles.claimParticipantRow}>
-                                                <Text style={styles.claimParticipantName} numberOfLines={1}>
-                                                    {p.name || translateUiString('Unknown')}
-                                                </Text>
+                                                <View style={styles.claimAvatarWrap}>
+                                                    <View style={[styles.claimAvatar, { backgroundColor: avatarColor(p.id) }]}>
+                                                        <Text style={styles.claimAvatarInitial}>
+                                                            {avatarInitial(p.name || '?')}
+                                                        </Text>
+                                                    </View>
+                                                </View>
                                                 <View style={styles.qtyControl}>
                                                     <Pressable
                                                         onPress={() =>
@@ -1457,6 +1470,9 @@ const styles = StyleSheet.create({
         paddingVertical: 4,
     },
     claimParticipantName: { color: C.text, fontSize: 13, flex: 1 },
+    claimAvatarWrap: { flex: 1, flexDirection: 'row', alignItems: 'center' },
+    claimAvatar: { width: 30, height: 30, borderRadius: 15, alignItems: 'center', justifyContent: 'center' },
+    claimAvatarInitial: { color: '#fff', fontSize: 13, fontWeight: '700' },
     qtyControl: { flexDirection: 'row', alignItems: 'center', gap: 8 },
     qtyBtn: {
         width: 30,
