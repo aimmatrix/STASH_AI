@@ -220,14 +220,14 @@ export function buildWhatsNewSlides(version: string): TourSlide[] {
             ctaLabel: 'Try Split Bills',
         },
         {
-            // No route yet: the complaint assistant ships from the main branch —
-            // add `route: '/complaints', ctaLabel: 'Open Complaints'` once it merges.
             id: 'wn_complaints',
             Icon: Megaphone,
             tint: '#FBBF24',
             kicker: "Get what you're owed",
             title: 'Win complaints, get refunds',
             body: 'Overcharged or let down? Stash drafts a sharp, evidence-backed complaint in seconds — then tracks it until you get your money back.',
+            route: '/complaints',
+            ctaLabel: 'Open Complaints',
         },
         {
             id: 'wn_scan',
