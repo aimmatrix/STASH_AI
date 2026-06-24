@@ -23,6 +23,10 @@ import {
     type FinancialPersonality,
     type SpendingBaseline,
 } from '../lib/financialPersonality';
+import { useAuth } from '../context/AuthContext';
+import { getLoggingStreak } from '../lib/loggingStreak';
+import { fetchReviewQueueTransactions } from '../lib/reviewQueue';
+import { deriveReinforcements, REINFORCEMENT_EXPLAINERS } from '../lib/operantConditioning';
 
 const COLORS = {
     bg: '#111827',
@@ -62,6 +66,7 @@ function TrendIcon({ trend }: { trend: SpendingBaseline['trend'] }) {
 export default function MoneyPersonalityScreen() {
     const router = useRouter();
     const { viewerIsPro } = useProStatus();
+    const { user } = useAuth();
 
     const [personality, setPersonality] = useState<FinancialPersonality | null>(null);
     const [baselines, setBaselines] = useState<SpendingBaseline[]>([]);
@@ -69,6 +74,9 @@ export default function MoneyPersonalityScreen() {
     const [drift, setDrift] = useState<DriftEvent[]>([]);
     const [loading, setLoading] = useState(true);
     const [refreshing, setRefreshing] = useState(false);
+    // Live behavioural signals for the "How Stash keeps you on track" section.
+    const [streakDays, setStreakDays] = useState(0);
+    const [reviewCount, setReviewCount] = useState(0);
     const mounted = useRef(true);
 
     const load = useCallback(async (recompute: boolean) => {
@@ -111,6 +119,18 @@ export default function MoneyPersonalityScreen() {
             mounted.current = false;
         };
     }, [viewerIsPro, load]);
+
+    // Pull the two cheap live signals that personalise the reinforcement section:
+    // the current logging streak (positive) and the review-queue size (negative).
+    useEffect(() => {
+        if (!viewerIsPro || !user) return;
+        let alive = true;
+        void getLoggingStreak(user.id).then((n) => { if (alive) setStreakDays(n); }).catch(() => {});
+        void fetchReviewQueueTransactions(user.id)
+            .then(({ data }) => { if (alive) setReviewCount(data?.length ?? 0); })
+            .catch(() => {});
+        return () => { alive = false; };
+    }, [viewerIsPro, user]);
 
     const Header = (
         <View style={styles.header}>
@@ -162,6 +182,15 @@ export default function MoneyPersonalityScreen() {
     const cs = personality?.currency_symbol ?? '$';
     const summary = aiSummary ?? personality?.summary ?? meta.tagline;
     const triggers = personality?.overspend_triggers ?? [];
+
+    // Operant-conditioning levers, personalised with the user's real signals:
+    // streak (positive), review queue (negative), #1 budget-tripper (punishment).
+    const reinforcements = deriveReinforcements({
+        loggingStreakDays: streakDays,
+        reviewQueueCount: reviewCount,
+        topOverspendTrigger: triggers[0]?.label ?? null,
+        formatMoney: (n: number) => money(cs, n),
+    });
 
     return (
         <SafeAreaView style={styles.container} edges={['top']}>
@@ -294,6 +323,40 @@ export default function MoneyPersonalityScreen() {
                         </Text>
                     </>
                 )}
+
+                {/* How Stash keeps you on track — the three behavioural-science levers,
+                    each paired with how it's playing out for THIS user right now. */}
+                <View style={styles.card}>
+                    <Text style={styles.sectionTitle}>How Stash keeps you on track</Text>
+                    <Text style={styles.reinforceIntro}>
+                        Good money habits cost effort, so your brain resists them. Stash leans on three
+                        nudges from behavioural science — here&apos;s each one, and where it&apos;s showing up for you.
+                    </Text>
+                    {reinforcements.map((r) => {
+                        const e = REINFORCEMENT_EXPLAINERS[r.type];
+                        return (
+                            <View key={r.type} style={styles.reinforceRow}>
+                                <View style={[styles.reinforceDot, { backgroundColor: r.accent }]} />
+                                <View style={styles.flex1}>
+                                    <Text style={[styles.reinforceLabel, { color: r.accent }]}>{r.label}</Text>
+                                    <Text style={styles.reinforcePrinciple}>{e.principle}</Text>
+                                    <View style={[styles.reinforceExample, { borderLeftColor: r.accent }]}>
+                                        <Text
+                                            style={[
+                                                styles.reinforceTag,
+                                                r.active ? styles.reinforceTagLive : styles.reinforceTagExample,
+                                            ]}
+                                        >
+                                            {r.active ? 'YOU, NOW' : 'EXAMPLE'}
+                                        </Text>
+                                        <Text style={styles.reinforceExampleText}>{r.headline}</Text>
+                                    </View>
+                                </View>
+                            </View>
+                        );
+                    })}
+                </View>
+
                 <View style={{ height: 28 }} />
             </ScrollView>
         </SafeAreaView>
@@ -373,6 +436,31 @@ const styles = StyleSheet.create({
     statCellValue: { color: COLORS.text, fontSize: 20, fontWeight: '800', marginTop: 6 },
     statCellSub: { color: COLORS.textMuted, fontSize: 12, marginTop: 4 },
     sectionTitle: { color: COLORS.text, fontSize: 16, fontWeight: '700', marginBottom: 12 },
+    reinforceIntro: { color: COLORS.textMuted, fontSize: 13, lineHeight: 19, marginBottom: 12, marginTop: -4 },
+    reinforceRow: { flexDirection: 'row', gap: 12, paddingVertical: 10, alignItems: 'flex-start' },
+    reinforceDot: { width: 8, height: 8, borderRadius: 4, marginTop: 6 },
+    reinforceLabel: { fontSize: 12, fontWeight: '800', textTransform: 'uppercase', letterSpacing: 0.4 },
+    reinforcePrinciple: { color: COLORS.text, fontSize: 14, lineHeight: 20, marginTop: 3 },
+    reinforceExample: {
+        marginTop: 8,
+        paddingLeft: 10,
+        borderLeftWidth: 2,
+        gap: 3,
+    },
+    reinforceTag: {
+        alignSelf: 'flex-start',
+        fontSize: 9,
+        fontWeight: '800',
+        textTransform: 'uppercase',
+        letterSpacing: 0.5,
+        paddingHorizontal: 6,
+        paddingVertical: 2,
+        borderRadius: 5,
+        overflow: 'hidden',
+    },
+    reinforceTagLive: { color: COLORS.emerald, backgroundColor: 'rgba(16,185,129,0.15)' },
+    reinforceTagExample: { color: COLORS.textMuted, backgroundColor: 'rgba(156,163,175,0.12)' },
+    reinforceExampleText: { color: COLORS.text, fontSize: 13, lineHeight: 19, fontWeight: '600' },
     triggerRow: { flexDirection: 'row', gap: 12, paddingVertical: 8, alignItems: 'flex-start' },
     triggerDot: {
         width: 8,
