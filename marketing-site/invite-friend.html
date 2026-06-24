@@ -287,12 +287,42 @@
       });
     }
 
-    // TODO: when a public friend-preview endpoint exists, fetch:
-    //   - sender display name → #sender-name
-    //   - sender username → #sender-username (unhide)
-    //   - mutual friend count → #mutual-count (unhide #mutual-chip)
-    //   - sender avatar URL → replace #avatar-circle contents
-    // until then we keep the generic "A Stash AI user" placeholder.
+    // Fetch the inviter's public preview so the page reads "Sarah invited you"
+    // instead of the generic placeholder. Best-effort: any failure leaves the
+    // friendly default copy + the download funnel intact (never a dead-end).
+    var SUPA_FN = 'https://inilmwnucqhxdnznlidt.supabase.co/functions/v1/invite-preview';
+    var SUPA_ANON = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImluaWxtd251Y3FoeGRuem5saWR0Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3Njk2MTYzODgsImV4cCI6MjA4NTE5MjM4OH0.s3uGeLd3joUukjTrRi0acWVgPLrs1Vxdr1t6Cd_KieM';
+    fetch(SUPA_FN + '?kind=friend&code=' + encodeURIComponent(code), {
+      headers: { apikey: SUPA_ANON, Authorization: 'Bearer ' + SUPA_ANON }
+    })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (data) {
+        if (!data || !data.inviter) return;
+        var name = data.inviter.name;
+        if (name) {
+          var nameEl = document.getElementById('sender-name');
+          if (nameEl) nameEl.textContent = name;
+          var hEl = document.getElementById('headline');
+          if (hEl) hEl.textContent = name + ' invited you to Stash AI.';
+        }
+        if (data.inviter.username) {
+          var uEl = document.getElementById('sender-username');
+          if (uEl) { uEl.textContent = '@' + data.inviter.username; uEl.classList.remove('hidden'); }
+        }
+        if (data.inviter.avatarUrl) {
+          var circle = document.getElementById('avatar-circle');
+          if (circle) {
+            circle.innerHTML = '';
+            var img = document.createElement('img');
+            img.src = data.inviter.avatarUrl;
+            img.alt = '';
+            img.className = 'w-full h-full rounded-full object-cover';
+            img.referrerPolicy = 'no-referrer';
+            circle.appendChild(img);
+          }
+        }
+      })
+      .catch(function () {});
   })();
 </script>
 

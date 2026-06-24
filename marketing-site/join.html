@@ -170,6 +170,13 @@
       </div>
     </div>
 
+    <!-- New-install hint: a fresh install can't carry the code across the App
+         Store, so we tell the visitor to reopen this link OR type the code at
+         signup (the onboarding "Have an invite code?" field claims it). -->
+    <p class="font-label-sm text-text-secondary text-center text-[11px] leading-relaxed px-2">
+      New to Stash AI? Download it, then reopen this link — or enter the code above when you sign up.
+    </p>
+
     <!-- Trust strip -->
     <div class="flex flex-wrap justify-center gap-2 pt-stack-md">
       <span class="inline-flex items-center px-2 py-1 rounded-full bg-surface-container-low border border-border-muted/50 font-label-sm text-text-secondary text-[10px]">
@@ -265,9 +272,38 @@
       });
     }
 
-    // TODO: when a public preview endpoint exists (e.g. Vercel Edge Function calling
-    // a service-role RPC for split-bill preview), fetch and populate #preview-card,
-    // then remove the `hidden` class. Until then we never show placeholder data.
+    // Fetch the public preview so the page reads "Sarah invited you to split
+    // Dinner" with the real total. Best-effort: any failure leaves the generic
+    // copy + the download funnel intact (never a dead-end).
+    if (code) {
+      var SUPA_FN = 'https://inilmwnucqhxdnznlidt.supabase.co/functions/v1/invite-preview';
+      var SUPA_ANON = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImluaWxtd251Y3FoeGRuem5saWR0Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3Njk2MTYzODgsImV4cCI6MjA4NTE5MjM4OH0.s3uGeLd3joUukjTrRi0acWVgPLrs1Vxdr1t6Cd_KieM';
+      fetch(SUPA_FN + '?kind=split&code=' + encodeURIComponent(code), {
+        headers: { apikey: SUPA_ANON, Authorization: 'Bearer ' + SUPA_ANON }
+      })
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (data) {
+          if (!data || !data.bill) return;
+          var name = data.inviter && data.inviter.name;
+          var title = data.bill.title || 'a bill';
+          document.getElementById('headline').textContent =
+            (name ? name + ' invited you to split' : 'Split') + ' “' + title + '”.';
+          document.getElementById('subhead').textContent =
+            'Open Stash AI to see your share and settle.';
+          var money = title;
+          try {
+            money = new Intl.NumberFormat(undefined, {
+              style: 'currency', currency: data.bill.currency || 'GBP'
+            }).format(data.bill.amount || 0);
+          } catch (_) { money = (data.bill.currency || '') + ' ' + (data.bill.amount || 0); }
+          document.getElementById('preview-title').textContent = title;
+          document.getElementById('preview-host').textContent = name ? ('From ' + name) : 'Split bill';
+          document.getElementById('preview-share').textContent = 'Total';
+          document.getElementById('preview-total').textContent = money;
+          document.getElementById('preview-card').classList.remove('hidden');
+        })
+        .catch(function () {});
+    }
   })();
 </script>
 

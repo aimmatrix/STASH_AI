@@ -5,6 +5,7 @@ import { StyleSheet, View } from 'react-native';
 import { OnboardingFlow } from '../../components/onboarding/OnboardingFlow';
 import { useAuth } from '../../context/AuthContext';
 import { markWelcomeTourPending } from '../../lib/featureTour';
+import { takePendingOnboardingInviteRoute } from '../../lib/inviteRedeem';
 import { translateUiString } from '../../lib/i18n/translationStore';
 
 // Set by OnboardingFlow when the user taps "Ask Atlas about my plan" on the
@@ -20,34 +21,43 @@ const OnboardingScreen = () => {
         // the dashboard's tour check runs well after this tiny write lands, and
         // the fallback (what's-new intro copy) is harmless anyway.
         void markWelcomeTourPending();
-        // Resolve the Atlas-handoff flag BEFORE flipping onboarding state, so we
-        // control the transition deterministically (no race with useProtectedRoute).
-        AsyncStorage.getItem(ASK_ATLAS_FLAG)
-            .then(async (flag) => {
+        // Resolve the post-onboarding destination BEFORE flipping onboarding
+        // state, so we control the transition deterministically (no race with
+        // useProtectedRoute).
+        void (async () => {
+            // A hand-entered goal/split invite code (OnboardingFlow stashed it)
+            // routes the new user straight into the join/accept screen. It takes
+            // priority over the Atlas budget handoff so they don't lose the
+            // invite they came for.
+            let inviteRoute: string | null = null;
+            try { inviteRoute = await takePendingOnboardingInviteRoute(); } catch { /* noop */ }
+
+            let askAtlas = false;
+            try {
+                const flag = await AsyncStorage.getItem(ASK_ATLAS_FLAG);
                 if (flag === '1') {
-                    try {
-                        await AsyncStorage.removeItem(ASK_ATLAS_FLAG);
-                        // Suppress this week's auto weekly-recap so it doesn't pop
-                        // behind the chat we're about to open.
-                        const d = new Date();
-                        d.setDate(d.getDate() - d.getDay());
-                        await AsyncStorage.setItem('weekly_recap_shown_week', d.toISOString().slice(0, 10));
-                    } catch { /* best-effort */ }
-                    const seed = translateUiString(
-                        'I just set up my budget — what is the single smartest move to hit my goal faster?'
-                    );
-                    setHasCompletedOnboarding(true);
-                    router.replace('/(tabs)');
-                    router.push(`/assistant/atlas?ask=${encodeURIComponent(seed)}`);
-                    return;
+                    askAtlas = true;
+                    await AsyncStorage.removeItem(ASK_ATLAS_FLAG);
+                    // Suppress this week's auto weekly-recap so it doesn't pop
+                    // behind the screen we're about to open.
+                    const d = new Date();
+                    d.setDate(d.getDate() - d.getDay());
+                    await AsyncStorage.setItem('weekly_recap_shown_week', d.toISOString().slice(0, 10));
                 }
-                setHasCompletedOnboarding(true);
-                router.replace('/(tabs)');
-            })
-            .catch(() => {
-                setHasCompletedOnboarding(true);
-                router.replace('/(tabs)');
-            });
+            } catch { /* best-effort */ }
+
+            setHasCompletedOnboarding(true);
+            router.replace('/(tabs)');
+
+            if (inviteRoute) {
+                router.push(inviteRoute as never);
+            } else if (askAtlas) {
+                const seed = translateUiString(
+                    'I just set up my budget — what is the single smartest move to hit my goal faster?'
+                );
+                router.push(`/assistant/atlas?ask=${encodeURIComponent(seed)}`);
+            }
+        })();
     };
 
     return (

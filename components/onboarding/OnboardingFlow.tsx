@@ -42,6 +42,7 @@ import { getSubscriptionStatus } from '../../lib/subscription';
 import { cancelPaydayMidnightNotification, schedulePaydayMidnightNotification } from '../../lib/notificationService';
 import { Analytics, markActivatedOnce } from '../../lib/analytics';
 import { resolveReferralCode, captureReferralFromDeepLink, redeemPendingReferral } from '../../lib/referral';
+import { stashOnboardingInvite, clearOnboardingInvite } from '../../lib/inviteRedeem';
 import { parseFunctionInvokeError } from '../../lib/functionErrors';
 import { supabase } from '../../lib/supabase';
 import { invokeAuthedFunction } from '../../lib/functionAuth';
@@ -408,38 +409,73 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
         | { kind: 'network_error' };
     const [usernameStatus, setUsernameStatus] = useState<UsernameStatus>({ kind: 'empty' });
 
-    // Optional "Have an invite code?" entry on the identity step — the new-install
-    // attribution path. A friend who installs fresh from the App Store can't carry
-    // the ?ref deep-link code across the install boundary, so they paste/type the
-    // 8-char code here. On a valid, non-self code we capture it (stored pending);
-    // the existing activation flow redeems it server-side for both users.
+    // Always-visible "Were you invited?" entry on the identity step — the
+    // new-install attribution path. A friend who installs fresh from the App
+    // Store can't carry the deep-link code across the install boundary, so they
+    // type the code here. A referral code is captured for redeem-on-activation;
+    // a goal/split code is stashed and routes into the join screen after setup.
     const [inviteCode, setInviteCode] = useState('');
-    const [showInviteField, setShowInviteField] = useState(false);
     const [inviteStatus, setInviteStatus] = useState<'idle' | 'checking' | 'valid' | 'invalid'>('idle');
+    // Which kind of invite the entered code resolved to, so the hint + the
+    // post-onboarding handoff differ: a referral grants 14d Pro on activation,
+    // while a goal/split code routes the new user into the join/accept screen.
+    const [inviteKind, setInviteKind] = useState<'referral' | 'goal' | 'split' | null>(null);
+    const [inviteGoalName, setInviteGoalName] = useState('');
 
     useEffect(() => {
         const raw = inviteCode.trim().toUpperCase();
-        if (!raw) { setInviteStatus('idle'); return; }
-        if (!/^[A-Z0-9]{6,16}$/.test(raw)) { setInviteStatus('invalid'); return; }
+        if (!raw) { setInviteStatus('idle'); setInviteKind(null); void clearOnboardingInvite(); return; }
+        if (!/^[A-Z0-9]{4,16}$/.test(raw)) { setInviteStatus('invalid'); setInviteKind(null); void clearOnboardingInvite(); return; }
         let alive = true;
         setInviteStatus('checking');
         const timer = setTimeout(async () => {
             try {
-                const ownerId = await resolveReferralCode(raw);
                 const { data: { user } } = await supabase.auth.getUser();
+
+                // 1. Referral code → both get 14 days of Pro on activation.
+                const ownerId = await resolveReferralCode(raw);
                 if (!alive) return;
                 if (ownerId && ownerId !== user?.id) {
+                    setInviteKind('referral');
                     setInviteStatus('valid');
+                    void clearOnboardingInvite();
                     // Capture stores it pending; redeem fires on the next activation
                     // value-moment (smart import / first transaction / Atlas / Solon).
                     void captureReferralFromDeepLink(raw);
                     try { Analytics.referralCodeEntered({ valid: true }); } catch { /* noop */ }
-                } else {
-                    setInviteStatus('invalid');
-                    try { Analytics.referralCodeEntered({ valid: false }); } catch { /* noop */ }
+                    return;
                 }
+
+                // 2. Shared-goal invite code → land on the goal's join screen.
+                const { data: goalData } = await supabase.rpc('get_goal_preview_by_code', { p_invite_code: raw });
+                if (!alive) return;
+                if (goalData && !goalData.error) {
+                    setInviteKind('goal');
+                    setInviteGoalName(goalData.name || '');
+                    setInviteStatus('valid');
+                    await stashOnboardingInvite('goal', raw);
+                    try { Analytics.referralCodeEntered({ valid: true }); } catch { /* noop */ }
+                    return;
+                }
+
+                // 3. Split-bill invite code → land on the bill's join screen.
+                const { data: splitData } = await supabase.rpc('get_split_bill_preview', { p_code: raw });
+                const splitRow = Array.isArray(splitData) ? splitData[0] : splitData;
+                if (!alive) return;
+                if (splitRow) {
+                    setInviteKind('split');
+                    setInviteStatus('valid');
+                    await stashOnboardingInvite('split', raw);
+                    try { Analytics.referralCodeEntered({ valid: true }); } catch { /* noop */ }
+                    return;
+                }
+
+                setInviteStatus('invalid');
+                setInviteKind(null);
+                void clearOnboardingInvite();
+                try { Analytics.referralCodeEntered({ valid: false }); } catch { /* noop */ }
             } catch {
-                if (alive) setInviteStatus('invalid');
+                if (alive) { setInviteStatus('invalid'); setInviteKind(null); }
             }
         }, 450);
         return () => { alive = false; clearTimeout(timer); };
@@ -1456,43 +1492,40 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                             <View style={{ marginTop: 8 }}>{renderUsernameHint()}</View>
                         </View>
                         <View>
-                            {!showInviteField ? (
-                                <Text
-                                    onPress={() => setShowInviteField(true)}
-                                    accessibilityRole="button"
-                                    style={{ color: '#10B981', fontSize: 15, fontWeight: '600' }}
-                                >
-                                    Have an invite code?
-                                </Text>
-                            ) : (
-                                <>
-                                    <Text style={styles.fieldLabel}>Invite code</Text>
-                                    <TextInput
-                                        style={styles.underlinedInput}
-                                        value={inviteCode}
-                                        onChangeText={(t) => setInviteCode(t.toUpperCase())}
-                                        placeholder="e.g. ABCD2345"
-                                        placeholderTextColor="#666"
-                                        autoCapitalize="characters"
-                                        autoCorrect={false}
-                                        maxLength={16}
-                                        returnKeyType="done"
-                                        inputAccessoryViewID="onboardingInput"
-                                        accessibilityLabel="Invite code"
-                                    />
-                                    <View style={{ marginTop: 8 }}>
-                                        {inviteStatus === 'checking' && (
-                                            <Text style={{ color: '#9CA3AF', fontSize: 13 }}>Checking…</Text>
-                                        )}
-                                        {inviteStatus === 'valid' && (
-                                            <Text style={{ color: '#10B981', fontSize: 13 }}>Invite applied — you&apos;ll both get 14 days of Pro 🎉</Text>
-                                        )}
-                                        {inviteStatus === 'invalid' && inviteCode.trim().length > 0 && (
-                                            <Text style={{ color: '#F87171', fontSize: 13 }}>That code isn&apos;t valid.</Text>
-                                        )}
-                                    </View>
-                                </>
-                            )}
+                            <Text style={styles.fieldLabel}>Were you invited?</Text>
+                            <Text style={{ color: '#9CA3AF', fontSize: 13, marginTop: 2, marginBottom: 10 }}>
+                                Got an invite code? Enter it to join their goal or split bill — or claim 14 days of Pro from a friend. No code? Just skip ahead.
+                            </Text>
+                            <TextInput
+                                style={styles.underlinedInput}
+                                value={inviteCode}
+                                onChangeText={(t) => setInviteCode(t.toUpperCase())}
+                                placeholder="Enter invite code (optional)"
+                                placeholderTextColor="#666"
+                                autoCapitalize="characters"
+                                autoCorrect={false}
+                                maxLength={16}
+                                returnKeyType="done"
+                                inputAccessoryViewID="onboardingInput"
+                                accessibilityLabel="Invite code"
+                            />
+                            <View style={{ marginTop: 8 }}>
+                                {inviteStatus === 'checking' && (
+                                    <Text style={{ color: '#9CA3AF', fontSize: 13 }}>Checking…</Text>
+                                )}
+                                {inviteStatus === 'valid' && inviteKind === 'referral' && (
+                                    <Text style={{ color: '#10B981', fontSize: 13 }}>Invite applied — you&apos;ll both get 14 days of Pro 🎉</Text>
+                                )}
+                                {inviteStatus === 'valid' && inviteKind === 'goal' && (
+                                    <Text style={{ color: '#10B981', fontSize: 13 }}>You&apos;ll join {inviteGoalName ? `“${inviteGoalName}”` : 'the goal'} right after setup 🎯</Text>
+                                )}
+                                {inviteStatus === 'valid' && inviteKind === 'split' && (
+                                    <Text style={{ color: '#10B981', fontSize: 13 }}>You&apos;ll be taken to the split bill right after setup 🧾</Text>
+                                )}
+                                {inviteStatus === 'invalid' && inviteCode.trim().length > 0 && (
+                                    <Text style={{ color: '#F87171', fontSize: 13 }}>That code isn&apos;t valid.</Text>
+                                )}
+                            </View>
                         </View>
                     </View>
                 );

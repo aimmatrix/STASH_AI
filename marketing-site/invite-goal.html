@@ -187,6 +187,13 @@
       </button>
     </div>
 
+    <!-- New-install hint: a fresh install can't carry the code across the App
+         Store, so we tell the visitor to reopen this link OR type the code at
+         signup (the onboarding "Have an invite code?" field claims it). -->
+    <p class="font-label-sm text-text-secondary text-center text-[11px] leading-relaxed px-2 mt-4">
+      New to Stash AI? Download it, then reopen this link — or enter the code above when you sign up.
+    </p>
+
   </div>
 </main>
 
@@ -250,9 +257,40 @@
       });
     }
 
-    // TODO: when a public preview endpoint exists (e.g. Vercel Edge Function calling
-    // get_goal_preview_by_code with service role), populate and reveal #preview-card.
-    // Until then we never show placeholder data — better to show no preview than a misleading one.
+    // Fetch the public preview so the page reads "Sarah invited you to the
+    // Tokyo Trip goal" with live progress. Best-effort: any failure leaves the
+    // generic copy + the download funnel intact (never a dead-end).
+    if (code) {
+      var SUPA_FN = 'https://inilmwnucqhxdnznlidt.supabase.co/functions/v1/invite-preview';
+      var SUPA_ANON = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImluaWxtd251Y3FoeGRuem5saWR0Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3Njk2MTYzODgsImV4cCI6MjA4NTE5MjM4OH0.s3uGeLd3joUukjTrRi0acWVgPLrs1Vxdr1t6Cd_KieM';
+      fetch(SUPA_FN + '?kind=goal&code=' + encodeURIComponent(code), {
+        headers: { apikey: SUPA_ANON, Authorization: 'Bearer ' + SUPA_ANON }
+      })
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (data) {
+          if (!data || !data.goal) return;
+          var name = data.inviter && data.inviter.name;
+          var goalName = data.goal.name || 'a savings goal';
+          var emoji = data.goal.emoji || '🎯';
+          var pct = Math.max(0, Math.min(100, Math.round(data.goal.percent || 0)));
+          var h1 = document.querySelector('h1');
+          if (h1) {
+            h1.textContent = (name ? name + ' invited you to the ' : 'Join the ') + goalName + ' goal.';
+            if (h1.nextElementSibling) h1.nextElementSibling.textContent = 'Open Stash AI to chip in together.';
+          }
+          var nameEl = document.getElementById('preview-name');
+          if (nameEl) nameEl.textContent = emoji + '  ' + goalName;
+          var progEl = document.getElementById('preview-progress');
+          if (progEl) progEl.textContent = pct + '%';
+          var barEl = document.getElementById('preview-progress-bar');
+          if (barEl) barEl.style.width = pct + '%';
+          var pctEl = document.getElementById('preview-percent');
+          if (pctEl) pctEl.textContent = pct + '% funded';
+          var card = document.getElementById('preview-card');
+          if (card) card.classList.remove('hidden');
+        })
+        .catch(function () {});
+    }
   })();
 </script>
 
