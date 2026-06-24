@@ -11,6 +11,7 @@ import { useCurrency } from '../context/CurrencyContext';
 import { useFeatureNudge } from '../hooks/useFeatureNudge';
 import { NUDGE_KEYS } from '../lib/featureNudges';
 import { parseMoneyInput } from '../lib/parseMoneyInput';
+import { resolveBnplTotal, bnplExtraOverSimpleSum, planTotal } from '../lib/bnpl';
 import { confirmSubscription } from '../lib/subscriptionDetector';
 import { notifySubscriptionsChanged } from '../lib/subscriptionEvents';
 import { Analytics } from '../lib/analytics';
@@ -53,6 +54,10 @@ export function QuickSubscriptionModal({ visible, onClose }: QuickSubscriptionMo
     const [isBnpl, setIsBnpl] = useState(false);
     const [bnplProvider, setBnplProvider] = useState('');
     const [bnplInstallments, setBnplInstallments] = useState('');
+    // Optional total-to-repay override. Blank → total is per-payment × count.
+    // Lets the user enter an interest-bearing total their provider quoted
+    // instead of the app assuming a clean split.
+    const [bnplTotal, setBnplTotal] = useState('');
     const [trialEndDate, setTrialEndDate] = useState<Date>(() => {
         // Default trial end: 7 days from now (most common free-trial length).
         const d = new Date();
@@ -74,6 +79,7 @@ export function QuickSubscriptionModal({ visible, onClose }: QuickSubscriptionMo
             setIsBnpl(false);
             setBnplProvider('');
             setBnplInstallments('');
+            setBnplTotal('');
             setShowDatePicker(false);
             const fresh = new Date();
             fresh.setDate(fresh.getDate() + 7);
@@ -139,8 +145,10 @@ export function QuickSubscriptionModal({ visible, onClose }: QuickSubscriptionMo
                     ? {
                         provider: bnplProvider.trim() || null,
                         installmentCount: bnplCount,
-                        // `amount` is the per-installment charge → total spreads over the plan.
-                        totalAmount: Math.round(snapshot.amountValue * bnplCount * 100) / 100,
+                        // `amount` is the per-installment charge. An explicit
+                        // total (e.g. an interest-bearing plan) wins; otherwise
+                        // the total is per-payment × count.
+                        totalAmount: resolveBnplTotal(snapshot.amountValue, bnplCount, parseMoneyInput(bnplTotal)),
                     }
                     : undefined
             );
@@ -259,7 +267,7 @@ export function QuickSubscriptionModal({ visible, onClose }: QuickSubscriptionMo
                     </View>
 
                     <View style={styles.inputGroup}>
-                        <Text style={styles.label}>Amount</Text>
+                        <Text style={styles.label}>{isBnpl ? translateUiString('Amount per payment') : 'Amount'}</Text>
                         <View style={styles.amountRow}>
                             <Text style={styles.currencyPrefix}>{currencySymbol}</Text>
                             <TextInput
@@ -408,18 +416,42 @@ export function QuickSubscriptionModal({ visible, onClose }: QuickSubscriptionMo
                                 {(() => {
                                     const count = parseInt(bnplInstallments, 10);
                                     const per = parseMoneyInput(amount);
-                                    if (!Number.isFinite(count) || count < 1 || !Number.isFinite(per) || per <= 0) {
-                                        return (
-                                            <Text style={styles.trialHint}>
-                                                {translateUiString('We track each installment and remove this once the plan is paid off.')}
-                                            </Text>
-                                        );
-                                    }
-                                    const total = Math.round(per * count * 100) / 100;
+                                    const ready = Number.isFinite(count) && count >= 1 && Number.isFinite(per) && per > 0;
+                                    const override = parseMoneyInput(bnplTotal);
+                                    const hasOverride = Number.isFinite(override) && override > 0;
+                                    const total = ready ? resolveBnplTotal(per, count, hasOverride ? override : 0) : 0;
+                                    const extra = ready ? bnplExtraOverSimpleSum(per, count, total) : 0;
                                     return (
-                                        <Text style={styles.bnplTotalText}>
-                                            {count} × {currencySymbol}{per.toFixed(2)} = {currencySymbol}{total.toFixed(2)} {translateUiString('total')}
-                                        </Text>
+                                        <>
+                                            <TextInput
+                                                style={[styles.input, { marginTop: 8 }]}
+                                                placeholder={ready
+                                                    ? `${translateUiString('Total to repay')} (${currencySymbol}${planTotal(per, count).toFixed(2)})`
+                                                    : translateUiString('Total to repay — optional, if it includes interest')}
+                                                placeholderTextColor="#555555"
+                                                value={bnplTotal}
+                                                onChangeText={setBnplTotal}
+                                                keyboardType="decimal-pad"
+                                                returnKeyType="done"
+                                                inputAccessoryViewID={INPUT_ACCESSORY_ID}
+                                            />
+                                            {ready ? (
+                                                <>
+                                                    <Text style={styles.bnplTotalText}>
+                                                        {count} × {currencySymbol}{per.toFixed(2)}{hasOverride ? ' → ' : ' = '}{currencySymbol}{total.toFixed(2)} {translateUiString('total')}
+                                                    </Text>
+                                                    {extra > 0 && (
+                                                        <Text style={styles.trialHint}>
+                                                            {translateUiString('Includes')} {currencySymbol}{extra.toFixed(2)} {translateUiString('in interest or fees')}
+                                                        </Text>
+                                                    )}
+                                                </>
+                                            ) : (
+                                                <Text style={styles.trialHint}>
+                                                    {translateUiString('We track each installment and remove this once the plan is paid off.')}
+                                                </Text>
+                                            )}
+                                        </>
                                     );
                                 })()}
                             </View>

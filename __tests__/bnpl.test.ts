@@ -10,6 +10,8 @@ import {
   formatBnplBadge,
   installmentAmount,
   planTotal,
+  resolveBnplTotal,
+  bnplExtraOverSimpleSum,
   bnplProgress,
   bnplCountLabel,
   advanceCycle,
@@ -90,6 +92,36 @@ describe('installmentAmount / planTotal', () => {
   it('planTotal multiplies per-installment by count', () => {
     expect(planTotal(25, 4)).toBe(100);
     expect(planTotal(0, 4)).toBe(0);
+  });
+});
+
+describe('resolveBnplTotal', () => {
+  it('uses the plain per×count sum when no override is given', () => {
+    expect(resolveBnplTotal(55, 4)).toBe(220);
+    expect(resolveBnplTotal(55, 4, null)).toBe(220);
+  });
+  it('honors a positive override (interest-bearing total)', () => {
+    expect(resolveBnplTotal(50, 4, 220)).toBe(220); // £200 cash → £220 with interest
+  });
+  it('rounds the override to 2dp', () => {
+    expect(resolveBnplTotal(18.34, 12, 220.084)).toBe(220.08);
+  });
+  it('falls back to the sum for blank/NaN/zero/negative overrides', () => {
+    expect(resolveBnplTotal(55, 4, NaN)).toBe(220);
+    expect(resolveBnplTotal(55, 4, 0)).toBe(220);
+    expect(resolveBnplTotal(55, 4, -10)).toBe(220);
+  });
+});
+
+describe('bnplExtraOverSimpleSum', () => {
+  it('reports the interest/fees above the bare installment sum', () => {
+    expect(bnplExtraOverSimpleSum(50, 4, 220)).toBe(20); // £220 total vs £200 of installments
+  });
+  it('reports 0 when the total matches the sum', () => {
+    expect(bnplExtraOverSimpleSum(55, 4, 220)).toBe(0);
+  });
+  it('never goes negative when the total is below the sum', () => {
+    expect(bnplExtraOverSimpleSum(55, 4, 200)).toBe(0);
   });
 });
 

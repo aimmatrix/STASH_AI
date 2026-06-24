@@ -32,7 +32,7 @@ import { isForeignCurrencyRow, monthlyAmountOf } from '../lib/subscriptionMath';
 import { NUDGE_KEYS } from '../lib/featureNudges';
 import { confirmSubscription, Subscription } from '../lib/subscriptionDetector';
 import { markBnplInstallmentPaid } from '../lib/subscriptionBilling';
-import { bnplProgress, bnplCountLabel, formatBnplBadge } from '../lib/bnpl';
+import { bnplProgress, bnplCountLabel, formatBnplBadge, resolveBnplTotal, bnplExtraOverSimpleSum, planTotal } from '../lib/bnpl';
 import { notifySubscriptionsChanged, subscribeToSubscriptionChanges } from '../lib/subscriptionEvents';
 import {
     cancelFreeTrialEndingReminder,
@@ -241,6 +241,8 @@ function SubscriptionCarouselBase({ currencySymbol, currencyCode, onUpdate, comp
     const [addIsBnpl, setAddIsBnpl] = useState(false);
     const [addBnplProvider, setAddBnplProvider] = useState('');
     const [addBnplInstallments, setAddBnplInstallments] = useState('');
+    // Optional total-to-repay override — blank means per-payment × count.
+    const [addBnplTotal, setAddBnplTotal] = useState('');
     const [markingPaidId, setMarkingPaidId] = useState<string | null>(null);
 
     const fetchSubscriptions = useCallback(async () => {
@@ -461,6 +463,7 @@ function SubscriptionCarouselBase({ currencySymbol, currencyCode, onUpdate, comp
         setAddIsBnpl(false);
         setAddBnplProvider('');
         setAddBnplInstallments('');
+        setAddBnplTotal('');
         setModalMode('add');
     };
 
@@ -503,7 +506,7 @@ function SubscriptionCarouselBase({ currencySymbol, currencyCode, onUpdate, comp
                 ? {
                     provider: addBnplProvider.trim() || null,
                     installmentCount: bnplCount,
-                    totalAmount: Math.round(amount * bnplCount * 100) / 100,
+                    totalAmount: resolveBnplTotal(amount, bnplCount, parseMoneyInput(addBnplTotal)),
                 }
                 : undefined
         );
@@ -934,7 +937,7 @@ function SubscriptionCarouselBase({ currencySymbol, currencyCode, onUpdate, comp
                                     inputAccessoryViewID={INPUT_ACCESSORY_ID}
                                 />
 
-                                <Text style={styles.addLabel}>Amount</Text>
+                                <Text style={styles.addLabel}>{addIsBnpl ? translateUiString('Amount per payment') : 'Amount'}</Text>
                                 <View style={styles.editInputContainer}>
                                     <Text style={styles.editPrefix}>{currencySymbol}</Text>
                                     <TextInput
@@ -1099,18 +1102,42 @@ function SubscriptionCarouselBase({ currencySymbol, currencyCode, onUpdate, comp
                                             {(() => {
                                                 const count = parseInt(addBnplInstallments, 10);
                                                 const per = parseMoneyInput(addAmount);
-                                                if (!Number.isFinite(count) || count < 1 || !Number.isFinite(per) || per <= 0) {
-                                                    return (
-                                                        <Text style={styles.trialHint}>
-                                                            {translateUiString('We track each installment and remove this once the plan is paid off.')}
-                                                        </Text>
-                                                    );
-                                                }
-                                                const total = Math.round(per * count * 100) / 100;
+                                                const ready = Number.isFinite(count) && count >= 1 && Number.isFinite(per) && per > 0;
+                                                const override = parseMoneyInput(addBnplTotal);
+                                                const hasOverride = Number.isFinite(override) && override > 0;
+                                                const total = ready ? resolveBnplTotal(per, count, hasOverride ? override : 0) : 0;
+                                                const extra = ready ? bnplExtraOverSimpleSum(per, count, total) : 0;
                                                 return (
-                                                    <Text style={styles.bnplTotalText}>
-                                                        {count} × {currencySymbol}{per.toFixed(2)} = {currencySymbol}{total.toFixed(2)} {translateUiString('total')}
-                                                    </Text>
+                                                    <>
+                                                        <TextInput
+                                                            style={[styles.addInput, { marginTop: 8 }]}
+                                                            placeholder={ready
+                                                                ? `${translateUiString('Total to repay')} (${currencySymbol}${planTotal(per, count).toFixed(2)})`
+                                                                : translateUiString('Total to repay — optional, if it includes interest')}
+                                                            placeholderTextColor="#555555"
+                                                            value={addBnplTotal}
+                                                            onChangeText={setAddBnplTotal}
+                                                            keyboardType="decimal-pad"
+                                                            returnKeyType="done"
+                                                            inputAccessoryViewID={INPUT_ACCESSORY_ID}
+                                                        />
+                                                        {ready ? (
+                                                            <>
+                                                                <Text style={styles.bnplTotalText}>
+                                                                    {count} × {currencySymbol}{per.toFixed(2)}{hasOverride ? ' → ' : ' = '}{currencySymbol}{total.toFixed(2)} {translateUiString('total')}
+                                                                </Text>
+                                                                {extra > 0 && (
+                                                                    <Text style={styles.trialHint}>
+                                                                        {translateUiString('Includes')} {currencySymbol}{extra.toFixed(2)} {translateUiString('in interest or fees')}
+                                                                    </Text>
+                                                                )}
+                                                            </>
+                                                        ) : (
+                                                            <Text style={styles.trialHint}>
+                                                                {translateUiString('We track each installment and remove this once the plan is paid off.')}
+                                                            </Text>
+                                                        )}
+                                                    </>
                                                 );
                                             })()}
                                         </>

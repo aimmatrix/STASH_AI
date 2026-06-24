@@ -66,6 +66,40 @@ export function planTotal(perInstallment: number, count: number): number {
   return Math.round(Math.max(0, perInstallment || 0) * Math.max(0, Math.floor(count || 0)) * 100) / 100;
 }
 
+/**
+ * Resolve the total a BNPL plan will actually repay.
+ *
+ * Interest-bearing plans don't reduce to a clean `perInstallment × count`
+ * (a £200 buy at 4 × £55 repays £220), so the user can type the real total
+ * their provider quoted. When `totalOverride` is a positive number that figure
+ * wins; otherwise the total is the simple per-installment sum. NaN/blank/≤0
+ * overrides fall back to the sum, so callers can pass a raw parse result.
+ */
+export function resolveBnplTotal(
+  perInstallment: number,
+  count: number,
+  totalOverride?: number | null,
+): number {
+  const override =
+    totalOverride != null && Number.isFinite(totalOverride) && totalOverride > 0
+      ? Math.round(totalOverride * 100) / 100
+      : 0;
+  return override > 0 ? override : planTotal(perInstallment, count);
+}
+
+/**
+ * How much `total` exceeds the plain `perInstallment × count` sum — i.e. the
+ * interest/fees a user surfaces by entering a higher total than the bare
+ * installments imply. Never negative (a promo total below the sum reports 0).
+ */
+export function bnplExtraOverSimpleSum(
+  perInstallment: number,
+  count: number,
+  total: number,
+): number {
+  return Math.round(Math.max(0, (total || 0) - planTotal(perInstallment, count)) * 100) / 100;
+}
+
 export interface BnplProgress {
   paidCount: number;
   totalCount: number;
