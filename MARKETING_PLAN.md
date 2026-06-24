@@ -99,7 +99,7 @@ So the ask is a clean **£5,000**. **Contingency is the only soft line** — it 
 - **Start the founder-face TikTok cadence 4–6/wk** → cross-post to Reels. Ride the hooks in §4.
 - Build **Custom Product Pages** (Solon call → Audit ring → AI insight) for ASA. +6% CR for free.
 - **Deploy the lifecycle drip** (D0–D14) — **Path B: Expo push + pg_cron + Resend email** (edge fns written, need deploy + hourly cron). This is where 3%→20% is actually won.
-- **ASO refresh:** title `STASH AI: AI Money Coach`, subtitle `Budget, Goals & Split Bills`. Never bid/lead on "stash" generic (trademark).
+- **ASO refresh:** title `Stash AI` (drop the contested "AI Money Coach" descriptor), subtitle `Stop overspending. Split bills` (anti-impulse). Never lead on "stash" generic (trademark).
 - Push **Android 12-tester opt-in** (£0) to unlock the production track. **Re-pull true RevenueCat baseline** (active subs, trial→paid, A/B status).
 
 **EXIT GATE:** D7 ≥25% and session-1 activation ≥40% before scaling. If not met → hold paid, keep producing UGC + fixing.
@@ -120,8 +120,8 @@ So the ask is a clean **£5,000**. **Contingency is the only soft line** — it 
 
 The campaign runs on **two distinct content engines** — one for awareness, one for installs. Brief both; let winners surface.
 
-**Engine A — Solon, the "wow" (stops the thumb → awareness).** Wedge: **"Cleo texts you. STASH *calls* you."**
-1. **"I let an AI phone me about my spending"** — record a real Solon call. #1 differentiator.
+**Engine A — Solon, the "wow" (stops the thumb → awareness).** Wedge: **"Call Solon before you splurge — he talks you out of it."**
+1. **"I called an AI to talk me out of a £200 impulse buy"** — record a real Solon call. #1 differentiator.
 2. **"My AI money team rated my finances 34/100"** — Strategic Audit reveal reaction.
 3. **"AI roasted my subscriptions"** — brutal-honest over the tracker.
 4. **"3 things my AI noticed that my bank never told me."**

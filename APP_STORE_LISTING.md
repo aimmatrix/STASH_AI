@@ -18,13 +18,13 @@ Stash AI
 
 ### Subtitle (30 chars max)
 ```
-AI Money Coach & Bank Tracker
+Stop overspending. Split bills
 ```
-*(29 chars)*
+*(30 chars)*
 
 ### Promotional Text (170 chars — can update anytime without resubmission)
 ```
-Link your UK bank, split bills with instant transfer, and chat with Atlas + Solon — two AI coaches built around your payday, your goals, your life.
+Link your UK bank, split bills with instant transfer, and chat with Atlas + Solon — your AI money team, built around your payday, your goals, your life.
 ```
 *(149 chars)*
 
@@ -34,7 +34,7 @@ Link your UK bank, split bills with instant transfer, and chat with Atlas + Solo
 Stash AI helps you understand where your money goes, stay ahead of bills, and actually reach your goals. v2.0 brings live bank linking, instant bill splitting, two AI coaches, and a calmer dashboard built around your real pay cycle.
 
 ──────────────
-TWO AI COACHES
+YOUR AI MONEY TEAM
 ──────────────
 Atlas, your warm financial sidekick. Solon, the stern older sibling who'll talk you out of an impulse buy. Ask either anything — they answer in plain English, in seconds. Free Atlas chat 5/day, unlimited with Stash Pro.
 
@@ -148,20 +148,20 @@ https://stash.astraai.co.uk
 
 ### App Title (50 chars max)
 ```
-Stash AI: AI Money Coach & Bank Tracker
+Stash AI: Spend Less & Split Bills
 ```
-*(40 chars)*
+*(34 chars)*
 
 ### Short Description (80 chars max)
 ```
-Link your UK bank, split bills instantly, chat with two AI money coaches.
+Link your UK bank, split bills instantly, and meet your AI money team.
 ```
-*(73 chars)*
+*(69 chars)*
 
 ### Full Description (4000 chars max)
 
 ```
-Stash AI is your intelligent money companion. v2.0 brings live UK bank linking, instant bill splitting, and two AI coaches who know your budget cold.
+Stash AI is your intelligent money companion. v2.0 brings live UK bank linking, instant bill splitting, and an AI money team that knows your budget cold.
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━
 🤖 TWO AI COACHES

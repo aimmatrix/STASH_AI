@@ -30,14 +30,14 @@ Live data: 99% of users hit the dashboard, but only **~10–22% ever send a sing
 
 ## 1. Strategy in one line
 
-> **Make "talk to your AI money team" unavoidable in the first 60 seconds; bring users back on Day 1 with a habit loop; let the differentiator (Solon — the AI that *calls* you) be felt for free; then buy high-intent installs and let the paywall A/B settle the 20%.**
+> **Make "talk to your AI money team" unavoidable in the first 60 seconds; bring users back on Day 1 with a habit loop; let the differentiator (Solon — the AI you *call* to talk yourself out of a splurge) be felt for free; then buy high-intent installs and let the paywall A/B settle the 20%.**
 
 ### The wedge (positioning)
 
-**"Cleo texts you. STASH *calls* you — with your whole money team, and your friends on the line."**
+**"Every other money app pings you *after* you've overspent. Solon is the one you *call before* you splurge — and he talks you out of it."**
 
 Your defensible triangle, owned by no competitor:
-- **Solon — AI *voice/phone-call* UX.** Cleo, Emma, Monarch, YNAB are all text/dashboard. A finance app that *phones you and roasts you* is a category-of-one demo and inherently shareable.
+- **Solon — AI *voice/phone-call* UX.** Cleo, Emma, Monarch, YNAB are all text/dashboard. An AI you *call to talk yourself out of the buy* — before you tap, not after — is a category-of-one demo and inherently shareable.
 - **Shared group goals + group chat.** Everyone else is single-player (Monarch does households, not friend groups). This is the money-you-split-with-friends layer — and a built-in viral loop (you *must* invite others).
 - **Strategic Audit score (0–100) + PDF private-banking statement.** A scored ring and a banker-grade export = a tangible, screenshottable, paywall-worthy artifact.
 
@@ -73,7 +73,7 @@ Glue metric to watch above all else: **D7 retention × weekly downloads.** Downl
 **Marketing / ops:**
 - Start the **TikTok cadence** (4–6/wk, cross-post to Reels) — founder-face + UGC, ride the hooks in §5.
 - **Wire OneSignal server-side push + the email lifecycle sequence** (§6). This is where 3% → 20% is actually won.
-- **ASO refresh** (§5d): title/subtitle/keywords leaning into "AI money coach / budget / split bills" — **never "stash" as a generic** (trademark).
+- **ASO refresh** (§5d): lead title/subtitle on the **anti-impulse** angle ("spend less / budget / split bills") — drop the contested **"AI money coach"** value-prop (Cleo + Grab/Stash own it); keep "money coach" only as a long-tail *search keyword* to bid on, never as your tagline. **Never "stash" as a generic** (trademark).
 - **Android in parallel, £0:** push the 12-tester opt-in (`play.google.com/apps/testing/com.ammadd04.stashai`) so the production track unlocks by ~Week 3–4.
 - **Re-pull true numbers from RevenueCat** (active subs, trial→paid, the paywall A/B) — PostHog can't see them.
 
@@ -158,8 +158,8 @@ Real funnel (PostHog, last ~45d): dashboard_viewed 185 → onboarding_completed 
 Cadence: 4–6 TikToks/wk, cross-post all to Reels, ~50/50 founder-face vs UGC, ride trending sounds, expect ~1-in-15 to pop.
 
 ### (c) ASO punch-list (iOS, trademark-aware)
-- **Title (30):** `STASH AI: AI Money Coach` (brand token only — not "stash" generic).
-- **Subtitle (30):** `Budget, Goals & Split Bills` (indexed, 2nd-most-weighted).
+- **Title (30):** `Stash AI` (brand token only — not "stash" generic; drop the contested "AI Money Coach" descriptor).
+- **Subtitle (30):** `Stop overspending. Split bills` (anti-impulse wedge + indexed keyword, 2nd-most-weighted).
 - **Keywords (100):** `ai,money,budget,coach,save,saving,goal,subscription,tracker,bills,split,finance,planner,assistant` — single words, no dupes, lean long-tail.
 - **First 3 screenshots = 80% of the decision:** lead with Solon call → Audit score ring → AI insight.
 - **App Preview video:** 15–20s Solon call demo.
