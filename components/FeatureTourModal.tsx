@@ -5,12 +5,16 @@
 
 import { useRouter } from 'expo-router';
 import {
+    CreditCard,
     Gauge,
     Landmark,
+    Megaphone,
     MessagesSquare,
     NotebookPen,
     PhoneCall,
+    ReceiptText,
     ScanLine,
+    Scale,
     Sparkles,
     Users,
 } from 'lucide-react-native';
@@ -183,6 +187,47 @@ export function buildWhatsNewSlides(version: string): TourSlide[] {
             kicker: version ? `Version ${version}` : "What's new",
             title: "What's new in Stash",
             body: "We've shipped a fresh batch of upgrades. Swipe through to see what changed — and tap in to try each one for yourself.",
+        },
+        {
+            id: 'wn_affordability',
+            Icon: Scale,
+            tint: '#10B981',
+            kicker: 'Spend with confidence',
+            title: 'Know if you can afford it',
+            body: "About to buy something? Ask Atlas for an honest green, amber or red verdict based on your real balance, bills and payday — plus smarter picks when it's a stretch.",
+            route: '/assistant/atlas',
+            ctaLabel: 'Ask Atlas',
+        },
+        {
+            id: 'wn_bnpl',
+            Icon: CreditCard,
+            tint: '#F59E0B',
+            kicker: 'Stay on top of it',
+            title: 'Track Buy Now, Pay Later',
+            body: "Add a Klarna or Clearpay plan and Stash tracks every installment — what you pay each week or month, including interest — and clears it off your list once it's paid.",
+            route: '/obligations',
+            ctaLabel: 'Track a plan',
+        },
+        {
+            id: 'wn_receipt_split',
+            Icon: ReceiptText,
+            tint: '#10B981',
+            kicker: 'Better together',
+            title: 'Split a receipt, line by line',
+            body: 'Scan a receipt and Stash itemises it, so everyone pays for exactly what they ordered — no more splitting evenly when you only had a coffee.',
+            pro: true,
+            route: '/split-bill',
+            ctaLabel: 'Try Split Bills',
+        },
+        {
+            // No route yet: the complaint assistant ships from the main branch —
+            // add `route: '/complaints', ctaLabel: 'Open Complaints'` once it merges.
+            id: 'wn_complaints',
+            Icon: Megaphone,
+            tint: '#FBBF24',
+            kicker: "Get what you're owed",
+            title: 'Win complaints, get refunds',
+            body: 'Overcharged or let down? Stash drafts a sharp, evidence-backed complaint in seconds — then tracks it until you get your money back.',
         },
         {
             id: 'wn_scan',
