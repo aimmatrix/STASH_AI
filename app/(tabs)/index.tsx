@@ -44,7 +44,7 @@ import { FirstRunTutorial } from '../../components/FirstRunTutorial';
 import { FirstWinsCard } from '../../components/FirstWinsCard';
 import { CoachMarks, type CoachStep } from '../../components/CoachMarks';
 import { translateUiString } from '../../lib/i18n/translationStore';
-import { FeatureTourModal, type FeatureTourCloseReason } from '../../components/FeatureTourModal';
+import { buildWhatsNewSlides, FeatureTourModal, type FeatureTourCloseReason, type TourSlide } from '../../components/FeatureTourModal';
 import { CreditCardDashboardCard } from '../../components/CreditCardDashboardCard';
 import HomeSkeleton from '../../components/skeletons/HomeSkeleton';
 import { DebtBottomSheet } from '../../components/DebtBottomSheet';
@@ -86,6 +86,7 @@ import { getFunctionsErrorInfo } from '../../lib/functionsErrorInfo';
 import { Analytics, track } from '../../lib/analytics';
 import { getLoggingStreak } from '../../lib/loggingStreak';
 import { markTourSeen, resolvePendingTour, type FeatureTourMode } from '../../lib/featureTour';
+import { currentAppVersion, isWhatsNewDue, markWhatsNewSeen } from '../../lib/whatsNew';
 import { formatBalance, syncBankConnections } from '../../lib/banking/trueLayer';
 import { clearImportHistoryOpenRequest, subscribeToImportHistoryRequests } from '../../lib/dashboardEvents';
 
@@ -261,6 +262,11 @@ export default function DashboardScreen() {
   // Tour resolved while the basics DashboardTutorial is still unseen — parked
   // here and launched from the tutorial's onDone so the two never stack.
   const pendingTourModeRef = useRef<FeatureTourMode | null>(null);
+  // "What's New" — per-release carousel, re-fires on every app version bump
+  // (lib/whatsNew.ts). Distinct from the one-time tour above; only one of the
+  // two ever shows on a given mount.
+  const [whatsNewSlides, setWhatsNewSlides] = useState<TourSlide[] | null>(null);
+  const whatsNewVisibleRef = useRef(false);
   const [paywallVisible, setPaywallVisible] = useState(false);
   const { user, nickname } = useAuth();
   const dashboardLayout = useDashboardLayout(user?.id ?? null);
@@ -388,18 +394,42 @@ export default function DashboardScreen() {
     (async () => {
       try {
         const mode = await resolvePendingTour(user.id);
-        if (!mode || cancelled) return;
-        const basicsSeen = await AsyncStorage.getItem(dashboardTutorialSeenKey(user.id));
         if (cancelled) return;
-        if (basicsSeen !== '1') {
-          pendingTourModeRef.current = mode;
+        if (mode) {
+          const basicsSeen = await AsyncStorage.getItem(dashboardTutorialSeenKey(user.id));
+          if (cancelled) return;
+          if (basicsSeen !== '1') {
+            pendingTourModeRef.current = mode;
+            return;
+          }
+          // The one-time tour wins this mount; stamp What's New seen so the
+          // per-version deck doesn't immediately stack on top of it (the user
+          // is catching up on everything via this deck anyway).
+          void markWhatsNewSeen();
+          setTimeout(() => {
+            if (cancelled) return;
+            tourVisibleRef.current = true;
+            setTourMode(mode);
+            track('feature_tour_shown', { mode });
+          }, 900);
+          return;
+        }
+        // No one-time tour due → show the per-release "What's New" carousel if
+        // the app version has changed since the user last saw it.
+        if (whatsNewVisibleRef.current) return; // already up — don't re-fire/re-track
+        if (!(await isWhatsNewDue()) || cancelled) return;
+        const version = currentAppVersion();
+        const slides = buildWhatsNewSlides(version);
+        // A deck with only the intro slide has nothing to show — stamp + skip.
+        if (slides.length <= 1) {
+          void markWhatsNewSeen();
           return;
         }
         setTimeout(() => {
           if (cancelled) return;
-          tourVisibleRef.current = true;
-          setTourMode(mode);
-          track('feature_tour_shown', { mode });
+          whatsNewVisibleRef.current = true;
+          setWhatsNewSlides(slides);
+          track('whats_new_shown', { version });
         }, 900);
       } catch {
         // Never block the dashboard on tour resolution.
@@ -421,6 +451,15 @@ export default function DashboardScreen() {
     void markTourSeen(user?.id, reason === 'skipped' ? 'dismissed' : 'acted');
     track('feature_tour_closed', { reason, slide_id: meta?.slideId ?? null, route: meta?.route ?? null });
   }, [user?.id]);
+
+  const handleWhatsNewClose = useCallback((reason: FeatureTourCloseReason, meta?: { slideId?: string; route?: string }) => {
+    whatsNewVisibleRef.current = false;
+    setWhatsNewSlides(null);
+    // Always stamp the current version seen — this deck shouldn't reappear
+    // until the next update, whether they finished it, skipped, or tapped in.
+    void markWhatsNewSeen();
+    track('whats_new_closed', { reason, version: currentAppVersion(), slide_id: meta?.slideId ?? null, route: meta?.route ?? null });
+  }, []);
 
   // Show the notification permission pre-prompt once, a few seconds after
   // the user first lands on the dashboard — only if permissions are still
@@ -1877,6 +1916,15 @@ export default function DashboardScreen() {
               mode={tourMode}
               taxRoute={regionResolved && isUk ? '/uk-tax' : '/region-tax'}
               onClose={handleTourClose}
+            />
+          )}
+
+          {/* What's New — per-release carousel, re-fires on every app version bump */}
+          {whatsNewSlides && (
+            <FeatureTourModal
+              visible
+              slides={whatsNewSlides}
+              onClose={handleWhatsNewClose}
             />
           )}
 
