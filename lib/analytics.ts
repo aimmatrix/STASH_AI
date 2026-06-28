@@ -182,6 +182,11 @@ export const Analytics = {
   // Onboarding → chat bridge (growth plan #2): user tapped "Ask Atlas about my
   // plan" on the budget reveal and gets dropped into Atlas after onboarding.
   onboardingAskAtlas: () => track('onboarding_ask_atlas'),
+  // Onboarding → Atlas by DEFAULT (P0 activation fix 2026-06-28): every new
+  // non-invite user is auto-routed into a seeded Atlas chat at completion, not
+  // just opt-in tappers. Pairs with atlas_message_sent so the
+  // autostart→message funnel confirms the seeded auto-send actually lands.
+  onboardingAtlasAutostart: () => track('onboarding_atlas_autostart'),
   // Daily-insight habit streak (growth plan #5) — fired only when a streak day
   // milestone is newly reached, so it tracks habit formation, not every open.
   insightStreakMilestone: (days: number) => track('insight_streak_milestone', { days }),
