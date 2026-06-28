@@ -399,3 +399,58 @@ export async function markActivatedOnce(firstAction: string): Promise<void> {
     // AsyncStorage unavailable — skip silently; a later value moment retries.
   }
 }
+
+// ─── Sign-up (fire once per install, across all auth providers) ────────────────
+
+const SIGNUP_FLAG_KEY = 'analytics:signup_v1';
+
+/**
+ * Fire the `sign_up` event exactly once per install. The email path calls this at
+ * submit time (before email verification); the Google/Apple paths reach it via
+ * trackSignUpIfNew(). The install guard makes it idempotent, so two paths can
+ * never double-count one signup. `method` segments the funnel by provider. Never
+ * throws. Historically only the email path fired sign_up, so ~70% of signups
+ * (OAuth) were missing from the activation funnel.
+ */
+export async function markSignUpOnce(method: string): Promise<void> {
+  try {
+    const already = await AsyncStorage.getItem(SIGNUP_FLAG_KEY);
+    if (already) return;
+    await AsyncStorage.setItem(SIGNUP_FLAG_KEY, new Date().toISOString());
+    try {
+      posthog.capture('sign_up', {
+        method,
+        $set_once: { signed_up_at: new Date().toISOString(), signup_method: method },
+      });
+    } catch {
+      // analytics must never crash the app
+    }
+  } catch {
+    // AsyncStorage unavailable — skip silently; a later sign-in retries.
+  }
+}
+
+/**
+ * Fire `sign_up` for a brand-new Google/Apple user. Those sign-in methods are
+ * shared by new and returning users, so "new" is detected by comparing two SERVER
+ * timestamps — created_at vs last_sign_in_at — which is immune to client clock
+ * skew: a returning user's account was created long before this sign-in, while a
+ * new user's first sign-in coincides with creation. Idempotent via markSignUpOnce
+ * (and harmless for the email path, whose created_at predates verification by far
+ * more than the window). Never throws.
+ */
+export async function trackSignUpIfNew(
+  user: { created_at?: string; last_sign_in_at?: string; app_metadata?: { provider?: string } } | null | undefined,
+): Promise<void> {
+  try {
+    if (!user?.created_at) return;
+    const created = new Date(user.created_at).getTime();
+    if (!Number.isFinite(created)) return;
+    const lastSignIn = user.last_sign_in_at ? new Date(user.last_sign_in_at).getTime() : created;
+    // First sign-in within 60s of account creation ⇒ this session IS the signup.
+    if (Math.abs(lastSignIn - created) > 60_000) return;
+    await markSignUpOnce(user.app_metadata?.provider ?? 'oauth');
+  } catch {
+    // best-effort — analytics must never affect auth
+  }
+}

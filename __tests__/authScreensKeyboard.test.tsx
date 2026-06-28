@@ -41,6 +41,8 @@ jest.mock('../context/AuthContext', () => ({
 
 jest.mock('../lib/analytics', () => ({
     Analytics: { signUp: jest.fn() },
+    markSignUpOnce: jest.fn(),
+    trackSignUpIfNew: jest.fn(),
 }));
 
 import LoginScreen from '../app/(auth)/login';

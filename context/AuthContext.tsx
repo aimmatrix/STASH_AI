@@ -13,7 +13,7 @@ import { initRevenueCat, logOutRevenueCat, resetProSyncState } from '../lib/subs
 import { registerPushToken } from '../lib/notificationService';
 import { touchLastActive } from '../lib/lastActive';
 import { posthog } from '../lib/posthog';
-import { Analytics } from '../lib/analytics';
+import { Analytics, trackSignUpIfNew } from '../lib/analytics';
 import { invalidate as invalidateSWRCache } from '../lib/cache/persistentCache';
 
 const LAST_KNOWN_ONBOARDING_KEY = (userId: string) => `@stashai:last_known_onboarding:${userId}`;
@@ -379,6 +379,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                     } catch {
                         // Non-critical local cache cleanup.
                     }
+                }
+
+                // New Google/Apple users sign in through the shared OAuth methods,
+                // which never fired sign_up (only the email path did) — so ~70% of
+                // signups were missing from analytics and the activation funnel.
+                // Fire it once here for genuinely new OAuth users; idempotent via
+                // the install guard, so it can't double-count the email path.
+                if (_event === 'SIGNED_IN' && session?.user) {
+                    void trackSignUpIfNew(session.user);
                 }
 
                 applySession(session).catch((err) => {
