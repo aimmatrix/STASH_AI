@@ -196,9 +196,10 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
                     price: activePkg.product.price,
                     arm,
                     trigger,
+                    trial_length: trialDays ?? undefined,
                 });
                 if (activePkg.product.introPrice?.periodNumberOfUnits) {
-                    Analytics.freeTrialStarted({ arm, trigger });
+                    Analytics.freeTrialStarted({ arm, trigger, trial_length: trialDays ?? undefined });
                     // Day-2 loss-framed nurture push (growth plan #9). Compute the
                     // trial length so "2 days left" stays accurate for any trial.
                     void scheduleTrialEndingReminder({ trialDays });

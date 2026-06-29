@@ -9,6 +9,8 @@ import { markWelcomeTourPending } from '../../lib/featureTour';
 import { takePendingOnboardingInviteRoute } from '../../lib/inviteRedeem';
 import { markWhatsNewSeen } from '../../lib/whatsNew';
 import { translateUiString } from '../../lib/i18n/translationStore';
+import { supabase } from '../../lib/supabase';
+import { seedSampleSubscriptions } from '../../lib/onboardingSeed';
 
 // Set by OnboardingFlow when the user taps "Ask Atlas about my plan" on the
 // budget reveal (growth plan #2). Read once here to bridge straight into chat.
@@ -37,6 +39,15 @@ const OnboardingScreen = () => {
             // came for.
             let inviteRoute: string | null = null;
             try { inviteRoute = await takePendingOnboardingInviteRoute(); } catch { /* noop */ }
+
+            // Seed clearly-flagged sample subscriptions so the billing calendar
+            // isn't empty on day one and Atlas is aware of some recurring costs.
+            // Balance-safe (subscriptions have no balance trigger) and auto-removed
+            // on first real activity. Best-effort, fire-and-forget.
+            try {
+                const { data: { user } } = await supabase.auth.getUser();
+                if (user) void seedSampleSubscriptions(user.id);
+            } catch { /* best-effort */ }
 
             // Did the user explicitly tap "Ask Atlas about my plan" on the budget
             // reveal? Read+clear the flag either way — every non-invite user now
@@ -73,14 +84,27 @@ const OnboardingScreen = () => {
             } catch { /* best-effort */ }
 
             // The opt-in tap already fired onboarding_ask_atlas in the flow; tag
-            // the auto-routed cohort so the autostart→atlas_message_sent funnel
-            // can confirm the seeded auto-send actually lands.
+            // the auto-routed cohort so the existing autostart→atlas_message_sent
+            // funnel keeps its denominator.
             if (!optedInToAtlas) {
                 try { Analytics.onboardingAtlasAutostart(); } catch { /* best-effort */ }
             }
+            // Every new user now gets the affordability seed (below); tag it
+            // distinctly so the autostart→affordability_check aha funnel is
+            // measurable on its own.
+            try { Analytics.onboardingAffordabilityAutostart(); } catch { /* best-effort */ }
 
+            // PMF activation fix 2026-06-29: seed the AFFORDABILITY aha — the
+            // anti-impulse wedge — rather than a generic budget question. A
+            // concrete priced "can I afford X?" deterministically triggers the
+            // affordability path (gemini-proxy Rule 5), so a new user's very
+            // first moment is the differentiated verdict (Red/Amber/Green, tied
+            // to their real balance + payday) plus a save-plan and cheaper
+            // "Green" alternatives — not a plain text reply. The verdict reads
+            // the user's real money; the alternatives come from the item query,
+            // so this lands even before any spending history exists.
             const seed = translateUiString(
-                'I just set up my budget — what is the single smartest move to hit my goal faster?'
+                'Can I afford a £129 pair of trainers this weekend?'
             );
             router.push(`/assistant/atlas?ask=${encodeURIComponent(seed)}`);
         })();

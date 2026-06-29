@@ -39,6 +39,7 @@ import { detectDefaultCurrency } from '../../lib/regionDetector';
 import { regionCodeForCurrency } from '../../constants/Currencies';
 import { resolveBillingSchedule } from '../../lib/importBillingSchedule';
 import { getSubscriptionStatus } from '../../lib/subscription';
+import { isOnboardingPaywallDeferred } from '../../lib/featureFlags';
 import { cancelPaydayMidnightNotification, schedulePaydayMidnightNotification } from '../../lib/notificationService';
 import { Analytics, markActivatedOnce } from '../../lib/analytics';
 import { resolveReferralCode, captureReferralFromDeepLink, redeemPendingReferral } from '../../lib/referral';
@@ -2316,7 +2317,19 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                                 return;
                             }
                         } catch {
-                            // Fall through to paywall on status check failure.
+                            // Fall through below on status-check failure.
+                        }
+                        // PMF activation fix 2026-06-29: don't gate the very first
+                        // session behind a paywall the user hasn't earned yet — it
+                        // was shown to ~64% of new users and converted ~0% because
+                        // it blocked the affordability AHA. Hand straight off to the
+                        // seeded aha instead; the existing value-moment + Atlas-limit
+                        // paywalls capture the upsell AFTER first value. Reversible
+                        // via the deferOnboardingPaywall flag (OTA) if conversion
+                        // regresses. Either branch still reaches onComplete().
+                        if (isOnboardingPaywallDeferred()) {
+                            onComplete();
+                            return;
                         }
                         setShowEndPaywall(true);
                     }}

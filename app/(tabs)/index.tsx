@@ -42,6 +42,8 @@ import SwipeQueue from '../../components/SwipeQueue';
 import { dashboardTutorialSeenKey } from '../../components/DashboardTutorial';
 import { FirstRunTutorial } from '../../components/FirstRunTutorial';
 import { FirstWinsCard } from '../../components/FirstWinsCard';
+import { SolonCallCard } from '../../components/SolonCallCard';
+import { PmfSurveyModal, type PmfSurveyResult } from '../../components/PmfSurveyModal';
 import { CoachMarks, type CoachStep } from '../../components/CoachMarks';
 import { translateUiString } from '../../lib/i18n/translationStore';
 import { buildWhatsNewSlides, FeatureTourModal, type FeatureTourCloseReason, type TourSlide } from '../../components/FeatureTourModal';
@@ -76,7 +78,9 @@ import {
 } from '../../lib/notificationService';
 import { scheduleAllSubscriptionReminders } from '../../lib/subscriptionNotifications';
 import { scheduleAllObligationReminders } from '../../lib/obligationNotifications';
-import { getSubscriptionStatus, ensureStashProSync } from '../../lib/subscription';
+import { getSubscriptionStatus, ensureStashProSync, canUseSolonCall } from '../../lib/subscription';
+import { shouldShowPmfSurvey, recordPmfResponse, dismissPmfSurvey } from '../../lib/pmfSurvey';
+import { clearSampleSubscriptionsIfReal } from '../../lib/onboardingSeed';
 import { getShakeEnabled, setShakeEnabled, hasShownShakePrompt, markShakePromptShown } from '../../lib/shakePrefs';
 import { useNetwork } from '../../context/NetworkContext';
 import { posthog } from '../../lib/posthog';
@@ -268,6 +272,12 @@ export default function DashboardScreen() {
   const [whatsNewSlides, setWhatsNewSlides] = useState<TourSlide[] | null>(null);
   const whatsNewVisibleRef = useRef(false);
   const [paywallVisible, setPaywallVisible] = useState(false);
+  // Solon dashboard card — precomputed "1 free call" badge state (one-shot read).
+  const [solonFreeAvailable, setSolonFreeAvailable] = useState(false);
+  // Sean-Ellis PMF survey — shown once to the activated cohort. The ref mirrors
+  // tourVisibleRef/whatsNewVisibleRef so the survey never stacks on another modal.
+  const [pmfVisible, setPmfVisible] = useState(false);
+  const pmfVisibleRef = useRef(false);
   const { user, nickname } = useAuth();
   const dashboardLayout = useDashboardLayout(user?.id ?? null);
 
@@ -440,6 +450,96 @@ export default function DashboardScreen() {
     };
   }, [user]);
 
+  // One-shot read for the Solon dashboard card's "1 free call" badge. The card
+  // itself is presentational; this drives only the badge. The authoritative gate
+  // re-runs in startSolonCall on tap, so a stale badge never grants anything.
+  useEffect(() => {
+    if (!user) return;
+    let cancelled = false;
+    canUseSolonCall()
+      .then((access) => {
+        if (!cancelled) setSolonFreeAvailable(!!access.isFreeCall);
+      })
+      .catch(() => { /* badge stays hidden on error */ });
+    return () => { cancelled = true; };
+  }, [user]);
+
+  // Sean-Ellis PMF survey resolver — show ONCE to the activated cohort (activated
+  // ≥3 days ago). Ordered to defer to every other dashboard modal so the survey
+  // never stacks: it bails if a feature tour, what's-new deck, paywall, or the
+  // subscription-detected toast/confirm is up, and re-tries on the next mount.
+  useEffect(() => {
+    if (!user) return;
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      (async () => {
+        try {
+          // Defer to any other modal currently on screen.
+          if (
+            tourVisibleRef.current ||
+            whatsNewVisibleRef.current ||
+            pmfVisibleRef.current ||
+            paywallVisible ||
+            notifPromptVisible ||
+            subToastVisible ||
+            subModalVisible ||
+            billedModalVisible
+          ) {
+            return;
+          }
+          const eligible = await shouldShowPmfSurvey(user.id);
+          if (cancelled || !eligible) return;
+          // Re-check the coordination refs after the async gap.
+          if (tourVisibleRef.current || whatsNewVisibleRef.current || pmfVisibleRef.current) return;
+          pmfVisibleRef.current = true;
+          setPmfVisible(true);
+          Analytics.pmfSurveyShown();
+        } catch {
+          // never block the dashboard on the survey
+        }
+      })();
+    }, 3500);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+    // Re-evaluate when the blocking modals clear so a deferred survey can show
+    // later in the same session without a remount.
+  }, [user, paywallVisible, notifPromptVisible, subToastVisible, subModalVisible, billedModalVisible]);
+
+  const handlePmfSubmit = useCallback((result: PmfSurveyResult) => {
+    pmfVisibleRef.current = false;
+    setPmfVisible(false);
+    (async () => {
+      let wasPro = false;
+      try {
+        wasPro = (await getSubscriptionStatus()).isPro;
+      } catch { /* default false */ }
+      let daysSinceActivation: number | undefined;
+      try {
+        const raw = await AsyncStorage.getItem('analytics:activated_v1');
+        if (raw) {
+          const d = new Date(raw);
+          if (!Number.isNaN(d.getTime())) {
+            daysSinceActivation = Math.max(0, Math.floor((Date.now() - d.getTime()) / 86400000));
+          }
+        }
+      } catch { /* optional metadata */ }
+      await recordPmfResponse({
+        answer: result.answer,
+        reason: result.reason,
+        daysSinceActivation,
+        wasPro,
+      });
+    })();
+  }, []);
+
+  const handlePmfDismiss = useCallback(() => {
+    pmfVisibleRef.current = false;
+    setPmfVisible(false);
+    if (user?.id) void dismissPmfSurvey(user.id);
+  }, [user?.id]);
+
   // NOTE: the old DashboardTutorial chained the welcome feature-tour via its
   // onDone. FirstRunTutorial supersedes that for new users (it marks the tour
   // seen itself), so the chain is gone. The "what's new" deck still fires for
@@ -487,6 +587,13 @@ export default function DashboardScreen() {
     return () => {
       cancelled = true;
     };
+  }, [user]);
+
+  // Remove the seeded first-run SAMPLE subscriptions once the user has real
+  // activity (a real subscription or a logged expense). Best-effort; the util
+  // self-guards against repeat work and never throws.
+  useEffect(() => {
+    if (user?.id) void clearSampleSubscriptionsIfReal(user.id);
   }, [user]);
 
   const handleNotifEnable = useCallback(async () => {
@@ -924,6 +1031,26 @@ export default function DashboardScreen() {
     }
   };
 
+  // Start a Solon voice call from the dashboard. Mirrors chat.tsx startCall's
+  // gating EXACTLY (Pro = unlimited; a free user gets ONE call in their first 7
+  // days, else the paywall). Routes to /solon-call (the VOICE call) — NOT the
+  // SolonImpulseModal/Atlas-text impulse flow. Reuses the existing paywall.
+  const startSolonCall = useCallback(async () => {
+    Haptics.selectionAsync();
+    Analytics.coachCallTapped({ source: 'dashboard' });
+    const access = await canUseSolonCall();
+    if (!access.allowed) {
+      setPaywallVisible(true);
+      return;
+    }
+    if (access.isFreeCall) {
+      try { Analytics.solonFreeCallTaken(); } catch { /* best-effort */ }
+    }
+    await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    router.push(access.isFreeCall ? '/solon-call?freeCall=1' : '/solon-call');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const openWeeklyRecap = () => {
     // Ungated (growth plan #4): the weekly "money check-in" is the Day-7 habit
     // hook for the 95% on free — they get the notification AND the report, not a
@@ -1270,6 +1397,11 @@ export default function DashboardScreen() {
           </View>
         );
 
+      case 'solonCall':
+        return (
+          <SolonCallCard onCall={startSolonCall} freeCallAvailable={solonFreeAvailable} />
+        );
+
       case 'firstWins':
         // Self-hides internally once all wins are complete — preserve that by
         // always mounting it when visible; the card itself decides to render null.
@@ -1278,6 +1410,7 @@ export default function DashboardScreen() {
             userId={user.id}
             hasLoggedExpense={(d.recentTransactions ?? []).length > 0}
             onLogExpense={handleOpenBottomSheet}
+            onCallSolon={startSolonCall}
           />
         ) : null;
 
@@ -1955,6 +2088,13 @@ export default function DashboardScreen() {
               setSubRefreshKey(k => k + 1);
               refetch();
             }}
+          />
+
+          {/* Sean-Ellis PMF survey — once, to the activated cohort */}
+          <PmfSurveyModal
+            visible={pmfVisible}
+            onSubmit={handlePmfSubmit}
+            onDismiss={handlePmfDismiss}
           />
 
           {/* Subscription Auto-Billed Modal */}

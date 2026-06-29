@@ -13,7 +13,7 @@ import { useAuth } from '../../../context/AuthContext';
 import { useCurrency } from '../../../context/CurrencyContext';
 import { canCreateGoal, getSubscriptionStatus } from '../../../lib/subscription';
 import { supabase } from '../../../lib/supabase';
-import { Analytics } from '../../../lib/analytics';
+import { Analytics, markActivatedOnce } from '../../../lib/analytics';
 import { emitGoalsChanged, generateInviteCodeFallback } from '../../../lib/goals';
 import { buildInviteUrl } from '../../../lib/inviteLinks';
 import { parseMoneyInput } from '../../../lib/parseMoneyInput';
@@ -146,6 +146,10 @@ export default function NewGoalScreen() {
                 has_target_date: !!targetDate,
                 target_amount: amount,
             });
+            // Creating a goal is a core activation action — mark it so goal-only
+            // users count as activated (the PMF activation definition). No-ops if
+            // already activated.
+            void markActivatedOnce('goal_created');
 
             if (isShared) {
                 // Show the invite code screen before navigating away

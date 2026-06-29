@@ -147,7 +147,12 @@ export const Analytics = {
   // tapped events let us see which door new users actually pick. Added
   // 2026-06-17.
   coachMessageTapped: () => track('coach_message_tapped'),
-  coachCallTapped: () => track('coach_call_tapped'),
+  // `source` segments where the Solon call was started ('chat' = Chat-tab coach
+  // card, 'dashboard' = the new dashboard Call-Solon card, 'first_wins' = the
+  // first-run checklist) so the ~1% voice-discovery problem can be attacked by
+  // surface. Added the dashboard surface 2026-06-29.
+  coachCallTapped: (props?: { source?: 'dashboard' | 'chat' | 'first_wins' }) =>
+    track('coach_call_tapped', props),
 
   // Monetisation
   // `trigger` = what surfaced the paywall (e.g. 'atlas_limit', 'value_moment',
@@ -158,10 +163,13 @@ export const Analytics = {
   // 2026-06-15.
   paywallViewed: (props?: { trigger?: string; arm?: string }) =>
     track('paywall_viewed', props),
-  subscriptionStarted: (props: { product_id: string; price: number; arm?: string; trigger?: string }) =>
+  // `trial_length` (days) is captured alongside `arm` so the 3-vs-7-day trial
+  // A/B (RevenueCat-side) is sliceable directly in PostHog by realised trial
+  // length, not just by offering id. Added 2026-06-29.
+  subscriptionStarted: (props: { product_id: string; price: number; arm?: string; trigger?: string; trial_length?: number }) =>
     track('subscription_started', props),
   subscriptionCancelled: () => track('subscription_cancelled'),
-  freeTrialStarted: (props?: { arm?: string; trigger?: string }) =>
+  freeTrialStarted: (props?: { arm?: string; trigger?: string; trial_length?: number }) =>
     track('free_trial_started', props),
   // Exit surveys — churn reasons. `reason` is a stable id from
   // lib/exitSurveyReasons (or 'skipped'); `detail` is free-text for "Other".
@@ -173,6 +181,21 @@ export const Analytics = {
   // in-app, or the cancel option inside RevenueCat's Customer Center).
   subscriptionCancelIntent: (props?: { source?: string }) =>
     track('subscription_cancel_intent', props),
+
+  // PMF (Sean Ellis) survey — added 2026-06-29. Shown ONCE to the activated
+  // cohort (activated ≥3 days ago). `pmfSurveyAnswered` carries the Sean-Ellis
+  // bucket so % "very disappointed" (the ≥40% PMF threshold) is queryable;
+  // `has_reason` flags whether free-text was given. Responses also persist to
+  // Supabase pmf_survey_responses for cross-tab. shown→answered/dismissed =
+  // response rate.
+  pmfSurveyShown: () => track('pmf_survey_shown'),
+  pmfSurveyAnswered: (props: {
+    answer: 'very' | 'somewhat' | 'not';
+    has_reason: boolean;
+    activation_action?: string;
+    days_since_activation?: number;
+  }) => track('pmf_survey_answered', props),
+  pmfSurveyDismissed: () => track('pmf_survey_dismissed'),
 
   // Activation aha CTA — the dashboard "Ask Atlas about this" bridge that turns
   // the passive AI Whisper insight into a one-tap Atlas chat (growth plan #1).
@@ -187,6 +210,12 @@ export const Analytics = {
   // just opt-in tappers. Pairs with atlas_message_sent so the
   // autostart→message funnel confirms the seeded auto-send actually lands.
   onboardingAtlasAutostart: () => track('onboarding_atlas_autostart'),
+  // Onboarding → affordability AHA by default (PMF activation fix 2026-06-29):
+  // new non-invite users are auto-routed into the affordability check ("can I
+  // afford X?") — the anti-impulse wedge — instead of a generic budget question.
+  // autostart→affordability_check measures whether the seeded aha lands in
+  // session 1; distinct from onboardingAtlasAutostart so the cohorts don't blur.
+  onboardingAffordabilityAutostart: () => track('onboarding_affordability_autostart'),
   // Daily-insight habit streak (growth plan #5) — fired only when a streak day
   // milestone is newly reached, so it tracks habit formation, not every open.
   insightStreakMilestone: (days: number) => track('insight_streak_milestone', { days }),

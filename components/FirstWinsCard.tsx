@@ -17,7 +17,7 @@
 import { router } from 'expo-router';
 import * as Haptics from 'expo-haptics';
 import { useFocusEffect } from '@react-navigation/native';
-import { Check, ChevronDown, ChevronRight, ChevronUp, MessageCircle, Plus } from 'lucide-react-native';
+import { Check, ChevronDown, ChevronRight, ChevronUp, MessageCircle, Phone, Plus } from 'lucide-react-native';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { Text } from './Text';
@@ -52,9 +52,16 @@ interface Props {
     hasLoggedExpense: boolean;
     /** Opens the same add-transaction sheet as the dashboard + button. */
     onLogExpense: () => void;
+    /**
+     * Optional: start a Solon voice call. When provided, an EXTRA "Talk to Solon"
+     * nudge row renders below the three wins. It is intentionally NON-COUNTING —
+     * it never affects the 3-win progress or retirement math — it just surfaces
+     * the differentiator (Solon voice, ~1% discovery) to the activation cohort.
+     */
+    onCallSolon?: () => void;
 }
 
-export function FirstWinsCard({ userId, hasLoggedExpense, onLogExpense }: Props) {
+export function FirstWinsCard({ userId, hasLoggedExpense, onLogExpense, onCallSolon }: Props) {
     const [ready, setReady] = useState(false);
     const [show, setShow] = useState(false);
     const [readDone, setReadDone] = useState(false);
@@ -214,6 +221,16 @@ export function FirstWinsCard({ userId, hasLoggedExpense, onLogExpense }: Props)
                         label={translateUiString('Log your first expense')}
                         onPress={onExpensePress}
                     />
+                    {/* NON-COUNTING extra nudge — surfaces the Solon voice call to
+                        the activation cohort without touching the 3-win math. */}
+                    {onCallSolon ? (
+                        <WinRow
+                            done={false}
+                            icon={<Phone size={14} color={COLORS.emerald} strokeWidth={2.5} />}
+                            label={translateUiString('Talk to Solon before a big buy')}
+                            onPress={onCallSolon}
+                        />
+                    ) : null}
                 </View>
             )}
         </View>

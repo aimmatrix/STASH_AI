@@ -1649,6 +1649,11 @@ export default function Chat() {
                                 has_price: result.price != null,
                                 is_pro: !!isPro,
                             });
+                            // An affordability check is a core activation action
+                            // (the anti-impulse wedge). Mark it so affordability-
+                            // only users count as activated — the PMF activation
+                            // definition. No-ops if already activated.
+                            void markActivatedOnce('affordability_check');
 
                             // Fetch product suggestions when: there's an item_query,
                             // verdict is red, or price is null (open-ended browse).
