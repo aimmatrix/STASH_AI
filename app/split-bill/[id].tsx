@@ -16,7 +16,7 @@ import {
     XCircle,
 } from 'lucide-react-native';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, Platform, RefreshControl, ScrollView, Share, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Alert, Linking, Platform, RefreshControl, ScrollView, Share, StyleSheet, View } from 'react-native';
 import { Pressable } from '../../components/Pressable';
 import { Text } from '../../components/Text';
 import * as Clipboard from 'expo-clipboard';
@@ -26,10 +26,13 @@ import { useSplitBills, useSplitBillClaims } from '../../hooks/useSplitBills';
 import {
     finalizeSplitBill,
     formatSplitAmount,
+    getProofSignedUrl,
     markParticipantPaid,
     payParticipantViaBank,
+    pickProofScreenshot,
     SplitBill,
     SplitBillParticipant,
+    submitSplitProof,
 } from '../../lib/splitBill';
 import { computeSplit, type SplitLineItem } from '../../lib/splitMath';
 import { track } from '../../lib/analytics';
@@ -299,6 +302,9 @@ export default function SplitBillDetailScreen() {
                                 paid_at: null,
                                 payment_method: null,
                                 payment_reference: null,
+                                proof_status: 'none',
+                                proof_url: null,
+                                settle_rail: null,
                             })
                             .eq('id', p.id);
                         // If the bill auto-completed when this row was marked
@@ -393,15 +399,18 @@ export default function SplitBillDetailScreen() {
     }, [bill]);
 
     const handleSettlePaid = useCallback(async (rail: SettleMethod['kind'], proof?: { uri: string; mime: string }) => {
-        // proof handled in Task 7
         const p = settleTarget;
         if (!p || !bill) return;
         setSettleSubmitting(true);
         try {
-            const ref = p.payment_reference ?? paymentReference(bill.id, p.id);
-            await supabase.from('split_bill_participants')
-                .update({ settle_rail: rail, payment_reference: ref, proof_status: 'submitted' })
-                .eq('id', p.id);
+            if (proof) {
+                await submitSplitProof({ billId: bill.id, participantId: p.id, image: proof, settleRail: rail });
+            } else {
+                const ref = p.payment_reference ?? paymentReference(bill.id, p.id);
+                await supabase.from('split_bill_participants')
+                    .update({ settle_rail: rail, payment_reference: ref, proof_status: 'submitted' })
+                    .eq('id', p.id);
+            }
             settleSheetRef.current?.close();
             setSettleTarget(null);
             setCreditorMethods([]);
@@ -706,6 +715,19 @@ export default function SplitBillDetailScreen() {
                                             ? <ActivityIndicator size="small" color={C.text} />
                                             : <Text style={styles.actionBtnUndoText}>Mark as unpaid</Text>}
                                     </Pressable>
+                                    {!!p.proof_url && (
+                                        <Pressable
+                                            style={styles.actionBtn}
+                                            onPress={async () => {
+                                                const u = await getProofSignedUrl(p.proof_url!);
+                                                if (u) Linking.openURL(u);
+                                            }}
+                                            accessibilityRole="button"
+                                            accessibilityLabel={`View payment proof from ${displayName}`}
+                                        >
+                                            <Text style={styles.actionBtnText}>View proof</Text>
+                                        </Pressable>
+                                    )}
                                 </View>
                             )}
                         </View>
@@ -719,6 +741,7 @@ export default function SplitBillDetailScreen() {
                 currency={settleTarget?.currency_code ?? ''}
                 reference={settleTarget && bill ? (settleTarget.payment_reference ?? paymentReference(bill.id, settleTarget.id)) : ''}
                 onPaid={handleSettlePaid}
+                onPickProof={pickProofScreenshot}
                 submitting={settleSubmitting}
             />
         </SafeAreaView>

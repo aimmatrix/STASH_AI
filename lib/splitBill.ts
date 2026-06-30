@@ -5,6 +5,8 @@
 
 import * as Linking from 'expo-linking';
 import * as WebBrowser from 'expo-web-browser';
+import * as FileSystem from 'expo-file-system/legacy';
+import { pickChatImage } from './chatAttachments';
 import {
     FunctionsFetchError,
     FunctionsHttpError,
@@ -382,4 +384,42 @@ export function formatSplitAmount(amount: number, currency: string): string {
     return new Intl.NumberFormat('en-GB', {
         style: 'currency', currency: currency || 'GBP',
     }).format(amount);
+}
+
+// ── Proof of payment — upload a confirmation screenshot + best-effort OCR ──────
+const PROOF_BUCKET = 'split-bill-proofs';
+const MAX_PROOF_B64_CHARS = 7_000_000;
+const PROOF_MIME_EXT: Record<string, string> = { 'image/jpeg': 'jpg', 'image/jpg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/heic': 'heic', 'image/heif': 'heif' };
+function proofBase64ToBytes(b64: string): Uint8Array {
+    const binary = globalThis.atob(b64);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    return bytes;
+}
+export async function pickProofScreenshot(): Promise<{ uri: string; mime: string } | null> {
+    const picked = await pickChatImage();
+    if (!picked) return null;
+    return { uri: picked.uri, mime: picked.mime ?? 'image/jpeg' };
+}
+export async function submitSplitProof(input: {
+    billId: string; participantId: string; image: { uri: string; mime: string }; settleRail?: SettleRail;
+}): Promise<{ proofStatus: ProofStatus; paid: boolean }> {
+    const { billId, participantId, image, settleRail } = input;
+    const b64 = await FileSystem.readAsStringAsync(image.uri, { encoding: FileSystem.EncodingType.Base64 });
+    if (!b64) throw new EdgeFunctionError({ fn: 'submitSplitProof', message: 'Could not read the screenshot.' });
+    if (b64.length > MAX_PROOF_B64_CHARS) throw new EdgeFunctionError({ fn: 'submitSplitProof', message: 'Screenshot too large (max ~5MB).' });
+    const mime = (image.mime || 'image/jpeg').toLowerCase();
+    const ext = PROOF_MIME_EXT[mime] ?? 'jpg';
+    const key = `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+    const proofPath = `${billId}/${participantId}/${key}.${ext}`;
+    const { error: upErr } = await supabase.storage.from(PROOF_BUCKET).upload(proofPath, proofBase64ToBytes(b64), { contentType: mime, upsert: false });
+    if (upErr) throw new EdgeFunctionError({ fn: 'submitSplitProof', message: upErr.message || 'Upload failed' });
+    const res = await invoke<{ ok: boolean; proofStatus: ProofStatus; paid: boolean }>('splitbill-submit-proof',
+        { participantId, proofPath, imageBase64: b64, mimeType: mime, settleRail: settleRail ?? 'bank' });
+    return { proofStatus: res.proofStatus, paid: res.paid };
+}
+export async function getProofSignedUrl(proofPath: string): Promise<string | null> {
+    if (!proofPath) return null;
+    const { data, error } = await supabase.storage.from(PROOF_BUCKET).createSignedUrl(proofPath, 3600);
+    return error || !data?.signedUrl ? null : data.signedUrl;
 }
