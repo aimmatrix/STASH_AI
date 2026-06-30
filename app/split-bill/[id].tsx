@@ -38,7 +38,7 @@ import { supabase } from '../../lib/supabase';
 import { resolveDisplayName } from '../../lib/userDisplay';
 import { SettleUpSheet, type SettleUpSheetRef, type SettleMethod } from '../../components/SettleUpSheet';
 import { paymentReference } from '../../lib/settleRails';
-import { fetchCreditorMethods } from '../../lib/paymentHandles';
+import { fetchCreditorMethods, type RevealedMethod } from '../../lib/paymentHandles';
 
 const C = {
     bg: '#111827', surface: '#1F2937', border: '#374151',
@@ -53,7 +53,7 @@ export default function SplitBillDetailScreen() {
     const [actingId, setActingId] = useState<string | null>(null);
     const settleSheetRef = useRef<SettleUpSheetRef>(null);
     const [settleTarget, setSettleTarget] = useState<SplitBillParticipant | null>(null);
-    const [creditorMethods, setCreditorMethods] = useState<SettleMethod[]>([]);
+    const [creditorMethods, setCreditorMethods] = useState<RevealedMethod[]>([]);
     const [settleSubmitting, setSettleSubmitting] = useState(false);
 
     useEffect(() => {
@@ -387,7 +387,7 @@ export default function SplitBillDetailScreen() {
         setSettleTarget(p);
         try {
             const methods = await fetchCreditorMethods(bill.creator_id, bill.invite_code, p.id);
-            setCreditorMethods(methods as unknown as SettleMethod[]);
+            setCreditorMethods(methods);
         } catch { setCreditorMethods([]); }
         settleSheetRef.current?.open();
     }, [bill]);
@@ -403,6 +403,8 @@ export default function SplitBillDetailScreen() {
                 .update({ settle_rail: rail, payment_reference: ref, proof_status: 'submitted' })
                 .eq('id', p.id);
             settleSheetRef.current?.close();
+            setSettleTarget(null);
+            setCreditorMethods([]);
             await refresh();
         } catch (err) { Alert.alert('Could not update', err instanceof Error ? err.message : 'Try again.'); }
         finally { setSettleSubmitting(false); }
@@ -660,16 +662,24 @@ export default function SplitBillDetailScreen() {
                             {p.status !== 'paid' && p.status !== 'declined' && !hideActions && (
                                 <View style={styles.actions}>
                                     {isMine && (
-                                        <Pressable
-                                            style={[styles.actionBtn, styles.actionBtnPrimary, isLoading && { opacity: 0.6 }]}
-                                            onPress={() => handleOpenSettle(p)}
-                                            disabled={isLoading}
-                                            accessibilityRole="button"
-                                            accessibilityLabel={`Settle up ${formatSplitAmount(p.amount_owed_local, p.currency_code)}`}
-                                        >
-                                            <Building2 size={14} color={C.bg} />
-                                            <Text style={styles.actionBtnPrimaryText}>Settle up {formatSplitAmount(p.amount_owed_local, p.currency_code)}</Text>
-                                        </Pressable>
+                                        p.proof_status === 'submitted'
+                                            ? (
+                                                <View style={styles.actionBtn} accessibilityRole="text" accessibilityLabel="Awaiting confirmation">
+                                                    <Text style={styles.actionBtnPendingText}>Awaiting confirmation</Text>
+                                                </View>
+                                            )
+                                            : (
+                                                <Pressable
+                                                    style={[styles.actionBtn, styles.actionBtnPrimary, isLoading && { opacity: 0.6 }]}
+                                                    onPress={() => handleOpenSettle(p)}
+                                                    disabled={isLoading}
+                                                    accessibilityRole="button"
+                                                    accessibilityLabel={`Settle up ${formatSplitAmount(p.amount_owed_local, p.currency_code)}`}
+                                                >
+                                                    <Building2 size={14} color={C.bg} />
+                                                    <Text style={styles.actionBtnPrimaryText}>Settle up {formatSplitAmount(p.amount_owed_local, p.currency_code)}</Text>
+                                                </Pressable>
+                                            )
                                     )}
                                     {(isMine || isCreator) && (
                                         <Pressable
@@ -702,17 +712,15 @@ export default function SplitBillDetailScreen() {
                     );
                 })}
             </ScrollView>
-            {settleTarget && bill && (
-                <SettleUpSheet
-                    ref={settleSheetRef}
-                    methods={creditorMethods}
-                    amount={settleTarget.amount_owed_local}
-                    currency={settleTarget.currency_code}
-                    reference={settleTarget.payment_reference ?? paymentReference(bill.id, settleTarget.id)}
-                    onPaid={handleSettlePaid}
-                    submitting={settleSubmitting}
-                />
-            )}
+            <SettleUpSheet
+                ref={settleSheetRef}
+                methods={creditorMethods}
+                amount={settleTarget?.amount_owed_local ?? 0}
+                currency={settleTarget?.currency_code ?? ''}
+                reference={settleTarget && bill ? (settleTarget.payment_reference ?? paymentReference(bill.id, settleTarget.id)) : ''}
+                onPaid={handleSettlePaid}
+                submitting={settleSubmitting}
+            />
         </SafeAreaView>
     );
 }
@@ -950,5 +958,6 @@ const styles = StyleSheet.create({
     actionBtnPrimary: { backgroundColor: C.emerald, borderColor: C.emerald },
     actionBtnPrimaryText: { color: C.bg, fontSize: 13, fontWeight: '600' },
     actionBtnText: { color: C.text, fontSize: 13, fontWeight: '500' },
+    actionBtnPendingText: { color: C.muted, fontSize: 13, fontWeight: '500' },
     actionBtnUndoText: { color: C.amber, fontSize: 13, fontWeight: '500' },
 });

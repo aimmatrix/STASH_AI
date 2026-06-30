@@ -1,6 +1,6 @@
 // components/SettleUpSheet.tsx — slide-up settle sheet (plain BottomSheet).
 import BottomSheet, { BottomSheetBackdrop, BottomSheetBackdropProps, BottomSheetScrollView } from '@gorhom/bottom-sheet';
-import { Banknote, Check, Copy, ExternalLink } from 'lucide-react-native';
+import { Banknote, Camera, Check, Copy, ExternalLink } from 'lucide-react-native';
 import React, { forwardRef, useCallback, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, StyleSheet, View } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
@@ -108,7 +108,7 @@ export const SettleUpSheet = forwardRef<SettleUpSheetRef, Props>(function Settle
                 ))}
                 {onPickProof && (
                     <Pressable onPress={pickProof} style={({ pressed }) => [styles.proofRow, pressed && styles.pressed]} accessibilityRole="button" accessibilityLabel="Add a payment screenshot (optional)">
-                        <Copy size={16} color={C.muted} />
+                        <Camera size={16} color={C.muted} />
                         <Text style={styles.proofText}>{proof ? 'Screenshot added ✓' : 'Add screenshot (optional)'}</Text>
                     </Pressable>
                 )}
