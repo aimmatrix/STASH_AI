@@ -36,11 +36,12 @@ export const PRO_FEATURES: ProFeature[] = [
   { key: 'tax', title: 'AI tax assistant', blurb: 'Multi-region + UK tax chat, follow-ups and scenarios (the calculator stays free).', icon: 'Receipt', category: 'planning' },
   { key: 'netWorth', title: 'Net worth dashboard', blurb: 'Track your total wealth across every account.', icon: 'TrendingUp', category: 'planning' },
   { key: 'cashflow', title: 'Cashflow forecast', blurb: 'See your pay-cycle future before it happens.', icon: 'Activity', category: 'planning' },
-  { key: 'simulator', title: 'Time-travel simulator', blurb: 'Model any “what if?” on your money.', icon: 'Wand2', category: 'planning' },
+  { key: 'simulator', title: 'Time-travel simulator', blurb: 'Model any "what if?" on your money.', icon: 'Wand2', category: 'planning' },
   { key: 'debtPlanner', title: 'AI debt planner', blurb: 'Snowball / avalanche payoff strategy and projected debt-free date.', icon: 'TrendingDown', category: 'planning' },
   // 'obligations' intentionally removed — adding bills is now FREE (Feature I).
   // The AI subscription audit (audit tab) stays Pro.
   { key: 'splitBills', title: 'Split bills', blurb: 'Split and settle expenses with friends.', icon: 'Users', category: 'social' },
+  { key: 'scanReceipt', title: 'Receipt scan for splits', blurb: 'Snap the receipt — AI itemises it and splits who-had-what for you.', icon: 'ReceiptText', category: 'ai' },
   { key: 'sharedGoals', title: 'Shared goals + sub-goals', blurb: 'Save together, with group chat and milestone sub-goals.', icon: 'Target', category: 'social' },
   { key: 'scanReceipts', title: 'Screenshot scan', blurb: 'Snap your bank app — AI logs every transaction for you.', icon: 'Camera', category: 'ai' },
   { key: 'insights', title: 'Live AI insights & audits', blurb: 'Monthly audits, reports and subscription audits, on demand.', icon: 'ScanLine', category: 'ai' },
@@ -62,7 +63,8 @@ export const FREE_VS_PRO: { label: string; free: string; pro: string }[] = [
   { label: 'Time-travel simulator', free: '—', pro: '✓' },
   { label: 'AI debt planner', free: 'Basic tracking', pro: 'AI strategy' },
   { label: 'Bills & obligations', free: '✓', pro: '✓' },
-  { label: 'Split bills', free: 'Join only', pro: 'Create & manage' },
+  { label: 'Split bills (create + settle)', free: '✓', pro: '✓' },
+  { label: 'Scan receipt → AI splits it', free: '—', pro: '✓' },
   { label: 'Shared goals + sub-goals', free: '—', pro: '✓' },
   { label: 'Group chat history', free: 'Last 50', pro: 'Unlimited' },
   { label: 'CSV / PDF export', free: '—', pro: '✓' },
@@ -73,8 +75,9 @@ export const FREE_VS_PRO: { label: string; free: string; pro: string }[] = [
 export const GATE_COPY: Record<string, { title: string; description: string }> = {
   netWorth: { title: 'Net Worth', description: 'Track your total wealth across every account and watch it grow — with Stash Pro.' },
   cashflow: { title: 'Cashflow Forecast', description: 'See your pay-cycle future before it happens — with Stash Pro.' },
-  simulator: { title: 'Time-Travel Simulator', description: 'Model any “what if?” on your money — with Stash Pro.' },
-  splitBills: { title: 'Split Bills', description: 'Create and settle split bills with friends — with Stash Pro. You can still join a bill you’re invited to.' },
+  simulator: { title: 'Time-Travel Simulator', description: 'Model any "what if?" on your money — with Stash Pro.' },
+  splitBills: { title: 'Pro splits the receipt for you', description: 'Splitting and settling bills is free. Go Pro to snap a receipt and let the AI itemise it — who had what, with tax and service shared fairly.' },
+  scanReceipt: { title: 'Scan the receipt', description: 'Snap a receipt and let the AI split it line-by-line — who had what, tax and service shared fairly — with Stash Pro. Creating and settling a split bill is free.' },
   tax: { title: 'AI Tax Assistant', description: 'Ask follow-up tax questions and run scenarios — with Stash Pro. The tax calculator stays free.' },
   // 'obligations' gate removed — bills & subscriptions are now free (Feature I).
   debtPlanner: { title: 'AI Debt Planner', description: 'Optimize payoff with snowball / avalanche strategy and a projected debt-free date — with Stash Pro.' },

@@ -36,19 +36,14 @@ export default function SplitBillsListScreen() {
     const [viewerId, setViewerId] = useState<string | null>(null);
     const [joinCode, setJoinCode] = useState('');
 
-    // Creating a split bill is Pro. Free users can still view bills they're in
-    // and join via invite code; the create entry points route to the paywall.
+    // Creating and settling a split bill is FREE. Only the AI receipt-scan is Pro.
     const handleCreatePress = () => {
-        if (!viewerIsPro) {
-            openPaywall('splitBills');
-            return;
-        }
         router.push('/split-bill/create');
     };
 
     const handleScanPress = () => {
         if (!viewerIsPro) {
-            openPaywall('splitBills');
+            openPaywall('scanReceipt');
             return;
         }
         router.push('/split-bill/scan' as any);
@@ -142,11 +137,10 @@ export default function SplitBillsListScreen() {
                         onPress={handleCreatePress}
                         hitSlop={12}
                         accessibilityRole="button"
-                        accessibilityLabel={viewerIsPro ? 'Create split bill' : 'Create split bill (Stash Pro)'}
+                        accessibilityLabel="Create split bill"
                         style={styles.headerCreate}
                     >
                         <Plus size={24} color={C.emerald} />
-                        {!viewerIsPro && <Crown size={13} color="#FBBF24" fill="#FBBF24" />}
                     </Pressable>
                 </View>
             </View>
@@ -200,11 +194,9 @@ export default function SplitBillsListScreen() {
                                 onPress={handleCreatePress}
                                 style={styles.emptyBtn}
                                 accessibilityRole="button"
-                                accessibilityLabel={viewerIsPro ? 'Create your first split bill' : 'Create your first split bill (Stash Pro)'}
+                                accessibilityLabel="Create your first split bill"
                             >
-                                {!viewerIsPro && <Crown size={15} color={C.bg} fill={C.bg} />}
                                 <Text style={styles.emptyBtnText}>Create your first split bill</Text>
-                                {!viewerIsPro && <Text style={styles.emptyBtnPro}>Pro</Text>}
                             </Pressable>
                             <Pressable
                                 onPress={handleScanPress}

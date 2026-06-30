@@ -597,7 +597,7 @@ export default function ScanReceiptScreen() {
                     <Text style={styles.headerTitle}>{translateUiString('Scan a receipt')}</Text>
                     <View style={{ width: 24 }} />
                 </View>
-                <ProGate featureKey="splitBills" />
+                <ProGate featureKey="scanReceipt" />
             </SafeAreaView>
         );
     }

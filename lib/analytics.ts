@@ -310,10 +310,14 @@ export const Analytics = {
     track('budget_rebalance_dismissed', p),
 
   // Receipt scan → split bill (Feature C) — added 2026-06-21.
+  // `splitBillCreated` fires on successful manual/even/itemised split bill creation
+  // from the create screen (not the receipt-scan flow).
   // `receiptScanned` fires after the AI returns parsed items (capture step).
   // `splitItemsCreated` fires when the user confirms the item list (review step).
   // `splitClaimMade` fires each time a participant claims an item (claim step).
   // `splitFinalized` fires on successful split bill creation (confirm step).
+  splitBillCreated: (p: { participant_count: number; even_split: boolean; direction: string }) =>
+    track('split_bill_created', p),
   receiptScanned: (p: { items: number }) =>
     track('receipt_scanned', p),
   splitItemsCreated: (p: { count: number }) =>

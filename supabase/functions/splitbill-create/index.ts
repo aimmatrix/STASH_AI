@@ -31,7 +31,7 @@
 import {
     AuthError,
     authErrorResponse,
-    requireProUser,
+    requireAuthenticatedUser,
 } from '../_shared/auth.ts';
 
 const ALLOWED_ORIGINS = [
@@ -283,16 +283,11 @@ Deno.serve(async (req: Request) => {
 
         let ctx;
         try {
-            ctx = await requireProUser(req);
+            // Basic split-bill creation (equal + manual + itemised) is FREE.
+            // The Pro wall lives only at the AI receipt-scan step
+            // (gemini-proxy `scan_receipt_items`). Settle-up is free too.
+            ctx = await requireAuthenticatedUser(req);
         } catch (err) {
-            if (err instanceof AuthError && err.status === 402) {
-                return jsonError(
-                    402,
-                    'This is a Pro feature. Upgrade to Stash Pro to create split bills.',
-                    'pro_required',
-                    cors,
-                );
-            }
             if (err instanceof AuthError) {
                 return jsonError(err.status, err.message, 'auth_error', cors);
             }
