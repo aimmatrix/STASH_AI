@@ -11,10 +11,12 @@ import {
     FunctionsRelayError,
 } from '@supabase/supabase-js';
 import { supabase } from './supabase';
+import type { SettleRail } from './settleRails';
 
 export type SplitBillStatus = 'open' | 'completed' | 'cancelled';
 export type ParticipantStatus = 'pending' | 'accepted' | 'declined' | 'paid';
 export type PaymentMethod = 'pis' | 'cash';
+export type ProofStatus = 'none' | 'submitted' | 'verified' | 'rejected';
 /**
  * Direction of the bill:
  *  * 'owed_to_me' — creator paid up-front; participants owe the creator
@@ -74,6 +76,9 @@ export interface SplitBillParticipant {
      * Always `1` when same-currency or before accept.
      */
     fx_rate_locked: number;
+    settle_rail: SettleRail | 'cash' | null;
+    proof_url: string | null;
+    proof_status: ProofStatus;
 }
 
 /**

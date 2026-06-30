@@ -15,7 +15,7 @@ import {
     Trash2,
     XCircle,
 } from 'lucide-react-native';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Platform, RefreshControl, ScrollView, Share, StyleSheet, View } from 'react-native';
 import { Pressable } from '../../components/Pressable';
 import { Text } from '../../components/Text';
@@ -36,6 +36,9 @@ import { track } from '../../lib/analytics';
 import { translateUiString } from '../../lib/i18n/translationStore';
 import { supabase } from '../../lib/supabase';
 import { resolveDisplayName } from '../../lib/userDisplay';
+import { SettleUpSheet, type SettleUpSheetRef, type SettleMethod } from '../../components/SettleUpSheet';
+import { paymentReference } from '../../lib/settleRails';
+import { fetchCreditorMethods } from '../../lib/paymentHandles';
 
 const C = {
     bg: '#111827', surface: '#1F2937', border: '#374151',
@@ -48,6 +51,10 @@ export default function SplitBillDetailScreen() {
     const { bills, participantsByBill, loading, refreshing, refresh } = useSplitBills();
     const [viewerId, setViewerId] = useState<string | null>(null);
     const [actingId, setActingId] = useState<string | null>(null);
+    const settleSheetRef = useRef<SettleUpSheetRef>(null);
+    const [settleTarget, setSettleTarget] = useState<SplitBillParticipant | null>(null);
+    const [creditorMethods, setCreditorMethods] = useState<SettleMethod[]>([]);
+    const [settleSubmitting, setSettleSubmitting] = useState(false);
 
     useEffect(() => {
         supabase.auth.getUser().then(({ data: { user } }) => setViewerId(user?.id ?? null));
@@ -356,6 +363,7 @@ export default function SplitBillDetailScreen() {
         );
     };
 
+    // dormant: PIS Approach C
     const handlePayViaBank = async (p: SplitBillParticipant) => {
         setActingId(p.id);
         try {
@@ -373,6 +381,32 @@ export default function SplitBillDetailScreen() {
             setActingId(null);
         }
     };
+
+    const handleOpenSettle = useCallback(async (p: SplitBillParticipant) => {
+        if (!bill) return;
+        setSettleTarget(p);
+        try {
+            const methods = await fetchCreditorMethods(bill.creator_id, bill.invite_code, p.id);
+            setCreditorMethods(methods as unknown as SettleMethod[]);
+        } catch { setCreditorMethods([]); }
+        settleSheetRef.current?.open();
+    }, [bill]);
+
+    const handleSettlePaid = useCallback(async (rail: SettleMethod['kind'], proof?: { uri: string; mime: string }) => {
+        // proof handled in Task 7
+        const p = settleTarget;
+        if (!p || !bill) return;
+        setSettleSubmitting(true);
+        try {
+            const ref = p.payment_reference ?? paymentReference(bill.id, p.id);
+            await supabase.from('split_bill_participants')
+                .update({ settle_rail: rail, payment_reference: ref, proof_status: 'submitted' })
+                .eq('id', p.id);
+            settleSheetRef.current?.close();
+            await refresh();
+        } catch (err) { Alert.alert('Could not update', err instanceof Error ? err.message : 'Try again.'); }
+        finally { setSettleSubmitting(false); }
+    }, [settleTarget, bill, refresh]);
 
     const runFinalize = useCallback(async () => {
         if (!bill) return;
@@ -625,20 +659,16 @@ export default function SplitBillDetailScreen() {
 
                             {p.status !== 'paid' && p.status !== 'declined' && !hideActions && (
                                 <View style={styles.actions}>
-                                    {(isMine || isCreator) && bill.payee_bank_account_id && isMine && (
+                                    {isMine && (
                                         <Pressable
                                             style={[styles.actionBtn, styles.actionBtnPrimary, isLoading && { opacity: 0.6 }]}
-                                            onPress={() => handlePayViaBank(p)}
+                                            onPress={() => handleOpenSettle(p)}
                                             disabled={isLoading}
+                                            accessibilityRole="button"
+                                            accessibilityLabel={`Settle up ${formatSplitAmount(p.amount_owed_local, p.currency_code)}`}
                                         >
-                                            {isLoading ? (
-                                                <ActivityIndicator size="small" color={C.bg} />
-                                            ) : (
-                                                <>
-                                                    <Building2 size={14} color={C.bg} />
-                                                    <Text style={styles.actionBtnPrimaryText}>Pay via bank</Text>
-                                                </>
-                                            )}
+                                            <Building2 size={14} color={C.bg} />
+                                            <Text style={styles.actionBtnPrimaryText}>Settle up {formatSplitAmount(p.amount_owed_local, p.currency_code)}</Text>
                                         </Pressable>
                                     )}
                                     {(isMine || isCreator) && (
@@ -672,6 +702,17 @@ export default function SplitBillDetailScreen() {
                     );
                 })}
             </ScrollView>
+            {settleTarget && bill && (
+                <SettleUpSheet
+                    ref={settleSheetRef}
+                    methods={creditorMethods}
+                    amount={settleTarget.amount_owed_local}
+                    currency={settleTarget.currency_code}
+                    reference={settleTarget.payment_reference ?? paymentReference(bill.id, settleTarget.id)}
+                    onPaid={handleSettlePaid}
+                    submitting={settleSubmitting}
+                />
+            )}
         </SafeAreaView>
     );
 }
