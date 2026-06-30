@@ -30,9 +30,9 @@ import {
     markParticipantPaid,
     payParticipantViaBank,
     pickProofScreenshot,
+    settleParticipant,
     SplitBill,
     SplitBillParticipant,
-    submitSplitProof,
 } from '../../lib/splitBill';
 import { computeSplit, type SplitLineItem } from '../../lib/splitMath';
 import { track } from '../../lib/analytics';
@@ -299,6 +299,7 @@ export default function SplitBillDetailScreen() {
                             .update({
                                 status: 'pending',
                                 amount_paid: 0,
+                                amount_paid_local: 0,
                                 paid_at: null,
                                 payment_method: null,
                                 payment_reference: null,
@@ -403,14 +404,11 @@ export default function SplitBillDetailScreen() {
         if (!p || !bill) return;
         setSettleSubmitting(true);
         try {
-            if (proof) {
-                await submitSplitProof({ billId: bill.id, participantId: p.id, image: proof, settleRail: rail });
-            } else {
-                const ref = p.payment_reference ?? paymentReference(bill.id, p.id);
-                await supabase.from('split_bill_participants')
-                    .update({ settle_rail: rail, payment_reference: ref, proof_status: 'submitted' })
-                    .eq('id', p.id);
-            }
+            // Always go through the service-role edge fn — a direct client
+            // update on split_bill_participants is creator-only via RLS, so a
+            // debtor settling their own row would silently no-op.
+            const ref = p.payment_reference ?? paymentReference(bill.id, p.id);
+            await settleParticipant({ billId: bill.id, participantId: p.id, reference: ref, settleRail: rail, image: proof });
             settleSheetRef.current?.close();
             setSettleTarget(null);
             setCreditorMethods([]);

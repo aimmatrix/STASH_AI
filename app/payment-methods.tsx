@@ -135,7 +135,11 @@ export default function PaymentMethodsScreen() {
                             <>
                                 <Text style={styles.label}>Country</Text>
                                 <View style={styles.countryRow}>
-                                    {COUNTRIES.map((c) => (
+                                    {/* CA has no bank-field template yet (falls back to IBAN, which rejects
+                                        valid Canadian accounts), so hide it from the bank form for now —
+                                        Canadian users can still settle via the link rails (PayPal/Wise/etc.).
+                                        Follow-up: add a proper CA template (institution/transit/account). */}
+                                    {COUNTRIES.filter((c) => c.code !== 'CA').map((c) => (
                                         <Pressable key={c.code} onPress={() => setDraft({ ...draft, bankCountry: c.code, bankFields: {} })}
                                             style={[styles.countryChip, draft.bankCountry === c.code && styles.countryChipActive]}
                                             accessibilityRole="button" accessibilityState={{ selected: draft.bankCountry === c.code }}>

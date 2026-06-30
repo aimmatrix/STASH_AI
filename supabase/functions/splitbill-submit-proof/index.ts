@@ -1,9 +1,13 @@
 // supabase/functions/splitbill-submit-proof/index.ts
-// Debtor uploads a payment-confirmation screenshot (already in split-bill-proofs).
-// Records proof_url + settle_rail (proof_status='submitted'), OCRs the image for
-// amount+reference via direct Gemini REST, and on a clean match auto-marks paid
-// (same transition as splitbill-mark-paid). Money never moves through STASH.
-// Body: { participantId, proofPath, imageBase64, mimeType, settleRail? }
+// Debtor settles their share. Two shapes, both routed here (service-role) so a
+// non-creator debtor isn't blocked by the creator-only UPDATE RLS policy:
+//   * No screenshot → records settle_rail + reference, proof_status='submitted'
+//     (optimistic "awaiting confirmation"; the creditor confirms later).
+//   * With screenshot (already in split-bill-proofs) → also records proof_url,
+//     OCRs the image for amount+reference via direct Gemini REST, and on a clean
+//     match auto-marks paid (same transition as splitbill-mark-paid).
+// Money never moves through STASH.
+// Body: { participantId, reference?, settleRail?, proofPath?, imageBase64?, mimeType? }
 import { AuthError, authErrorResponse, requireAuthenticatedUser } from '../_shared/auth.ts';
 
 const ALLOWED_ORIGINS = ['https://stashai.app', 'https://www.stashai.app', 'http://localhost:8081', 'http://localhost:19006'];
@@ -65,13 +69,13 @@ Deno.serve(async (req: Request) => {
     if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
     try {
         const ctx = await requireAuthenticatedUser(req);
-        const { participantId, proofPath, imageBase64, mimeType, settleRail } = await req.json();
+        const { participantId, proofPath, imageBase64, mimeType, settleRail, reference } = await req.json();
         if (!participantId || typeof participantId !== 'string') throw new AuthError(400, 'participantId required');
-        if (!proofPath || typeof proofPath !== 'string') throw new AuthError(400, 'proofPath required');
         const rail = settleRail && VALID_RAILS.has(settleRail) ? settleRail : 'bank';
+        const ref = typeof reference === 'string' && reference.trim() ? reference.trim() : null;
         const mime = (mimeType ?? '').toLowerCase().trim();
         const b64 = typeof imageBase64 === 'string' ? imageBase64.replace(/^data:[^;]+;base64,/, '').trim() : '';
-        const haveImage = ALLOWED_MIME.has(mime) && !!b64 && b64.length <= MAX_IMAGE_B64_CHARS;
+        const haveImage = !!proofPath && ALLOWED_MIME.has(mime) && !!b64 && b64.length <= MAX_IMAGE_B64_CHARS;
 
         const { data: row, error: fetchErr } = await ctx.serviceClient
             .from('split_bill_participants')
@@ -86,22 +90,37 @@ Deno.serve(async (req: Request) => {
         if (!isCreator && !isParticipant) throw new AuthError(403, 'Not authorised');
 
         if (row.status === 'paid') {
-            await ctx.serviceClient.from('split_bill_participants')
-                .update({ proof_url: proofPath, settle_rail: rail }).eq('id', participantId).is('proof_url', null);
+            // Idempotent: persist proof_url (only if we have one and the row
+            // lacks one), the rail, and backfill the reference if missing.
+            const paidRec: Record<string, unknown> = { settle_rail: rail };
+            if (proofPath) paidRec.proof_url = proofPath;
+            if (ref && !(row as any).payment_reference) paidRec.payment_reference = ref;
+            const q = ctx.serviceClient.from('split_bill_participants').update(paidRec).eq('id', participantId);
+            // Only avoid clobbering an existing proof when we're actually setting one.
+            await (proofPath ? q.is('proof_url', null) : q);
             return new Response(JSON.stringify({ ok: true, proofStatus: 'verified', paid: true, alreadyPaid: true }), { status: 200, headers: { ...cors, 'Content-Type': 'application/json' } });
         }
 
-        const { error: proofErr } = await ctx.serviceClient.from('split_bill_participants')
-            .update({ proof_url: proofPath, proof_status: 'submitted', settle_rail: rail }).eq('id', participantId);
+        // Always record the optimistic "submitted" state. Build the update
+        // dynamically so a no-image settle still persists rail + reference.
+        const rec: Record<string, unknown> = { proof_status: 'submitted', settle_rail: rail };
+        if (proofPath) rec.proof_url = proofPath;
+        if (ref && !(row as any).payment_reference) rec.payment_reference = ref;
+        const { error: proofErr } = await ctx.serviceClient.from('split_bill_participants').update(rec).eq('id', participantId);
         if (proofErr) throw new AuthError(500, `Could not record proof: ${proofErr.message}`);
 
+        // No screenshot → leave it awaiting-confirmation; the creditor confirms later.
+        if (!haveImage) {
+            return new Response(JSON.stringify({ ok: true, proofStatus: 'submitted', paid: false }), { status: 200, headers: { ...cors, 'Content-Type': 'application/json' } });
+        }
+
         let verified = false;
-        if (haveImage) {
+        {
             const ocr = await ocrPaymentScreenshot(b64, mime);
             const owedLocal = Number((row as any).amount_owed_local ?? row.amount_owed);
             const tol = Math.max(AMOUNT_TOLERANCE_ABS, owedLocal * AMOUNT_TOLERANCE_RATIO);
             const amountOk = ocr.amount !== null && Math.abs(ocr.amount - owedLocal) <= tol;
-            const expectedRef = normRef((row as any).payment_reference);
+            const expectedRef = normRef((row as any).payment_reference ?? ref);
             const refOk = expectedRef ? normRef(ocr.reference) === expectedRef : true;
             verified = amountOk && refOk;
         }

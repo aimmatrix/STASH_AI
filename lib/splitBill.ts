@@ -401,21 +401,33 @@ export async function pickProofScreenshot(): Promise<{ uri: string; mime: string
     if (!picked) return null;
     return { uri: picked.uri, mime: picked.mime ?? 'image/jpeg' };
 }
-export async function submitSplitProof(input: {
-    billId: string; participantId: string; image: { uri: string; mime: string }; settleRail?: SettleRail;
+/**
+ * Settle a participant's share — the single client entry point for "I've paid".
+ * Routes BOTH the no-screenshot and with-screenshot cases through the
+ * service-role edge fn `splitbill-submit-proof`. A direct client update is NOT
+ * usable here: split_bill_participants only has a creator-only UPDATE RLS
+ * policy, so a debtor (non-creator) settling their own row would silently match
+ * zero rows. The edge fn persists the reference so the creditor can reconcile.
+ */
+export async function settleParticipant(input: {
+    billId: string; participantId: string; reference: string; settleRail?: SettleRail; image?: { uri: string; mime: string };
 }): Promise<{ proofStatus: ProofStatus; paid: boolean }> {
-    const { billId, participantId, image, settleRail } = input;
-    const b64 = await FileSystem.readAsStringAsync(image.uri, { encoding: FileSystem.EncodingType.Base64 });
-    if (!b64) throw new EdgeFunctionError({ fn: 'submitSplitProof', message: 'Could not read the screenshot.' });
-    if (b64.length > MAX_PROOF_B64_CHARS) throw new EdgeFunctionError({ fn: 'submitSplitProof', message: 'Screenshot too large (max ~5MB).' });
-    const mime = (image.mime || 'image/jpeg').toLowerCase();
-    const ext = PROOF_MIME_EXT[mime] ?? 'jpg';
-    const key = `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
-    const proofPath = `${billId}/${participantId}/${key}.${ext}`;
-    const { error: upErr } = await supabase.storage.from(PROOF_BUCKET).upload(proofPath, proofBase64ToBytes(b64), { contentType: mime, upsert: false });
-    if (upErr) throw new EdgeFunctionError({ fn: 'submitSplitProof', message: upErr.message || 'Upload failed' });
+    const { billId, participantId, reference, settleRail, image } = input;
+    let proofPath: string | undefined; let imageBase64: string | undefined; let mimeType: string | undefined;
+    if (image) {
+        const b64 = await FileSystem.readAsStringAsync(image.uri, { encoding: FileSystem.EncodingType.Base64 });
+        if (!b64) throw new EdgeFunctionError({ fn: 'settleParticipant', message: 'Could not read the screenshot.' });
+        if (b64.length > MAX_PROOF_B64_CHARS) throw new EdgeFunctionError({ fn: 'settleParticipant', message: 'Screenshot too large (max ~5MB).' });
+        mimeType = (image.mime || 'image/jpeg').toLowerCase();
+        const ext = PROOF_MIME_EXT[mimeType] ?? 'jpg';
+        const key = `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+        proofPath = `${billId}/${participantId}/${key}.${ext}`;
+        const { error: upErr } = await supabase.storage.from(PROOF_BUCKET).upload(proofPath, proofBase64ToBytes(b64), { contentType: mimeType, upsert: false });
+        if (upErr) throw new EdgeFunctionError({ fn: 'settleParticipant', message: upErr.message || 'Upload failed' });
+        imageBase64 = b64;
+    }
     const res = await invoke<{ ok: boolean; proofStatus: ProofStatus; paid: boolean }>('splitbill-submit-proof',
-        { participantId, proofPath, imageBase64: b64, mimeType: mime, settleRail: settleRail ?? 'bank' });
+        { participantId, reference, settleRail: settleRail ?? 'bank', proofPath, imageBase64, mimeType });
     return { proofStatus: res.proofStatus, paid: res.paid };
 }
 export async function getProofSignedUrl(proofPath: string): Promise<string | null> {
