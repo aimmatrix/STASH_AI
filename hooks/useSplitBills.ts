@@ -65,7 +65,7 @@ export function useSplitBills() {
         if (billIds.length > 0) {
             const { data: pData, error: pErr } = await supabase
                 .from('split_bill_participants')
-                .select('id, split_bill_id, user_id, contact_name, amount_owed, amount_paid, status, payment_method, payment_reference, paid_at, is_self, created_at, currency_code, amount_owed_local, amount_paid_local, fx_rate_locked')
+                .select('id, split_bill_id, user_id, contact_name, amount_owed, amount_paid, status, payment_method, payment_reference, paid_at, is_self, created_at, currency_code, amount_owed_local, amount_paid_local, fx_rate_locked, settle_rail, proof_url, proof_status')
                 .in('split_bill_id', billIds);
             if (pErr) {
                 console.error('[useSplitBills] participants fetch failed:', pErr);
