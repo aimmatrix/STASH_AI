@@ -237,9 +237,12 @@ BEGIN
     END IF;
 
     IF NOT v_authorised AND p_participant_id IS NOT NULL THEN
+        -- Reveal only for a CLAIMED (accepted) or paid slot — a merely invited/
+        -- pending row (even one linked to a user_id) must not leak the creditor's
+        -- details. Authenticated participants are covered by branch (A) regardless.
         IF EXISTS (SELECT 1 FROM public.split_bill_participants p
                     WHERE p.id = p_participant_id AND p.split_bill_id = v_bill_id
-                      AND (p.user_id IS NOT NULL OR p.status = 'accepted')) THEN
+                      AND p.status IN ('accepted', 'paid')) THEN
             v_authorised := true;
         END IF;
     END IF;
