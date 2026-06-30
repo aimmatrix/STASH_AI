@@ -1,0 +1,197 @@
+// app/payment-methods.tsx — "How people pay you" manager (pushed route).
+import { Stack, useRouter } from 'expo-router';
+import { ArrowLeft, Banknote, Link2, Plus, Trash2 } from 'lucide-react-native';
+import { useCallback, useEffect, useState } from 'react';
+import { ActivityIndicator, Alert, ScrollView, StyleSheet, View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { Pressable } from '../components/Pressable';
+import { Text } from '../components/Text';
+import { TextInput } from '../components/TextInput';
+import { supabase } from '../lib/supabase';
+import { countryByValue, COUNTRIES } from '../constants/Currencies';
+import { bankFieldsForCountry, validateBankFields, type SettleRail, type BankFieldKey } from '../lib/settleRails';
+import { listPaymentHandles, upsertPaymentHandle, deletePaymentHandle, type PaymentHandle } from '../lib/paymentHandles';
+
+const C = { bg: '#111827', surface: '#1F2937', border: '#374151', text: '#F9FAFB', muted: '#9CA3AF', emerald: '#10B981', rose: '#EF4444' };
+const LINK_KINDS: { kind: Exclude<SettleRail, 'bank'>; label: string; hint: string }[] = [
+    { kind: 'paypal', label: 'PayPal.Me', hint: 'paypal.me/yourname → just "yourname"' },
+    { kind: 'monzo', label: 'Monzo.me', hint: 'monzo.me/yourname → just "yourname"' },
+    { kind: 'revolut', label: 'Revolut', hint: 'revolut.me/yourname → just "yourname"' },
+    { kind: 'wise', label: 'Wise', hint: 'wise.com/pay/me/yourtag → "yourtag"' },
+    { kind: 'cashapp', label: 'Cash App', hint: 'your $cashtag, e.g. "alexc"' },
+];
+type Draft =
+    | { kind: Exclude<SettleRail, 'bank'>; label: string; handle: string; currencyCode: string }
+    | { kind: 'bank'; label: string; bankCountry: string; bankFields: Partial<Record<BankFieldKey, string>>; currencyCode: string };
+
+export default function PaymentMethodsScreen() {
+    const router = useRouter();
+    const [handles, setHandles] = useState<PaymentHandle[]>([]);
+    const [loading, setLoading] = useState(true);
+    const [defaultCountry, setDefaultCountry] = useState('GB');
+    const [draft, setDraft] = useState<Draft | null>(null);
+    const [saving, setSaving] = useState(false);
+
+    const load = useCallback(async () => {
+        setLoading(true);
+        try { setHandles(await listPaymentHandles()); } finally { setLoading(false); }
+    }, []);
+
+    useEffect(() => {
+        void load();
+        supabase.auth.getUser().then(async ({ data: { user } }) => {
+            if (!user) return;
+            const { data } = await supabase.from('profiles').select('region').eq('id', user.id).maybeSingle();
+            const iso = countryByValue(data?.region ?? '')?.code;
+            if (iso) setDefaultCountry(iso);
+        });
+    }, [load]);
+
+    const startLink = (kind: Exclude<SettleRail, 'bank'>) => setDraft({ kind, label: '', handle: '', currencyCode: '' });
+    const startBank = () => setDraft({ kind: 'bank', label: '', bankCountry: defaultCountry, bankFields: {}, currencyCode: '' });
+
+    const save = useCallback(async () => {
+        if (!draft) return;
+        if (draft.kind === 'bank') {
+            const errs = validateBankFields(draft.bankCountry, draft.bankFields);
+            const firstErr = Object.values(errs)[0];
+            if (firstErr) { Alert.alert('Check the details', firstErr); return; }
+        } else if (!draft.handle.trim()) { Alert.alert('Missing handle', 'Enter your username for this app.'); return; }
+        setSaving(true);
+        try {
+            await upsertPaymentHandle(draft.kind === 'bank'
+                ? { kind: 'bank', label: draft.label.trim() || (countryByValue(draft.bankCountry)?.value ?? 'Bank account'),
+                    handle: null, bankCountry: draft.bankCountry, bankFields: draft.bankFields, currencyCode: draft.currencyCode || null }
+                : { kind: draft.kind, label: draft.label.trim() || LINK_KINDS.find((k) => k.kind === draft.kind)!.label,
+                    handle: draft.handle.trim(), bankCountry: null, bankFields: null, currencyCode: draft.currencyCode || null });
+            setDraft(null); await load();
+        } catch (err) { Alert.alert('Could not save', err instanceof Error ? err.message : 'Try again.'); }
+        finally { setSaving(false); }
+    }, [draft, load]);
+
+    const remove = (h: PaymentHandle) => {
+        Alert.alert('Remove this method?', `Friends will no longer see "${h.label ?? h.kind}".`, [
+            { text: 'Cancel', style: 'cancel' },
+            { text: 'Remove', style: 'destructive', onPress: async () => {
+                try { await deletePaymentHandle(h.id); await load(); }
+                catch (err) { Alert.alert('Could not remove', err instanceof Error ? err.message : 'Try again.'); } } },
+        ]);
+    };
+
+    return (
+        <SafeAreaView style={styles.container} edges={['top']}>
+            <Stack.Screen options={{ headerShown: false }} />
+            <View style={styles.header}>
+                <Pressable onPress={() => { if (router.canGoBack()) router.back(); else router.replace('/(tabs)/profile'); }}
+                    hitSlop={12} accessibilityRole="button" accessibilityLabel="Back">
+                    <ArrowLeft size={24} color={C.text} />
+                </Pressable>
+                <Text style={styles.headerTitle}>How people pay you</Text>
+                <View style={{ width: 24 }} />
+            </View>
+            <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
+                <Text style={styles.intro}>Save the ways your friends can pay you back. We never move money — these just pre-fill the right app when someone settles a split bill.</Text>
+                {loading ? <ActivityIndicator color={C.emerald} style={{ marginTop: 24 }} /> : handles.map((h) => (
+                    <View key={h.id} style={styles.savedRow}>
+                        {h.kind === 'bank' ? <Banknote size={18} color={C.emerald} /> : <Link2 size={18} color={C.emerald} />}
+                        <View style={{ flex: 1 }}>
+                            <Text style={styles.savedLabel} translate={false}>{h.label ?? h.kind}</Text>
+                            <Text style={styles.savedSub} translate={false}>
+                                {h.kind === 'bank' ? `${countryByValue(h.bank_country ?? '')?.value ?? h.bank_country} bank transfer` : `${h.kind} · ${h.handle}`}
+                                {h.currency_code ? ` · ${h.currency_code}` : ''}
+                            </Text>
+                        </View>
+                        <Pressable onPress={() => remove(h)} hitSlop={10} accessibilityRole="button" accessibilityLabel={`Remove ${h.label ?? h.kind}`}>
+                            <Trash2 size={18} color={C.rose} />
+                        </Pressable>
+                    </View>
+                ))}
+                {!draft && (
+                    <View style={styles.addBlock}>
+                        <Text style={styles.addTitle}>Add a method</Text>
+                        <View style={styles.kindGrid}>
+                            {LINK_KINDS.map((k) => (
+                                <Pressable key={k.kind} onPress={() => startLink(k.kind)} style={styles.kindChip} accessibilityRole="button" accessibilityLabel={`Add ${k.label}`}>
+                                    <Link2 size={14} color={C.emerald} /><Text style={styles.kindChipText}>{k.label}</Text>
+                                </Pressable>
+                            ))}
+                            <Pressable onPress={startBank} style={styles.kindChip} accessibilityRole="button" accessibilityLabel="Add bank transfer">
+                                <Banknote size={14} color={C.emerald} /><Text style={styles.kindChipText}>Bank transfer</Text>
+                            </Pressable>
+                        </View>
+                    </View>
+                )}
+                {draft && (
+                    <View style={styles.form}>
+                        <Text style={styles.formTitle}>{draft.kind === 'bank' ? 'Bank transfer' : LINK_KINDS.find((k) => k.kind === draft.kind)!.label}</Text>
+                        <Text style={styles.label}>Label (optional)</Text>
+                        <TextInput value={draft.label} onChangeText={(t) => setDraft({ ...draft, label: t })} placeholder="e.g. UK current account" placeholderTextColor="#6B7280" style={styles.input} translate={false} />
+                        {draft.kind !== 'bank' ? (
+                            <>
+                                <Text style={styles.label}>Your {LINK_KINDS.find((k) => k.kind === draft.kind)!.label} username</Text>
+                                <TextInput value={draft.handle} onChangeText={(t) => setDraft({ ...draft, handle: t })} placeholder={LINK_KINDS.find((k) => k.kind === draft.kind)!.hint} placeholderTextColor="#6B7280" autoCapitalize="none" autoCorrect={false} style={styles.input} translate={false} />
+                            </>
+                        ) : (
+                            <>
+                                <Text style={styles.label}>Country</Text>
+                                <View style={styles.countryRow}>
+                                    {COUNTRIES.map((c) => (
+                                        <Pressable key={c.code} onPress={() => setDraft({ ...draft, bankCountry: c.code, bankFields: {} })}
+                                            style={[styles.countryChip, draft.bankCountry === c.code && styles.countryChipActive]}
+                                            accessibilityRole="button" accessibilityState={{ selected: draft.bankCountry === c.code }}>
+                                            <Text style={[styles.countryChipText, draft.bankCountry === c.code && styles.countryChipTextActive]}>{c.label}</Text>
+                                        </Pressable>
+                                    ))}
+                                </View>
+                                {bankFieldsForCountry(draft.bankCountry).map((spec) => (
+                                    <View key={spec.key}>
+                                        <Text style={styles.label}>{spec.label}</Text>
+                                        <TextInput value={draft.bankFields[spec.key] ?? ''} onChangeText={(t) => setDraft({ ...draft, bankFields: { ...draft.bankFields, [spec.key]: t } })}
+                                            placeholder={spec.placeholder} placeholderTextColor="#6B7280" keyboardType={spec.keyboardType}
+                                            autoCapitalize={spec.key === 'iban' || spec.key === 'bic' ? 'characters' : 'words'} autoCorrect={false} style={styles.input} translate={false} />
+                                    </View>
+                                ))}
+                            </>
+                        )}
+                        <View style={styles.formActions}>
+                            <Pressable onPress={() => setDraft(null)} style={styles.cancelBtn} accessibilityRole="button" accessibilityLabel="Cancel"><Text style={styles.cancelText}>Cancel</Text></Pressable>
+                            <Pressable onPress={save} disabled={saving} style={[styles.saveBtn, saving && { opacity: 0.6 }]} accessibilityRole="button" accessibilityLabel="Save method">
+                                {saving ? <ActivityIndicator color="#051310" /> : <><Plus size={16} color="#051310" /><Text style={styles.saveText}>Save method</Text></>}
+                            </Pressable>
+                        </View>
+                    </View>
+                )}
+            </ScrollView>
+        </SafeAreaView>
+    );
+}
+
+const styles = StyleSheet.create({
+    container: { flex: 1, backgroundColor: C.bg },
+    header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingVertical: 12, gap: 12, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.border },
+    headerTitle: { color: C.text, fontSize: 17, fontWeight: '600', flex: 1 },
+    body: { padding: 16, gap: 12, paddingBottom: 48 },
+    intro: { color: C.muted, fontSize: 13, lineHeight: 19 },
+    savedRow: { flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: C.surface, borderRadius: 12, padding: 14, borderWidth: 1, borderColor: C.border },
+    savedLabel: { color: C.text, fontSize: 15, fontWeight: '600' },
+    savedSub: { color: C.muted, fontSize: 12, marginTop: 2 },
+    addBlock: { marginTop: 8, gap: 10 },
+    addTitle: { color: C.muted, fontSize: 12, textTransform: 'uppercase', letterSpacing: 0.5 },
+    kindGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+    kindChip: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12, paddingVertical: 10, borderRadius: 999, borderWidth: 1, borderColor: C.border, backgroundColor: C.surface },
+    kindChipText: { color: C.text, fontSize: 13, fontWeight: '500' },
+    form: { backgroundColor: C.surface, borderRadius: 14, padding: 16, borderWidth: 1, borderColor: C.border, gap: 8, marginTop: 8 },
+    formTitle: { color: C.text, fontSize: 16, fontWeight: '700', marginBottom: 4 },
+    label: { color: C.text, fontSize: 13, fontWeight: '700', marginTop: 6 },
+    input: { backgroundColor: C.bg, borderRadius: 12, borderWidth: 1, borderColor: C.border, paddingHorizontal: 14, paddingVertical: 13, fontSize: 15, color: C.text },
+    countryRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+    countryChip: { paddingHorizontal: 10, paddingVertical: 8, borderRadius: 999, borderWidth: 1, borderColor: C.border, backgroundColor: C.bg },
+    countryChipActive: { borderColor: C.emerald, backgroundColor: 'rgba(16,185,129,0.12)' },
+    countryChipText: { color: C.muted, fontSize: 12 },
+    countryChipTextActive: { color: C.emerald, fontWeight: '700' },
+    formActions: { flexDirection: 'row', gap: 8, marginTop: 12 },
+    cancelBtn: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingVertical: 13, borderRadius: 12, borderWidth: 1, borderColor: C.border },
+    cancelText: { color: C.text, fontSize: 14, fontWeight: '600' },
+    saveBtn: { flex: 2, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingVertical: 13, borderRadius: 12, backgroundColor: C.emerald },
+    saveText: { color: '#051310', fontSize: 14, fontWeight: '800' },
+});

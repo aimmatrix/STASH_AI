@@ -1735,6 +1735,22 @@ export default function Profile() {
 
                     <Pressable
                         style={styles.siriShortcutCard}
+                        onPress={() => router.push('/payment-methods' as any)}
+                        accessible={true}
+                        accessibilityRole="button"
+                        accessibilityLabel="How people pay you back"
+                    >
+                        <Text style={styles.siriShortcutEmoji}>💳</Text>
+                        <View style={{ flex: 1 }}>
+                            <Text style={styles.siriShortcutTitle}>How people pay you</Text>
+                            <Text style={styles.siriShortcutHint}>
+                                Save your PayPal, Monzo, Revolut, Wise, Cash App or bank details so split-bill friends can settle up in one tap.
+                            </Text>
+                        </View>
+                    </Pressable>
+
+                    <Pressable
+                        style={styles.siriShortcutCard}
                         onPress={() => router.push('/transaction-rules')}
                         accessible={true}
                         accessibilityRole="button"
