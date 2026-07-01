@@ -8,7 +8,8 @@
 // versa" verification flow the user asked for).
 
 import React, { useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Alert, Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Alert, Modal, ScrollView, StyleSheet, View } from 'react-native';
+import { Pressable } from './Pressable';
 import { Text } from './Text';
 import * as Haptics from 'expo-haptics';
 import { ArrowDownLeft, ArrowUpRight, Check, ChevronRight, X } from 'lucide-react-native';
@@ -18,6 +19,8 @@ import {
     SplitBill,
     SplitBillParticipant,
     markParticipantPaid,
+    rejectParticipantProof,
+    getProofSignedUrl,
 } from '../lib/splitBill';
 import { supabase } from '../lib/supabase';
 import {
@@ -25,6 +28,10 @@ import {
     fetchRatesBillToUser,
 } from '../lib/splitBillConversion';
 import { useSplitBills } from '../hooks/useSplitBills';
+import { Analytics } from '../lib/analytics';
+import { translateUiString } from '../lib/i18n/translationStore';
+import { railDisplayName } from '../lib/settleRails';
+import * as Linking from 'expo-linking';
 
 interface Props {
     userId: string | undefined;
@@ -39,6 +46,8 @@ interface BillSummary {
     participants: SplitBillParticipant[];
     /** The signed-in user's participant row, when role==='participant'. */
     myParticipant: SplitBillParticipant | null;
+    /** Creator-only: participants awaiting proof confirmation. */
+    pendingConfirmations: number;
 }
 
 function toMinor(n: number): number {
@@ -110,14 +119,11 @@ export function SplitBillActivityCard({ userId, currencyCode }: Props) {
             const myPart = parts.find((p) => p.user_id === userId) ?? null;
             let youOweMinor = 0;
             let owesYouMinor = 0;
+            let pendingConfirmations = 0;
             if (isCreator) {
-                // Other participants who haven't yet paid → they owe me. We
-                // intentionally sum their bill-currency amounts here (not
-                // locked-local) so the creator's "owes you" total stays in
-                // a single currency dimension on the bill before being
-                // converted to the creator's display currency below.
                 for (const p of parts) {
                     if (p.user_id === userId) continue;
+                    if (p.proof_status === 'submitted' && p.status !== 'paid') pendingConfirmations++;
                     if (p.status !== 'paid' && p.status !== 'declined') {
                         owesYouMinor += Math.max(0, toMinor(p.amount_owed) - toMinor(p.amount_paid));
                     }
@@ -138,6 +144,7 @@ export function SplitBillActivityCard({ userId, currencyCode }: Props) {
                 owesYouMinor,
                 participants: parts,
                 myParticipant: myPart,
+                pendingConfirmations,
             });
         }
         return out;
@@ -216,6 +223,11 @@ export function SplitBillActivityCard({ userId, currencyCode }: Props) {
     const fxPending = summaries.length > 0 && needsFx && !fxTotalsUsable && ratesLoading;
     const fxFailed = summaries.length > 0 && needsFx && !fxTotalsUsable && !ratesLoading;
 
+    const totalPendingConfirmations = useMemo(
+        () => summaries.reduce((s, x) => s + x.pendingConfirmations, 0),
+        [summaries],
+    );
+
     if (loading && bills.length === 0) return null;
     if (summaries.length === 0) return null;
 
@@ -292,6 +304,39 @@ export function SplitBillActivityCard({ userId, currencyCode }: Props) {
         }
     };
 
+    const handleConfirmProof = async (p: SplitBillParticipant) => {
+        setMarkingPaidId(p.id);
+        try {
+            const method =
+                p.settle_rail && p.settle_rail !== 'bank' && p.settle_rail !== 'cash' ? 'pis' : 'cash';
+            await markParticipantPaid({
+                participantId: p.id,
+                method,
+                paymentReference: p.payment_reference ?? undefined,
+            });
+            Analytics.settleConfirmed();
+            await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+            refresh();
+        } catch (err: any) {
+            Alert.alert('Could not confirm', err?.message || 'Try again in a moment.');
+        } finally {
+            setMarkingPaidId(null);
+        }
+    };
+
+    const handleRejectProof = async (p: SplitBillParticipant) => {
+        setMarkingPaidId(p.id);
+        try {
+            await rejectParticipantProof(p.id);
+            Analytics.settleRejected();
+            refresh();
+        } catch (err: any) {
+            Alert.alert('Could not reject', err?.message || 'Try again in a moment.');
+        } finally {
+            setMarkingPaidId(null);
+        }
+    };
+
     return (
         <>
             <Pressable
@@ -335,6 +380,9 @@ export function SplitBillActivityCard({ userId, currencyCode }: Props) {
                 </View>
                 <Text style={styles.cardFooter}>
                     {summaries.length} active split bill{summaries.length === 1 ? '' : 's'}
+                    {totalPendingConfirmations > 0
+                        ? ` · ${totalPendingConfirmations === 1 ? translateUiString('1 pending confirmation') : `${totalPendingConfirmations} ${translateUiString('pending confirmations')}`}`
+                        : ''}
                     {needsFx && fxTotalsUsable ? ` · ≈ ${currencyCode}` : ''}
                     {fxPending ? ' · rates…' : ''}
                     {fxFailed ? ` · tap for settlement currency` : ''}
@@ -448,9 +496,20 @@ export function SplitBillActivityCard({ userId, currencyCode }: Props) {
                                           );
                                       })()}
 
+                                {selectedSummary.role === 'creator' && selectedSummary.pendingConfirmations > 0 && (
+                                    <View style={styles.pendingPill}>
+                                        <Text style={styles.pendingPillText}>
+                                            {selectedSummary.pendingConfirmations === 1
+                                                ? translateUiString('1 pending confirmation')
+                                                : `${selectedSummary.pendingConfirmations} ${translateUiString('pending confirmations')}`}
+                                        </Text>
+                                    </View>
+                                )}
+
                                 <Text style={styles.sectionLabel}>Participants</Text>
                                 {selectedSummary.participants.map((p) => {
                                     const isMe = p.user_id === userId;
+                                    const pendingProof = p.proof_status === 'submitted' && p.status !== 'paid';
                                     // Each row is shown in ITS OWN locked currency.
                                     // For pre-accept rows currency_code defaults to
                                     // bill currency and amount_owed_local === amount_owed,
@@ -484,8 +543,53 @@ export function SplitBillActivityCard({ userId, currencyCode }: Props) {
                                                     {statusLabel(p)} · Share {share.settlement}
                                                     {share.viewerHint ? ` · ${share.viewerHint}` : ''}
                                                 </Text>
+                                                {pendingProof && selectedSummary.role === 'creator' && (
+                                                    <Text style={styles.pendingClaimMeta}>
+                                                        {translateUiString("Says they've paid via")}{' '}
+                                                        {railDisplayName(p.settle_rail)}
+                                                        {p.payment_reference ? ` · ref ${p.payment_reference}` : ''}
+                                                    </Text>
+                                                )}
                                             </View>
-                                            {p.status !== 'paid' && unpaid ? (
+                                            {pendingProof && selectedSummary.role === 'creator' ? (
+                                                <View style={styles.pendingActions}>
+                                                    <Pressable
+                                                        style={styles.confirmBtn}
+                                                        disabled={markingPaidId === p.id}
+                                                        onPress={() => handleConfirmProof(p)}
+                                                        accessibilityRole="button"
+                                                        accessibilityLabel={translateUiString('Confirm')}
+                                                    >
+                                                        {markingPaidId === p.id ? (
+                                                            <ActivityIndicator color="#000" size="small" />
+                                                        ) : (
+                                                            <Text style={styles.confirmBtnText}>{translateUiString('Confirm')}</Text>
+                                                        )}
+                                                    </Pressable>
+                                                    {!!p.proof_url && (
+                                                        <Pressable
+                                                            style={styles.linkBtn}
+                                                            onPress={async () => {
+                                                                const u = await getProofSignedUrl(p.proof_url!);
+                                                                if (u) Linking.openURL(u);
+                                                            }}
+                                                            accessibilityRole="button"
+                                                            accessibilityLabel={translateUiString('View screenshot')}
+                                                        >
+                                                            <Text style={styles.linkBtnText}>{translateUiString('View screenshot')}</Text>
+                                                        </Pressable>
+                                                    )}
+                                                    <Pressable
+                                                        style={styles.linkBtn}
+                                                        disabled={markingPaidId === p.id}
+                                                        onPress={() => handleRejectProof(p)}
+                                                        accessibilityRole="button"
+                                                        accessibilityLabel={translateUiString('Not received')}
+                                                    >
+                                                        <Text style={styles.linkBtnText}>{translateUiString('Not received')}</Text>
+                                                    </Pressable>
+                                                </View>
+                                            ) : p.status !== 'paid' && unpaid ? (
                                                 <View style={{ alignItems: 'flex-end', maxWidth: '42%' }}>
                                                     <Text style={styles.participantOwes}>
                                                         {unpaid.settlement} unpaid
@@ -560,6 +664,9 @@ export function SplitBillActivityCard({ userId, currencyCode }: Props) {
                                         <Text style={styles.billRowTitle}>{s.bill.title}</Text>
                                         <Text style={styles.billRowSubtitle}>
                                             {s.role === 'creator' ? 'You created' : 'Owed to ' + (s.participants.find((p) => p.user_id === s.bill.creator_id)?.contact_name ?? 'someone')}
+                                            {s.pendingConfirmations > 0
+                                                ? ` · ${s.pendingConfirmations === 1 ? translateUiString('1 pending confirmation') : `${s.pendingConfirmations} ${translateUiString('pending confirmations')}`}`
+                                                : ''}
                                         </Text>
                                     </View>
                                     <View style={{ alignItems: 'flex-end', maxWidth: '44%' }}>
@@ -808,5 +915,52 @@ const styles = StyleSheet.create({
         color: '#000000',
         fontSize: 16,
         fontFamily: 'Inter_700Bold',
+    },
+    pendingPill: {
+        alignSelf: 'flex-start',
+        paddingHorizontal: 12,
+        paddingVertical: 6,
+        borderRadius: 12,
+        backgroundColor: 'rgba(245, 158, 11, 0.12)',
+        marginBottom: 12,
+        borderWidth: 1,
+        borderColor: 'rgba(245, 158, 11, 0.35)',
+    },
+    pendingPillText: {
+        color: '#FDE68A',
+        fontSize: 13,
+        fontFamily: 'Inter_600SemiBold',
+    },
+    pendingClaimMeta: {
+        color: '#FDE68A',
+        fontSize: 11,
+        marginTop: 4,
+        fontFamily: 'Inter_400Regular',
+    },
+    pendingActions: {
+        alignItems: 'flex-end',
+        gap: 6,
+        maxWidth: '48%',
+    },
+    confirmBtn: {
+        backgroundColor: '#10B981',
+        borderRadius: 8,
+        paddingHorizontal: 10,
+        paddingVertical: 6,
+        minWidth: 72,
+        alignItems: 'center',
+    },
+    confirmBtnText: {
+        color: '#000000',
+        fontSize: 12,
+        fontFamily: 'Inter_600SemiBold',
+    },
+    linkBtn: {
+        paddingVertical: 2,
+    },
+    linkBtnText: {
+        color: '#10B981',
+        fontSize: 11,
+        fontFamily: 'Inter_500Medium',
     },
 });

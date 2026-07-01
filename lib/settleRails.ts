@@ -31,11 +31,13 @@ function formatAmountForUrl(amount: number): string {
     return Number.isInteger(fixed) ? String(fixed) : fixed.toFixed(2);
 }
 
-export function paypalMeUrl(handle: string, amount: number, _ref?: string): string {
+export function paypalMeUrl(handle: string, amount: number, currency?: string, _ref?: string): string {
     const h = cleanHandle(handle);
     if (!h) return '';
     const amt = formatAmountForUrl(amount);
-    return amt ? `https://www.paypal.me/${h}/${amt}` : `https://www.paypal.me/${h}`;
+    if (!amt) return `https://www.paypal.me/${h}`;
+    const cur = (currency ?? 'GBP').trim().toUpperCase();
+    return `https://www.paypal.me/${h}/${amt}${cur}`;
 }
 
 export function monzoMeUrl(handle: string, amount: number, ref?: string): string {
@@ -66,13 +68,114 @@ export function cashAppUrl(handle: string, amount: number, _ref?: string): strin
     return amt ? `https://cash.app/$${h}/${amt}` : `https://cash.app/$${h}`;
 }
 
-export function railUrl(rail: Exclude<SettleRail, 'bank'>, handle: string, amount: number, ref?: string): string {
+export function railUrl(
+    rail: Exclude<SettleRail, 'bank'>,
+    handle: string,
+    amount: number,
+    ref?: string,
+    currency?: string,
+): string {
     switch (rail) {
-        case 'paypal':  return paypalMeUrl(handle, amount, ref);
+        case 'paypal':  return paypalMeUrl(handle, amount, currency, ref);
         case 'monzo':   return monzoMeUrl(handle, amount, ref);
         case 'revolut': return revolutUrl(handle, amount, ref);
         case 'wise':    return wiseUrl(handle, amount, ref);
         case 'cashapp': return cashAppUrl(handle, amount, ref);
+    }
+}
+
+/** Inputs for currency-aware deep links opened from SettleUpSheet. */
+export interface RailLinkInput {
+    rail: Exclude<SettleRail, 'bank'>;
+    handle: string;
+    reference?: string;
+    /** Amount in the debtor's locked local currency. */
+    localAmount: number;
+    debtorCurrency: string;
+    billCurrency: string;
+    handleCurrency?: string | null;
+    /** FX rate bill.currency → debtorCurrency frozen at accept. */
+    fxRateLocked: number;
+}
+
+export interface RailLinkResult {
+    url: string;
+    /** When true the sheet should show a currency-mismatch warning. */
+    omitAmountFromUrl: boolean;
+    /** Link amount in `linkCurrency` (bill/handle currency). */
+    linkAmount: number;
+    linkCurrency: string;
+    /** Debtor sees their local amount as the "equivalent" note. */
+    showEquivalentNote: boolean;
+}
+
+/**
+ * Builds a payer-app deep link with currency-safe amount handling.
+ * PayPal appends ISO currency; Monzo/CashApp/Revolut/Wise omit the amount
+ * when the debtor's currency differs from the handle's.
+ */
+export function buildRailLink(input: RailLinkInput): RailLinkResult {
+    const debtorCur = (input.debtorCurrency || 'GBP').trim().toUpperCase();
+    const railCur = (input.handleCurrency ?? input.billCurrency ?? 'GBP').trim().toUpperCase();
+    const fx = input.fxRateLocked > 0 ? input.fxRateLocked : 1;
+    const billAmount = Math.round((input.localAmount / fx) * 100) / 100;
+    const sameCurrency = debtorCur === railCur;
+
+    if (sameCurrency) {
+        const url = railUrl(input.rail, input.handle, input.localAmount, input.reference, railCur);
+        return {
+            url,
+            omitAmountFromUrl: false,
+            linkAmount: input.localAmount,
+            linkCurrency: railCur,
+            showEquivalentNote: false,
+        };
+    }
+
+    // Debtor currency ≠ handle/bill currency — link amount is bill-currency equivalent.
+    const linkAmount = billAmount;
+    const showEquivalentNote = true;
+
+    if (input.rail === 'paypal') {
+        return {
+            url: paypalMeUrl(input.handle, linkAmount, railCur, input.reference),
+            omitAmountFromUrl: false,
+            linkAmount,
+            linkCurrency: railCur,
+            showEquivalentNote,
+        };
+    }
+
+    // Monzo / Cash App: omit amount when currencies mismatch.
+    // Revolut / Wise: never carry amount in URL anyway.
+    const url = input.rail === 'monzo'
+        ? monzoMeUrl(input.handle, 0, input.reference)
+        : input.rail === 'cashapp'
+            ? cashAppUrl(input.handle, 0, input.reference)
+            : input.rail === 'revolut'
+                ? revolutUrl(input.handle)
+                : wiseUrl(input.handle);
+
+    return {
+        url,
+        omitAmountFromUrl: true,
+        linkAmount,
+        linkCurrency: railCur,
+        showEquivalentNote,
+    };
+}
+
+/** Human-readable label for a settle rail (UI badges). */
+export function railDisplayName(rail: SettleRail | 'cash' | null | undefined): string {
+    switch (rail) {
+        case 'paypal':  return 'PayPal';
+        case 'monzo':   return 'Monzo';
+        case 'revolut': return 'Revolut';
+        case 'wise':    return 'Wise';
+        case 'cashapp': return 'Cash App';
+        case 'bank':    return 'bank transfer';
+        case 'cash':    return 'cash';
+        default:        return 'payment';
     }
 }
 

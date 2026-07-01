@@ -1,14 +1,14 @@
 import {
     paypalMeUrl, monzoMeUrl, revolutUrl, wiseUrl, cashAppUrl,
-    paymentReference, validateBankFields,
+    paymentReference, validateBankFields, buildRailLink,
 } from '../lib/settleRails';
 
 describe('link builders', () => {
-    it('paypalMeUrl: amount as path segment, 2dp for non-whole', () => {
-        expect(paypalMeUrl('alexcarter', 42.5)).toBe('https://www.paypal.me/alexcarter/42.50');
+    it('paypalMeUrl: amount + currency suffix, 2dp for non-whole', () => {
+        expect(paypalMeUrl('alexcarter', 42.5, 'GBP')).toBe('https://www.paypal.me/alexcarter/42.50GBP');
     });
     it('paypalMeUrl: whole amount has no decimals; strips leading @', () => {
-        expect(paypalMeUrl('@alexcarter', 10)).toBe('https://www.paypal.me/alexcarter/10');
+        expect(paypalMeUrl('@alexcarter', 10, 'GBP')).toBe('https://www.paypal.me/alexcarter/10GBP');
     });
     it('paypalMeUrl: zero/NaN omits the amount', () => {
         expect(paypalMeUrl('alexcarter', 0)).toBe('https://www.paypal.me/alexcarter');
@@ -27,6 +27,36 @@ describe('link builders', () => {
     });
     it('cashAppUrl: $cashtag + whole amount; strips leading $', () => {
         expect(cashAppUrl('$alexcarter', 15)).toBe('https://cash.app/$alexcarter/15');
+    });
+});
+
+describe('buildRailLink (currency-safe)', () => {
+    it('same currency: passes local amount through', () => {
+        const r = buildRailLink({
+            rail: 'paypal', handle: 'alex', localAmount: 25, debtorCurrency: 'GBP',
+            billCurrency: 'GBP', fxRateLocked: 1,
+        });
+        expect(r.url).toBe('https://www.paypal.me/alex/25GBP');
+        expect(r.omitAmountFromUrl).toBe(false);
+        expect(r.showEquivalentNote).toBe(false);
+    });
+    it('cross-currency PayPal: bill amount + currency suffix + equivalent note', () => {
+        const r = buildRailLink({
+            rail: 'paypal', handle: 'alex', localAmount: 115, debtorCurrency: 'EUR',
+            billCurrency: 'GBP', handleCurrency: 'GBP', fxRateLocked: 1.15,
+        });
+        expect(r.url).toBe('https://www.paypal.me/alex/100GBP');
+        expect(r.showEquivalentNote).toBe(true);
+        expect(r.linkAmount).toBe(100);
+    });
+    it('cross-currency Monzo: omits amount from URL', () => {
+        const r = buildRailLink({
+            rail: 'monzo', handle: 'alex', localAmount: 115, debtorCurrency: 'EUR',
+            billCurrency: 'GBP', fxRateLocked: 1.15, reference: 'STASH-7F3K',
+        });
+        expect(r.url).toBe('https://monzo.me/alex');
+        expect(r.omitAmountFromUrl).toBe(true);
+        expect(r.showEquivalentNote).toBe(true);
     });
 });
 

@@ -41,6 +41,8 @@ export interface SplitBill {
     payee_bank_account_id: string | null;
     created_at: string;
     completed_at: string | null;
+    /** Set when a self-claim bill is finalized (server-written). */
+    finalized_at: string | null;
 }
 
 export interface SplitBillParticipant {
@@ -275,6 +277,10 @@ export async function markParticipantPaid(input: {
     return invoke('splitbill-mark-paid', input);
 }
 
+export async function rejectParticipantProof(participantId: string): Promise<{ ok: boolean }> {
+    return invoke('splitbill-mark-paid', { participantId, action: 'reject_proof' });
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Self-claim split bills
 // ─────────────────────────────────────────────────────────────────────────────
@@ -413,21 +419,23 @@ export async function settleParticipant(input: {
     billId: string; participantId: string; reference: string; settleRail?: SettleRail; image?: { uri: string; mime: string };
 }): Promise<{ proofStatus: ProofStatus; paid: boolean }> {
     const { billId, participantId, reference, settleRail, image } = input;
-    let proofPath: string | undefined; let imageBase64: string | undefined; let mimeType: string | undefined;
+    let proofPath: string | undefined;
     if (image) {
         const b64 = await FileSystem.readAsStringAsync(image.uri, { encoding: FileSystem.EncodingType.Base64 });
         if (!b64) throw new EdgeFunctionError({ fn: 'settleParticipant', message: 'Could not read the screenshot.' });
         if (b64.length > MAX_PROOF_B64_CHARS) throw new EdgeFunctionError({ fn: 'settleParticipant', message: 'Screenshot too large (max ~5MB).' });
-        mimeType = (image.mime || 'image/jpeg').toLowerCase();
+        const mimeType = (image.mime || 'image/jpeg').toLowerCase();
         const ext = PROOF_MIME_EXT[mimeType] ?? 'jpg';
         const key = `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
         proofPath = `${billId}/${participantId}/${key}.${ext}`;
         const { error: upErr } = await supabase.storage.from(PROOF_BUCKET).upload(proofPath, proofBase64ToBytes(b64), { contentType: mimeType, upsert: false });
         if (upErr) throw new EdgeFunctionError({ fn: 'settleParticipant', message: upErr.message || 'Upload failed' });
-        imageBase64 = b64;
     }
+    // The edge fn downloads the image from storage itself (via proofPath) and
+    // validates the path prefix server-side — it no longer accepts an inline
+    // imageBase64 payload (see splitbill-submit-proof).
     const res = await invoke<{ ok: boolean; proofStatus: ProofStatus; paid: boolean }>('splitbill-submit-proof',
-        { participantId, reference, settleRail: settleRail ?? 'bank', proofPath, imageBase64, mimeType });
+        { participantId, reference, settleRail: settleRail ?? 'bank', proofPath });
     return { proofStatus: res.proofStatus, paid: res.paid };
 }
 export async function getProofSignedUrl(proofPath: string): Promise<string | null> {

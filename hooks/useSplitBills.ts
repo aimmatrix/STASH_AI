@@ -51,7 +51,7 @@ export function useSplitBills() {
         // so a single SELECT * pulls both.
         const { data: bills, error: billsErr } = await supabase
             .from('split_bills')
-            .select('id, creator_id, title, total_amount, currency, status, direction, payee_contact_name, invite_code, payee_bank_account_id, created_at, completed_at, claim_mode')
+            .select('id, creator_id, title, total_amount, currency, status, direction, payee_contact_name, invite_code, payee_bank_account_id, created_at, completed_at, claim_mode, finalized_at')
             .order('created_at', { ascending: false });
 
         if (billsErr) {
@@ -85,6 +85,7 @@ export function useSplitBills() {
             bills: (bills ?? []).map((b) => ({
                 ...(b as SplitBill),
                 claim_mode: ((b as { claim_mode?: string }).claim_mode ?? 'creator') as 'creator' | 'self',
+                finalized_at: (b as { finalized_at?: string | null }).finalized_at ?? null,
             })),
             participantsByBill: grouped,
             loading: false,
