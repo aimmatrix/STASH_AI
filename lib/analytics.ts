@@ -80,8 +80,8 @@ export const Analytics = {
   subscriptionDetected: () => track('subscription_detected'),
 
   // Atlas (AI)
-  atlasChatOpened: () => track('atlas_chat_opened'),
-  atlasMessageSent: (props: { isPro: boolean }) =>
+  atlasChatOpened: (props?: { persona: 'atlas' | 'solon' }) => track('atlas_chat_opened', props),
+  atlasMessageSent: (props: { isPro: boolean; persona: 'atlas' | 'solon' }) =>
     track('atlas_message_sent', props),
   atlasLimitReached: () => track('atlas_limit_reached'),
 
@@ -90,13 +90,17 @@ export const Analytics = {
   // fires when the call screen opens (a call attempt); `solonCallEnded` fires
   // once from the screen's teardown — the single path every exit funnels
   // through — carrying how the call went (turns, errors, why it ended).
-  solonCallStarted: () => track('solon_call_started'),
+  solonCallStarted: (props?: { is_free_call?: boolean }) =>
+    track('solon_call_started', props),
   solonCallEnded: (props: {
     duration_sec: number;
     turns: number;
     error_count: number;
     end_reason: 'user' | 'fatal' | 'unmount';
+    is_free_call?: boolean;
   }) => track('solon_call_ended', props),
+  solonCallBlocked: (props: { reason: string }) =>
+    track('solon_call_blocked', props),
 
   // Free Solon call (growth plan #7) — every new user gets ONE Solon voice call
   // in their first 7 days. `offered` fires once when the celebratory banner is
@@ -399,6 +403,32 @@ export const Analytics = {
   debtAdviceShown: (p: { context: 'audit' | 'debt_help' }) =>
     track('debt_advice_shown', p),
   debtAdviceOpened: () => track('debt_advice_opened'),
+
+  // Split-bill settle loop (P6) — added 2026-07-01.
+  settleSheetOpened: () => track('settle_sheet_opened'),
+  settleRailOpened: (p: { rail: string }) => track('settle_rail_opened', p),
+  settleSubmitted: (p: { has_proof: boolean }) => track('settle_submitted', p),
+  settleConfirmed: () => track('settle_confirmed'),
+  settleRejected: () => track('settle_rejected'),
+
+  // Screenshot scan → subscription reconcile sheet — added 2026-07-01.
+  scanSubscriptionPromptShown: (p: { merchant_hash?: string; cycle: string; source: 'scan' }) =>
+    track('scan_subscription_prompt_shown', p),
+  scanSubscriptionAdded: (p: { merchant_hash?: string; cycle: string; source: 'scan' }) =>
+    track('scan_subscription_added', p),
+  scanSubscriptionDateFixed: (p: { merchant_hash?: string; cycle: string; source: 'scan' }) =>
+    track('scan_subscription_date_fixed', p),
+  scanSubscriptionDeclined: (p: { merchant_hash?: string; cycle: string; source: 'scan' }) =>
+    track('scan_subscription_declined', p),
+
+  /** Privacy-safe merchant fingerprint for scan-subscription analytics. */
+  merchantHash(merchant: string): string | undefined {
+    const n = merchant.trim().toLowerCase().replace(/[^a-z0-9]+/g, ' ').replace(/\s+/g, ' ').trim();
+    if (!n) return undefined;
+    let h = 5381;
+    for (let i = 0; i < n.length; i += 1) h = ((h << 5) + h) ^ n.charCodeAt(i);
+    return (h >>> 0).toString(16);
+  },
 };
 
 // ─── Activation (fire once per install) ───────────────────────────────────────
