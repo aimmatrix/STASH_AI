@@ -13,6 +13,7 @@ import {
   saveRemoteLayout,
 } from '../lib/dashboardLayout';
 import type { DashboardWidgetId } from '../lib/dashboardWidgets';
+import { Analytics } from '../lib/analytics';
 
 export interface UseDashboardLayout {
   /** Full resolved order — every known widget id, in user's preferred sequence. */
@@ -131,9 +132,12 @@ export function useDashboardLayout(userId: string | null): UseDashboardLayout {
   const setHidden = useCallback(
     (id: DashboardWidgetId, shouldHide: boolean) => {
       setHiddenArr((prev) => {
+        const alreadyHidden = prev.includes(id);
+        if (alreadyHidden === shouldHide) return prev;
         const next = shouldHide
-          ? prev.includes(id) ? prev : [...prev, id]
+          ? [...prev, id]
           : prev.filter((h) => h !== id);
+        Analytics.dashboardLayoutChanged({ action: shouldHide ? 'hide' : 'show' });
         persist(order, next);
         return next;
       });
@@ -157,6 +161,7 @@ export function useDashboardLayout(userId: string | null): UseDashboardLayout {
         if (targetIdx < 0 || targetIdx >= prev.length) return prev;
         const next = [...prev];
         [next[idx], next[targetIdx]] = [next[targetIdx], next[idx]];
+        Analytics.dashboardLayoutChanged({ action: direction === 'up' ? 'move_up' : 'move_down' });
         persist(next, hiddenArr);
         return next;
       });
@@ -168,7 +173,9 @@ export function useDashboardLayout(userId: string | null): UseDashboardLayout {
     (id: DashboardWidgetId) => {
       setOrder((prev) => {
         if (!prev.includes(id)) return prev;
+        if (prev[0] === id) return prev;
         const next = [id, ...prev.filter((i) => i !== id)];
+        Analytics.dashboardLayoutChanged({ action: 'pin' });
         persist(next, hiddenArr);
         return next;
       });
@@ -182,6 +189,7 @@ export function useDashboardLayout(userId: string | null): UseDashboardLayout {
     const nextHidden = sanitizeHidden(d.hidden);
     setOrder(nextOrder);
     setHiddenArr(nextHidden);
+    Analytics.dashboardLayoutChanged({ action: 'reset' });
     persist(nextOrder, nextHidden);
   }, [persist]);
 

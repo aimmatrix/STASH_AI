@@ -13,7 +13,7 @@ export interface DashboardLayout {
   hidden: DashboardWidgetId[];
 }
 
-export const DASHBOARD_LAYOUT_VERSION = 1;
+export const DASHBOARD_LAYOUT_VERSION = 2;
 
 function storageKey(userId: string | null): string {
   return `dashboard_layout_v${DASHBOARD_LAYOUT_VERSION}:${userId ?? 'anon'}`;

@@ -27,6 +27,7 @@ import { useAuth } from '../context/AuthContext';
 import { getLoggingStreak } from '../lib/loggingStreak';
 import { fetchReviewQueueTransactions } from '../lib/reviewQueue';
 import { deriveReinforcements, REINFORCEMENT_EXPLAINERS } from '../lib/operantConditioning';
+import { Analytics } from '../lib/analytics';
 
 const COLORS = {
     bg: '#111827',
@@ -78,6 +79,7 @@ export default function MoneyPersonalityScreen() {
     const [streakDays, setStreakDays] = useState(0);
     const [reviewCount, setReviewCount] = useState(0);
     const mounted = useRef(true);
+    const viewedTracked = useRef(false);
 
     const load = useCallback(async (recompute: boolean) => {
         if (recompute) setRefreshing(true);
@@ -119,6 +121,12 @@ export default function MoneyPersonalityScreen() {
             mounted.current = false;
         };
     }, [viewerIsPro, load]);
+
+    useEffect(() => {
+        if (!viewerIsPro || viewedTracked.current) return;
+        viewedTracked.current = true;
+        Analytics.moneyPersonalityViewed();
+    }, [viewerIsPro]);
 
     // Pull the two cheap live signals that personalise the reinforcement section:
     // the current logging streak (positive) and the review-queue size (negative).

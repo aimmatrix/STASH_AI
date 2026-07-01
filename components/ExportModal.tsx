@@ -22,6 +22,7 @@ import { supabase } from '../lib/supabase';
 import { resolveDisplayName } from '../lib/userDisplay';
 import { calculateDailySafeToSpend, getPayCycle } from '../utils/payCycle';
 import { shouldUseStretchMode } from '../utils/paydayLogic';
+import { Analytics } from '../lib/analytics';
 
 const RANGES = [
     { label: 'This Month', value: 'month' },
@@ -290,6 +291,7 @@ export function ExportModal({ visible, onClose, currencySymbol }: ExportModalPro
 
             // Generate PDF from HTML
             const { uri } = await Print.printToFileAsync({ html, base64: false });
+            Analytics.statementExported({ range: selectedRange });
 
             await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
 

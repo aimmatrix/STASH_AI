@@ -1,4 +1,5 @@
 // __tests__/dashboardLayout.test.ts
+/* eslint-disable import/first */
 // Unit tests for the pure functions in lib/dashboardLayout.ts.
 // These tests do NOT touch AsyncStorage.
 
@@ -167,6 +168,7 @@ describe('defaultLayout', () => {
   it('hides exactly the widgets that have defaultHidden === true', () => {
     const layout = defaultLayout();
     const expectedHidden: DashboardWidgetId[] = [
+      'taxCard',
       'categoryBudgets',
       'monthlyReview',
       'cashflow',
@@ -185,7 +187,6 @@ describe('defaultLayout', () => {
       'reviewTransactions',
       'topGoal',
       'solonFlags',
-      'taxCard',
     ];
     for (const id of shouldBeVisible) {
       expect(layout.hidden).not.toContain(id);

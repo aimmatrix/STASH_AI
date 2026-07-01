@@ -169,22 +169,22 @@ export function buildTourSlides(mode: FeatureTourMode, taxRoute: string): TourSl
 }
 
 /**
- * The per-release "What's New" deck. EDIT THIS BEFORE EACH RELEASE so it
- * describes what actually shipped in the running build — the version gate
- * (lib/whatsNew.ts) re-shows it once whenever the app version changes.
+ * The per-release "What's New" decks. EDIT THIS BEFORE EACH RELEASE so the
+ * running app version has an explicit deck. Unknown versions return [] and are
+ * stamped as seen by lib/whatsNew.ts callers, avoiding stale release notes.
  *
  * Each card: what's new + how to use it + an optional `route`/`ctaLabel` that
  * deep-links the user straight into the feature to try it. Keep routes to
  * screens that exist in the build, lead Pro features with the `pro` pill, and
  * stay inside the brand palette (tints: emerald #10B981, amber #FBBF24).
  */
-export function buildWhatsNewSlides(version: string): TourSlide[] {
-    return [
+const WHATS_NEW_SLIDES_BY_VERSION: Record<string, TourSlide[]> = {
+    '2.0.8': [
         {
             id: 'wn_intro',
             Icon: Sparkles,
             tint: '#10B981',
-            kicker: version ? `Version ${version}` : "What's new",
+            kicker: 'Version 2.0.8',
             title: "What's new in Stash",
             body: "We've shipped a fresh batch of upgrades. Swipe through to see what changed — and tap in to try each one for yourself.",
         },
@@ -272,7 +272,12 @@ export function buildWhatsNewSlides(version: string): TourSlide[] {
             route: '/(tabs)/friends',
             ctaLabel: 'Open Friends',
         },
-    ];
+    ],
+};
+
+export function buildWhatsNewSlides(version: string): TourSlide[] {
+    const normalized = version.trim();
+    return WHATS_NEW_SLIDES_BY_VERSION[normalized] ?? [];
 }
 
 export function FeatureTourModal({ visible, mode = 'whatsnew', taxRoute = '/region-tax', slides: slidesProp, onClose }: Props) {

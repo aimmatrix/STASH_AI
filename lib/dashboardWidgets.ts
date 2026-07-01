@@ -129,7 +129,7 @@ export const DASHBOARD_WIDGETS: DashboardWidgetMeta[] = [
     title: 'Tax estimate',
     description: 'Real-time estimate of your self-assessment tax based on income and expenses.',
     icon: Landmark,
-    defaultHidden: false,
+    defaultHidden: true,
   },
   {
     id: 'categoryBudgets',

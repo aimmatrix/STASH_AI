@@ -233,6 +233,11 @@ export const Analytics = {
   dashboardViewed: () => track('dashboard_viewed'),
   budgetViewed: () => track('budget_viewed'),
   auditViewed: () => track('audit_viewed'),
+  statementExported: (props: { range: string }) =>
+    track('statement_exported', props),
+  dashboardLayoutChanged: (props: { action: string }) =>
+    track('dashboard_layout_changed', props),
+  moneyPersonalityViewed: () => track('money_personality_viewed'),
 
   // Smart Import
   smartImportStarted: (props?: { source?: string }) =>
