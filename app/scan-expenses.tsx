@@ -29,6 +29,9 @@ import {
     applyScannedTransactions, MAX_SCAN_SCREENSHOTS, pickTransactionScreenshots,
     scanTransactionScreenshots, type ApplyResult, type PickedScreenshot,
 } from '../lib/scanTransactions';
+import { fetchReconcileSubscriptions } from '../lib/scanSubscriptionActions';
+import { classifyScannedSubscription } from '../lib/subscriptionReconcile';
+import { ScanSubscriptionReconcile, type ReconcileItem } from '../components/ScanSubscriptionReconcile';
 import { ReadingTransactions } from '../components/animations/ReadingTransactions';
 import { ScanSuccess } from '../components/animations/ScanSuccess';
 
@@ -79,6 +82,9 @@ export default function ScanExpensesScreen() {
     const [result, setResult] = useState<ApplyResult | null>(null);
     // Which row's picker sheet is open (id), and which kind.
     const [pickerRow, setPickerRow] = useState<{ id: string; kind: 'account' | 'category' } | null>(null);
+    // Post-scan subscription reconcile queue + the rows held back until it resolves.
+    const [reconcileItems, setReconcileItems] = useState<ReconcileItem[]>([]);
+    const [pendingPrepared, setPendingPrepared] = useState<ReviewRow[] | null>(null);
 
     useEffect(() => {
         if (!user?.id) return;
@@ -148,11 +154,36 @@ export default function ScanExpensesScreen() {
 
     const includedTotal = useMemo(() => totalOutgoing(includedRows), [includedRows]);
 
+    // Write the reviewed rows. `handledMerchants` (lowercased) are subscriptions
+    // already reconciled in the sheet, so their billing-date auto-advance is
+    // skipped inside applyScannedTransactions.
+    const commitSave = useCallback(async (prepared: ReviewRow[], handledMerchants: string[]) => {
+        if (!user) return;
+        setStep('saving');
+        try {
+            const applied = await applyScannedTransactions(
+                user.id,
+                prepared,
+                currencySymbol,
+                handledMerchants.length ? new Set(handledMerchants) : undefined,
+            );
+            setResult(applied);
+            setStep('done');
+            Haptics.notificationAsync(
+                applied.failed > 0 ? Haptics.NotificationFeedbackType.Warning : Haptics.NotificationFeedbackType.Success,
+            ).catch(() => {});
+        } catch (err) {
+            setStep('review');
+            const msg = err instanceof Error ? err.message : '';
+            Alert.alert('Could not save', msg || 'Something went wrong while saving — nothing may have been logged. Try again.');
+        }
+    }, [user, currencySymbol]);
+
     const handleSave = useCallback(async () => {
         if (!user || includedRows.length === 0) return;
 
         // Validate edited amounts before committing anything.
-        const prepared = [];
+        const prepared: ReviewRow[] = [];
         for (const row of includedRows) {
             const amount = parseMoneyInput(row.amountText);
             if (isNaN(amount) || amount <= 0) {
@@ -167,20 +198,44 @@ export default function ScanExpensesScreen() {
         }
 
         Keyboard.dismiss();
-        setStep('saving');
-        try {
-            const applied = await applyScannedTransactions(user.id, prepared, currencySymbol);
-            setResult(applied);
-            setStep('done');
-            Haptics.notificationAsync(
-                applied.failed > 0 ? Haptics.NotificationFeedbackType.Warning : Haptics.NotificationFeedbackType.Success,
-            ).catch(() => {});
-        } catch (err) {
-            setStep('review');
-            const msg = err instanceof Error ? err.message : '';
-            Alert.alert('Could not save', msg || 'Something went wrong while saving — nothing may have been logged. Try again.');
+
+        // Before logging, reconcile anything the scanner flagged as a recurring
+        // subscription: offer to track new ones, and fix mismatched billing dates.
+        const subRows = prepared.filter((r) => r.direction === 'expense' && r.isSubscription);
+        if (subRows.length > 0) {
+            setStep('saving');
+            try {
+                const subs = await fetchReconcileSubscriptions(user.id);
+                const queue: ReconcileItem[] = [];
+                for (const r of subRows) {
+                    const { action, match } = classifyScannedSubscription(
+                        { merchant: r.merchant, dateISO: r.dateISO },
+                        subs,
+                    );
+                    if (action === 'match') continue; // tracked + date lines up → nothing to ask
+                    queue.push({
+                        key: r.id,
+                        merchant: r.merchant,
+                        amount: r.amount,
+                        category: r.category,
+                        dateISO: r.dateISO,
+                        suggestedCycle: r.suggestedCycle,
+                        action,
+                        match: match ?? undefined,
+                    });
+                }
+                if (queue.length > 0) {
+                    setPendingPrepared(prepared);
+                    setReconcileItems(queue);
+                    return; // reconcile sheet takes over → commitSave on complete
+                }
+            } catch {
+                // Couldn't read existing subscriptions — skip prompting, just save.
+            }
         }
-    }, [user, includedRows, currencySymbol]);
+
+        await commitSave(prepared, []);
+    }, [user, includedRows, commitSave]);
 
     const resetForAnotherScan = useCallback(() => {
         setScreenshots([]);
@@ -543,6 +598,20 @@ export default function ScanExpensesScreen() {
                     </ScrollView>
                 </View>
             </Modal>
+
+            {/* Post-scan subscription reconcile — walks each flagged sub before saving */}
+            {reconcileItems.length > 0 && (
+                <ScanSubscriptionReconcile
+                    items={reconcileItems}
+                    currencySymbol={currencySymbol}
+                    onComplete={(handled) => {
+                        const prepared = pendingPrepared;
+                        setReconcileItems([]);
+                        setPendingPrepared(null);
+                        if (prepared) void commitSave(prepared, handled);
+                    }}
+                />
+            )}
         </SafeAreaView>
     );
 }

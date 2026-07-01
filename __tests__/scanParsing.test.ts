@@ -5,6 +5,7 @@
 
 import {
     flagDuplicates,
+    looksLikeSubscription,
     normalizeMerchant,
     parseScanResult,
     totalOutgoing,
@@ -84,6 +85,72 @@ describe('parseScanResult', () => {
         expect(parseScanResult('', TODAY)).toEqual([]);
         expect(parseScanResult('total nonsense', TODAY)).toEqual([]);
         expect(parseScanResult('{"transactions": "nope"}', TODAY)).toEqual([]);
+    });
+});
+
+describe('parseScanResult — subscription signal', () => {
+    it("carries the model's isSubscription flag and cycle", () => {
+        const raw = JSON.stringify({
+            transactions: [
+                { merchant: 'Netflix', amount: 9.99, date: TODAY, direction: 'expense', category: 'Entertainment', confidence: 1, isSubscription: true, cycle: 'monthly' },
+            ],
+        });
+        const [row] = parseScanResult(raw, TODAY);
+        expect(row.isSubscription).toBe(true);
+        expect(row.suggestedCycle).toBe('monthly');
+    });
+
+    it('falls back to the Subscriptions category when the model omits the flag', () => {
+        const raw = JSON.stringify({
+            transactions: [
+                { merchant: 'Some SaaS', amount: 5, date: TODAY, direction: 'expense', category: 'Subscriptions', confidence: 1 },
+            ],
+        });
+        const [row] = parseScanResult(raw, TODAY);
+        expect(row.isSubscription).toBe(true);
+        expect(row.suggestedCycle).toBeNull();
+    });
+
+    it('falls back to a known-merchant keyword match under another category', () => {
+        const raw = JSON.stringify({
+            transactions: [
+                { merchant: 'PureGym Manchester', amount: 24.99, date: TODAY, direction: 'expense', category: 'Health', confidence: 1 },
+            ],
+        });
+        expect(parseScanResult(raw, TODAY)[0].isSubscription).toBe(true);
+    });
+
+    it('leaves one-off purchases unflagged, and never flags income', () => {
+        const raw = JSON.stringify({
+            transactions: [
+                { merchant: 'Tesco', amount: 12, date: TODAY, direction: 'expense', category: 'Food', confidence: 1 },
+                { merchant: 'Netflix', amount: 9.99, date: TODAY, direction: 'income', category: 'Subscriptions', confidence: 1, isSubscription: true },
+            ],
+        });
+        const rows = parseScanResult(raw, TODAY);
+        expect(rows[0].isSubscription).toBe(false);
+        expect(rows[1].isSubscription).toBe(false); // income can't be a subscription
+    });
+
+    it('ignores an invalid cycle value', () => {
+        const raw = JSON.stringify({
+            transactions: [
+                { merchant: 'Spotify', amount: 11.99, date: TODAY, direction: 'expense', category: 'Subscriptions', isSubscription: true, cycle: 'fortnightly' },
+            ],
+        });
+        expect(parseScanResult(raw, TODAY)[0].suggestedCycle).toBeNull();
+    });
+});
+
+describe('looksLikeSubscription', () => {
+    it('is true for the Subscriptions category or a known recurring merchant', () => {
+        expect(looksLikeSubscription('Whatever', 'Subscriptions')).toBe(true);
+        expect(looksLikeSubscription('Spotify UK', 'Entertainment')).toBe(true);
+        expect(looksLikeSubscription('O2 Mobile', 'Bills')).toBe(true);
+    });
+    it('is false for one-off merchants', () => {
+        expect(looksLikeSubscription('Tesco', 'Food')).toBe(false);
+        expect(looksLikeSubscription('Shell', 'Transport')).toBe(false);
     });
 });
 

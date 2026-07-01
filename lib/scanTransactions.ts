@@ -162,6 +162,13 @@ export async function applyScannedTransactions(
     userId: string,
     rows: ApplyRow[],
     currencySymbol: string,
+    /**
+     * Lowercased merchant names already reconciled in the post-scan subscription
+     * flow (added / date-fixed). Their subscriptions were set with the scanned
+     * charge as the current period, so the fire-and-forget auto-advance below
+     * must skip them or it would push next_billing_date a cycle too far.
+     */
+    skipAdvanceMerchants?: Set<string>,
 ): Promise<ApplyResult> {
     let inserted = 0;
     let failed = 0;
@@ -245,8 +252,10 @@ export async function applyScannedTransactions(
         // spare change. Runs after the wallet settles above; best-effort.
         void maybeSweepRoundupBatch(userId, sweptExpenses);
         // Nudge next_billing_date forward for any merchant that matches a
-        // tracked subscription — fire-and-forget.
+        // tracked subscription — fire-and-forget. Skip merchants already handled
+        // by the post-scan reconcile flow (they were set to the right cycle).
         for (const merchant of insertedMerchants) {
+            if (skipAdvanceMerchants?.has(merchant.trim().toLowerCase())) continue;
             advanceSubscriptionIfMatch(userId, merchant).catch(() => {});
         }
     }
