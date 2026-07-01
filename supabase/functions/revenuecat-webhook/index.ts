@@ -1,118 +1,230 @@
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2';
 
-Deno.serve(async (req) => {
-  // Verify the webhook secret
-  const authHeader = req.headers.get('Authorization');
-  const expectedSecret = Deno.env.get('REVENUECAT_WEBHOOK_SECRET');
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-  if (!authHeader || authHeader !== `Bearer ${expectedSecret}`) {
-    return new Response('Unauthorized', { status: 401 });
-  }
+function isSupabaseUserId(id: string): boolean {
+    return UUID_RE.test(id) && !id.startsWith('$RC');
+}
 
-  const event = await req.json();
+async function captureAnalytics(
+    event: string,
+    distinctId: string,
+    props: Record<string, unknown>,
+): Promise<void> {
+    const apiKey = Deno.env.get('POSTHOG_PROJECT_API_KEY');
+    if (!apiKey) return;
 
-  const supabase = createClient(
-    Deno.env.get('SUPABASE_URL')!,
-    Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!
-  );
+    try {
+        const res = await fetch('https://eu.posthog.com/capture/', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                api_key: apiKey,
+                event,
+                distinct_id: distinctId,
+                properties: props,
+            }),
+        });
+        if (!res.ok) {
+            const body = await res.text();
+            console.warn('[revenuecat-webhook] PostHog capture failed:', res.status, body);
+        }
+    } catch (e) {
+        console.warn('[revenuecat-webhook] PostHog capture error (continuing):',
+            e instanceof Error ? e.message : e);
+    }
+}
 
-  const userId = event.event?.app_user_id;
-  const eventType = event.event?.type;
+function analyticsProps(eventPayload: Record<string, unknown>): Record<string, unknown> {
+    const props: Record<string, unknown> = {};
+    if (typeof eventPayload.product_id === 'string') props.product_id = eventPayload.product_id;
+    if (typeof eventPayload.period_type === 'string') props.period_type = eventPayload.period_type;
+    if (typeof eventPayload.store === 'string') props.store = eventPayload.store;
+    const price = typeof eventPayload.price_in_purchased_currency === 'number'
+        ? eventPayload.price_in_purchased_currency
+        : (typeof eventPayload.price === 'number' ? eventPayload.price : null);
+    if (price != null && Number.isFinite(price)) props.price = price;
+    if (typeof eventPayload.currency === 'string') props.currency = eventPayload.currency;
+    return props;
+}
 
-  if (!userId || !eventType) {
-    return new Response('Missing fields', { status: 400 });
-  }
+const YEARLY_PATTERNS = /(?:\b(?:yearly|annual)\b)|(?:[_.\-:](?:yearly|annual|y|1y|12m))(?:$|[_.\-:])|(?:[_.\-:]?12m(?:$|[_.\-:]))|(?:[_.\-]1?y$)/i;
 
-  const activeEvents = [
-    'INITIAL_PURCHASE', 'RENEWAL', 'PRODUCT_CHANGE',
-    'TRIAL_CONVERTED', 'UNCANCELLATION',
-  ];
+async function applyActiveEntitlement(
+    supabase: SupabaseClient,
+    userId: string,
+    eventPayload: Record<string, unknown>,
+): Promise<void> {
+    const expiresAt = typeof eventPayload.expiration_at_ms === 'number'
+        ? new Date(eventPayload.expiration_at_ms).toISOString()
+        : null;
 
-  const expiresAt = event.event?.expiration_at_ms
-    ? new Date(event.event.expiration_at_ms).toISOString()
-    : null;
-  const accessStillActive = expiresAt
-    ? new Date(expiresAt).getTime() > Date.now()
-    : false;
-
-  const productId: string = event.event?.product_id ?? '';
-  // FIX E — BUG-7: mirror the client-side explicit-pattern detection in
-  // lib/subscription.ts::detectCycle. Substring matching on "year" missed IDs
-  // like `pro_1y`. Keep this regex in sync with the client helper.
-  const YEARLY_PATTERNS = /(?:\b(?:yearly|annual)\b)|(?:[_.\-:](?:yearly|annual|y|1y|12m))(?:$|[_.\-:])|(?:[_.\-:]?12m(?:$|[_.\-:]))|(?:[_.\-]1?y$)/i;
-  const isAnnual = YEARLY_PATTERNS.test(productId);
-  const frequency = isAnnual ? 'yearly' : 'monthly';
-
-  if (activeEvents.includes(eventType)) {
     await supabase.from('profiles').update({
-      is_pro: true,
-      subscription_status: 'active',
-      subscription_current_period_end: expiresAt,
+        is_pro: true,
+        subscription_status: 'active',
+        subscription_current_period_end: expiresAt,
     }).eq('id', userId);
 
-    // Auto-add Stash AI Pro to recurring_payments
+    const productId: string = typeof eventPayload.product_id === 'string'
+        ? eventPayload.product_id
+        : '';
+    const isAnnual = YEARLY_PATTERNS.test(productId);
+    const frequency = isAnnual ? 'yearly' : 'monthly';
+
     const nextDueDate = expiresAt
-      ? new Date(expiresAt).toISOString().split('T')[0]
-      : (() => {
-          const d = new Date();
-          if (isAnnual) d.setFullYear(d.getFullYear() + 1);
-          else d.setMonth(d.getMonth() + 1);
-          return d.toISOString().split('T')[0];
+        ? new Date(expiresAt).toISOString().split('T')[0]
+        : (() => {
+            const d = new Date();
+            if (isAnnual) d.setFullYear(d.getFullYear() + 1);
+            else d.setMonth(d.getMonth() + 1);
+            return d.toISOString().split('T')[0];
         })();
 
-    // Use the user's ACTUAL paid price from the RC event (storefront currency,
-    // major units) rather than a hardcoded GBP figure — otherwise a ₦/$/€
-    // subscriber's auto-added "Stash AI Pro" recurring payment (which feeds their
-    // spending math + subscription audit) always shows £4.99/£49.99. Falls back
-    // to the GBP constants only when the event omits a price.
-    const rcPrice = typeof event.event?.price_in_purchased_currency === 'number'
-      ? event.event.price_in_purchased_currency
-      : (typeof event.event?.price === 'number' ? event.event.price : null);
+    const rcPrice = typeof eventPayload.price_in_purchased_currency === 'number'
+        ? eventPayload.price_in_purchased_currency
+        : (typeof eventPayload.price === 'number' ? eventPayload.price : null);
     const proAmount = (rcPrice != null && Number.isFinite(rcPrice) && rcPrice > 0)
-      ? Math.round(rcPrice * 100) / 100
-      : (isAnnual ? 49.99 : 4.99);
+        ? Math.round(rcPrice * 100) / 100
+        : (isAnnual ? 49.99 : 4.99);
 
-    await supabase.from('recurring_payments').upsert({
-      user_id: userId,
-      name: 'Stash AI Pro',
-      amount: proAmount,
-      frequency,
-      next_due_date: nextDueDate,
-      source: 'stash_pro',
-    }, { onConflict: 'user_id,name', ignoreDuplicates: false });
+    if (productId) {
+        await supabase.from('recurring_payments').upsert({
+            user_id: userId,
+            name: 'Stash AI Pro',
+            amount: proAmount,
+            frequency,
+            next_due_date: nextDueDate,
+            source: 'stash_pro',
+        }, { onConflict: 'user_id,name', ignoreDuplicates: false });
+    }
+}
 
-  } else if (eventType === 'CANCELLATION') {
+async function clearTransferredFromEntitlement(
+    supabase: SupabaseClient,
+    userId: string,
+): Promise<void> {
     await supabase.from('profiles').update({
-      is_pro: accessStillActive,
-      subscription_status: accessStillActive ? 'active' : 'inactive',
-      subscription_current_period_end: expiresAt,
+        is_pro: false,
+        subscription_status: null,
     }).eq('id', userId);
+}
 
-  } else if (eventType === 'BILLING_ISSUE') {
-    await supabase.from('profiles').update({
-      is_pro: true,
-      subscription_status: 'past_due',
-      subscription_current_period_end: expiresAt,
-    }).eq('id', userId);
+async function fireSubscriptionAnalytics(
+    eventType: string,
+    userId: string,
+    eventPayload: Record<string, unknown>,
+): Promise<void> {
+    const props = analyticsProps(eventPayload);
 
-  } else if (eventType === 'EXPIRATION') {
-    await supabase.from('profiles').update({
-      is_pro: false,
-      subscription_status: 'inactive',
-      subscription_current_period_end: expiresAt,
-    }).eq('id', userId);
+    if (eventType === 'INITIAL_PURCHASE') {
+        await captureAnalytics('subscription_started', userId, props);
+    } else if (eventType === 'RENEWAL' && eventPayload.is_trial_conversion === true) {
+        await captureAnalytics('trial_converted', userId, props);
+    } else if (eventType === 'EXPIRATION') {
+        await captureAnalytics('subscription_expired', userId, props);
+    } else if (eventType === 'BILLING_ISSUE') {
+        await captureAnalytics('subscription_billing_issue', userId, props);
+    }
+}
 
-    await supabase.from('recurring_payments')
-      .delete()
-      .eq('user_id', userId)
-      .eq('name', 'Stash AI Pro')
-      .eq('source', 'stash_pro');
+Deno.serve(async (req) => {
+    const authHeader = req.headers.get('Authorization');
+    const expectedSecret = Deno.env.get('REVENUECAT_WEBHOOK_SECRET');
 
-  } else if (eventType === 'SUBSCRIBER_ALIAS') {
-    console.log('Ignoring SUBSCRIBER_ALIAS for entitlement state');
-  }
+    if (!authHeader || authHeader !== `Bearer ${expectedSecret}`) {
+        return new Response('Unauthorized', { status: 401 });
+    }
 
-  return new Response(JSON.stringify({ received: true }), {
-    headers: { 'Content-Type': 'application/json' },
-  });
+    const event = await req.json();
+
+    const supabase = createClient(
+        Deno.env.get('SUPABASE_URL')!,
+        Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!,
+    );
+
+    const eventPayload = event.event ?? {};
+    const userId = eventPayload.app_user_id as string | undefined;
+    const eventType = eventPayload.type as string | undefined;
+
+    if (!userId || !eventType) {
+        return new Response('Missing fields', { status: 400 });
+    }
+
+    const activeEvents = [
+        'INITIAL_PURCHASE', 'RENEWAL', 'PRODUCT_CHANGE',
+        'UNCANCELLATION',
+    ];
+
+    const expiresAt = typeof eventPayload.expiration_at_ms === 'number'
+        ? new Date(eventPayload.expiration_at_ms).toISOString()
+        : null;
+    const accessStillActive = expiresAt
+        ? new Date(expiresAt).getTime() > Date.now()
+        : false;
+
+    if (eventType === 'TRANSFER') {
+        const fromIds = Array.isArray(eventPayload.transferred_from)
+            ? eventPayload.transferred_from as string[]
+            : [];
+        const toIds = Array.isArray(eventPayload.transferred_to)
+            ? eventPayload.transferred_to as string[]
+            : [];
+
+        for (const fromId of fromIds) {
+            if (!isSupabaseUserId(fromId)) continue;
+            await clearTransferredFromEntitlement(supabase, fromId);
+        }
+        for (const toId of toIds) {
+            if (!isSupabaseUserId(toId)) continue;
+            await applyActiveEntitlement(supabase, toId, eventPayload);
+        }
+    } else if (activeEvents.includes(eventType)) {
+        if (isSupabaseUserId(userId)) {
+            await applyActiveEntitlement(supabase, userId, eventPayload);
+            await fireSubscriptionAnalytics(eventType, userId, eventPayload);
+        }
+
+    } else if (eventType === 'CANCELLATION') {
+        if (isSupabaseUserId(userId)) {
+            await supabase.from('profiles').update({
+                is_pro: accessStillActive,
+                subscription_status: accessStillActive ? 'active' : 'inactive',
+                subscription_current_period_end: expiresAt,
+            }).eq('id', userId);
+        }
+
+    } else if (eventType === 'BILLING_ISSUE') {
+        if (isSupabaseUserId(userId)) {
+            await supabase.from('profiles').update({
+                is_pro: true,
+                subscription_status: 'past_due',
+                subscription_current_period_end: expiresAt,
+            }).eq('id', userId);
+            await fireSubscriptionAnalytics(eventType, userId, eventPayload);
+        }
+
+    } else if (eventType === 'EXPIRATION') {
+        if (isSupabaseUserId(userId)) {
+            await supabase.from('profiles').update({
+                is_pro: false,
+                subscription_status: 'inactive',
+                subscription_current_period_end: expiresAt,
+            }).eq('id', userId);
+
+            await supabase.from('recurring_payments')
+                .delete()
+                .eq('user_id', userId)
+                .eq('name', 'Stash AI Pro')
+                .eq('source', 'stash_pro');
+
+            await fireSubscriptionAnalytics(eventType, userId, eventPayload);
+        }
+
+    } else if (eventType === 'SUBSCRIBER_ALIAS') {
+        console.log('Ignoring SUBSCRIBER_ALIAS for entitlement state');
+    }
+
+    return new Response(JSON.stringify({ received: true }), {
+        headers: { 'Content-Type': 'application/json' },
+    });
 });
