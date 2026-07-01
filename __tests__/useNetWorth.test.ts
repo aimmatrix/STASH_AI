@@ -1,3 +1,4 @@
+/* eslint-disable import/first */
 /**
  * __tests__/useNetWorth.test.ts
  *
@@ -10,6 +11,7 @@
  *   - Cache expiry after 5 minutes triggers a fresh fetch (jest fake timers)
  *   - Error state preserves the previous successful data (do not clear on error)
  *   - {error} response path (function returns error envelope)
+ *   - 402 / pro_required responses set the Pro gate state, not raw error text
  */
 
 jest.mock('../lib/supabase', () => ({
@@ -223,5 +225,19 @@ describe('useNetWorth', () => {
 
         expect(result.current.error).toBe('boom');
         expect(result.current.data).toEqual(payload);
+    });
+
+    it('classifies Pro-required function errors without surfacing raw text', async () => {
+        invokeMock.mockResolvedValueOnce({
+            data: null,
+            error: { status: 402, code: 'pro_required', message: 'Edge Function returned a non-2xx status code' },
+        });
+
+        const { result } = renderHook(() => useNetWorth('30d'));
+
+        await waitFor(() => expect(result.current.proRequired).toBe(true));
+        expect(result.current.error).toBeNull();
+        expect(result.current.loading).toBe(false);
+        expect(result.current.data).toBeNull();
     });
 });

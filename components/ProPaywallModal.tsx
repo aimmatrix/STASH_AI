@@ -12,6 +12,7 @@ import { scheduleTrialEndingReminder } from '../lib/notificationService';
 import { LEGAL_URLS } from '../constants/Legal';
 import { PRO_FEATURES } from '../lib/proFeatures';
 import { CompareCard } from './CompareCard';
+import { translateUiString } from '../lib/i18n/translationStore';
 
 // ─── Component ───────────────────────────────────────────────────────────────
 
@@ -198,13 +199,19 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
                     trigger,
                     trial_length: trialDays ?? undefined,
                 });
+                const hasTrialIntro = !!activePkg.product.introPrice;
                 if (activePkg.product.introPrice?.periodNumberOfUnits) {
                     Analytics.freeTrialStarted({ arm, trigger, trial_length: trialDays ?? undefined });
                     // Day-2 loss-framed nurture push (growth plan #9). Compute the
                     // trial length so "2 days left" stays accurate for any trial.
                     void scheduleTrialEndingReminder({ trialDays });
                 }
-                Alert.alert('Welcome to Stash Pro! 🎉', 'Your premium features are now unlocked. Enjoy your free trial!');
+                Alert.alert(
+                    translateUiString('Welcome to Stash Pro! 🎉'),
+                    translateUiString(hasTrialIntro
+                        ? 'Your premium features are now unlocked. Enjoy your free trial!'
+                        : "You're all set — Pro is active."),
+                );
                 await onSubscribe?.();
                 onClose();
             } else if (result.error) {

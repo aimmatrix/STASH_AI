@@ -3,7 +3,8 @@
 import { Stack, useRouter } from 'expo-router';
 import { ArrowLeft } from 'lucide-react-native';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Dimensions, Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Dimensions, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
+import { Pressable } from '../components/Pressable';
 import { Text } from '../components/Text';
 import { LineChart } from 'react-native-chart-kit';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -12,6 +13,7 @@ import { useProStatus } from '../context/ProStatusContext';
 import { ProGate } from '../components/ProGate';
 import { formatBalance } from '../lib/banking/trueLayer';
 import { supabase } from '../lib/supabase';
+import { isProRequiredError } from '../lib/functionsErrorInfo';
 
 const COLORS = {
     bg: '#111827',
@@ -155,6 +157,7 @@ export default function NetWorthScreen() {
     const [loading, setLoading] = useState(true);
     const [refreshing, setRefreshing] = useState(false);
     const [error, setError] = useState<string | null>(null);
+    const [proRequired, setProRequired] = useState(false);
 
     const chartWidth = Dimensions.get('window').width - 32;
     const CHART_H = 180;
@@ -166,20 +169,35 @@ export default function NetWorthScreen() {
                 setLoading(false);
                 setRefreshing(false);
                 setError(null);
+                setProRequired(false);
                 return;
             }
             if (isPull) setRefreshing(true);
             else setLoading(true);
             setError(null);
+            setProRequired(false);
             try {
                 const { data: fnData, error: fnError } = await supabase.functions.invoke<NetWorthResponse>(
                     'net-worth',
                     { body: { window: windowSel } },
                 );
-                if (fnError) throw new Error(fnError.message || 'Failed to load net worth');
+                if (fnError) {
+                    if (await isProRequiredError(fnError)) {
+                        setProRequired(true);
+                        if (!isPull) setData(null);
+                        return;
+                    }
+                    throw new Error(fnError.message || 'Failed to load net worth');
+                }
                 if (!fnData) throw new Error('Failed to load net worth');
                 setData(fnData);
+                setProRequired(false);
             } catch (e) {
+                if (await isProRequiredError(e)) {
+                    setProRequired(true);
+                    if (!isPull) setData(null);
+                    return;
+                }
                 setError(e instanceof Error ? e.message : 'Failed to load net worth');
                 if (!isPull) setData(null);
             } finally {
@@ -197,7 +215,7 @@ export default function NetWorthScreen() {
 
     const currency = data?.currency ?? 'GBP';
 
-    const historyPoints = data?.history ?? [];
+    const historyPoints = useMemo(() => data?.history ?? [], [data?.history]);
     const netSeries = useMemo(() => historyPoints.map(h => h.netWorthMinor), [historyPoints]);
     const chartLabels = useMemo(() => buildEvenlySpacedLabels(historyPoints.map(h => h.date)), [historyPoints]);
 
@@ -223,7 +241,7 @@ export default function NetWorthScreen() {
 
     const heroTone = data ? (data.netWorthMinor >= 0 ? COLORS.emerald : COLORS.rose) : COLORS.text;
 
-    if (!viewerIsPro) {
+    if (!viewerIsPro || proRequired) {
         return (
             <SafeAreaView style={styles.container} edges={['top']}>
                 <Stack.Screen options={{ headerShown: false }} />

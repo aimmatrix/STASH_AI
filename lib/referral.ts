@@ -218,17 +218,15 @@ export async function shareInvite(
   const code = await getMyReferralCode();
   const { webLink } = buildAddFriendLinks(username, code);
 
-  const lead = translateUiString(
-    'Save money together on Stash AI — invite a friend to a shared goal and you both get 14 days of Pro, free. 🤝',
-  );
   const title = translateUiString('Invite a friend to Stash AI');
   // Surface the code as plain text too: a friend installing fresh from the App
   // Store can't carry the ?ref deep-link across the install boundary, so they
   // type this code into the onboarding "Have an invite code?" field.
-  const codeLine = code
-    ? `\n${translateUiString('Your invite code (enter it when you sign up):')} ${code}`
-    : '';
-  const message = `${lead}\n${webLink}${codeLine}`;
+  const message = code
+    ? translateUiString(
+      "Join Stash AI and you'll both get 14 days of Pro free — use code {CODE} when you sign up, or tap {link}",
+    ).replace('{CODE}', code).replace('{link}', webLink)
+    : `${translateUiString("Join Stash AI and you'll both get 14 days of Pro, free.")}\n${webLink}`;
 
   try {
     // Share the https UNIVERSAL link (not the stashai:// deep link): most share

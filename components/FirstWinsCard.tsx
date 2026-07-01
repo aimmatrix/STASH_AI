@@ -29,6 +29,7 @@ import {
     hasRetiredFirstWins,
     markFirstWinsRetired,
 } from '../lib/firstWins';
+import { canUseSolonCall } from '../lib/subscription';
 
 const COLORS = {
     bg: '#0B1220',
@@ -68,6 +69,7 @@ export function FirstWinsCard({ userId, hasLoggedExpense, onLogExpense, onCallSo
     const [expenseDone, setExpenseDone] = useState(hasLoggedExpense);
     const [collapsed, setCollapsed] = useState(false);
     const [completing, setCompleting] = useState(false);
+    const [solonAllowed, setSolonAllowed] = useState(false);
 
     const shownFiredRef = useRef(false);
     const completedFiredRef = useRef(false);
@@ -122,6 +124,22 @@ export function FirstWinsCard({ userId, hasLoggedExpense, onLogExpense, onCallSo
     useEffect(() => {
         if (hasLoggedExpense) setExpenseDone(true);
     }, [hasLoggedExpense]);
+
+    useEffect(() => {
+        if (!onCallSolon) {
+            setSolonAllowed(false);
+            return;
+        }
+        let cancelled = false;
+        canUseSolonCall()
+            .then((access) => {
+                if (!cancelled) setSolonAllowed(access.allowed);
+            })
+            .catch(() => {
+                if (!cancelled) setSolonAllowed(false);
+            });
+        return () => { cancelled = true; };
+    }, [onCallSolon]);
 
     // Fire card_shown once, plus the pre-done account row.
     useEffect(() => {
@@ -223,7 +241,7 @@ export function FirstWinsCard({ userId, hasLoggedExpense, onLogExpense, onCallSo
                     />
                     {/* NON-COUNTING extra nudge — surfaces the Solon voice call to
                         the activation cohort without touching the 3-win math. */}
-                    {onCallSolon ? (
+                    {onCallSolon && solonAllowed ? (
                         <WinRow
                             done={false}
                             icon={<Phone size={14} color={COLORS.emerald} strokeWidth={2.5} />}

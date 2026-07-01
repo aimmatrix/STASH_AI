@@ -12,12 +12,14 @@
 // (e.g. cashflow, manual-bank). Those still work — isPro overrides the context,
 // and feature/description override the catalog copy.
 
-import React from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import React, { useEffect, useRef } from 'react';
+import { StyleSheet, View } from 'react-native';
 import { Text } from './Text';
+import { Pressable } from './Pressable';
 import { Crown } from 'lucide-react-native';
 import { useProStatus } from '../context/ProStatusContext';
 import { getGateCopy } from '../lib/proFeatures';
+import { Analytics } from '../lib/analytics';
 
 interface ProGateProps {
   children?: React.ReactNode;
@@ -33,12 +35,20 @@ interface ProGateProps {
 export function ProGate({ children, featureKey, feature, description, isPro }: ProGateProps) {
   const { viewerIsPro, openPaywall } = useProStatus();
   const pro = isPro ?? viewerIsPro;
-
-  if (pro) return <>{children}</>;
+  const viewedRef = useRef(false);
 
   const copy = getGateCopy(featureKey);
   const title = feature ?? copy?.title ?? 'Stash Pro';
   const desc = description ?? copy?.description ?? 'Upgrade to Stash Pro to unlock this feature.';
+  const analyticsFeature = featureKey ?? feature ?? title;
+
+  useEffect(() => {
+    if (pro || viewedRef.current) return;
+    viewedRef.current = true;
+    Analytics.proGateViewed({ feature: analyticsFeature });
+  }, [analyticsFeature, pro]);
+
+  if (pro) return <>{children}</>;
 
   return (
     <View style={styles.container}>

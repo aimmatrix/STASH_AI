@@ -170,10 +170,9 @@ function storeReviewUrl(): string {
 
 /**
  * Open the rating flow in response to an EXPLICIT user action — tapping the
- * one-time "leave a rating" push notification. Tries Apple's native in-app
- * review sheet first (smoothest; keeps the user in the app); if that's
- * unavailable, falls back to opening the store's write-a-review page directly
- * so the tap is never a dead end (the product decision for this push).
+ * one-time "leave a rating" push notification. Do not use the native review
+ * sheet here: iOS quota can silently no-op, and the user explicitly tapped a
+ * push expecting to write a review.
  *
  * Records the prompt timestamp + marks the `rating_push` trigger as seen so the
  * in-app positive-moment dialog (maybeRequestReview) won't ALSO ask inside the
@@ -183,21 +182,10 @@ function storeReviewUrl(): string {
 export async function openReviewFlow(): Promise<void> {
     let opened = false;
     try {
-        if (await StoreReview.isAvailableAsync()) {
-            await StoreReview.requestReview();
-            opened = true;
-        }
+        await Linking.openURL(storeReviewUrl());
+        opened = true;
     } catch {
-        opened = false;
-    }
-
-    if (!opened) {
-        try {
-            await Linking.openURL(storeReviewUrl());
-            opened = true;
-        } catch {
-            // Could not open the store page either — nothing else to try.
-        }
+        // Could not open the store page — nothing else to try.
     }
 
     try {
