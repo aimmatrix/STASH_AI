@@ -34,6 +34,7 @@ jest.mock('../lib/voice/whisper', () => ({
 }));
 jest.mock('../lib/gemini_v2', () => ({
   getAtlasResponse: jest.fn(async () => ({ text_reply: 'You can spend ninety pounds.' })),
+  isAtlasErrorReply: (reply: any) => !!reply && 'kind' in reply && reply.kind === 'error',
 }));
 jest.mock('../lib/voice/tts', () => ({
   playVoiceTts: jest.fn(),

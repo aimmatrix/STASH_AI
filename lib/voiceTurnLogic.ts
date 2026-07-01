@@ -116,8 +116,8 @@ export function classifyVoiceError(err: unknown): {
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Streaming-playback + UX pure helpers (offline-testable; no native imports).
-// These drive the chunked-TTS captions, the orb, haptics, the spoken greeting
-// and adaptive endpointing, all from the screen, while staying unit-testable.
+// These drive the chunked-TTS captions, the orb, haptics, no-speech caps,
+// and adaptive endpointing from the screen while staying unit-testable.
 // ─────────────────────────────────────────────────────────────────────────────
 
 /**
@@ -148,16 +148,46 @@ export function speakingEnvelope(phase: number, chunkPulse = 0): number {
     return Math.max(0, Math.min(1, base + swing + kick));
 }
 
+/** Consecutive no-speech cycles before the "Still there?" prompt / hang-up. */
+export const NO_SPEECH_PROMPT_AT = 3;
+export const NO_SPEECH_END_AT = 4;
+
+export type NoSpeechAction = 'relisten' | 'prompt' | 'end';
+
 /**
- * A short, warm one-liner Solon SPEAKS first so the call doesn't open on dead
- * air. Deterministic (no randomness) for testability; personalised by name when
- * we have one.
+ * Given the running count of consecutive no-speech listen cycles (already
+ * incremented for the cycle that just fired), decide whether to re-listen,
+ * speak the idle prompt, or end the call.
  */
-export function buildGreeting(opts: { userName?: string | null } = {}): string {
-    const name = (opts.userName ?? '').trim();
-    return name
-        ? `Hey ${name}, it's Solon. What's on your mind?`
-        : `Hey, it's Solon. What's on your mind?`;
+export function nextNoSpeechAction(consecutiveNoSpeech: number): NoSpeechAction {
+    if (consecutiveNoSpeech >= NO_SPEECH_END_AT) return 'end';
+    if (consecutiveNoSpeech >= NO_SPEECH_PROMPT_AT) return 'prompt';
+    return 'relisten';
+}
+
+/** User-facing error subtitles classifyVoiceError may produce (English keys). */
+const KNOWN_VOICE_ERROR_SUBTITLES = new Set([
+    'Solon voice calls are a Pro feature.',
+    'Your free call has ended',
+    'Session expired — sign out and back in.',
+    "Solon's a bit busy — one sec.",
+    "Voice isn't configured on the server.",
+    'Connection hiccup — trying again.',
+    'Microphone access is off — enable it in Settings to call Solon.',
+    'Too many consecutive errors. Hanging up.',
+]);
+
+/**
+ * Map raw server / unknown error text to a safe translated subtitle. Budget
+ * messages and known classified copy pass through; everything else becomes the
+ * generic connection-hiccup string so the UI never shows opaque server prose.
+ */
+export function normalizeVoiceErrorSubtitle(message: string | null | undefined): string {
+    if (!message?.trim()) return 'Retrying…';
+    const m = message.trim();
+    if (KNOWN_VOICE_ERROR_SUBTITLES.has(m)) return m;
+    if (/daily (voice|read-aloud|transcription|.*limit)/i.test(m)) return m;
+    return 'Connection hiccup — trying again.';
 }
 
 /**

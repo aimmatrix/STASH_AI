@@ -1,12 +1,15 @@
 import {
   appendRevealedChunk,
   speakingEnvelope,
-  buildGreeting,
   mapStateToHaptic,
+  nextNoSpeechAction,
+  normalizeVoiceErrorSubtitle,
   shouldEndpoint,
   shouldResumeListeningOnUnmute,
   detectSwallowedBrainError,
   createSpeechGate,
+  NO_SPEECH_PROMPT_AT,
+  NO_SPEECH_END_AT,
   ENDPOINT_HOLD_SHORT_MS,
   ENDPOINT_HOLD_LONG_MS,
   ENDPOINT_MIN_MS,
@@ -159,14 +162,35 @@ describe('speakingEnvelope', () => {
   });
 });
 
-describe('buildGreeting', () => {
-  it('personalises with a name', () => {
-    expect(buildGreeting({ userName: 'Sam' })).toBe("Hey Sam, it's Solon. What's on your mind?");
+describe('nextNoSpeechAction — idle listen cap', () => {
+  it(`re-listens for the first ${NO_SPEECH_PROMPT_AT - 1} cycles`, () => {
+    expect(nextNoSpeechAction(1)).toBe('relisten');
+    expect(nextNoSpeechAction(2)).toBe('relisten');
   });
-  it('falls back cleanly with no name', () => {
-    expect(buildGreeting()).toBe("Hey, it's Solon. What's on your mind?");
-    expect(buildGreeting({ userName: '   ' })).toBe("Hey, it's Solon. What's on your mind?");
-    expect(buildGreeting({ userName: null })).toBe("Hey, it's Solon. What's on your mind?");
+  it(`prompts on the ${NO_SPEECH_PROMPT_AT}rd cycle`, () => {
+    expect(nextNoSpeechAction(NO_SPEECH_PROMPT_AT)).toBe('prompt');
+  });
+  it(`ends on the ${NO_SPEECH_END_AT}th cycle`, () => {
+    expect(nextNoSpeechAction(NO_SPEECH_END_AT)).toBe('end');
+    expect(nextNoSpeechAction(99)).toBe('end');
+  });
+});
+
+describe('normalizeVoiceErrorSubtitle', () => {
+  it('passes through known classified copy', () => {
+    expect(normalizeVoiceErrorSubtitle('Solon voice calls are a Pro feature.'))
+      .toBe('Solon voice calls are a Pro feature.');
+  });
+  it('passes through daily budget messages', () => {
+    const msg = 'Daily voice transcription limit reached.';
+    expect(normalizeVoiceErrorSubtitle(msg)).toBe(msg);
+  });
+  it('maps opaque server text to the connection hiccup string', () => {
+    expect(normalizeVoiceErrorSubtitle('upstream 502 bad gateway'))
+      .toBe('Connection hiccup — trying again.');
+  });
+  it('falls back when empty', () => {
+    expect(normalizeVoiceErrorSubtitle(null)).toBe('Retrying…');
   });
 });
 
