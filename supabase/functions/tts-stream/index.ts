@@ -1,7 +1,7 @@
 // supabase/functions/tts-stream/index.ts
 // Pro-only OpenAI TTS proxy — streams MP3 chunks from OpenAI to the client.
 
-import { AuthError, authErrorResponse, requireProUser } from '../_shared/auth.ts';
+import { AuthError, authErrorResponse, requireProUser, requireSolonVoiceAccess } from '../_shared/auth.ts';
 
 const ALLOWED_ORIGINS = [
   'https://stashai.app',
@@ -36,15 +36,22 @@ Deno.serve(async (req: Request) => {
     const apiKey = Deno.env.get('OPENAI_API_KEY');
     if (!apiKey) return jsonErr('OPENAI_API_KEY not configured on server', 500, req);
 
-    await requireProUser(req);
-
     if (req.method !== 'POST') return jsonErr('Method not allowed', 405, req);
 
     const body = (await req.json()) as {
       text?: string;
       voice?: string;
       model?: string;
+      voice_call?: boolean;
     };
+
+    // A Solon voice call (voice_call:true) is allowed for Pro OR a free user
+    // within their one-free-call allowance; Atlas read-aloud stays Pro-only.
+    if (body.voice_call === true) {
+      await requireSolonVoiceAccess(req);
+    } else {
+      await requireProUser(req);
+    }
 
     const rawText = typeof body.text === 'string' ? body.text.trim() : '';
     if (!rawText) return jsonErr('Missing text', 400, req);

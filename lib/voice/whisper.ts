@@ -105,7 +105,11 @@ export async function cancelVoiceRecording(): Promise<void> {
 /**
  * Sends audio to whisper-stt. Enforces daily STT ms budget for the signed-in user.
  */
-export async function transcribeAudioWithWhisper(uri: string, durationMs: number): Promise<string> {
+export async function transcribeAudioWithWhisper(
+  uri: string,
+  durationMs: number,
+  voiceCall = false,
+): Promise<string> {
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) throw new Error('Sign in required for voice transcription.');
 
@@ -135,6 +139,9 @@ export async function transcribeAudioWithWhisper(uri: string, durationMs: number
       audio_base64: base64,
       mime_type: 'audio/mp4',
       duration_ms: ms,
+      // Marks this as a Solon voice-call turn so the server allows a free user's
+      // one-free-call window (Atlas push-to-talk omits it and stays Pro-only).
+      voice_call: voiceCall,
     }),
   });
 

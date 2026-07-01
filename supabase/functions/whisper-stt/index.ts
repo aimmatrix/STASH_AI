@@ -1,7 +1,7 @@
 // supabase/functions/whisper-stt/index.ts
 // Pro-only Whisper STT proxy — OpenAI key stays server-side.
 
-import { AuthError, authErrorResponse, requireProUser } from '../_shared/auth.ts';
+import { AuthError, authErrorResponse, requireProUser, requireSolonVoiceAccess } from '../_shared/auth.ts';
 
 const ALLOWED_ORIGINS = [
   'https://stashai.app',
@@ -42,15 +42,24 @@ Deno.serve(async (req: Request) => {
     const apiKey = Deno.env.get('OPENAI_API_KEY');
     if (!apiKey) return json({ error: 'OPENAI_API_KEY not configured on server' }, 500, req);
 
-    await requireProUser(req);
-
     if (req.method !== 'POST') return json({ error: 'Method not allowed' }, 405, req);
 
     const body = (await req.json()) as {
       audio_base64?: string;
       mime_type?: string;
       duration_ms?: number;
+      voice_call?: boolean;
     };
+
+    // A Solon voice call (voice_call:true) is allowed for Pro OR a free user
+    // within their one-free-call allowance; everything else (Atlas push-to-talk)
+    // stays Pro-only. Without this, a free user's advertised free call is 402'd
+    // on the first utterance — STT runs before the brain ever meters the call.
+    if (body.voice_call === true) {
+      await requireSolonVoiceAccess(req);
+    } else {
+      await requireProUser(req);
+    }
 
     const b64 = body.audio_base64;
     if (!b64 || typeof b64 !== 'string') {

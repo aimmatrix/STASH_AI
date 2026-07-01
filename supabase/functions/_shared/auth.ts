@@ -232,6 +232,60 @@ export async function requireProUser(req: Request): Promise<AuthContext> {
     return ctx;
 }
 
+// Solon free-call window — MUST match consume_solon_call (migration
+// 20260614000000) and SOLON_FREE_WINDOW_MS in lib/subscription.ts.
+const SOLON_SIGNUP_WINDOW_MS = 7 * 24 * 60 * 60 * 1000; // one free call within 7 days of signup
+const SOLON_GRANT_WINDOW_MS = 30 * 60 * 1000;           // the single in-progress call's turns
+
+/**
+ * Allow a Solon VOICE turn (STT/TTS) for a Pro user OR a free user who is within
+ * their one-free-call allowance — WITHOUT consuming it.
+ *
+ * Why this exists: the STT and TTS proxies run on EVERY turn of a call, while the
+ * one-free-call accounting is owned solely by consume_solon_call(), invoked once
+ * per turn by the gemini-proxy BRAIN. If STT/TTS gate on requireProUser (as they
+ * used to), a free user on their advertised free call is 402'd on the very first
+ * utterance — before the brain ever runs — and ejected with a "Pro" alert, never
+ * hearing a single reply. The fix is a READ-ONLY eligibility check that mirrors
+ * consume_solon_call's allow logic (created_at signup window + the bounded
+ * in-progress grant) so the metered call's turns pass, while an out-of-window /
+ * fully-spent free user (and any non-voice-call caller) still gets 402.
+ *
+ * Only relaxed for requests that explicitly mark themselves as a voice call
+ * (body voice_call:true, set by lib/solonCall.ts / playVoiceTtsChunked). Atlas
+ * read-aloud and push-to-talk omit the flag and stay Pro-only.
+ */
+export async function requireSolonVoiceAccess(req: Request): Promise<AuthContext> {
+    const ctx = await requireAuthenticatedUser(req);
+
+    // Pro (incl. fresh-trial RevenueCat fallback) → always allowed.
+    if (await reconcileProEntitlement(ctx.serviceClient, ctx.user.id)) return ctx;
+
+    // Free tier: read-only mirror of consume_solon_call's allow check.
+    const { data: profile } = await ctx.serviceClient
+        .from('profiles')
+        .select('created_at, solon_free_call_used, solon_free_call_used_at')
+        .eq('id', ctx.user.id)
+        .maybeSingle();
+
+    const now = Date.now();
+    const createdAt = profile?.created_at ? new Date(profile.created_at).getTime() : null;
+    const withinSignupWindow = createdAt !== null && createdAt > now - SOLON_SIGNUP_WINDOW_MS;
+    if (withinSignupWindow) {
+        // Free call not yet claimed → eligible.
+        if (!profile?.solon_free_call_used) return ctx;
+        // Claimed → allow the in-progress call's remaining turns for the bounded
+        // grant anchored to first claim (same as consume_solon_call), so a call
+        // that's mid-flight is never cut off by a 402 on STT/TTS.
+        const usedAt = profile?.solon_free_call_used_at
+            ? new Date(profile.solon_free_call_used_at).getTime()
+            : null;
+        if (usedAt !== null && usedAt > now - SOLON_GRANT_WINDOW_MS) return ctx;
+    }
+
+    throw new AuthError(402, 'Pro subscription required');
+}
+
 export function authErrorResponse(err: unknown, corsHeaders: Record<string, string>): Response {
     if (err instanceof AuthError) {
         return new Response(JSON.stringify({ error: err.message }), {

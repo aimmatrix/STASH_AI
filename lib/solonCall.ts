@@ -339,7 +339,10 @@ export async function runVoiceTurn(
  * without committing the STT budget twice for one utterance.
  */
 export async function transcribeTurn(audioUri: string, durationMs: number): Promise<string> {
-    return transcribeAudioWithWhisper(audioUri, durationMs);
+    // voiceCall:true — this is a Solon call turn, so the STT proxy allows a free
+    // user's one-free-call window (Pro-only otherwise). The brain (consume_solon_call)
+    // remains the single authority on the one-call limit.
+    return transcribeAudioWithWhisper(audioUri, durationMs, true);
 }
 
 /**

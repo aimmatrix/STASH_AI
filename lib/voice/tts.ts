@@ -117,6 +117,7 @@ async function synthesizeToFile(
   auth: Record<string, string>,
   voice: string,
   model: string,
+  voiceCall: boolean,
 ): Promise<string> {
   const res = await fetch(`${supabaseUrl}/functions/v1/tts-stream`, {
     method: 'POST',
@@ -126,7 +127,9 @@ async function synthesizeToFile(
       'Content-Type': 'application/json',
       'x-client-info': 'stash-ai-voice',
     },
-    body: JSON.stringify({ text: input, voice, model }),
+    // voice_call marks a Solon call turn so the proxy allows a free user's
+    // one-free-call window; Atlas read-aloud omits it and stays Pro-only.
+    body: JSON.stringify({ text: input, voice, model, voice_call: voiceCall }),
   });
 
   if (!res.ok) {
@@ -287,7 +290,15 @@ export async function playVoiceTts(text: string, options: PlayVoiceTtsOptions = 
   }
 
   const auth = await getFunctionAuthHeaders();
-  const path = await synthesizeToFile(input, auth, options.voice ?? 'alloy', options.model ?? 'tts-1');
+  // keepRecordingMode is set only by the Solon voice call → use it as the
+  // voice_call signal so the free-call window applies there but not read-aloud.
+  const path = await synthesizeToFile(
+    input,
+    auth,
+    options.voice ?? 'alloy',
+    options.model ?? 'tts-1',
+    options.keepRecordingMode === true,
+  );
 
   try {
     const { sound } = await Audio.Sound.createAsync(
@@ -387,6 +398,11 @@ export async function playVoiceTtsChunked(
   const voice = options.voice ?? 'alloy';
   const model = options.model ?? 'tts-1';
 
+  // Chunked playback is the Solon call path (keepRecordingMode); pass voice_call
+  // so the free-call window applies. A non-Solon caller (no keepRecordingMode)
+  // would stay Pro-only.
+  const voiceCall = options.keepRecordingMode === true;
+
   const session = ++chunkSession;
   // This utterance now owes exactly one terminal end-signal (fired by natural
   // completion OR by stopVoicePlayback on interrupt, whichever comes first).
@@ -397,7 +413,7 @@ export async function playVoiceTtsChunked(
     preload: async (_index, sentence) => {
       const budget = await checkVoiceTtsBudget(user.id, sentence.length);
       if (!budget.allowed) throw new Error(budget.reason);
-      const path = await synthesizeToFile(sentence, auth, voice, model);
+      const path = await synthesizeToFile(sentence, auth, voice, model, voiceCall);
 
       try {
         let settle: () => void = () => {};

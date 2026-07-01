@@ -1129,8 +1129,10 @@ USER'S CURRENCY: ${scanCurrency}
 
 Rules:
 - Return ONLY a valid JSON object, no markdown fences, exactly: {"transactions":[...]}
-- Each transaction: {"merchant": string, "amount": number, "currency": string, "date": "YYYY-MM-DD" or null, "direction": "expense" or "income", "category": string, "confidence": number}
+- Each transaction: {"merchant": string, "amount": number, "currency": string, "date": "YYYY-MM-DD" or null, "direction": "expense" or "income", "category": string, "confidence": number, "isSubscription": boolean, "cycle": "weekly" | "biweekly" | "monthly" | "yearly" | null}
 - "amount" is always a POSITIVE number (the direction field carries the sign).
+- "isSubscription": true ONLY for recurring subscriptions, memberships or regular bills — streaming (Netflix, Spotify, Disney+, Prime), software/SaaS (Adobe, Microsoft, iCloud, ChatGPT, Google One, Dropbox), gym/fitness memberships, mobile/broadband (O2, EE, Vodafone, Virgin, Sky), insurance, Patreon. One-off purchases (groceries, restaurants, shopping, fuel, transport) are false. Only expenses can be subscriptions.
+- "cycle": the billing cadence when identifiable — "monthly" for most subscriptions, "yearly" for annual plans, "weekly"/"biweekly" only when clearly so; null when unknown or not a subscription.
 - "direction": money leaving the account (purchases, payments out, transfers out) = "expense"; money arriving (salary, refunds, transfers in) = "income". Bank apps usually show incoming amounts with a + sign or in green.
 - "merchant": clean human-readable name — strip card numbers, reference codes, "POS", "DD", store numbers (e.g. "TESCO STORES 3492" → "Tesco").
 - "date": resolve relative labels using today's date ("Today" → ${today}, "Yesterday" → the day before). Section headers like "Monday 9 June" apply to the rows beneath them. Use null only if no date is visible.
