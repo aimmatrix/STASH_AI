@@ -64,6 +64,15 @@ export function billingDateMatches(sub: ReconcileSubscription, dateISO: string):
     return circularDistance(chargeDay, billingDay, 31) <= 2;
 }
 
+/** Whether two merchant strings match for subscription reconciliation. */
+export function merchantsMatchReconcile(a: string, b: string): boolean {
+    const target = normalizeMerchant(a);
+    const m = normalizeMerchant(b);
+    if (!target || !m) return false;
+    if (target === m) return true;
+    return m.length >= 4 && target.length >= 4 && (m.includes(target) || target.includes(m));
+}
+
 /**
  * Find the tracked subscription matching a scanned merchant, if any. Exact
  * normalized match first, then containment either direction (≥4 chars) so
@@ -79,10 +88,7 @@ export function findMatchingSubscription(
     const exact = subs.find((s) => normalizeMerchant(s.merchant) === target);
     if (exact) return exact;
 
-    return subs.find((s) => {
-        const m = normalizeMerchant(s.merchant);
-        return m.length >= 4 && target.length >= 4 && (m.includes(target) || target.includes(m));
-    }) ?? null;
+    return subs.find((s) => merchantsMatchReconcile(merchant, s.merchant)) ?? null;
 }
 
 /** Decide what to do with a scanned subscription row. */

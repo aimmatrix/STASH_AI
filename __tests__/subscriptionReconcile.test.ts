@@ -4,13 +4,21 @@
 // lib/subscriptionReconcile imports only lib/scanParsing (also pure), so no
 // native-module mocking is needed.
 
+jest.mock('../lib/supabase', () => ({ supabase: {} }));
+
 import {
     billingDateMatches,
     classifyScannedSubscription,
     dayOfMonthFromISO,
     findMatchingSubscription,
+    merchantsMatchReconcile,
     type ReconcileSubscription,
 } from '../lib/subscriptionReconcile';
+import {
+    clampNextBillingDateToFuture,
+    getNextCycleDate,
+    shouldSkipAdvanceForCharge,
+} from '../lib/subscriptionCycle';
 
 function sub(partial: Partial<ReconcileSubscription> = {}): ReconcileSubscription {
     return {
@@ -66,6 +74,51 @@ describe('findMatchingSubscription', () => {
     });
     it('returns null when nothing matches', () => {
         expect(findMatchingSubscription('Tesco', subs)).toBeNull();
+    });
+});
+
+describe('merchantsMatchReconcile', () => {
+    it('matches Netflix.com against Netflix', () => {
+        expect(merchantsMatchReconcile('Netflix.com', 'Netflix')).toBe(true);
+    });
+});
+
+describe('clampNextBillingDateToFuture', () => {
+    const now = new Date('2026-07-01T15:00:00');
+
+    it('clamps a 6-week-old monthly charge to a future billing date', () => {
+        const charge = new Date('2026-05-20T12:00:00');
+        const next = clampNextBillingDateToFuture(charge, 'monthly', 20, now);
+        expect(next.getTime()).toBeGreaterThan(now.getTime());
+        expect(next.getDate()).toBe(20);
+    });
+
+    it('clamps a 2-year-old yearly charge to a future billing date', () => {
+        const charge = new Date('2024-06-15T12:00:00');
+        const next = clampNextBillingDateToFuture(charge, 'yearly', 15, now);
+        expect(next.getTime()).toBeGreaterThan(now.getTime());
+        expect(next.getFullYear()).toBeGreaterThanOrEqual(2026);
+    });
+});
+
+describe('shouldSkipAdvanceForCharge', () => {
+    it('skips when next_billing_date already advanced past the charge cycle', () => {
+        const tracked = sub({
+            cycle: 'monthly',
+            billing_day: 9,
+            next_billing_date: '2026-08-09T12:00:00.000Z',
+        });
+        expect(shouldSkipAdvanceForCharge(tracked, '2026-06-09')).toBe(true);
+    });
+
+    it('allows advance when next_billing_date still equals the charge cycle', () => {
+        const expected = getNextCycleDate(new Date('2026-06-09T12:00:00'), 'monthly', 9);
+        const tracked = sub({
+            cycle: 'monthly',
+            billing_day: 9,
+            next_billing_date: expected.toISOString(),
+        });
+        expect(shouldSkipAdvanceForCharge(tracked, '2026-06-09')).toBe(false);
     });
 });
 

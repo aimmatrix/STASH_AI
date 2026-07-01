@@ -4,6 +4,7 @@
 // no RN/expo imports, so no native-module mocking is needed.
 
 import {
+    duplicateFetchSinceISO,
     flagDuplicates,
     looksLikeSubscription,
     normalizeMerchant,
@@ -111,13 +112,25 @@ describe('parseScanResult — subscription signal', () => {
         expect(row.suggestedCycle).toBeNull();
     });
 
-    it('falls back to a known-merchant keyword match under another category', () => {
+    it('falls back to a known-merchant keyword match when the model omits the flag', () => {
         const raw = JSON.stringify({
             transactions: [
                 { merchant: 'PureGym Manchester', amount: 24.99, date: TODAY, direction: 'expense', category: 'Health', confidence: 1 },
             ],
         });
         expect(parseScanResult(raw, TODAY)[0].isSubscription).toBe(true);
+    });
+
+    it('respects an explicit model isSubscription:false even for keyword merchants', () => {
+        const raw = JSON.stringify({
+            transactions: [
+                { merchant: 'Microsoft Store', amount: 9.99, date: TODAY, direction: 'expense', category: 'Shopping', isSubscription: false },
+                { merchant: 'Random Shop', amount: 3, date: TODAY, direction: 'expense', category: 'Subscriptions', isSubscription: false },
+            ],
+        });
+        const rows = parseScanResult(raw, TODAY);
+        expect(rows[0].isSubscription).toBe(false);
+        expect(rows[1].isSubscription).toBe(false);
     });
 
     it('leaves one-off purchases unflagged, and never flags income', () => {
@@ -143,14 +156,18 @@ describe('parseScanResult — subscription signal', () => {
 });
 
 describe('looksLikeSubscription', () => {
-    it('is true for the Subscriptions category or a known recurring merchant', () => {
-        expect(looksLikeSubscription('Whatever', 'Subscriptions')).toBe(true);
+    it('is true for a known recurring merchant', () => {
         expect(looksLikeSubscription('Spotify UK', 'Entertainment')).toBe(true);
         expect(looksLikeSubscription('O2 Mobile', 'Bills')).toBe(true);
+        expect(looksLikeSubscription('Youtube Premium', 'Entertainment')).toBe(true);
     });
-    it('is false for one-off merchants', () => {
+    it('is false for ambiguous or one-off merchants', () => {
+        expect(looksLikeSubscription('Whatever', 'Food')).toBe(false);
         expect(looksLikeSubscription('Tesco', 'Food')).toBe(false);
         expect(looksLikeSubscription('Shell', 'Transport')).toBe(false);
+        expect(looksLikeSubscription('Microsoft Store', 'Shopping')).toBe(false);
+        expect(looksLikeSubscription('Sky TV', 'Bills')).toBe(false);
+        expect(looksLikeSubscription('Youtube', 'Entertainment')).toBe(false);
     });
 });
 
@@ -212,6 +229,17 @@ describe('flagDuplicates', () => {
         ];
         flagDuplicates(scanned, recent);
         expect(scanned[0].duplicate).toBe(false);
+    });
+});
+
+describe('duplicateFetchSinceISO', () => {
+    it('starts at the earliest scanned date minus the duplicate window', () => {
+        const since = duplicateFetchSinceISO([
+            { dateISO: '2026-06-09' },
+            { dateISO: '2026-05-20' },
+            { dateISO: '2026-06-01' },
+        ]);
+        expect(since).toBe(new Date('2026-05-17T00:00:00.000Z').toISOString());
     });
 });
 

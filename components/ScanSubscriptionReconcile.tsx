@@ -15,9 +15,10 @@
 // fire-and-forget billing-date auto-advance for them.
 
 import * as Haptics from 'expo-haptics';
-import { CalendarClock, Check, Repeat } from 'lucide-react-native';
-import { useRef, useState } from 'react';
+import { CalendarClock, Check, Repeat, X } from 'lucide-react-native';
+import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Modal, Platform, StyleSheet, View } from 'react-native';
+import { Analytics } from '../lib/analytics';
 import { addSubscriptionFromScan, fixSubscriptionDate } from '../lib/scanSubscriptionActions';
 import type { SubscriptionCycle } from '../lib/scanParsing';
 import type { ReconcileSubscription } from '../lib/subscriptionReconcile';
@@ -38,6 +39,8 @@ const COLORS = {
     rose: '#EF4444',
 };
 
+const CYCLE_OPTIONS: SubscriptionCycle[] = ['weekly', 'monthly', 'yearly'];
+
 export interface ReconcileItem {
     /** Stable key (the scanned row id). */
     key: string;
@@ -57,6 +60,8 @@ interface Props {
     /** Called once every item is resolved, with lowercased merchant names that
      *  had a subscription action applied (add / fix / different). */
     onComplete: (handledMerchants: string[]) => void;
+    /** Header ✕ / back gesture — return to review without saving. */
+    onCancel: () => void;
 }
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -75,28 +80,76 @@ function formatChargeDate(dateISO: string): string {
     return `${Number(m[3])} ${month}`;
 }
 
-export function ScanSubscriptionReconcile({ items, currencySymbol, onComplete }: Props) {
+function cycleLabel(cycle: SubscriptionCycle): string {
+    if (cycle === 'weekly') return 'Weekly';
+    if (cycle === 'yearly') return 'Yearly';
+    return 'Monthly';
+}
+
+export function ScanSubscriptionReconcile({ items, currencySymbol, onComplete, onCancel }: Props) {
     const [index, setIndex] = useState(0);
     const [busy, setBusy] = useState(false);
     const [renaming, setRenaming] = useState(false);
     const [nameDraft, setNameDraft] = useState('');
     const [error, setError] = useState<string | null>(null);
+    const [info, setInfo] = useState<string | null>(null);
+    const [selectedCycle, setSelectedCycle] = useState<SubscriptionCycle>('monthly');
     const handledRef = useRef<string[]>([]);
+    const promptedRef = useRef<Set<string>>(new Set());
 
     const item = items[index];
+
+    useEffect(() => {
+        if (!item) return;
+        setSelectedCycle(item.suggestedCycle ?? 'monthly');
+        setRenaming(false);
+        setNameDraft('');
+        setError(null);
+        setInfo(null);
+    }, [item]);
+
+    useEffect(() => {
+        if (!item) return;
+        if (promptedRef.current.has(item.key)) return;
+        promptedRef.current.add(item.key);
+        Analytics.scanSubscriptionPromptShown({
+            merchant_hash: Analytics.merchantHash(item.merchant),
+            cycle: item.suggestedCycle ?? 'monthly',
+            source: 'scan',
+        });
+    }, [item]);
+
     if (!item) return null;
 
-    const advance = () => {
+    const finish = (handled: string[]) => {
+        setBusy(false);
+        onComplete(handled);
+    };
+
+    const advance = (opts?: { skipDeclinedAnalytics?: boolean }) => {
         setBusy(false);
         setRenaming(false);
         setNameDraft('');
         setError(null);
+        setInfo(null);
+        if (!opts?.skipDeclinedAnalytics) {
+            Analytics.scanSubscriptionDeclined({
+                merchant_hash: Analytics.merchantHash(item.merchant),
+                cycle: selectedCycle,
+                source: 'scan',
+            });
+        }
         const next = index + 1;
         if (next >= items.length) {
-            onComplete(handledRef.current);
+            finish(handledRef.current);
         } else {
             setIndex(next);
         }
+    };
+
+    const skipAll = () => {
+        Haptics.selectionAsync().catch(() => {});
+        finish(handledRef.current);
     };
 
     const markHandled = () => {
@@ -106,6 +159,7 @@ export function ScanSubscriptionReconcile({ items, currencySymbol, onComplete }:
     const runAdd = async (nameOverride?: string) => {
         setBusy(true);
         setError(null);
+        setInfo(null);
         Haptics.selectionAsync().catch(() => {});
         const ok = await addSubscriptionFromScan(
             {
@@ -116,27 +170,61 @@ export function ScanSubscriptionReconcile({ items, currencySymbol, onComplete }:
                 suggestedCycle: item.suggestedCycle,
             },
             nameOverride,
+            selectedCycle,
         );
         if (ok) {
             markHandled();
-            advance();
-        } else {
+            Analytics.scanSubscriptionAdded({
+                merchant_hash: Analytics.merchantHash(nameOverride ?? item.merchant),
+                cycle: selectedCycle,
+                source: 'scan',
+            });
             setBusy(false);
-            setError(nameOverride
-                ? 'You already track a subscription with that name — try a different one.'
-                : 'Couldn’t add that subscription. Try again or skip.');
+            setRenaming(false);
+            setNameDraft('');
+            setError(null);
+            setInfo(null);
+            const next = index + 1;
+            if (next >= items.length) {
+                finish(handledRef.current);
+            } else {
+                setIndex(next);
+            }
+            return;
         }
+        setBusy(false);
+        if (!nameOverride) {
+            setInfo('Already tracked — skipped');
+            markHandled();
+            setTimeout(() => advance({ skipDeclinedAnalytics: true }), 900);
+            return;
+        }
+        setError('You already track a subscription with that name — try a different one.');
     };
 
     const runFix = async () => {
         if (!item.match) { advance(); return; }
         setBusy(true);
         setError(null);
+        setInfo(null);
         Haptics.selectionAsync().catch(() => {});
         const ok = await fixSubscriptionDate(item.match, item.dateISO);
         if (ok) {
             markHandled();
-            advance();
+            Analytics.scanSubscriptionDateFixed({
+                merchant_hash: Analytics.merchantHash(item.merchant),
+                cycle: item.match.cycle,
+                source: 'scan',
+            });
+            setBusy(false);
+            setError(null);
+            setInfo(null);
+            const next = index + 1;
+            if (next >= items.length) {
+                finish(handledRef.current);
+            } else {
+                setIndex(next);
+            }
         } else {
             setBusy(false);
             setError('Couldn’t update the date. Try again or leave it.');
@@ -148,7 +236,7 @@ export function ScanSubscriptionReconcile({ items, currencySymbol, onComplete }:
     const counter = items.length > 1 ? `${index + 1} of ${items.length}` : '';
 
     return (
-        <Modal visible transparent animationType="fade" statusBarTranslucent onRequestClose={() => {}}>
+        <Modal visible transparent animationType="fade" statusBarTranslucent onRequestClose={onCancel}>
             <View style={styles.backdrop}>
                 <View style={styles.sheet}>
                     <View style={styles.header}>
@@ -156,6 +244,15 @@ export function ScanSubscriptionReconcile({ items, currencySymbol, onComplete }:
                             <Repeat size={18} color={COLORS.emerald} />
                         </View>
                         {!!counter && <Text style={styles.counter}>{counter}</Text>}
+                        <Pressable
+                            onPress={onCancel}
+                            hitSlop={10}
+                            accessibilityRole="button"
+                            accessibilityLabel="Close subscription prompts"
+                            style={styles.closeBtn}
+                        >
+                            <X size={20} color={COLORS.textMuted} />
+                        </Pressable>
                     </View>
 
                     <View style={styles.chargeRow}>
@@ -164,6 +261,29 @@ export function ScanSubscriptionReconcile({ items, currencySymbol, onComplete }:
                     </View>
                     <Text style={styles.chargeDate}>Charged {dateLabel}</Text>
 
+                    <View style={styles.cycleBlock}>
+                        <Text style={styles.cycleLabel}>Billing cycle</Text>
+                        <View style={styles.cycleRow}>
+                            {CYCLE_OPTIONS.map((cycle) => {
+                                const active = selectedCycle === cycle;
+                                return (
+                                    <Pressable
+                                        key={cycle}
+                                        style={[styles.cycleChip, active && styles.cycleChipActive]}
+                                        onPress={() => setSelectedCycle(cycle)}
+                                        disabled={busy}
+                                        accessibilityRole="button"
+                                        accessibilityState={{ selected: active }}
+                                    >
+                                        <Text style={[styles.cycleChipText, active && styles.cycleChipTextActive]}>
+                                            {cycleLabel(cycle)}
+                                        </Text>
+                                    </Pressable>
+                                );
+                            })}
+                        </View>
+                    </View>
+
                     {/* ── Not tracked → offer to add ─────────────────────────── */}
                     {item.action === 'add' && !renaming && (
                         <>
@@ -171,6 +291,7 @@ export function ScanSubscriptionReconcile({ items, currencySymbol, onComplete }:
                                 This looks like a subscription, but you’re not tracking it yet. Add it so Stash can
                                 warn you before it bills and count it in your budget?
                             </Text>
+                            {info && <Text style={styles.infoText}>{info}</Text>}
                             {error && <Text style={styles.errorText}>{error}</Text>}
                             <Pressable
                                 style={[styles.primaryBtn, busy && styles.btnDisabled]}
@@ -186,7 +307,7 @@ export function ScanSubscriptionReconcile({ items, currencySymbol, onComplete }:
                                     </>
                                 )}
                             </Pressable>
-                            <Pressable style={styles.ghostBtn} onPress={advance} disabled={busy} accessibilityRole="button">
+                            <Pressable style={styles.ghostBtn} onPress={() => advance()} disabled={busy} accessibilityRole="button">
                                 <Text style={styles.ghostBtnText}>Not a subscription</Text>
                             </Pressable>
                         </>
@@ -203,6 +324,7 @@ export function ScanSubscriptionReconcile({ items, currencySymbol, onComplete }:
                                 </Text>
                             </View>
                             <Text style={styles.body}>Is the saved date wrong, or is this a different subscription?</Text>
+                            {info && <Text style={styles.infoText}>{info}</Text>}
                             {error && <Text style={styles.errorText}>{error}</Text>}
                             <Pressable
                                 style={[styles.primaryBtn, busy && styles.btnDisabled]}
@@ -220,13 +342,13 @@ export function ScanSubscriptionReconcile({ items, currencySymbol, onComplete }:
                             </Pressable>
                             <Pressable
                                 style={styles.secondaryBtn}
-                                onPress={() => { setRenaming(true); setNameDraft(item.merchant); setError(null); }}
+                                onPress={() => { setRenaming(true); setNameDraft(item.merchant); setError(null); setInfo(null); }}
                                 disabled={busy}
                                 accessibilityRole="button"
                             >
                                 <Text style={styles.secondaryBtnText}>It’s a different subscription</Text>
                             </Pressable>
-                            <Pressable style={styles.ghostBtn} onPress={advance} disabled={busy} accessibilityRole="button">
+                            <Pressable style={styles.ghostBtn} onPress={() => advance()} disabled={busy} accessibilityRole="button">
                                 <Text style={styles.ghostBtnText}>Leave it as is</Text>
                             </Pressable>
                         </>
@@ -242,7 +364,7 @@ export function ScanSubscriptionReconcile({ items, currencySymbol, onComplete }:
                             <TextInput
                                 style={styles.nameInput}
                                 value={nameDraft}
-                                onChangeText={(t) => { setNameDraft(t); setError(null); }}
+                                onChangeText={(t) => { setNameDraft(t); setError(null); setInfo(null); }}
                                 placeholder="Subscription name"
                                 placeholderTextColor={COLORS.textFaint}
                                 maxLength={60}
@@ -260,10 +382,16 @@ export function ScanSubscriptionReconcile({ items, currencySymbol, onComplete }:
                                     <Text style={styles.primaryBtnText}>Add separate subscription</Text>
                                 )}
                             </Pressable>
-                            <Pressable style={styles.ghostBtn} onPress={() => { setRenaming(false); setError(null); }} disabled={busy} accessibilityRole="button">
+                            <Pressable style={styles.ghostBtn} onPress={() => { setRenaming(false); setError(null); setInfo(null); }} disabled={busy} accessibilityRole="button">
                                 <Text style={styles.ghostBtnText}>Back</Text>
                             </Pressable>
                         </>
+                    )}
+
+                    {items.length > 1 && (
+                        <Pressable style={styles.skipAllBtn} onPress={skipAll} disabled={busy} accessibilityRole="button">
+                            <Text style={styles.skipAllText}>Skip all</Text>
+                        </Pressable>
                     )}
                 </View>
             </View>
@@ -292,11 +420,26 @@ const styles = StyleSheet.create({
         alignItems: 'center',
         justifyContent: 'center',
     },
-    counter: { fontSize: 12, color: COLORS.textFaint, fontFamily: 'Inter_500Medium', fontWeight: '500' },
+    counter: { flex: 1, textAlign: 'center', fontSize: 12, color: COLORS.textFaint, fontFamily: 'Inter_500Medium', fontWeight: '500' },
+    closeBtn: { width: 32, alignItems: 'flex-end', justifyContent: 'center' },
     chargeRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 },
     merchant: { flex: 1, fontSize: 18, color: COLORS.text, fontWeight: '700', fontFamily: 'Inter_700Bold' },
     amount: { fontSize: 16, color: COLORS.text, fontWeight: '700', fontFamily: 'Inter_700Bold' },
     chargeDate: { fontSize: 13, color: COLORS.textMuted, fontFamily: 'Inter_400Regular', marginTop: -6 },
+    cycleBlock: { gap: 8 },
+    cycleLabel: { fontSize: 13, color: COLORS.textMuted, fontFamily: 'Inter_500Medium', fontWeight: '500' },
+    cycleRow: { flexDirection: 'row', gap: 8 },
+    cycleChip: {
+        paddingHorizontal: 12,
+        paddingVertical: 8,
+        borderRadius: 999,
+        borderWidth: 1,
+        borderColor: COLORS.border,
+        backgroundColor: COLORS.field,
+    },
+    cycleChipActive: { borderColor: COLORS.emerald, backgroundColor: COLORS.emerald + '18' },
+    cycleChipText: { fontSize: 13, color: COLORS.textMuted, fontFamily: 'Inter_500Medium', fontWeight: '500' },
+    cycleChipTextActive: { color: COLORS.emerald },
     body: { fontSize: 14, color: COLORS.textMuted, fontFamily: 'Inter_400Regular', lineHeight: 21 },
     mismatchNote: {
         flexDirection: 'row',
@@ -307,6 +450,7 @@ const styles = StyleSheet.create({
         padding: 12,
     },
     mismatchText: { flex: 1, fontSize: 13, color: COLORS.amber, fontFamily: 'Inter_400Regular', lineHeight: 19 },
+    infoText: { fontSize: 13, color: COLORS.textMuted, fontFamily: 'Inter_400Regular' },
     errorText: { fontSize: 13, color: COLORS.rose, fontFamily: 'Inter_400Regular' },
     nameInput: {
         backgroundColor: COLORS.field,
@@ -345,4 +489,6 @@ const styles = StyleSheet.create({
     secondaryBtnText: { fontSize: 14, fontWeight: '600', color: COLORS.text, fontFamily: 'Inter_600SemiBold' },
     ghostBtn: { paddingVertical: 10, alignItems: 'center', justifyContent: 'center' },
     ghostBtnText: { fontSize: 14, color: COLORS.textMuted, fontWeight: '500', fontFamily: 'Inter_500Medium' },
+    skipAllBtn: { paddingVertical: 8, alignItems: 'center', justifyContent: 'center', marginTop: 4 },
+    skipAllText: { fontSize: 13, color: COLORS.textFaint, fontWeight: '600', fontFamily: 'Inter_600SemiBold' },
 });

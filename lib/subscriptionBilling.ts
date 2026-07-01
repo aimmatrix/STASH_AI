@@ -3,6 +3,14 @@ import { Subscription } from './subscriptionDetector';
 import { scheduleSubscriptionReminder } from './subscriptionNotifications';
 import { applyBnplPayment, catchUpBnpl, type BnplAdvance } from './bnpl';
 import { notifySubscriptionsChanged } from './subscriptionEvents';
+import { findMatchingSubscription, merchantsMatchReconcile, type ReconcileSubscription } from './subscriptionReconcile';
+import {
+    getNextCycleDate,
+    shouldSkipAdvanceForCharge,
+} from './subscriptionCycle';
+
+export { clampNextBillingDateToFuture, getNextCycleDate, shouldSkipAdvanceForCharge } from './subscriptionCycle';
+export type { SubscriptionCycle } from './subscriptionCycle';
 
 export interface BilledSubscription {
     id: string;
@@ -15,29 +23,6 @@ export interface BillingResult {
     totalDeducted: number;
     newBalance: number;
     currencySymbol: string;
-}
-
-/**
- * Calculates the next billing date after a given date.
- */
-export function getNextCycleDate(from: Date, cycle: 'weekly' | 'biweekly' | 'monthly' | 'yearly', billingDay: number): Date {
-    const next = new Date(from);
-
-    if (cycle === 'weekly') {
-        next.setDate(next.getDate() + 7);
-    } else if (cycle === 'biweekly') {
-        next.setDate(next.getDate() + 14);
-    } else if (cycle === 'yearly') {
-        next.setFullYear(next.getFullYear() + 1);
-    } else {
-        // Monthly: same day next month
-        const nextMonth = next.getMonth() + 1;
-        const nextYear = nextMonth > 11 ? next.getFullYear() + 1 : next.getFullYear();
-        const lastDayOfNextMonth = new Date(nextYear, nextMonth % 12 + 1, 0).getDate();
-        next.setFullYear(nextYear, nextMonth % 12, Math.min(billingDay, lastDayOfNextMonth));
-    }
-
-    return next;
 }
 
 /**
@@ -122,17 +107,20 @@ export async function processSubscriptionBilling(): Promise<BillingResult | null
 
             const amount = Number(sub.amount);
 
-            // --- Idempotency: skip if already billed today ---
+            // --- Idempotency: skip if already billed today (fuzzy merchant match) ---
             const { data: existingTx } = await supabase
                 .from('transactions')
-                .select('id')
+                .select('id, merchant, amount')
                 .eq('user_id', user.id)
-                .eq('merchant', sub.merchant)
                 .eq('amount', -amount)
                 .gte('created_at', todayStart.toISOString())
-                .limit(1);
+                .limit(50);
 
-            if (existingTx && existingTx.length > 0) {
+            const alreadyBilled = (existingTx ?? []).some((tx) =>
+                merchantsMatchReconcile(tx.merchant ?? '', sub.merchant),
+            );
+
+            if (alreadyBilled) {
                 if (__DEV__) console.log(`[SubBilling] Already billed ${sub.merchant} today, skipping.`);
                 // Still advance the next_billing_date if it's stuck in the past
                 const nextDate = getNextCycleDate(new Date(sub.next_billing_date), sub.cycle, sub.billing_day);
@@ -204,7 +192,11 @@ export async function processSubscriptionBilling(): Promise<BillingResult | null
  * active subscription. If it does, advance the subscription's next_billing_date
  * by one cycle so the carousel reflects the payment immediately.
  */
-export async function advanceSubscriptionIfMatch(userId: string, merchantName: string): Promise<void> {
+export async function advanceSubscriptionIfMatch(
+    userId: string,
+    merchantName: string,
+    chargeDateISO?: string,
+): Promise<void> {
     try {
         const { data: subs } = await supabase
             .from('subscriptions')
@@ -214,9 +206,13 @@ export async function advanceSubscriptionIfMatch(userId: string, merchantName: s
 
         if (!subs?.length) return;
 
-        const normalized = merchantName.trim().toLowerCase();
-        const match = (subs as Subscription[]).find(s => s.merchant.toLowerCase() === normalized);
+        const match = findMatchingSubscription(merchantName, subs as ReconcileSubscription[]);
         if (!match) return;
+
+        if (chargeDateISO && shouldSkipAdvanceForCharge(match, chargeDateISO)) {
+            if (__DEV__) console.log(`[SubBilling] ${match.merchant} already advanced for ${chargeDateISO}, skipping.`);
+            return;
+        }
 
         const nextDate = getNextCycleDate(
             new Date(match.next_billing_date || new Date()),

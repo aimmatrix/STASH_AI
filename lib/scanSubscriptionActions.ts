@@ -11,7 +11,7 @@
 
 import { supabase } from './supabase';
 import { confirmSubscription } from './subscriptionDetector';
-import { getNextCycleDate } from './subscriptionBilling';
+import { clampNextBillingDateToFuture } from './subscriptionCycle';
 import { scheduleSubscriptionReminder } from './subscriptionNotifications';
 import { notifySubscriptionsChanged } from './subscriptionEvents';
 import { dayOfMonthFromISO, type ReconcileSubscription } from './subscriptionReconcile';
@@ -56,10 +56,11 @@ function chargeAnchor(dateISO: string): Date {
 export async function addSubscriptionFromScan(
     row: ScannedSubscriptionRow,
     nameOverride?: string,
+    cycleOverride?: SubscriptionCycle,
 ): Promise<boolean> {
-    const cycle: SubscriptionCycle = row.suggestedCycle ?? 'monthly';
+    const cycle: SubscriptionCycle = cycleOverride ?? row.suggestedCycle ?? 'monthly';
     const billingDay = dayOfMonthFromISO(row.dateISO);
-    const nextBillingDate = getNextCycleDate(chargeAnchor(row.dateISO), cycle, billingDay);
+    const nextBillingDate = clampNextBillingDateToFuture(chargeAnchor(row.dateISO), cycle, billingDay);
     // Keep an insurance/telecom charge in its own category, but never leave a
     // tracked subscription as "Other".
     const category = row.category && row.category !== 'Other' ? row.category : 'Subscriptions';
@@ -86,7 +87,11 @@ export async function fixSubscriptionDate(
     dateISO: string,
 ): Promise<boolean> {
     const billingDay = dayOfMonthFromISO(dateISO);
-    const nextBillingDate = getNextCycleDate(chargeAnchor(dateISO), sub.cycle, billingDay);
+    const nextBillingDate = clampNextBillingDateToFuture(
+        chargeAnchor(dateISO),
+        sub.cycle,
+        billingDay,
+    );
 
     const { error } = await supabase
         .from('subscriptions')

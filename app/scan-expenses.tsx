@@ -6,6 +6,7 @@
 // flagged and excluded by default. Pro-gated (scanReceipts).
 
 import * as Haptics from 'expo-haptics';
+import DateTimePicker from '@react-native-community/datetimepicker';
 import { useRouter } from 'expo-router';
 import {
     ArrowLeft, Camera, Check, CheckCircle2, ChevronDown, Images,
@@ -24,7 +25,7 @@ import { useCurrency } from '../context/CurrencyContext';
 import { useNetwork } from '../context/NetworkContext';
 import { accountDisplayLabel, fetchBankAccountOptions, type BankAccountOption } from '../lib/accountOptions';
 import { parseMoneyInput } from '../lib/parseMoneyInput';
-import { type ScannedTransaction, totalOutgoing } from '../lib/scanParsing';
+import { type ScannedTransaction, looksLikeSubscription, normalizeMerchant, totalOutgoing } from '../lib/scanParsing';
 import {
     applyScannedTransactions, MAX_SCAN_SCREENSHOTS, pickTransactionScreenshots,
     scanTransactionScreenshots, type ApplyResult, type PickedScreenshot,
@@ -81,10 +82,14 @@ export default function ScanExpensesScreen() {
     const [bankAccounts, setBankAccounts] = useState<BankAccountOption[]>([]);
     const [result, setResult] = useState<ApplyResult | null>(null);
     // Which row's picker sheet is open (id), and which kind.
-    const [pickerRow, setPickerRow] = useState<{ id: string; kind: 'account' | 'category' } | null>(null);
+    const [pickerRow, setPickerRow] = useState<{ id: string; kind: 'account' | 'category' | 'date' } | null>(null);
     // Post-scan subscription reconcile queue + the rows held back until it resolves.
     const [reconcileItems, setReconcileItems] = useState<ReconcileItem[]>([]);
     const [pendingPrepared, setPendingPrepared] = useState<ReviewRow[] | null>(null);
+    /** Lowercased merchants handled in the reconcile sheet — kept until save succeeds. */
+    const [handledMerchants, setHandledMerchants] = useState<string[]>([]);
+    /** Indices of prepared rows already inserted — survives failed save retries. */
+    const [insertedIndices, setInsertedIndices] = useState<Set<number>>(new Set());
 
     useEffect(() => {
         if (!user?.id) return;
@@ -157,7 +162,11 @@ export default function ScanExpensesScreen() {
     // Write the reviewed rows. `handledMerchants` (lowercased) are subscriptions
     // already reconciled in the sheet, so their billing-date auto-advance is
     // skipped inside applyScannedTransactions.
-    const commitSave = useCallback(async (prepared: ReviewRow[], handledMerchants: string[]) => {
+    const commitSave = useCallback(async (
+        prepared: ReviewRow[],
+        merchantsHandled: string[],
+        progress: Set<number>,
+    ) => {
         if (!user) return;
         setStep('saving');
         try {
@@ -165,14 +174,19 @@ export default function ScanExpensesScreen() {
                 user.id,
                 prepared,
                 currencySymbol,
-                handledMerchants.length ? new Set(handledMerchants) : undefined,
+                merchantsHandled.length ? new Set(merchantsHandled) : undefined,
+                progress,
             );
             setResult(applied);
+            setHandledMerchants([]);
+            setInsertedIndices(new Set());
             setStep('done');
             Haptics.notificationAsync(
                 applied.failed > 0 ? Haptics.NotificationFeedbackType.Warning : Haptics.NotificationFeedbackType.Success,
             ).catch(() => {});
         } catch (err) {
+            setHandledMerchants(merchantsHandled);
+            setInsertedIndices(new Set(progress));
             setStep('review');
             const msg = err instanceof Error ? err.message : '';
             Alert.alert('Could not save', msg || 'Something went wrong while saving — nothing may have been logged. Try again.');
@@ -194,20 +208,29 @@ export default function ScanExpensesScreen() {
                 Alert.alert('Missing name', 'One of the included rows has no name — fix it or exclude the row.');
                 return;
             }
-            prepared.push({ ...row, amount, merchant: row.merchant.trim() });
+            prepared.push({
+                ...row,
+                amount,
+                merchant: row.merchant.trim(),
+                isSubscription: row.direction === 'expense'
+                    && (row.isSubscription === true || looksLikeSubscription(row.merchant.trim(), row.category)),
+            });
         }
 
         Keyboard.dismiss();
 
         // Before logging, reconcile anything the scanner flagged as a recurring
         // subscription: offer to track new ones, and fix mismatched billing dates.
-        const subRows = prepared.filter((r) => r.direction === 'expense' && r.isSubscription);
+        const subRows = prepared.filter((r) => r.isSubscription);
         if (subRows.length > 0) {
-            setStep('saving');
             try {
                 const subs = await fetchReconcileSubscriptions(user.id);
                 const queue: ReconcileItem[] = [];
+                const seenMerchants = new Set<string>();
                 for (const r of subRows) {
+                    const norm = normalizeMerchant(r.merchant);
+                    if (seenMerchants.has(norm)) continue;
+                    seenMerchants.add(norm);
                     const { action, match } = classifyScannedSubscription(
                         { merchant: r.merchant, dateISO: r.dateISO },
                         subs,
@@ -234,14 +257,35 @@ export default function ScanExpensesScreen() {
             }
         }
 
-        await commitSave(prepared, []);
-    }, [user, includedRows, commitSave]);
+        await commitSave(prepared, handledMerchants, insertedIndices);
+    }, [user, includedRows, commitSave, handledMerchants, insertedIndices]);
 
     const resetForAnotherScan = useCallback(() => {
         setScreenshots([]);
         setRows([]);
         setResult(null);
+        setHandledMerchants([]);
+        setInsertedIndices(new Set());
         setStep('pick');
+    }, []);
+
+    const cancelReconcile = useCallback(() => {
+        setReconcileItems([]);
+        setPendingPrepared(null);
+        setStep('review');
+    }, []);
+
+    const dateFromISO = useCallback((dateISO: string): Date => {
+        const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateISO);
+        if (!m) return new Date();
+        return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 12, 0, 0);
+    }, []);
+
+    const isoFromDate = useCallback((date: Date): string => {
+        const y = date.getFullYear();
+        const mo = String(date.getMonth() + 1).padStart(2, '0');
+        const d = String(date.getDate()).padStart(2, '0');
+        return `${y}-${mo}-${d}`;
     }, []);
 
     const activePickerRow = pickerRow ? rows.find((r) => r.id === pickerRow.id) ?? null : null;
@@ -421,7 +465,16 @@ export default function ScanExpensesScreen() {
                                                     <ChevronDown size={12} color={COLORS.textMuted} />
                                                 </Pressable>
                                             )}
-                                            <Text style={styles.metaDate}>{row.dateISO}</Text>
+                                            <Pressable
+                                                style={styles.metaPill}
+                                                onPress={() => setPickerRow({ id: row.id, kind: 'date' })}
+                                                disabled={step !== 'review'}
+                                                accessibilityRole="button"
+                                                accessibilityLabel={`Date: ${row.dateISO}. Tap to change`}
+                                            >
+                                                <Text style={styles.metaPillText}>{row.dateISO}</Text>
+                                                <ChevronDown size={12} color={COLORS.textMuted} />
+                                            </Pressable>
                                         </View>
 
                                         {row.duplicate && (
@@ -456,13 +509,13 @@ export default function ScanExpensesScreen() {
                                 </Text>
                             </View>
                             <Pressable
-                                style={[styles.primaryBtn, (includedRows.length === 0 || step === 'saving') && styles.primaryBtnDisabled]}
+                                style={[styles.primaryBtn, (includedRows.length === 0 || (step === 'saving' && reconcileItems.length === 0)) && styles.primaryBtnDisabled]}
                                 onPress={handleSave}
-                                disabled={includedRows.length === 0 || step === 'saving'}
+                                disabled={includedRows.length === 0 || (step === 'saving' && reconcileItems.length === 0)}
                                 accessibilityRole="button"
                                 accessibilityLabel={`Add ${includedRows.length} transactions`}
                             >
-                                {step === 'saving' ? (
+                                {step === 'saving' && reconcileItems.length === 0 ? (
                                     <ActivityIndicator color="#000000" />
                                 ) : (
                                     <Text style={styles.primaryBtnText}>
@@ -552,6 +605,23 @@ export default function ScanExpensesScreen() {
                         </Pressable>
                     </View>
                     <ScrollView style={{ maxHeight: 380 }} showsVerticalScrollIndicator={false}>
+                        {pickerRow?.kind === 'date' && activePickerRow && (
+                            <View style={styles.datePickerWrap}>
+                                <DateTimePicker
+                                    value={dateFromISO(activePickerRow.dateISO)}
+                                    mode="date"
+                                    display={Platform.OS === 'ios' ? 'spinner' : 'default'}
+                                    onChange={(_event, date) => {
+                                        if (Platform.OS === 'android') setPickerRow(null);
+                                        if (date && pickerRow) {
+                                            updateRow(pickerRow.id, { dateISO: isoFromDate(date) });
+                                        }
+                                    }}
+                                    maximumDate={new Date()}
+                                    themeVariant="dark"
+                                />
+                            </View>
+                        )}
                         {pickerRow?.kind === 'category' && (
                             <View style={styles.pickerChipsWrap}>
                                 {CATEGORIES.map((cat) => {
@@ -604,11 +674,15 @@ export default function ScanExpensesScreen() {
                 <ScanSubscriptionReconcile
                     items={reconcileItems}
                     currencySymbol={currencySymbol}
+                    onCancel={cancelReconcile}
                     onComplete={(handled) => {
                         const prepared = pendingPrepared;
                         setReconcileItems([]);
                         setPendingPrepared(null);
-                        if (prepared) void commitSave(prepared, handled);
+                        if (prepared) {
+                            setHandledMerchants(handled);
+                            void commitSave(prepared, handled, insertedIndices);
+                        }
                     }}
                 />
             )}
@@ -772,7 +846,7 @@ const styles = StyleSheet.create({
         borderColor: COLORS.borderSoft,
     },
     metaPillText: { fontSize: 12, color: COLORS.textMuted, fontFamily: 'Inter_500Medium', fontWeight: '500', flexShrink: 1 },
-    metaDate: { fontSize: 12, color: COLORS.textFaint, fontFamily: 'Inter_400Regular', marginLeft: 'auto' },
+    datePickerWrap: { marginTop: 4 },
     dupeStrip: {
         flexDirection: 'row',
         alignItems: 'center',
