@@ -48,6 +48,15 @@ export interface DashboardData {
     savingsMonthlyBudget: number;
     weeklySpending: number;
     categoryBudgets: CategoryBudgetStatus[];
+    /**
+     * Raw canonical monthly-limit map straight from category_budgets
+     * (canonicalized, unfiltered) — INCLUDES Savings and zero-limit rows,
+     * unlike categoryBudgets above which drops both for weekly-card display.
+     * Use this (not categoryBudgets) as buildRestructureProposal's
+     * currentBudgets input, or the proposal's Savings line always reads as
+     * a full delta and the rebalance card never stops re-warranting.
+     */
+    categoryLimitsRaw: Record<string, number>;
     weeklyBudget: WeeklyBudgetSummary;
     // Windfall
     todayWindfall: number;
@@ -73,6 +82,7 @@ export interface SafeToSpendPagerPage {
     id: string;
     label: string;
     amount: number;
+    sublabel?: string;
 }
 
 export interface DebtRow {
@@ -291,8 +301,14 @@ export function useDashboardData() {
             const now = new Date();
             const payCycle = getPayCycle(profile, now);
             const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
+            // Include the Monday-based week window's start too — for month-start
+            // and irregular-frequency (synthetic-cycle) users, the week can begin
+            // before both startOfMonth and cycleStart, and without this the fetch
+            // silently drops the first few days of weekly spend from every weekly
+            // aggregate below (weeklySpending, weeklyCategorySpending, pace bar).
+            const weekWindowStart = getWeekWindow(now, 1).start;
             const transactionStart = new Date(
-                Math.min(startOfMonth.getTime(), payCycle.cycleStart.getTime())
+                Math.min(startOfMonth.getTime(), payCycle.cycleStart.getTime(), weekWindowStart.getTime())
             ).toISOString();
             const thirtyDaysAgoISO = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000).toISOString();
 
@@ -531,15 +547,14 @@ export function useDashboardData() {
                     return (a.account_name || '').localeCompare(b.account_name || '');
                 });
             const pagerAccountsSorted = [...cardsFirst, ...cashAccounts];
-            let accountsStsSum = 0;
             const accountPages: SafeToSpendPagerPage[] = [];
+            const accountSublabel = `balance spread over ${daysDivSts} day${daysDivSts === 1 ? '' : 's'}`;
             for (const acc of pagerAccountsSorted) {
                 const minorBase =
                     acc.account_type === 'CREDIT_CARD'
                         ? Number(acc.available_credit_minor ?? 0)
                         : Number(acc.balance_minor ?? 0);
                 const sts = Math.max(0, minorBase / 100 / daysDivSts);
-                accountsStsSum += sts;
                 const fallbackName = acc.account_type === 'CREDIT_CARD'
                     ? (acc.card_name?.trim() || 'Card')
                     : 'Account';
@@ -547,12 +562,16 @@ export function useDashboardData() {
                     id: acc.id,
                     label: acc.account_name?.trim() || fallbackName,
                     amount: sts,
+                    sublabel: accountSublabel,
                 });
             }
-            // Total = sum of every per-account daily safe-to-spend. This replaces the prior
-            // `safeToSpend + accountsStsSum` total, which double-counted wallet cash that is
-            // already inside the per-account balances.
-            const safeToSpendDisplayTotal = accountsStsSum > 0 ? accountsStsSum : safeToSpend;
+            // Total headline is ALWAYS deriveSafeToSpend's budget-based figure —
+            // the same one Atlas/Solon quote (lib/safeToSpend.ts) — even when
+            // linked accounts exist. Per-account pages keep their own
+            // balance÷days-remaining estimate (with the sublabel above making
+            // that explicit), so the two never silently disagree on the
+            // headline number.
+            const safeToSpendDisplayTotal = safeToSpend;
             const safeToSpendPages: SafeToSpendPagerPage[] | undefined =
                 accountPages.length > 0
                     ? [{ id: 'total', label: 'Total · all accounts', amount: safeToSpendDisplayTotal }, ...accountPages]
@@ -564,7 +583,7 @@ export function useDashboardData() {
             const yesterdaySpending = allTransactions
                 .filter(t => {
                     const d = new Date(t.created_at);
-                    return d >= yesterday && d < today && Number(t.amount) < 0;
+                    return d >= yesterday && d < today && isCountableSpend(t);
                 })
                 .reduce((sum, t) => sum + Math.abs(Number(t.amount)), 0);
             const isYesterdayInPayCycle = yesterday >= payCycle.cycleStart;
@@ -641,13 +660,13 @@ export function useDashboardData() {
             };
 
             const weeklySpending = allTransactions
-                .filter(t => inThisWeek(t) && Number(t.amount) < 0)
+                .filter(t => inThisWeek(t) && isCountableSpend(t))
                 .reduce((sum, t) => sum + Math.abs(Number(t.amount)), 0);
 
             // Calculate Weekly Spending by Category
             const weeklyCategorySpending: Record<string, number> = {};
             allTransactions
-                .filter(t => inThisWeek(t) && Number(t.amount) < 0)
+                .filter(t => inThisWeek(t) && isCountableSpend(t))
                 .forEach(t => {
                     const category = t.category || 'Other';
                     weeklyCategorySpending[category] = (weeklyCategorySpending[category] || 0) + Math.abs(Number(t.amount));
@@ -781,6 +800,7 @@ export function useDashboardData() {
                 savingsMonthlyBudget,
                 weeklySpending,
                 categoryBudgets,
+                categoryLimitsRaw: categoryLimits,
                 weeklyBudget,
                 todayWindfall,
                 upcomingSubsTotal,

@@ -53,6 +53,20 @@ describe('auditSpending', () => {
     expect(housing?.monthlyAvg).toBe(1000); // 2000 / 2 months
   });
 
+  it('a 90-day window spanning 4 partial calendar months divides by ~3, not 4', () => {
+    // Jan 20 - Apr 19 (89 days) touches FOUR distinct YYYY-MM keys (01/02/03/04)
+    // but is only ~2.9 real months of data — the old distinct-month-key count
+    // divided by 4 here, deflating every monthlyAvg by ~25%.
+    const wideWindow: AuditTransaction[] = [
+      { amount: -900, category: 'Housing', created_at: '2026-01-20' },
+      { amount: -900, category: 'Housing', created_at: '2026-04-19' },
+    ];
+    const a = auditSpending(wideWindow, { monthlyIncome: 3000 });
+    expect(a.monthsCovered).toBe(3);
+    const housing = a.byCategory.find((c) => c.category === 'Housing');
+    expect(housing?.monthlyAvg).toBeCloseTo(600, 5); // 1800 / 3, not 1800 / 4
+  });
+
   it('aggregates buckets and savings rate from real spend', () => {
     expect(audit.buckets.needs).toBe(1300);
     expect(audit.buckets.wants).toBe(1700);
@@ -92,12 +106,16 @@ describe('auditSpending', () => {
   });
 
   it('does NOT count Savings transfers as spending (no double-count)', () => {
+    // Span Mar 1 - Apr 30 (60 days ≈ 2 months) — monthsCovered is now derived
+    // from the expense date SPAN, not distinct calendar-month keys, so the
+    // fixture needs a genuine ~2-month gap rather than one txn each side of a
+    // single month boundary.
     const a = auditSpending(
       [
-        { amount: -1000, category: 'Housing', created_at: '2026-04-01' },
-        { amount: -1000, category: 'Housing', created_at: '2026-05-01' },
-        { amount: -500, category: 'Savings', created_at: '2026-04-02' },
-        { amount: -500, category: 'Savings', created_at: '2026-05-02' },
+        { amount: -1000, category: 'Housing', created_at: '2026-03-01' },
+        { amount: -1000, category: 'Housing', created_at: '2026-04-30' },
+        { amount: -500, category: 'Savings', created_at: '2026-03-02' },
+        { amount: -500, category: 'Savings', created_at: '2026-04-29' },
       ],
       { monthlyIncome: 2000 },
     );

@@ -35,6 +35,7 @@ export function useMerchantNudge(userId: string | null | undefined): {
             setCandidate(null);
             return;
         }
+        const uid = userId;
 
         let cancelled = false;
 
@@ -42,7 +43,7 @@ export function useMerchantNudge(userId: string | null | undefined): {
             setLoading(true);
             try {
                 // Global daily frequency cap — bail early to avoid unnecessary DB hit.
-                const allowed = await canShowNudgeToday();
+                const allowed = await canShowNudgeToday(uid);
                 if (!allowed) {
                     if (!cancelled) setCandidate(null);
                     return;
@@ -55,7 +56,7 @@ export function useMerchantNudge(userId: string | null | undefined): {
                 const { data, error } = await supabase
                     .from('transactions')
                     .select('merchant,category,amount,type,created_at')
-                    .eq('user_id', userId)
+                    .eq('user_id', uid)
                     .eq('type', 'expense')
                     .gte('created_at', windowStart.toISOString())
                     .limit(1000);
@@ -84,8 +85,8 @@ export function useMerchantNudge(userId: string | null | undefined): {
                 // Filter out opted-out and cooldown categories.
                 const eligibleChecks = await Promise.all(
                     allCandidates.map(async (c) => {
-                        const optedOut = await isCategoryOptedOut(c.category);
-                        const inCooldown = await isInCooldown(c.category);
+                        const optedOut = await isCategoryOptedOut(uid, c.category);
+                        const inCooldown = await isInCooldown(uid, c.category);
                         return { c, ok: !optedOut && !inCooldown };
                     }),
                 );
@@ -98,7 +99,7 @@ export function useMerchantNudge(userId: string | null | undefined): {
 
                 // Mark shown if we have a candidate to display.
                 if (top) {
-                    await markNudgeShown();
+                    await markNudgeShown(uid);
                 }
             } catch {
                 if (!cancelled) setCandidate(null);
@@ -113,20 +114,20 @@ export function useMerchantNudge(userId: string | null | undefined): {
 
     const dismiss = useCallback(() => {
         const c = candidateRef.current;
-        if (!c) return;
-        dismissCategory(c.category).catch(() => {});
+        if (!c || !userId) return;
+        dismissCategory(userId, c.category).catch(() => {});
         setCandidate(null);
-    }, []);
+    }, [userId]);
 
     const optOut = useCallback(() => {
         const c = candidateRef.current;
-        if (!c) return;
+        if (!c || !userId) return;
         // Import optOutCategory inline to avoid circular dep risk
         import('../lib/merchantNudgeState').then(({ optOutCategory }) => {
-            optOutCategory(c.category).catch(() => {});
+            optOutCategory(userId, c.category).catch(() => {});
         }).catch(() => {});
         setCandidate(null);
-    }, []);
+    }, [userId]);
 
     return { candidate, loading, dismiss, optOut };
 }

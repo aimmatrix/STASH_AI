@@ -102,6 +102,10 @@ export interface SafeToSpendPage {
     id: string;
     label: string;
     amount: number;
+    /** Optional small note under the label — used by per-account pages to
+     *  clarify the figure is a balance÷days-remaining estimate, distinct from
+     *  the Total page's budget-based safe-to-spend. */
+    sublabel?: string;
 }
 
 interface BalanceHeaderProps {
@@ -276,6 +280,9 @@ const BalanceHeaderImpl = ({
                             {pages.map((p) => (
                                 <View key={p.id} style={[styles.pageItem, { width: pageWidth }]}>
                                     <Text style={styles.pageCaption} numberOfLines={1}>{p.label}</Text>
+                                    {p.sublabel ? (
+                                        <Text style={styles.pageSublabel} numberOfLines={1}>{p.sublabel}</Text>
+                                    ) : null}
                                     {isBalanceHidden ? (
                                         <View style={styles.hiddenInRing}>
                                             <HiddenAmount currencyCode={currencyCode} variant="hero" />
@@ -428,6 +435,13 @@ const styles = StyleSheet.create({
         fontSize: 11,
         color: '#9CA3AF',
         fontFamily: 'Inter_500Medium',
+        marginBottom: 2,
+        maxWidth: RING_INNER_WIDTH - 16,
+    },
+    pageSublabel: {
+        fontSize: 9,
+        color: '#9CA3AF',
+        fontFamily: 'Inter_400Regular',
         marginBottom: 2,
         maxWidth: RING_INNER_WIDTH - 16,
     },
