@@ -137,6 +137,7 @@ export async function moveMoneyToPot(
             .insert({
                 user_id: userId,
                 amount: -amount, // negative = money left wallet
+                type: 'transfer',
                 merchant: label,
                 category: 'Manual Stash',
                 is_one_off: false,
@@ -237,6 +238,7 @@ export async function withdrawFromPot(
             .insert({
                 user_id: userId,
                 amount: actualWithdraw, // positive = money returned to wallet
+                type: 'transfer',
                 merchant: label,
                 category: 'Manual Stash',
                 is_one_off: false,
@@ -273,6 +275,7 @@ export async function returnPotFundsToWallet(
             return { success: true, newWalletBalance: await getManualWalletBalance(userId) };
         }
 
+        // CLAUDE: replace this client read-then-write with a row-locked RPC before deploy-sensitive changes.
         const currentWallet = await getManualWalletBalance(userId);
         const newWalletBalance = currentWallet + potAmount;
         const { error: walletError } = await setWalletBalance(userId, newWalletBalance);
@@ -287,6 +290,7 @@ export async function returnPotFundsToWallet(
         await supabase.from('transactions').insert({
             user_id: userId,
             amount: potAmount,
+            type: 'transfer',
             merchant: label,
             category: 'Manual Stash',
             is_one_off: false,

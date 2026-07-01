@@ -62,7 +62,6 @@ export default function PaydayCalendar() {
         const { data: goalsData } = await supabase
             .from('goals')
             .select('name, emoji, target_date, target_amount, current_amount')
-            .eq('user_id', user.id)
             .not('target_date', 'is', null)
             .order('target_date', { ascending: true });
 

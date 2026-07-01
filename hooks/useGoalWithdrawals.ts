@@ -1,5 +1,14 @@
 import { useCallback, useEffect, useState } from 'react';
+import { Analytics } from '../lib/analytics';
 import { supabase } from '../lib/supabase';
+
+function amountBucket(amount: number): string {
+    if (amount < 10) return 'under_10';
+    if (amount < 50) return '10_49';
+    if (amount < 100) return '50_99';
+    if (amount < 500) return '100_499';
+    return '500_plus';
+}
 
 /**
  * Contribution row scoped to the viewer (their own saves against a goal).
@@ -227,6 +236,11 @@ export function useGoalWithdrawals(goalId: string | null | undefined) {
             }
 
             await fetchContributions();
+            Analytics.goalSavingsAdded({
+                is_shared: false,
+                source: 'custom',
+                amount_bucket: amountBucket(amount),
+            });
 
             return {
                 success: true,
@@ -289,6 +303,7 @@ export function useGoalWithdrawals(goalId: string | null | undefined) {
             }
 
             await fetchContributions();
+            Analytics.goalWithdrawn({ is_shared: false });
 
             return {
                 success: true,
@@ -349,6 +364,7 @@ export function useGoalWithdrawals(goalId: string | null | undefined) {
             }
 
             await fetchContributions();
+            Analytics.goalWithdrawn({ is_shared: false });
 
             return {
                 success: true,
@@ -403,6 +419,7 @@ export function useGoalWithdrawals(goalId: string | null | undefined) {
             }
 
             await fetchContributions();
+            Analytics.goalWithdrawn({ is_shared: true });
 
             return {
                 success: true,
@@ -460,6 +477,7 @@ export function useGoalWithdrawals(goalId: string | null | undefined) {
             }
 
             await fetchContributions();
+            Analytics.goalWithdrawn({ is_shared: true });
 
             return {
                 success: true,

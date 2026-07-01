@@ -167,6 +167,8 @@ export const Analytics = {
   // 2026-06-15.
   paywallViewed: (props?: { trigger?: string; arm?: string }) =>
     track('paywall_viewed', props),
+  proGateViewed: (props: { feature: string }) =>
+    track('pro_gate_viewed', props),
   // `trial_length` (days) is captured alongside `arm` so the 3-vs-7-day trial
   // A/B (RevenueCat-side) is sliceable directly in PostHog by realised trial
   // length, not just by offering id. Added 2026-06-29.
@@ -420,6 +422,12 @@ export const Analytics = {
     track('scan_subscription_date_fixed', p),
   scanSubscriptionDeclined: (p: { merchant_hash?: string; cycle: string; source: 'scan' }) =>
     track('scan_subscription_declined', p),
+
+  // Goals save/withdraw funnel — added 2026-07-01.
+  goalSavingsAdded: (p: { is_shared: boolean; source: 'quick_add' | 'custom' | 'detail'; amount_bucket: string }) =>
+    track('goal_savings_added', p),
+  goalWithdrawn: (p: { is_shared: boolean }) =>
+    track('goal_withdrawn', p),
 
   /** Privacy-safe merchant fingerprint for scan-subscription analytics. */
   merchantHash(merchant: string): string | undefined {

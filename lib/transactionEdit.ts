@@ -10,12 +10,40 @@
 // the original £5 was already deducted on insert. (Safe-to-Spend self-corrects
 // separately — it re-sums the transactions on each dashboard refresh.)
 //
-// Wallet only: account-linked transactions (bank_account_id set) keep their
-// balance on the bank account, which is authoritative from the bank — they are
-// intentionally NOT adjusted here.
+// Wallet rows update the manual wallet. Manual-card rows update their app-owned
+// bank account balance via the same row-locked account RPC used on insert.
 
 import { supabase } from './supabase';
 import { getManualWalletBalance } from './wallet';
+
+async function isManualAccount(accountId: string | null | undefined): Promise<boolean> {
+    if (!accountId) return false;
+    const { data, error } = await supabase
+        .from('bank_accounts')
+        .select('is_manual')
+        .eq('id', accountId)
+        .maybeSingle();
+    if (error || !data) return false;
+    return !!data.is_manual;
+}
+
+export function accountAdjustmentMinorForSignedDelta(signedDeltaMajor: number): number {
+    if (!Number.isFinite(signedDeltaMajor) || signedDeltaMajor === 0) return 0;
+    // apply_transaction_to_account subtracts the supplied minor-unit amount.
+    // A positive signed delta is therefore sent as a negative minor amount to
+    // reverse prior card spend.
+    return Math.round(-signedDeltaMajor * 100);
+}
+
+async function applyManualAccountDelta(accountId: string, signedDeltaMajor: number): Promise<void> {
+    const amountMinor = accountAdjustmentMinorForSignedDelta(signedDeltaMajor);
+    if (amountMinor === 0) return;
+
+    await supabase.rpc('apply_transaction_to_account', {
+        p_account_id: accountId,
+        p_amount_minor: amountMinor,
+    });
+}
 
 /**
  * Signed wallet delta for an amount edit. Amounts are signed the same way as the
@@ -62,8 +90,8 @@ export function walletDeltaForDelete(signedAmount: number): number {
 /**
  * Edit a transaction's amount (and optionally merchant/category) from ANY
  * surface (verified or not). Fetches the row for the authoritative old amount +
- * account, updates it, then adjusts the wallet by the DELTA — wallet rows only;
- * account-linked rows keep their balance on the bank account.
+ * account, updates it, then adjusts the wallet by the DELTA for wallet rows or
+ * the bank-account balance by the same signed delta for manual-card rows.
  */
 export async function editTransactionAmount(opts: {
     userId: string;
@@ -91,12 +119,18 @@ export async function editTransactionAmount(opts: {
         .eq('user_id', opts.userId);
     if (updateErr) return { error: updateErr };
 
-    if (!(row as { bank_account_id?: string | null }).bank_account_id) {
+    const bankAccountId = (row as { bank_account_id?: string | null }).bank_account_id;
+    if (!bankAccountId) {
         await applyWalletAmountEdit({
             userId: opts.userId,
             oldSignedAmount: Number((row as { amount: number }).amount),
             newSignedAmount: opts.newSignedAmount,
         });
+    } else if (await isManualAccount(bankAccountId)) {
+        await applyManualAccountDelta(
+            bankAccountId,
+            walletDeltaForAmountEdit(Number((row as { amount: number }).amount), opts.newSignedAmount),
+        );
     }
     return {};
 }
@@ -104,7 +138,7 @@ export async function editTransactionAmount(opts: {
 /**
  * Delete a transaction and REVERSE its balance effect (wallet rows only — the
  * DB has no AFTER DELETE trigger). Account-linked rows keep their balance on the
- * bank account, so only the row is removed for those.
+ * bank account, so only manual-card rows get an app-side reversal.
  */
 export async function deleteTransaction(opts: {
     userId: string;
@@ -125,7 +159,8 @@ export async function deleteTransaction(opts: {
         .eq('user_id', opts.userId);
     if (deleteErr) return { error: deleteErr };
 
-    if (!(row as { bank_account_id?: string | null }).bank_account_id) {
+    const bankAccountId = (row as { bank_account_id?: string | null }).bank_account_id;
+    if (!bankAccountId) {
         const delta = walletDeltaForDelete(Number((row as { amount: number }).amount));
         if (delta !== 0) {
             const current = await getManualWalletBalance(opts.userId);
@@ -135,6 +170,11 @@ export async function deleteTransaction(opts: {
                 .update({ manual_wallet_balance: next, wallet_balance: next })
                 .eq('id', opts.userId);
         }
+    } else if (await isManualAccount(bankAccountId)) {
+        await applyManualAccountDelta(
+            bankAccountId,
+            walletDeltaForDelete(Number((row as { amount: number }).amount)),
+        );
     }
     return {};
 }

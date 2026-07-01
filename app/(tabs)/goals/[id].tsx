@@ -29,7 +29,6 @@ import { invokeAuthedFunction } from '../../../lib/functionAuth';
 import {
     daysUntilArchive,
     emitGoalsChanged,
-    formatRetentionLabel,
     setGoalRetention,
     type RetentionDays,
 } from '../../../lib/goals';
@@ -40,6 +39,7 @@ import { shareInvite } from '../../../lib/referral';
 import { translateUiString } from '../../../lib/i18n/translationStore';
 import { parseMoneyInput } from '../../../lib/parseMoneyInput';
 import { contributionAmountLabel, sharedWithdrawAvailable } from '../../../lib/sharedGoalWithdraw';
+import { Analytics } from '../../../lib/analytics';
 import { supabase } from '../../../lib/supabase';
 
 const CONTRIBUTION_INPUT_ID = 'contributionInput';
@@ -111,6 +111,14 @@ function initials(displayName: string): string {
     const parts = displayName.trim().split(/\s+/);
     if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
     return displayName.slice(0, 2).toUpperCase();
+}
+
+function amountBucket(amount: number): string {
+    if (amount < 10) return 'under_10';
+    if (amount < 50) return '10_49';
+    if (amount < 100) return '50_99';
+    if (amount < 500) return '100_499';
+    return '500_plus';
 }
 
 function timeAgo(dateStr: string): string {
@@ -596,9 +604,18 @@ function SharedGoalDetailScreen() {
 
         // The wallet debit on the contributor's profile is in THEIR currency
         // (what they actually parted with). Goal-currency math stays separate.
-        const walletDebitAmount = entryCurrency === viewerCurrency
-            ? sourceAmt
-            : (await convertAmount(sourceAmt, entryCurrency, viewerCurrency))?.converted ?? sourceAmt;
+        let walletDebitAmount = sourceAmt;
+        if (entryCurrency !== viewerCurrency) {
+            const walletConversion = await convertAmount(sourceAmt, entryCurrency, viewerCurrency);
+            if (!walletConversion) {
+                Alert.alert(
+                    'Conversion unavailable',
+                    `We couldn't fetch the ${entryCurrency} → ${viewerCurrency} exchange rate. Check your connection or switch the input to ${viewerCurrency}.`,
+                );
+                return;
+            }
+            walletDebitAmount = walletConversion.converted;
+        }
 
         Keyboard.dismiss();
         setSubmitting(true);
@@ -656,6 +673,11 @@ function SharedGoalDetailScreen() {
             });
 
             await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+            Analytics.goalSavingsAdded({
+                is_shared: true,
+                source: 'detail',
+                amount_bucket: amountBucket(sourceAmt),
+            });
 
             // 3. Notify other group members (fire-and-forget)
             const contributionId = typeof data?.contribution_id === 'string'
@@ -1370,6 +1392,7 @@ interface PersonalGoalRow {
     target_date: string | null;
     created_at: string;
     is_top_goal: boolean;
+    currency_code: CurrencyCode;
     /** Days lingering after completion. NULL = forever. Default 30 server-side. */
     retention_after_completion_days?: RetentionDays;
     /** ISO timestamp when target was first reached; null while still saving. */
@@ -1435,7 +1458,7 @@ function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: 
         try {
             const { data, error } = await supabase
                 .from('goals')
-                .select('id, user_id, name, emoji, target_amount, current_amount, target_date, created_at, is_top_goal, retention_after_completion_days, completed_at')
+                .select('id, user_id, name, emoji, target_amount, current_amount, currency_code, target_date, created_at, is_top_goal, retention_after_completion_days, completed_at')
                 .eq('id', goalId)
                 .eq('user_id', user.id)
                 .maybeSingle();
@@ -1454,6 +1477,7 @@ function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: 
                 emoji: data.emoji || '🎯',
                 target_amount: Number(data.target_amount) || 0,
                 current_amount: Number(data.current_amount) || 0,
+                currency_code: (data.currency_code || viewerCurrency) as CurrencyCode,
                 target_date: data.target_date,
                 created_at: data.created_at,
                 is_top_goal: !!data.is_top_goal,
@@ -1466,7 +1490,7 @@ function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: 
             setLoading(false);
             setRefreshing(false);
         }
-    }, [goalId, user?.id, onBack]);
+    }, [goalId, user?.id, onBack, viewerCurrency]);
 
     useEffect(() => { loadGoal(); }, [loadGoal]);
 
@@ -1585,8 +1609,8 @@ function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: 
         : 0;
 
     const fmt = useCallback(
-        (n: number) => formatMoney(n, viewerCurrency),
-        [viewerCurrency],
+        (n: number) => formatMoney(n, (goalRow?.currency_code || viewerCurrency) as CurrencyCode),
+        [goalRow?.currency_code, viewerCurrency],
     );
 
     // Personal goals are always single-owner, so the viewer can always delete.
@@ -1644,6 +1668,8 @@ function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: 
     if (loading || !goalRow) {
         return <GoalDetailSkeleton />;
     }
+    const personalGoalCurrency = goalRow.currency_code || viewerCurrency;
+    const personalGoalCurrencyMeta = SUPPORTED_CURRENCIES[personalGoalCurrency] || viewerCurrencyMeta;
 
     return (
         <SafeAreaView style={styles.container} edges={[]}>
@@ -1709,7 +1735,7 @@ function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: 
                             <Text style={styles.percentageText}>{percentage}% complete</Text>
                             <View style={styles.progressMetaRight}>
                                 <View style={styles.goalCurrencyBadge}>
-                                    <Text style={styles.goalCurrencyBadgeText}>{viewerCurrency}</Text>
+                                    <Text style={styles.goalCurrencyBadgeText}>{personalGoalCurrency}</Text>
                                 </View>
                                 {goalRow.target_date && (
                                     <Text style={styles.targetDateText}>
@@ -1734,7 +1760,7 @@ function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: 
                         </View>
                     </View>
 
-                    <SubGoalList parentGoalId={goalRow.id} currencySymbol={'£'} onAddPress={() => subGoalSheetRef.current?.open()} />
+                    <SubGoalList parentGoalId={goalRow.id} currencySymbol={personalGoalCurrencyMeta.symbol} onAddPress={() => subGoalSheetRef.current?.open()} />
 
                     {/* Goal journal entry point — also reachable from the header
                         icon, but a labelled row makes the feature discoverable. */}
@@ -1947,7 +1973,7 @@ function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: 
                             <Text style={styles.inputLabel}>Amount</Text>
                             <View style={styles.inputWithPrefix}>
                                 <Text style={styles.inputPrefix}>
-                                    {viewerCurrencyMeta?.symbol ?? viewerCurrency}
+                                    {personalGoalCurrencyMeta.symbol}
                                 </Text>
                                 <BottomSheetTextInput
                                     style={[styles.input, styles.inputPrefixed]}
@@ -1991,7 +2017,7 @@ function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: 
                 </BottomSheet>
 
                 {/* Sub-goal create sheet — lifted to root so it overlays the screen. */}
-                <SubGoalBottomSheet ref={subGoalSheetRef} parentGoalId={goalRow.id} currencySymbol={'£'} />
+                <SubGoalBottomSheet ref={subGoalSheetRef} parentGoalId={goalRow.id} currencySymbol={personalGoalCurrencyMeta.symbol} />
 
                 <KeyboardDoneBar nativeID={CONTRIBUTION_INPUT_ID} />
 
@@ -2001,8 +2027,8 @@ function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: 
                     goalName={goalRow.name}
                     goalEmoji={goalRow.emoji}
                     goalCurrentAmount={goalRow.current_amount}
-                    currencyCode={viewerCurrency}
-                    currencySymbol={viewerCurrencyMeta?.symbol ?? viewerCurrency}
+                    currencyCode={personalGoalCurrency}
+                    currencySymbol={personalGoalCurrencyMeta.symbol}
                     contributions={contributions}
                     onWithdrawFree={handleWithdrawFree}
                     onUndoContribution={handleUndoRow}

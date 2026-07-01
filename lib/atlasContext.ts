@@ -27,6 +27,7 @@ import { calculateDailySafeToSpend, getPayCycle } from '../utils/payCycle';
 import { hasIncomeEstimate, isIrregularFrequency, shouldUseStretchMode } from '../utils/paydayLogic';
 import type { CashflowSummary } from '../hooks/useCashflowSummary';
 import type { NetWorthResponse } from '../hooks/useNetWorth';
+import { manualWalletFromProfile } from './wallet';
 
 /* ------------------------------------------------------------------ *
  * Rollup fetchers + 60s caches (copied from app/assistant/[id].tsx so
@@ -180,8 +181,7 @@ export async function buildAtlasContext(userId: string): Promise<AtlasFinancialC
                 .neq('goal_type', 'debt_payoff'),
             supabase
                 .from('goals')
-                .select('name, target_amount, current_amount, target_date')
-                .eq('user_id', userId),
+                .select('name, target_amount, current_amount, target_date, is_shared'),
             supabase
                 .from('obligations')
                 .select('name, total_amount, next_due_date, frequency')
@@ -246,7 +246,7 @@ export async function buildAtlasContext(userId: string): Promise<AtlasFinancialC
         const goals = goalsRes.data;
         const obligations = obligationsRes.data;
         const subscriptions = subsRes.data ?? [];
-        const cards = (cardsRes.data ?? []) as Array<{
+        const cards = (cardsRes.data ?? []) as {
             id: string;
             account_name: string | null;
             card_name: string | null;
@@ -262,10 +262,10 @@ export async function buildAtlasContext(userId: string): Promise<AtlasFinancialC
             last_statement_balance_minor: number | null;
             last_statement_date: string | null;
             apr: number | null;
-        }>;
+        }[];
         // Supabase types this join as an array even when the FK is
         // 1:1, so accept both shapes and normalise to one object.
-        const cashAccountRows = (cashAccountsRes.data ?? []) as unknown as Array<{
+        const cashAccountRows = (cashAccountsRes.data ?? []) as unknown as {
             id: string;
             account_name: string | null;
             account_type: string | null;
@@ -277,8 +277,8 @@ export async function buildAtlasContext(userId: string): Promise<AtlasFinancialC
                 | { institution_name: string | null }
                 | { institution_name: string | null }[]
                 | null;
-        }>;
-        const debitCardRows = (debitCardsRes.data ?? []) as unknown as Array<{
+        }[];
+        const debitCardRows = (debitCardsRes.data ?? []) as unknown as {
             id: string;
             account_name: string | null;
             card_name: string | null;
@@ -292,7 +292,7 @@ export async function buildAtlasContext(userId: string): Promise<AtlasFinancialC
                 | { institution_name: string | null }
                 | { institution_name: string | null }[]
                 | null;
-        }>;
+        }[];
 
         // Capture currency/region/name as soon as the profile is available so
         // any later failure still degrades to a region-correct fallback.
@@ -303,22 +303,22 @@ export async function buildAtlasContext(userId: string): Promise<AtlasFinancialC
 
         // Filter + narrow card alerts to the discriminated-union type
         // we forward to Atlas. Defensive against unexpected DB values.
-        const validAlertTypes: ReadonlyArray<CardAlertType> = [
+        const validAlertTypes: readonly CardAlertType[] = [
             'utilization',
             'sub_price_increase',
             'overdue_payment',
         ];
-        const validSeverities: ReadonlyArray<CardAlertSeverity> = [
+        const validSeverities: readonly CardAlertSeverity[] = [
             'info',
             'warning',
             'critical',
         ];
-        const rawAlerts = (alertsRes.data ?? []) as Array<{
+        const rawAlerts = (alertsRes.data ?? []) as {
             alert_type: string;
             severity: string;
             title: string;
             body: string;
-        }>;
+        }[];
         const activeCardAlerts: CardAlert[] = rawAlerts
             .filter(a => validAlertTypes.includes(a.alert_type as CardAlertType))
             .filter(a => validSeverities.includes(a.severity as CardAlertSeverity))
@@ -358,7 +358,6 @@ export async function buildAtlasContext(userId: string): Promise<AtlasFinancialC
             .filter(t => new Date(t.created_at) >= payCycle.cycleStart)
             .reduce((sum, t) => sum + Math.abs(t.amount), 0);
         const totalLocked = pots?.reduce((sum, p) => sum + p.amount_locked, 0) ?? 0;
-        const goalContributions = goals?.reduce((sum, g) => sum + g.current_amount, 0) ?? 0;
 
         // Today's spend (midnight → now) — same countable-spend filter the dashboard
         // uses, so safe-to-spend below matches the dashboard figure exactly.
@@ -369,10 +368,7 @@ export async function buildAtlasContext(userId: string): Promise<AtlasFinancialC
         const monthlyBudget = Number(profile?.monthly_budget) || 0;
 
         // Wallet balance (manual_wallet_balance with legacy fallback)
-        const rawManual = Number(profile?.manual_wallet_balance);
-        const walletBalance = (!isNaN(rawManual) && rawManual !== 0)
-            ? rawManual
-            : (Number(profile?.wallet_balance) ?? 0);
+        const walletBalance = manualWalletFromProfile(profile);
 
         // Income-based daily safe-to-spend, spread across the
         // user's actual pay cycle (not the calendar month).
@@ -464,11 +460,11 @@ export async function buildAtlasContext(userId: string): Promise<AtlasFinancialC
                 .in('bank_account_id', allCardIds)
                 .lt('amount', 0)
                 .gte('created_at', thirtyDaysAgo.toISOString());
-            const cardTx = (cardTxData ?? []) as Array<{
+            const cardTx = (cardTxData ?? []) as {
                 amount: number;
                 category: string | null;
                 bank_account_id: string | null;
-            }>;
+            }[];
             const creditCategoryTotals: Record<string, number> = {};
             const perCardCategoryTotals = new Map<string, Map<string, number>>();
             for (const t of cardTx) {
@@ -602,7 +598,7 @@ export async function buildAtlasContext(userId: string): Promise<AtlasFinancialC
             .lt('amount', 0)
             .gte('created_at', historyStart.toISOString());
         const categorySpendingHistory = buildCategorySpendingHistory(
-            (historyTx ?? []) as Array<{ amount: number; category: string | null; created_at: string }>,
+            (historyTx ?? []) as { amount: number; category: string | null; created_at: string }[],
             now,
             3,
         );

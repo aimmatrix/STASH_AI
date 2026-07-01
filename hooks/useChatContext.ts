@@ -79,6 +79,7 @@ interface Goal {
     name: string;
     target_amount: number;
     current_amount: number;
+    is_shared?: boolean | null;
 }
 
 /**
@@ -222,8 +223,7 @@ export function useChatContext(): ChatContext {
                 // Fetch goals
                 const { data: goalsData } = await supabase
                     .from('goals')
-                    .select('id, name, target_amount, current_amount')
-                    .eq('user_id', user.id);
+                    .select('id, name, target_amount, current_amount, is_shared');
 
                 if (goalsData) {
                     setGoals(goalsData);
@@ -238,13 +238,13 @@ export function useChatContext(): ChatContext {
                     .eq('account_type', 'CREDIT_CARD')
                     .eq('is_hidden', false);
 
-                const cards = (cardsData ?? []) as Array<{
+                const cards = (cardsData ?? []) as {
                     id: string;
                     balance_minor: number | null;
                     credit_limit_minor: number | null;
                     payment_due_date: string | null;
                     minimum_payment_minor: number | null;
-                }>;
+                }[];
                 const creditLimit = cards.reduce((s, c) => s + (Number(c.credit_limit_minor) || 0), 0);
                 const creditUsed = cards.reduce((s, c) => s + (Number(c.balance_minor) || 0), 0);
                 setTotalCreditLimitMinor(creditLimit);
@@ -285,10 +285,10 @@ export function useChatContext(): ChatContext {
                         .lt('amount', 0)
                         .gte('created_at', thirtyDaysAgo.toISOString());
 
-                    const cardTx = (cardTxData ?? []) as Array<{
+                    const cardTx = (cardTxData ?? []) as {
                         amount: number;
                         category: string | null;
-                    }>;
+                    }[];
                     const categoryTotals: Record<string, number> = {};
                     for (const t of cardTx) {
                         // Convert major units (DB stores e.g. -12.50) to minor (pence/cents).
@@ -317,18 +317,18 @@ export function useChatContext(): ChatContext {
                     .gte('created_at', fourteenDaysAgo.toISOString())
                     .order('created_at', { ascending: false });
 
-                const alerts = (alertsData ?? []) as Array<{
+                const alerts = (alertsData ?? []) as {
                     alert_type: string;
                     severity: string;
                     title: string;
                     body: string;
-                }>;
-                const validAlertTypes: ReadonlyArray<ActiveCardAlert['alert_type']> = [
+                }[];
+                const validAlertTypes: readonly ActiveCardAlert['alert_type'][] = [
                     'utilization',
                     'sub_price_increase',
                     'overdue_payment',
                 ];
-                const validSeverities: ReadonlyArray<ActiveCardAlert['severity']> = [
+                const validSeverities: readonly ActiveCardAlert['severity'][] = [
                     'info',
                     'warning',
                     'critical',
@@ -501,7 +501,8 @@ export function buildSystemPrompt(context: ChatContext): string {
     const goalsString = goals.length > 0
         ? goals.map(g => {
             const progress = g.target_amount > 0 ? Math.round((g.current_amount / g.target_amount) * 100) : 0;
-            return `${g.name} (${progress}% of ${currencySymbol}${g.target_amount})`;
+            const sharedLabel = g.is_shared ? 'shared, ' : '';
+            return `${g.name} (${sharedLabel}${progress}% of ${currencySymbol}${g.target_amount})`;
         }).join(', ')
         : 'None';
 

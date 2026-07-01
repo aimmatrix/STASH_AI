@@ -1,7 +1,11 @@
 // Locks the money math for editing a transaction's amount: the wallet must move
 // by the DELTA (new − old), never the full new amount. See lib/transactionEdit.
 
-import { walletDeltaForAmountEdit, walletDeltaForDelete } from '../lib/transactionEdit';
+import {
+    accountAdjustmentMinorForSignedDelta,
+    walletDeltaForAmountEdit,
+    walletDeltaForDelete,
+} from '../lib/transactionEdit';
 
 // Mock the supabase + wallet deps so importing the module doesn't pull native
 // (expo-modules-core) code into the jest environment. (jest.mock is hoisted
@@ -53,5 +57,19 @@ describe('walletDeltaForDelete (reverse a transaction on delete)', () => {
 
     test('non-finite input is safe (0)', () => {
         expect(walletDeltaForDelete(NaN)).toBe(0);
+    });
+});
+
+describe('accountAdjustmentMinorForSignedDelta', () => {
+    test('expense increase uses the same positive minor debit as expense insert', () => {
+        expect(accountAdjustmentMinorForSignedDelta(walletDeltaForAmountEdit(-5, -15))).toBe(1000);
+    });
+
+    test('expense reduction reverses the manual-card balance with a negative minor amount', () => {
+        expect(accountAdjustmentMinorForSignedDelta(walletDeltaForAmountEdit(-15, -5))).toBe(-1000);
+    });
+
+    test('delete expense reverses the original manual-card debit', () => {
+        expect(accountAdjustmentMinorForSignedDelta(walletDeltaForDelete(-15))).toBe(-1500);
     });
 });
