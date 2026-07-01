@@ -2,6 +2,7 @@
 // Pro-only OpenAI TTS proxy — streams MP3 chunks from OpenAI to the client.
 
 import { AuthError, authErrorResponse, requireProUser, requireSolonVoiceAccess } from '../_shared/auth.ts';
+import { assertVoiceUsageAllowed, recordVoiceUsage } from '../_shared/voiceUsage.ts';
 
 const ALLOWED_ORIGINS = [
   'https://stashai.app',
@@ -45,18 +46,19 @@ Deno.serve(async (req: Request) => {
       voice_call?: boolean;
     };
 
-    // A Solon voice call (voice_call:true) is allowed for Pro OR a free user
-    // within their one-free-call allowance; Atlas read-aloud stays Pro-only.
+    let authCtx;
     if (body.voice_call === true) {
-      await requireSolonVoiceAccess(req);
+      authCtx = await requireSolonVoiceAccess(req);
     } else {
-      await requireProUser(req);
+      authCtx = await requireProUser(req);
     }
 
     const rawText = typeof body.text === 'string' ? body.text.trim() : '';
     if (!rawText) return jsonErr('Missing text', 400, req);
 
     const text = rawText.slice(0, MAX_INPUT_CHARS);
+    await assertVoiceUsageAllowed(authCtx.serviceClient, authCtx.user.id, { ttsChars: text.length });
+
     const voice = typeof body.voice === 'string' && ALLOWED_VOICES.has(body.voice)
       ? body.voice
       : 'alloy';
@@ -84,6 +86,8 @@ Deno.serve(async (req: Request) => {
       console.error('[tts-stream] OpenAI error:', openAi.status, errBody);
       return jsonErr(errBody || `OpenAI error ${openAi.status}`, 502, req);
     }
+
+    await recordVoiceUsage(authCtx.serviceClient, authCtx.user.id, { ttsChars: text.length });
 
     return new Response(openAi.body, {
       status: 200,

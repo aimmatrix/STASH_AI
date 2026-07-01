@@ -2,6 +2,7 @@
 // Pro-only Whisper STT proxy — OpenAI key stays server-side.
 
 import { AuthError, authErrorResponse, requireProUser, requireSolonVoiceAccess } from '../_shared/auth.ts';
+import { assertVoiceUsageAllowed, recordVoiceUsage } from '../_shared/voiceUsage.ts';
 
 const ALLOWED_ORIGINS = [
   'https://stashai.app',
@@ -51,14 +52,11 @@ Deno.serve(async (req: Request) => {
       voice_call?: boolean;
     };
 
-    // A Solon voice call (voice_call:true) is allowed for Pro OR a free user
-    // within their one-free-call allowance; everything else (Atlas push-to-talk)
-    // stays Pro-only. Without this, a free user's advertised free call is 402'd
-    // on the first utterance — STT runs before the brain ever meters the call.
+    let authCtx;
     if (body.voice_call === true) {
-      await requireSolonVoiceAccess(req);
+      authCtx = await requireSolonVoiceAccess(req);
     } else {
-      await requireProUser(req);
+      authCtx = await requireProUser(req);
     }
 
     const b64 = body.audio_base64;
@@ -70,6 +68,8 @@ Deno.serve(async (req: Request) => {
     if (!Number.isFinite(durationMs) || durationMs < 0 || durationMs > MAX_DURATION_MS) {
       return json({ error: 'Invalid duration_ms' }, 400, req);
     }
+
+    await assertVoiceUsageAllowed(authCtx.serviceClient, authCtx.user.id, { sttMs: durationMs });
 
     let bytes: Uint8Array;
     try {
@@ -110,6 +110,8 @@ Deno.serve(async (req: Request) => {
     } catch {
       text = trText.trim();
     }
+
+    await recordVoiceUsage(authCtx.serviceClient, authCtx.user.id, { sttMs: durationMs });
 
     return json({ text }, 200, req);
   } catch (e: unknown) {
