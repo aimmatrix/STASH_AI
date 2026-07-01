@@ -92,7 +92,7 @@ import { getLoggingStreak } from '../../lib/loggingStreak';
 import { markTourSeen, resolvePendingTour, type FeatureTourMode } from '../../lib/featureTour';
 import { currentAppVersion, isWhatsNewDue, markWhatsNewSeen } from '../../lib/whatsNew';
 import { formatBalance, syncBankConnections } from '../../lib/banking/trueLayer';
-import { clearImportHistoryOpenRequest, subscribeToImportHistoryRequests } from '../../lib/dashboardEvents';
+import { clearImportHistoryOpenRequest, subscribeToImportHistoryRequests, clearBudgetModalOpenRequest, subscribeBudgetModalOpen } from '../../lib/dashboardEvents';
 
 interface CardAlert {
   id: string;
@@ -1069,6 +1069,15 @@ export default function DashboardScreen() {
     const unsub = subscribeToImportHistoryRequests(() => {
       setImportModalVisible(true);
       clearImportHistoryOpenRequest();
+    });
+    return unsub;
+  }, []);
+
+  // Atlas "Adjust Budget" CTA — open EditBudgetModal when routed from assistant.
+  useEffect(() => {
+    const unsub = subscribeBudgetModalOpen(() => {
+      setBudgetModalVisible(true);
+      clearBudgetModalOpenRequest();
     });
     return unsub;
   }, []);

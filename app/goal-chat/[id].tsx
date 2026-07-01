@@ -40,6 +40,7 @@ import { sendFriendRequest } from '../../hooks/useFriends';
 import { C, RADIUS, dayDividerLabel, formatMoney, sameDayLocal, symbolForCurrency } from '../../components/chat/chatTokens';
 import { pickHeadlineAmount } from '../../lib/chatAmounts';
 import { deleteChatAttachment, pickChatFile, pickChatImage, uploadChatAttachment } from '../../lib/chatAttachments';
+import { translateUiString } from '../../lib/i18n/translationStore';
 
 type ProfileLite = {
     id: string;
@@ -160,6 +161,8 @@ export default function GoalChatScreen() {
     const [canScrollFull, setCanScrollFull] = useState<boolean>(true);
     const [profiles, setProfiles] = useState<Record<string, ProfileLite>>({});
     const [aiThinking, setAiThinking] = useState<null | AssistantPersona>(null);
+    /** Ephemeral banner shown only to the summoner on AI quota/errors — never posted to the group. */
+    const [aiSummonerBanner, setAiSummonerBanner] = useState<string | null>(null);
     // Attachments staged in the composer but not yet sent. Uploaded eagerly on
     // pick (so send is instant), rendered as a thumbnail tray above the input.
     const [pendingAttachments, setPendingAttachments] = useState<ChatAttachment[]>([]);
@@ -386,14 +389,11 @@ export default function GoalChatScreen() {
             userMessage: string,
             replyTarget?: SendReplyContext | null,
         ) => {
-            const personaName = persona === 'solon' ? 'Solon' : persona === 'simulator' ? 'Simulator' : 'Atlas';
             // Quota check (mirror of /assistant/[id].tsx)
             const quota = await canUseAtlas();
             if (!quota.allowed) {
-                await sendAiReply(
-                    `(${personaName} can't reply right now — daily message limit reached. Upgrade to Pro for unlimited replies.)`,
-                    persona,
-                    replyTarget,
+                setAiSummonerBanner(
+                    translateUiString('Daily coach message limit reached. Upgrade to Pro for unlimited replies.'),
                 );
                 return;
             }
@@ -448,10 +448,8 @@ export default function GoalChatScreen() {
                 ))?.trim() ?? '';
 
                 if (!replyText) {
-                    await sendAiReply(
-                        `(${personaName} didn't have a reply. Try rephrasing.)`,
-                        persona,
-                        replyTarget,
+                    setAiSummonerBanner(
+                        translateUiString('Your coach did not have a reply. Try rephrasing.'),
                     );
                     return;
                 }
@@ -469,12 +467,16 @@ export default function GoalChatScreen() {
                 if (__DEV__) {
                     console.warn('[group-ai] mention failed:', err);
                 }
-                const detail = err instanceof Error ? err.message : 'unknown error';
-                await sendAiReply(
-                    `(${personaName} ran into an error: ${detail}. Try again in a moment.)`,
-                    persona,
-                    replyTarget,
-                );
+                const msg = err instanceof Error ? err.message : '';
+                if (msg === 'ATLAS_QUOTA') {
+                    setAiSummonerBanner(
+                        translateUiString('Daily coach message limit reached. Upgrade to Pro for unlimited replies.'),
+                    );
+                } else {
+                    setAiSummonerBanner(
+                        translateUiString('Your coach could not reply right now. Try again in a moment.'),
+                    );
+                }
             } finally {
                 setAiThinking(null);
             }
@@ -1083,6 +1085,17 @@ export default function GoalChatScreen() {
                     <GroupTypingIndicator typers={typers} label={typingLine} />
                 ) : null}
 
+                {aiSummonerBanner ? (
+                    <Pressable
+                        style={styles.aiSummonerBanner}
+                        onPress={() => setAiSummonerBanner(null)}
+                        accessibilityRole="button"
+                        accessibilityLabel={translateUiString('Dismiss')}
+                    >
+                        <Text style={styles.aiSummonerBannerText}>{aiSummonerBanner}</Text>
+                    </Pressable>
+                ) : null}
+
                 {mentionSuggestions.length > 0 ? (
                     <View style={styles.mentionPopup} testID="mention-popup">
                         {mentionSuggestions.map((opt) => (
@@ -1454,6 +1467,21 @@ const styles = StyleSheet.create({
         color: '#9CA3AF',
         fontSize: 13,
         fontFamily: 'Inter_400Regular',
+    },
+    aiSummonerBanner: {
+        marginHorizontal: 14,
+        marginBottom: 8,
+        backgroundColor: '#422006',
+        borderRadius: 10,
+        borderWidth: 1,
+        borderColor: '#92400E',
+        paddingHorizontal: 12,
+        paddingVertical: 10,
+    },
+    aiSummonerBannerText: {
+        color: '#FDE68A',
+        fontSize: 13,
+        lineHeight: 18,
     },
     mentionPopup: {
         marginHorizontal: 10,

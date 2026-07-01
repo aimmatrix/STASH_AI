@@ -83,7 +83,11 @@ function sanitizeReplyText(raw: string): string {
 function mapProxyHttpError(status: number, serverMsg: string, fallbackMsg: string): never {
     if (status === 401) throw new Error('AUTH_ERROR');
     if (status === 402) throw new Error('PRO_REQUIRED');
-    if (status === 429 || serverMsg.includes('429')) throw new Error('RATE_LIMIT');
+    if (status === 429) {
+        if (serverMsg.includes('atlas_quota_exceeded')) throw new Error('ATLAS_QUOTA');
+        throw new Error('RATE_LIMIT');
+    }
+    if (serverMsg.includes('429')) throw new Error('RATE_LIMIT');
     if (status === 500 && serverMsg.includes('not configured')) throw new Error('SERVER_CONFIG');
     throw new Error(serverMsg || fallbackMsg);
 }
@@ -110,12 +114,17 @@ export async function invokeGeminiProxy(action: string, payload: object): Promis
         const msg = error.message ?? '';
         if (status === 401) throw new Error('AUTH_ERROR');
         if (status === 402) throw new Error('PRO_REQUIRED');
-        if (status === 429 || msg.includes('429')) throw new Error('RATE_LIMIT');
+        if (status === 429) {
+            if (msg.includes('atlas_quota_exceeded')) throw new Error('ATLAS_QUOTA');
+            throw new Error('RATE_LIMIT');
+        }
+        if (msg.includes('429')) throw new Error('RATE_LIMIT');
         if (status === 500 && msg.includes('not configured')) throw new Error('SERVER_CONFIG');
         throw error;
     }
     if (data?.error) {
         if (data.error.includes('not configured')) throw new Error('SERVER_CONFIG');
+        if (data.error.includes('atlas_quota_exceeded')) throw new Error('ATLAS_QUOTA');
         throw new Error(data.error);
     }
     return data?.result ?? '';
@@ -156,7 +165,6 @@ export const getGroupChatAdvice = async (
     userMessage: string,
     transcript: string,
 ): Promise<string> => {
-    const personaLabel = persona === 'solon' ? 'Solon' : persona === 'simulator' ? 'Simulator' : 'Atlas';
     try {
         const raw = await invokeGeminiProxy('group_chat', {
             persona,
@@ -175,7 +183,7 @@ export const getGroupChatAdvice = async (
             const fallback = await getFinancialAdvice([], ctx, userMessage);
             return sanitizeReplyText(fallback);
         }
-        return mapGeminiClientError(error, personaLabel);
+        throw error;
     }
 };
 
@@ -499,6 +507,26 @@ export interface CascadeData {
     is_sustainable: boolean;
 }
 
+export type AtlasErrorCode =
+    | 'RATE_LIMIT'
+    | 'PRO_REQUIRED'
+    | 'AUTH_ERROR'
+    | 'SERVER_CONFIG'
+    | 'NETWORK'
+    | 'UNKNOWN';
+
+export interface AtlasErrorReply {
+    kind: 'error';
+    code: AtlasErrorCode;
+    text: string;
+}
+
+export type AtlasReply = AtlasResponse | AtlasErrorReply;
+
+export function isAtlasErrorReply(reply: AtlasReply): reply is AtlasErrorReply {
+    return 'kind' in reply && reply.kind === 'error';
+}
+
 export interface AtlasResponse {
     type: 'chat' | 'simulation' | 'cascade' | 'affordability' | 'complaint';
     text_reply: string;
@@ -756,7 +784,7 @@ export const getAtlasResponse = async (
     // Solon voice turn through the free-call gate (consume_solon_call) instead of
     // the Atlas daily cap, so a multi-turn call doesn't burn the 5/day quota.
     opts?: { voiceCall?: boolean },
-): Promise<AtlasResponse> => {
+): Promise<AtlasReply> => {
     const cs = context.currency_symbol;
     const now = new Date();
     const currentDate = now.toLocaleDateString('en-GB', {
@@ -1131,24 +1159,27 @@ export const getAtlasResponse = async (
     } catch (error: any) {
         if (__DEV__) console.warn(`[Atlas] Error: ${error.message}`);
         const msg = error.message ?? '';
+        if (msg === 'ATLAS_QUOTA') throw error;
         if (msg === 'RATE_LIMIT' || msg.includes('429')) {
-            return { type: 'chat', text_reply: "My circuits are running hot \u2014 rate limit hit. Give me a moment.", simulation_data: null };
+            return { kind: 'error', code: 'RATE_LIMIT', text: "My circuits are running hot \u2014 rate limit hit. Give me a moment." };
         }
         if (msg === 'PRO_REQUIRED') {
-            // Atlas chat is free with a rolling 24h limit — this branch should
-            // no longer fire, but kept for safety in case an older build hits it.
-            return { type: 'chat', text_reply: "You've used your 5 free Atlas messages. Your count resets 24 hours after your first message — or upgrade to Pro for unlimited chat.", simulation_data: null };
+            return {
+                kind: 'error',
+                code: 'PRO_REQUIRED',
+                text: "You've used your 5 free Atlas messages. Your count resets 24 hours after your first message — or upgrade to Pro for unlimited chat.",
+            };
         }
         if (msg === 'AUTH_ERROR') {
-            return { type: 'chat', text_reply: "Your session has expired. Please sign out and sign back in.", simulation_data: null };
+            return { kind: 'error', code: 'AUTH_ERROR', text: "Your session has expired. Please sign out and sign back in." };
         }
         if (msg === 'SERVER_CONFIG') {
-            return { type: 'chat', text_reply: "AI service is not configured on the server. Please contact support.", simulation_data: null };
+            return { kind: 'error', code: 'SERVER_CONFIG', text: "AI service is not configured on the server. Please contact support." };
         }
         if (msg.includes('network') || msg.includes('fetch') || msg.includes('Network')) {
-            return { type: 'chat', text_reply: "Can't reach Atlas right now \u2014 check your connection and try again.", simulation_data: null };
+            return { kind: 'error', code: 'NETWORK', text: "Can't reach Atlas right now \u2014 check your connection and try again." };
         }
-        return { type: 'chat', text_reply: "Something went wrong on my end. Try asking again!", simulation_data: null };
+        return { kind: 'error', code: 'UNKNOWN', text: "Something went wrong on my end. Try asking again!" };
     }
 };
 
