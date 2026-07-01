@@ -34,7 +34,7 @@ function getMinDate(): Date {
 export default function NewGoalScreen() {
     const router = useRouter();
     const { user } = useAuth();
-    const { currencySymbol } = useCurrency();
+    const { currencySymbol, currencyCode } = useCurrency();
     const [goalName, setGoalName] = useState('');
     const [targetAmount, setTargetAmount] = useState('');
     const [selectedEmoji, setSelectedEmoji] = useState('🎯');
@@ -108,6 +108,11 @@ export default function NewGoalScreen() {
                 current_amount: 0,
                 is_top_goal: false,
                 is_shared: isShared,
+                // Stamp the creator's currency at create time. The column is
+                // NOT NULL DEFAULT 'GBP' with no backfill trigger, so omitting it
+                // silently stored every non-GBP user's goal as GBP — mislabelling
+                // the amount and poisoning shared-goal FX conversions.
+                currency_code: currencyCode,
                 created_at: new Date().toISOString(),
             };
 

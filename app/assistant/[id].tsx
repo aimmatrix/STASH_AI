@@ -1992,7 +1992,11 @@ export default function Chat() {
                             if (parsed!.simulation_data!.suggested_action === 'Create Sinking Fund') {
                                 handleCreateSinkingFund(parsed!.simulation_data!);
                             } else {
-                                Alert.alert('Action Triggered', parsed!.simulation_data!.suggested_action);
+                                // 'Adjust Budget' (the only other server-prescribed
+                                // action) → hand off to the dashboard where category
+                                // budgets are edited (EditBudgetModal), instead of a
+                                // placeholder alert.
+                                router.push('/(tabs)');
                             }
                         }}
                     />

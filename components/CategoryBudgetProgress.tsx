@@ -142,6 +142,7 @@ export function CategoryBudgetProgress({ budgets, currencySymbol, currencyCode, 
 
             <ScrollView
                 horizontal
+                directionalLockEnabled
                 showsHorizontalScrollIndicator={false}
                 contentContainerStyle={styles.scrollContent}
             >

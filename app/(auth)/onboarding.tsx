@@ -4,6 +4,7 @@ import React from 'react';
 import { StyleSheet, View } from 'react-native';
 import { OnboardingFlow } from '../../components/onboarding/OnboardingFlow';
 import { useAuth } from '../../context/AuthContext';
+import { useCurrency } from '../../context/CurrencyContext';
 import { Analytics } from '../../lib/analytics';
 import { markWelcomeTourPending } from '../../lib/featureTour';
 import { takePendingOnboardingInviteRoute } from '../../lib/inviteRedeem';
@@ -19,6 +20,7 @@ const ASK_ATLAS_FLAG = '@stashai:onboarding_ask_atlas';
 const OnboardingScreen = () => {
     const router = useRouter();
     const { setHasCompletedOnboarding } = useAuth();
+    const { currencySymbol } = useCurrency();
 
     const handleComplete = () => {
         // Arm the welcome variant of the dashboard feature tour. Fire-and-forget:
@@ -103,9 +105,18 @@ const OnboardingScreen = () => {
             // "Green" alternatives — not a plain text reply. The verdict reads
             // the user's real money; the alternatives come from the item query,
             // so this lands even before any spending history exists.
-            const seed = translateUiString(
+            const seedText = translateUiString(
                 'Can I afford a £129 pair of trainers this weekend?'
             );
+            // Swap the cosmetic £ for the user's own currency symbol so a non-GBP
+            // user's very first affordability moment doesn't show £ against their
+            // own-currency balance/verdict. The price number is what the engine
+            // parses; the symbol is display only. (Latin-script translations embed
+            // a literal £, so this swaps cleanly; the verdict currency itself comes
+            // from the user's profile, not this string.)
+            const seed = currencySymbol && currencySymbol !== '£'
+                ? seedText.replace('£', currencySymbol)
+                : seedText;
             router.push(`/assistant/atlas?ask=${encodeURIComponent(seed)}`);
         })();
     };

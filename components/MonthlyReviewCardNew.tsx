@@ -262,6 +262,7 @@ export function MonthlyReviewCardNew({
                         <ScrollView
                             ref={scrollRef}
                             horizontal
+                            directionalLockEnabled
                             pagingEnabled
                             showsHorizontalScrollIndicator={false}
                             onLayout={(e) => setSlideWidth(e.nativeEvent.layout.width)}
