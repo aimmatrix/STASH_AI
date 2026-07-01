@@ -1,3 +1,4 @@
+/* eslint-disable import/first */
 /**
  * Rating-push half of reviewPrompt: openReviewFlow + shouldScheduleRatingPush.
  * (maybeRequestReview gating lives in reviewPrompt.test.ts.)
@@ -50,10 +51,13 @@ beforeEach(() => {
 });
 
 describe('openReviewFlow', () => {
-    it('uses the native in-app review sheet when available', async () => {
+    it('opens the App Store write-review page directly for explicit push taps', async () => {
         await openReviewFlow();
-        expect(mockRequestReview).toHaveBeenCalledTimes(1);
-        expect(mockOpenURL).not.toHaveBeenCalled();
+        expect(mockIsAvailable).not.toHaveBeenCalled();
+        expect(mockRequestReview).not.toHaveBeenCalled();
+        expect(mockOpenURL).toHaveBeenCalledTimes(1);
+        expect(mockOpenURL.mock.calls[0][0]).toContain('apps.apple.com');
+        expect(mockOpenURL.mock.calls[0][0]).toContain('action=write-review');
         // Records the prompt so the in-app dialog will not also ask.
         expect(mockMemoryStore.get(LAST_PROMPT_KEY)).toBeTruthy();
         expect(JSON.parse(mockMemoryStore.get(SEEN_TRIGGERS_KEY)!)).toContain('rating_push');
@@ -63,19 +67,27 @@ describe('openReviewFlow', () => {
         });
     });
 
-    it('falls back to the App Store write-review page when the native sheet is unavailable', async () => {
+    it('does not consult native review availability before opening the store page', async () => {
         mockIsAvailable.mockResolvedValueOnce(false);
         await openReviewFlow();
+        expect(mockIsAvailable).not.toHaveBeenCalled();
         expect(mockRequestReview).not.toHaveBeenCalled();
         expect(mockOpenURL).toHaveBeenCalledTimes(1);
         expect(mockOpenURL.mock.calls[0][0]).toContain('apps.apple.com');
         expect(mockOpenURL.mock.calls[0][0]).toContain('action=write-review');
     });
 
-    it('falls back to the store page when requestReview throws', async () => {
+    it('still records the push prompt if opening the store page fails', async () => {
         mockRequestReview.mockRejectedValueOnce(new Error('rate-limited'));
+        mockOpenURL.mockRejectedValueOnce(new Error('cannot open'));
         await openReviewFlow();
         expect(mockOpenURL).toHaveBeenCalledTimes(1);
+        expect(mockMemoryStore.get(LAST_PROMPT_KEY)).toBeTruthy();
+        expect(JSON.parse(mockMemoryStore.get(SEEN_TRIGGERS_KEY)!)).toContain('rating_push');
+        expect(track).toHaveBeenCalledWith('review_prompt_requested', {
+            trigger: 'rating_push',
+            via: 'failed',
+        });
     });
 });
 

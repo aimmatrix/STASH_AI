@@ -254,7 +254,7 @@ export default function NetWorthScreen() {
                     <View style={styles.headerSide} />
                 </View>
 
-                <ProGate featureKey="netWorth" />
+                <ProGate featureKey="netWorth" isPro={false} />
             </SafeAreaView>
         );
     }
