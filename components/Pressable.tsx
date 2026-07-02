@@ -17,9 +17,13 @@ import {
     type PressableStateCallbackType,
     type View,
 } from 'react-native';
+import { translateUiString } from '../lib/i18n/translationStore';
+
+const trA11y = (s: string | undefined): string | undefined =>
+    typeof s === 'string' ? translateUiString(s) : s;
 
 export const Pressable = forwardRef<View, PressableProps>(
-    ({ style, children, onPressIn, onPressOut, ...props }, ref) => {
+    ({ style, children, onPressIn, onPressOut, accessibilityLabel, ...props }, ref) => {
         const [pressed, setPressed] = useState(false);
 
         const handlePressIn = useCallback(
@@ -45,6 +49,7 @@ export const Pressable = forwardRef<View, PressableProps>(
             <RNPressable
                 ref={ref}
                 {...props}
+                accessibilityLabel={trA11y(accessibilityLabel)}
                 style={resolvedStyle}
                 onPressIn={handlePressIn}
                 onPressOut={handlePressOut}

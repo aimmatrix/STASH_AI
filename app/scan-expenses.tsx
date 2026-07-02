@@ -23,6 +23,7 @@ import { CATEGORIES } from '../constants/Categories';
 import { useAuth } from '../context/AuthContext';
 import { useCurrency } from '../context/CurrencyContext';
 import { useNetwork } from '../context/NetworkContext';
+import { translateUiString } from '../lib/i18n/translationStore';
 import { accountDisplayLabel, fetchBankAccountOptions, type BankAccountOption } from '../lib/accountOptions';
 import { parseMoneyInput } from '../lib/parseMoneyInput';
 import { type ScannedTransaction, looksLikeSubscription, normalizeMerchant, totalOutgoing } from '../lib/scanParsing';
@@ -401,7 +402,7 @@ export default function ScanExpensesScreen() {
                                                 style={[styles.includeToggle, row.included && styles.includeToggleOn]}
                                                 accessibilityRole="checkbox"
                                                 accessibilityState={{ checked: row.included }}
-                                                accessibilityLabel={`Include ${row.merchant}`}
+                                                accessibilityLabel={`${translateUiString('Include')} ${row.merchant}`}
                                                 hitSlop={8}
                                             >
                                                 {row.included && <Check size={14} color="#000000" strokeWidth={3} />}
@@ -449,7 +450,7 @@ export default function ScanExpensesScreen() {
                                                 style={styles.metaPill}
                                                 onPress={() => setPickerRow({ id: row.id, kind: 'category' })}
                                                 accessibilityRole="button"
-                                                accessibilityLabel={`Category: ${row.category}. Tap to change`}
+                                                accessibilityLabel={`${translateUiString('Category:')} ${row.category}. ${translateUiString('Tap to change')}`}
                                             >
                                                 <Text style={styles.metaPillText}>{categoryDef?.emoji ?? '📦'} {row.category}</Text>
                                                 <ChevronDown size={12} color={COLORS.textMuted} />
@@ -459,7 +460,7 @@ export default function ScanExpensesScreen() {
                                                     style={styles.metaPill}
                                                     onPress={() => setPickerRow({ id: row.id, kind: 'account' })}
                                                     accessibilityRole="button"
-                                                    accessibilityLabel={`Pay from: ${accountLabelFor(row.bankAccountId)}. Tap to change`}
+                                                    accessibilityLabel={`${translateUiString('Pay from:')} ${accountLabelFor(row.bankAccountId)}. ${translateUiString('Tap to change')}`}
                                                 >
                                                     <Text style={styles.metaPillText} numberOfLines={1}>{accountLabelFor(row.bankAccountId)}</Text>
                                                     <ChevronDown size={12} color={COLORS.textMuted} />
@@ -470,7 +471,7 @@ export default function ScanExpensesScreen() {
                                                 onPress={() => setPickerRow({ id: row.id, kind: 'date' })}
                                                 disabled={step !== 'review'}
                                                 accessibilityRole="button"
-                                                accessibilityLabel={`Date: ${row.dateISO}. Tap to change`}
+                                                accessibilityLabel={`${translateUiString('Date:')} ${row.dateISO}. ${translateUiString('Tap to change')}`}
                                             >
                                                 <Text style={styles.metaPillText}>{row.dateISO}</Text>
                                                 <ChevronDown size={12} color={COLORS.textMuted} />
@@ -513,7 +514,7 @@ export default function ScanExpensesScreen() {
                                 onPress={handleSave}
                                 disabled={includedRows.length === 0 || (step === 'saving' && reconcileItems.length === 0)}
                                 accessibilityRole="button"
-                                accessibilityLabel={`Add ${includedRows.length} transactions`}
+                                accessibilityLabel={`${translateUiString('Add')} ${includedRows.length} ${translateUiString('transactions')}`}
                             >
                                 {step === 'saving' && reconcileItems.length === 0 ? (
                                     <ActivityIndicator color="#000000" />
@@ -567,7 +568,7 @@ export default function ScanExpensesScreen() {
                                                 params: { merchant: row.merchant, amount: row.amount.toFixed(2) },
                                             } as never)}
                                             accessibilityRole="button"
-                                            accessibilityLabel={`Split ${row.merchant} with friends`}
+                                            accessibilityLabel={`${translateUiString('Split')} ${row.merchant} ${translateUiString('with friends')}`}
                                         >
                                             <Text style={styles.splitRowBtnText}>Split</Text>
                                         </Pressable>

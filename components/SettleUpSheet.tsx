@@ -120,7 +120,7 @@ export const SettleUpSheet = forwardRef<SettleUpSheetRef, Props>(function Settle
             <BottomSheetScrollView contentContainerStyle={styles.body} showsVerticalScrollIndicator={false}>
                 <Text style={styles.title}>{translateUiString('Settle up')}</Text>
                 <Text style={styles.amount} translate={false}>{formatSplitAmount(amount, currency)}</Text>
-                <Pressable onPress={() => copy(reference, 'Reference')} style={styles.refRow} accessibilityRole="button" accessibilityLabel={`Copy reference ${reference}`}>
+                <Pressable onPress={() => copy(reference, 'Reference')} style={styles.refRow} accessibilityRole="button" accessibilityLabel={`${translateUiString('Copy reference')} ${reference}`}>
                     <View style={{ flex: 1 }}>
                         <Text style={styles.refLabel}>{translateUiString('Payment reference')}</Text>
                         <Text style={styles.refValue} translate={false}>{reference}</Text>
@@ -155,7 +155,7 @@ export const SettleUpSheet = forwardRef<SettleUpSheetRef, Props>(function Settle
                             const val = m.bankFields?.[spec.key] ?? '';
                             if (!val) return null;
                             return (
-                                <Pressable key={spec.key} onPress={() => copy(val, spec.label)} style={styles.bankRow} accessibilityRole="button" accessibilityLabel={`Copy ${spec.label}`}>
+                                <Pressable key={spec.key} onPress={() => copy(val, spec.label)} style={styles.bankRow} accessibilityRole="button" accessibilityLabel={`${translateUiString('Copy')} ${spec.label}`}>
                                     <Text style={styles.bankFieldLabel}>{spec.label}</Text>
                                     <View style={styles.bankValueWrap}>
                                         <Text style={styles.bankFieldValue} translate={false}>{val}</Text>

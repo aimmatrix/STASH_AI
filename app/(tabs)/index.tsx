@@ -1474,7 +1474,7 @@ export default function DashboardScreen() {
 
       case 'topGoal':
         return topGoal && topGoal.percentage < 100 ? (
-          <Pressable style={styles.topGoalCard} onPress={() => router.push('/goals')} accessible={true} accessibilityRole="button" accessibilityLabel={`Top goal: ${topGoal.name}, ${topGoal.percentage.toFixed(0)}% complete. Tap to view goals`}>
+          <Pressable style={styles.topGoalCard} onPress={() => router.push('/goals')} accessible={true} accessibilityRole="button" accessibilityLabel={`${translateUiString('Top goal:')} ${topGoal.name}, ${topGoal.percentage.toFixed(0)}${translateUiString('% complete. Tap to view goals')}`}>
             <View style={styles.topGoalHeader}>
               <View style={styles.topGoalInfo}>
                 <Text style={styles.topGoalEmoji}>{topGoal.emoji}</Text>
@@ -1501,7 +1501,7 @@ export default function DashboardScreen() {
                 disabled={topUpLoading !== null}
                 accessible={true}
                 accessibilityRole="button"
-                accessibilityLabel={`Quick add ${formatMoney(10, currencyCode)} to goal`}
+                accessibilityLabel={`${translateUiString('Quick add')} ${formatMoney(10, currencyCode)} ${translateUiString('to goal')}`}
               >
                 {topUpLoading === 10 ? (
                   <ActivityIndicator size="small" color="#000" />
@@ -1515,7 +1515,7 @@ export default function DashboardScreen() {
                 disabled={topUpLoading !== null}
                 accessible={true}
                 accessibilityRole="button"
-                accessibilityLabel={`Quick add ${formatMoney(50, currencyCode)} to goal`}
+                accessibilityLabel={`${translateUiString('Quick add')} ${formatMoney(50, currencyCode)} ${translateUiString('to goal')}`}
               >
                 {topUpLoading === 50 ? (
                   <ActivityIndicator size="small" color="#000" />
@@ -1777,7 +1777,7 @@ export default function DashboardScreen() {
             {/* Bottom Grid (Budget, Wallet, Locked, Goals, Activity) */}
             <View style={styles.grid}>
               {/* Monthly Budget Card — tappable to edit */}
-              <Pressable style={[styles.card, styles.cardHalf]} onPress={() => setBudgetModalVisible(true)} accessible={true} accessibilityRole="button" accessibilityLabel={`Monthly budget to spend: ${formatMoney(data.monthlyBudget, currencyCode)}${data.savingsMonthlyBudget > 0 ? `, plus ${formatMoney(data.savingsMonthlyBudget, currencyCode)} set aside to savings` : ''}. Tap to edit`}>
+              <Pressable style={[styles.card, styles.cardHalf]} onPress={() => setBudgetModalVisible(true)} accessible={true} accessibilityRole="button" accessibilityLabel={`${translateUiString('Monthly budget to spend:')} ${formatMoney(data.monthlyBudget, currencyCode)}${data.savingsMonthlyBudget > 0 ? `${translateUiString(', plus ')}${formatMoney(data.savingsMonthlyBudget, currencyCode)}${translateUiString(' set aside to savings')}` : ''}${translateUiString('. Tap to edit')}`}>
                 <View style={styles.cardHeader}>
                   <Coins color="#10B981" size={24} strokeWidth={1.5} />
                   <Text style={styles.cardTitle}>Budget</Text>
@@ -1797,7 +1797,7 @@ export default function DashboardScreen() {
               {/* Total Balance card — tappable to edit wallet. Labelled "Total
                   Balance" (Wallet + Pots − Debt) to stop clashing with the
                   bank-linked Net Worth tile in the Show-more group. */}
-              <Pressable style={[styles.card, styles.cardHalf]} onPress={() => setWalletModalVisible(true)} accessible={true} accessibilityRole="button" accessibilityLabel={`Total balance: ${formatMoney(data.totalBalance, currencyCode)}. Tap to edit wallet`}>
+              <Pressable style={[styles.card, styles.cardHalf]} onPress={() => setWalletModalVisible(true)} accessible={true} accessibilityRole="button" accessibilityLabel={`${translateUiString('Total balance:')} ${formatMoney(data.totalBalance, currencyCode)}${translateUiString('. Tap to edit wallet')}`}>
                 <View style={styles.cardHeader}>
                   <Wallet color="#10B981" size={24} strokeWidth={1.5} />
                   <Text style={styles.cardTitle}>Total Balance</Text>
@@ -1813,7 +1813,7 @@ export default function DashboardScreen() {
               </Pressable>
 
               {/* Locked in Pots Card — tappable to navigate to Pots */}
-              <Pressable style={[styles.card, styles.cardHalf]} onPress={() => router.push('/spending')} accessible={true} accessibilityRole="button" accessibilityLabel={`Locked in pots: ${formatMoney(data.totalLocked, currencyCode)}. Tap to view pots`}>
+              <Pressable style={[styles.card, styles.cardHalf]} onPress={() => router.push('/spending')} accessible={true} accessibilityRole="button" accessibilityLabel={`${translateUiString('Locked in pots:')} ${formatMoney(data.totalLocked, currencyCode)}${translateUiString('. Tap to view pots')}`}>
                 <View style={styles.cardHeader}>
                   <Lock color="#10B981" size={24} strokeWidth={1.5} />
                   <Text style={styles.cardTitle}>In Pots</Text>
@@ -2400,7 +2400,7 @@ function CardAlertBanner(props: {
       ]}
       accessible
       accessibilityRole="button"
-      accessibilityLabel={`${alert.title}. ${alert.body}. View card.`}
+      accessibilityLabel={`${alert.title}. ${alert.body}${translateUiString('. View card.')}`}
     >
       <View style={styles.alertHeader}>
         <View style={styles.alertTitleRow}>
@@ -2415,7 +2415,7 @@ function CardAlertBanner(props: {
           style={styles.alertDismissBtn}
           accessible
           accessibilityRole="button"
-          accessibilityLabel={`Dismiss ${alert.title}`}
+          accessibilityLabel={`${translateUiString('Dismiss')} ${alert.title}`}
         >
           <X color="#9CA3AF" size={16} strokeWidth={2.4} />
         </Pressable>

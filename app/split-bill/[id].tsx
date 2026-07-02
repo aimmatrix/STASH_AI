@@ -798,7 +798,7 @@ export default function SplitBillDetailScreen() {
                                                     onPress={() => handleOpenSettle(p)}
                                                     disabled={isLoading}
                                                     accessibilityRole="button"
-                                                    accessibilityLabel={`Settle up ${formatSplitAmount(p.amount_owed_local, p.currency_code)}`}
+                                                    accessibilityLabel={`${translateUiString('Settle up')} ${formatSplitAmount(p.amount_owed_local, p.currency_code)}`}
                                                 >
                                                     <Building2 size={14} color={C.bg} />
                                                     <Text style={styles.actionBtnPrimaryText}>
@@ -827,7 +827,7 @@ export default function SplitBillDetailScreen() {
                                         onPress={() => handleMarkUnpaid(p)}
                                         disabled={isLoading}
                                         accessibilityRole="button"
-                                        accessibilityLabel={`Mark ${displayName} as unpaid`}
+                                        accessibilityLabel={`${translateUiString('Mark')} ${displayName} ${translateUiString('as unpaid')}`}
                                     >
                                         {isLoading
                                             ? <ActivityIndicator size="small" color={C.text} />
@@ -841,7 +841,7 @@ export default function SplitBillDetailScreen() {
                                                 if (u) Linking.openURL(u);
                                             }}
                                             accessibilityRole="button"
-                                            accessibilityLabel={`View payment proof from ${displayName}`}
+                                            accessibilityLabel={`${translateUiString('View payment proof from')} ${displayName}`}
                                         >
                                             <Text style={styles.actionBtnText}>View proof</Text>
                                         </Pressable>

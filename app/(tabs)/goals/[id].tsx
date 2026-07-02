@@ -1106,7 +1106,7 @@ function SharedGoalDetailScreen() {
                                 style={styles.dangerBtn}
                                 onPress={handleDeleteGoal}
                                 accessibilityRole="button"
-                                accessibilityLabel={`Delete ${goal.name}`}
+                                accessibilityLabel={`${translateUiString('Delete')} ${goal.name}`}
                             >
                                 <Trash2 color="#EF4444" size={18} />
                                 <Text style={styles.dangerBtnText}>Delete goal</Text>
@@ -1116,7 +1116,7 @@ function SharedGoalDetailScreen() {
                                 style={styles.dangerBtn}
                                 onPress={handleLeaveGoal}
                                 accessibilityRole="button"
-                                accessibilityLabel={`Leave ${goal.name}`}
+                                accessibilityLabel={`${translateUiString('Leave')} ${goal.name}`}
                             >
                                 <LogOut color="#EF4444" size={18} />
                                 <Text style={styles.dangerBtnText}>Leave goal</Text>
@@ -1244,7 +1244,7 @@ function SharedGoalDetailScreen() {
                                         ]}
                                         onPress={() => setEntryCurrency(viewerCurrency)}
                                         accessibilityRole="button"
-                                        accessibilityLabel={`Enter amount in your currency, ${viewerCurrency}`}
+                                        accessibilityLabel={`${translateUiString('Enter amount in your currency,')} ${viewerCurrency}`}
                                     >
                                         <Text
                                             style={[
@@ -1262,7 +1262,7 @@ function SharedGoalDetailScreen() {
                                         ]}
                                         onPress={() => setEntryCurrency(goalCurrency)}
                                         accessibilityRole="button"
-                                        accessibilityLabel={`Enter amount in goal currency, ${goalCurrency}`}
+                                        accessibilityLabel={`${translateUiString('Enter amount in goal currency,')} ${goalCurrency}`}
                                     >
                                         <Text
                                             style={[
@@ -1906,7 +1906,7 @@ function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: 
                                                         style={personalStyles.rowUndoBtn}
                                                         hitSlop={8}
                                                         accessibilityRole="button"
-                                                        accessibilityLabel={`Undo this save of ${fmt(c.amount)}`}
+                                                        accessibilityLabel={`${translateUiString('Undo this save of')} ${fmt(c.amount)}`}
                                                     >
                                                         <Text style={personalStyles.rowUndoText}>Undo</Text>
                                                     </Pressable>
@@ -1931,7 +1931,7 @@ function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: 
                             style={styles.dangerBtn}
                             onPress={handleDeleteGoal}
                             accessibilityRole="button"
-                            accessibilityLabel={`Delete ${goalRow.name}`}
+                            accessibilityLabel={`${translateUiString('Delete')} ${goalRow.name}`}
                         >
                             <Trash2 color="#EF4444" size={18} />
                             <Text style={styles.dangerBtnText}>Delete goal</Text>

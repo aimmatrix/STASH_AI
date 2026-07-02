@@ -1578,7 +1578,8 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
             case 'language_select':
                 return (
                     <View style={styles.listContainer}>
-                        {LANGUAGES.map((item) => (
+                        {/* RTL languages hidden until the dedicated RTL layout pass ships. */}
+                        {LANGUAGES.filter((l) => !l.rtl).map((item) => (
                             <Pressable
                                 key={item.code}
                                 style={({ pressed }) => [

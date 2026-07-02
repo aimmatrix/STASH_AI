@@ -65,7 +65,7 @@ const ActivityRow = React.memo(function ActivityRow({
                 style={styles.activityLeft}
                 onPress={editable ? () => onEdit!(item) : undefined}
                 accessibilityRole={editable ? 'button' : undefined}
-                accessibilityLabel={editable ? `Edit ${item.description}` : undefined}
+                accessibilityLabel={editable ? `${translateUiString('Edit')} ${item.description}` : undefined}
             >
                 <Text style={styles.activityEmoji}>{item.emoji}</Text>
                 <View style={styles.activityInfo}>
@@ -89,7 +89,7 @@ const ActivityRow = React.memo(function ActivityRow({
                             hitSlop={8}
                             style={({ pressed }) => [styles.pinButton, pressed && styles.splitButtonPressed]}
                             accessibilityRole="button"
-                            accessibilityLabel={`Always categorise like ${item.description} as ${item.category}`}
+                            accessibilityLabel={`${translateUiString('Always categorise like')} ${item.description} ${translateUiString('as')} ${item.category}`}
                         >
                             <Pin size={12} color="#A78BFA" />
                             <Text style={styles.pinButtonText}>Always</Text>
@@ -101,7 +101,7 @@ const ActivityRow = React.memo(function ActivityRow({
                             hitSlop={8}
                             style={({ pressed }) => [styles.splitButton, pressed && styles.splitButtonPressed]}
                             accessibilityRole="button"
-                            accessibilityLabel={`Split ${item.description}`}
+                            accessibilityLabel={`${translateUiString('Split')} ${item.description}`}
                         >
                             <Users size={12} color="#10B981" />
                             <Text style={styles.splitButtonText}>Split</Text>
@@ -328,7 +328,7 @@ export function ActivityModal({
                                         onPress={() => handleChipPress(cat.name)}
                                         style={[styles.chip, isActive && styles.chipActive]}
                                         accessibilityRole="button"
-                                        accessibilityLabel={`Filter by ${cat.name}`}
+                                        accessibilityLabel={`${translateUiString('Filter by')} ${cat.name}`}
                                     >
                                         {/* Emoji + name concatenated would defeat exact-match
                                             auto-translation, so translate the name explicitly. */}
@@ -374,7 +374,7 @@ export function ActivityModal({
                                     onPress={() => setTidyOpen(true)}
                                     style={styles.tidyBanner}
                                     accessibilityRole="button"
-                                    accessibilityLabel={`Open Tidy-Up sweep — ${tidyCount} merchants need a category`}
+                                    accessibilityLabel={`${translateUiString('Open Tidy-Up sweep —')} ${tidyCount} ${translateUiString('merchants need a category')}`}
                                 >
                                     <Sparkles size={16} color="#10B981" />
                                     <View style={{ flex: 1 }}>
@@ -420,7 +420,7 @@ export function ActivityModal({
                                                 onPress={() => handleLegendPress(item.name)}
                                                 style={styles.legendItem}
                                                 accessibilityRole="button"
-                                                accessibilityLabel={`Filter by ${item.name}`}
+                                                accessibilityLabel={`${translateUiString('Filter by')} ${item.name}`}
                                             >
                                                 <View style={[styles.legendDot, { backgroundColor: item.color }]} />
                                                 <Text style={styles.legendText}>{item.name}</Text>
