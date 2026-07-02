@@ -61,6 +61,8 @@ import {
   redeemPendingReferral,
   shareInvite,
   getMyReferralCode,
+  onReferralGranted,
+  extractReferralCodeFromText,
   __resetReferralSessionState,
 } from '../lib/referral';
 
@@ -95,22 +97,22 @@ describe('captureReferralFromDeepLink', () => {
   });
 
   it('is first-wins (does not overwrite an existing pending code)', async () => {
-    await captureReferralFromDeepLink('FIRSTAAA');
-    await captureReferralFromDeepLink('SECONDBB');
-    expect(await AsyncStorage.getItem(PENDING_KEY)).toBe('FIRSTAAA');
+    await captureReferralFromDeepLink('ABCD2345');
+    await captureReferralFromDeepLink('EFGH5678');
+    expect(await AsyncStorage.getItem(PENDING_KEY)).toBe('ABCD2345');
   });
 
   it('never stores the viewer\'s OWN code (would only ever redeem as self)', async () => {
-    mockMyCode('MYCODE99');
-    await captureReferralFromDeepLink('MYCODE99');
+    mockMyCode('MYCD2345');
+    await captureReferralFromDeepLink('MYCD2345');
     expect(await AsyncStorage.getItem(PENDING_KEY)).toBeNull();
   });
 
   it('lets a genuine code reclaim a slot poisoned by the viewer\'s own code', async () => {
-    mockMyCode('MYCODE99');
-    await AsyncStorage.setItem(PENDING_KEY, 'MYCODE99'); // self-poisoned earlier
-    await captureReferralFromDeepLink('REALCO99');
-    expect(await AsyncStorage.getItem(PENDING_KEY)).toBe('REALCO99');
+    mockMyCode('MYCD2345');
+    await AsyncStorage.setItem(PENDING_KEY, 'MYCD2345');
+    await captureReferralFromDeepLink('REALCD99');
+    expect(await AsyncStorage.getItem(PENDING_KEY)).toBe('REALCD99');
   });
 });
 
@@ -132,14 +134,32 @@ describe('redeemPendingReferral', () => {
     await AsyncStorage.setItem(PENDING_KEY, 'ABCD2345');
     await AsyncStorage.setItem(ACTIVATED_KEY, new Date().toISOString());
     supabase.auth.getUser.mockResolvedValue({ data: { user: { id: 'u1' } } });
-    supabase.rpc.mockResolvedValue({ data: { ok: true, status: 'granted', reward_days: 14, referrer_rewarded: true }, error: null });
+    supabase.rpc.mockResolvedValue({
+      data: {
+        ok: true,
+        status: 'granted',
+        reward_days: 14,
+        referrer_rewarded: true,
+        pro_until: '2026-07-16T12:00:00.000Z',
+      },
+      error: null,
+    });
+
+    const grants: Array<{ proUntil: string; rewardDays: number }> = [];
+    const unsub = onReferralGranted((p) => grants.push(p));
 
     await redeemPendingReferral();
 
+    unsub();
     expect(supabase.rpc).toHaveBeenCalledWith('redeem_referral', { p_code: 'ABCD2345' });
     expect(invalidateServerGrantCache).toHaveBeenCalledWith('u1');
-    expect(Analytics.referralRedeemed).toHaveBeenCalledWith({ reward_days: 14, referrer_rewarded: true });
-    expect(await AsyncStorage.getItem(PENDING_KEY)).toBeNull(); // cleared on terminal result
+    expect(Analytics.referralRedeemed).toHaveBeenCalledWith({
+      reward_days: 14,
+      referrer_rewarded: true,
+      source: 'deeplink',
+    });
+    expect(grants).toEqual([{ proUntil: '2026-07-16T12:00:00.000Z', rewardDays: 14 }]);
+    expect(await AsyncStorage.getItem(PENDING_KEY)).toBeNull();
   });
 
   it('forced path redeems immediately without the activated flag', async () => {
@@ -258,13 +278,20 @@ describe('shareInvite', () => {
   });
 });
 
+describe('extractReferralCodeFromText', () => {
+  it('pulls an 8-char code from messy clipboard text', () => {
+    expect(extractReferralCodeFromText('Join me! Code ABCD2345 on Stash')).toBe('ABCD2345');
+    expect(extractReferralCodeFromText('no code here')).toBeNull();
+  });
+});
+
 describe('getMyReferralCode', () => {
   it('returns the code for the signed-in user', async () => {
     supabase.auth.getUser.mockResolvedValue({ data: { user: { id: 'u1' } } });
     supabase.from.mockReturnValue({
-      select: () => ({ eq: () => ({ maybeSingle: () => Promise.resolve({ data: { referral_code: 'MYCODE99' }, error: null }) }) }),
+      select: () => ({ eq: () => ({ maybeSingle: () => Promise.resolve({ data: { referral_code: 'MYCD2345' }, error: null }) }) }),
     });
-    expect(await getMyReferralCode()).toBe('MYCODE99');
+    expect(await getMyReferralCode()).toBe('MYCD2345');
   });
 
   it('returns null when signed out', async () => {

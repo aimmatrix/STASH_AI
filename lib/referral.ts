@@ -16,9 +16,8 @@
 //
 // Capture caveat: the in-app scheme link carries the code only when the app is
 // already installed. A brand-new install cannot carry the code across the App
-// Store boundary without a deferred-deep-link provider (e.g. Branch). A manual
-// "enter invite code" entry is the recommended follow-up for airtight new-install
-// attribution.
+// Store boundary without a deferred-deep-link provider (e.g. Branch). Clipboard
+// capture + manual entry cover the new-install attribution path.
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Alert, Share } from 'react-native';
@@ -32,20 +31,123 @@ import { translateUiString } from './i18n/translationStore';
 export const REFERRAL_REWARD_DAYS = 14;
 
 const PENDING_REFERRAL_CODE_KEY = 'pending:referral_code';
+const PENDING_REFERRAL_SOURCE_KEY = 'pending:referral_source';
+export const UNSEEN_REFERRAL_GRANTED_KEY = 'unseen:referral_granted';
+const UNSEEN_REFERRAL_FAILED_PREFIX = 'unseen:referral_failed:';
 // Mirrors lib/analytics.ts — kept local so this module doesn't depend on the
 // activation internals; both reference the same AsyncStorage key.
 const ACTIVATED_FLAG_KEY = 'analytics:activated_v1';
 
 export type ReferralContext = 'profile' | 'share_card' | 'friends' | 'goal_completed';
+export type ReferralCaptureSource = 'deeplink' | 'clipboard' | 'typed';
 
-// Codes are 8 chars of an unambiguous uppercase alphabet (see gen_referral_code
-// in the referrals migration). Validate the shape (lenient bounds) so a
-// malformed link never gets persisted or sent to the server.
-const CODE_RE = /^[A-Z0-9]{6,16}$/;
+export type ReferralGrantedPayload = { proUntil: string; rewardDays: number };
+export type ReferralFailureReason = 'not_eligible' | 'referrer_capped' | 'invalid';
+
+/** Strict 8-char alphabet matching gen_referral_code (excludes I/O/0/1/L). */
+export const CLIPBOARD_CODE_RE = /\b[A-HJ-NP-Z2-9]{8}\b/;
+
+// Codes are 6–16 chars of an unambiguous uppercase alphabet. Validate the shape
+// (lenient bounds) so a malformed link never gets persisted or sent to the server.
+const CODE_RE = /^[A-HJ-NP-Z2-9]{6,16}$/;
+
+const grantedListeners = new Set<(payload: ReferralGrantedPayload) => void>();
 
 function normaliseCode(raw: string | null | undefined): string | null {
   const c = (raw ?? '').trim().toUpperCase();
   return CODE_RE.test(c) ? c : null;
+}
+
+/** Extract the first valid referral code from arbitrary clipboard text. */
+export function extractReferralCodeFromText(text: string | null | undefined): string | null {
+  if (!text) return null;
+  const match = text.toUpperCase().match(CLIPBOARD_CODE_RE);
+  return match ? match[0] : null;
+}
+
+/** Subscribe to referral grant events (celebration modal). Returns an unsubscribe fn. */
+export function onReferralGranted(cb: (payload: ReferralGrantedPayload) => void): () => void {
+  grantedListeners.add(cb);
+  return () => { grantedListeners.delete(cb); };
+}
+
+async function emitReferralGranted(payload: ReferralGrantedPayload): Promise<void> {
+  // Persist ONLY when no live listener will show the celebration now —
+  // otherwise the next ReferralGrantedHost mount replays the same modal.
+  if (grantedListeners.size === 0) {
+    try {
+      await AsyncStorage.setItem(UNSEEN_REFERRAL_GRANTED_KEY, JSON.stringify(payload));
+    } catch {
+      // best-effort persistence for deferred surfacing
+    }
+    return;
+  }
+  // Multiple hosts can be mounted (profile + add-friend); let only the first
+  // registered listener present the modal.
+  const [first] = grantedListeners;
+  try { first(payload); } catch { /* listener must not break grant path */ }
+}
+
+async function persistReferralFailure(reason: ReferralFailureReason): Promise<void> {
+  try {
+    await AsyncStorage.setItem(`${UNSEEN_REFERRAL_FAILED_PREFIX}${reason}`, '1');
+  } catch {
+    // best-effort
+  }
+}
+
+/** Read + clear the unseen grant payload (for ReferralGrantedHost on mount). */
+export async function consumeUnseenReferralGrant(): Promise<ReferralGrantedPayload | null> {
+  try {
+    const raw = await AsyncStorage.getItem(UNSEEN_REFERRAL_GRANTED_KEY);
+    if (!raw) return null;
+    await AsyncStorage.removeItem(UNSEEN_REFERRAL_GRANTED_KEY);
+    const parsed = JSON.parse(raw) as ReferralGrantedPayload;
+    if (parsed?.proUntil && typeof parsed.rewardDays === 'number') return parsed;
+  } catch {
+    // ignore corrupt payload
+  }
+  return null;
+}
+
+/** Read + clear the first unseen failure flag (one-time low-key banner). */
+export async function consumeUnseenReferralFailure(): Promise<ReferralFailureReason | null> {
+  const reasons: ReferralFailureReason[] = ['not_eligible', 'referrer_capped', 'invalid'];
+  for (const reason of reasons) {
+    try {
+      const key = `${UNSEEN_REFERRAL_FAILED_PREFIX}${reason}`;
+      const val = await AsyncStorage.getItem(key);
+      if (val) {
+        await AsyncStorage.removeItem(key);
+        return reason;
+      }
+    } catch {
+      // try next
+    }
+  }
+  return null;
+}
+
+/** Returns the pending referral code if one is stashed, else null. */
+export async function getPendingReferralCode(): Promise<string | null> {
+  try {
+    return await AsyncStorage.getItem(PENDING_REFERRAL_CODE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+/** Returns the capture source for the pending code, defaulting to deeplink. */
+export async function getPendingReferralSource(): Promise<ReferralCaptureSource | null> {
+  try {
+    const code = await AsyncStorage.getItem(PENDING_REFERRAL_CODE_KEY);
+    if (!code) return null;
+    const source = await AsyncStorage.getItem(PENDING_REFERRAL_SOURCE_KEY);
+    if (source === 'clipboard' || source === 'typed' || source === 'deeplink') return source;
+    return 'deeplink';
+  } catch {
+    return null;
+  }
 }
 
 /** The signed-in user's own referral code (cheap PK read), or null. */
@@ -79,33 +181,45 @@ export async function resolveReferralCode(code: string | null | undefined): Prom
 }
 
 /**
- * Store a pending referral code captured from a deep link. Redeemed later, on
+ * Store a pending referral code captured from any source. Redeemed later, on
  * ACTIVATION. First valid code wins so a later (possibly self) link can't clobber
  * a genuine referrer. Best-effort — never throws.
  */
-export async function captureReferralFromDeepLink(rawCode: string | null | undefined): Promise<void> {
+export async function capturePendingReferralCode(
+  rawCode: string | null | undefined,
+  source: ReferralCaptureSource,
+): Promise<void> {
   const code = normaliseCode(rawCode);
   if (!code) return;
   try {
-    // Never store the viewer's OWN code: it can only ever redeem as `self`
-    // (granting nobody), and as the first-wins pending code it would silently
-    // block a genuine referrer's code from being captured — a real loss of both
-    // parties' reward. Best-effort: when we can't read our own code (e.g. signed
-    // out at capture time) `mine` is null and we fall through to store it.
     const mine = await getMyReferralCode();
     if (mine && code === mine) return;
 
     const existing = await AsyncStorage.getItem(PENDING_REFERRAL_CODE_KEY);
     if (existing && existing !== code) {
-      // First genuine code wins — UNLESS the slot is already poisoned by our own
-      // code (captured before we could self-check), in which case a real
-      // referrer's code reclaims it.
       if (!(mine && existing === mine)) return;
     }
     await AsyncStorage.setItem(PENDING_REFERRAL_CODE_KEY, code);
+    await AsyncStorage.setItem(PENDING_REFERRAL_SOURCE_KEY, source);
   } catch {
     // AsyncStorage unavailable — capture is best-effort.
   }
+}
+
+/**
+ * Store a pending referral code captured from a deep link. Redeemed later, on
+ * ACTIVATION. First valid code wins so a later (possibly self) link can't clobber
+ * a genuine referrer. Best-effort — never throws.
+ */
+export async function captureReferralFromDeepLink(rawCode: string | null | undefined): Promise<void> {
+  return capturePendingReferralCode(rawCode, 'deeplink');
+}
+
+function mapFailureReason(status: string | null): ReferralFailureReason | null {
+  if (status === 'not_eligible') return 'not_eligible';
+  if (status === 'referrer_capped') return 'referrer_capped';
+  if (status === 'invalid_code' || status === 'invalid') return 'invalid';
+  return null;
 }
 
 // Guard against re-entrancy / hammering: redeem is attempted on every activation
@@ -125,8 +239,13 @@ export async function redeemPendingReferral(opts?: { force?: boolean }): Promise
   if (_redeemInFlight || _redeemSettledThisSession) return;
 
   let code: string | null = null;
+  let source: ReferralCaptureSource = 'deeplink';
   try {
     code = await AsyncStorage.getItem(PENDING_REFERRAL_CODE_KEY);
+    const storedSource = await AsyncStorage.getItem(PENDING_REFERRAL_SOURCE_KEY);
+    if (storedSource === 'clipboard' || storedSource === 'typed' || storedSource === 'deeplink') {
+      source = storedSource;
+    }
   } catch {
     return;
   }
@@ -154,41 +273,45 @@ export async function redeemPendingReferral(opts?: { force?: boolean }): Promise
   try {
     const { data, error } = await supabase.rpc('redeem_referral', { p_code: code });
     if (error) {
-      // Transport/RPC error — keep the pending code (it persists for the next
-      // cold-start flush) but settle for THIS session so we don't hammer a hard
-      // failure (e.g. client shipped ahead of the migration) on every activation.
       Analytics.referralRedeemFailed({ reason: (error.message ?? 'rpc_error').slice(0, 80) });
       _redeemSettledThisSession = true;
       return;
     }
 
-    const status = data && typeof data === 'object' ? (data as Record<string, unknown>).status as string : null;
+    const row = data && typeof data === 'object' ? (data as Record<string, unknown>) : null;
+    const status = row?.status as string | null;
     const terminal =
       status === 'granted' || status === 'already_redeemed' ||
-      status === 'self' || status === 'invalid_code' || status === 'not_eligible';
+      status === 'self' || status === 'invalid_code' || status === 'invalid' ||
+      status === 'not_eligible' || status === 'referrer_capped';
 
     if (terminal) {
-      // A real verdict landed — stop trying this session and burn the code.
       _redeemSettledThisSession = true;
-      await AsyncStorage.removeItem(PENDING_REFERRAL_CODE_KEY).catch(() => {});
+      await AsyncStorage.multiRemove([PENDING_REFERRAL_CODE_KEY, PENDING_REFERRAL_SOURCE_KEY]).catch(() => {});
     } else if (status !== 'profile_pending') {
-      // Unknown non-terminal status — don't loop on it this session.
       _redeemSettledThisSession = true;
     }
-    // `profile_pending` (the profile row hasn't been created yet — a brief
-    // post-signup race) is deliberately left UNLATCHED so the next activation
-    // value-moment or app-open flush genuinely retries within this same session.
+
+    const failureReason = mapFailureReason(status);
+    if (failureReason) {
+      await persistReferralFailure(failureReason);
+    }
 
     if (status === 'granted') {
+      const proUntil = typeof row?.pro_until === 'string'
+        ? row.pro_until
+        : new Date(Date.now() + REFERRAL_REWARD_DAYS * 86400000).toISOString();
+      const rewardDays = Number(row?.reward_days ?? REFERRAL_REWARD_DAYS);
       invalidateServerGrantCache(userId);
       notifySubscriptionsChanged();
       Analytics.referralRedeemed({
-        reward_days: Number((data as Record<string, unknown>).reward_days ?? REFERRAL_REWARD_DAYS),
-        referrer_rewarded: !!(data as Record<string, unknown>).referrer_rewarded,
+        reward_days: rewardDays,
+        referrer_rewarded: !!row?.referrer_rewarded,
+        source,
       });
+      await emitReferralGranted({ proUntil, rewardDays });
     }
   } catch {
-    // Unexpected throw — settle for this session (retried on next app open).
     _redeemSettledThisSession = true;
   } finally {
     _redeemInFlight = false;
@@ -222,22 +345,13 @@ export async function shareInvite(
     'Save money together on Stash AI — invite a friend to a shared goal and you both get 14 days of Pro, free. 🤝',
   );
   const title = translateUiString('Invite a friend to Stash AI');
-  // Surface the code as plain text too: a friend installing fresh from the App
-  // Store can't carry the ?ref deep-link across the install boundary, so they
-  // type this code into the onboarding "Have an invite code?" field.
   const codeLine = code
     ? `\n${translateUiString('Your invite code (enter it when you sign up):')} ${code}`
     : '';
   const message = `${lead}\n${webLink}${codeLine}`;
 
   try {
-    // Share the https UNIVERSAL link (not the stashai:// deep link): most share
-    // targets surface this `url` as the tappable link, and a custom-scheme URL
-    // opens nothing for a friend who doesn't have the app yet — i.e. exactly the
-    // people you refer. The universal link opens the app when installed (AASA
-    // covers /add-friend/*) and falls through to the web page → App Store when not.
     const res = await Share.share({ message, url: webLink, title }, { subject: title });
-    // Only count a genuine share, not a cancel.
     if (res.action === Share.sharedAction) {
       Analytics.referralLinkShared({ context, has_code: !!code });
     }
@@ -250,4 +364,5 @@ export async function shareInvite(
 export function __resetReferralSessionState(): void {
   _redeemInFlight = false;
   _redeemSettledThisSession = false;
+  grantedListeners.clear();
 }

@@ -10,8 +10,9 @@
 
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { ChevronLeft, Gift, UserCheck, UserPlus, X } from 'lucide-react-native';
-import { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, Alert, Image, Pressable, StyleSheet, View } from 'react-native';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, Alert, Image, StyleSheet, View } from 'react-native';
+import { Pressable } from '../../components/Pressable';
 import { Text } from '../../components/Text';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { avatarColor, avatarInitial } from '../../lib/avatarColor';
@@ -19,7 +20,16 @@ import { findUserByUsername, sendFriendRequest } from '../../hooks/useFriends';
 import { useAuth } from '../../context/AuthContext';
 import { ProBadge } from '../../components/ProBadge';
 import { VerifiedBadge } from '../../components/VerifiedBadge';
-import { captureReferralFromDeepLink, resolveReferralCode } from '../../lib/referral';
+import { ReferralGrantedModal } from '../../components/referral/ReferralGrantedModal';
+import {
+    captureReferralFromDeepLink,
+    consumeUnseenReferralGrant,
+    onReferralGranted,
+    resolveReferralCode,
+    type ReferralGrantedPayload,
+} from '../../lib/referral';
+import { Analytics } from '../../lib/analytics';
+import { translateUiString } from '../../lib/i18n/translationStore';
 
 type LookupState =
     | { kind: 'loading' }
@@ -39,13 +49,17 @@ export default function AddFriendScreen() {
     const [state, setState] = useState<LookupState>({ kind: 'loading' });
     const [sending, setSending] = useState(false);
     const [refReward, setRefReward] = useState(false);
+    const [grantPayload, setGrantPayload] = useState<ReferralGrantedPayload | null>(null);
+    const [grantVisible, setGrantVisible] = useState(false);
 
-    // Capture a referral code from the link (?ref=) so it can be redeemed on the
-    // user's activation — credited on activation, not install (see lib/referral).
-    // Show the reward banner only when the code resolves to a real, non-self
-    // referrer.
+    const linkOpenTracked = useRef(false);
     useEffect(() => {
         if (!refParam) return;
+        if (!linkOpenTracked.current) {
+            // Effect re-runs when auth resolves (me?.id) — count the open once.
+            linkOpenTracked.current = true;
+            try { Analytics.referralLinkOpened({ via: 'add_friend_screen' }); } catch { /* noop */ }
+        }
         void captureReferralFromDeepLink(refParam);
         let alive = true;
         resolveReferralCode(refParam).then((referrerId) => {
@@ -53,6 +67,26 @@ export default function AddFriendScreen() {
         }).catch(() => {});
         return () => { alive = false; };
     }, [refParam, me?.id]);
+
+    useEffect(() => {
+        let alive = true;
+        void consumeUnseenReferralGrant().then((payload) => {
+            if (alive && payload) {
+                setGrantPayload(payload);
+                setGrantVisible(true);
+            }
+        });
+        const unsub = onReferralGranted((payload) => {
+            if (alive) {
+                setGrantPayload(payload);
+                setGrantVisible(true);
+            }
+        });
+        return () => {
+            alive = false;
+            unsub();
+        };
+    }, []);
 
     useEffect(() => {
         let alive = true;
@@ -119,8 +153,8 @@ export default function AddFriendScreen() {
                 <View style={styles.refBanner}>
                     <Gift size={18} color="#10B981" />
                     <View style={{ flex: 1 }}>
-                        <Text style={styles.refBannerTitle}>You've been invited 🎉</Text>
-                        <Text style={styles.refBannerBody}>Join Stash AI and you'll both get 14 days of Pro, free.</Text>
+                        <Text style={styles.refBannerTitle}>{translateUiString("You've been invited 🎉")}</Text>
+                        <Text style={styles.refBannerBody}>{translateUiString("Join Stash AI and you'll both get 14 days of Pro, free.")}</Text>
                     </View>
                 </View>
             )}
@@ -196,6 +230,15 @@ export default function AddFriendScreen() {
                     </View>
                 )}
             </View>
+
+            <ReferralGrantedModal
+                visible={grantVisible}
+                payload={grantPayload}
+                onDismiss={() => {
+                    setGrantVisible(false);
+                    setGrantPayload(null);
+                }}
+            />
         </SafeAreaView>
     );
 }

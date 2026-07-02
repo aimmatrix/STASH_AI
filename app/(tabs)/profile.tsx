@@ -72,6 +72,8 @@ import { getSubscriptionStatus, resetProSyncState } from '../../lib/subscription
 import { cancelPaydayMidnightNotification, cancelStreakReminder, schedulePaydayMidnightNotification } from '../../lib/notificationService';
 import { getShakeEnabled, setShakeEnabled } from '../../lib/shakePrefs';
 import { shareInvite } from '../../lib/referral';
+import { ReferralStatusCard } from '../../components/referral/ReferralStatusCard';
+import { ReferralGrantedHost } from '../../components/referral/ReferralGrantedHost';
 import { translateUiString } from '../../lib/i18n/translationStore';
 import { Analytics } from '../../lib/analytics';
 import { getBiometricLockEnabled, setBiometricLockEnabled } from '../../lib/biometricPrefs';
@@ -949,21 +951,7 @@ export default function Profile() {
 
                 {/* INVITE FRIENDS — referral loop (growth plan #6). Visible to all
                     users; Pro members invite too (both sides get a Pro window). */}
-                <Pressable
-                    onPress={() => { void shareInvite(username, nickname, 'profile'); }}
-                    accessibilityRole="button"
-                    accessibilityLabel={translateUiString('Invite friends, get Pro')}
-                    style={({ pressed }) => [styles.inviteCard, pressed && { opacity: 0.85 }]}
-                >
-                    <View style={styles.inviteIconWrap}>
-                        <UserPlus size={20} color="#10B981" />
-                    </View>
-                    <View style={{ flex: 1 }}>
-                        <Text style={styles.inviteTitle}>Invite friends, get Pro</Text>
-                        <Text style={styles.inviteSubtitle}>You and a friend each get 14 days of Pro free when they join.</Text>
-                    </View>
-                    <ChevronRight size={18} color="#6B7280" />
-                </Pressable>
+                <ReferralStatusCard />
 
                 {/* SECTION:PRO */}
                 {/* ── Stash Pro Upsell Card (hidden from existing Pro users) ── */}
@@ -2325,6 +2313,8 @@ export default function Profile() {
                 username={username}
                 nickname={nickname}
             />
+
+            <ReferralGrantedHost />
 
             <KeyboardDoneBar nativeID={inputAccessoryViewID} />
         </KeyboardAvoidingView>

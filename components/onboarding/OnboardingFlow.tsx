@@ -5,7 +5,7 @@ import * as FileSystem from 'expo-file-system/legacy';
 import * as Haptics from 'expo-haptics';
 import { LinearGradient } from 'expo-linear-gradient';
 import { AlertTriangle, Check, ChevronDown, ChevronLeft, ChevronRight, FileText, Lightbulb, Pencil, Sparkles, Trash2 } from 'lucide-react-native';
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Keyboard, KeyboardAvoidingView, LayoutAnimation, Platform, ScrollView, StyleSheet, Switch, UIManager, View } from 'react-native';
 import { Pressable } from '../Pressable';
 import { TextInput } from '../TextInput';
@@ -41,7 +41,15 @@ import { resolveBillingSchedule } from '../../lib/importBillingSchedule';
 import { getSubscriptionStatus } from '../../lib/subscription';
 import { cancelPaydayMidnightNotification, schedulePaydayMidnightNotification } from '../../lib/notificationService';
 import { Analytics, markActivatedOnce } from '../../lib/analytics';
-import { resolveReferralCode, captureReferralFromDeepLink, redeemPendingReferral } from '../../lib/referral';
+import {
+    resolveReferralCode,
+    capturePendingReferralCode,
+    getPendingReferralCode,
+    extractReferralCodeFromText,
+    redeemPendingReferral,
+} from '../../lib/referral';
+import * as Clipboard from 'expo-clipboard';
+import { translateUiString } from '../../lib/i18n/translationStore';
 import { stashOnboardingInvite, clearOnboardingInvite } from '../../lib/inviteRedeem';
 import { parseFunctionInvokeError } from '../../lib/functionErrors';
 import { supabase } from '../../lib/supabase';
@@ -416,6 +424,9 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
     // a goal/split code is stashed and routes into the join screen after setup.
     const [inviteCode, setInviteCode] = useState('');
     const [inviteStatus, setInviteStatus] = useState<'idle' | 'checking' | 'valid' | 'invalid'>('idle');
+    const [clipboardOffer, setClipboardOffer] = useState<string | null>(null);
+    const clipboardChecked = useRef(false);
+    const inviteCaptureSource = useRef<'deeplink' | 'clipboard' | 'typed'>('typed');
     // Which kind of invite the entered code resolved to, so the hint + the
     // post-onboarding handoff differ: a referral grants 14d Pro on activation,
     // while a goal/split code routes the new user into the join/accept screen.
@@ -441,8 +452,8 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                     void clearOnboardingInvite();
                     // Capture stores it pending; redeem fires on the next activation
                     // value-moment (smart import / first transaction / Atlas / Solon).
-                    void captureReferralFromDeepLink(raw);
-                    try { Analytics.referralCodeEntered({ valid: true }); } catch { /* noop */ }
+                    void capturePendingReferralCode(raw, inviteCaptureSource.current);
+                    try { Analytics.referralCodeEntered({ valid: true, kind: 'referral' }); } catch { /* noop */ }
                     return;
                 }
 
@@ -454,7 +465,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                     setInviteGoalName(goalData.name || '');
                     setInviteStatus('valid');
                     await stashOnboardingInvite('goal', raw);
-                    try { Analytics.referralCodeEntered({ valid: true }); } catch { /* noop */ }
+                    try { Analytics.referralCodeEntered({ valid: true, kind: 'goal' }); } catch { /* noop */ }
                     return;
                 }
 
@@ -466,7 +477,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                     setInviteKind('split');
                     setInviteStatus('valid');
                     await stashOnboardingInvite('split', raw);
-                    try { Analytics.referralCodeEntered({ valid: true }); } catch { /* noop */ }
+                    try { Analytics.referralCodeEntered({ valid: true, kind: 'split' }); } catch { /* noop */ }
                     return;
                 }
 
@@ -481,6 +492,53 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
         return () => { alive = false; clearTimeout(timer); };
     }, [inviteCode]);
     const usernameReqToken = useRef(0);
+
+    // Clipboard capture — App Store installs drop ?ref; offer a one-tap pre-fill.
+    useEffect(() => {
+        if (clipboardChecked.current) return;
+        clipboardChecked.current = true;
+        let alive = true;
+        (async () => {
+            const pending = await getPendingReferralCode();
+            if (!alive || pending) return;
+            try {
+                if (Platform.OS === 'ios') {
+                    const has = await Clipboard.hasStringAsync();
+                    if (!has) return;
+                }
+                const text = await Clipboard.getStringAsync();
+                const code = extractReferralCodeFromText(text);
+                if (code && alive) setClipboardOffer(code);
+            } catch {
+                // clipboard unavailable — skip silently
+            }
+        })();
+        return () => { alive = false; };
+    }, []);
+
+    const handlePasteInviteCode = useCallback(async () => {
+        try {
+            if (Platform.OS === 'ios') {
+                const has = await Clipboard.hasStringAsync();
+                if (!has) return;
+            }
+            const text = await Clipboard.getStringAsync();
+            const code = extractReferralCodeFromText(text);
+            if (code) {
+                inviteCaptureSource.current = 'clipboard';
+                setInviteCode(code);
+            }
+        } catch {
+            // noop
+        }
+    }, []);
+
+    const acceptClipboardOffer = useCallback(() => {
+        if (!clipboardOffer) return;
+        inviteCaptureSource.current = 'clipboard';
+        setInviteCode(clipboardOffer);
+        setClipboardOffer(null);
+    }, [clipboardOffer]);
 
     // Restore saved onboarding progress on mount (so phone timeout doesn't reset progress)
     useEffect(() => {
@@ -1492,29 +1550,65 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                             <View style={{ marginTop: 8 }}>{renderUsernameHint()}</View>
                         </View>
                         <View>
-                            <Text style={styles.fieldLabel}>Were you invited?</Text>
+                            <Text style={styles.fieldLabel}>{translateUiString('Were you invited?')}</Text>
                             <Text style={{ color: '#9CA3AF', fontSize: 13, marginTop: 2, marginBottom: 10 }}>
-                                Got an invite code? Enter it to join their goal or split bill — or claim 14 days of Pro from a friend. No code? Just skip ahead.
+                                {translateUiString('Got an invite code? Enter it to join their goal or split bill — or claim 14 days of Pro from a friend. No code? Just skip ahead.')}
                             </Text>
-                            <TextInput
-                                style={styles.underlinedInput}
-                                value={inviteCode}
-                                onChangeText={(t) => setInviteCode(t.toUpperCase())}
-                                placeholder="Enter invite code (optional)"
-                                placeholderTextColor="#666"
-                                autoCapitalize="characters"
-                                autoCorrect={false}
-                                maxLength={16}
-                                returnKeyType="done"
-                                inputAccessoryViewID="onboardingInput"
-                                accessibilityLabel="Invite code"
-                            />
+                            {clipboardOffer ? (
+                                <View style={styles.clipboardOffer}>
+                                    <Text style={{ color: '#E5E7EB', fontSize: 13, flex: 1 }}>
+                                        {translateUiString('We found an invite code — use it?')}
+                                    </Text>
+                                    <Pressable
+                                        onPress={acceptClipboardOffer}
+                                        style={styles.clipboardOfferBtn}
+                                        accessibilityRole="button"
+                                        accessibilityLabel={translateUiString('Use code')}
+                                    >
+                                        <Text style={styles.clipboardOfferBtnText}>{translateUiString('Use code')}</Text>
+                                    </Pressable>
+                                    <Pressable
+                                        onPress={() => setClipboardOffer(null)}
+                                        hitSlop={8}
+                                        accessibilityRole="button"
+                                        accessibilityLabel={translateUiString('Dismiss')}
+                                    >
+                                        <Text style={{ color: '#9CA3AF', fontSize: 13 }}>{translateUiString('Dismiss')}</Text>
+                                    </Pressable>
+                                </View>
+                            ) : null}
+                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                                <TextInput
+                                    style={[styles.underlinedInput, { flex: 1 }]}
+                                    value={inviteCode}
+                                    onChangeText={(t) => {
+                                        inviteCaptureSource.current = 'typed';
+                                        setInviteCode(t.toUpperCase());
+                                    }}
+                                    placeholder={translateUiString('Enter invite code (optional)')}
+                                    placeholderTextColor="#666"
+                                    autoCapitalize="characters"
+                                    autoCorrect={false}
+                                    maxLength={16}
+                                    returnKeyType="done"
+                                    inputAccessoryViewID="onboardingInput"
+                                    accessibilityLabel={translateUiString('Invite code')}
+                                />
+                                <Pressable
+                                    onPress={() => { void handlePasteInviteCode(); }}
+                                    style={styles.pasteBtn}
+                                    accessibilityRole="button"
+                                    accessibilityLabel={translateUiString('Paste code')}
+                                >
+                                    <Text style={styles.pasteBtnText}>{translateUiString('Paste code')}</Text>
+                                </Pressable>
+                            </View>
                             <View style={{ marginTop: 8 }}>
                                 {inviteStatus === 'checking' && (
-                                    <Text style={{ color: '#9CA3AF', fontSize: 13 }}>Checking…</Text>
+                                    <Text style={{ color: '#9CA3AF', fontSize: 13 }}>{translateUiString('Checking…')}</Text>
                                 )}
                                 {inviteStatus === 'valid' && inviteKind === 'referral' && (
-                                    <Text style={{ color: '#10B981', fontSize: 13 }}>Invite applied — you&apos;ll both get 14 days of Pro 🎉</Text>
+                                    <Text style={{ color: '#10B981', fontSize: 13 }}>{translateUiString("Code saved — we'll unlock 14 days of Pro for you both once you're set up.")}</Text>
                                 )}
                                 {inviteStatus === 'valid' && inviteKind === 'goal' && (
                                     <Text style={{ color: '#10B981', fontSize: 13 }}>You&apos;ll join {inviteGoalName ? `“${inviteGoalName}”` : 'the goal'} right after setup 🎯</Text>
@@ -1523,7 +1617,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                                     <Text style={{ color: '#10B981', fontSize: 13 }}>You&apos;ll be taken to the split bill right after setup 🧾</Text>
                                 )}
                                 {inviteStatus === 'invalid' && inviteCode.trim().length > 0 && (
-                                    <Text style={{ color: '#F87171', fontSize: 13 }}>That code isn&apos;t valid.</Text>
+                                    <Text style={{ color: '#F87171', fontSize: 13 }}>{translateUiString("That code isn't valid.")}</Text>
                                 )}
                             </View>
                         </View>
@@ -2464,6 +2558,40 @@ const styles = StyleSheet.create({
         paddingVertical: 12,
         borderBottomWidth: 1,
         borderBottomColor: '#374151',
+    },
+    clipboardOffer: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 10,
+        marginBottom: 10,
+        padding: 12,
+        borderRadius: 12,
+        backgroundColor: 'rgba(16, 185, 129, 0.1)',
+        borderWidth: 1,
+        borderColor: 'rgba(16, 185, 129, 0.35)',
+    },
+    clipboardOfferBtn: {
+        backgroundColor: '#10B981',
+        paddingHorizontal: 12,
+        paddingVertical: 6,
+        borderRadius: 8,
+    },
+    clipboardOfferBtnText: {
+        color: '#020617',
+        fontSize: 12,
+        fontWeight: '700',
+    },
+    pasteBtn: {
+        paddingHorizontal: 10,
+        paddingVertical: 8,
+        borderRadius: 8,
+        borderWidth: 1,
+        borderColor: '#374151',
+    },
+    pasteBtnText: {
+        color: '#10B981',
+        fontSize: 12,
+        fontWeight: '600',
     },
     // Card Selection
     cardGrid: {

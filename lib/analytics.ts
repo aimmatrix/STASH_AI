@@ -207,14 +207,19 @@ export const Analytics = {
   // transient RPC error so the redeem→grant funnel's drop-off is visible.
   referralLinkShared: (props: { context: string; has_code: boolean }) =>
     track('referral_link_shared', props),
-  referralRedeemed: (props: { reward_days: number; referrer_rewarded: boolean }) =>
-    track('referral_redeemed', props),
+  referralLinkOpened: (props: { via: 'deeplink' | 'add_friend_screen' }) =>
+    track('referral_link_opened', props),
+  referralRedeemed: (props: {
+    reward_days: number;
+    referrer_rewarded: boolean;
+    source?: 'deeplink' | 'clipboard' | 'typed';
+  }) => track('referral_redeemed', props),
   referralRedeemFailed: (props: { reason: string }) =>
     track('referral_redeem_failed', props),
   // `referral_code_entered` fires when a user types an invite code into the
   // onboarding field (the new-install attribution path); `valid` flags whether
   // it resolved to a real, non-self referrer.
-  referralCodeEntered: (props: { valid: boolean }) =>
+  referralCodeEntered: (props: { valid: boolean; kind?: 'referral' | 'goal' | 'split' }) =>
     track('referral_code_entered', props),
 
   // Lifecycle drip (growth plan §6) — added 2026-06-15. The server-driven
