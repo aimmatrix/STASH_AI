@@ -262,7 +262,7 @@ export const categorizeMerchantsWithAI = async (
 
         const raw = await invokeGeminiProxy('categorize_transactions', { merchants: unique });
         const jsonStr = raw.replace(/```json?\s*/g, '').replace(/```/g, '').trim();
-        const arr = JSON.parse(jsonStr) as Array<{ merchant?: string; category?: string }>;
+        const arr = JSON.parse(jsonStr) as { merchant?: string; category?: string }[];
         if (!Array.isArray(arr)) return {};
 
         const out: Record<string, string> = {};
@@ -422,13 +422,6 @@ const KNOWN_CODES = new Set([
     'RON','THB','IDR','MYR','PHP','VND','TWD','ILS','CLP','COP','PEN',
 ]);
 
-function resolveCurrencyCode(token: string): string | null {
-    const upper = token.trim().toUpperCase();
-    if (KNOWN_CODES.has(upper)) return upper;
-    const lower = token.trim().toLowerCase();
-    return SYMBOL_TO_CODE[lower] ?? SYMBOL_TO_CODE[token.trim()] ?? null;
-}
-
 /**
  * Detects whether a message is asking about currency exchange.
  * Returns { from, to, amount } if detected, otherwise null.
@@ -577,7 +570,7 @@ export interface AtlasFinancialContext {
     total_locked_in_pots: number;
     upcoming_obligations_total: number;
     pots: { name: string; amount_locked: number }[];
-    goals: { name: string; target_amount: number; current_amount: number; target_date?: string | null }[];
+    goals: { name: string; target_amount: number; current_amount: number; target_date?: string | null; is_shared?: boolean | null }[];
     upcoming_obligations: { name: string; total_amount: number; next_due_date: string }[];
     all_obligations: { name: string; total_amount: number; next_due_date: string; frequency: string }[];
     subscriptions?: { merchant: string; amount: number; cycle: string }[];
@@ -609,7 +602,7 @@ export interface AtlasFinancialContext {
     // spend_30d_minor / top_category_30d are this single card's slice of the
     // 30-day card-spend window. last4 is the printed last-4 (may be null for
     // manual cards). utilization_pct is balance / limit × 100 when limit > 0.
-    cards?: Array<{
+    cards?: {
         id: string;
         name: string;
         network: 'visa' | 'mastercard' | 'amex' | 'other' | null;
@@ -631,13 +624,13 @@ export interface AtlasFinancialContext {
         // user with a US card while living in the UK gets their Amex
         // balance labelled in £ when it's actually in $.
         currency: string;
-    }>;
+    }[];
     // Full per-cash-account breakdown so Atlas can answer "how much is in my
     // Monzo current account?", "what's in my Chase savings?", etc. Sourced
     // from bank_accounts where account_type != 'CREDIT_CARD' and is_hidden=false.
     // balance_minor here is CASH (positive = available). Hidden accounts and
     // credit cards are excluded.
-    cash_accounts?: Array<{
+    cash_accounts?: {
         id: string;
         name: string;
         account_type: string | null;     // 'TRANSACTION', 'SAVINGS', etc.
@@ -646,7 +639,7 @@ export interface AtlasFinancialContext {
         last4: string | null;
         balance_minor: number | null;
         currency: string;
-    }>;
+    }[];
     // Per-debit-card breakdown. Sourced from bank_accounts where
     // account_type='DEBIT_CARD'. Debit cards are cash (positive balance =
     // money you can spend, NOT debt) but live in their own bucket so Atlas
@@ -654,7 +647,7 @@ export interface AtlasFinancialContext {
     // "what's in my Halifax current account?" when both exist.
     // spend_30d_minor / top_category_30d come from the same transactions
     // query that powers the credit-card per-card slice.
-    debit_cards?: Array<{
+    debit_cards?: {
         id: string;
         name: string;
         network: 'visa' | 'mastercard' | 'amex' | 'other' | null;
@@ -666,17 +659,17 @@ export interface AtlasFinancialContext {
         currency: string;
         spend_30d_minor: number;
         top_category_30d: string | null;
-    }>;
+    }[];
     // Smart card alerts (proactive) — populated from the `card_alerts` table
     // by `useChatContext` / `chat.tsx::fetchContext`. Only undismissed rows
     // from the last 14 days are forwarded. Atlas opens with the most-critical
     // one when severity === 'critical'.
-    active_card_alerts?: Array<{
+    active_card_alerts?: {
         alert_type: 'utilization' | 'sub_price_increase' | 'overdue_payment';
         severity: 'info' | 'warning' | 'critical';
         title: string;
         body: string;
-    }>;
+    }[];
     // Pay-cycle Cashflow Hub rollup — sourced from the `cashflow-summary`
     // edge function and cached for 60s in the chat-context build path so
     // re-opening the chat doesn't hammer it. All amounts are minor units
@@ -844,6 +837,7 @@ export const getAtlasResponse = async (
         })),
         goals: context.goals.map(g => ({
             name: g.name,
+            ...(g.is_shared ? { type: 'shared' } : {}),
             target: `${cs}${g.target_amount.toFixed(2)}`,
             saved: `${cs}${g.current_amount.toFixed(2)}`,
             remaining: `${cs}${Math.max(0, g.target_amount - g.current_amount).toFixed(2)}`,
@@ -1085,7 +1079,7 @@ export const getAtlasResponse = async (
         let parsed: any;
         try {
             parsed = JSON.parse(jsonStr);
-        } catch (parseErr) {
+        } catch {
             // If JSON parse still fails, return what Gemini actually said as a plain chat
             if (__DEV__) console.warn('[Atlas] JSON parse failed, raw:', raw.substring(0, 300));
             return { type: 'chat', text_reply: sanitizeReplyText(raw), simulation_data: null };
