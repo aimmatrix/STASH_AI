@@ -8,8 +8,8 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Platform } from 'react-native';
 import Constants from 'expo-constants';
 import { supabase } from './supabase';
-import { notifySubscriptionsChanged } from './subscriptionEvents';
-import { readServerGrantedProWindow } from './serverGrant';
+import { notifySubscriptionsChanged, subscribeToSubscriptionChanges } from './subscriptionEvents';
+import { readServerGrantedProWindow, invalidateServerGrantCache } from './serverGrant';
 import { invokeAuthedFunction } from './functionAuth';
 
 // RevenueCat requires a real native build — skip in Expo Go
@@ -203,8 +203,21 @@ async function requestServerEntitlementSync(userId: string, force: boolean): Pro
 }
 
 async function getCurrentUserId(): Promise<string | null> {
-  const { data: { user } } = await supabase.auth.getUser();
-  return user?.id ?? null;
+  // Local session read — auth is validated app-wide by AuthContext; avoids a
+  // network round-trip on every entitlement check (see useDashboardData.ts).
+  const auth = supabase.auth as {
+    getSession?: () => Promise<{ data: { session: { user?: { id?: string } } | null } }>;
+    getUser?: () => Promise<{ data: { user: { id?: string } | null } }>;
+  };
+  if (typeof auth.getSession === 'function') {
+    const { data: { session } } = await auth.getSession();
+    return session?.user?.id ?? null;
+  }
+  if (typeof auth.getUser === 'function') {
+    const { data: { user } } = await auth.getUser();
+    return user?.id ?? null;
+  }
+  return null;
 }
 
 async function setCachedProStatus(userId: string, isPro: boolean): Promise<void> {
@@ -265,7 +278,30 @@ async function readFallbackSubscriptionStatus(): Promise<SubscriptionStatus> {
   return { isPro: false, expiresAt: null, customerInfo: null, source: 'unavailable' };
 }
 
-export async function getSubscriptionStatus(options: SubscriptionStatusOptions = {}): Promise<SubscriptionStatus> {
+// Coalesce concurrent getSubscriptionStatus calls that share compatible options.
+const _subscriptionStatusInFlight = new Map<string, Promise<SubscriptionStatus>>();
+
+function subscriptionStatusInflightKey(options: SubscriptionStatusOptions): string {
+  // Key on every option that changes the result shape — a coalesced
+  // fallback answer must never be handed to an allowFallback:false caller.
+  const force = options.forceSync ? 'forceSync' : 'default';
+  const fallback = options.allowFallback === false ? ':strict' : '';
+  return `${force}${fallback}`;
+}
+
+let _subscriptionInvalidationRegistered = false;
+
+function registerSubscriptionInvalidationListener(): void {
+  if (_subscriptionInvalidationRegistered) return;
+  _subscriptionInvalidationRegistered = true;
+  if (typeof subscribeToSubscriptionChanges !== 'function') return;
+  subscribeToSubscriptionChanges(() => {
+    _subscriptionStatusInFlight.clear();
+    invalidateServerGrantCache();
+  });
+}
+
+async function resolveSubscriptionStatus(options: SubscriptionStatusOptions = {}): Promise<SubscriptionStatus> {
   const allowFallback = options.allowFallback !== false;
   if (isExpoGo) {
     return allowFallback
@@ -342,6 +378,19 @@ export async function getSubscriptionStatus(options: SubscriptionStatusOptions =
       ? readFallbackSubscriptionStatus()
       : { isPro: false, expiresAt: null, customerInfo: null, source: 'unavailable' };
   }
+}
+
+export async function getSubscriptionStatus(options: SubscriptionStatusOptions = {}): Promise<SubscriptionStatus> {
+  registerSubscriptionInvalidationListener();
+  const key = subscriptionStatusInflightKey(options);
+  const existing = _subscriptionStatusInFlight.get(key);
+  if (existing) return existing;
+
+  const task = resolveSubscriptionStatus(options).finally(() => {
+    _subscriptionStatusInFlight.delete(key);
+  });
+  _subscriptionStatusInFlight.set(key, task);
+  return task;
 }
 
 export async function isProUser(): Promise<boolean> {
@@ -461,8 +510,8 @@ export async function canUseAtlas(): Promise<{
   const { isPro } = await getSubscriptionStatus();
   if (isPro) return { allowed: true, used: 0, limit: Infinity, resetAt: null };
 
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) {
+  const userId = await getCurrentUserId();
+  if (!userId) {
     // Auth is still resolving — return optimistic allow so the client never
     // pre-emptively blocks a fresh account. The server (gemini-proxy) will
     // reject any unauthenticated request anyway, making this safe.
@@ -472,7 +521,7 @@ export async function canUseAtlas(): Promise<{
   const { data: profile } = await supabase
     .from('profiles')
     .select('atlas_messages_this_month, atlas_messages_reset_at')
-    .eq('id', user.id)
+    .eq('id', userId)
     .single();
 
   const resetAt = profile?.atlas_messages_reset_at
@@ -571,13 +620,13 @@ export async function canUseSolonCall(): Promise<{
   const { isPro } = await getSubscriptionStatus();
   if (isPro) return { allowed: true, isFreeCall: false, resetAt: null };
 
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) return { allowed: false, isFreeCall: false, resetAt: null };
+  const userId = await getCurrentUserId();
+  if (!userId) return { allowed: false, isFreeCall: false, resetAt: null };
 
   const { data: profile } = await supabase
     .from('profiles')
     .select('created_at, solon_free_call_used')
-    .eq('id', user.id)
+    .eq('id', userId)
     .single();
 
   if (!profile?.created_at) return { allowed: false, isFreeCall: false, resetAt: null };
@@ -617,8 +666,8 @@ export async function canCreateNewConversation(): Promise<{
 // (3) return a boolean success result so callers can decide how to respond.
 async function syncToSupabase(customerInfo: CustomerInfo): Promise<boolean> {
   try {
-    const { data: { user } } = await supabase.auth.getUser();
-    if (!user) return false;
+    const userId = await getCurrentUserId();
+    if (!userId) return false;
 
     const entitlement = customerInfo.entitlements.active[ENTITLEMENT_ID];
     const isPro = !!entitlement;
@@ -642,7 +691,7 @@ async function syncToSupabase(customerInfo: CustomerInfo): Promise<boolean> {
             subscription_status: isPro ? 'active' : 'inactive',
             subscription_current_period_end: expiresAt,
           })
-          .eq('id', user.id),
+          .eq('id', userId),
         'profiles update',
       );
 
@@ -657,7 +706,7 @@ async function syncToSupabase(customerInfo: CustomerInfo): Promise<boolean> {
         // Best-effort: keep going to attempt the subscriptions/recurring_payments sync
         // but return false so callers know this Pro status may not be visible server-side.
         try {
-          await syncStashProSubscription(user.id, isPro, customerInfo);
+          await syncStashProSubscription(userId, isPro, customerInfo);
         } catch {
           // already logged downstream
         }
@@ -665,11 +714,11 @@ async function syncToSupabase(customerInfo: CustomerInfo): Promise<boolean> {
       }
     }
 
-    _lastProfileSyncState = { userId: user.id, isPro, cycle };
+    _lastProfileSyncState = { userId, isPro, cycle };
 
     // 2. Auto-manage "Stash AI Pro" in recurring_payments
-    await syncStashProSubscription(user.id, isPro, customerInfo);
-    await setCachedProStatus(user.id, isPro).catch(() => {});
+    await syncStashProSubscription(userId, isPro, customerInfo);
+    await setCachedProStatus(userId, isPro).catch(() => {});
     return true;
   } catch (e) {
     console.error('[subscription-sync-failed] syncToSupabase threw:', (e as Error)?.message ?? e);

@@ -320,6 +320,23 @@ function coerceInsight(raw: any, idx: number): AIInsight | null {
 
 const EMPTY_AUDIT: AIAudit = { score: null, grade: null, headline: null, insights: [] };
 
+/** Slim tx rows before ai_insights — drops id/user_id/etc. to cut prompt tokens. */
+function slimTransactionForInsights(tx: {
+    merchant?: string | null;
+    description?: string | null;
+    amount?: number | null;
+    category?: string | null;
+    created_at?: string | null;
+}): { merchant: string; amount: number; category: string; date: string } {
+    const date = tx.created_at ? new Date(tx.created_at).toISOString().slice(0, 10) : '';
+    return {
+        merchant: (tx.merchant || tx.description || 'Unknown').trim(),
+        amount: Number(tx.amount) || 0,
+        category: (tx.category || 'Uncategorized').trim(),
+        date,
+    };
+}
+
 /**
  * Strategic audit for the audit screen. Tolerates the new object shape
  * ({score, grade, headline, insights}) AND the legacy bare array so any
@@ -331,7 +348,8 @@ export const generateAIInsights = async (
     currencyCode: CurrencyCode = 'GBP',
 ): Promise<AIAudit> => {
     try {
-        const raw = await invokeGeminiProxy('ai_insights', { transactions, currentBalance, currencyCode });
+        const slimTransactions = transactions.map(slimTransactionForInsights);
+        const raw = await invokeGeminiProxy('ai_insights', { transactions: slimTransactions, currentBalance, currencyCode });
         const jsonStr = raw.replace(/```json?\s*/g, '').replace(/```/g, '').trim();
         const parsed = JSON.parse(jsonStr);
 

@@ -20,6 +20,25 @@ import { supabase } from '../../lib/supabase';
 import { parseLocalDate } from '../../utils/paydayLogic';
 import { useMerchantNudge } from '../../hooks/useMerchantNudge';
 
+/** ISO year-week (Monday-anchored) — matches card-alerts dedupe format. */
+function isoYearWeekKey(date: Date): string {
+    const d = new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()));
+    const dayNum = d.getUTCDay() || 7;
+    d.setUTCDate(d.getUTCDate() + 4 - dayNum);
+    const year = d.getUTCFullYear();
+    const yearStart = new Date(Date.UTC(year, 0, 1));
+    const week = Math.ceil((((d.getTime() - yearStart.getTime()) / 86400000) + 1) / 7);
+    return `${year}-${week.toString().padStart(2, '0')}`;
+}
+
+async function pruneStrategicAuditCacheKeys(keepKey: string): Promise<void> {
+    try {
+        const keys = await AsyncStorage.getAllKeys();
+        const stale = keys.filter(k => k.startsWith('strategic_audit_v') && k !== keepKey);
+        if (stale.length > 0) await AsyncStorage.multiRemove(stale);
+    } catch { /* best-effort */ }
+}
+
 interface PaydayBannerState {
     isPayday: boolean;
     incomeAmount: number;
@@ -126,32 +145,33 @@ export default function AuditScreen() {
             const last30Days = new Date();
             last30Days.setDate(now.getDate() - 30);
 
-            const { data: transactions } = await supabase
+            const { data: chartTransactions } = await supabase
                 .from('transactions')
-                .select('*, is_one_off')
+                .select('id, amount, description, created_at, category, merchant, is_one_off')
                 .eq('user_id', user.id)
                 .gte('created_at', last6Months.toISOString())
                 .order('created_at', { ascending: false });
 
-            // Store all transactions for chart
-            setAllTransactions(transactions || []);
+            setAllTransactions(chartTransactions || []);
 
-            // Filter for last 30 days for report, excluding setup/balance entries
-            const recentTransactions = (transactions || []).filter(
-                t => new Date(t.created_at) >= last30Days &&
-                    t.category !== 'Initial Setup' &&
+            const { data: auditTransactions } = await supabase
+                .from('transactions')
+                .select('id, merchant, amount, category, created_at, description')
+                .eq('user_id', user.id)
+                .gte('created_at', last30Days.toISOString())
+                .order('created_at', { ascending: false });
+
+            const recentTransactions = (auditTransactions || []).filter(
+                t => t.category !== 'Initial Setup' &&
                     t.merchant !== 'Starting Balance' &&
                     t.description !== 'Starting Balance'
             );
 
             // 4. Generate Insights with Gemini (with Caching + Pro gate)
             if (recentTransactions && recentTransactions.length > 0) {
-                // Create a cache key based on Month + Year + LastTransactionID (to detect new data)
-                const reportMonth = now.toLocaleString('default', { month: 'long', year: 'numeric' });
                 const lastTxId = recentTransactions[0]?.id || 'none';
-                // v3 = scored Strategic Audit shape ({score,grade,headline,insights}).
-                // Bumped so the richer payload isn't shadowed by a stale v2 array.
-                const cacheKey = `strategic_audit_v3_${reportMonth}_${currencyCode}_${lastTxId}`;
+                const txBucket = Math.floor(recentTransactions.length / 5);
+                const cacheKey = `strategic_audit_v4_${isoYearWeekKey(now)}_${currencyCode}_${lastTxId}_${txBucket}`;
 
                 // ALWAYS try to load from cache first (free and pro users get cached results)
                 if (!forceRefresh) {
@@ -210,6 +230,7 @@ export default function AuditScreen() {
                 const isErrorFallback = finalAudit.insights.length === 1 && finalAudit.insights[0].id === 'error';
                 if (!isErrorFallback && (finalAudit.score !== null || finalAudit.insights.length > 0)) {
                     await AsyncStorage.setItem(cacheKey, JSON.stringify(finalAudit));
+                    void pruneStrategicAuditCacheKeys(cacheKey);
                 }
             } else {
                 setAudit({ score: null, grade: null, headline: null, insights: [] });

@@ -82,7 +82,8 @@ export const CurrencyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
     const fetchCurrency = React.useCallback(async () => {
         try {
-            const { data: { user } } = await supabase.auth.getUser();
+            const { data: { session } } = await supabase.auth.getSession();
+            const user = session?.user;
             if (!user) {
                 setLoading(false);
                 return;
@@ -118,7 +119,8 @@ export const CurrencyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         const newSymbol = SUPPORTED_CURRENCIES[code].symbol;
 
         try {
-            const { data: { user } } = await supabase.auth.getUser();
+            const { data: { session } } = await supabase.auth.getSession();
+            const user = session?.user;
             if (!user) return;
 
             // Read the *current* (old) currency before we change anything. This

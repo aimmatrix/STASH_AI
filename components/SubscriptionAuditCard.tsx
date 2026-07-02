@@ -119,7 +119,17 @@ export function SubscriptionAuditCard({ currencySymbol, currencyCode, refreshKey
             // yearly sub contributes 1/12th, and store-billed foreign-currency
             // rows (e.g. ₦-priced Stash Pro) are excluded, not added raw.
             const totalMonthlyCost = monthlyTotalInDisplayCurrency(subs, currencyCode);
-            const { isPro } = await getSubscriptionStatus({ forceSync: true });
+            const cacheKey = `${AUDIT_CACHE_KEY}_${new Date().toDateString()}_${subs.length}_${Math.round(monthlyIncome)}`;
+            if (!forceRefresh) {
+                const cached = await AsyncStorage.getItem(cacheKey);
+                if (cached) {
+                    setAuditResult(JSON.parse(cached));
+                    setLoading(false);
+                    return;
+                }
+            }
+
+            const { isPro } = await getSubscriptionStatus({ forceSync: forceRefresh });
             if (!isPro) {
                 setAuditResult({
                     items: [],
@@ -129,17 +139,6 @@ export function SubscriptionAuditCard({ currencySymbol, currencyCode, refreshKey
                 });
                 setLoading(false);
                 return;
-            }
-
-            // Check cache — key includes income so changes invalidate stale audit
-            const cacheKey = `${AUDIT_CACHE_KEY}_${new Date().toDateString()}_${subs.length}_${Math.round(monthlyIncome)}`;
-            if (!forceRefresh) {
-                const cached = await AsyncStorage.getItem(cacheKey);
-                if (cached) {
-                    setAuditResult(JSON.parse(cached));
-                    setLoading(false);
-                    return;
-                }
             }
 
             // Generate audit via Gemini

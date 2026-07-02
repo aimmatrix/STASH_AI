@@ -1218,7 +1218,8 @@ export default function Chat() {
                 .select('*')
                 .eq('user_id', user.id)
                 .eq('conversation_id', currentConversationId)
-                .order('created_at', { ascending: false });
+                .order('created_at', { ascending: false })
+                .limit(40);
 
             if (!error && data) {
                 // Use DB as authoritative source; dedup by ID in case local state
@@ -1452,7 +1453,8 @@ export default function Chat() {
         try {
             // Exclude local-only opener messages (id starts with "opener-") — they are
             // never persisted to DB and Gemini requires history to start with a user turn.
-            const history = [...messages].reverse()
+            // Cap to the last 12 turns sent to the model (full scrollback stays in UI).
+            let history = [...messages].reverse()
                 .filter(m => !m.id.startsWith('opener-'))
                 .map(msg => {
                     let text = msg.content;
@@ -1464,6 +1466,10 @@ export default function Chat() {
                     }
                     return { role: msg.role === 'user' ? 'user' : 'model', parts: [{ text }] };
                 });
+            history = history.slice(-12);
+            while (history.length > 0 && history[0].role !== 'user') {
+                history = history.slice(1);
+            }
 
             const atlasTimeoutPromise = new Promise<never>((_, reject) =>
                 setTimeout(() => reject(new Error('ATLAS_TIMEOUT')), 20000)

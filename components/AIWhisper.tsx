@@ -1,8 +1,8 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useFocusEffect } from '@react-navigation/native';
 import { router } from 'expo-router';
-import { Sparkles } from 'lucide-react-native';
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
+import { RefreshCw, Sparkles } from 'lucide-react-native';
+import React, { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { Animated, StyleSheet, View } from 'react-native';
 import { Pressable } from './Pressable';
 import { Text } from './Text';
@@ -34,6 +34,7 @@ interface BudgetInsightCardProps {
 }
 
 const INSIGHT_STORAGE_KEY = 'budget_insight_cache_v2';
+const WHISPER_REFRESH_COOLDOWN_MS = 60_000;
 // Persistent daily-fetch marker — survives content cache eviction and sign-out/sign-in cycles.
 // Key format: @stashai:whisper_free_lastFetch:{userId}:{YYYY-MM-DD}
 // Value: '1' (just a flag — the insight itself is stored in the content cache key)
@@ -92,6 +93,16 @@ async function markFreeWhisperFetched(userId: string, lang: string): Promise<voi
     await AsyncStorage.setItem(key, '1');
 }
 
+async function pruneWhisperCacheKeys(keepKey: string): Promise<void> {
+    try {
+        const keys = await AsyncStorage.getAllKeys();
+        const stale = keys.filter(
+            k => k.startsWith(INSIGHT_STORAGE_KEY) && k !== keepKey,
+        );
+        if (stale.length > 0) await AsyncStorage.multiRemove(stale);
+    } catch { /* best-effort */ }
+}
+
 /** Profile default is "General" — treat that as unset so we don't skip spending insights. */
 function isMeaningfulPrimaryIntent(intent?: string): boolean {
     const trimmed = intent?.trim();
@@ -117,7 +128,7 @@ export interface AIWhisperRef {
     fetchAIWhisper: (forceRefetch?: boolean, options?: { silent?: boolean }) => void;
 }
 
-export const AIWhisper = forwardRef<AIWhisperRef, BudgetInsightCardProps>(({
+export const AIWhisper = React.memo(forwardRef<AIWhisperRef, BudgetInsightCardProps>(function AIWhisper({
     safeToSpend,
     totalLocked,
     recentTransactions,
@@ -130,14 +141,25 @@ export const AIWhisper = forwardRef<AIWhisperRef, BudgetInsightCardProps>(({
     primaryIntent = 'General',
     userId,
     onPress,
-}, ref) => {
+}, ref) {
     const [insight, setInsight] = useState<string | null>(null);
     const [loading, setLoading] = useState(true);
     const [backgroundLoading, setBackgroundLoading] = useState(false);
     const [showUpgradePrompt, setShowUpgradePrompt] = useState(false);
     const [paywallVisible, setPaywallVisible] = useState(false);
+    const [refreshCooldownSec, setRefreshCooldownSec] = useState(0);
+    const [isProUser, setIsProUser] = useState(false);
     const [pulseAnim] = useState(new Animated.Value(0.3));
     const { language } = useLanguage();
+    const lastForceRefreshRef = useRef(0);
+
+    useEffect(() => {
+        if (refreshCooldownSec <= 0) return;
+        const timer = setInterval(() => {
+            setRefreshCooldownSec(s => Math.max(0, s - 1));
+        }, 1000);
+        return () => clearInterval(timer);
+    }, [refreshCooldownSec]);
 
     // ── "Ask Atlas about this" aha CTA (growth plan #1) ──────────────────────
     // The funnel's biggest cliff is users who never reach the AI. This turns the
@@ -271,6 +293,7 @@ export const AIWhisper = forwardRef<AIWhisperRef, BudgetInsightCardProps>(({
         try {
             // Check subscription status — free users get 1 whisper per day
             const { isPro } = await getSubscriptionStatus({ forceSync: forceRefetch });
+            setIsProUser(isPro);
 
             // Determine time of day (used only for prompt context; no longer
             // drives the Pro cache key so refresh always generates fresh content)
@@ -282,26 +305,28 @@ export const AIWhisper = forwardRef<AIWhisperRef, BudgetInsightCardProps>(({
             // Calculate Weekly Metrics
             const weeklyAllowance = monthlyBudget > 0 ? monthlyBudget / 4 : 0;
 
-            // Cache-key strategy:
-            // • Free users — 1 insight per day (date-bucketed), enforced by the
-            //   daily-fetch marker below. DO NOT change (bug-fix5-whisper-daily-cap).
-            // • Pro users on forceRefetch — bypass cache entirely by using a
-            //   per-call nonce so the refresh button always yields a fresh insight.
-            //   (FIX A — BUG-1a: the previous time-of-day bucketing made Pro
-            //    users feel capped because the same cached insight was served
-            //    until the clock crossed 12 or 18.)
-            // • Pro users on passive load — use a lightweight per-day cache so
-            //   we don't hammer Gemini when the dashboard re-mounts.
-            // Cache key is language-scoped: a Spanish insight must not be served to
-            // an English user (or vice-versa) after a language switch. It is also
-            // currency-scoped so an insight generated under one currency (e.g. EUR)
-            // is never re-served after a country/currency reframe (e.g. GBP).
             const cur = currencyCode || '';
             const cacheKey = isPro
-                ? (forceRefetch
-                    ? `${INSIGHT_STORAGE_KEY}_${userId}_${language}_${cur}_pro_nonce_${Date.now()}`
-                    : `${INSIGHT_STORAGE_KEY}_${userId}_${language}_${cur}_pro_${new Date().toDateString()}`)
+                ? `${INSIGHT_STORAGE_KEY}_${userId}_${language}_${cur}_pro_${new Date().toDateString()}`
                 : `${INSIGHT_STORAGE_KEY}_${userId}_${language}_${cur}_free_${new Date().toDateString()}`;
+
+            if (forceRefetch && isPro) {
+                const elapsed = Date.now() - lastForceRefreshRef.current;
+                if (lastForceRefreshRef.current > 0 && elapsed < WHISPER_REFRESH_COOLDOWN_MS) {
+                    // Inside the cooldown window a force-refresh NEVER hits Gemini —
+                    // even when the cache was pruned/evicted, fall through to the
+                    // cached-or-nothing path rather than billing a fresh call.
+                    const cachedDuringCooldown = await AsyncStorage.getItem(cacheKey);
+                    if (cachedDuringCooldown) {
+                        setInsight(cachedDuringCooldown);
+                        setShowUpgradePrompt(false);
+                    }
+                    setRefreshCooldownSec(Math.ceil((WHISPER_REFRESH_COOLDOWN_MS - elapsed) / 1000));
+                    setLoading(false);
+                    setBackgroundLoading(false);
+                    return;
+                }
+            }
 
             // ── Persistent daily-fetch marker (free users only) ──
             // Uses a separate key from the insight content cache so the daily cap
@@ -478,6 +503,11 @@ export const AIWhisper = forwardRef<AIWhisperRef, BudgetInsightCardProps>(({
                 || response.includes('Keep your eyes on the prize');
             if (!isErrorResponse) {
                 await AsyncStorage.setItem(cacheKey, response);
+                void pruneWhisperCacheKeys(cacheKey);
+                if (forceRefetch && isPro) {
+                    lastForceRefreshRef.current = Date.now();
+                    setRefreshCooldownSec(WHISPER_REFRESH_COOLDOWN_MS / 1000);
+                }
                 // Write the persistent daily-fetch marker for free users so future
                 // fetches (including after cache eviction or re-login) are gated.
                 if (!isPro) {
@@ -500,6 +530,11 @@ export const AIWhisper = forwardRef<AIWhisperRef, BudgetInsightCardProps>(({
         }
     }
 
+    const handleManualRefresh = useCallback(() => {
+        if (refreshCooldownSec > 0) return;
+        void fetchInsight(true);
+    }, [refreshCooldownSec]);
+
     const cardInner = (
         <View style={styles.card}>
             <View style={styles.header}>
@@ -507,6 +542,28 @@ export const AIWhisper = forwardRef<AIWhisperRef, BudgetInsightCardProps>(({
                 <Text style={styles.headerText}>AI Whisper</Text>
                 {streakDays >= 2 ? (
                     <Text style={styles.streakChip} accessibilityLabel={`${streakDays} day insight streak`}>🔥 {streakDays}</Text>
+                ) : null}
+                {isProUser ? (
+                    <Pressable
+                        style={[styles.refreshBtn, refreshCooldownSec > 0 && styles.refreshBtnDisabled]}
+                        onPress={handleManualRefresh}
+                        disabled={refreshCooldownSec > 0 || backgroundLoading}
+                        hitSlop={8}
+                        accessibilityRole="button"
+                        accessibilityLabel={
+                            refreshCooldownSec > 0
+                                ? `Refresh available in ${refreshCooldownSec} seconds`
+                                : 'Refresh AI whisper'
+                        }
+                    >
+                        {backgroundLoading ? (
+                            <RefreshCw size={13} color="#666" />
+                        ) : refreshCooldownSec > 0 ? (
+                            <Text style={styles.cooldownText}>{refreshCooldownSec}s</Text>
+                        ) : (
+                            <RefreshCw size={13} color="#666" />
+                        )}
+                    </Pressable>
                 ) : null}
                 {onPress ? (
                     <Text style={styles.tapHint}>Tap for weekly recap</Text>
@@ -560,7 +617,7 @@ export const AIWhisper = forwardRef<AIWhisperRef, BudgetInsightCardProps>(({
             />
         </View>
     );
-});
+}));
 
 const styles = StyleSheet.create({
     container: {
@@ -621,6 +678,23 @@ const styles = StyleSheet.create({
         fontFamily: 'Inter_400Regular',
         textTransform: 'none',
         letterSpacing: 0,
+    },
+    refreshBtn: {
+        marginLeft: 'auto',
+        backgroundColor: '#1A1A1A',
+        paddingHorizontal: 8,
+        paddingVertical: 6,
+        borderRadius: 8,
+        minWidth: 28,
+        alignItems: 'center',
+    },
+    refreshBtnDisabled: {
+        opacity: 0.55,
+    },
+    cooldownText: {
+        fontSize: 10,
+        color: '#666666',
+        fontFamily: 'Inter_600SemiBold',
     },
     upgradeText: {
         fontSize: 14,
