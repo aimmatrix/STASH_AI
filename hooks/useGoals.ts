@@ -349,8 +349,15 @@ export function useGoals() {
                 });
 
             if (transactionError) {
-                console.error('Error creating goal transaction:', transactionError);
-                return alertFailure();
+                // NON-FATAL: the contribution RPC has already committed (row +
+                // current_amount). Reporting failure here invites a retry that
+                // would double-count the contribution — same rule as saveToGoal
+                // (useGoalWithdrawals). The wallet mirror is best-effort.
+                console.error('Error creating goal transaction (contribution already saved):', transactionError);
+                Alert.alert(
+                    translateUiString('Saved to goal'),
+                    translateUiString('The money was added to your goal, but the wallet entry could not be logged.'),
+                );
             }
 
             const wasIncomplete = currentAmount < targetAmount;

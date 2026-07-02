@@ -192,8 +192,12 @@ async function routeLifecycleTarget(target: string): Promise<void> {
       Analytics.solonCallBlocked({ reason: 'not_eligible' });
       openGlobalPaywall('solon_push');
     } catch {
+      // Gate CHECK failed (offline, auth hiccup) — that is not a verdict on
+      // eligibility. Route to the call screen and let the server gate decide;
+      // paywalling a Pro user over a transient read error is worse than an
+      // ineligible free user hitting the in-call gate.
       Analytics.solonCallBlocked({ reason: 'gate_error' });
-      openGlobalPaywall('solon_push');
+      pushRoute('/solon-call' as Href, 'stashai:///solon-call');
     }
     return;
   }

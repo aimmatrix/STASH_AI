@@ -2,7 +2,7 @@
 // by the DELTA (new − old), never the full new amount. See lib/transactionEdit.
 
 import {
-    accountAdjustmentMinorForSignedDelta,
+    accountDeltaRpcForSignedDelta,
     walletDeltaForAmountEdit,
     walletDeltaForDelete,
 } from '../lib/transactionEdit';
@@ -60,16 +60,35 @@ describe('walletDeltaForDelete (reverse a transaction on delete)', () => {
     });
 });
 
-describe('accountAdjustmentMinorForSignedDelta', () => {
-    test('expense increase uses the same positive minor debit as expense insert', () => {
-        expect(accountAdjustmentMinorForSignedDelta(walletDeltaForAmountEdit(-5, -15))).toBe(1000);
+describe('accountDeltaRpcForSignedDelta (direction = RPC choice, minors always positive)', () => {
+    // BOTH account RPCs raise 'Amount must be greater than zero' on non-positive
+    // minors — the previous contract (negative minor to apply_transaction_to_account
+    // for reversals) threw server-side, so delete/reduce silently never adjusted
+    // the card. Reversals must route to add_income_to_account instead.
+
+    test('expense increase debits via apply_transaction_to_account (positive minor)', () => {
+        expect(accountDeltaRpcForSignedDelta(walletDeltaForAmountEdit(-5, -15)))
+            .toEqual({ rpc: 'apply_transaction_to_account', amountMinor: 1000 });
     });
 
-    test('expense reduction reverses the manual-card balance with a negative minor amount', () => {
-        expect(accountAdjustmentMinorForSignedDelta(walletDeltaForAmountEdit(-15, -5))).toBe(-1000);
+    test('expense reduction credits back via add_income_to_account (positive minor)', () => {
+        expect(accountDeltaRpcForSignedDelta(walletDeltaForAmountEdit(-15, -5)))
+            .toEqual({ rpc: 'add_income_to_account', amountMinor: 1000 });
     });
 
-    test('delete expense reverses the original manual-card debit', () => {
-        expect(accountAdjustmentMinorForSignedDelta(walletDeltaForDelete(-15))).toBe(-1500);
+    test('delete expense credits the original debit back via add_income_to_account', () => {
+        expect(accountDeltaRpcForSignedDelta(walletDeltaForDelete(-15)))
+            .toEqual({ rpc: 'add_income_to_account', amountMinor: 1500 });
+    });
+
+    test('delete income debits via apply_transaction_to_account', () => {
+        expect(accountDeltaRpcForSignedDelta(walletDeltaForDelete(2100)))
+            .toEqual({ rpc: 'apply_transaction_to_account', amountMinor: 210000 });
+    });
+
+    test('zero and non-finite deltas route nowhere', () => {
+        expect(accountDeltaRpcForSignedDelta(0)).toBeNull();
+        expect(accountDeltaRpcForSignedDelta(NaN)).toBeNull();
+        expect(accountDeltaRpcForSignedDelta(0.001)).toBeNull(); // rounds to 0 minor
     });
 });

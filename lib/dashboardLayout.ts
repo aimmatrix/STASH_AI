@@ -19,6 +19,13 @@ function storageKey(userId: string | null): string {
   return `dashboard_layout_v${DASHBOARD_LAYOUT_VERSION}:${userId ?? 'anon'}`;
 }
 
+// v1 key — read once by the migration path in loadDashboardLayout so an
+// existing user's local customizations survive the v1→v2 bump (the bump only
+// changed the DEFAULT hidden set for new users; saved layouts carry over).
+function legacyV1StorageKey(userId: string | null): string {
+  return `dashboard_layout_v1:${userId ?? 'anon'}`;
+}
+
 /** The set of all currently registered widget ids. */
 const REGISTRY_IDS = new Set<DashboardWidgetId>(DEFAULT_WIDGET_ORDER);
 
@@ -110,7 +117,21 @@ export function defaultLayout(): DashboardLayout {
  */
 export async function loadDashboardLayout(userId: string | null): Promise<DashboardLayout> {
   try {
-    const raw = await AsyncStorage.getItem(storageKey(userId));
+    let raw = await AsyncStorage.getItem(storageKey(userId));
+
+    // v1 → v2 migration: the version bump changed the storage key, so an
+    // existing user's saved layout lives under the old key. Carry it over
+    // (verbatim — resolveOrder/sanitizeHidden never re-apply defaultHidden)
+    // instead of silently resetting them to the new defaults.
+    if (!raw) {
+      const legacy = await AsyncStorage.getItem(legacyV1StorageKey(userId));
+      if (legacy) {
+        raw = legacy;
+        AsyncStorage.setItem(storageKey(userId), legacy).catch(() => {});
+        AsyncStorage.removeItem(legacyV1StorageKey(userId)).catch(() => {});
+      }
+    }
+
     if (!raw) return defaultLayout();
 
     const parsed = JSON.parse(raw) as unknown;
@@ -160,30 +181,41 @@ function isLayoutShape(v: unknown): v is { order: unknown[]; hidden: unknown[] }
   );
 }
 
+export type RemoteLayoutResult =
+  | { status: 'ok'; layout: DashboardLayout | null }
+  | { status: 'error' };
+
 /**
  * fetchRemoteLayout — reads the layout from profiles.dashboard_layout (cross-device).
  *
- * Returns null when there is no signed-in user, no saved server layout, or on any
- * error. Always runs resolveOrder + sanitizeHidden so a value written by an older or
- * newer app version is migrated to a valid layout for this build.
+ * Distinguishes "read succeeded, no layout saved yet" ({status:'ok', layout:null})
+ * from "read FAILED" ({status:'error'}). The caller must only seed the server
+ * copy from local on the former — treating a transient read error as "no server
+ * layout" and then writing local defaults over it would permanently destroy the
+ * user's saved cross-device layout. Always runs resolveOrder + sanitizeHidden so
+ * a value written by an older or newer app version is migrated to a valid layout
+ * for this build.
  */
-export async function fetchRemoteLayout(userId: string | null): Promise<DashboardLayout | null> {
-  if (!userId) return null;
+export async function fetchRemoteLayout(userId: string | null): Promise<RemoteLayoutResult> {
+  if (!userId) return { status: 'ok', layout: null };
   try {
     const { data, error } = await supabase
       .from('profiles')
       .select('dashboard_layout')
       .eq('id', userId)
       .maybeSingle();
-    if (error || !data) return null;
-    const raw = (data as { dashboard_layout?: unknown }).dashboard_layout;
-    if (!isLayoutShape(raw)) return null;
+    if (error) return { status: 'error' };
+    const raw = (data as { dashboard_layout?: unknown } | null)?.dashboard_layout;
+    if (!isLayoutShape(raw)) return { status: 'ok', layout: null };
     return {
-      order: resolveOrder(raw.order as DashboardWidgetId[]),
-      hidden: sanitizeHidden(raw.hidden as DashboardWidgetId[]),
+      status: 'ok',
+      layout: {
+        order: resolveOrder(raw.order as DashboardWidgetId[]),
+        hidden: sanitizeHidden(raw.hidden as DashboardWidgetId[]),
+      },
     };
   } catch {
-    return null;
+    return { status: 'error' };
   }
 }
 

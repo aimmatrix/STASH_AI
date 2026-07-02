@@ -84,13 +84,19 @@ export function useDashboardLayout(userId: string | null): UseDashboardLayout {
       const remote = await fetchRemoteLayout(uid);
       // Drop the result if this load was superseded or the user edited meanwhile.
       if (gen !== loadGenRef.current || dirtyRef.current) return;
-      if (remote) {
-        setOrder(remote.order);
-        setHiddenArr(remote.hidden);
+      if (remote.status === 'error') {
+        // Read FAILED — we do not know whether a server layout exists. Seeding
+        // here would overwrite a real saved layout with this device's local
+        // (possibly default) one, permanently. Keep local, try again next load.
+        return;
+      }
+      if (remote.layout) {
+        setOrder(remote.layout.order);
+        setHiddenArr(remote.layout.hidden);
         // Mirror the server layout into the local cache for the next cold start.
-        saveDashboardLayout(uid, remote).catch(() => {});
+        saveDashboardLayout(uid, remote.layout).catch(() => {});
       } else {
-        // No server layout yet → seed it from local so other devices inherit it.
+        // Confirmed no server layout yet → seed it from local so other devices inherit it.
         saveRemoteLayout(uid, local).catch(() => {});
       }
     } catch {

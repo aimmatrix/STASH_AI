@@ -27,22 +27,40 @@ async function isManualAccount(accountId: string | null | undefined): Promise<bo
     return !!data.is_manual;
 }
 
-export function accountAdjustmentMinorForSignedDelta(signedDeltaMajor: number): number {
-    if (!Number.isFinite(signedDeltaMajor) || signedDeltaMajor === 0) return 0;
-    // apply_transaction_to_account subtracts the supplied minor-unit amount.
-    // A positive signed delta is therefore sent as a negative minor amount to
-    // reverse prior card spend.
-    return Math.round(-signedDeltaMajor * 100);
+/**
+ * Route a signed balance delta (major units) to the right account RPC.
+ * BOTH RPCs reject non-positive minors server-side ('Amount must be greater
+ * than zero'), so direction is expressed by RPC choice, never by sign:
+ *  - positive delta (money back onto the card: expense deleted or reduced,
+ *    income increased) → add_income_to_account (credits balance_minor)
+ *  - negative delta (further spend: expense increased, income deleted)
+ *    → apply_transaction_to_account (debits balance_minor)
+ * Returns null for zero/non-finite deltas (nothing to apply).
+ */
+export function accountDeltaRpcForSignedDelta(signedDeltaMajor: number):
+    { rpc: 'add_income_to_account' | 'apply_transaction_to_account'; amountMinor: number } | null {
+    if (!Number.isFinite(signedDeltaMajor) || signedDeltaMajor === 0) return null;
+    const amountMinor = Math.round(Math.abs(signedDeltaMajor) * 100);
+    if (amountMinor === 0) return null;
+    return signedDeltaMajor > 0
+        ? { rpc: 'add_income_to_account', amountMinor }
+        : { rpc: 'apply_transaction_to_account', amountMinor };
 }
 
 async function applyManualAccountDelta(accountId: string, signedDeltaMajor: number): Promise<void> {
-    const amountMinor = accountAdjustmentMinorForSignedDelta(signedDeltaMajor);
-    if (amountMinor === 0) return;
+    const route = accountDeltaRpcForSignedDelta(signedDeltaMajor);
+    if (!route) return;
 
-    await supabase.rpc('apply_transaction_to_account', {
+    // Best-effort like the wallet path (a failure leaves the prior balance),
+    // but never silent — a swallowed RPC error here is exactly how the
+    // original card-drift bug hid.
+    const { error } = await supabase.rpc(route.rpc, {
         p_account_id: accountId,
-        p_amount_minor: amountMinor,
+        p_amount_minor: route.amountMinor,
     });
+    if (error && __DEV__) {
+        console.warn(`[transactionEdit] ${route.rpc} failed — manual-card balance not adjusted:`, error.message);
+    }
 }
 
 /**
