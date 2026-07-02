@@ -20,7 +20,7 @@ import { parseMoneyInput } from '../lib/parseMoneyInput';
 import { currencyFractionDigits, formatMoneyAnyCurrency } from '../constants/Currencies';
 import { AlertTriangle, ArrowLeft, Bell, Calendar, CreditCard, Plus, Trash2, X } from 'lucide-react-native';
 import { useMemo, useState, useEffect, useCallback } from 'react';
-import { Alert, FlatList, Modal, Platform, RefreshControl, ScrollView, StyleSheet, Switch, View } from 'react-native';
+import { Alert, FlatList, Modal, Platform, RefreshControl, StyleSheet, Switch, View } from 'react-native';
 import { Pressable } from '../components/Pressable';
 import { formatBnplBadge } from '../lib/bnpl';
 import { supabase } from '../lib/supabase';
@@ -378,150 +378,137 @@ export default function ObligationsScreen() {
                 <View style={styles.iconBtn} />
             </View>
 
-            {/* Outer scroll — combines the subscriptions section + the bills
-                FlatList (scrollEnabled=false) so everything scrolls together
-                with a single pull-to-refresh on the outer scroll. */}
-            <ScrollView
+            <FlatList
+                data={obligations}
+                keyExtractor={o => o.id}
+                renderItem={renderItem}
                 contentContainerStyle={styles.list}
                 refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refetch} tintColor={COLORS.emerald} />}
                 showsVerticalScrollIndicator={false}
-            >
-                {/* Combined "Committed monthly" summary tile */}
-                {combinedMonthly > 0 ? (
-                    <View style={styles.summaryCard}>
-                        <Text style={styles.summaryLabel}>{translateUiString('Committed monthly')}</Text>
-                        <Text style={styles.summaryAmount}>{fmtMoney(combinedMonthly, combinedCurrencyCode)}</Text>
-                        <Text style={styles.summaryBody}>
-                            {subscriptions.length > 0 ? `${subscriptions.length} subscription${subscriptions.length === 1 ? '' : 's'}` : ''}
-                            {subscriptions.length > 0 && (summary?.obligations.length ?? 0) > 0 ? ' · ' : ''}
-                            {(summary?.obligations.length ?? 0) > 0 ? `${summary!.obligations.length} bill${summary!.obligations.length === 1 ? '' : 's'}` : ''}
-                            {urgentCount > 0 ? ` · ${urgentCount} due soon` : ''}
-                        </Text>
-                        {/* NOTE: a merchant appearing in both subscriptions and
-                            obligations tables would be double-counted here.
-                            Acceptable for MVP — separate tables, separate totals. */}
-                    </View>
-                ) : null}
+                ListHeaderComponent={
+                    <>
+                        {combinedMonthly > 0 ? (
+                            <View style={styles.summaryCard}>
+                                <Text style={styles.summaryLabel}>{translateUiString('Committed monthly')}</Text>
+                                <Text style={styles.summaryAmount}>{fmtMoney(combinedMonthly, combinedCurrencyCode)}</Text>
+                                <Text style={styles.summaryBody}>
+                                    {subscriptions.length > 0 ? `${subscriptions.length} subscription${subscriptions.length === 1 ? '' : 's'}` : ''}
+                                    {subscriptions.length > 0 && (summary?.obligations.length ?? 0) > 0 ? ' · ' : ''}
+                                    {(summary?.obligations.length ?? 0) > 0 ? `${summary!.obligations.length} bill${summary!.obligations.length === 1 ? '' : 's'}` : ''}
+                                    {urgentCount > 0 ? ` · ${urgentCount} due soon` : ''}
+                                </Text>
+                            </View>
+                        ) : null}
 
-                {error ? <Text style={styles.error}>{error}</Text> : null}
+                        {error ? <Text style={styles.error}>{error}</Text> : null}
 
-                {/* ── Subscriptions section ── */}
-                <View style={styles.sectionHeader}>
-                    <CreditCard size={14} color={COLORS.emerald} />
-                    <Text style={styles.sectionTitle}>{translateUiString('Subscriptions')}</Text>
-                    <Pressable
-                        onPress={requestQuickSubscriptionOpen}
-                        style={styles.sectionAddBtn}
-                        hitSlop={10}
-                        accessibilityRole="button"
-                        accessibilityLabel="Add subscription"
-                    >
-                        <Plus size={14} color={COLORS.emerald} />
-                    </Pressable>
-                </View>
+                        <View style={styles.sectionHeader}>
+                            <CreditCard size={14} color={COLORS.emerald} />
+                            <Text style={styles.sectionTitle}>{translateUiString('Subscriptions')}</Text>
+                            <Pressable
+                                onPress={requestQuickSubscriptionOpen}
+                                style={styles.sectionAddBtn}
+                                hitSlop={10}
+                                accessibilityRole="button"
+                                accessibilityLabel="Add subscription"
+                            >
+                                <Plus size={14} color={COLORS.emerald} />
+                            </Pressable>
+                        </View>
 
-                {subsLoading ? null : subscriptions.length === 0 ? (
-                    <View style={styles.sectionEmpty}>
-                        <Text style={styles.sectionEmptyText}>No subscriptions tracked yet.</Text>
-                        <Pressable
-                            onPress={requestQuickSubscriptionOpen}
-                            style={styles.sectionEmptyBtn}
-                            accessibilityRole="button"
-                            accessibilityLabel="Add your first subscription"
-                        >
-                            <Plus size={13} color={COLORS.emerald} />
-                            <Text style={styles.sectionEmptyBtnText}>Add subscription</Text>
-                        </Pressable>
-                    </View>
-                ) : (
-                    <View>
-                        {subscriptions.map(sub => {
-                            const daysUntilBilling = getDaysUntilBilling(sub.next_billing_date);
-                            const isUrgent = daysUntilBilling > 0 && daysUntilBilling <= 5;
-                            const isDue = daysUntilBilling <= 0;
-                            const cycleLabel = sub.cycle.charAt(0).toUpperCase() + sub.cycle.slice(1);
-                            const dateLabel = isDue
-                                ? 'Due today'
-                                : daysUntilBilling === 1
-                                    ? 'Tomorrow'
-                                    : new Date(sub.next_billing_date).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
-                            return (
-                                <View key={sub.id} style={styles.subRow}>
-                                    <View style={styles.subRowInfo}>
-                                        <Text style={styles.subRowName} numberOfLines={1}>{sub.merchant}</Text>
-                                        <View style={styles.subRowMeta}>
-                                            <Text style={styles.subRowMetaText}>{cycleLabel}</Text>
-                                            <View style={styles.metaDot} />
-                                            <Text style={[styles.subRowMetaText, isUrgent && styles.subRowMetaUrgent, isDue && styles.subRowMetaDue]}>{dateLabel}</Text>
+                        {subsLoading ? null : subscriptions.length === 0 ? (
+                            <View style={styles.sectionEmpty}>
+                                <Text style={styles.sectionEmptyText}>No subscriptions tracked yet.</Text>
+                                <Pressable
+                                    onPress={requestQuickSubscriptionOpen}
+                                    style={styles.sectionEmptyBtn}
+                                    accessibilityRole="button"
+                                    accessibilityLabel="Add your first subscription"
+                                >
+                                    <Plus size={13} color={COLORS.emerald} />
+                                    <Text style={styles.sectionEmptyBtnText}>Add subscription</Text>
+                                </Pressable>
+                            </View>
+                        ) : (
+                            <View>
+                                {subscriptions.map(sub => {
+                                    const daysUntilBilling = getDaysUntilBilling(sub.next_billing_date);
+                                    const isUrgent = daysUntilBilling > 0 && daysUntilBilling <= 5;
+                                    const isDue = daysUntilBilling <= 0;
+                                    const cycleLabel = sub.cycle.charAt(0).toUpperCase() + sub.cycle.slice(1);
+                                    const dateLabel = isDue
+                                        ? 'Due today'
+                                        : daysUntilBilling === 1
+                                            ? 'Tomorrow'
+                                            : new Date(sub.next_billing_date).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+                                    return (
+                                        <View key={sub.id} style={styles.subRow}>
+                                            <View style={styles.subRowInfo}>
+                                                <Text style={styles.subRowName} numberOfLines={1}>{sub.merchant}</Text>
+                                                <View style={styles.subRowMeta}>
+                                                    <Text style={styles.subRowMetaText}>{cycleLabel}</Text>
+                                                    <View style={styles.metaDot} />
+                                                    <Text style={[styles.subRowMetaText, isUrgent && styles.subRowMetaUrgent, isDue && styles.subRowMetaDue]}>{dateLabel}</Text>
+                                                </View>
+                                            </View>
+                                            <Text style={styles.subRowAmount}>
+                                                {formatMoneyAnyCurrency(Number(sub.amount), sub.currency_code || displayCurrency)}
+                                            </Text>
                                         </View>
+                                    );
+                                })}
+                                <Text style={styles.subsManageHint}>To edit or remove a subscription, tap the Subscriptions card on the dashboard.</Text>
+                            </View>
+                        )}
+
+                        <View style={styles.sectionHeader}>
+                            <Calendar size={14} color={COLORS.amber} />
+                            <Text style={styles.sectionTitle}>{translateUiString('Bills')}</Text>
+                            <Pressable
+                                onPress={openCreate}
+                                style={styles.sectionAddBtn}
+                                hitSlop={10}
+                                accessibilityRole="button"
+                                accessibilityLabel="Add new bill"
+                            >
+                                <Plus size={14} color={COLORS.amber} />
+                            </Pressable>
+                        </View>
+
+                        <View style={styles.intro}>
+                            <Text style={styles.introBody}>
+                                Track recurring bills (insurance, tax, MOT) and the monthly contribution to stay ready. Quarterly+ bills get an auto-created Sinking Fund pot.
+                            </Text>
+                        </View>
+                    </>
+                }
+                ListEmptyComponent={
+                    !loading ? (
+                        <View style={styles.empty}>
+                            <Text style={styles.emptyTitle}>No bills tracked</Text>
+                            <Text style={styles.emptyBody}>Tap + to add a recurring bill — e.g. car insurance, MOT, council tax.</Text>
+                        </View>
+                    ) : null
+                }
+                ListFooterComponent={
+                    bnplRows.length > 0 ? (
+                        <View style={styles.bnplSection}>
+                            <Text style={styles.bnplSectionTitle}>{translateUiString('Buy Now, Pay Later')}</Text>
+                            {bnplRows.map(row => (
+                                <View key={row.id} style={styles.bnplRow}>
+                                    <View style={styles.bnplBadge}>
+                                        <Text style={styles.bnplBadgeText}>{formatBnplBadge(row.bnpl_provider)}</Text>
                                     </View>
-                                    <Text style={styles.subRowAmount}>
-                                        {formatMoneyAnyCurrency(Number(sub.amount), sub.currency_code || displayCurrency)}
-                                    </Text>
+                                    <Text style={styles.bnplName} numberOfLines={1}>{row.name}</Text>
+                                    {row.next_due_date ? (
+                                        <Text style={styles.bnplDue}>Due {new Date(row.next_due_date).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}</Text>
+                                    ) : null}
                                 </View>
-                            );
-                        })}
-                        {/* "Manage" hint — full edit lives in the dashboard carousel */}
-                        <Text style={styles.subsManageHint}>To edit or remove a subscription, tap the Subscriptions card on the dashboard.</Text>
-                    </View>
-                )}
-
-                {/* ── Bills section ── */}
-                <View style={styles.sectionHeader}>
-                    <Calendar size={14} color={COLORS.amber} />
-                    <Text style={styles.sectionTitle}>{translateUiString('Bills')}</Text>
-                    <Pressable
-                        onPress={openCreate}
-                        style={styles.sectionAddBtn}
-                        hitSlop={10}
-                        accessibilityRole="button"
-                        accessibilityLabel="Add new bill"
-                    >
-                        <Plus size={14} color={COLORS.amber} />
-                    </Pressable>
-                </View>
-
-                <View style={styles.intro}>
-                    <Text style={styles.introBody}>
-                        Track recurring bills (insurance, tax, MOT) and the monthly contribution to stay ready. Quarterly+ bills get an auto-created Sinking Fund pot.
-                    </Text>
-                </View>
-
-                {/* Bills list — using FlatList with scrollEnabled=false so the
-                    outer ScrollView handles scrolling. */}
-                <FlatList
-                    data={obligations}
-                    keyExtractor={o => o.id}
-                    renderItem={renderItem}
-                    scrollEnabled={false}
-                    ListEmptyComponent={
-                        !loading ? (
-                            <View style={styles.empty}>
-                                <Text style={styles.emptyTitle}>No bills tracked</Text>
-                                <Text style={styles.emptyBody}>Tap + to add a recurring bill — e.g. car insurance, MOT, council tax.</Text>
-                            </View>
-                        ) : null
-                    }
-                />
-
-                {/* ── Buy Now, Pay Later section ── */}
-                {bnplRows.length > 0 && (
-                    <View style={styles.bnplSection}>
-                        <Text style={styles.bnplSectionTitle}>{translateUiString('Buy Now, Pay Later')}</Text>
-                        {bnplRows.map(row => (
-                            <View key={row.id} style={styles.bnplRow}>
-                                <View style={styles.bnplBadge}>
-                                    <Text style={styles.bnplBadgeText}>{formatBnplBadge(row.bnpl_provider)}</Text>
-                                </View>
-                                <Text style={styles.bnplName} numberOfLines={1}>{row.name}</Text>
-                                {row.next_due_date ? (
-                                    <Text style={styles.bnplDue}>Due {new Date(row.next_due_date).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}</Text>
-                                ) : null}
-                            </View>
-                        ))}
-                    </View>
-                )}
-            </ScrollView>
+                            ))}
+                        </View>
+                    ) : null
+                }
+            />
 
             {/* FAB — Add bill (free, no Pro badge) */}
             <Pressable

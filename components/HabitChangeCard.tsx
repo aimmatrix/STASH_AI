@@ -19,7 +19,7 @@ interface Props {
     onOpenDetail?: () => void;
 }
 
-export function HabitChangeCard({ onOpenDetail }: Props) {
+export const HabitChangeCard = React.memo(function HabitChangeCard({ onOpenDetail }: Props) {
     const { viewerIsPro } = useProStatus();
     const [drift, setDrift] = useState<DriftEvent | null>(null);
     const mounted = useRef(true);
@@ -94,7 +94,7 @@ export function HabitChangeCard({ onOpenDetail }: Props) {
             </Pressable>
         </Pressable>
     );
-}
+});
 
 const styles = StyleSheet.create({
     card: {

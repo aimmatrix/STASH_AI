@@ -1,3 +1,4 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { CATEGORY_EMOJIS } from '../constants/Categories';
 import { canonicalizeBudgetCategory, isSavingsCategory, splitBudgetBySpendable } from '../lib/budgetCategories';
@@ -141,6 +142,15 @@ export interface Transaction {
 
 const IS_DEMO = __DEV__ && USE_DEMO_DATA;
 
+/** Focus refetches skip the query batch when data is fresher than this. */
+export const DASHBOARD_FRESHNESS_MS = 90_000;
+
+export type TransactionChangeHandler = (payload: {
+    eventType: string;
+    new?: Record<string, unknown>;
+    old?: Record<string, unknown>;
+}) => void;
+
 export function useDashboardData() {
     const [data, setData] = useState<DashboardData | null>(IS_DEMO ? DEMO_DASHBOARD_DATA : null);
     const [loading, setLoading] = useState(!IS_DEMO);
@@ -150,9 +160,19 @@ export function useDashboardData() {
     // transaction-notification listener, which fires outside fetchData scope.
     // Default '$' is only used until the first successful profile fetch.
     const currencySymbolRef = useRef<string>('$');
+    const lastFetchedAtRef = useRef<number | null>(null);
+    const transactionListenersRef = useRef(new Set<TransactionChangeHandler>());
 
-    const fetchData = useCallback(async (isRefreshing = false) => {
+    const fetchData = useCallback(async (isRefreshing = false, force = false) => {
         if (IS_DEMO) return; // Demo mode — skip all network calls
+
+        if (
+            !force &&
+            lastFetchedAtRef.current != null &&
+            Date.now() - lastFetchedAtRef.current < DASHBOARD_FRESHNESS_MS
+        ) {
+            return;
+        }
 
         if (isRefreshing) {
             setRefreshing(true);
@@ -202,119 +222,35 @@ export function useDashboardData() {
                 return;
             }
 
-            // 1. Fetch Profile (Income & Budget)
-            let profile: any = null;
-            let currencySymbol = '$';
-            let monthlyIncome = 0;
-            let monthlyBudget = 0;
-            let primaryIntent = 'General';
-            let walletBalance = 0;
-
-            try {
-                // Try full fetch first
-                const { data, error } = await supabase
-                    .from('profiles')
-                    .select('monthly_income, currency_symbol, currency_code, monthly_budget, next_payday, last_income_processed_at, pay_day, working_days_only, primary_intent, manual_wallet_balance, wallet_balance, pay_frequency, stretch_horizon_days')
-                    .eq('id', user.id)
-                    .single();
-
-                if (error) throw error;
-                profile = data;
-            } catch (fullError) {
-                if (__DEV__) console.log('DEBUG: Full profile fetch failed, trying fallback:', fullError);
-                // Fallback: Fetch only fundamental columns that likely exist
-                const { data: fallbackData } = await supabase
-                    .from('profiles')
-                    .select('monthly_income, currency_symbol, currency_code, monthly_budget, manual_wallet_balance, wallet_balance, pay_frequency')
-                    .eq('id', user.id)
-                    .single();
-                profile = fallbackData;
-            }
-
-            if (__DEV__) console.log('DEBUG: Dashboard profile loaded:', !!profile);
-
-            // Default income to 0 if not set, with explicit Number() casting
-            monthlyIncome = Number((profile as any)?.monthly_income) || 0;
-            currencySymbol = (profile as any)?.currency_symbol || '$';
-            currencySymbolRef.current = currencySymbol;
-            const currencyCode = (profile as any)?.currency_code || 'USD';
-            if (__DEV__) console.log(`[DashboardData] Fetched currency: ${currencyCode} (${currencySymbol})`);
-            monthlyBudget = Number((profile as any)?.monthly_budget) || 0;
-            primaryIntent = (profile as any)?.primary_intent || 'General';
-
-            // Derive the wallet balance from the profile row we already fetched
-            // above — avoids a second identical profiles round-trip per refresh.
-            // Mirrors getManualWalletBalance(): manual_wallet_balance is the
-            // source of truth when set (including an explicit 0); fall back to the
-            // legacy wallet_balance column only when manual is null/undefined.
-            walletBalance = manualWalletFromProfile(profile);
-
-            // ── One-time manual_wallet_balance sync ───────────────────
-            // If manual_wallet_balance is 0 but transactions exist,
-            // compute the real balance from transaction history and persist it.
-            if (walletBalance === 0) {
-                const { data: allTxData } = await supabase
-                    .from('transactions')
-                    .select('amount')
-                    .eq('user_id', user.id);
-
-                const computedBalance = allTxData?.reduce((sum, t) => sum + Number(t.amount), 0) || 0;
-
-                if (computedBalance !== 0) {
-                    // Fetch pots total so we can subtract what's already locked
-                    const { data: potsForSync } = await supabase
-                        .from('pots')
-                        .select('amount_locked, goal_type')
-                        .eq('user_id', user.id);
-                    // Debt pots are liabilities — never deduct them from wallet
-                    // (otherwise adding a $50k debt would zero out the wallet).
-                    const lockedForSync = potsForSync
-                        ?.filter(p => p.goal_type !== 'debt_payoff')
-                        .reduce((s, p) => s + Number(p.amount_locked || 0), 0) || 0;
-
-                    walletBalance = computedBalance - lockedForSync;
-
-                    // Persist to both columns so this only runs once
-                    await supabase
-                        .from('profiles')
-                        .update({
-                            manual_wallet_balance: walletBalance,
-                            wallet_balance: walletBalance,
-                        })
-                        .eq('id', user.id);
-
-                    if (__DEV__) console.log(`[Dashboard] manual_wallet_balance synced: ${walletBalance} (transactions: ${computedBalance}, pots: ${lockedForSync})`);
-                }
-            }
-
-            // 1b–4. Parallelize all independent fetches after profile
             const now = new Date();
-            const payCycle = getPayCycle(profile, now);
             const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
-            const transactionStart = new Date(
-                Math.min(startOfMonth.getTime(), payCycle.cycleStart.getTime())
-            ).toISOString();
             const thirtyDaysAgoISO = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000).toISOString();
 
-            const [
-                { data: categoryBudgetsData },
-                { data: potsData },
-                { data: goalsData },
-                { data: transactions },
-                upcomingSubsTotal,
-                { data: bankAccountsRaw },
-                { data: recentFeedRows },
-                { data: cardTx30dRaw },
-            ] = await Promise.all([
+            // Profile fetch runs concurrently with profile-independent queries.
+            const profilePromise = (async () => {
+                try {
+                    const { data: profileRow, error } = await supabase
+                        .from('profiles')
+                        .select('monthly_income, currency_symbol, currency_code, monthly_budget, next_payday, last_income_processed_at, pay_day, working_days_only, primary_intent, manual_wallet_balance, wallet_balance, pay_frequency, stretch_horizon_days')
+                        .eq('id', user.id)
+                        .single();
+                    if (error) throw error;
+                    return profileRow;
+                } catch (fullError) {
+                    if (__DEV__) console.log('DEBUG: Full profile fetch failed, trying fallback:', fullError);
+                    const { data: fallbackData } = await supabase
+                        .from('profiles')
+                        .select('monthly_income, currency_symbol, currency_code, monthly_budget, manual_wallet_balance, wallet_balance, pay_frequency')
+                        .eq('id', user.id)
+                        .single();
+                    return fallbackData;
+                }
+            })();
+
+            const independentPromise = Promise.all([
                 supabase.from('category_budgets').select('category_name, monthly_limit').eq('user_id', user.id),
                 supabase.from('pots').select('id, name, amount_locked, goal_type, interest_rate, minimum_payment, strategy').eq('user_id', user.id),
                 supabase.from('goals').select('current_amount').eq('user_id', user.id),
-                supabase
-                    .from('transactions')
-                    .select('*, is_one_off')
-                    .eq('user_id', user.id)
-                    .gte('created_at', transactionStart)
-                    .order('created_at', { ascending: false }),
                 getUpcomingSubscriptionTotal(7).catch((err: unknown) => {
                     if (__DEV__) console.log('[Dashboard] Subscription fetch skipped:', err);
                     return 0;
@@ -334,16 +270,95 @@ export function useDashboardData() {
                     .eq('user_id', user.id)
                     .order('created_at', { ascending: false })
                     .limit(12),
-                // 30-day negative txns for the credit-card top-category insight —
-                // fetched in parallel here and bucketed client-side, instead of a
-                // sequential query after the batch resolves.
                 supabase
                     .from('transactions')
                     .select('amount, category, bank_account_id')
                     .eq('user_id', user.id)
                     .lt('amount', 0)
                     .gte('created_at', thirtyDaysAgoISO),
-            ]);
+            ] as const);
+
+            const [profile, independentResults] = await Promise.all([profilePromise, independentPromise]);
+
+            if (__DEV__) console.log('DEBUG: Dashboard profile loaded:', !!profile);
+
+            let currencySymbol = '$';
+            const monthlyIncome = Number((profile as any)?.monthly_income) || 0;
+            currencySymbol = (profile as any)?.currency_symbol || '$';
+            currencySymbolRef.current = currencySymbol;
+            const currencyCode = (profile as any)?.currency_code || 'USD';
+            if (__DEV__) console.log(`[DashboardData] Fetched currency: ${currencyCode} (${currencySymbol})`);
+            const monthlyBudget = Number((profile as any)?.monthly_budget) || 0;
+            const primaryIntent = (profile as any)?.primary_intent || 'General';
+
+            let walletBalance = manualWalletFromProfile(profile);
+
+            // One-time wallet sync — gated per install so it never blocks every refresh.
+            if (walletBalance === 0) {
+                const walletSyncKey = `wallet_synced:${user.id}`;
+                const alreadySynced = await AsyncStorage.getItem(walletSyncKey);
+                if (alreadySynced !== '1') {
+                    // Only mark the one-time sync done after a confirmed outcome —
+                    // a failed select/update must retry on a later load.
+                    let syncSettled = false;
+                    const { data: allTxData, error: allTxError } = await supabase
+                        .from('transactions')
+                        .select('amount')
+                        .eq('user_id', user.id);
+
+                    const computedBalance = allTxData?.reduce((sum, t) => sum + Number(t.amount), 0) || 0;
+
+                    if (!allTxError && computedBalance === 0) {
+                        // Confirmed genuinely-empty history — nothing to sync.
+                        syncSettled = true;
+                    }
+                    if (!allTxError && computedBalance !== 0) {
+                        const { data: potsForSync } = await supabase
+                            .from('pots')
+                            .select('amount_locked, goal_type')
+                            .eq('user_id', user.id);
+                        const lockedForSync = potsForSync
+                            ?.filter(p => p.goal_type !== 'debt_payoff')
+                            .reduce((s, p) => s + Number(p.amount_locked || 0), 0) || 0;
+
+                        walletBalance = computedBalance - lockedForSync;
+
+                        const { error: syncUpdateError } = await supabase
+                            .from('profiles')
+                            .update({
+                                manual_wallet_balance: walletBalance,
+                                wallet_balance: walletBalance,
+                            })
+                            .eq('id', user.id);
+                        syncSettled = !syncUpdateError;
+
+                        if (__DEV__) console.log(`[Dashboard] manual_wallet_balance synced: ${walletBalance} (transactions: ${computedBalance}, pots: ${lockedForSync})`);
+                    }
+                    if (syncSettled) await AsyncStorage.setItem(walletSyncKey, '1');
+                }
+            }
+
+            const payCycle = getPayCycle(profile, now);
+            const transactionStart = new Date(
+                Math.min(startOfMonth.getTime(), payCycle.cycleStart.getTime())
+            ).toISOString();
+
+            const [
+                { data: categoryBudgetsData },
+                { data: potsData },
+                { data: goalsData },
+                upcomingSubsTotal,
+                { data: bankAccountsRaw },
+                { data: recentFeedRows },
+                { data: cardTx30dRaw },
+            ] = independentResults;
+
+            const { data: transactions } = await supabase
+                .from('transactions')
+                .select('*, is_one_off')
+                .eq('user_id', user.id)
+                .gte('created_at', transactionStart)
+                .order('created_at', { ascending: false });
 
             type BankRowLite = {
                 id: string;
@@ -795,6 +810,7 @@ export function useDashboardData() {
             };
 
             setData(dashboardPayload);
+            lastFetchedAtRef.current = Date.now();
 
             // Cache for offline use
             cacheDashboardData(dashboardPayload).catch(() => {});
@@ -821,8 +837,15 @@ export function useDashboardData() {
     }, []);
 
     useEffect(() => {
-        fetchData();
+        fetchData(false, true);
     }, [fetchData]);
+
+    const subscribeTransactionChanges = useCallback((handler: TransactionChangeHandler) => {
+        transactionListenersRef.current.add(handler);
+        return () => {
+            transactionListenersRef.current.delete(handler);
+        };
+    }, []);
 
     // Real-time listener: refetch whenever transactions change so safe-to-spend
     // updates immediately after logging or reviewing a transaction.
@@ -836,7 +859,7 @@ export function useDashboardData() {
         if (refetchDebounceRef.current) clearTimeout(refetchDebounceRef.current);
         refetchDebounceRef.current = setTimeout(() => {
             refetchDebounceRef.current = null;
-            fetchData(true);
+            fetchData(true, true);
         }, 400);
     }, [fetchData]);
 
@@ -870,6 +893,13 @@ export function useDashboardData() {
                                 : (merchant?.trim() || description?.trim() || 'New transaction');
                             scheduleBankTransactionNotification(id, label, Number(amount), currencySymbolRef.current).catch(() => {});
                         }
+                        transactionListenersRef.current.forEach((handler) => {
+                            try {
+                                handler(payload);
+                            } catch {
+                                /* listener errors must not break the channel */
+                            }
+                        });
                         scheduleDebouncedRefetch();
                     }
                 )
@@ -897,7 +927,9 @@ export function useDashboardData() {
         };
     }, [scheduleDebouncedRefetch]);
 
-    const refetch = useCallback(() => fetchData(true), [fetchData]);
+    const refetch = useCallback(() => fetchData(true, true), [fetchData]);
+
+    const refetchIfStale = useCallback(() => fetchData(true, false), [fetchData]);
 
     const updateBudget = useCallback(async (newBudget: number) => {
         try {
@@ -927,5 +959,5 @@ export function useDashboardData() {
         }
     }, []);
 
-    return { data, loading, refreshing, error, refetch, updateBudget };
+    return { data, loading, refreshing, error, refetch, refetchIfStale, updateBudget, lastFetchedAtRef, subscribeTransactionChanges };
 }

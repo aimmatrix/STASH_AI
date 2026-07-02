@@ -5,7 +5,7 @@
 // log a payment. Debt rows live in `pots` with goal_type='debt_payoff'.
 
 import { ChevronRight } from 'lucide-react-native';
-import { useState } from 'react';
+import React, { useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { Pressable } from './Pressable';
 import { Text } from './Text';
@@ -25,7 +25,7 @@ interface DebtSummaryCardProps {
     onDebtPaidOff?: (debtName: string) => void;
 }
 
-export function DebtSummaryCard({
+export const DebtSummaryCard = React.memo(function DebtSummaryCard({
     debtSummary,
     currencyCode,
     onUpdate,
@@ -90,7 +90,7 @@ export function DebtSummaryCard({
             />
         </>
     );
-}
+});
 
 const styles = StyleSheet.create({
     card: {

@@ -31,6 +31,7 @@ import { MoneyProfileTile } from '../../components/MoneyProfileTile';
 import { BudgetRebalanceCard } from '../../components/BudgetRebalanceCard';
 import ReviewTransactionsBtn from '../../components/ReviewTransactionsBtn';
 import { SolonFlagsCard } from '../../components/SolonFlagsCard';
+import type { SolonTapPayload } from '../../components/SolonFlagsCard';
 import { SubscriptionCarousel } from '../../components/SubscriptionCarousel';
 import { UkTaxCard } from '../../components/UkTaxCard';
 import { RegionTaxCard } from '../../components/RegionTaxCard';
@@ -47,6 +48,7 @@ import { translateUiString } from '../../lib/i18n/translationStore';
 import { buildWhatsNewSlides, FeatureTourModal, type FeatureTourCloseReason, type TourSlide } from '../../components/FeatureTourModal';
 import { CreditCardDashboardCard } from '../../components/CreditCardDashboardCard';
 import HomeSkeleton from '../../components/skeletons/HomeSkeleton';
+import { Skeleton } from '../../components/Skeleton';
 import { DebtBottomSheet } from '../../components/DebtBottomSheet';
 import { DebtSummaryCard } from '../../components/DebtSummaryCard';
 import { DebtPaidCelebration } from '../../components/DebtPaidCelebration';
@@ -60,7 +62,7 @@ import { formatMoney, getReviewCurrencyCode, SUPPORTED_CURRENCIES } from '../../
 import { useAuth } from '../../context/AuthContext';
 import { useCurrency } from '../../context/CurrencyContext';
 import { useActivityFeed } from '../../hooks/useActivityFeed';
-import { useDashboardData } from '../../hooks/useDashboardData';
+import { useDashboardData, DASHBOARD_FRESHNESS_MS } from '../../hooks/useDashboardData';
 import { useGoals } from '../../hooks/useGoals';
 import { useUserRegion } from '../../hooks/useUserRegion';
 import { BillingResult, processSubscriptionBilling } from '../../lib/subscriptionBilling';
@@ -198,8 +200,57 @@ const NET_WORTH_CACHE_TTL_MS = 5 * 60 * 1000;
 const netWorthCache = new Map<string, NetWorthCacheEntry>();
 const cashflowSummaryCache = new Map<string, CashflowSummary>();
 
+/** Calendar-day delta from today (local midnight) to due date ISO (date portion). */
+function daysUntilDue(iso: string): number {
+  const part = iso.slice(0, 10);
+  const [ys, ms, ds] = part.split('-');
+  const y = Number(ys);
+  const m = Number(ms);
+  const d = Number(ds);
+  if (!Number.isFinite(y) || !Number.isFinite(m) || !Number.isFinite(d)) return NaN;
+  const target = new Date(y, m - 1, d);
+  target.setHours(0, 0, 0, 0);
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  return Math.round((target.getTime() - today.getTime()) / 86400000);
+}
+
+function AsyncProTileSkeleton({ title }: { title: string }) {
+  return (
+    <View style={asyncTileSkeletonStyles.tile}>
+      <View style={asyncTileSkeletonStyles.header}>
+        <Skeleton width={72} height={12} />
+        <Skeleton width={20} height={20} radius={10} />
+      </View>
+      <Skeleton width="85%" height={18} style={{ marginBottom: 12 }} />
+      <Skeleton width="100%" height={10} radius={999} style={{ marginBottom: 12 }} />
+      <Skeleton width="60%" height={14} dim />
+    </View>
+  );
+}
+
+const asyncTileSkeletonStyles = StyleSheet.create({
+  tile: {
+    alignSelf: 'stretch',
+    width: '100%',
+    backgroundColor: '#1F2937',
+    borderRadius: 16,
+    padding: 16,
+    marginBottom: 16,
+    borderWidth: 1,
+    borderColor: '#374151',
+    minHeight: 132,
+  },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 18,
+  },
+});
+
 export default function DashboardScreen() {
-  const { data, loading, refreshing, error: dashboardError, refetch, updateBudget } = useDashboardData();
+  const { data, loading, refreshing, error: dashboardError, refetch, refetchIfStale, updateBudget, lastFetchedAtRef, subscribeTransactionChanges } = useDashboardData();
   const { goals, refetch: refetchGoals, addSavings } = useGoals();
   const { activities, categorySpending, loading: feedLoading, refetch: refetchFeed } = useActivityFeed();
   const { currencyCode, currencySymbol, conversionVersion } = useCurrency();
@@ -297,8 +348,8 @@ export default function DashboardScreen() {
   // unmounted when the paid-off debt is removed from DebtSummaryCard.
   const [debtPaidName, setDebtPaidName] = useState<string | null>(null);
 
-  // Subscription refresh key — increments to force SubscriptionCarousel re-fetch
-  const [subRefreshKey, setSubRefreshKey] = useState(0);
+  // Subscription refetch token — increments to refresh SubscriptionCarousel data
+  const [subRefetchToken, setSubRefetchToken] = useState(0);
 
   // Subscription detection state
   const [subToastVisible, setSubToastVisible] = useState(false);
@@ -319,6 +370,8 @@ export default function DashboardScreen() {
   const [cardAlerts, setCardAlerts] = useState<CardAlert[]>([]);
   const [cashflowSummary, setCashflowSummary] = useState<CashflowSummary | null>(null);
   const [netWorth, setNetWorth] = useState<NetWorthResponse | null>(null);
+  const [cashflowFetchResolved, setCashflowFetchResolved] = useState(false);
+  const [netWorthFetchResolved, setNetWorthFetchResolved] = useState(false);
   // Dashboard customisation modal.
   const [customizeVisible, setCustomizeVisible] = useState(false);
   // Add Cash modal — surfaced from the "Your money" header and ActivityModal.
@@ -337,6 +390,11 @@ export default function DashboardScreen() {
       refetch();
     }
   }, [conversionVersion, refetch]);
+
+  useEffect(() => {
+    setCashflowFetchResolved(false);
+    setNetWorthFetchResolved(false);
+  }, [user?.id]);
 
   // Logging streak for BalanceHeader chip — read-only (never increments here).
   // Depends on `activities` so it updates immediately after a log without an
@@ -550,6 +608,11 @@ export default function DashboardScreen() {
     }
   }, [data?.todayWindfall, data, pulseAnim]);
 
+  const isDashboardStale = useCallback(() => {
+    const ts = lastFetchedAtRef.current;
+    return ts == null || Date.now() - ts >= DASHBOARD_FRESHNESS_MS;
+  }, [lastFetchedAtRef]);
+
   const fetchPendingReviewCount = useCallback(async () => {
     if (!user) return;
     const pending = await fetchReviewQueueCount(user.id);
@@ -562,26 +625,15 @@ export default function DashboardScreen() {
     }
   }, [user]);
 
-  useFocusEffect(useCallback(() => { fetchPendingReviewCount(); }, [fetchPendingReviewCount]));
+  useFocusEffect(useCallback(() => {
+    if (isDashboardStale()) void fetchPendingReviewCount();
+  }, [fetchPendingReviewCount, isDashboardStale]));
 
   useEffect(() => {
-    if (!user?.id) return;
-
-    const channel = supabase
-      .channel(`review-queue-count-${user.id}`)
-      .on(
-        'postgres_changes',
-        { event: '*', schema: 'public', table: 'transactions', filter: `user_id=eq.${user.id}` },
-        () => {
-          void fetchPendingReviewCount();
-        },
-      )
-      .subscribe();
-
-    return () => {
-      supabase.removeChannel(channel);
-    };
-  }, [user?.id, fetchPendingReviewCount]);
+    return subscribeTransactionChanges(() => {
+      void fetchPendingReviewCount();
+    });
+  }, [subscribeTransactionChanges, fetchPendingReviewCount]);
   useFocusEffect(useCallback(() => { Analytics.dashboardViewed(); }, []));
   // Trigger a TL sync on dashboard focus, throttled to once per 5 minutes.
   // The hourly cron is the safety net; this catches the "just opened the app
@@ -623,8 +675,8 @@ export default function DashboardScreen() {
 
   useFocusEffect(
     useCallback(() => {
-      void fetchCardAlerts();
-    }, [fetchCardAlerts])
+      if (isDashboardStale()) void fetchCardAlerts();
+    }, [fetchCardAlerts, isDashboardStale])
   );
 
   useEffect(() => {
@@ -666,12 +718,14 @@ export default function DashboardScreen() {
   const fetchCashflowSummary = useCallback(async (force = false) => {
     if (!user?.id) {
       setCashflowSummary(null);
+      setCashflowFetchResolved(true);
       return;
     }
 
     const cached = cashflowSummaryCache.get(user.id);
     if (!force && cached) {
       setCashflowSummary(cached);
+      setCashflowFetchResolved(true);
       return;
     }
 
@@ -685,10 +739,12 @@ export default function DashboardScreen() {
       if (status === 402 || code === 'pro_required') {
         cashflowSummaryCache.delete(user.id);
         setCashflowSummary(null);
+        setCashflowFetchResolved(true);
         return;
       }
 
       console.warn('[dashboard] cashflow-summary failed', (error as { message?: string }).message ?? 'Unknown error', code);
+      setCashflowFetchResolved(true);
       return;
     }
 
@@ -696,6 +752,7 @@ export default function DashboardScreen() {
       cashflowSummaryCache.set(user.id, summary);
       setCashflowSummary(summary);
     }
+    setCashflowFetchResolved(true);
   }, [user?.id]);
 
   useEffect(() => {
@@ -708,12 +765,14 @@ export default function DashboardScreen() {
   const fetchNetWorth = useCallback(async (force = false) => {
     if (!user?.id) {
       setNetWorth(null);
+      setNetWorthFetchResolved(true);
       return;
     }
 
     const cached = netWorthCache.get(user.id);
     if (!force && cached && Date.now() - cached.timestamp < NET_WORTH_CACHE_TTL_MS) {
       setNetWorth(cached.data);
+      setNetWorthFetchResolved(true);
       return;
     }
 
@@ -729,10 +788,12 @@ export default function DashboardScreen() {
         // expected response, not a failure. Hide the tile quietly.
         netWorthCache.delete(user.id);
         setNetWorth(null);
+        setNetWorthFetchResolved(true);
         return;
       }
 
       console.warn('[dashboard] net-worth failed', (error as { message?: string }).message ?? 'Unknown error', code);
+      setNetWorthFetchResolved(true);
       return;
     }
 
@@ -740,6 +801,7 @@ export default function DashboardScreen() {
       netWorthCache.set(user.id, { data: response, timestamp: Date.now() });
       setNetWorth(response);
     }
+    setNetWorthFetchResolved(true);
   }, [user?.id]);
 
   useEffect(() => {
@@ -773,27 +835,14 @@ export default function DashboardScreen() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data?.safeToSpend, activities, user]);
 
-  // Realtime AI Whisper Updates
+  // Realtime AI Whisper Updates — piggyback on the shared transactions channel
   useEffect(() => {
-    if (!user?.id) return;
-
-    const channel = supabase
-      .channel('transactions-ai-whisper')
-      .on(
-        'postgres_changes',
-        { event: '*', schema: 'public', table: 'transactions', filter: `user_id=eq.${user.id}` },
-        (payload) => {
-          if (payload.eventType === 'INSERT' || payload.eventType === 'UPDATE') {
-            aiWhisperRef.current?.fetchAIWhisper(true);
-          }
-        }
-      )
-      .subscribe();
-
-    return () => {
-      supabase.removeChannel(channel);
-    };
-  }, [user?.id]);
+    return subscribeTransactionChanges((payload) => {
+      if (payload.eventType === 'INSERT' || payload.eventType === 'UPDATE') {
+        aiWhisperRef.current?.fetchAIWhisper(true);
+      }
+    });
+  }, [subscribeTransactionChanges]);
 
   // Get the top goal (prioritize is_top_goal flag, then highest progress)
   const topGoal = useMemo(() => {
@@ -818,10 +867,16 @@ export default function DashboardScreen() {
     setTopUpLoading(null);
   };
 
-  // Refresh data when screen comes into focus
+  // Refresh data when screen comes into focus (skip when dashboard data is fresh)
   useFocusEffect(
     useCallback(() => {
-      refetch();
+      if (isDashboardStale()) {
+        refetchIfStale();
+      }
+      // Feed and goals have no shared staleness clock with useDashboardData —
+      // the realtime dashboard refetch bumps lastFetchedAt without touching
+      // them, so gating these on isDashboardStale() leaves the recent-activity
+      // list stale after off-screen transactions. Keep them per-focus (cheap).
       refetchGoals();
       refetchFeed();
 
@@ -877,7 +932,7 @@ export default function DashboardScreen() {
       });
 
       return () => task.cancel();
-    }, [refetch, refetchGoals, refetchFeed, currencySymbol])
+    }, [refetchIfStale, refetchGoals, refetchFeed, currencySymbol, isDashboardStale])
   );
 
   // Refresh Pro status on every screen focus so import and gated features are always current
@@ -924,13 +979,33 @@ export default function DashboardScreen() {
     }
   };
 
-  const openWeeklyRecap = () => {
+  const openWeeklyRecap = useCallback(() => {
     // Ungated (growth plan #4): the weekly "money check-in" is the Day-7 habit
     // hook for the 95% on free — they get the notification AND the report, not a
     // paywall. The recap reads only the user's own transactions (no Pro data),
     // so a free user who taps the (now ungated) Sunday push actually sees it.
     setWeeklyRecapVisible(true);
-  };
+  }, []);
+
+  const handleEditWallet = useCallback(() => setWalletModalVisible(true), []);
+  const handleOpenBudgetModal = useCallback(() => setBudgetModalVisible(true), []);
+  const handleOpenMoneyProfile = useCallback(() => router.push('/money-personality' as Href), [router]);
+  const handleOpenHabitDetail = useCallback(() => router.push('/money-personality' as Href), [router]);
+  const handleReviewTransactionsPress = useCallback(() => setShowSwipeQueue(true), []);
+  const handleWhisperWeeklyRecap = useCallback(() => openWeeklyRecap(), [openWeeklyRecap]);
+  const handleBudgetRebalanceApply = useCallback((limits: Record<string, number>, rationale: string) => {
+    setBudgetProposal({ limits, rationale });
+    setBudgetModalVisible(true);
+  }, []);
+  const handleSolonFlagPress = useCallback((payload: SolonTapPayload) => {
+    router.push(`/assistant/atlas?solonFlag=${encodeURIComponent(JSON.stringify(payload))}` as Href);
+  }, [router]);
+
+  const safeToSpendPages = useMemo(() => data?.safeToSpendPages, [data?.safeToSpendPages]);
+  const heroSafeToSpend = useMemo(
+    () => (safeToSpendPages?.length ? data?.safeToSpendDisplayTotal ?? 0 : data?.safeToSpend ?? 0),
+    [safeToSpendPages, data?.safeToSpendDisplayTotal, data?.safeToSpend],
+  );
 
   const handleOpenImportSheet = () => {
     setImportModalVisible(true);
@@ -949,7 +1024,7 @@ export default function DashboardScreen() {
   const handleTransactionAdded = () => {
     refetch();
     refetchFeed(); // Refresh activity feed after transaction added
-    setSubRefreshKey(k => k + 1); // Refresh subscription carousel
+    setSubRefetchToken(k => k + 1);
     cancelDailyCheckInReminder().catch(() => {}); // User logged something — no need for the reminder
   };
 
@@ -1102,21 +1177,6 @@ export default function DashboardScreen() {
   const dailyBudget = data.dailyAllowance
     ?? data.monthlyBudget / Math.max(1, data.payCycleDaysRemaining ?? fallbackMonthDays);
 
-  /** Calendar-day delta from today (local midnight) to due date ISO (date portion). */
-  function daysUntil(iso: string): number {
-    const part = iso.slice(0, 10);
-    const [ys, ms, ds] = part.split('-');
-    const y = Number(ys);
-    const m = Number(ms);
-    const d = Number(ds);
-    if (!Number.isFinite(y) || !Number.isFinite(m) || !Number.isFinite(d)) return NaN;
-    const target = new Date(y, m - 1, d);
-    target.setHours(0, 0, 0, 0);
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    return Math.round((target.getTime() - today.getTime()) / 86400000);
-  }
-
   const { creditSummary } = data;
   const payCurrency = currencyCode || 'GBP';
 
@@ -1129,7 +1189,7 @@ export default function DashboardScreen() {
     const usedMinor = Math.round(creditSummary.totalUsed * 100);
     const limitMinor = Math.round(creditSummary.totalLimit * 100);
     const nextIso = creditSummary.nextDueDate;
-    const nextDays = nextIso != null ? daysUntil(nextIso) : NaN;
+    const nextDays = nextIso != null ? daysUntilDue(nextIso) : NaN;
     const showNextRow = nextIso != null && Number.isFinite(nextDays);
     const duePhrase =
       nextDays === 0 ? 'today' : nextDays === 1 ? 'tomorrow' : `in ${nextDays} days`;
@@ -1250,11 +1310,7 @@ export default function DashboardScreen() {
           <View ref={whisperRef} collapsable={false}>
             <AIWhisper
               ref={aiWhisperRef}
-              safeToSpend={
-                d.safeToSpendPages?.length
-                  ? d.safeToSpendDisplayTotal
-                  : d.safeToSpend
-              }
+              safeToSpend={heroSafeToSpend}
               totalLocked={d.totalLocked}
               recentTransactions={d.recentTransactions}
               currencySymbol={currencySymbol}
@@ -1265,7 +1321,7 @@ export default function DashboardScreen() {
               goals={goals}
               primaryIntent={d.primaryIntent}
               userId={user?.id}
-              onPress={() => openWeeklyRecap()}
+              onPress={handleWhisperWeeklyRecap}
             />
           </View>
         );
@@ -1288,7 +1344,7 @@ export default function DashboardScreen() {
         return (
           <ReviewTransactionsBtn
             count={pendingReviewCount}
-            onPress={() => setShowSwipeQueue(true)}
+            onPress={handleReviewTransactionsPress}
           />
         );
 
@@ -1350,7 +1406,7 @@ export default function DashboardScreen() {
       case 'habitChange':
         return (
           <HabitChangeCard
-            onOpenDetail={() => router.push('/money-personality' as Href)}
+            onOpenDetail={handleOpenHabitDetail}
           />
         );
 
@@ -1361,10 +1417,7 @@ export default function DashboardScreen() {
             monthlyIncome={d.monthlyIncome}
             goals={goals}
             currencySymbol={currencySymbol}
-            onApply={(limits, rationale) => {
-              setBudgetProposal({ limits, rationale });
-              setBudgetModalVisible(true);
-            }}
+            onApply={handleBudgetRebalanceApply}
           />
         );
 
@@ -1372,7 +1425,7 @@ export default function DashboardScreen() {
         return (
           <SolonFlagsCard
             currencySymbol={currencySymbol}
-            onFlagPress={(payload) => router.push(`/assistant/atlas?solonFlag=${encodeURIComponent(JSON.stringify(payload))}` as Href)}
+            onFlagPress={handleSolonFlagPress}
           />
         );
 
@@ -1398,7 +1451,7 @@ export default function DashboardScreen() {
             currencySymbol={currencySymbol}
             currencyCode={currencyCode}
             summary={d.weeklyBudget}
-            onEditPress={() => setBudgetModalVisible(true)}
+            onEditPress={handleOpenBudgetModal}
           />
         );
 
@@ -1421,10 +1474,19 @@ export default function DashboardScreen() {
           />
         );
 
+      // Skeleton only when a prior session cached data for this user (known
+      // Pro) — free users resolve these fetches to 402/null, and a skeleton
+      // that vanishes reintroduces the layout shift for them.
       case 'cashflow':
+        if (!cashflowFetchResolved && user?.id && cashflowSummaryCache.has(user.id)) {
+          return <AsyncProTileSkeleton title="CASHFLOW" />;
+        }
         return cashflowTileEl;
 
       case 'netWorth':
+        if (!netWorthFetchResolved && user?.id && netWorthCache.has(user.id)) {
+          return <AsyncProTileSkeleton title="NET WORTH" />;
+        }
         return netWorthTileEl;
 
       default:
@@ -1474,21 +1536,17 @@ export default function DashboardScreen() {
             <View ref={heroRef} collapsable={false} style={styles.hero}>
               {/* New Balance Header implementation */}
               <BalanceHeader
-                safeToSpend={
-                  data.safeToSpendPages?.length
-                    ? data.safeToSpendDisplayTotal
-                    : data.safeToSpend
-                }
+                safeToSpend={heroSafeToSpend}
                 walletBalance={data.walletBalance}
                 heroBalanceAmount={data.totalBalance}
                 dailyBudget={dailyBudget}
                 currencyCode={currencyCode}
                 pulseAnim={pulseAnim}
-                onEditWallet={() => setWalletModalVisible(true)}
+                onEditWallet={handleEditWallet}
                 yesterdaySafeToSpend={data.yesterdaySafeToSpend}
                 isStretchMode={data.isStretchMode}
                 stretchHorizonDays={data.stretchHorizonDays}
-                safeToSpendPages={data.safeToSpendPages}
+                safeToSpendPages={safeToSpendPages}
                 loggingStreak={loggingStreak}
               />
 
@@ -1693,10 +1751,10 @@ export default function DashboardScreen() {
                   screen (Feature I). */}
               <View style={[styles.card, styles.cardHalf, { padding: 0, overflow: 'hidden' }]}>
                 <SubscriptionCarousel
-                  key={`sub-carousel-${subRefreshKey}`}
                   currencySymbol={currencySymbol || '$'}
                   currencyCode={currencyCode || 'USD'}
                   onUpdate={refetch}
+                  refetchToken={subRefetchToken}
                   compact={true}
                 />
                 <Pressable
@@ -1716,7 +1774,7 @@ export default function DashboardScreen() {
 
               {/* Money Profile — compact entry to the full archetype / baselines
                   / drift screen (replaces the old full-width card). */}
-              <MoneyProfileTile onPress={() => router.push('/money-personality' as Href)} />
+              <MoneyProfileTile onPress={handleOpenMoneyProfile} />
             </View>
 
 
@@ -1952,7 +2010,7 @@ export default function DashboardScreen() {
               }
               // Bump the carousel's remount key so the freshly-written
               // subscriptions row is reflected immediately.
-              setSubRefreshKey(k => k + 1);
+              setSubRefetchToken(k => k + 1);
               refetch();
             }}
           />

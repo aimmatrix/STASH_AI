@@ -42,7 +42,7 @@ function weekRangeLabel(startISO?: string, endISO?: string): string | null {
     }
 }
 
-export function CategoryBudgetProgress({ budgets, currencySymbol, currencyCode, summary, onEditPress }: CategoryBudgetProgressProps) {
+export const CategoryBudgetProgress = React.memo(function CategoryBudgetProgress({ budgets, currencySymbol, currencyCode, summary, onEditPress }: CategoryBudgetProgressProps) {
     // No budgets yet: don't vanish — EditBudgetModal is only reachable from
     // this card, so without a CTA a new user has no way to create a budget.
     if (!budgets || budgets.length === 0) {
@@ -188,7 +188,7 @@ export function CategoryBudgetProgress({ budgets, currencySymbol, currencyCode, 
             </ScrollView>
         </View>
     );
-}
+});
 
 const styles = StyleSheet.create({
     container: {

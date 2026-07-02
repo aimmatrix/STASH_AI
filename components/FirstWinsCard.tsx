@@ -18,7 +18,7 @@ import { router } from 'expo-router';
 import * as Haptics from 'expo-haptics';
 import { useFocusEffect } from '@react-navigation/native';
 import { Check, ChevronDown, ChevronRight, ChevronUp, MessageCircle, Plus } from 'lucide-react-native';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { Text } from './Text';
 import { Pressable } from './Pressable';
@@ -54,7 +54,7 @@ interface Props {
     onLogExpense: () => void;
 }
 
-export function FirstWinsCard({ userId, hasLoggedExpense, onLogExpense }: Props) {
+export const FirstWinsCard = React.memo(function FirstWinsCard({ userId, hasLoggedExpense, onLogExpense }: Props) {
     const [ready, setReady] = useState(false);
     const [show, setShow] = useState(false);
     const [readDone, setReadDone] = useState(false);
@@ -218,7 +218,7 @@ export function FirstWinsCard({ userId, hasLoggedExpense, onLogExpense }: Props)
             )}
         </View>
     );
-}
+});
 
 function WinRow({
     done,

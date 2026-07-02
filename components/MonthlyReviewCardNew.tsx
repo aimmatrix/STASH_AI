@@ -67,7 +67,7 @@ interface MonthlyReviewCardProps {
 
 // Category colors imported from constants/Categories.ts
 
-export function MonthlyReviewCardNew({
+export const MonthlyReviewCardNew = React.memo(function MonthlyReviewCardNew({
     monthlyIncome,
     totalSpentThisMonth,
     netSavings,
@@ -342,7 +342,7 @@ export function MonthlyReviewCardNew({
             )}
         </View>
     );
-}
+});
 
 const styles = StyleSheet.create({
     card: {

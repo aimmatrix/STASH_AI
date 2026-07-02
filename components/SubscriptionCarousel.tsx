@@ -53,6 +53,8 @@ interface SubscriptionCarouselProps {
     currencyCode: string;
     onUpdate?: () => void;
     compact?: boolean;
+    /** Increment to refresh subscription data without remounting the carousel. */
+    refetchToken?: number;
 }
 
 const CATEGORY_ICONS: Record<string, React.ComponentType<any>> = {
@@ -201,7 +203,7 @@ const SubRow = React.memo(function SubRow({
     );
 });
 
-function SubscriptionCarouselBase({ currencySymbol, currencyCode, onUpdate, compact = false }: SubscriptionCarouselProps) {
+function SubscriptionCarouselBase({ currencySymbol, currencyCode, onUpdate, compact = false, refetchToken }: SubscriptionCarouselProps) {
     const [subscriptions, setSubscriptions] = useState<Subscription[]>([]);
     const [loading, setLoading] = useState(true);
     const [modalVisible, setModalVisible] = useState(false);
@@ -276,6 +278,11 @@ function SubscriptionCarouselBase({ currencySymbol, currencyCode, onUpdate, comp
     useEffect(() => {
         fetchSubscriptions();
     }, [fetchSubscriptions]);
+
+    useEffect(() => {
+        if (refetchToken == null || refetchToken === 0) return;
+        fetchSubscriptions();
+    }, [refetchToken, fetchSubscriptions]);
 
     useEffect(() => {
         return subscribeToSubscriptionChanges(() => {

@@ -16,7 +16,7 @@ interface Props {
     onPress: () => void;
 }
 
-export function MoneyProfileTile({ onPress }: Props) {
+export const MoneyProfileTile = React.memo(function MoneyProfileTile({ onPress }: Props) {
     const { viewerIsPro } = useProStatus();
     const [archetype, setArchetype] = useState<string | null>(null);
     const mounted = useRef(true);
@@ -60,7 +60,7 @@ export function MoneyProfileTile({ onPress }: Props) {
             <Text style={styles.tapHint}>Tap to view</Text>
         </Pressable>
     );
-}
+});
 
 const styles = StyleSheet.create({
     tile: { backgroundColor: '#1F2937', borderRadius: 16, padding: 20, width: '47%', minHeight: 150 },

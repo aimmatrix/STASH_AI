@@ -1,5 +1,5 @@
 import { Scale, X } from 'lucide-react-native';
-import { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import { Text } from './Text';
 import { useFocusEffect } from '@react-navigation/native';
@@ -54,7 +54,7 @@ const SEVERITY_STYLES: Record<
     },
 };
 
-export const SolonFlagsCard = ({ currencySymbol = '£', onFlagPress }: SolonFlagsCardProps) => {
+export const SolonFlagsCard = React.memo(function SolonFlagsCard({ currencySymbol = '£', onFlagPress }: SolonFlagsCardProps) {
     const { user } = useAuth();
     const [flags, setFlags] = useState<SolonFlagRow[]>([]);
 
@@ -219,7 +219,7 @@ export const SolonFlagsCard = ({ currencySymbol = '£', onFlagPress }: SolonFlag
             </View>
         </View>
     );
-};
+});
 
 const styles = StyleSheet.create({
     container: {

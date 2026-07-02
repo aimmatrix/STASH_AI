@@ -39,7 +39,7 @@ interface Props {
     onApply: (proposedLimits: Record<string, number>, rationale: string) => void;
 }
 
-export function BudgetRebalanceCard({ currentBudgets, monthlyIncome, goals, currencySymbol, onApply }: Props) {
+export const BudgetRebalanceCard = React.memo(function BudgetRebalanceCard({ currentBudgets, monthlyIncome, goals, currencySymbol, onApply }: Props) {
     const { user } = useAuth();
     const { viewerIsPro } = useProStatus();
     const [proposal, setProposal] = useState<RestructureProposal | null>(null);
@@ -173,7 +173,7 @@ export function BudgetRebalanceCard({ currentBudgets, monthlyIncome, goals, curr
             </Pressable>
         </View>
     );
-}
+});
 
 const styles = StyleSheet.create({
     card: {
