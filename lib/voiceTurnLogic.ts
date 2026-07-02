@@ -6,6 +6,9 @@
 // stack. solonCall.ts re-exports everything here for the screen + existing
 // import sites.
 
+import { getVoiceString } from './voice/voiceStrings';
+import type { LanguageCode } from '../constants/i18n/languages';
+
 export type ChatTurn = { role: 'user' | 'model'; parts: { text: string }[] };
 
 export type VoiceErrorKind = 'pro' | 'auth' | 'budget' | 'rate' | 'server' | 'mic' | 'transient';
@@ -30,6 +33,9 @@ export function isBlankTranscript(t: string | null | undefined): boolean {
     return !/[\p{L}\p{N}]/u.test(t);
 }
 
+/** Rolling history window: 24 turns = 12 user/model exchanges. */
+export const MAX_HISTORY_TURNS = 24;
+
 /**
  * Returns a NEW history array with `{ role, parts: [{ text }] }` appended, then
  * trimmed to the LAST `maxTurns` items. If trimming leaves a leading 'model'
@@ -41,7 +47,7 @@ export function appendTurn(
     history: ChatTurn[],
     role: 'user' | 'model',
     text: string,
-    maxTurns = 12,
+    maxTurns = MAX_HISTORY_TURNS,
 ): ChatTurn[] {
     const next: ChatTurn[] = [...history, { role, parts: [{ text }] }];
 
@@ -149,15 +155,11 @@ export function speakingEnvelope(phase: number, chunkPulse = 0): number {
 }
 
 /**
- * A short, warm one-liner Solon SPEAKS first so the call doesn't open on dead
- * air. Deterministic (no randomness) for testability; personalised by name when
- * we have one.
+ * Opening line Solon speaks when the call connects. Delegates to the localized
+ * voiceStrings table (deterministic for testability).
  */
-export function buildGreeting(opts: { userName?: string | null } = {}): string {
-    const name = (opts.userName ?? '').trim();
-    return name
-        ? `Hey ${name}, it's Solon. What's on your mind?`
-        : `Hey, it's Solon. What's on your mind?`;
+export function buildGreeting(opts: { language?: LanguageCode | string | null } = {}): string {
+    return getVoiceString('greeting', opts.language);
 }
 
 /**

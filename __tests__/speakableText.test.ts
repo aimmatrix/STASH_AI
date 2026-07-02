@@ -135,3 +135,27 @@ describe('makeSpeakable', () => {
             .toBe('That would be about 13 dollars 40 cents in US dollars.');
     });
 });
+
+describe('makeSpeakable — localized currency speech', () => {
+    it('expands £ amounts with German unit words', () => {
+        expect(makeSpeakable('Das sind £20 für dich.', { language: 'de', currencyCode: 'GBP' }))
+            .toBe('Das sind 20 Pfund für dich.');
+    });
+
+    it('expands £ amounts with Spanish unit words', () => {
+        expect(makeSpeakable('Son £12.50 en total.', { language: 'es', currencyCode: 'GBP' }))
+            .toBe('Son 12 libras 50 peniques en total.');
+    });
+
+    it('uses localized minus for negative amounts in Spanish', () => {
+        expect(makeSpeakable('Estás -£5.', { language: 'es' }))
+            .toBe('Estás menos 5 libras.');
+    });
+
+    it('fixes stray cents to localized minor units for a GBP user in German', () => {
+        expect(makeSpeakable('Spare 30 cents am Tag — Safe to Spend ist £84.', {
+            language: 'de',
+            currencyCode: 'GBP',
+        })).toBe('Spare 30 Pence am Tag — Safe to Spend ist 84 Pfund.');
+    });
+});

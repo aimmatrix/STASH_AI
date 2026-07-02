@@ -2,6 +2,7 @@ import {
     appendTurn,
     classifyVoiceError,
     isBlankTranscript,
+    MAX_HISTORY_TURNS,
     type ChatTurn,
 } from '../lib/voiceTurnLogic';
 
@@ -70,6 +71,17 @@ describe('appendTurn', () => {
         const out = appendTurn(start, 'model', 'm1', 3);
         expect(out[0].role).toBe('user');
         expect(out.map((t) => t.parts[0].text)).toEqual(['u1', 'm1']);
+    });
+
+    it('defaults to a 24-turn history window (12 exchanges)', () => {
+        let h: ChatTurn[] = [];
+        for (let i = 0; i < 13; i++) {
+            h = appendTurn(h, 'user', `u${i}`);
+            h = appendTurn(h, 'model', `m${i}`);
+        }
+        expect(h).toHaveLength(MAX_HISTORY_TURNS);
+        expect(h[0]!.parts[0]!.text).toBe('u1');
+        expect(h[h.length - 1]!.parts[0]!.text).toBe('m12');
     });
 
     it('never mutates the input array', () => {

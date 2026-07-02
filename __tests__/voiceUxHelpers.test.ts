@@ -160,13 +160,11 @@ describe('speakingEnvelope', () => {
 });
 
 describe('buildGreeting', () => {
-  it('personalises with a name', () => {
-    expect(buildGreeting({ userName: 'Sam' })).toBe("Hey Sam, it's Solon. What's on your mind?");
+  it('returns the localized English greeting by default', () => {
+    expect(buildGreeting()).toBe('Solon here. What are you thinking of buying?');
   });
-  it('falls back cleanly with no name', () => {
-    expect(buildGreeting()).toBe("Hey, it's Solon. What's on your mind?");
-    expect(buildGreeting({ userName: '   ' })).toBe("Hey, it's Solon. What's on your mind?");
-    expect(buildGreeting({ userName: null })).toBe("Hey, it's Solon. What's on your mind?");
+  it('returns German copy when requested', () => {
+    expect(buildGreeting({ language: 'de' })).toBe('Solon hier. Was willst du kaufen?');
   });
 });
 

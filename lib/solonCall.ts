@@ -75,6 +75,9 @@ const BARGE_IN_THRESHOLD_DB = -42;
 // Wall-clock cap on the model turn so a hung request can't freeze the call.
 const ATLAS_TIMEOUT_MS = 20_000;
 
+/** Delay before speaking a thinking filler during a slow brain turn. */
+export const THINKING_FILLER_DELAY_MS = 2_500;
+
 const METERED_PRESET: Audio.RecordingOptions = {
     ...Audio.RecordingOptionsPresets.HIGH_QUALITY,
     isMeteringEnabled: true,

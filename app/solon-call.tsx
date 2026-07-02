@@ -49,7 +49,10 @@ import {
     startListening,
     stopBargeInListen,
     transcribeTurn,
+    THINKING_FILLER_DELAY_MS,
 } from '../lib/solonCall';
+import { resolveLanguage } from '../lib/languageService';
+import { DEFAULT_LANGUAGE, type LanguageCode } from '../constants/i18n/languages';
 import {
     appendRevealedChunk,
     mapStateToHaptic,
@@ -63,6 +66,7 @@ import {
     subscribeVoicePlaybackEnd,
 } from '../lib/voice/tts';
 import { makeSpeakable } from '../lib/voice/speakableText';
+import { getVoiceString } from '../lib/voice/voiceStrings';
 
 const MAX_CONSECUTIVE_ERRORS = 3;
 const RETRY_BACKOFF_MS = 800;
@@ -123,6 +127,11 @@ export default function SolonCall() {
     // Orb speaking-envelope phase + decaying per-chunk pulse.
     const speakingPhaseRef = useRef(0);
     const chunkPulseRef = useRef(0);
+    const languageRef = useRef<LanguageCode>(DEFAULT_LANGUAGE);
+    const noSpeechCountRef = useRef(0);
+    const fillerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const fillerSpokenThisTurnRef = useRef(false);
+    const fillerPromiseRef = useRef<Promise<void> | null>(null);
 
     // Single-recorder discipline: only ONE listen (foreground or barge-in) may
     // be active at a time. `listenGuardRef` prevents the playback-end listener
@@ -140,6 +149,14 @@ export default function SolonCall() {
     // the others without a declaration-order problem.
     const beginListeningRef = useRef<() => void>(() => {});
     const processTurnRef = useRef<(uri: string, durationMs: number) => Promise<void>>(async () => {});
+    const speakTextRef = useRef<(text: string, opts?: SpeakTextOpts) => Promise<void>>(async () => {});
+
+    type SpeakTextOpts = {
+        isGreeting?: boolean;
+        /** Filler / still-there prompts — no turn tally or caption card. */
+        isPrompt?: boolean;
+        resumeListeningOnEnd?: boolean;
+    };
 
     // Tear down whatever playback-end subscription is currently armed.
     const clearPlaybackEndSub = useCallback(() => {
@@ -242,12 +259,25 @@ export default function SolonCall() {
             onSilence: (uri, durationMs) => {
                 listenGuardRef.current = false;
                 if (!activeRef.current) return;
+                noSpeechCountRef.current = 0;
                 void processTurnRef.current(uri, durationMs);
             },
             onNoSpeech: () => {
-                // Silence with no speech detected — just loop back into listening.
                 listenGuardRef.current = false;
-                if (activeRef.current && !mutedRef.current) beginListeningRef.current();
+                if (!activeRef.current || mutedRef.current) return;
+                noSpeechCountRef.current += 1;
+                if (noSpeechCountRef.current >= 4) {
+                    void hangUpFatal('Call ended — no response.');
+                    return;
+                }
+                if (noSpeechCountRef.current === 3) {
+                    void speakTextRef.current(
+                        getVoiceString('stillThere', languageRef.current),
+                        { isPrompt: true, resumeListeningOnEnd: true },
+                    );
+                    return;
+                }
+                beginListeningRef.current();
             },
             onError: (err) => {
                 listenGuardRef.current = false;
@@ -257,105 +287,99 @@ export default function SolonCall() {
             listenGuardRef.current = false;
             void handleTurnError(err, () => beginListeningRef.current());
         });
-    }, [handleTurnError]);
+    }, [handleTurnError, hangUpFatal]);
 
-    // Speak Solon's reply, then ALWAYS return to listening when it ends.
-    //
-    // The audio session is set to PlayAndRecord ONCE here, BEFORE playback, and
-    // kept constant for the whole turn (playVoiceTts gets keepRecordingMode so it
-    // never flips it). That single change fixes BOTH reported bugs: (a) the clip
-    // actually finishes → didJustFinish → playback-end → re-listen fires; and
-    // (b) the barge-in mic detector can run during playback. The previous code
-    // flipped the session mid-playback, which interrupted the clip (no
-    // didJustFinish → never re-listened) and thrashed the mic (no interrupt).
-    const speakTurn = useCallback(async (turn: VoiceTurnResult, opts?: { isGreeting?: boolean }) => {
+    const clearFillerTimer = useCallback(() => {
+        if (fillerTimerRef.current) {
+            clearTimeout(fillerTimerRef.current);
+            fillerTimerRef.current = null;
+        }
+    }, []);
+
+    const waitForPlaybackEnd = useCallback((): Promise<void> => {
+        if (!isVoicePlaybackActive()) return Promise.resolve();
+        return new Promise((resolve) => {
+            const unsub = subscribeVoicePlaybackEnd(() => {
+                unsub();
+                resolve();
+            });
+        });
+    }, []);
+
+    // Speak any TTS text (reply, greeting, filler, still-there). Shared playback
+    // path so interrupt handling and audio session setup stay consistent.
+    const speakText = useCallback(async (rawText: string, opts: SpeakTextOpts = {}) => {
         if (!activeRef.current) return;
 
-        const isGreeting = opts?.isGreeting === true;
-        historyRef.current = turn.history;
-        // The greeting is not a conversational turn — don't record it as one.
-        if (!isGreeting) {
-            setLastTurn(turn);
-            turnCountRef.current += 1;
-            setTurnCount((n) => n + 1);
+        const isGreeting = opts.isGreeting === true;
+        const isPrompt = opts.isPrompt === true;
+        const resumeListening = opts.resumeListeningOnEnd !== false;
+
+        if (!isGreeting && !isPrompt) {
+            consecutiveErrorsRef.current = 0;
         }
-        consecutiveErrorsRef.current = 0;
-        setRevealedText('');          // captions reveal sentence-by-sentence below
+        if (!isPrompt) {
+            setRevealedText('');
+        }
         chunkPulseRef.current = 0;
         setState('speaking');
 
-        // Session set ONCE, BEFORE playback, kept constant all turn. Earpiece
-        // mode keeps the record-capable PlayAndRecord session; speaker mode uses
-        // playback-only, which is the only way expo-av reaches the iOS
-        // loudspeaker (the mic is off during playback anyway, and the next
-        // listen re-asserts the record session itself).
-        // NOTE: we deliberately do NOT bail on mutedRef here. Mute is mic-only —
-        // Solon should still speak his reply through a mute (you just won't be
-        // recorded). Barge-in arming below stays gated on mute (mic off), and the
-        // playback-end re-listen won't grab the mic while muted.
         await setSpeakingAudioSession(speakerRef.current).catch(() => {});
         if (!activeRef.current) return;
 
-        // GUARANTEED return-to-listening: fires exactly once when the clip ends —
-        // whether Solon finishes on his own or the user taps the orb to cut in.
-        // We deliberately do NOT run a mic detector while Solon speaks: expo-av has
-        // no acoustic echo cancellation, so the mic hears Solon's own voice through
-        // the earpiece and self-triggers (the "too sensitive" symptom). Tap-the-orb
-        // is the interrupt; this fresh foreground listen starts only once Solon is
-        // silent, so there's no echo to pick up.
         clearPlaybackEndSub();
-        bargeInArmedRef.current = false;  // no speak-to-interrupt detector (no AEC)
-        let reListened = false;
-        const reListen = () => {
-            if (reListened) return;
-            reListened = true;
+        bargeInArmedRef.current = false;
+        let ended = false;
+        const onEnd = () => {
+            if (ended) return;
+            ended = true;
             clearPlaybackEndSub();
             bargeInArmedRef.current = false;
             void stopBargeInListen()
                 .catch(() => {})
                 .finally(() => {
                     if (!activeRef.current) return;
-                    if (mutedRef.current) {
-                        // Mic muted: Solon finished but we won't capture. Drop to a
-                        // muted-idle (leave "Speaking…"); unmute resumes the mic.
-                        setState('listening');
+                    if (resumeListening) {
+                        if (mutedRef.current) {
+                            setState('listening');
+                            return;
+                        }
+                        beginListeningRef.current();
                         return;
                     }
-                    beginListeningRef.current();
+                    if (pendingTranscriptRef.current != null) {
+                        setState('processing');
+                    }
                 });
         };
-        playbackEndUnsubRef.current = subscribeVoicePlaybackEnd(reListen);
+        playbackEndUnsubRef.current = subscribeVoicePlaybackEnd(onEnd);
+
+        const onChunkStart = isPrompt
+            ? undefined
+            : onSolonChunkStart;
 
         try {
-            // keepRecordingMode → playVoiceTtsChunked does NOT flip the session
-            // to playback-only (which previously killed the detector + interrupted
-            // playback). Synthesizes + plays sentence-by-sentence with prefetch so
-            // first audio lands after the FIRST sentence (~1s) instead of after the
-            // whole reply; onChunkStart reveals each caption + pulses the orb.
-            // Resolves once chunk 0 STARTS; the rest streams while barge-in is armed.
-            // makeSpeakable expands currency notation ("£1,234.56" → "1,234 pounds
-            // 56 pence") and fixes region-wrong "cents" wording so the TTS can't
-            // misread amounts; captions reveal the same speakable text.
-            await playVoiceTtsChunked(makeSpeakable(turn.transcript_out, ctxRef.current?.currency_code), {
-                keepRecordingMode: true,
-                onChunkStart: onSolonChunkStart,
-            });
+            await playVoiceTtsChunked(
+                makeSpeakable(rawText, {
+                    language: languageRef.current,
+                    currencyCode: ctxRef.current?.currency_code,
+                }),
+                {
+                    keepRecordingMode: true,
+                    onChunkStart,
+                },
+            );
         } catch (err) {
-            // TTS failure (budget/auth/etc.) shouldn't strand the call mid-turn.
             clearPlaybackEndSub();
             bargeInArmedRef.current = false;
             await stopBargeInListen().catch(() => {});
-            // Muted: we won't retry/re-listen now (unmute recovers), so drop to a
-            // muted-idle — otherwise state stays 'speaking' and the orb keeps
-            // pretending Solon is talking while he's silent and the mic is off.
             if (mutedRef.current) {
                 if (activeRef.current) setState('listening');
                 return;
             }
-            // The opening greeting is best-effort — never hang up over it; just
-            // hand straight to the user.
-            if (isGreeting) {
-                if (activeRef.current) beginListeningRef.current();
+            if (isGreeting || isPrompt) {
+                if (activeRef.current && resumeListening) beginListeningRef.current();
+                else if (activeRef.current) setState('processing');
                 return;
             }
             const e = classifyVoiceError(err);
@@ -371,14 +395,32 @@ export default function SolonCall() {
                 return;
             }
             scheduleReListen(RETRY_BACKOFF_MS);
-            return;
         }
-
-        // No speak-to-interrupt detector. While Solon speaks the mic stays OFF (no
-        // AEC → it would hear Solon and self-trigger). The user cuts in by TAPPING
-        // THE ORB (handleTapInterrupt) → stopVoicePlayback → playback-end → reListen
-        // starts a clean foreground listen. Otherwise Solon finishes and we listen.
     }, [clearPlaybackEndSub, hangUpFatal, onSolonChunkStart, scheduleReListen]);
+
+    useEffect(() => { speakTextRef.current = speakText; }, [speakText]);
+
+    // Speak Solon's reply, then ALWAYS return to listening when it ends.
+    //
+    // The audio session is set to PlayAndRecord ONCE here, BEFORE playback, and
+    // kept constant for the whole turn (playVoiceTts gets keepRecordingMode so it
+    // never flips it). That single change fixes BOTH reported bugs: (a) the clip
+    // actually finishes → didJustFinish → playback-end → re-listen fires; and
+    // (b) the barge-in mic detector can run during playback. The previous code
+    // flipped the session mid-playback, which interrupted the clip (no
+    // didJustFinish → never re-listened) and thrashed the mic (no interrupt).
+    const speakTurn = useCallback(async (turn: VoiceTurnResult, opts?: { isGreeting?: boolean }) => {
+        if (!activeRef.current) return;
+
+        const isGreeting = opts?.isGreeting === true;
+        historyRef.current = turn.history;
+        if (!isGreeting) {
+            setLastTurn(turn);
+            turnCountRef.current += 1;
+            setTurnCount((n) => n + 1);
+        }
+        await speakText(turn.transcript_out, { isGreeting, resumeListeningOnEnd: true });
+    }, [speakText]);
 
     // Run one turn: STT (once) → context-aware Solon → reply, then speak it. A
     // transient BRAIN failure retries the brain with the SAME transcript (no
@@ -423,30 +465,53 @@ export default function SolonCall() {
         if (!activeRef.current) return;
 
         if (isBlankTranscript(transcript)) {
-            // Blank / punctuation-only transcript — NOT an error. Re-listen
-            // without bumping the error counter.
             beginListeningRef.current();
             return;
         }
         pendingTranscriptRef.current = transcript;
+        noSpeechCountRef.current = 0;
 
         // ── Brain phase (retryable with the cached transcript) ──────────────
         const runBrain = async () => {
             const cached = pendingTranscriptRef.current;
             if (!activeRef.current || !ctxRef.current || cached == null) return;
             setState('processing');
+            fillerSpokenThisTurnRef.current = false;
+            fillerPromiseRef.current = null;
+            clearFillerTimer();
+            fillerTimerRef.current = setTimeout(() => {
+                fillerTimerRef.current = null;
+                if (!activeRef.current || fillerSpokenThisTurnRef.current || pendingTranscriptRef.current == null) return;
+                fillerSpokenThisTurnRef.current = true;
+                // Capture the playback promise SYNCHRONOUSLY: isVoicePlaybackActive()
+                // stays false during the filler's pre-playback network window, so a
+                // reply landing in that window would otherwise race the filler on the
+                // global chunk session and one of them gets cancelled (possibly the
+                // real reply, parking the call in 'speaking').
+                fillerPromiseRef.current = speakTextRef.current(
+                    getVoiceString('thinkingFiller', languageRef.current),
+                    { isPrompt: true, resumeListeningOnEnd: false },
+                ).catch(() => {}).finally(() => { fillerPromiseRef.current = null; });
+            }, THINKING_FILLER_DELAY_MS);
             try {
                 const turn = await brainTurn(cached, historyRef.current, ctxRef.current);
+                clearFillerTimer();
                 if (!activeRef.current) return;
                 pendingTranscriptRef.current = null;
+                if (fillerPromiseRef.current) await fillerPromiseRef.current;
+                await waitForPlaybackEnd();
                 await speakTurn(turn);
             } catch (err) {
-                // Retry the BRAIN only — keep the transcript, no second STT.
+                clearFillerTimer();
+                // Don't let the error path re-open the mic while the filler is still
+                // audible (no AEC — Solon would hear himself).
+                if (fillerPromiseRef.current) await fillerPromiseRef.current;
+                await waitForPlaybackEnd();
                 await handleTurnError(err, () => { void runBrain(); });
             }
         };
         await runBrain();
-    }, [clearPlaybackEndSub, clearRetryTimer, disarmBargeIn, speakTurn, handleTurnError]);
+    }, [clearFillerTimer, clearPlaybackEndSub, clearRetryTimer, disarmBargeIn, speakTurn, handleTurnError, waitForPlaybackEnd]);
 
     // Keep the refs pointed at the latest callbacks.
     useEffect(() => { beginListeningRef.current = beginListening; }, [beginListening]);
@@ -484,9 +549,21 @@ export default function SolonCall() {
             }
         })();
 
-        // The USER talks first: open straight into listening (no Solon greeting),
-        // so you start the conversation when you're ready.
-        beginListeningRef.current();
+        // Solon speaks first so the call doesn't open on dead air, then listens.
+        // Language + context build run concurrently — neither blocks the other.
+        void (async () => {
+            try {
+                const lang = await resolveLanguage();
+                languageRef.current = lang.code;
+            } catch {
+                languageRef.current = DEFAULT_LANGUAGE;
+            }
+            if (!activeRef.current) return;
+            await speakTextRef.current(
+                getVoiceString('greeting', languageRef.current),
+                { isGreeting: true, resumeListeningOnEnd: true },
+            );
+        })();
 
         return () => {
             activeRef.current = false;
@@ -495,6 +572,10 @@ export default function SolonCall() {
             if (retryTimerRef.current) {
                 clearTimeout(retryTimerRef.current);
                 retryTimerRef.current = null;
+            }
+            if (fillerTimerRef.current) {
+                clearTimeout(fillerTimerRef.current);
+                fillerTimerRef.current = null;
             }
             if (playbackEndUnsubRef.current) {
                 playbackEndUnsubRef.current();
