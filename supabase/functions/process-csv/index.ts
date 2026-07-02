@@ -97,6 +97,10 @@ Raw Data: ${JSON.stringify(rawCsvData.slice(0, 50))}`;
         temperature: 0.1,
         maxOutputTokens: 8192,
         responseMimeType: 'application/json',
+        // gemini-2.5-flash otherwise burns its default THINKING budget in output
+        // tokens and can truncate large JSON arrays (MAX_TOKENS) — same gotcha as
+        // gemini-proxy's monthly_audit/atlas_chat.
+        ...({ thinkingConfig: { thinkingBudget: 0 } } as any),
       },
     });
 
