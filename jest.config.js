@@ -12,4 +12,8 @@ module.exports = {
   transformIgnorePatterns: [
     'node_modules/(?!((jest-)?react-native|@react-native(-community)?)|expo(nent)?|@expo(nent)?/.*|@expo-google-fonts/.*|react-navigation|@react-navigation/.*|@unimodules/.*|unimodules|sentry-expo|native-base|react-native-svg)',
   ],
+  // Babel deep-import rewrite for lucide-react-native — keep jest.mock('lucide-react-native') working.
+  moduleNameMapper: {
+    '^lucide-react-native/dist/esm/icons/.+$': 'lucide-react-native',
+  },
 };

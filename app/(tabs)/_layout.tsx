@@ -6,6 +6,8 @@ import { useTranslation } from '../../context/LanguageContext';
 import { usePendingFriendRequestCount } from '../../hooks/usePendingFriendRequestCount';
 import { useUnreadChatGroupCount } from '../../hooks/useUnreadChatGroupCount';
 
+const renderHeader = () => <Header />;
+
 export default function TabLayout() {
   const { count: pendingFriendRequests } = usePendingFriendRequestCount();
   const { count: unreadChatGroups } = useUnreadChatGroupCount();
@@ -13,7 +15,7 @@ export default function TabLayout() {
   return (
     <Tabs
       screenOptions={{
-        header: () => <Header />,
+        header: renderHeader,
         headerShown: true,
         tabBarStyle: {
           backgroundColor: '#111827',

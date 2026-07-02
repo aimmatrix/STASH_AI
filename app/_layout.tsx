@@ -504,7 +504,8 @@ function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
     let sub: { remove: () => void } | null = null;
 
     try {
-      // Cold-start: app was killed when user tapped the notification
+      // Cold-start: app was killed when user tapped the notification.
+      // Single pickup feeds both action-based and type-based handlers below.
       Notifications.getLastNotificationResponseAsync().then((response) => {
         if (!response) return;
         const ageMs = Date.now() - response.notification.date * 1000;
@@ -516,6 +517,9 @@ function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
           navigateToScanExpenses();
         } else if (data?.action === 'rate_app') {
           void openReviewFlow();
+        } else if (!data?.action) {
+          // Typed `data.type` notifications (push, sent from edge functions).
+          handleTypedNotificationTap(data);
         }
       }).catch(() => {});
     } catch {
@@ -544,23 +548,6 @@ function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
       });
     } catch {
       // Listener registration failed — app continues without cold-start notification handling.
-    }
-
-    // Cold-start path for typed `data.type` notifications. The action-based check
-    // above only catches `action: 'quick_expense'`; type-based payloads from
-    // edge functions (e.g. card_due, large_transaction) need their own pickup.
-    try {
-      Notifications.getLastNotificationResponseAsync().then((response) => {
-        if (!response) return;
-        const ageMs = Date.now() - response.notification.date * 1000;
-        if (ageMs > 30000) return;
-        const data = response.notification.request.content.data;
-        // Skip the action-based handling already done above.
-        if (data?.action) return;
-        handleTypedNotificationTap(data);
-      }).catch(() => {});
-    } catch {
-      // TurboModule bridge not ready — typed notification will not deep-link on this cold start.
     }
 
     // FIX (BUG-26-9): pick up Siri-Shortcut deep-link flag set by the
