@@ -1,7 +1,8 @@
 // supabase/functions/whisper-stt/index.ts
 // Pro-only Whisper STT proxy — OpenAI key stays server-side.
 
-import { AuthError, authErrorResponse, requireProUser } from '../_shared/auth.ts';
+import { AuthError, authErrorResponse, requireProOrActiveSolonCall, requireSolonVoiceAccess } from '../_shared/auth.ts';
+import { assertVoiceUsageAllowed, recordVoiceUsage } from '../_shared/voiceUsage.ts';
 
 const ALLOWED_ORIGINS = [
   'https://stashai.app',
@@ -42,15 +43,25 @@ Deno.serve(async (req: Request) => {
     const apiKey = Deno.env.get('OPENAI_API_KEY');
     if (!apiKey) return json({ error: 'OPENAI_API_KEY not configured on server' }, 500, req);
 
-    await requireProUser(req);
-
     if (req.method !== 'POST') return json({ error: 'Method not allowed' }, 405, req);
 
     const body = (await req.json()) as {
       audio_base64?: string;
       mime_type?: string;
       duration_ms?: number;
+      voice_call?: boolean;
     };
+
+    let authCtx;
+    if (body.voice_call === true) {
+      authCtx = await requireSolonVoiceAccess(req);
+    } else {
+      // Neither push-to-talk dictation nor a Solon call currently set
+      // voice_call:true (see requireProOrActiveSolonCall's doc comment), so
+      // this is the path every real request takes today. Falls back to the
+      // free Solon call grant instead of hard-requiring Pro.
+      authCtx = await requireProOrActiveSolonCall(req);
+    }
 
     const b64 = body.audio_base64;
     if (!b64 || typeof b64 !== 'string') {
@@ -61,6 +72,8 @@ Deno.serve(async (req: Request) => {
     if (!Number.isFinite(durationMs) || durationMs < 0 || durationMs > MAX_DURATION_MS) {
       return json({ error: 'Invalid duration_ms' }, 400, req);
     }
+
+    await assertVoiceUsageAllowed(authCtx.serviceClient, authCtx.user.id, { sttMs: durationMs });
 
     let bytes: Uint8Array;
     try {
@@ -101,6 +114,8 @@ Deno.serve(async (req: Request) => {
     } catch {
       text = trText.trim();
     }
+
+    await recordVoiceUsage(authCtx.serviceClient, authCtx.user.id, { sttMs: durationMs });
 
     return json({ text }, 200, req);
   } catch (e: unknown) {

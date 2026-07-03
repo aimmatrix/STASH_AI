@@ -45,7 +45,7 @@ import { FirstRunTutorial } from '../../components/FirstRunTutorial';
 import { FirstWinsCard } from '../../components/FirstWinsCard';
 import { CoachMarks, type CoachStep } from '../../components/CoachMarks';
 import { translateUiString } from '../../lib/i18n/translationStore';
-import { buildWhatsNewSlides, FeatureTourModal, type FeatureTourCloseReason, type TourSlide } from '../../components/FeatureTourModal';
+import { buildWhatsNew208Slides, buildWhatsNewSlides, FeatureTourModal, type FeatureTourCloseReason, type TourSlide } from '../../components/FeatureTourModal';
 import { CreditCardDashboardCard } from '../../components/CreditCardDashboardCard';
 import HomeSkeleton from '../../components/skeletons/HomeSkeleton';
 import { Skeleton } from '../../components/Skeleton';
@@ -88,6 +88,7 @@ import { getFunctionsErrorInfo } from '../../lib/functionsErrorInfo';
 import { Analytics, track } from '../../lib/analytics';
 import { getLoggingStreak } from '../../lib/loggingStreak';
 import { markTourSeen, resolvePendingTour, type FeatureTourMode } from '../../lib/featureTour';
+import { isSolonFreeCallEligible } from '../../lib/solonFreeCall';
 import { currentAppVersion, isWhatsNewDue, markWhatsNewSeen } from '../../lib/whatsNew';
 import { formatBalance, syncBankConnections } from '../../lib/banking/trueLayer';
 import { clearImportHistoryOpenRequest, subscribeToImportHistoryRequests } from '../../lib/dashboardEvents';
@@ -309,6 +310,7 @@ export default function DashboardScreen() {
   const [notifPromptVisible, setNotifPromptVisible] = useState(false);
   // Feature tour (welcome / what's-new) — once per tour version (lib/featureTour.ts).
   const [tourMode, setTourMode] = useState<FeatureTourMode | null>(null);
+  const [tourSlides, setTourSlides] = useState<TourSlide[] | null>(null);
   const tourVisibleRef = useRef(false);
   // Tour resolved while the basics DashboardTutorial is still unseen — parked
   // here and launched from the tutorial's onDone so the two never stack.
@@ -464,11 +466,17 @@ export default function DashboardScreen() {
           // per-version deck doesn't immediately stack on top of it (the user
           // is catching up on everything via this deck anyway).
           void markWhatsNewSeen();
+          const includeFreeCall = await isSolonFreeCallEligible().catch(() => false);
+          if (cancelled) return;
+          const slides = mode === 'whatsnew'
+            ? buildWhatsNew208Slides({ includeFreeCall })
+            : null;
           setTimeout(() => {
             if (cancelled) return;
             tourVisibleRef.current = true;
+            setTourSlides(slides);
             setTourMode(mode);
-            track('feature_tour_shown', { mode });
+            Analytics.featureTourShown({ mode });
           }, 900);
           return;
         }
@@ -477,7 +485,9 @@ export default function DashboardScreen() {
         if (whatsNewVisibleRef.current) return; // already up — don't re-fire/re-track
         if (!(await isWhatsNewDue()) || cancelled) return;
         const version = currentAppVersion();
-        const slides = buildWhatsNewSlides(version);
+        const includeFreeCall = await isSolonFreeCallEligible().catch(() => false);
+        if (cancelled) return;
+        const slides = buildWhatsNewSlides(version, { includeFreeCall });
         // A deck with only the intro slide has nothing to show — stamp + skip.
         if (slides.length <= 1) {
           void markWhatsNewSeen();
@@ -487,7 +497,7 @@ export default function DashboardScreen() {
           if (cancelled) return;
           whatsNewVisibleRef.current = true;
           setWhatsNewSlides(slides);
-          track('whats_new_shown', { version });
+          Analytics.whatsNewShown({ version });
         }, 900);
       } catch {
         // Never block the dashboard on tour resolution.
@@ -506,9 +516,15 @@ export default function DashboardScreen() {
   const handleTourClose = useCallback((reason: FeatureTourCloseReason, meta?: { slideId?: string; route?: string }) => {
     tourVisibleRef.current = false;
     setTourMode(null);
+    setTourSlides(null);
     void markTourSeen(user?.id, reason === 'skipped' ? 'dismissed' : 'acted');
-    track('feature_tour_closed', { reason, slide_id: meta?.slideId ?? null, route: meta?.route ?? null });
-  }, [user?.id]);
+    Analytics.featureTourClosed({
+      reason,
+      slide_id: meta?.slideId ?? null,
+      route: meta?.route ?? null,
+      mode: tourMode,
+    });
+  }, [user?.id, tourMode]);
 
   const handleWhatsNewClose = useCallback((reason: FeatureTourCloseReason, meta?: { slideId?: string; route?: string }) => {
     whatsNewVisibleRef.current = false;
@@ -516,7 +532,12 @@ export default function DashboardScreen() {
     // Always stamp the current version seen — this deck shouldn't reappear
     // until the next update, whether they finished it, skipped, or tapped in.
     void markWhatsNewSeen();
-    track('whats_new_closed', { reason, version: currentAppVersion(), slide_id: meta?.slideId ?? null, route: meta?.route ?? null });
+    Analytics.whatsNewClosed({
+      reason,
+      version: currentAppVersion(),
+      slide_id: meta?.slideId ?? null,
+      route: meta?.route ?? null,
+    });
   }, []);
 
   // Show the notification permission pre-prompt once, a few seconds after
@@ -1972,6 +1993,7 @@ export default function DashboardScreen() {
             <FeatureTourModal
               visible
               mode={tourMode}
+              slides={tourSlides ?? undefined}
               taxRoute={regionResolved && isUk ? '/uk-tax' : '/region-tax'}
               onClose={handleTourClose}
             />

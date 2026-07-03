@@ -1,7 +1,7 @@
 import { router, useLocalSearchParams } from 'expo-router';
 import * as Haptics from 'expo-haptics';
 import { Check, CheckCheck, ChevronRight, MessageCircle, Phone } from 'lucide-react-native';
-import { memo, useCallback, useEffect, useMemo, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, FlatList, StyleSheet, TouchableOpacity, View } from 'react-native';
 import { Text } from '../../components/Text';
 import { useGoals } from '../../hooks/useGoals';
@@ -15,6 +15,7 @@ import { useChatListTyping } from '../../hooks/useChatListTyping';
 import { useAuth } from '../../context/AuthContext';
 import { supabase } from '../../lib/supabase';
 import { canUseSolonCall } from '../../lib/subscription';
+import { isSolonFreeCallEligible } from '../../lib/solonFreeCall';
 import { ProPaywallModal } from '../../components/ProPaywallModal';
 import { Analytics } from '../../lib/analytics';
 import { translateUiString } from '../../lib/i18n/translationStore';
@@ -75,13 +76,21 @@ function StatusIndicator({ status }: { status: ChatStatus }) {
 // proactive nudge still pulls the user in, without re-introducing two strangers.
 const CoachCard = memo(function CoachCard({
     hasUnread,
+    showFreeCallOffer,
     onMessage,
     onCall,
 }: {
     hasUnread: boolean;
+    showFreeCallOffer: boolean;
     onMessage: () => void;
     onCall: () => void;
 }) {
+    const subtitle = hasUnread
+        ? translateUiString('Your coach has a new message for you')
+        : showFreeCallOffer
+            ? translateUiString('Try a free call with Solon — ask before you splurge')
+            : translateUiString('Your AI money team — ask anything, or get a call');
+
     return (
         <View style={styles.coachCard}>
             <View style={styles.coachHeader}>
@@ -96,9 +105,7 @@ const CoachCard = memo(function CoachCard({
                         {translateUiString('Your Coach')}
                     </Text>
                     <Text style={styles.coachSubtitle} numberOfLines={2}>
-                        {hasUnread
-                            ? translateUiString('Your coach has a new message for you')
-                            : translateUiString('Your AI money team — ask anything, or get a call')}
+                        {subtitle}
                     </Text>
                 </View>
                 {hasUnread ? <View style={styles.coachUnreadDot} /> : null}
@@ -118,11 +125,22 @@ const CoachCard = memo(function CoachCard({
                     activeOpacity={0.85}
                     onPress={onCall}
                     accessibilityRole="button"
-                    accessibilityLabel={translateUiString('Call your coach')}
-                    style={[styles.coachBtn, styles.coachBtnSecondary]}
+                    accessibilityLabel={
+                        showFreeCallOffer
+                            ? translateUiString('Call your coach — 1 free call available')
+                            : translateUiString('Call your coach')
+                    }
+                    style={[styles.coachBtn, styles.coachBtnSecondary, showFreeCallOffer && styles.coachBtnWithBadge]}
                 >
                     <Phone size={18} color={COLORS.emerald} strokeWidth={2.5} />
                     <Text style={styles.coachBtnSecondaryText}>{translateUiString('Call')}</Text>
+                    {showFreeCallOffer ? (
+                        <View style={styles.freeCallBadge}>
+                            <Text style={styles.freeCallBadgeText} numberOfLines={1}>
+                                {translateUiString('1 free call')}
+                            </Text>
+                        </View>
+                    ) : null}
                 </TouchableOpacity>
             </View>
         </View>
@@ -270,6 +288,8 @@ export default function ChatList() {
     const params = useLocalSearchParams<{ solonImpulse?: string; solonFlag?: string }>();
     const { user } = useAuth();
     const [paywallVisible, setPaywallVisible] = useState(false);
+    const [showFreeCallOffer, setShowFreeCallOffer] = useState(false);
+    const freeCallBadgeShownRef = useRef(false);
 
     // Forward legacy deep-links that used to land on the Atlas chat directly.
     useEffect(() => {
@@ -296,6 +316,24 @@ export default function ChatList() {
     const coachHasUnread =
         assistants.atlas.status === 'new_message' || assistants.solon.status === 'new_message';
 
+    // Growth plan #7 — surface the one free Solon call on the Coach card for
+    // eligible free users. Re-check on mount so a spent call clears the badge.
+    useEffect(() => {
+        let cancelled = false;
+        (async () => {
+            try {
+                const eligible = await isSolonFreeCallEligible();
+                if (cancelled) return;
+                setShowFreeCallOffer(eligible);
+                if (eligible && !freeCallBadgeShownRef.current) {
+                    freeCallBadgeShownRef.current = true;
+                    try { Analytics.solonFreeCallBadgeShown(); } catch { /* best-effort */ }
+                }
+            } catch { /* non-fatal */ }
+        })();
+        return () => { cancelled = true; };
+    }, []);
+
     const rows: GoalRow[] = useMemo(
         () => sharedGoals.map((g) => ({ kind: 'goal', key: `goal-${g.id}`, goal: g })),
         [sharedGoals],
@@ -320,6 +358,7 @@ export default function ChatList() {
             return;
         }
         if (access.isFreeCall) {
+            try { Analytics.solonFreeCallStarted(); } catch { /* best-effort */ }
             try { Analytics.solonFreeCallTaken(); } catch { /* best-effort */ }
         }
         await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
@@ -374,11 +413,16 @@ export default function ChatList() {
     const listHeader = useMemo(
         () => (
             <View>
-                <CoachCard hasUnread={coachHasUnread} onMessage={openMessage} onCall={startCall} />
+                <CoachCard
+                    hasUnread={coachHasUnread}
+                    showFreeCallOffer={showFreeCallOffer}
+                    onMessage={openMessage}
+                    onCall={startCall}
+                />
                 <ToolsSection onSimulator={openSimulator} />
             </View>
         ),
-        [coachHasUnread, openMessage, startCall, openSimulator],
+        [coachHasUnread, showFreeCallOffer, openMessage, startCall, openSimulator],
     );
 
     const initialLoad = goalsLoading && previewsLoading && rows.length === 0;
@@ -527,6 +571,26 @@ const styles = StyleSheet.create({
     coachBtnSecondaryText: {
         color: COLORS.emerald,
         fontSize: 15,
+        fontFamily: 'Inter_700Bold',
+    },
+    coachBtnWithBadge: {
+        position: 'relative',
+    },
+    freeCallBadge: {
+        position: 'absolute',
+        top: -8,
+        right: -4,
+        paddingHorizontal: 7,
+        paddingVertical: 2,
+        borderRadius: 999,
+        backgroundColor: COLORS.emerald,
+        borderWidth: 1,
+        borderColor: COLORS.surface,
+    },
+    freeCallBadgeText: {
+        color: '#0B1220',
+        fontSize: 10,
+        lineHeight: 12,
         fontFamily: 'Inter_700Bold',
     },
     // ── Section labels + rows (tools / group chats) ─────────────────────

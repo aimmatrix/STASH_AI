@@ -17,16 +17,26 @@ jest.mock('@react-native-async-storage/async-storage', () => ({
     },
 }));
 
+jest.mock('expo-application', () => ({
+    __esModule: true,
+    nativeApplicationVersion: '2.0.8',
+}));
+jest.mock('expo-constants', () => ({
+    __esModule: true,
+    default: { expoConfig: { version: '2.0.8' } },
+}));
+
 const mockHasSeenNudge = jest.fn<Promise<boolean>, [string, string]>();
 const mockMarkNudgeSeen = jest.fn<Promise<void>, [string, string, string]>();
 
 jest.mock('../lib/featureNudges', () => ({
-    NUDGE_KEYS: { featureTourV1: 'featureTourV1' },
+    NUDGE_KEYS: { featureTourV1: 'featureTourV1', featureTourV2: 'featureTourV2' },
     hasSeenNudge: (...args: [string, string]) => mockHasSeenNudge(...args),
     markNudgeSeen: (...args: [string, string, string]) => mockMarkNudgeSeen(...args),
 }));
 
 import { markTourSeen, markWelcomeTourPending, resolvePendingTour } from '../lib/featureTour';
+import { isWhatsNewDue, markWhatsNewSeen } from '../lib/whatsNew';
 
 const USER = 'user-1';
 
@@ -47,7 +57,7 @@ describe('resolvePendingTour', () => {
     it('returns null when the tour version was already seen', async () => {
         mockHasSeenNudge.mockResolvedValue(true);
         expect(await resolvePendingTour(USER)).toBeNull();
-        expect(mockHasSeenNudge).toHaveBeenCalledWith(USER, 'featureTourV1');
+        expect(mockHasSeenNudge).toHaveBeenCalledWith(USER, 'featureTourV2');
     });
 
     it('returns "welcome" when onboarding armed the welcome flag', async () => {
@@ -60,17 +70,36 @@ describe('resolvePendingTour', () => {
         mockHasSeenNudge.mockResolvedValue(false);
         expect(await resolvePendingTour(USER)).toBe('whatsnew');
     });
+
+    it('shows whatsnew once for a user who saw V1 but not V2, then never again', async () => {
+        mockHasSeenNudge.mockResolvedValue(false);
+        expect(await resolvePendingTour(USER)).toBe('whatsnew');
+
+        await markTourSeen(USER, 'acted');
+        expect(mockMarkNudgeSeen).toHaveBeenCalledWith(USER, 'featureTourV2', 'acted');
+
+        mockHasSeenNudge.mockResolvedValue(true);
+        expect(await resolvePendingTour(USER)).toBeNull();
+    });
+
+    it('fresh user gets welcome mode until the tour is marked seen, not whatsnew', async () => {
+        mockHasSeenNudge.mockResolvedValue(false);
+        await markWelcomeTourPending();
+        expect(await resolvePendingTour(USER)).toBe('welcome');
+
+        await markTourSeen(USER, 'acted');
+        mockHasSeenNudge.mockResolvedValue(true);
+        expect(await resolvePendingTour(USER)).toBeNull();
+    });
 });
 
 describe('markTourSeen', () => {
     it('persists via the nudge table and clears the welcome flag', async () => {
         await markWelcomeTourPending();
         await markTourSeen(USER, 'acted');
-        expect(mockMarkNudgeSeen).toHaveBeenCalledWith(USER, 'featureTourV1', 'acted');
+        expect(mockMarkNudgeSeen).toHaveBeenCalledWith(USER, 'featureTourV2', 'acted');
         expect(mockMemoryStore.has('feature_tour_welcome_pending')).toBe(false);
 
-        // A later resolve must not resurrect the tour even if hasSeenNudge
-        // were to momentarily report unseen — the mode falls back to whatsnew.
         mockHasSeenNudge.mockResolvedValue(true);
         expect(await resolvePendingTour(USER)).toBeNull();
     });
@@ -82,6 +111,18 @@ describe('markTourSeen', () => {
 
     it('passes the dismissal reason through', async () => {
         await markTourSeen(USER, 'dismissed');
-        expect(mockMarkNudgeSeen).toHaveBeenCalledWith(USER, 'featureTourV1', 'dismissed');
+        expect(mockMarkNudgeSeen).toHaveBeenCalledWith(USER, 'featureTourV2', 'dismissed');
+    });
+});
+
+describe('fresh install vs existing-user what\'s-new gating', () => {
+    it('fresh user after onboarding + tour seen does not also get the version carousel', async () => {
+        await markWelcomeTourPending();
+        await markWhatsNewSeen();
+        await markTourSeen(USER, 'acted');
+
+        mockHasSeenNudge.mockResolvedValue(true);
+        expect(await resolvePendingTour(USER)).toBeNull();
+        await expect(isWhatsNewDue()).resolves.toBe(false);
     });
 });

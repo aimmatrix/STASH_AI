@@ -9,7 +9,7 @@
  *                Intro slide frames the deck as "what's new".
  *
  * Seen-state lives in the DB-backed nudge table (lib/featureNudges.ts) under
- * NUDGE_KEYS.featureTourV1, so "show once" survives reinstalls and second
+ * NUDGE_KEYS.featureTourV2, so "show once" survives reinstalls and second
  * devices — and "Reset feature tips" in Profile re-arms the tour for QA.
  * The welcome/whatsnew mode marker is a local AsyncStorage flag written at
  * onboarding completion: mode selection only matters on the device where
@@ -40,7 +40,7 @@ export async function markWelcomeTourPending(): Promise<void> {
  */
 export async function resolvePendingTour(userId: string | undefined | null): Promise<FeatureTourMode | null> {
     if (!userId) return null;
-    const seen = await hasSeenNudge(userId, NUDGE_KEYS.featureTourV1);
+    const seen = await hasSeenNudge(userId, NUDGE_KEYS.featureTourV2);
     if (seen) return null;
     try {
         const pending = await AsyncStorage.getItem(WELCOME_PENDING_KEY);
@@ -56,7 +56,7 @@ export async function resolvePendingTour(userId: string | undefined | null): Pro
  */
 export async function markTourSeen(userId: string | undefined | null, reason: NudgeReason): Promise<void> {
     if (!userId) return;
-    await markNudgeSeen(userId, NUDGE_KEYS.featureTourV1, reason);
+    await markNudgeSeen(userId, NUDGE_KEYS.featureTourV2, reason);
     try {
         await AsyncStorage.removeItem(WELCOME_PENDING_KEY);
     } catch {

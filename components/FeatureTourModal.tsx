@@ -5,16 +5,12 @@
 
 import { useRouter } from 'expo-router';
 import {
-    CreditCard,
     Gauge,
     Landmark,
-    Megaphone,
     MessagesSquare,
     NotebookPen,
     PhoneCall,
-    ReceiptText,
     ScanLine,
-    Scale,
     Sparkles,
     Users,
 } from 'lucide-react-native';
@@ -31,6 +27,8 @@ import {
 } from 'react-native';
 import type { FeatureTourMode } from '../lib/featureTour';
 import { Text } from './Text';
+
+export { buildWhatsNew208Slides, buildWhatsNewSlides } from '../lib/whatsNew208Slides';
 
 export type FeatureTourCloseReason = 'completed' | 'skipped' | 'cta';
 
@@ -164,113 +162,6 @@ export function buildTourSlides(mode: FeatureTourMode, taxRoute: string): TourSl
             pro: true,
             route: '/(tabs)/audit',
             ctaLabel: 'See your score',
-        },
-    ];
-}
-
-/**
- * The per-release "What's New" deck. EDIT THIS BEFORE EACH RELEASE so it
- * describes what actually shipped in the running build — the version gate
- * (lib/whatsNew.ts) re-shows it once whenever the app version changes.
- *
- * Each card: what's new + how to use it + an optional `route`/`ctaLabel` that
- * deep-links the user straight into the feature to try it. Keep routes to
- * screens that exist in the build, lead Pro features with the `pro` pill, and
- * stay inside the brand palette (tints: emerald #10B981, amber #FBBF24).
- */
-export function buildWhatsNewSlides(version: string): TourSlide[] {
-    return [
-        {
-            id: 'wn_intro',
-            Icon: Sparkles,
-            tint: '#10B981',
-            kicker: version ? `Version ${version}` : "What's new",
-            title: "What's new in Stash",
-            body: "We've shipped a fresh batch of upgrades. Swipe through to see what changed — and tap in to try each one for yourself.",
-        },
-        {
-            id: 'wn_affordability',
-            Icon: Scale,
-            tint: '#10B981',
-            kicker: 'Spend with confidence',
-            title: 'Know if you can afford it',
-            body: "About to buy something? Ask Atlas for an honest green, amber or red verdict based on your real balance, bills and payday — plus smarter picks when it's a stretch.",
-            route: '/assistant/atlas',
-            ctaLabel: 'Ask Atlas',
-        },
-        {
-            id: 'wn_bnpl',
-            Icon: CreditCard,
-            tint: '#F59E0B',
-            kicker: 'Stay on top of it',
-            title: 'Track Buy Now, Pay Later',
-            body: "Add a Klarna or Clearpay plan and Stash tracks every installment — what you pay each week or month, including interest — and clears it off your list once it's paid.",
-            route: '/obligations',
-            ctaLabel: 'Track a plan',
-        },
-        {
-            id: 'wn_receipt_split',
-            Icon: ReceiptText,
-            tint: '#10B981',
-            kicker: 'Better together',
-            title: 'Split a receipt, line by line',
-            body: 'Scan a receipt and Stash itemises it, so everyone pays for exactly what they ordered — no more splitting evenly when you only had a coffee.',
-            pro: true,
-            route: '/split-bill',
-            ctaLabel: 'Try Split Bills',
-        },
-        {
-            id: 'wn_complaints',
-            Icon: Megaphone,
-            tint: '#FBBF24',
-            kicker: "Get what you're owed",
-            title: 'Win complaints, get refunds',
-            body: 'Overcharged or let down? Stash drafts a sharp, evidence-backed complaint in seconds — then tracks it until you get your money back.',
-            route: '/complaints',
-            ctaLabel: 'Open Complaints',
-        },
-        {
-            id: 'wn_scan',
-            Icon: ScanLine,
-            tint: '#FBBF24',
-            kicker: 'Saves you time',
-            title: 'Scan your day in one shot',
-            body: 'Screenshot your banking app at the end of the day and let Stash read it — every transaction extracted, categorised and ready to confirm. No typing.',
-            pro: true,
-            route: '/scan-expenses',
-            ctaLabel: 'Try a scan',
-        },
-        {
-            id: 'wn_audit',
-            Icon: Gauge,
-            tint: '#FFD700',
-            kicker: 'Know your score',
-            title: 'Your money, scored',
-            body: 'A sharper Strategic Audit gives you a 0–100 health score plus the few moves that matter most this month. Check in weekly and watch it climb.',
-            pro: true,
-            route: '/(tabs)/audit',
-            ctaLabel: 'See your score',
-        },
-        {
-            id: 'wn_solon',
-            Icon: PhoneCall,
-            tint: '#10B981',
-            kicker: 'Spend with intent',
-            title: 'Call Solon before you splurge',
-            body: 'Solon takes live voice calls and gives you an honest verdict on an impulse buy — using your real numbers, before the money leaves.',
-            pro: true,
-            route: '/solon-call',
-            ctaLabel: 'Meet Solon',
-        },
-        {
-            id: 'wn_friends',
-            Icon: Users,
-            tint: '#10B981',
-            kicker: 'Better together',
-            title: 'Save with your people',
-            body: "Share a savings goal with a simple invite code. Everyone's contributions land in one place — even across different currencies — and you can chat in-goal.",
-            route: '/(tabs)/friends',
-            ctaLabel: 'Open Friends',
         },
     ];
 }

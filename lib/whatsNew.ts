@@ -10,8 +10,8 @@
  * once is harmless (arguably welcome), so local-only is the right scope here;
  * we don't burn a DB nudge key per version.
  *
- * The deck CONTENT lives in components/FeatureTourModal.tsx
- * (`buildWhatsNewSlides`) — edit it before each release to describe what
+ * The deck CONTENT lives in lib/whatsNew208Slides.ts
+ * (`buildWhatsNew208Slides` / `buildWhatsNewSlides`) — edit it before each release to describe what
  * shipped. The gate in this file is purely "has the running app version
  * changed since the user last saw What's New".
  *

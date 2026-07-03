@@ -232,6 +232,118 @@ export async function requireProUser(req: Request): Promise<AuthContext> {
     return ctx;
 }
 
+// Solon free-call window — MUST match consume_solon_call (migration
+// 20260614000000) and SOLON_FREE_WINDOW_MS in lib/subscription.ts.
+const SOLON_SIGNUP_WINDOW_MS = 7 * 24 * 60 * 60 * 1000; // one free call within 7 days of signup
+const SOLON_GRANT_WINDOW_MS = 30 * 60 * 1000;           // the single in-progress call's turns
+
+/**
+ * Allow a Solon VOICE turn (STT/TTS) for a Pro user OR a free user who is within
+ * their one-free-call allowance.
+ *
+ * Free-call consumption: the FIRST voice request from an eligible-but-unclaimed
+ * user calls consume_solon_call() (idempotent within the grant) to start the
+ * 30-min window. Subsequent turns during an active grant are read-only checks so
+ * STT/TTS never double-consume.
+ *
+ * Only relaxed for requests that explicitly mark themselves as a voice call
+ * (body voice_call:true, set by lib/solonCall.ts / playVoiceTtsChunked). Atlas
+ * read-aloud and push-to-talk omit the flag and stay Pro-only.
+ */
+export async function requireSolonVoiceAccess(req: Request): Promise<AuthContext> {
+    const ctx = await requireAuthenticatedUser(req);
+
+    // Pro (incl. fresh-trial RevenueCat fallback) → always allowed.
+    if (await reconcileProEntitlement(ctx.serviceClient, ctx.user.id)) return ctx;
+
+    const { data: profile } = await ctx.serviceClient
+        .from('profiles')
+        .select('created_at, solon_free_call_used, solon_free_call_used_at')
+        .eq('id', ctx.user.id)
+        .maybeSingle();
+
+    const now = Date.now();
+    const createdAt = profile?.created_at ? new Date(profile.created_at).getTime() : null;
+    const withinSignupWindow = createdAt !== null && createdAt > now - SOLON_SIGNUP_WINDOW_MS;
+    if (withinSignupWindow) {
+        // Free call not yet claimed → consume on first voice request (starts grant).
+        if (!profile?.solon_free_call_used) {
+            try {
+                const { data, error } = await ctx.serviceClient
+                    .rpc('consume_solon_call', { p_user_id: ctx.user.id });
+                const grant = Array.isArray(data) ? data[0] : data;
+                if (!error && grant && grant.allowed === false) {
+                    throw new AuthError(402, 'Pro subscription required');
+                }
+            } catch (e) {
+                if (e instanceof AuthError) throw e;
+                console.warn('[requireSolonVoiceAccess] consume_solon_call failed (failing open):',
+                    e instanceof Error ? e.message : e);
+            }
+            return ctx;
+        }
+        // Claimed → read-only: allow in-progress call turns for the bounded grant.
+        const usedAt = profile?.solon_free_call_used_at
+            ? new Date(profile.solon_free_call_used_at).getTime()
+            : null;
+        if (usedAt !== null && usedAt > now - SOLON_GRANT_WINDOW_MS) return ctx;
+    }
+
+    throw new AuthError(402, 'Pro subscription required');
+}
+
+/**
+ * Like requireProUser, but also lets a free user through while they have an
+ * active (or not-yet-claimed-but-eligible) free Solon call grant, per
+ * has_active_solon_grant — a READ-ONLY mirror of consume_solon_call's
+ * allow/block decision (migration add_has_active_solon_grant).
+ *
+ * Why this exists alongside requireSolonVoiceAccess: that helper only relaxes
+ * the gate when the request body carries voice_call:true, but neither
+ * lib/voice/whisper.ts nor lib/voice/tts.ts (the actual whisper-stt/tts-stream
+ * callers, shared with push-to-talk dictation and Atlas read-aloud) ever set
+ * that flag — so in practice every STT/TTS request hits reconcileProEntitlement
+ * and free users are 402'd even mid-free-call. Fixing that properly needs a
+ * client change (out of scope here — server/edge-function only). This helper
+ * is the server-only stopgap: it does not require the voice_call flag, so it
+ * necessarily also relaxes the Pro gate for a free user's non-Solon
+ * whisper-stt/tts-stream usage during their 7-day eligibility window (bounded
+ * by the daily caps in _shared/voiceUsage.ts) until they actually place one
+ * real Solon call. That's a deliberate, bounded trade-off to unblock the
+ * broken free-call launch blocker without a client release — replace with
+ * requireSolonVoiceAccess exclusively once lib/voice/{whisper,tts}.ts are
+ * updated to pass voice_call:true for Solon-call turns specifically.
+ *
+ * Fails OPEN on any infra error checking the grant, matching the gemini-proxy
+ * consume_solon_call pattern — only an explicit false (definitely free, no
+ * active grant) blocks.
+ */
+export async function requireProOrActiveSolonCall(req: Request): Promise<AuthContext> {
+    let ctx: AuthContext;
+    try {
+        return await requireProUser(req);
+    } catch (e) {
+        if (!(e instanceof AuthError) || e.status !== 402) throw e;
+        ctx = await requireAuthenticatedUser(req);
+    }
+
+    try {
+        const { data, error } = await ctx.serviceClient.rpc('has_active_solon_grant', {
+            p_user_id: ctx.user.id,
+        });
+        if (!error && data === false) {
+            throw new AuthError(402, 'Pro subscription required');
+        }
+    } catch (e) {
+        if (e instanceof AuthError) throw e;
+        console.error('[auth] has_active_solon_grant check failed (failing open)', {
+            userId: ctx.user.id,
+            message: e instanceof Error ? e.message : String(e),
+        });
+    }
+    return ctx;
+}
+
 export function authErrorResponse(err: unknown, corsHeaders: Record<string, string>): Response {
     if (err instanceof AuthError) {
         return new Response(JSON.stringify({ error: err.message }), {

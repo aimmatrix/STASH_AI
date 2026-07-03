@@ -105,6 +105,8 @@ export const Analytics = {
   // Added 2026-06-14.
   solonFreeCallOffered: () => track('solon_free_call_offered'),
   solonFreeCallTaken: () => track('solon_free_call_taken'),
+  solonFreeCallBadgeShown: () => track('solon_free_call_badge_shown'),
+  solonFreeCallStarted: () => track('solon_free_call_started'),
 
   // First-run "First Wins" — the cinematic hero + persistent 3-win checklist
   // that replaced the passive 5-slide dashboard tutorial (which everyone
@@ -120,6 +122,25 @@ export const Analytics = {
   firstWinsRowCompleted: (props: { row: 'read' | 'expense' | 'account' }) =>
     track('first_wins_row_completed', props),
   firstWinsCompleted: () => track('first_wins_completed'),
+
+  // Feature tour + per-release What's New carousel — the full-screen swipe deck
+  // on the dashboard. `mode` distinguishes welcome (post-onboarding) from
+  // whatsnew (existing user catching up on a tour-version bump). Added 2026-07-03.
+  featureTourShown: (props: { mode: 'welcome' | 'whatsnew' }) =>
+    track('feature_tour_shown', props),
+  featureTourClosed: (props: {
+    reason: string;
+    slide_id?: string | null;
+    route?: string | null;
+    mode?: 'welcome' | 'whatsnew' | null;
+  }) => track('feature_tour_closed', props),
+  whatsNewShown: (props: { version: string }) => track('whats_new_shown', props),
+  whatsNewClosed: (props: {
+    reason: string;
+    version: string;
+    slide_id?: string | null;
+    route?: string | null;
+  }) => track('whats_new_closed', props),
 
   // Guided coach-mark walkthrough — the "show me how" tour that spotlights real
   // dashboard elements after the hero. shown → completed measures whether new

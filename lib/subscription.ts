@@ -11,6 +11,7 @@ import { supabase } from './supabase';
 import { notifySubscriptionsChanged, subscribeToSubscriptionChanges } from './subscriptionEvents';
 import { readServerGrantedProWindow, invalidateServerGrantCache } from './serverGrant';
 import { invokeAuthedFunction } from './functionAuth';
+import { evaluateSolonFreeCallEligibility } from './solonFreeCall';
 
 // RevenueCat requires a real native build — skip in Expo Go
 // appOwnership === 'expo'  → older Expo SDK
@@ -596,12 +597,7 @@ export async function incrementAtlasCount(): Promise<void> {
 
 // ─── Solon voice call gating ─────────────────────────────────────────────────
 
-// Growth plan #7: every NEW user gets ONE free Solon (AI voice call) in their
-// first 7 days, so the headline differentiator isn't 100% Pro-locked. Pro users
-// are unlimited. This window mirrors the SERVER-side check in consume_solon_call
-// (the authoritative gate) — keep the two in lockstep if you change it.
-export const SOLON_FREE_WINDOW_DAYS = 7;
-const SOLON_FREE_WINDOW_MS = SOLON_FREE_WINDOW_DAYS * 24 * 60 * 60 * 1000;
+export { SOLON_FREE_WINDOW_DAYS } from './solonFreeCall';
 
 // READ-SIDE check (does NOT consume — that happens server-side in gemini-proxy
 // via consume_solon_call). Mirrors canUseAtlas(): drives the Phone button + the
@@ -629,18 +625,19 @@ export async function canUseSolonCall(): Promise<{
     .eq('id', userId)
     .single();
 
-  if (!profile?.created_at) return { allowed: false, isFreeCall: false, resetAt: null };
+  const eligibility = evaluateSolonFreeCallEligibility({
+    isPro: false,
+    createdAt: profile?.created_at,
+    solonFreeCallUsed: profile?.solon_free_call_used,
+  });
 
-  const windowEnd = new Date(new Date(profile.created_at).getTime() + SOLON_FREE_WINDOW_MS);
-  const withinWindow = windowEnd.getTime() > Date.now();
-  const used = !!profile.solon_free_call_used;
-
-  if (withinWindow && !used) {
-    return { allowed: true, isFreeCall: true, resetAt: windowEnd };
+  if (eligibility.eligible) {
+    return { allowed: true, isFreeCall: true, resetAt: eligibility.windowEnd };
   }
+
   // Spent, or window elapsed → only Pro unlocks Solon. resetAt stays the window
   // end while still inside it (used up), else null.
-  return { allowed: false, isFreeCall: false, resetAt: withinWindow ? windowEnd : null };
+  return { allowed: false, isFreeCall: false, resetAt: eligibility.windowEnd };
 }
 
 // ─── New conversation gating ─────────────────────────────────────────────────
