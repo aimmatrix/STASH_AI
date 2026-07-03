@@ -2,7 +2,7 @@
   "expo": {
     "name": "Stash AI",
     "slug": "stash-ai",
-    "version": "2.0.7",
+    "version": "2.0.8",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "stashai",
@@ -25,7 +25,7 @@
         ]
       },
       "bundleIdentifier": "com.ammadd04.stashai",
-      "buildNumber": "86",
+      "buildNumber": "87",
       "associatedDomains": [
         "applinks:stash.astraai.co.uk"
       ],
