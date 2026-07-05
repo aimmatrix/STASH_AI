@@ -164,7 +164,7 @@ async function callGeminiVision(base64: string, mimeType: string): Promise<{ saf
 Deno.serve(async (req: Request) => {
     if (req.method === 'OPTIONS') return new Response('ok', { headers: getCorsHeaders(req) });
     try {
-        await requireAuthenticatedUser(req);
+        const { user, serviceClient } = await requireAuthenticatedUser(req);
 
         const payload: ValidatePayload = await req.json().catch(() => ({}));
         const b64 = payload.image_base64?.trim();
@@ -180,6 +180,24 @@ Deno.serve(async (req: Request) => {
         const approxBytes = Math.ceil((b64.length * 3) / 4);
         if (approxBytes > MAX_BYTES) {
             return json({ ok: false, reason: 'too_big', detail: `Image must be under ${MAX_BYTES} bytes (got ${approxBytes})` }, 413, req);
+        }
+
+        // C8 (cost audit) — per-user daily cap on Gemini Vision calls. Legit
+        // users change avatars a handful of times ever; this bounds scripted
+        // abuse via an extracted token. Pro bypasses inside the RPC; fails
+        // OPEN on any infra error so a hiccup never blocks a real upload.
+        try {
+            const { data, error } = await serviceClient.rpc('consume_free_action', {
+                p_user_id: user.id,
+                p_action: 'validate_avatar',
+                p_cap: 10,
+            });
+            const quota = Array.isArray(data) ? data[0] : data;
+            if (!error && quota && quota.allowed === false) {
+                return json({ ok: false, reason: 'rate_limited', detail: 'Daily avatar validation limit reached — try again tomorrow.' }, 429, req);
+            }
+        } catch (e) {
+            console.error('validate-avatar: quota consume failed (failing open)', e instanceof Error ? e.message : String(e));
         }
 
         const result = await callGeminiVision(b64, mime);

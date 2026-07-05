@@ -79,6 +79,16 @@ const CAPPED_ATLAS_ACTIONS = new Set<string>([
     'atlas_chat',  // Unified chat tab (text). Solon voice also uses this action but is Pro-gated, so consume no-ops.
     'group_chat',  // @atlas / @solon in shared goal group chats.
 ]);
+// C8 (cost audit) — daily server-side caps for otherwise-unmetered free
+// actions. The client already self-limits both ('chat'/AIWhisper: one fetch a
+// day for free users + Pro refresh cooldown; product_discovery: only fires
+// inside Atlas affordability flows), so these caps exist to bound abuse via an
+// extracted anon key, not to gate legitimate use — hence the generous limits.
+// consume_free_action no-ops for Pro and FAILS OPEN on any infra error.
+const FREE_METERED_ACTIONS: Record<string, number> = {
+    chat: 15,               // AI Whisper / home coach card
+    product_discovery: 20,  // affordability product suggestions
+};
 // Actions restricted to active Pro subscribers.
 const PRO_ACTIONS = new Set<string>([
     'uk_tax_chat',             // HMRC tax assistant — Pro (the tax calculator itself stays free)
@@ -196,6 +206,36 @@ Deno.serve(async (req: Request) => {
             } catch (e) {
                 console.error('[gemini-proxy] atlas quota consume failed (failing open)', {
                     userId: authContext.user.id,
+                    message: e instanceof Error ? e.message : String(e),
+                });
+            }
+        } else if (FREE_METERED_ACTIONS[action] !== undefined) {
+            // C8 — abuse cap on free actions with no other server meter. Same
+            // fail-open contract as the Atlas quota above: only an explicit
+            // allowed:false (cap genuinely spent) blocks, as a 429 the client
+            // already degrades on (AIWhisper falls back to a static line;
+            // product suggestions simply don't render).
+            try {
+                const { data, error } = await authContext.serviceClient
+                    .rpc('consume_free_action', {
+                        p_user_id: authContext.user.id,
+                        p_action: action,
+                        p_cap: FREE_METERED_ACTIONS[action],
+                    });
+                const quota = Array.isArray(data) ? data[0] : data;
+                if (!error && quota && quota.allowed === false) {
+                    return json({
+                        error: 'free_quota_exceeded',
+                        reason: 'Daily limit for this feature reached. It resets within 24 hours.',
+                        used: quota.used,
+                        limit: quota.cap,
+                        resetAt: quota.reset_at,
+                    }, 429, req);
+                }
+            } catch (e) {
+                console.error('[gemini-proxy] free action quota consume failed (failing open)', {
+                    userId: authContext.user.id,
+                    action,
                     message: e instanceof Error ? e.message : String(e),
                 });
             }

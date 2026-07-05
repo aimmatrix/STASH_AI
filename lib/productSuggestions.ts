@@ -32,13 +32,21 @@ export interface ProductDiscoveryParams {
 export async function getAffiliateProducts(p: ProductDiscoveryParams): Promise<ProductPick[]> {
   if (!FEATURE_FLAGS.productDiscovery) return [];
 
-  const raw = await invokeGeminiProxy('product_discovery', {
-    query: p.query,
-    greenCeiling: p.greenCeiling,
-    amberCeiling: p.amberCeiling,
-    currencyCode: p.currencyCode,
-    region: p.region ?? '',
-  });
+  // Suggestions are additive UI — any proxy failure (network, server, or the
+  // free-tier daily quota 429) must degrade to "no suggestions", never throw
+  // into the affordability flow.
+  let raw: unknown;
+  try {
+    raw = await invokeGeminiProxy('product_discovery', {
+      query: p.query,
+      greenCeiling: p.greenCeiling,
+      amberCeiling: p.amberCeiling,
+      currencyCode: p.currencyCode,
+      region: p.region ?? '',
+    });
+  } catch {
+    return [];
+  }
 
   let parsed: { products?: any[] };
   try {
