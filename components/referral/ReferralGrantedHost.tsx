@@ -4,6 +4,7 @@ import { Text } from '../Text';
 import {
     consumeUnseenReferralFailure,
     consumeUnseenReferralGrant,
+    onReferralFailed,
     onReferralGranted,
     type ReferralFailureReason,
     type ReferralGrantedPayload,
@@ -53,13 +54,21 @@ export function ReferralGrantedHost() {
             if (alive && reason) setFailureBanner(failureMessage(reason));
         });
 
-        const unsub = onReferralGranted((payload) => {
+        const unsubGranted = onReferralGranted((payload) => {
             if (alive) showGrant(payload);
+        });
+        // Live path: a redemption that resolves as a terminal failure WHILE this
+        // host is already mounted (e.g. activation fires mid-session on the
+        // profile tab) is told immediately, instead of waiting for the next
+        // mount to replay the persisted unseen-failure flag.
+        const unsubFailed = onReferralFailed(({ reason }) => {
+            if (alive) setFailureBanner(failureMessage(reason));
         });
 
         return () => {
             alive = false;
-            unsub();
+            unsubGranted();
+            unsubFailed();
         };
     }, [showGrant]);
 

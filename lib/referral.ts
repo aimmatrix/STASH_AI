@@ -34,6 +34,9 @@ const PENDING_REFERRAL_CODE_KEY = 'pending:referral_code';
 const PENDING_REFERRAL_SOURCE_KEY = 'pending:referral_source';
 export const UNSEEN_REFERRAL_GRANTED_KEY = 'unseen:referral_granted';
 const UNSEEN_REFERRAL_FAILED_PREFIX = 'unseen:referral_failed:';
+// Persisted once a failure reason has been shown, so it never resurfaces on a
+// later cold start (parallels how the pending code itself is one-shot).
+const SHOWN_REFERRAL_FAILED_PREFIX = 'shown:referral_failed:';
 // Mirrors lib/analytics.ts — kept local so this module doesn't depend on the
 // activation internals; both reference the same AsyncStorage key.
 const ACTIVATED_FLAG_KEY = 'analytics:activated_v1';
@@ -43,6 +46,7 @@ export type ReferralCaptureSource = 'deeplink' | 'clipboard' | 'typed';
 
 export type ReferralGrantedPayload = { proUntil: string; rewardDays: number };
 export type ReferralFailureReason = 'not_eligible' | 'referrer_capped' | 'invalid';
+export type ReferralFailedPayload = { reason: ReferralFailureReason };
 
 /** Strict 8-char alphabet matching gen_referral_code (excludes I/O/0/1/L). */
 export const CLIPBOARD_CODE_RE = /\b[A-HJ-NP-Z2-9]{8}\b/;
@@ -52,6 +56,7 @@ export const CLIPBOARD_CODE_RE = /\b[A-HJ-NP-Z2-9]{8}\b/;
 const CODE_RE = /^[A-HJ-NP-Z2-9]{6,16}$/;
 
 const grantedListeners = new Set<(payload: ReferralGrantedPayload) => void>();
+const failedListeners = new Set<(payload: ReferralFailedPayload) => void>();
 
 function normaliseCode(raw: string | null | undefined): string | null {
   const c = (raw ?? '').trim().toUpperCase();
@@ -71,6 +76,17 @@ export function onReferralGranted(cb: (payload: ReferralGrantedPayload) => void)
   return () => { grantedListeners.delete(cb); };
 }
 
+/**
+ * Subscribe to TERMINAL referral failure events (not_eligible / referrer_capped /
+ * invalid — self-referral also maps to 'invalid') — mirrors onReferralGranted so
+ * a mounted host is told immediately, without waiting for its next mount to
+ * replay the persisted flag. Returns an unsubscribe fn.
+ */
+export function onReferralFailed(cb: (payload: ReferralFailedPayload) => void): () => void {
+  failedListeners.add(cb);
+  return () => { failedListeners.delete(cb); };
+}
+
 async function emitReferralGranted(payload: ReferralGrantedPayload): Promise<void> {
   // Persist ONLY when no live listener will show the celebration now —
   // otherwise the next ReferralGrantedHost mount replays the same modal.
@@ -88,12 +104,46 @@ async function emitReferralGranted(payload: ReferralGrantedPayload): Promise<voi
   try { first(payload); } catch { /* listener must not break grant path */ }
 }
 
-async function persistReferralFailure(reason: ReferralFailureReason): Promise<void> {
+/** Has this failure reason already been shown once? Mirrors how the pending
+ *  code itself is persisted — a "shown" flag per reason so a failure never
+ *  re-surfaces on a later cold start once the user has seen it. */
+async function referralFailureAlreadyShown(reason: ReferralFailureReason): Promise<boolean> {
   try {
-    await AsyncStorage.setItem(`${UNSEEN_REFERRAL_FAILED_PREFIX}${reason}`, '1');
+    const shown = await AsyncStorage.getItem(`${SHOWN_REFERRAL_FAILED_PREFIX}${reason}`);
+    return !!shown;
+  } catch {
+    return false;
+  }
+}
+
+async function markReferralFailureShown(reason: ReferralFailureReason): Promise<void> {
+  try {
+    await AsyncStorage.setItem(`${SHOWN_REFERRAL_FAILED_PREFIX}${reason}`, '1');
   } catch {
     // best-effort
   }
+}
+
+/**
+ * Surface a TERMINAL referral failure exactly once. Mirrors emitReferralGranted:
+ * if a host is live-mounted, tell it immediately; otherwise persist the flag so
+ * the next ReferralGrantedHost mount replays it. Guarded by a one-time "shown"
+ * flag so the same failed code never re-surfaces after the user has seen it.
+ */
+async function emitReferralFailed(reason: ReferralFailureReason): Promise<void> {
+  if (await referralFailureAlreadyShown(reason)) return;
+  await markReferralFailureShown(reason);
+
+  if (failedListeners.size === 0) {
+    try {
+      await AsyncStorage.setItem(`${UNSEEN_REFERRAL_FAILED_PREFIX}${reason}`, '1');
+    } catch {
+      // best-effort persistence for deferred surfacing
+    }
+    return;
+  }
+  const [first] = failedListeners;
+  try { first({ reason }); } catch { /* listener must not break the redeem path */ }
 }
 
 /** Read + clear the unseen grant payload (for ReferralGrantedHost on mount). */
@@ -219,6 +269,9 @@ function mapFailureReason(status: string | null): ReferralFailureReason | null {
   if (status === 'not_eligible') return 'not_eligible';
   if (status === 'referrer_capped') return 'referrer_capped';
   if (status === 'invalid_code' || status === 'invalid') return 'invalid';
+  // Self-referral (the code resolves to the caller's own account) is a
+  // terminal, silent-swallow case today — surface it like any other reason.
+  if (status === 'self') return 'invalid';
   return null;
 }
 
@@ -294,7 +347,8 @@ export async function redeemPendingReferral(opts?: { force?: boolean }): Promise
 
     const failureReason = mapFailureReason(status);
     if (failureReason) {
-      await persistReferralFailure(failureReason);
+      Analytics.referralRedeemFailed({ reason: status ?? 'unknown' });
+      await emitReferralFailed(failureReason);
     }
 
     if (status === 'granted') {
@@ -365,4 +419,5 @@ export function __resetReferralSessionState(): void {
   _redeemInFlight = false;
   _redeemSettledThisSession = false;
   grantedListeners.clear();
+  failedListeners.clear();
 }
