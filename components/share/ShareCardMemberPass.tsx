@@ -7,6 +7,7 @@ import { Image, StyleSheet, Text, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { CARD_HEIGHT, CARD_WIDTH, ShareCardProps, shareCardTokens } from './shareCardTypes';
 import { ShareCardBadges } from './ShareCardBadges';
+import { ShareCardWatermark } from './ShareCardWatermark';
 
 const T = shareCardTokens;
 
@@ -123,6 +124,7 @@ export function ShareCardMemberPass({ data, tr }: ShareCardProps): React.JSX.Ele
 
             {/* Footer invite — on the page, below the card */}
             <Text style={styles.inviteText}>{tr('Add me on Stash')}</Text>
+            <ShareCardWatermark style={styles.watermark} />
         </View>
     );
 }
@@ -298,6 +300,11 @@ const styles = StyleSheet.create({
         fontSize: 12,
         letterSpacing: 0.2,
         color: '#93A09D',
+        textAlign: 'center',
+    },
+    watermark: {
+        position: 'absolute',
+        bottom: 16,
         textAlign: 'center',
     },
 });

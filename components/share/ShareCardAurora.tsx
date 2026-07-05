@@ -8,6 +8,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import Svg, { Circle, Defs, RadialGradient, Stop } from 'react-native-svg';
 import { CARD_HEIGHT, CARD_WIDTH, ShareCardProps, shareCardTokens } from './shareCardTypes';
 import { ShareCardBadges } from './ShareCardBadges';
+import { ShareCardWatermark } from './ShareCardWatermark';
 
 const T = shareCardTokens;
 
@@ -100,6 +101,7 @@ export function ShareCardAurora({ data, tr }: ShareCardProps): React.JSX.Element
                     {data.profileUrl}
                 </Text>
             </View>
+            <ShareCardWatermark style={styles.watermark} />
         </View>
     );
 }
@@ -242,6 +244,10 @@ const styles = StyleSheet.create({
         color: '#707D7B',
         flexShrink: 1,
         marginLeft: 12,
+        textAlign: 'right',
+    },
+    watermark: {
+        marginTop: 10,
         textAlign: 'right',
     },
 });
