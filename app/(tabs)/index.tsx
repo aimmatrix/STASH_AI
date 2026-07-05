@@ -92,6 +92,7 @@ import { isSolonFreeCallEligible } from '../../lib/solonFreeCall';
 import { currentAppVersion, isWhatsNewDue, markWhatsNewSeen } from '../../lib/whatsNew';
 import { formatBalance, syncBankConnections } from '../../lib/banking/trueLayer';
 import { clearImportHistoryOpenRequest, subscribeToImportHistoryRequests } from '../../lib/dashboardEvents';
+import { getCachedTile, setCachedTile } from '../../lib/tileCache';
 
 interface CardAlert {
   id: string;
@@ -200,6 +201,13 @@ interface NetWorthCacheEntry {
 const NET_WORTH_CACHE_TTL_MS = 5 * 60 * 1000;
 const netWorthCache = new Map<string, NetWorthCacheEntry>();
 const cashflowSummaryCache = new Map<string, CashflowSummary>();
+
+// Cold-start hydration only (see lib/tileCache.ts) — separate from the
+// in-memory TTLs above, which govern same-session refetch suppression.
+// 24h is generous on purpose: this is just "don't show a blank skeleton for
+// a split second on launch," not a substitute for the real staleness gates
+// below, which still refetch in the background every time.
+const TILE_HYDRATE_TTL_MS = 24 * 60 * 60 * 1000;
 
 /** Calendar-day delta from today (local midnight) to due date ISO (date portion). */
 function daysUntilDue(iso: string): number {
@@ -396,6 +404,47 @@ export default function DashboardScreen() {
   useEffect(() => {
     setCashflowFetchResolved(false);
     setNetWorthFetchResolved(false);
+  }, [user?.id]);
+
+  // Cold-start hydration — render last-known cashflow/net-worth from
+  // AsyncStorage immediately (if within 24h) so a fresh app launch doesn't
+  // sit on a skeleton while the edge functions round-trip. This does NOT
+  // replace the network fetch below: fetchCashflowSummary/fetchNetWorth still
+  // run right after (deferred via InteractionManager as before) and overwrite
+  // both in-memory + persisted cache on success — this is purely an extra,
+  // earlier paint from disk. Marking *FetchResolved here would incorrectly
+  // suppress the real skeleton-vs-network-failure path for a user with no
+  // in-memory cache yet, so this only ever sets the tile data itself; the
+  // existing fetch effects remain the sole owner of the *Resolved flags.
+  useEffect(() => {
+    const userId = user?.id;
+    if (!userId) return;
+    let cancelled = false;
+    (async () => {
+      const [cashflowHit, netWorthHit] = await Promise.all([
+        getCachedTile<CashflowSummary>('cashflow-summary', userId),
+        getCachedTile<NetWorthResponse>('net-worth', userId),
+      ]);
+      if (cancelled) return;
+      if (cashflowHit && cashflowHit.ageMs < TILE_HYDRATE_TTL_MS && !cashflowSummaryCache.has(userId)) {
+        cashflowSummaryCache.set(userId, cashflowHit.data);
+        setCashflowSummary(cashflowHit.data);
+      }
+      if (
+        netWorthHit &&
+        netWorthHit.ageMs < TILE_HYDRATE_TTL_MS &&
+        !netWorthCache.has(userId)
+      ) {
+        // Seed the in-memory TTL cache with the persisted timestamp's age so
+        // it still honors NET_WORTH_CACHE_TTL_MS on the very next read rather
+        // than looking artificially fresh for a full 5 minutes.
+        netWorthCache.set(userId, { data: netWorthHit.data, timestamp: Date.now() - netWorthHit.ageMs });
+        setNetWorth(netWorthHit.data);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
   }, [user?.id]);
 
   // Logging streak for BalanceHeader chip — read-only (never increments here).
@@ -772,6 +821,7 @@ export default function DashboardScreen() {
     if (summary) {
       cashflowSummaryCache.set(user.id, summary);
       setCashflowSummary(summary);
+      setCachedTile('cashflow-summary', user.id, summary);
     }
     setCashflowFetchResolved(true);
   }, [user?.id]);
@@ -821,6 +871,7 @@ export default function DashboardScreen() {
     if (response) {
       netWorthCache.set(user.id, { data: response, timestamp: Date.now() });
       setNetWorth(response);
+      setCachedTile('net-worth', user.id, response);
     }
     setNetWorthFetchResolved(true);
   }, [user?.id]);
