@@ -3,6 +3,7 @@ import * as Notifications from 'expo-notifications';
 import { Platform } from 'react-native';
 import { formatMoney } from '../constants/Currencies';
 import { supabase } from './supabase';
+import { ACTIVATED_FLAG_KEY } from './activationFlag';
 import { translateUiString } from './i18n/translationStore';
 import { shouldScheduleRatingPush } from './reviewPrompt';
 import { WeeklyPushSummary, computeWeeklyPushSummary } from './weeklyRecap';
@@ -56,10 +57,9 @@ export async function requestPermissionsInteractively(): Promise<'granted' | 'de
         if (existing === 'granted') return 'granted';
 
         const { status } = await Notifications.requestPermissionsAsync();
-        if (__DEV__) console.log(`[Notifications] Permissions request result: ${status}`);
         return status as 'granted' | 'denied' | 'undetermined';
     } catch (err) {
-        if (__DEV__) console.log('[Notifications] Permission request failed:', err);
+        console.warn('[Notifications] Permission request failed:', err);
         return 'undetermined';
     }
 }
@@ -111,9 +111,8 @@ export async function registerPushToken(userId: string): Promise<void> {
             { onConflict: 'user_id,token' }
         );
 
-        if (__DEV__) console.log('[Notifications] Push token registered:', token);
     } catch (err) {
-        if (__DEV__) console.log('[Notifications] Push token registration failed:', err);
+        console.warn('[Notifications] Push token registration failed:', err);
     }
 }
 
@@ -164,7 +163,6 @@ export async function schedulePaydayMidnightNotification(
         // If the midnight moment has already passed, don't schedule anything —
         // the in-app checkAndProcessPayday run will handle same-day processing.
         if (trigger.getTime() <= Date.now()) {
-            if (__DEV__) console.log('[Notifications] Payday midnight already passed, skipping schedule.');
             return;
         }
 
@@ -182,9 +180,8 @@ export async function schedulePaydayMidnightNotification(
             },
         });
 
-        if (__DEV__) console.log(`[Notifications] Payday notification scheduled for ${trigger.toString()}.`);
     } catch (err) {
-        if (__DEV__) console.log('[Notifications] Payday notification schedule error:', err);
+        console.warn('[Notifications] Payday notification schedule error:', err);
     }
 }
 
@@ -210,9 +207,8 @@ export async function schedulePaydayNotification(
             trigger: null, // immediate
         });
 
-        if (__DEV__) console.log('[Notifications] Payday notification fired.');
     } catch (err) {
-        if (__DEV__) console.log('[Notifications] Payday notification error:', err);
+        console.warn('[Notifications] Payday notification error:', err);
     }
 }
 
@@ -259,9 +255,8 @@ export async function scheduleGoalReachedNotification(
             trigger: null, // immediate
         });
 
-        if (__DEV__) console.log(`[Notifications] Goal reached notification fired for "${goalName}".`);
     } catch (err) {
-        if (__DEV__) console.log('[Notifications] Goal reached notification error:', err);
+        console.warn('[Notifications] Goal reached notification error:', err);
     }
 }
 
@@ -297,9 +292,8 @@ export async function scheduleSolonFlagNotification(params: {
             trigger: null,
         });
 
-        if (__DEV__) console.log(`[Notifications] Solon flag fired for tx ${params.transactionId}`);
     } catch (err) {
-        if (__DEV__) console.log('[Notifications] Solon flag notification error:', err);
+        console.warn('[Notifications] Solon flag notification error:', err);
     }
 }
 
@@ -322,7 +316,6 @@ export async function scheduleDailyCheckInReminder(): Promise<void> {
 
         // If 8:30 PM has already passed today, skip — don't roll to tomorrow
         if (trigger <= now) {
-            if (__DEV__) console.log('[Notifications] Daily check-in time already passed, skipping.');
             return;
         }
 
@@ -343,9 +336,8 @@ export async function scheduleDailyCheckInReminder(): Promise<void> {
             },
         });
 
-        if (__DEV__) console.log(`[Notifications] Daily check-in scheduled for ${trigger.toLocaleTimeString()}.`);
     } catch (err) {
-        if (__DEV__) console.log('[Notifications] Daily check-in schedule error:', err);
+        console.warn('[Notifications] Daily check-in schedule error:', err);
     }
 }
 
@@ -355,7 +347,6 @@ export async function scheduleDailyCheckInReminder(): Promise<void> {
 export async function cancelDailyCheckInReminder(): Promise<void> {
     try {
         await Notifications.cancelScheduledNotificationAsync(ID.DAILY_CHECKIN);
-        if (__DEV__) console.log('[Notifications] Daily check-in reminder cancelled.');
     } catch {
         // Already cancelled or never scheduled — silently ignore
     }
@@ -394,9 +385,8 @@ export async function scheduleReviewQueueReminder(count: number): Promise<void> 
             },
         });
 
-        if (__DEV__) console.log(`[Notifications] Review queue reminder scheduled for ${count} item(s).`);
     } catch (err) {
-        if (__DEV__) console.log('[Notifications] Review queue reminder error:', err);
+        console.warn('[Notifications] Review queue reminder error:', err);
     }
 }
 
@@ -406,7 +396,6 @@ export async function scheduleReviewQueueReminder(count: number): Promise<void> 
 export async function cancelReviewQueueReminder(): Promise<void> {
     try {
         await Notifications.cancelScheduledNotificationAsync(ID.REVIEW_QUEUE);
-        if (__DEV__) console.log('[Notifications] Review queue reminder cancelled.');
     } catch {
         // Silently ignore
     }
@@ -533,9 +522,8 @@ export async function scheduleWeeklySummaryNotification(): Promise<void> {
             },
         });
 
-        if (__DEV__) console.log(`[Notifications] Weekly summary scheduled for ${trigger.toDateString()} at 6PM.`);
     } catch (err) {
-        if (__DEV__) console.log('[Notifications] Weekly summary error:', err);
+        console.warn('[Notifications] Weekly summary error:', err);
     }
 }
 
@@ -593,9 +581,8 @@ export async function scheduleStreakReminder(days: number, userId: string): Prom
             },
         });
 
-        if (__DEV__) console.log(`[Notifications] Streak reminder scheduled for tomorrow at 19:00 (streak: ${days}).`);
     } catch (err) {
-        if (__DEV__) console.log('[Notifications] Streak reminder error:', err);
+        console.warn('[Notifications] Streak reminder error:', err);
     }
 }
 
@@ -642,7 +629,6 @@ export async function scheduleTrialEndingReminder(opts?: { trialDays?: number | 
         if (hour < 9 || hour >= 21) trigger.setHours(11, 0, 0, 0);
 
         if (trigger.getTime() <= Date.now()) {
-            if (__DEV__) console.log('[Notifications] Trial-ending reminder time already passed, skipping.');
             return;
         }
 
@@ -671,9 +657,8 @@ export async function scheduleTrialEndingReminder(opts?: { trialDays?: number | 
             },
         });
 
-        if (__DEV__) console.log(`[Notifications] Trial-ending reminder scheduled for ${trigger.toString()} (offset ${offsetDays}d).`);
     } catch (err) {
-        if (__DEV__) console.log('[Notifications] Trial-ending reminder error:', err);
+        console.warn('[Notifications] Trial-ending reminder error:', err);
     }
 }
 
@@ -689,24 +674,37 @@ export async function cancelTrialEndingReminder(): Promise<void> {
 // ─── App Store Rating Push (one-time) ────────────────────────────────────────
 
 const RATING_PUSH_SCHEDULED_KEY = '@stashai:rating_push_scheduled';
-const THREE_DAYS_MS = 3 * 24 * 60 * 60 * 1000;
+const ONE_DAY_MS = 24 * 60 * 60 * 1000;
 
 /**
  * Schedule the one-time "help us with an App Store rating" push.
  *
- * Fires ~3 days after signup, in daytime hours. The CALLER decides engagement
- * (e.g. the user has logged a few transactions) before calling this. Tapping it
- * opens the rating flow — Apple's native review sheet first, falling back to the
- * store page — via the `action: 'rate_app'` tap router in app/_layout.tsx.
+ * Gated on ACTIVATION, not a cold signup timer (growth plan: "gate the rating
+ * push on an activation event instead of ~day 3"). Reads the same
+ * `analytics:activated_v1` AsyncStorage flag that `markActivatedOnce()` in
+ * lib/analytics.ts stamps the first time the user reaches a genuine value
+ * moment (first Atlas message, first Solon call, first transaction, etc.).
+ * If the user hasn't activated yet, this no-ops — the CALLER's existing entry
+ * points (e.g. the app/_layout.tsx effect, invoked on every cold app open)
+ * naturally re-attempt the call on later opens, so scheduling picks up the
+ * moment activation lands without any polling loop of its own.
+ *
+ * Once activation has happened, the push fires ~1 day later (so it lands the
+ * day after their first win), in daytime hours.  Tapping it opens the rating
+ * flow — Apple's native review sheet first, falling back to the store page —
+ * via the `action: 'rate_app'` tap router in app/_layout.tsx.
  *
  * Strictly once per install: an AsyncStorage flag guards against re-scheduling
  * across launches, and shouldScheduleRatingPush() suppresses it entirely if any
  * review prompt (push OR in-app dialog) was already shown — or the user already
- * rated — so the push and the positive-moment dialog never double-ask.
+ * rated — so the push and the positive-moment dialog never double-ask. The
+ * existing 90-day re-show suppression (inside shouldScheduleRatingPush) is
+ * unchanged.
  *
- * No-ops silently without notification permission.
+ * No-ops silently without notification permission or before activation.
  *
- * @param installedAtMs epoch ms of account creation (user.created_at).
+ * @param installedAtMs epoch ms of account creation (user.created_at). Kept as
+ * a fallback floor only — no longer the primary trigger.
  */
 export async function scheduleAppRatingNotification(installedAtMs: number): Promise<void> {
     try {
@@ -720,10 +718,20 @@ export async function scheduleAppRatingNotification(installedAtMs: number): Prom
         // so the push and the in-app positive-moment dialog never double-ask.
         if (!(await shouldScheduleRatingPush())) return;
 
-        // Fire ~3 days after signup, but never in the past and never sooner than
-        // a short delay from now (so it lands as a re-engagement ping, not mid-
-        // session). Snap odd hours into a daytime window so we never ping at 3am.
-        const earliest = installedAtMs + THREE_DAYS_MS;
+        // Activation gate: no-op until the user has had a first win. The caller
+        // re-invokes this on later app opens, so scheduling naturally happens on
+        // the first open after activation lands.
+        const activatedAtRaw = await AsyncStorage.getItem(ACTIVATED_FLAG_KEY);
+        if (!activatedAtRaw) return;
+        const activatedAtMs = Date.parse(activatedAtRaw);
+        const activationFloor = Number.isFinite(activatedAtMs) ? activatedAtMs : Date.now();
+
+        // Fire ~1 day after activation, but never in the past and never sooner
+        // than a short delay from now (so it lands as a re-engagement ping, not
+        // mid-session). Falls back to installedAtMs only if activation timestamp
+        // was somehow unparseable. Snap odd hours into a daytime window so we
+        // never ping at 3am.
+        const earliest = Math.max(activationFloor, installedAtMs) + ONE_DAY_MS;
         const fire = new Date(Math.max(Date.now() + 30 * 60 * 1000, earliest));
         const hour = fire.getHours();
         if (hour < 9 || hour >= 21) {
@@ -751,9 +759,8 @@ export async function scheduleAppRatingNotification(installedAtMs: number): Prom
         });
 
         await AsyncStorage.setItem(RATING_PUSH_SCHEDULED_KEY, '1');
-        if (__DEV__) console.log(`[Notifications] App rating push scheduled for ${fire.toString()}.`);
-    } catch (err) {
-        if (__DEV__) console.log('[Notifications] App rating push schedule error:', err);
+    } catch {
+        // best effort — never crash the launch path
     }
 }
 
@@ -802,9 +809,8 @@ export async function scheduleBudgetWarning(
         cooldowns[catKey] = Date.now();
         await AsyncStorage.setItem(BUDGET_COOLDOWN_KEY, JSON.stringify(cooldowns));
 
-        if (__DEV__) console.log(`[Notifications] Budget warning fired for ${category} at ${percentage.toFixed(0)}%.`);
     } catch (err) {
-        if (__DEV__) console.log('[Notifications] Budget warning error:', err);
+        console.warn('[Notifications] Budget warning error:', err);
     }
 }
 
@@ -837,9 +843,8 @@ export async function scheduleBankTransactionNotification(
             trigger: null, // immediate
         });
 
-        if (__DEV__) console.log(`[Notifications] Bank transaction notification fired for "${description}".`);
     } catch (err) {
-        if (__DEV__) console.log('[Notifications] Bank transaction notification error:', err);
+        console.warn('[Notifications] Bank transaction notification error:', err);
     }
 }
 

@@ -6,6 +6,7 @@
  */
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { ACTIVATED_FLAG_KEY } from './activationFlag';
 import { posthog } from './posthog';
 
 type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };
@@ -225,7 +226,11 @@ export const Analytics = {
   // fires when the user actually completes an invite share (not on cancel);
   // `referral_redeemed` fires once on the referred user's activation when the
   // server grants both users a Pro window; `referral_redeem_failed` flags a
-  // transient RPC error so the redeem→grant funnel's drop-off is visible.
+  // failed redemption so the redeem→grant funnel's drop-off is visible. `reason`
+  // carries either a transient RPC error message or (2026-07-05) the server's
+  // terminal status (not_eligible / self / invalid_code / referrer_capped) —
+  // the terminal cases also surface a one-time in-app banner via
+  // components/referral/ReferralGrantedHost.tsx.
   referralLinkShared: (props: { context: string; has_code: boolean }) =>
     track('referral_link_shared', props),
   referralLinkOpened: (props: { via: 'deeplink' | 'add_friend_screen' }) =>
@@ -391,7 +396,11 @@ export const Analytics = {
 
 // ─── Activation (fire once per install) ───────────────────────────────────────
 
-const ACTIVATED_FLAG_KEY = 'analytics:activated_v1';
+// The key itself lives in dependency-free lib/activationFlag.ts so consumers
+// like notificationService can gate on activation WITHOUT importing this
+// module (its posthog-react-native import breaks un-mocked jest suites).
+// Re-exported here for convenience.
+export { ACTIVATED_FLAG_KEY } from './activationFlag';
 
 /**
  * Fire the `activated` event exactly once per install — the first time the user

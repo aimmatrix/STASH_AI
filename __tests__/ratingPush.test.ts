@@ -48,8 +48,13 @@ import {
 } from '../lib/notificationService';
 
 const SCHEDULED_KEY = '@stashai:rating_push_scheduled';
+const ACTIVATED_KEY = 'analytics:activated_v1';
 const DAY = 24 * 60 * 60 * 1000;
 const fiveDaysAgo = () => Date.now() - 5 * DAY;
+// The push is gated on activation (first value moment), not signup age —
+// stamp the flag the way markActivatedOnce() does.
+const markActivated = (atMs: number = Date.now() - 2 * DAY) =>
+    mockMemoryStore.set(ACTIVATED_KEY, new Date(atMs).toISOString());
 
 beforeEach(() => {
     mockMemoryStore.clear();
@@ -60,7 +65,17 @@ beforeEach(() => {
 });
 
 describe('scheduleAppRatingNotification', () => {
-    it('schedules a future rate_app push once, then dedupes', async () => {
+    it('does not schedule before the user has activated', async () => {
+        // No activation flag in storage → must no-op (the caller re-invokes on
+        // every cold open, so scheduling happens on the first open after
+        // activation lands).
+        await scheduleAppRatingNotification(fiveDaysAgo());
+        expect(mockScheduleNotification).not.toHaveBeenCalled();
+        expect(mockMemoryStore.get(SCHEDULED_KEY)).toBeUndefined();
+    });
+
+    it('schedules a future rate_app push once activated, then dedupes', async () => {
+        markActivated();
         await scheduleAppRatingNotification(fiveDaysAgo());
 
         expect(mockScheduleNotification).toHaveBeenCalledTimes(1);
@@ -80,12 +95,14 @@ describe('scheduleAppRatingNotification', () => {
     });
 
     it('does not schedule without notification permission', async () => {
+        markActivated();
         mockGetPermissions.mockResolvedValue({ status: 'denied' });
         await scheduleAppRatingNotification(fiveDaysAgo());
         expect(mockScheduleNotification).not.toHaveBeenCalled();
     });
 
     it('does not schedule when the review gate says no', async () => {
+        markActivated();
         mockShouldSchedule.mockResolvedValue(false);
         await scheduleAppRatingNotification(fiveDaysAgo());
         expect(mockScheduleNotification).not.toHaveBeenCalled();
