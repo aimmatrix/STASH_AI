@@ -8,6 +8,55 @@ export type PaydayResult =
     | { status: 'already_processed' }
     | { status: 'error'; message: string };
 
+/** Runaway guard: never credit more than this many missed cycles in one pass. */
+const MAX_CATCH_UP_CYCLES = 12;
+
+/**
+ * Advances a single monthly payday by exactly one cycle, honoring the
+ * configured `payDay` (day-of-month, clamped to the shorter month) and, when
+ * `workingDaysOnly` is set, rolling forward off weekends.
+ */
+function advanceOneMonthlyCycle(fromDate: Date, payDay: number, workingDaysOnly: boolean): Date {
+    const nextMonth = fromDate.getMonth() + 1;
+    const nextYear = nextMonth > 11 ? fromDate.getFullYear() + 1 : fromDate.getFullYear();
+    const nextMonthLastDay = new Date(nextYear, (nextMonth % 12) + 1, 0).getDate();
+    const advanced = new Date(nextYear, nextMonth % 12, Math.min(payDay, nextMonthLastDay));
+
+    if (workingDaysOnly) {
+        while (advanced.getDay() === 0 || advanced.getDay() === 6) {
+            advanced.setDate(advanced.getDate() + 1);
+        }
+    }
+    return advanced;
+}
+
+/**
+ * Pure function: given the currently-stored next_payday and "now", returns
+ * one Date per missed cycle (in chronological order) plus the resulting
+ * next_payday that is guaranteed to be in the future relative to `now`.
+ *
+ * Mirrors the catch-up loop in `catchUpBnpl` (lib/bnpl.ts) — if the app was
+ * closed across multiple paydays, every missed cycle is credited instead of
+ * just the most recent one, and next_payday is advanced until it's ahead of
+ * `now` (bounded by MAX_CATCH_UP_CYCLES as a runaway guard).
+ */
+export function computeMissedPaydays(
+    nextPayday: Date,
+    now: Date,
+    options: { payDay: number; workingDaysOnly: boolean },
+): { missed: Date[]; finalNextPayday: Date } {
+    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    let cursor = new Date(nextPayday.getFullYear(), nextPayday.getMonth(), nextPayday.getDate());
+    const missed: Date[] = [];
+
+    for (let i = 0; i < MAX_CATCH_UP_CYCLES && cursor.getTime() <= today.getTime(); i++) {
+        missed.push(new Date(cursor));
+        cursor = advanceOneMonthlyCycle(cursor, options.payDay || cursor.getDate(), options.workingDaysOnly);
+    }
+
+    return { missed, finalNextPayday: cursor };
+}
+
 /**
  * Checks if today is the user's payday and processes income if so.
  * Returns 'success' with amount details, or a reason why it didn't trigger.
@@ -68,19 +117,22 @@ export async function checkAndProcessPayday(): Promise<PaydayResult> {
         const amount = Number(profile.monthly_income);
         const currencySymbol = profile.currency_symbol || '$';
 
-        // 1. Calculate next month's payday
-        const nextMonth = paydayDate.getMonth() + 1;
-        const nextYear = nextMonth > 11 ? paydayDate.getFullYear() + 1 : paydayDate.getFullYear();
+        // 1. Catch up on every missed cycle (app closed across multiple
+        // paydays), not just the most recent one — mirrors catchUpBnpl.
         const payDay = profile.pay_day || paydayDate.getDate();
-        const nextMonthLastDay = new Date(nextYear, (nextMonth % 12) + 1, 0).getDate();
-        let newNextPayday = new Date(nextYear, nextMonth % 12, Math.min(payDay, nextMonthLastDay));
+        const { missed, finalNextPayday } = computeMissedPaydays(paydayDate, now, {
+            payDay,
+            workingDaysOnly: !!profile.working_days_only,
+        });
 
-        // Adjust for working days if configured
-        if (profile.working_days_only) {
-            while (newNextPayday.getDay() === 0 || newNextPayday.getDay() === 6) {
-                newNextPayday.setDate(newNextPayday.getDate() + 1);
-            }
+        // Guard: should be unreachable since `today >= paydayDate` was already
+        // checked above, but keep the function total in case of a race.
+        if (missed.length === 0) {
+            return { status: 'not_payday' };
         }
+
+        const totalAmount = amount * missed.length;
+        const newNextPayday = finalNextPayday;
 
         // 2. Prepare Balance Update
         const { data: currentProfile } = await supabase
@@ -90,7 +142,7 @@ export async function checkAndProcessPayday(): Promise<PaydayResult> {
             .single();
 
         const currentWallet = Number(currentProfile?.manual_wallet_balance) || Number(currentProfile?.wallet_balance) || 0;
-        const newBalance = currentWallet + amount;
+        const newBalance = currentWallet + totalAmount;
 
         // 3. ATOMIC UPDATE first: balance + timestamp + next_payday
         // Must happen BEFORE inserting the transaction so that when the realtime
@@ -110,20 +162,25 @@ export async function checkAndProcessPayday(): Promise<PaydayResult> {
             return { status: 'error', message: updateError.message };
         }
 
-        // 4. Insert income transaction AFTER balance is committed.
-        // The realtime subscription in useDashboardData will call fetchData() on INSERT,
-        // and by this point the updated profile balance is already persisted.
+        // 4. Insert one income transaction PER missed cycle, dated at that
+        // cycle's payday, AFTER balance is committed. The realtime subscription
+        // in useDashboardData will call fetchData() on INSERT, and by this
+        // point the updated profile balance is already persisted.
+        const description = missed.length > 1 ? `Monthly Income - Payday (catch-up ${missed.length}x)` : 'Monthly Income - Payday';
         const { error: txError } = await supabase
             .from('transactions')
-            .insert({
-                user_id: user.id,
-                amount: amount,
-                description: 'Monthly Income - Payday',
-                merchant: 'Income',
-                category: 'Income',
-                type: 'income',
-                is_one_off: false,
-            });
+            .insert(
+                missed.map((cycleDate) => ({
+                    user_id: user.id,
+                    amount: amount,
+                    description,
+                    merchant: 'Income',
+                    category: 'Income',
+                    type: 'income',
+                    is_one_off: false,
+                    created_at: cycleDate.toISOString(),
+                })),
+            );
 
         if (txError) {
             if (__DEV__) console.error('[PaydayTrigger] Transaction insert error:', txError);
@@ -140,18 +197,19 @@ export async function checkAndProcessPayday(): Promise<PaydayResult> {
             return { status: 'error', message: 'Failed to record income transaction' };
         }
 
-        if (__DEV__) console.log(`[PaydayTrigger] ✅ Payday processed: ${currencySymbol}${amount}`);
+        if (__DEV__) console.log(`[PaydayTrigger] ✅ Payday processed: ${currencySymbol}${totalAmount} (${missed.length} cycle${missed.length > 1 ? 's' : ''})`);
 
         // 5a. Fire an immediate confirmation toast so the user who just opened
         //     the app sees "your money has landed" even though the OS-level
-        //     midnight notification already did its job at 00:00.
-        schedulePaydayNotification(amount, currencySymbol).catch(() => {});
+        //     midnight notification already did its job at 00:00. Shows the
+        //     total credited across all caught-up cycles.
+        schedulePaydayNotification(totalAmount, currencySymbol).catch(() => {});
 
         // 5b. Schedule the NEXT month's payday notification at OS level so it
         //     fires at midnight automatically, even if the app isn't opened.
         schedulePaydayMidnightNotification(newNextPayday, amount, currencySymbol).catch(() => {});
 
-        return { status: 'success', amount, currencySymbol };
+        return { status: 'success', amount: totalAmount, currencySymbol };
     } catch (err: any) {
         if (__DEV__) console.error('[PaydayTrigger] Unexpected error:', err);
         return { status: 'error', message: err?.message || 'Unknown error' };

@@ -18,7 +18,7 @@ jest.mock('expo-calendar', () => ({
   EntityTypes: { EVENT: 'event' },
 }));
 
-import { checkAndProcessPayday } from '../lib/paydayTrigger';
+import { checkAndProcessPayday, computeMissedPaydays } from '../lib/paydayTrigger';
 
 jest.mock('../lib/supabase', () => ({
   supabase: {
@@ -82,11 +82,13 @@ function setupSuccessfulPayday({
   balanceData = { manual_wallet_balance: 500, wallet_balance: 500 },
   captureUpdate = null as { value: any } | null,
   updateError = null,
+  captureInsert = null as { value: any } | null,
 }: {
   profile: any;
   balanceData?: any;
   captureUpdate?: { value: any } | null;
   updateError?: any;
+  captureInsert?: { value: any } | null;
 }) {
   supabase.from
     // 1st call — select profile
@@ -97,7 +99,10 @@ function setupSuccessfulPayday({
     .mockImplementationOnce(() => makeProfileUpdateChain(captureUpdate, updateError))
     // 4th call — transactions insert
     .mockImplementationOnce(() => ({
-      insert: jest.fn().mockResolvedValue({ error: null }),
+      insert: jest.fn().mockImplementation((rows: any) => {
+        if (captureInsert) captureInsert.value = rows;
+        return Promise.resolve({ error: null });
+      }),
     }));
 }
 
@@ -307,6 +312,63 @@ describe('checkAndProcessPayday', () => {
     expect(nextPayday.getDate()).toBe(28);  // clamped to Feb 28
   });
 
+  // ── Multi-payday catch-up (app closed across several paydays) ───────────
+
+  it('credits all 3 missed cycles when the app was closed across 3 paydays, one transaction row each', async () => {
+    // next_payday stuck at Jan 15, 2025; app reopened March 20, 2025.
+    const today = new Date(2025, 2, 20); // March 20, 2025
+    jest.useFakeTimers();
+    jest.setSystemTime(today);
+
+    supabase.auth.getUser.mockResolvedValue({ data: { user: { id: 'user-1' } } });
+    const captureUpdate = { value: null as any };
+    const captureInsert = { value: null as any };
+    setupSuccessfulPayday({
+      profile: {
+        next_payday: new Date(2025, 0, 15).toISOString(), // Jan 15 — stale
+        monthly_income: 1000,
+        currency_symbol: '£',
+        last_income_processed_at: null,
+        pay_day: 15,
+        working_days_only: false,
+      },
+      balanceData: { manual_wallet_balance: 200, wallet_balance: 200 },
+      captureUpdate,
+      captureInsert,
+    });
+
+    const result = await checkAndProcessPayday();
+
+    expect(result.status).toBe('success');
+    if (result.status === 'success') {
+      // Summed wallet delta across all 3 missed cycles.
+      expect(result.amount).toBe(3000);
+    }
+
+    // Wallet balance update reflects the FULL summed delta (200 + 3*1000).
+    expect(captureUpdate.value.manual_wallet_balance).toBe(3200);
+    expect(captureUpdate.value.wallet_balance).toBe(3200);
+
+    // next_payday advances past "today" (April 15, 2025).
+    const nextPayday = new Date(captureUpdate.value.next_payday);
+    expect(nextPayday.getFullYear()).toBe(2025);
+    expect(nextPayday.getMonth()).toBe(3); // April
+    expect(nextPayday.getDate()).toBe(15);
+
+    // One transaction row PER missed cycle, each carrying the single-cycle amount
+    // and dated at that cycle's payday, with `type: 'income'` set (balance trigger gotcha).
+    expect(Array.isArray(captureInsert.value)).toBe(true);
+    expect(captureInsert.value.length).toBe(3);
+    captureInsert.value.forEach((row: any) => {
+      expect(row.amount).toBe(1000);
+      expect(row.type).toBe('income');
+      expect(row.user_id).toBe('user-1');
+    });
+    expect(new Date(captureInsert.value[0].created_at).getMonth()).toBe(0); // Jan
+    expect(new Date(captureInsert.value[1].created_at).getMonth()).toBe(1); // Feb
+    expect(new Date(captureInsert.value[2].created_at).getMonth()).toBe(2); // Mar
+  });
+
   // ── Irregular pay frequency guard ───────────────────────────────────────
 
   it("returns 'not_payday' when pay_frequency is irregular (DB value)", async () => {
@@ -349,5 +411,126 @@ describe('checkAndProcessPayday', () => {
 
     const result = await checkAndProcessPayday();
     expect(result.status).toBe('not_payday');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// computeMissedPaydays — pure function, catch-up loop (mirrors catchUpBnpl)
+// ---------------------------------------------------------------------------
+
+describe('computeMissedPaydays', () => {
+  it('returns [] when there are zero missed cycles (next_payday is in the future)', () => {
+    const nextPayday = new Date(2025, 2, 15); // March 15, 2025
+    const now = new Date(2025, 1, 1); // Feb 1, 2025 — before payday
+
+    const { missed, finalNextPayday } = computeMissedPaydays(nextPayday, now, {
+      payDay: 15,
+      workingDaysOnly: false,
+    });
+
+    expect(missed).toEqual([]);
+    expect(finalNextPayday.getTime()).toBe(new Date(2025, 2, 15).getTime());
+  });
+
+  it('counts once at the boundary where next_payday === today', () => {
+    const today = new Date(2025, 1, 15); // Feb 15, 2025
+    const nextPayday = new Date(2025, 1, 15); // same day
+
+    const { missed, finalNextPayday } = computeMissedPaydays(nextPayday, today, {
+      payDay: 15,
+      workingDaysOnly: false,
+    });
+
+    expect(missed.length).toBe(1);
+    expect(missed[0].getTime()).toBe(new Date(2025, 1, 15).getTime());
+    // Advances to next month, ahead of "today"
+    expect(finalNextPayday.getTime()).toBeGreaterThan(today.getTime());
+    expect(finalNextPayday.getFullYear()).toBe(2025);
+    expect(finalNextPayday.getMonth()).toBe(2); // March
+    expect(finalNextPayday.getDate()).toBe(15);
+  });
+
+  it('catches up 3 missed cycles when the app was closed across 3 paydays (3 months)', () => {
+    // next_payday stuck at Jan 15, but "now" is March 20 — Jan, Feb, Mar all missed
+    // (Mar 15 <= Mar 20), and the loop stops before April since Apr 15 > Mar 20.
+    const nextPayday = new Date(2025, 0, 15); // Jan 15, 2025
+    const now = new Date(2025, 2, 20); // March 20, 2025
+
+    const { missed, finalNextPayday } = computeMissedPaydays(nextPayday, now, {
+      payDay: 15,
+      workingDaysOnly: false,
+    });
+
+    expect(missed.length).toBe(3);
+    expect(missed[0].getTime()).toBe(new Date(2025, 0, 15).getTime()); // Jan
+    expect(missed[1].getTime()).toBe(new Date(2025, 1, 15).getTime()); // Feb
+    expect(missed[2].getTime()).toBe(new Date(2025, 2, 15).getTime()); // Mar
+
+    // Final next_payday (April 15) must be in the future relative to "now".
+    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    expect(finalNextPayday.getTime()).toBeGreaterThan(today.getTime());
+    expect(finalNextPayday.getFullYear()).toBe(2025);
+    expect(finalNextPayday.getMonth()).toBe(3); // April
+    expect(finalNextPayday.getDate()).toBe(15);
+  });
+
+  it('the returned final next_payday is always in the future relative to now', () => {
+    // April payday is also in the past relative to "now" (April 20), so the
+    // loop must continue catching up through April and land on May 15.
+    const nextPayday = new Date(2025, 0, 15); // Jan 15, 2025
+    const now = new Date(2025, 3, 20); // April 20, 2025
+
+    const { missed, finalNextPayday } = computeMissedPaydays(nextPayday, now, {
+      payDay: 15,
+      workingDaysOnly: false,
+    });
+
+    // Jan, Feb, Mar, Apr are all <= April 20 → 4 missed cycles
+    expect(missed.length).toBe(4);
+    expect(missed[3].getTime()).toBe(new Date(2025, 3, 15).getTime()); // Apr
+
+    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    expect(finalNextPayday.getTime()).toBeGreaterThan(today.getTime());
+    expect(finalNextPayday.getFullYear()).toBe(2025);
+    expect(finalNextPayday.getMonth()).toBe(4); // May
+    expect(finalNextPayday.getDate()).toBe(15);
+  });
+
+  it('is bounded by the runaway guard (max 12 iterations) for absurdly stale next_payday', () => {
+    const nextPayday = new Date(2020, 0, 1); // Jan 1, 2020 — years stale
+    const now = new Date(2025, 5, 1); // June 1, 2025
+
+    const { missed, finalNextPayday } = computeMissedPaydays(nextPayday, now, {
+      payDay: 1,
+      workingDaysOnly: false,
+    });
+
+    expect(missed.length).toBe(12);
+    // Even though bounded, it should still have advanced 12 months from Jan 2020.
+    expect(finalNextPayday.getFullYear()).toBe(2021);
+    expect(finalNextPayday.getMonth()).toBe(0); // Jan 2021
+  });
+
+  it('adjusts for working-days-only, skipping weekends on each advanced cycle', () => {
+    // Jan 15, 2025 is a Wednesday; pick a payDay that lands on a weekend in
+    // a subsequent month to verify the working-day roll-forward still applies
+    // during catch-up (payDay 1: Feb 1 2025 is a Saturday -> rolls to Feb 3).
+    const nextPayday = new Date(2025, 0, 1); // Jan 1, 2025 (Wednesday)
+    const now = new Date(2025, 1, 10); // Feb 10, 2025
+
+    const { missed, finalNextPayday } = computeMissedPaydays(nextPayday, now, {
+      payDay: 1,
+      workingDaysOnly: true,
+    });
+
+    expect(missed.length).toBe(2); // Jan 1 and Feb 1 (rolled from Sat to Mon Feb 3)
+    expect(missed[0].getTime()).toBe(new Date(2025, 0, 1).getTime());
+    expect(missed[1].getTime()).toBe(new Date(2025, 1, 3).getTime()); // rolled Sat->Mon
+
+    // finalNextPayday should be March, also weekend-adjusted, and in the future.
+    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    expect(finalNextPayday.getTime()).toBeGreaterThan(today.getTime());
+    expect(finalNextPayday.getDay()).not.toBe(0);
+    expect(finalNextPayday.getDay()).not.toBe(6);
   });
 });
