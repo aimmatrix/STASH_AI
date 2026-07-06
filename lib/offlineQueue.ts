@@ -135,6 +135,20 @@ export async function flushQueue(
                 console.warn('[OfflineQueue] Failed to sync transaction:', txn.localId, error.message);
                 failed++;
             } else {
+                // Wallet-funded rows (no bank account — the only kind that can be
+                // queued offline) must debit/credit the manual wallet balance:
+                // the insert alone never moves it. Atomic delta by the signed
+                // amount (expense is negative → lowers the wallet). Bank-account
+                // rows keep their balance on the account and are skipped here.
+                if (!txn.bank_account_id) {
+                    const { error: walletError } = await supabase.rpc('adjust_wallet_balance', {
+                        p_user_id: txn.user_id,
+                        p_delta: Number(txn.amount),
+                    });
+                    if (walletError) {
+                        console.warn('[OfflineQueue] Wallet debit failed for:', txn.localId, walletError.message);
+                    }
+                }
                 await dequeue(txn.localId);
                 synced++;
                 // Round-up the expense now that it has synced online (the offline

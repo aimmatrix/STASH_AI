@@ -88,6 +88,11 @@ const CAPPED_ATLAS_ACTIONS = new Set<string>([
 const FREE_METERED_ACTIONS: Record<string, number> = {
     chat: 15,               // AI Whisper / home coach card
     product_discovery: 20,  // affordability product suggestions
+    // Activity-feed auto-categorization: cheap (lite model, ≤50 merchants/call,
+    // cached client-side) so legit use is far under this — the cap only bounds
+    // anon-key abuse loops, closing the C8 gap where this was the one free
+    // Gemini action with no server-side meter.
+    categorize_transactions: 100,
 };
 // Actions restricted to active Pro subscribers.
 const PRO_ACTIONS = new Set<string>([

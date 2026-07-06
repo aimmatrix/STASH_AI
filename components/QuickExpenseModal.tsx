@@ -188,6 +188,23 @@ export function QuickExpenseModal({ visible, onClose }: QuickExpenseModalProps) 
                     );
                     return;
                 }
+            } else {
+                // Wallet-funded: debit the manual wallet balance (atomic delta —
+                // the insert alone never moves it). Without this the expense shows
+                // in the feed but the wallet number never drops, unlike the Add
+                // Transaction sheet. Roll the row back if the debit fails.
+                const { error: walletError } = await supabase.rpc('adjust_wallet_balance', {
+                    p_user_id: user.id,
+                    p_delta: -Math.abs(amountValue),
+                });
+                if (walletError) {
+                    await supabase.from('transactions').delete().eq('id', inserted.id).eq('user_id', user.id);
+                    Alert.alert(
+                        "Couldn't save expense",
+                        `Saving ${expenseSnapshot.merchant} failed. Tap Quick Expense to retry.`,
+                    );
+                    return;
+                }
             }
 
             Analytics.transactionLogged({ category: expenseSnapshot.category, amount: amountValue, currency: currencySymbol });
