@@ -250,7 +250,11 @@ export function useDashboardData() {
             const independentPromise = Promise.all([
                 supabase.from('category_budgets').select('category_name, monthly_limit').eq('user_id', user.id),
                 supabase.from('pots').select('id, name, amount_locked, goal_type, interest_rate, minimum_payment, strategy').eq('user_id', user.id),
-                supabase.from('goals').select('current_amount').eq('user_id', user.id),
+                // No user_id filter: the goals_select RLS policy already scopes this to
+                // goals you own OR shared goals you're a member of. Filtering on user_id
+                // here would drop shared goals you helped fund — so a shared goal's
+                // contributions would never count toward the dashboard's total.
+                supabase.from('goals').select('current_amount'),
                 getUpcomingSubscriptionTotal(7).catch((err: unknown) => {
                     if (__DEV__) console.log('[Dashboard] Subscription fetch skipped:', err);
                     return 0;
