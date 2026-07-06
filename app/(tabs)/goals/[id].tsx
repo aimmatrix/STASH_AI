@@ -986,6 +986,7 @@ function SharedGoalDetailScreen() {
 
                         <ScrollView
                             horizontal
+                            directionalLockEnabled
                             showsHorizontalScrollIndicator={false}
                             contentContainerStyle={styles.contributorsRow}
                         >

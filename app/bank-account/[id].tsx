@@ -1,7 +1,7 @@
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
-import { ArrowLeft } from 'lucide-react-native';
+import { ArrowLeft, MoreVertical } from 'lucide-react-native';
 import { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Alert, ActivityIndicator, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { Text } from '../../components/Text';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { BankCardArt } from '../../components/BankCardArt';
@@ -10,6 +10,7 @@ import { formatBalance } from '../../lib/banking/trueLayer';
 import { sanitizeCardColor } from '../../lib/manualCreditCards';
 import { safeGoBack } from '../../lib/navigation';
 import { supabase } from '../../lib/supabase';
+import { confirmAction } from '../../lib/webConfirm';
 
 const COLORS = {
     bg: '#111827',
@@ -18,6 +19,7 @@ const COLORS = {
     text: '#F9FAFB',
     textMuted: '#9CA3AF',
     emerald: '#10B981',
+    rose: '#EF4444',
 };
 
 interface BankAccountRow {
@@ -75,6 +77,43 @@ export default function BankAccountDetailScreen() {
         setSaving(false);
     };
 
+    const deleteAccount = useCallback(() => {
+        if (!account) return;
+        const acct = account;
+        confirmAction(
+            'Delete manual account',
+            'Delete this manually tracked bank account? This removes the account row from Stash.',
+            [
+                { text: 'Cancel', style: 'cancel' },
+                {
+                    text: 'Delete',
+                    style: 'destructive',
+                    onPress: async () => {
+                        const { error: deleteErr } = await supabase
+                            .from('bank_accounts')
+                            .delete()
+                            .eq('id', acct.id)
+                            .eq('is_manual', true);
+                        if (deleteErr) Alert.alert('Delete failed', deleteErr.message);
+                        else router.back();
+                    },
+                },
+            ],
+        );
+    }, [account, router]);
+
+    const openHeaderMenu = useCallback(() => {
+        if (!account || !account.is_manual) return;
+        Alert.alert('Account', undefined, [
+            {
+                text: 'Delete manual account',
+                style: 'destructive',
+                onPress: deleteAccount,
+            },
+            { text: 'Cancel', style: 'cancel' },
+        ]);
+    }, [account, deleteAccount]);
+
     if (loading || !account) {
         return (
             <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
@@ -99,7 +138,13 @@ export default function BankAccountDetailScreen() {
                     <ArrowLeft size={24} color={COLORS.text} />
                 </Pressable>
                 <Text style={styles.headerTitle}>Account</Text>
-                <View style={{ width: 24 }} />
+                {account.is_manual ? (
+                    <Pressable onPress={openHeaderMenu} hitSlop={12} accessibilityRole="button" accessibilityLabel="Account options">
+                        <MoreVertical size={22} color={COLORS.text} />
+                    </Pressable>
+                ) : (
+                    <View style={{ width: 24 }} />
+                )}
             </View>
 
             <ScrollView contentContainerStyle={styles.content}>
@@ -122,6 +167,14 @@ export default function BankAccountDetailScreen() {
                 </View>
 
                 <CardColorPicker value={account.card_color} onChange={updateColor} />
+
+                {account.is_manual ? (
+                    <View style={styles.actionsBlock}>
+                        <Pressable style={styles.actionRow} onPress={deleteAccount}>
+                            <Text style={[styles.actionText, { color: COLORS.rose }]}>Delete manual account</Text>
+                        </Pressable>
+                    </View>
+                ) : null}
             </ScrollView>
         </SafeAreaView>
     );
@@ -159,4 +212,16 @@ const styles = StyleSheet.create({
     },
     rowLabel: { color: COLORS.textMuted, fontSize: 13, fontFamily: 'Inter_500Medium' },
     rowValue: { color: COLORS.text, fontSize: 15, fontWeight: '700', fontFamily: 'Inter_600SemiBold' },
+    actionsBlock: {
+        backgroundColor: COLORS.surface,
+        borderRadius: 16,
+        borderWidth: 1,
+        borderColor: COLORS.border,
+        overflow: 'hidden',
+    },
+    actionRow: {
+        paddingVertical: 14,
+        paddingHorizontal: 16,
+    },
+    actionText: { color: COLORS.text, fontSize: 15, fontWeight: '500' },
 });

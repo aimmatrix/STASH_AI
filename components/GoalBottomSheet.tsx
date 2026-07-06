@@ -214,6 +214,7 @@ export const GoalBottomSheet = forwardRef<BottomSheet, GoalBottomSheetProps>(
                         <Text style={styles.label}>Pick an Icon</Text>
                         <ScrollView
                             horizontal
+                            directionalLockEnabled
                             showsHorizontalScrollIndicator={false}
                             contentContainerStyle={styles.emojiRow}
                         >

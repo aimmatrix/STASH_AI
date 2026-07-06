@@ -334,6 +334,7 @@ export default function NetWorthScreen() {
                     {/* Change chips */}
                     <ScrollView
                         horizontal
+                        directionalLockEnabled
                         showsHorizontalScrollIndicator={false}
                         contentContainerStyle={styles.chipScroll}
                     >

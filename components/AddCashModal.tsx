@@ -296,6 +296,7 @@ export function AddCashModal({ visible, onClose, currencySymbol, onSuccess }: Ad
                                 <Text style={styles.label}>Add to</Text>
                                 <ScrollView
                                     horizontal
+                                    directionalLockEnabled
                                     showsHorizontalScrollIndicator={false}
                                     keyboardShouldPersistTaps="handled"
                                     contentContainerStyle={styles.destinationRow}

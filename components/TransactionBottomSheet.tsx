@@ -501,6 +501,7 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
                         <Text style={styles.label}>Pay from</Text>
                         <ScrollView
                             horizontal
+                            directionalLockEnabled
                             showsHorizontalScrollIndicator={false}
                             keyboardShouldPersistTaps="handled"
                             contentContainerStyle={styles.accountChipRow}
