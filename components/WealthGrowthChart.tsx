@@ -1,6 +1,7 @@
 import React, { useMemo } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { Text } from './Text';
+import { isCountableSpend, isCountableIncome } from '../lib/transactionFilters';
 
 interface Transaction {
     id: string;
@@ -39,11 +40,15 @@ export function WealthGrowthChart({ transactions, currencySymbol }: WealthGrowth
 
             const txDate = new Date(t.created_at);
             if (txDate >= monthStart && txDate < nextMonthStart) {
-                const amount = Number(t.amount);
-                if (amount < 0) {
-                    totalOut += Math.abs(amount);
-                } else if (amount > 0) {
-                    totalIn += amount;
+                // Only count REAL inflow/outflow. isCountableSpend/Income exclude
+                // internal transfers (pot/goal moves → 'Manual Stash'/'Goal') and
+                // manual balance 'Adjustment' rows — otherwise stashing £500 into a
+                // pot reads as "You spent £500 more than you made", the inverse of
+                // reality, on the first card of the audit tab.
+                if (isCountableSpend(t)) {
+                    totalOut += Math.abs(Number(t.amount));
+                } else if (isCountableIncome(t)) {
+                    totalIn += Number(t.amount);
                 }
             }
         });

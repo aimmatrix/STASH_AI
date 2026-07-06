@@ -1685,6 +1685,7 @@ export default function DashboardScreen() {
                   narrow screens — swipe to reach Scan / Import History. */}
               <ScrollView
                 horizontal
+                directionalLockEnabled
                 showsHorizontalScrollIndicator={false}
                 keyboardShouldPersistTaps="handled"
                 style={styles.sectionHeaderActionsScroll}
@@ -2297,6 +2298,7 @@ function ActiveCardAlerts(props: {
   return (
     <ScrollView
       horizontal
+      directionalLockEnabled
       showsHorizontalScrollIndicator={false}
       style={styles.alertCarousel}
       contentContainerStyle={styles.alertCarouselContent}

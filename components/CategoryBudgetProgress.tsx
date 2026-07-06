@@ -142,6 +142,7 @@ export const CategoryBudgetProgress = React.memo(function CategoryBudgetProgress
 
             <ScrollView
                 horizontal
+                directionalLockEnabled
                 showsHorizontalScrollIndicator={false}
                 contentContainerStyle={styles.scrollContent}
             >

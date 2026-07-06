@@ -261,6 +261,7 @@ const BalanceHeaderImpl = ({
                         <ScrollView
                             ref={scrollRef}
                             horizontal
+                            directionalLockEnabled
                             pagingEnabled
                             showsHorizontalScrollIndicator={false}
                             onScroll={onPagerScroll}

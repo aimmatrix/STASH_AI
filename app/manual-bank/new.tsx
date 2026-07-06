@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
+import { useRouter } from 'expo-router';
 import { ActivityIndicator, StyleSheet, View } from 'react-native';
 import { Text } from '../../components/Text';
+import { Pressable } from '../../components/Pressable';
 import { ProPaywallModal } from '../../components/ProPaywallModal';
 import { ManualBankAccountForm } from '../../components/ManualBankAccountForm';
 import { ensureStashProSync, getSubscriptionStatus } from '../../lib/subscription';
@@ -16,6 +18,7 @@ async function resolveProStatus(): Promise<boolean> {
 }
 
 export default function NewManualBankAccountScreen() {
+    const router = useRouter();
     const [ready, setReady] = useState(false);
     const [isPro, setIsPro] = useState(false);
     const [paywallVisible, setPaywallVisible] = useState(false);
@@ -47,7 +50,17 @@ export default function NewManualBankAccountScreen() {
                 <Text style={styles.lockBody}>
                     Manual bank accounts are included with Stash Pro — track Halifax, Barclays, Monzo and more alongside your wallet.
                 </Text>
-                <ProPaywallModal visible={paywallVisible} onClose={() => setPaywallVisible(false)} />
+                {/* The root Stack has no header on this route, so without an
+                    explicit way out a free user is trapped here once the paywall
+                    is dismissed. Give them a visible back affordance, and send
+                    them back when they close the paywall too. */}
+                <Pressable style={styles.backButton} onPress={() => router.back()} accessibilityRole="button">
+                    <Text style={styles.backButtonText}>Go back</Text>
+                </Pressable>
+                <ProPaywallModal
+                    visible={paywallVisible}
+                    onClose={() => { setPaywallVisible(false); router.back(); }}
+                />
             </View>
         );
     }
@@ -76,5 +89,18 @@ const styles = StyleSheet.create({
         textAlign: 'center',
         fontFamily: 'Inter_400Regular',
         lineHeight: 20,
+    },
+    backButton: {
+        marginTop: 8,
+        paddingVertical: 12,
+        paddingHorizontal: 24,
+        borderRadius: 12,
+        borderWidth: 1,
+        borderColor: '#374151',
+    },
+    backButtonText: {
+        fontSize: 15,
+        color: '#FFFFFF',
+        fontFamily: 'Inter_600SemiBold',
     },
 });
