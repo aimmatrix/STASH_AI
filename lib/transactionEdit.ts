@@ -15,7 +15,6 @@
 // intentionally NOT adjusted here.
 
 import { supabase } from './supabase';
-import { getManualWalletBalance } from './wallet';
 
 /**
  * Signed wallet delta for an amount edit. Amounts are signed the same way as the
@@ -30,22 +29,23 @@ export function walletDeltaForAmountEdit(oldSignedAmount: number, newSignedAmoun
 
 /**
  * Apply an amount edit to the manual wallet balance by the delta (new − old).
- * No-op when unchanged. Best-effort: a failed write just leaves the prior
- * balance, which the dashboard's periodic wallet re-sync can reconcile.
+ * No-op when unchanged. Uses the atomic adjust_wallet_balance RPC (single locked
+ * UPDATE) rather than a read-then-write, so a concurrent round-up sweep or a
+ * second edit can't clobber this delta via a lost update. Best-effort: a failed
+ * RPC surfaces its error to the caller but leaves the prior balance intact.
  */
 export async function applyWalletAmountEdit(opts: {
     userId: string;
     oldSignedAmount: number;
     newSignedAmount: number;
-}): Promise<void> {
+}): Promise<{ error?: unknown }> {
     const delta = walletDeltaForAmountEdit(opts.oldSignedAmount, opts.newSignedAmount);
-    if (delta === 0) return;
-    const current = await getManualWalletBalance(opts.userId);
-    const next = current + delta;
-    await supabase
-        .from('profiles')
-        .update({ manual_wallet_balance: next, wallet_balance: next })
-        .eq('id', opts.userId);
+    if (delta === 0) return {};
+    const { error } = await supabase.rpc('adjust_wallet_balance', {
+        p_user_id: opts.userId,
+        p_delta: delta,
+    });
+    return { error: error ?? undefined };
 }
 
 /**
@@ -128,12 +128,11 @@ export async function deleteTransaction(opts: {
     if (!(row as { bank_account_id?: string | null }).bank_account_id) {
         const delta = walletDeltaForDelete(Number((row as { amount: number }).amount));
         if (delta !== 0) {
-            const current = await getManualWalletBalance(opts.userId);
-            const next = current + delta;
-            await supabase
-                .from('profiles')
-                .update({ manual_wallet_balance: next, wallet_balance: next })
-                .eq('id', opts.userId);
+            // Atomic delta — same race protection as the amount-edit path.
+            await supabase.rpc('adjust_wallet_balance', {
+                p_user_id: opts.userId,
+                p_delta: delta,
+            });
         }
     }
     return {};

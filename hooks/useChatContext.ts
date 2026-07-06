@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { supabase } from '../lib/supabase';
+import { fetchGoalsForAiContext } from '../lib/aiGoalsFetch';
 import { isCountableSpend } from '../lib/transactionFilters';
 import type { CashflowSummary } from './useCashflowSummary';
 import type { NetWorthResponse } from './useNetWorth';
@@ -219,13 +220,17 @@ export function useChatContext(): ChatContext {
                     setPots(potsData);
                 }
 
-                // Fetch goals
-                const { data: goalsData } = await supabase
-                    .from('goals')
-                    .select('id, name, target_amount, current_amount')
-                    .eq('user_id', user.id);
+                // Fetch goals — owned + joined-shared (see lib/aiGoalsFetch).
+                // .eq('user_id') alone would hide goals the user contributes to
+                // but doesn't own, so Solon would miss real savings commitments.
+                const goalsData = await fetchGoalsForAiContext<{
+                    id: string;
+                    name: string;
+                    target_amount: number;
+                    current_amount: number;
+                }>(user.id, 'id, name, target_amount, current_amount');
 
-                if (goalsData) {
+                if (goalsData.length > 0) {
                     setGoals(goalsData);
                 }
 

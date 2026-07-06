@@ -21,6 +21,7 @@
 
 import type { AtlasFinancialContext } from './gemini_v2';
 import { supabase } from './supabase';
+import { fetchGoalsForAiContext } from './aiGoalsFetch';
 import { isCountableSpend } from './transactionFilters';
 import { buildCategorySpendingHistory } from './categorySpendingHistory';
 import { calculateDailySafeToSpend, getPayCycle } from '../utils/payCycle';
@@ -178,10 +179,13 @@ export async function buildAtlasContext(userId: string): Promise<AtlasFinancialC
                 .select('name, amount_locked')
                 .eq('user_id', userId)
                 .neq('goal_type', 'debt_payoff'),
-            supabase
-                .from('goals')
-                .select('name, target_amount, current_amount, target_date')
-                .eq('user_id', userId),
+            // Owned + joined-shared goals (see lib/aiGoalsFetch). Querying
+            // .eq('user_id') alone would drop goals the user contributes to but
+            // doesn't own, hiding real commitments from Atlas.
+            fetchGoalsForAiContext<{ name: string; target_amount: number; current_amount: number; target_date: string | null }>(
+                userId,
+                'name, target_amount, current_amount, target_date',
+            ),
             supabase
                 .from('obligations')
                 .select('name, total_amount, next_due_date, frequency')
@@ -243,7 +247,7 @@ export async function buildAtlasContext(userId: string): Promise<AtlasFinancialC
 
         const profile = profileRes.data;
         const pots = potsRes.data;
-        const goals = goalsRes.data;
+        const goals = goalsRes;
         const obligations = obligationsRes.data;
         const subscriptions = subsRes.data ?? [];
         const cards = (cardsRes.data ?? []) as Array<{
