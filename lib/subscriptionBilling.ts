@@ -200,9 +200,32 @@ export async function processSubscriptionBilling(): Promise<BillingResult | null
 }
 
 /**
+ * True when `now` is plausibly the moment the subscription's charge would
+ * land — i.e. on or after (next_billing_date - graceDays). Used to decide
+ * whether a matched transaction is the real subscription charge (advance the
+ * cycle) versus an unrelated off-cycle purchase at the same merchant (leave
+ * next_billing_date alone).
+ *
+ * Callers must handle null/invalid `nextBillingDate` themselves — this
+ * function assumes a valid Date.
+ */
+export function isWithinBillingWindow(nextBillingDate: Date, now: Date, graceDays: number = 3): boolean {
+    const windowStart = new Date(nextBillingDate);
+    windowStart.setDate(windowStart.getDate() - graceDays);
+    return now.getTime() >= windowStart.getTime();
+}
+
+/**
  * When a user manually logs a transaction, check if the merchant matches an
- * active subscription. If it does, advance the subscription's next_billing_date
- * by one cycle so the carousel reflects the payment immediately.
+ * active subscription. If it does, and the payment is plausibly the actual
+ * subscription charge (due within `graceDays` or already overdue), advance
+ * the subscription's next_billing_date so the carousel reflects the payment
+ * immediately. Off-cycle purchases at the same merchant (e.g. a gift card
+ * bought mid-cycle) are left alone so the real charge isn't skipped later by
+ * processSubscriptionBilling.
+ *
+ * If next_billing_date is missing/invalid we can't judge proximity, so we
+ * keep the previous behavior and advance once.
  */
 export async function advanceSubscriptionIfMatch(userId: string, merchantName: string): Promise<void> {
     try {
@@ -218,11 +241,40 @@ export async function advanceSubscriptionIfMatch(userId: string, merchantName: s
         const match = (subs as Subscription[]).find(s => s.merchant.toLowerCase() === normalized);
         if (!match) return;
 
-        const nextDate = getNextCycleDate(
-            new Date(match.next_billing_date || new Date()),
-            match.cycle,
-            match.billing_day,
-        );
+        const now = new Date();
+        const parsedDueDate = match.next_billing_date ? new Date(match.next_billing_date) : null;
+        const hasValidDueDate = !!parsedDueDate && !isNaN(parsedDueDate.getTime());
+
+        if (hasValidDueDate && !isWithinBillingWindow(parsedDueDate as Date, now)) {
+            if (__DEV__) {
+                console.log(
+                    `[SubBilling] Skipped advancing ${match.merchant}: not due yet (next_billing_date ${
+                        (parsedDueDate as Date).toDateString()
+                    }, now ${now.toDateString()})`
+                );
+            }
+            return;
+        }
+
+        let nextDate: Date;
+        if (hasValidDueDate) {
+            // Always advance at least one cycle — the user just logged the
+            // charge (possibly a few days early, within the grace window), so
+            // leaving next_billing_date unchanged would let the auto-biller
+            // charge the same cycle again. Then keep advancing while the
+            // result is still in the past (catch-up after long app absence).
+            nextDate = getNextCycleDate(parsedDueDate as Date, match.cycle, match.billing_day);
+            let iterations = 1;
+            const MAX_ITERATIONS = 24;
+            while (nextDate.getTime() <= now.getTime() && iterations < MAX_ITERATIONS) {
+                nextDate = getNextCycleDate(nextDate, match.cycle, match.billing_day);
+                iterations++;
+            }
+        } else {
+            // No valid due date to judge proximity against — keep prior
+            // behavior and advance once from "now".
+            nextDate = getNextCycleDate(now, match.cycle, match.billing_day);
+        }
 
         await supabase
             .from('subscriptions')
