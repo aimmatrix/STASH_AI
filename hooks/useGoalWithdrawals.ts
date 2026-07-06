@@ -1,4 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
+import { convertAmount } from '../lib/exchangeRates';
+import { enqueue as enqueueOfflineTransaction } from '../lib/offlineQueue';
+import { computeSharedRefundCredit } from '../lib/sharedGoalWithdraw';
 import { supabase } from '../lib/supabase';
 
 /**
@@ -45,6 +48,48 @@ export interface GoalWithdrawal {
     source_currency: string | null;
     exchange_rate: number | null;
     created_at: string;
+}
+
+/**
+ * Resolves the wallet credit for a shared-goal withdraw/undo refund in the
+ * VIEWER's profile currency. See computeSharedRefundCredit in
+ * lib/sharedGoalWithdraw.ts for the full rationale — in short, the RPC's
+ * `withdrawn` field is in the goal's currency, not the viewer's, so a
+ * conversion is required whenever the two differ.
+ *
+ * Never throws: on any lookup/conversion failure this falls back to the
+ * unconverted goal-currency amount and logs a warning, so a flaky rate
+ * lookup can never block the withdrawal itself (the RPC has already moved
+ * the money server-side by this point).
+ */
+async function resolveSharedRefundCredit(
+    userId: string,
+    goalId: string,
+    withdrawnGoalAmount: number,
+): Promise<number> {
+    try {
+        const [{ data: goalRow }, { data: profileRow }] = await Promise.all([
+            supabase.from('goals').select('currency_code').eq('id', goalId).maybeSingle(),
+            supabase.from('profiles').select('currency_code').eq('id', userId).maybeSingle(),
+        ]);
+
+        const goalCurrency = goalRow?.currency_code || profileRow?.currency_code || 'GBP';
+        const profileCurrency = profileRow?.currency_code || goalCurrency;
+
+        if (goalCurrency === profileCurrency) {
+            return computeSharedRefundCredit(withdrawnGoalAmount, goalCurrency, profileCurrency, 1);
+        }
+
+        const conversion = await convertAmount(1, goalCurrency, profileCurrency);
+        const rate = conversion?.rate ?? null;
+        if (rate == null) {
+            console.warn('[goal-withdraw] no exchange rate available; crediting unconverted goal-currency amount', { goalCurrency, profileCurrency });
+        }
+        return computeSharedRefundCredit(withdrawnGoalAmount, goalCurrency, profileCurrency, rate);
+    } catch (err) {
+        console.warn('[goal-withdraw] failed to resolve refund credit currency; crediting unconverted amount', err);
+        return withdrawnGoalAmount;
+    }
 }
 
 /**
@@ -213,17 +258,49 @@ export function useGoalWithdrawals(goalId: string | null | undefined) {
             // Wallet transaction failure is non-fatal: the contribution row is
             // still the source of truth for undo, but we let the caller know
             // via the returned boolean.
-            const { error: txError } = await supabase.from('transactions').insert({
+            const txPayload = {
                 user_id: user.id,
                 amount: -Math.abs(amount),
-                type: 'expense', // money leaving the wallet into the goal → debit balance
+                type: 'expense' as const, // money leaving the wallet into the goal → debit balance
                 merchant: `Saved to ${meta.name || 'Goal'}`,
                 category: 'Goal',
                 created_at: new Date().toISOString(),
-            });
+            };
+
+            let { error: txError } = await supabase.from('transactions').insert(txPayload);
 
             if (txError) {
-                console.error('[goal-withdraw-failed] transaction insert after save', txError);
+                console.warn('[goal-withdraw] transaction insert after save failed, retrying once', txError);
+                ({ error: txError } = await supabase.from('transactions').insert(txPayload));
+            }
+
+            if (txError) {
+                // The RPC already moved the money (goal + wallet trigger source of
+                // truth is the contribution row), so we still report success —
+                // but the wallet-facing transactions row is missing. Queue it for
+                // replay the same way the offline QuickExpense path does, so it
+                // syncs next time connectivity/flush runs instead of being dropped
+                // silently.
+                console.warn('[goal-withdraw] transaction insert after save failed twice; enqueueing for offline replay', txError);
+                try {
+                    await enqueueOfflineTransaction({
+                        localId: `goal-save-${goalIdArg}-${Date.now()}`,
+                        user_id: user.id,
+                        amount: txPayload.amount,
+                        merchant: txPayload.merchant,
+                        category: txPayload.category,
+                        created_at: txPayload.created_at,
+                        queued_at: new Date().toISOString(),
+                        type: txPayload.type,
+                        // Replay must mirror the online path exactly: the online
+                        // path only inserts the transactions row (the goal RPC and
+                        // its ledger are the balance source of truth), so the
+                        // flush must not also fire adjust_wallet_balance.
+                        skipWalletAdjust: true,
+                    });
+                } catch (enqueueErr) {
+                    console.warn('[goal-withdraw] failed to enqueue transaction for offline replay', enqueueErr);
+                }
             }
 
             await fetchContributions();
@@ -387,11 +464,16 @@ export function useGoalWithdrawals(goalId: string | null | undefined) {
                 };
             }
 
-            const refunded = Number(data.refunded_source_amount ?? data.withdrawn ?? amount) || amount;
+            const withdrawnGoalAmount = Number(data.withdrawn) || amount;
+            // Wallet credit MUST be in the viewer's profile currency — the RPC's
+            // `withdrawn` is in the goal's currency and `refunded_source_amount`
+            // is in the contribution's own source currency, neither of which
+            // matches the viewer's wallet denomination for cross-currency saves.
+            const walletCredit = await resolveSharedRefundCredit(user.id, goalIdArg, withdrawnGoalAmount);
 
             const { error: txError } = await supabase.from('transactions').insert({
                 user_id: user.id,
-                amount: Math.abs(refunded),
+                amount: Math.abs(walletCredit),
                 type: 'income', // money returning to the wallet → credit balance
                 merchant: `Refunded from ${meta.name || 'Shared goal'}`,
                 category: 'Goal',
@@ -406,8 +488,8 @@ export function useGoalWithdrawals(goalId: string | null | undefined) {
 
             return {
                 success: true,
-                refunded_amount: Number(data.withdrawn) || amount,
-                refunded_source_amount: refunded,
+                refunded_amount: withdrawnGoalAmount,
+                refunded_source_amount: Number(data.refunded_source_amount) || withdrawnGoalAmount,
                 refunded_source_currency: data.refunded_source_currency,
                 new_total: Number(data.new_total) || 0,
             };
@@ -443,11 +525,19 @@ export function useGoalWithdrawals(goalId: string | null | undefined) {
                 };
             }
 
-            const refunded = Number(data.refunded_source_amount ?? data.withdrawn ?? 0) || 0;
-            if (refunded > 0) {
+            const withdrawnGoalAmount = Number(data.withdrawn) || 0;
+            const refundedSource = Number(data.refunded_source_amount) || 0;
+
+            if (withdrawnGoalAmount > 0) {
+                // Wallet credit MUST be in the viewer's profile currency — see
+                // resolveSharedRefundCredit above and withdrawShared for the
+                // full rationale on why `withdrawn`/`refunded_source_amount`
+                // alone aren't safe to credit directly.
+                const walletCredit = await resolveSharedRefundCredit(user.id, goalIdArg, withdrawnGoalAmount);
+
                 const { error: txError } = await supabase.from('transactions').insert({
                     user_id: user.id,
-                    amount: Math.abs(refunded),
+                    amount: Math.abs(walletCredit),
                     type: 'income', // money returning to the wallet → credit balance
                     merchant: `Refunded from ${meta.name || 'Shared goal'}`,
                     category: 'Goal',
@@ -463,8 +553,8 @@ export function useGoalWithdrawals(goalId: string | null | undefined) {
 
             return {
                 success: true,
-                refunded_amount: Number(data.withdrawn) || 0,
-                refunded_source_amount: refunded,
+                refunded_amount: withdrawnGoalAmount,
+                refunded_source_amount: refundedSource,
                 refunded_source_currency: data.refunded_source_currency,
                 new_total: Number(data.new_total) || 0,
             };
