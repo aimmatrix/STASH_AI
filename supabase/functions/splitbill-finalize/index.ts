@@ -24,6 +24,7 @@ import {
 import {
     computeSplit,
     round2,
+    roundMoney,
     SplitClaim,
     SplitLineItem,
     SplitParticipant,
@@ -68,7 +69,7 @@ Deno.serve(async (req: Request) => {
         // 1) Load bill — creator only.
         const { data: bill, error: billErr } = await ctx.serviceClient
             .from('split_bills')
-            .select('id, creator_id, status, total_amount, claim_mode')
+            .select('id, creator_id, status, total_amount, claim_mode, currency')
             .eq('id', billId)
             .maybeSingle();
         if (billErr || !bill) throw new AuthError(404, 'Bill not found');
@@ -76,6 +77,10 @@ Deno.serve(async (req: Request) => {
             throw new AuthError(403, 'Only the bill creator can finalize');
         }
         if (bill.status !== 'open') throw new AuthError(409, `Bill is ${bill.status}`);
+
+        const billCurrency = String((bill as { currency?: string }).currency ?? 'GBP')
+            .trim()
+            .toUpperCase();
 
         // 2) Load participants, line items, and claims.
         const [
@@ -159,6 +164,7 @@ Deno.serve(async (req: Request) => {
             splitParticipants,
             organizerId,
             Number(bill.total_amount),
+            billCurrency,
         );
 
         const totalById = new Map<string, number>();
@@ -169,11 +175,17 @@ Deno.serve(async (req: Request) => {
         // 4) Write amount_owed + amount_owed_local per participant, preserving
         //    each participant's locked currency_code / fx_rate_locked. Participants
         //    with no claims get amount_owed 0 (they owe nothing).
+        // amount_owed rounds in the BILL currency (computeSplit's output currency);
+        // amount_owed_local rounds in the PARTICIPANT's own locked currency_code —
+        // fx_rate_locked converts bill→participant currency, so the converted value
+        // must round to that participant currency's minor unit (e.g. 3dp for OMR),
+        // not the bill's.
         const totals: { participantId: string; amountOwed: number }[] = [];
         for (const p of participants) {
-            const amountOwed = round2(totalById.get(p.id) ?? 0);
+            const amountOwed = round2(totalById.get(p.id) ?? 0, billCurrency);
             const rate = Number.isFinite(Number(p.fx_rate_locked)) ? Number(p.fx_rate_locked) : 1;
-            const amountOwedLocal = round2(amountOwed * rate);
+            const participantCurrency = String(p.currency_code ?? billCurrency).trim().toUpperCase() || billCurrency;
+            const amountOwedLocal = roundMoney(amountOwed * rate, participantCurrency);
 
             const { error: updErr } = await ctx.serviceClient
                 .from('split_bill_participants')

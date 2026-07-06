@@ -34,6 +34,16 @@ import {
     requireProUser,
 } from '../_shared/auth.ts';
 
+// Currency-aware rounding/epsilon helpers — mirror
+// constants/Currencies.ts::currencyFractionDigits (same rule: every supported
+// currency is 2dp except OMR (Omani Rial), which is 3dp / baisa). Deno edge
+// functions can't import constants/Currencies.ts (RN-client-only bundle), so
+// this is re-declared locally identical to _shared/splitMath.ts.
+const currencyFractionDigits = (code: string): number => (code === 'OMR' ? 3 : 2);
+// One minor unit of the given currency (0.01 for 2dp currencies, 0.001 for OMR)
+// — used as the reconciliation epsilon in place of the hardcoded ±0.01.
+const minorUnitEpsilon = (code: string): number => 1 / 10 ** currencyFractionDigits(code);
+
 const ALLOWED_ORIGINS = [
     'https://stashai.app',
     'https://www.stashai.app',
@@ -249,10 +259,14 @@ Deno.serve(async (req: Request) => {
         // Sum-owed check:
         // - Self-claim: participants owe nothing yet (they claim items, then the
         //   organizer finalizes the authoritative owed amounts), so SKIP entirely.
-        // - Without lineItems: participant amounts must sum exactly to totalAmount (±0.01).
+        // - Without lineItems: participant amounts must sum exactly to totalAmount
+        //   (± one minor unit of the bill currency: 0.01 for 2dp, 0.001 for OMR).
         // - With lineItems: unclaimed item remainder is allowed, so we only require
-        //   sumOwed > 0 and sumOwed <= totalAmount + 0.01 (participants share the
+        //   sumOwed > 0 and sumOwed <= totalAmount + epsilon (participants share the
         //   claimed portion; the unclaimed portion stays on the bill for settlement).
+        const billCurrencyForEpsilon = currency.toUpperCase();
+        const sumEpsilon = minorUnitEpsilon(billCurrencyForEpsilon);
+        const sumDigits = currencyFractionDigits(billCurrencyForEpsilon);
         if (isSelfClaim) {
             // No-op: owed amounts are determined later by self-claim + finalize.
         } else if (hasLineItems) {
@@ -264,18 +278,18 @@ Deno.serve(async (req: Request) => {
                     cors,
                 );
             }
-            if (sumOwed > totalAmount + 0.01) {
+            if (sumOwed > totalAmount + sumEpsilon) {
                 return jsonError(
                     400,
-                    `Participant amounts (${sumOwed.toFixed(2)}) exceed the bill total (${totalAmount.toFixed(2)}).`,
+                    `Participant amounts (${sumOwed.toFixed(sumDigits)}) exceed the bill total (${totalAmount.toFixed(sumDigits)}).`,
                     'validation_failed',
                     cors,
                 );
             }
-        } else if (Math.abs(sumOwed - totalAmount) > 0.01) {
+        } else if (Math.abs(sumOwed - totalAmount) > sumEpsilon) {
             return jsonError(
                 400,
-                `Participant amounts (${sumOwed.toFixed(2)}) must sum to total (${totalAmount.toFixed(2)}).`,
+                `Participant amounts (${sumOwed.toFixed(sumDigits)}) must sum to total (${totalAmount.toFixed(sumDigits)}).`,
                 'validation_failed',
                 cors,
             );

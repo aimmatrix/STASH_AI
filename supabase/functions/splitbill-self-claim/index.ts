@@ -33,7 +33,16 @@ import {
     requireAuthenticatedUser,
 } from '../_shared/auth.ts';
 
-const round2 = (n: number) => Math.round(n * 100) / 100;
+// Currency-aware rounding — mirrors constants/Currencies.ts::currencyFractionDigits
+// / roundMoney (same Number.EPSILON usage). Every supported currency rounds to
+// 2dp except OMR (Omani Rial), which rounds to 3dp (1 rial = 1000 baisa). Deno
+// edge functions can't import constants/Currencies.ts (RN-client-only bundle),
+// so this is re-declared locally identical to _shared/splitMath.ts.
+const currencyFractionDigits = (code: string): number => (code === 'OMR' ? 3 : 2);
+const round2 = (n: number, currency: string = 'GBP') => {
+    const f = 10 ** currencyFractionDigits(currency);
+    return Math.round((n + Number.EPSILON) * f) / f;
+};
 
 const ALLOWED_ORIGINS = [
     'https://stashai.app',
@@ -257,7 +266,9 @@ Deno.serve(async (req: Request) => {
                 line_item_id: item.id,
                 participant_id: resolvedParticipantId,
                 claimed_qty: c.claimedQty,
-                claimed_amount: round2(c.claimedQty * Number(item.unit_price)),
+                // Rounds in the BILL currency — claims are always denominated in
+                // the bill's own line-item prices, never a participant's local one.
+                claimed_amount: round2(c.claimedQty * Number(item.unit_price), billCurrency),
             });
         }
 

@@ -56,7 +56,16 @@ async function fetchFxRate(from: string, to: string): Promise<number | null> {
     }
 }
 
-const round2 = (n: number) => Math.round(n * 100) / 100;
+// Currency-aware rounding — mirrors constants/Currencies.ts::currencyFractionDigits
+// / roundMoney (same Number.EPSILON usage). Every supported currency rounds to
+// 2dp except OMR (Omani Rial), which rounds to 3dp (1 rial = 1000 baisa). Deno
+// edge functions can't import constants/Currencies.ts (RN-client-only bundle),
+// so this is re-declared locally identical to _shared/splitMath.ts.
+const currencyFractionDigits = (code: string): number => (code === 'OMR' ? 3 : 2);
+const round2 = (n: number, currency: string = 'GBP') => {
+    const f = 10 ** currencyFractionDigits(currency);
+    return Math.round((n + Number.EPSILON) * f) / f;
+};
 
 const ALLOWED_ORIGINS = [
     'https://stashai.app',
@@ -175,7 +184,10 @@ Deno.serve(async (req: Request) => {
                 if (rate && Number.isFinite(rate) && rate > 0) {
                     lockedRate = rate;
                     lockedCurrency = userCurrency;
-                    amountOwedLocal = round2(amountOwed * rate);
+                    // Round in the participant's own accept-time currency (the one
+                    // being locked here), NOT the bill currency — rate converts
+                    // bill→participant, so OMR participants get 3dp precision.
+                    amountOwedLocal = round2(amountOwed * rate, lockedCurrency);
                 }
                 // If the rate fetch fails, stay on the bill currency with
                 // rate=1. The dashboard's live-FX display will still show an
