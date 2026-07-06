@@ -20,6 +20,13 @@ jest.mock('../lib/supabase', () => ({
   },
 }));
 
+// wallet.ts's audit-log fallback enqueues via lib/offlineQueue on repeated
+// insert failure — mock just the one export it uses so we don't have to
+// pull in AsyncStorage/NetInfo for this test file.
+jest.mock('../lib/offlineQueue', () => ({
+  enqueue: jest.fn().mockResolvedValue(undefined),
+}));
+
 // Import the mocked module so we can configure it per-test
 const { supabase } = require('../lib/supabase') as {
   supabase: {
@@ -27,6 +34,10 @@ const { supabase } = require('../lib/supabase') as {
     rpc: jest.MockedFunction<any>;
     auth: { getUser: jest.MockedFunction<any> };
   };
+};
+
+const { enqueue } = require('../lib/offlineQueue') as {
+  enqueue: jest.MockedFunction<any>;
 };
 
 /** Configures supabase.from() to return a chainable that resolves insert(). */
@@ -147,6 +158,48 @@ describe('moveMoneyToPot', () => {
     expect(result.newWalletBalance).toBe(50);
     expect(result.newPotAmount).toBe(100);
   });
+
+  it('retries the audit-log insert once, then enqueues for offline replay if it still fails', async () => {
+    supabase.rpc.mockResolvedValue({
+      data: { new_wallet_balance: 50, new_pot_amount: 100 },
+      error: null,
+    });
+    const insert = jest.fn().mockResolvedValue({ error: { message: 'DB write error' } });
+    supabase.from.mockReturnValue({ insert });
+
+    const result = await moveMoneyToPot('user-1', 50, 'pot-1', 'Savings');
+
+    // Money already moved via RPC — result must stay success regardless.
+    expect(result.success).toBe(true);
+    // Tried twice (original + one retry) before giving up.
+    expect(insert).toHaveBeenCalledTimes(2);
+    // Handed to the offline queue for replay, marked so it won't double-adjust the wallet.
+    expect(enqueue).toHaveBeenCalledTimes(1);
+    expect(enqueue.mock.calls[0][0]).toMatchObject({
+      user_id: 'user-1',
+      amount: -50,
+      category: 'Manual Stash',
+      type: 'expense',
+      skipWalletAdjust: true,
+    });
+  });
+
+  it('does not enqueue when the audit-log insert succeeds on the retry', async () => {
+    supabase.rpc.mockResolvedValue({
+      data: { new_wallet_balance: 50, new_pot_amount: 100 },
+      error: null,
+    });
+    const insert = jest.fn()
+      .mockResolvedValueOnce({ error: { message: 'transient error' } })
+      .mockResolvedValueOnce({ error: null });
+    supabase.from.mockReturnValue({ insert });
+
+    const result = await moveMoneyToPot('user-1', 50, 'pot-1');
+
+    expect(result.success).toBe(true);
+    expect(insert).toHaveBeenCalledTimes(2);
+    expect(enqueue).not.toHaveBeenCalled();
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -240,6 +293,26 @@ describe('withdrawFromPot', () => {
     expect(result.success).toBe(true);
     expect(result.newPotAmount).toBe(0);        // pot fully drained
     expect(result.newWalletBalance).toBe(130);  // only the clamped £30 was returned
+  });
+
+  it('retries the audit-log insert once, then enqueues for offline replay if it still fails', async () => {
+    setupWithdrawMocks({ insertError: { message: 'DB write error' } });
+    supabase.rpc.mockResolvedValue({
+      data: { new_wallet_balance: 150, new_pot_amount: 50, actual_amount: 100 },
+      error: null,
+    });
+
+    const result = await withdrawFromPot('user-1', 100, 'pot-1', 'Savings');
+
+    expect(result.success).toBe(true);
+    expect(enqueue).toHaveBeenCalledTimes(1);
+    expect(enqueue.mock.calls[0][0]).toMatchObject({
+      user_id: 'user-1',
+      amount: 100,
+      category: 'Manual Stash',
+      type: 'income',
+      skipWalletAdjust: true,
+    });
   });
 
   it('returns error with no partial state when RPC withdrawal fails (rollback behaviour)', async () => {

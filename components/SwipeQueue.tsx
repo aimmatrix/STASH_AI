@@ -77,14 +77,21 @@ export default function SwipeQueue({ onClose, onAddTransaction, currencySymbol =
         }
     }, [cards.length, onClose]);
 
-    // Swipe Right — Approve & mark reviewed
+    // Swipe Right — Approve & mark reviewed. Returns true only if the write
+    // succeeded, so the caller can decide whether to advance the queue.
     const onSwipeRight = useCallback(async (card: Transaction) => {
-        if (!card) return;
-        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-        await supabase
+        if (!card) return false;
+        const { error } = await supabase
             .from('transactions')
             .update({ is_verified: true })
             .eq('id', card.id);
+
+        if (error) {
+            console.error('[SwipeQueue] Approve failed:', error.message);
+            return false;
+        }
+        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+        return true;
     }, []);
 
     const swipeCard = useCallback((direction: 'left' | 'right') => {
@@ -93,15 +100,23 @@ export default function SwipeQueue({ onClose, onAddTransaction, currencySymbol =
             toValue: { x: toX, y: 0 },
             duration: 250,
             useNativeDriver: true,
-        }).start(() => {
+        }).start(async () => {
             const card = cards[cardIndex];
             if (!card) return;
-            position.setValue({ x: 0, y: 0 });
 
             if (direction === 'right') {
-                onSwipeRight(card);
+                const ok = await onSwipeRight(card);
+                if (!ok) {
+                    // Restore the card — the animation already ran, so snap it
+                    // back into place instead of advancing past a failed write.
+                    position.setValue({ x: 0, y: 0 });
+                    Alert.alert('Could not approve', 'Please try again in a moment.');
+                    return;
+                }
+                position.setValue({ x: 0, y: 0 });
                 advanceQueue(cardIndex + 1);
             } else {
+                position.setValue({ x: 0, y: 0 });
                 // Left swipe → open inline edit, don't advance yet
                 Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
                 setEditMerchant(card.merchant || card.name || card.description || '');
@@ -155,7 +170,8 @@ export default function SwipeQueue({ onClose, onAddTransaction, currencySymbol =
         extrapolate: 'clamp',
     });
 
-    // Save edited transaction
+    // Save edited transaction. Only clears edit mode and advances the queue
+    // on success — on failure the user stays on the edit card and can retry.
     const handleSaveEdit = async () => {
         if (!editingTransaction) return;
         setIsSaving(true);
@@ -164,7 +180,7 @@ export default function SwipeQueue({ onClose, onAddTransaction, currencySymbol =
             ? -Math.abs(parsedAmount)
             : editingTransaction.amount;
         try {
-            await supabase
+            const { error } = await supabase
                 .from('transactions')
                 .update({
                     merchant: editMerchant.trim() || editingTransaction.merchant,
@@ -173,6 +189,12 @@ export default function SwipeQueue({ onClose, onAddTransaction, currencySymbol =
                     is_verified: true,
                 })
                 .eq('id', editingTransaction.id);
+
+            if (error) {
+                console.error('[SwipeQueue] Save edit error:', error.message);
+                Alert.alert('Could not save', 'Please try again in a moment.');
+                return;
+            }
 
             // The DB only adjusts the balance on INSERT, so an amount edit must
             // adjust the wallet by the DELTA here — otherwise the balance stays
@@ -194,12 +216,13 @@ export default function SwipeQueue({ onClose, onAddTransaction, currencySymbol =
                 }
             }
             Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-        } catch (e) {
-            console.error('[SwipeQueue] Save edit error:', e);
-        } finally {
-            setIsSaving(false);
             setEditingTransaction(null);
             advanceQueue(cardIndex + 1);
+        } catch (e) {
+            console.error('[SwipeQueue] Save edit error:', e);
+            Alert.alert('Could not save', 'Please try again in a moment.');
+        } finally {
+            setIsSaving(false);
         }
     };
 

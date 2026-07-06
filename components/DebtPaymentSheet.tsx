@@ -107,25 +107,18 @@ export const DebtPaymentSheet = forwardRef<DebtPaymentSheetRef, DebtPaymentSheet
         }, [amount, submitting, debt]);
 
         const handleSubmit = useCallback(async () => {
-            if (!user?.id || !debt) return;
+            if (!user?.id || !debt || submitting) return;
             const n = parseMoneyInput(amount);
             if (!Number.isFinite(n) || n <= 0) return;
 
-            // Optimistic: project the new balance, close sheet, fire onPaid
-            // (with confetti if balance hits zero), then run payDebt in
-            // background. On failure we alert the user — they can retry from
-            // the debt screen.
+            // Money-moving action: await payDebt before closing the sheet or
+            // firing the paid celebration. Keep the sheet open + submit button
+            // disabled/loading while in flight so the user can't double-submit,
+            // and only close + celebrate once the payment is confirmed.
             const projectedRemaining = (debt.balance ?? 0) - n;
             const projectedPaidOff = projectedRemaining <= 0;
             const debtName = debt.name;
             const snapshot = { userId: user.id, potId: debt.potId, potName: debt.name, amount: n, source };
-
-            Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
-            setVisible(false);
-            onPaid(projectedPaidOff, debtName);
-
-            void invalidate(buildKey(snapshot.userId, 'cashflow'));
-            void invalidate(buildKey(snapshot.userId, 'debts'));
 
             setSubmitting(true);
             const result = await payDebt({
@@ -144,7 +137,13 @@ export const DebtPaymentSheet = forwardRef<DebtPaymentSheetRef, DebtPaymentSheet
                 );
                 return;
             }
-        }, [user?.id, debt, amount, source, onPaid, currencyCode]);
+
+            Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+            void invalidate(buildKey(snapshot.userId, 'cashflow'));
+            void invalidate(buildKey(snapshot.userId, 'debts'));
+            setVisible(false);
+            onPaid(result.paidOff ?? projectedPaidOff, debtName);
+        }, [user?.id, debt, amount, source, onPaid, currencyCode, submitting]);
 
         return (
             <Modal

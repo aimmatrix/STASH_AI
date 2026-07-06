@@ -33,6 +33,13 @@ export interface OfflineTransaction {
     bank_account_id?: string | null;
     description?: string | null;
     type?: 'income' | 'expense';
+    /**
+     * Set true for audit-trail-only rows whose wallet balance was already
+     * moved elsewhere (e.g. lib/wallet.ts pot transfers via RPC) — flushQueue
+     * must insert the transaction row but skip the adjust_wallet_balance RPC,
+     * otherwise the balance delta would be applied a second time.
+     */
+    skipWalletAdjust?: boolean;
 }
 
 // ─── Constants ───────────────────────────────────────────────────────────────
@@ -140,7 +147,7 @@ export async function flushQueue(
                 // the insert alone never moves it. Atomic delta by the signed
                 // amount (expense is negative → lowers the wallet). Bank-account
                 // rows keep their balance on the account and are skipped here.
-                if (!txn.bank_account_id) {
+                if (!txn.bank_account_id && !txn.skipWalletAdjust) {
                     const { error: walletError } = await supabase.rpc('adjust_wallet_balance', {
                         p_user_id: txn.user_id,
                         p_delta: Number(txn.amount),
@@ -153,7 +160,9 @@ export async function flushQueue(
                 synced++;
                 // Round-up the expense now that it has synced online (the offline
                 // log path can't move money into a pot, so it's applied here).
-                if (derivedType === 'expense') {
+                // Skip for audit-only rows (e.g. pot transfer trails) — they
+                // aren't a genuine user expense.
+                if (derivedType === 'expense' && !txn.skipWalletAdjust) {
                     void maybeSweepRoundup(txn.user_id, Math.abs(Number(txn.amount)), txn.category);
                 }
             }

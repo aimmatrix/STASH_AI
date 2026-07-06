@@ -1,4 +1,5 @@
 import { supabase } from './supabase';
+import { enqueue } from './offlineQueue';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -76,6 +77,74 @@ async function setWalletBalance(userId: string, newBalance: number) {
         .eq('id', userId);
 }
 
+/**
+ * Payload for the audit-trail `transactions` row logged after a pot transfer.
+ * The balance move already happened via RPC — this insert only exists so the
+ * row shows up in Recent Activity / history.
+ */
+interface AuditTransactionInsert {
+    user_id: string;
+    amount: number;
+    merchant: string;
+    category: string;
+    is_one_off: boolean;
+    created_at: string;
+    type: 'income' | 'expense';
+}
+
+/**
+ * **insertAuditTransactionWithFallback** — best-effort logging of the
+ * post-transfer audit-trail `transactions` row.
+ *
+ * The wallet/pot balance has *already* moved by the time this runs (via the
+ * atomic RPC), so a failure here must never flip the caller's result to
+ * failure — it only means the row is temporarily missing from history.
+ *
+ * Strategy: try the insert once; on failure, retry once; if it still fails,
+ * hand it to the offline queue for replay on reconnect (marked
+ * skipWalletAdjust so the queue doesn't move the balance a second time).
+ * If even the enqueue throws, fall back to a console.warn with full context
+ * so the failure is at least visible in logs.
+ */
+async function insertAuditTransactionWithFallback(payload: AuditTransactionInsert): Promise<void> {
+    const attempt = () => supabase.from('transactions').insert(payload);
+
+    let { error } = await attempt();
+    if (error) {
+        ({ error } = await attempt());
+    }
+    if (!error) return;
+
+    try {
+        await enqueue({
+            localId: `wallet-audit-${payload.user_id}-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+            user_id: payload.user_id,
+            amount: payload.amount,
+            merchant: payload.merchant,
+            category: payload.category,
+            created_at: payload.created_at,
+            queued_at: new Date().toISOString(),
+            type: payload.type,
+            skipWalletAdjust: true,
+        });
+        console.warn(
+            '[Wallet] Audit-log insert failed twice; enqueued for offline replay:',
+            { userId: payload.user_id, merchant: payload.merchant, amount: payload.amount, error: error.message },
+        );
+    } catch (enqueueErr) {
+        console.warn(
+            '[Wallet] Audit-log insert failed twice and enqueue also failed — row will be missing from history:',
+            {
+                userId: payload.user_id,
+                merchant: payload.merchant,
+                amount: payload.amount,
+                insertError: error.message,
+                enqueueError: enqueueErr instanceof Error ? enqueueErr.message : enqueueErr,
+            },
+        );
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Core Operations
 // ---------------------------------------------------------------------------
@@ -132,20 +201,15 @@ export async function moveMoneyToPot(
         // ── 4. Log "Manual Stash" transaction ────────────────────────
         const label = potName ? `Stashed to ${potName}` : 'Stashed to Pot';
 
-        const { error: txError } = await supabase
-            .from('transactions')
-            .insert({
-                user_id: userId,
-                amount: -amount, // negative = money left wallet
-                merchant: label,
-                category: 'Manual Stash',
-                is_one_off: false,
-                created_at: new Date().toISOString(),
-            });
-
-        if (txError) {
-            console.warn('[Wallet] Transaction log failed (non-fatal):', txError.message);
-        }
+        await insertAuditTransactionWithFallback({
+            user_id: userId,
+            amount: -amount, // negative = money left wallet
+            merchant: label,
+            category: 'Manual Stash',
+            is_one_off: false,
+            created_at: new Date().toISOString(),
+            type: 'expense',
+        });
 
         return {
             success: true,
@@ -232,20 +296,15 @@ export async function withdrawFromPot(
         // ── 4. Log transaction ───────────────────────────────────────
         const label = potName ? `Withdrawn from ${potName}` : 'Withdrawn from Pot';
 
-        const { error: txError } = await supabase
-            .from('transactions')
-            .insert({
-                user_id: userId,
-                amount: actualWithdraw, // positive = money returned to wallet
-                merchant: label,
-                category: 'Manual Stash',
-                is_one_off: false,
-                created_at: new Date().toISOString(),
-            });
-
-        if (txError) {
-            console.warn('[Wallet] Transaction log failed (non-fatal):', txError.message);
-        }
+        await insertAuditTransactionWithFallback({
+            user_id: userId,
+            amount: actualWithdraw, // positive = money returned to wallet
+            merchant: label,
+            category: 'Manual Stash',
+            is_one_off: false,
+            created_at: new Date().toISOString(),
+            type: 'income',
+        });
 
         return {
             success: true,
