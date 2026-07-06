@@ -37,6 +37,7 @@ import { isCountableSpend } from '../../lib/transactionFilters';
 import { deriveSafeToSpend } from '../../lib/safeToSpend';
 import { buildCategorySpendingHistory, type CategorySpendingHistory } from '../../lib/categorySpendingHistory';
 import { manualWalletFromProfile } from '../../lib/wallet';
+import { currencyMinorUnitFactor } from '../../constants/Currencies';
 import { maybeSweepRoundup } from '../../lib/roundupSweep';
 import { getPayCycle } from '../../utils/payCycle';
 import { hasIncomeEstimate, isIrregularFrequency } from '../../utils/paydayLogic';
@@ -838,6 +839,12 @@ export default function Chat() {
                     const debitCardIds = debitCardRows.map(d => d.id).filter((id): id is string => !!id);
                     const allCardIds = [...creditCardIds, ...debitCardIds];
                     const creditIdSet = new Set(creditCardIds);
+                    // Per-card currency lookup — each card's own currency (not the
+                    // user's primary currency) so a transaction's minor-unit
+                    // derivation uses the right factor (OMR is x1000, not x100).
+                    const cardCurrencyById = new Map<string, string>();
+                    for (const c of cards) if (c.id) cardCurrencyById.set(c.id, c.currency || 'GBP');
+                    for (const d of debitCardRows) if (d.id) cardCurrencyById.set(d.id, d.currency || 'GBP');
                     let cardSpend30dMinor = 0;
                     let topCardCategory30d: string | null = null;
                     const spendByCardId = new Map<string, number>();
@@ -860,8 +867,9 @@ export default function Chat() {
                         const creditCategoryTotals: Record<string, number> = {};
                         const perCardCategoryTotals = new Map<string, Map<string, number>>();
                         for (const t of cardTx) {
-                            const minor = Math.round(Math.abs(Number(t.amount)) * 100);
                             const cardId = t.bank_account_id;
+                            const txCurrency = (cardId && cardCurrencyById.get(cardId)) || 'GBP';
+                            const minor = Math.round(Math.abs(Number(t.amount)) * currencyMinorUnitFactor(txCurrency));
                             const cat = t.category || 'Other';
                             // Credit-only aggregate fields keep their original
                             // semantics (used by `card_spend_30d` / `top_card_category_30d`).

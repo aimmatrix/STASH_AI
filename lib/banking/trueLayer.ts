@@ -15,6 +15,7 @@
 
 import * as Linking from 'expo-linking';
 import * as WebBrowser from 'expo-web-browser';
+import { currencyFractionDigits, currencyMinorUnitFactor } from '../../constants/Currencies';
 import { supabase } from '../supabase';
 
 export type BankConnectionStatus =
@@ -216,9 +217,17 @@ export async function disconnectBankConnection(connectionId: string): Promise<vo
 
 export function formatBalance(minor: number | null, currency: string): string {
     if (minor == null) return '—';
-    const major = minor / 100;
+    const code = currency || 'GBP';
+    // Currency-aware scale: x100 for 2-decimal currencies, x1000 for OMR (baisa).
+    const major = minor / currencyMinorUnitFactor(code);
+    const digits = currencyFractionDigits(code);
     return new Intl.NumberFormat('en-GB', {
-        style: 'currency', currency: currency || 'GBP',
+        style: 'currency', currency: code,
+        // Set explicitly (per ISO 4217 minor unit) rather than relying on the
+        // engine's ICU data to infer 3dp for OMR — matches getCurrencyFormatter
+        // in constants/Currencies.ts, which exists for the same reason on Hermes.
+        minimumFractionDigits: digits,
+        maximumFractionDigits: digits,
     }).format(major);
 }
 

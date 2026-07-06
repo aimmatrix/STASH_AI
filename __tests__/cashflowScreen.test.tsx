@@ -44,10 +44,15 @@ jest.mock('../hooks/useEdgeFunctionError', () => ({
 jest.mock('../lib/banking/trueLayer', () => ({
     formatBalance: (minor: number | null, currency: string) => {
         if (minor == null) return '—';
+        const { currencyFractionDigits, currencyMinorUnitFactor } = require('../constants/Currencies');
+        const code = currency || 'GBP';
+        const digits = currencyFractionDigits(code);
         return new Intl.NumberFormat('en-GB', {
             style: 'currency',
-            currency: currency || 'GBP',
-        }).format(minor / 100);
+            currency: code,
+            minimumFractionDigits: digits,
+            maximumFractionDigits: digits,
+        }).format(minor / currencyMinorUnitFactor(code));
     },
 }));
 

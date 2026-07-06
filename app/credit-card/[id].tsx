@@ -10,6 +10,7 @@ import { Text } from '../../components/Text';
 import { LineChart, PieChart } from 'react-native-chart-kit';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { CATEGORY_COLORS, CATEGORY_EMOJIS } from '../../constants/Categories';
+import { currencyMinorUnitFactor } from '../../constants/Currencies';
 import { supabase } from '../../lib/supabase';
 import {
     creditUtilization,
@@ -200,7 +201,8 @@ function formatStmtDate(iso: string | null | undefined): string {
 }
 
 function formatTxnAmountMajor(amount: number, currency: string): string {
-    return formatBalance(Math.round(amount * 100), currency || 'GBP');
+    const code = currency || 'GBP';
+    return formatBalance(Math.round(amount * currencyMinorUnitFactor(code)), code);
 }
 
 export default function CreditCardDetailScreen() {

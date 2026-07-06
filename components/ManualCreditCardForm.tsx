@@ -8,6 +8,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import {
     CURRENCY_LIST,
     SUPPORTED_CURRENCIES,
+    currencyMinorUnitFactor,
     type CurrencyCode,
 } from '../constants/Currencies';
 import {
@@ -62,9 +63,9 @@ interface ManualCreditCardFormProps {
     cardId?: string;
 }
 
-function minorToInput(minor: number | null | undefined): string {
+function minorToInput(minor: number | null | undefined, currency: CurrencyCode = 'GBP'): string {
     if (minor == null) return '';
-    return String(minor / 100);
+    return String(minor / currencyMinorUnitFactor(currency));
 }
 
 function validCurrency(value: string | null | undefined): CurrencyCode {
@@ -140,15 +141,16 @@ export function ManualCreditCardForm({ mode, cardId }: ManualCreditCardFormProps
             }
 
             const card = data as ManualCardRow;
+            const cardCurrency = validCurrency(card.currency);
             setCardName(card.card_name || card.account_name || '');
             setCardNetwork(card.card_network || 'other');
-            setCurrency(validCurrency(card.currency));
-            setBalance(minorToInput(card.balance_minor));
-            setCreditLimit(minorToInput(card.credit_limit_minor));
+            setCurrency(cardCurrency);
+            setBalance(minorToInput(card.balance_minor, cardCurrency));
+            setCreditLimit(minorToInput(card.credit_limit_minor, cardCurrency));
             setApr(card.apr == null ? '' : String(card.apr));
-            setStatementBalance(minorToInput(card.last_statement_balance_minor));
+            setStatementBalance(minorToInput(card.last_statement_balance_minor, cardCurrency));
             setStatementDate(card.last_statement_date || '');
-            setMinimumPayment(minorToInput(card.minimum_payment_minor));
+            setMinimumPayment(minorToInput(card.minimum_payment_minor, cardCurrency));
             setPaymentDueDate(card.payment_due_date || '');
             setCardColor(sanitizeCardColor(card.card_color));
         }
@@ -255,10 +257,10 @@ export function ManualCreditCardForm({ mode, cardId }: ManualCreditCardFormProps
 
     const canSubmit = useMemo(
         () => {
-            const balanceMinor = parseMajorToMinor(balance);
+            const balanceMinor = parseMajorToMinor(balance, currency);
             return cardName.trim().length > 0 && balanceMinor != null && balanceMinor > 0 && !saving;
         },
-        [balance, cardName, saving],
+        [balance, cardName, currency, saving],
     );
 
     if (loading) {

@@ -19,6 +19,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import {
     CURRENCY_LIST,
     SUPPORTED_CURRENCIES,
+    currencyMinorUnitFactor,
     type CurrencyCode,
 } from '../constants/Currencies';
 import {
@@ -68,9 +69,9 @@ interface ManualDebitCardFormProps {
     cardId?: string;
 }
 
-function minorToInput(minor: number | null | undefined): string {
+function minorToInput(minor: number | null | undefined, currency: CurrencyCode = 'GBP'): string {
     if (minor == null) return '';
-    return String(minor / 100);
+    return String(minor / currencyMinorUnitFactor(currency));
 }
 
 function validCurrency(value: string | null | undefined): CurrencyCode {
@@ -141,10 +142,11 @@ export function ManualDebitCardForm({ mode, cardId }: ManualDebitCardFormProps) 
             }
 
             const card = data as ManualDebitCardRow;
+            const cardCurrency = validCurrency(card.currency);
             setCardName(card.card_name || card.account_name || '');
             setCardNetwork(card.card_network || 'visa');
-            setCurrency(validCurrency(card.currency));
-            setBalance(minorToInput(card.balance_minor));
+            setCurrency(cardCurrency);
+            setBalance(minorToInput(card.balance_minor, cardCurrency));
             setLast4(card.account_number_last4 || '');
             setCardColor(sanitizeCardColor(card.card_color));
         }
@@ -243,10 +245,10 @@ export function ManualDebitCardForm({ mode, cardId }: ManualDebitCardFormProps) 
 
     const canSubmit = useMemo(
         () => {
-            const balanceMinor = parseMajorToMinor(balance);
+            const balanceMinor = parseMajorToMinor(balance, currency);
             return cardName.trim().length > 0 && balanceMinor != null && balanceMinor >= 0 && !saving;
         },
-        [balance, cardName, saving],
+        [balance, cardName, currency, saving],
     );
 
     if (loading) {

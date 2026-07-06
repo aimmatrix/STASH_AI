@@ -133,6 +133,12 @@ export function regionCodeForCurrency(code: string | null | undefined): string |
 // infer the 3-decimal default at runtime (relevant on React Native / Hermes).
 export const currencyFractionDigits = (code: string): number => (code === 'OMR' ? 3 : 2);
 
+// Multiplier between a currency's major unit and its minor unit (e.g. pounds→
+// pence is x100, rials→baisa is x1000). Derived from currencyFractionDigits
+// so every major/minor conversion site can stay currency-aware instead of
+// hardcoding 100 — the bug that silently mis-scaled OMR by 10x.
+export const currencyMinorUnitFactor = (code: string): number => 10 ** currencyFractionDigits(code);
+
 // Intl.NumberFormat construction is surprisingly expensive (locale data lookup
 // + option parsing). formatMoney is called for every money string in every list
 // row, card and chat bubble, so we cache one formatter per (locale, currency)

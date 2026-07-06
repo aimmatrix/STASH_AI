@@ -4,7 +4,7 @@
 
 import { FunctionsHttpError } from '@supabase/supabase-js';
 import type { CurrencyCode } from '../constants/Currencies';
-import { SUPPORTED_CURRENCIES } from '../constants/Currencies';
+import { SUPPORTED_CURRENCIES, currencyFractionDigits, currencyMinorUnitFactor } from '../constants/Currencies';
 import { formatBalance } from './banking/trueLayer';
 import { invokeAuthedFunction } from './functionAuth';
 import { monthlyAmountOf } from './subscriptionMath';
@@ -854,10 +854,10 @@ export const getAtlasResponse = async (
         //   - Never describe credit-card balance as "money you have" — it is money you owe.
         credit_cards: {
             total_credit_limit: context.total_credit_limit_minor != null
-                ? `${cs}${(context.total_credit_limit_minor / 100).toFixed(2)}`
+                ? `${cs}${(context.total_credit_limit_minor / currencyMinorUnitFactor(context.currency_code)).toFixed(currencyFractionDigits(context.currency_code))}`
                 : 'unknown',
             total_credit_used: context.total_credit_used_minor != null
-                ? `${cs}${(context.total_credit_used_minor / 100).toFixed(2)}`
+                ? `${cs}${(context.total_credit_used_minor / currencyMinorUnitFactor(context.currency_code)).toFixed(currencyFractionDigits(context.currency_code))}`
                 : 'unknown',
             utilization_pct: (context.total_credit_limit_minor != null && context.total_credit_limit_minor > 0 && context.total_credit_used_minor != null)
                 ? Math.round((context.total_credit_used_minor / context.total_credit_limit_minor) * 100)
@@ -865,14 +865,14 @@ export const getAtlasResponse = async (
             cards_with_payment_due_soon: context.cards_with_payment_due_soon ?? 0,
             next_card_payment_date: context.next_card_payment_date ?? null,
             next_card_payment_amount: context.next_card_payment_minor != null
-                ? `${cs}${(context.next_card_payment_minor / 100).toFixed(2)}`
+                ? `${cs}${(context.next_card_payment_minor / currencyMinorUnitFactor(context.currency_code)).toFixed(currencyFractionDigits(context.currency_code))}`
                 : null,
             // Last-30-day spend across all the user's credit cards. Atlas
             // should ground "where does my card money go?" answers in these
             // numbers rather than guessing. Server-side bucketing rolls
             // unknowns into "Other".
             card_spend_30d: context.card_spend_30d_minor != null
-                ? `${cs}${(context.card_spend_30d_minor / 100).toFixed(2)}`
+                ? `${cs}${(context.card_spend_30d_minor / currencyMinorUnitFactor(context.currency_code)).toFixed(currencyFractionDigits(context.currency_code))}`
                 : null,
             top_card_category_30d: context.top_card_category_30d ?? null,
             // Per-card list — Atlas grounds single-card questions ("what's on
@@ -971,10 +971,10 @@ export const getAtlasResponse = async (
         // spend has grown the most vs the previous cycle.
         cashflow: {
             cycle_expenses: context.cycle_expenses_minor != null
-                ? `${cs}${(context.cycle_expenses_minor / 100).toFixed(2)}`
+                ? `${cs}${(context.cycle_expenses_minor / currencyMinorUnitFactor(context.currency_code)).toFixed(currencyFractionDigits(context.currency_code))}`
                 : null,
             cycle_income: context.cycle_income_minor != null
-                ? `${cs}${(context.cycle_income_minor / 100).toFixed(2)}`
+                ? `${cs}${(context.cycle_income_minor / currencyMinorUnitFactor(context.currency_code)).toFixed(currencyFractionDigits(context.currency_code))}`
                 : null,
             cycle_days_remaining: context.cycle_days_remaining ?? null,
             top_growing_category: context.top_growing_category ?? null,
@@ -989,16 +989,16 @@ export const getAtlasResponse = async (
         // and never invent a number.
         net_worth: {
             net_worth: context.net_worth_minor != null
-                ? `${cs}${(context.net_worth_minor / 100).toFixed(2)}`
+                ? `${cs}${(context.net_worth_minor / currencyMinorUnitFactor(context.currency_code)).toFixed(currencyFractionDigits(context.currency_code))}`
                 : null,
             liquid: context.net_worth_liquid_minor != null
-                ? `${cs}${(context.net_worth_liquid_minor / 100).toFixed(2)}`
+                ? `${cs}${(context.net_worth_liquid_minor / currencyMinorUnitFactor(context.currency_code)).toFixed(currencyFractionDigits(context.currency_code))}`
                 : null,
             debt: context.net_worth_debt_minor != null
-                ? `${cs}${(context.net_worth_debt_minor / 100).toFixed(2)}`
+                ? `${cs}${(context.net_worth_debt_minor / currencyMinorUnitFactor(context.currency_code)).toFixed(currencyFractionDigits(context.currency_code))}`
                 : null,
             change_30d: context.net_worth_change_30d_minor != null
-                ? `${cs}${(context.net_worth_change_30d_minor / 100).toFixed(2)}`
+                ? `${cs}${(context.net_worth_change_30d_minor / currencyMinorUnitFactor(context.currency_code)).toFixed(currencyFractionDigits(context.currency_code))}`
                 : null,
             change_30d_pct: context.net_worth_change_30d_pct ?? null,
         },

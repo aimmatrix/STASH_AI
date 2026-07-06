@@ -58,7 +58,7 @@ import { TransactionBottomSheet } from '../../components/TransactionBottomSheet'
 import { WeeklyRecapModal } from '../../components/WeeklyRecapModal';
 import { NotificationPrePrompt } from '../../components/NotificationPrePrompt';
 import { CATEGORY_EMOJIS } from '../../constants/Categories';
-import { formatMoney, getReviewCurrencyCode, SUPPORTED_CURRENCIES } from '../../constants/Currencies';
+import { currencyMinorUnitFactor, formatMoney, getReviewCurrencyCode, SUPPORTED_CURRENCIES } from '../../constants/Currencies';
 import { useAuth } from '../../context/AuthContext';
 import { useCurrency } from '../../context/CurrencyContext';
 import { useActivityFeed } from '../../hooks/useActivityFeed';
@@ -1258,8 +1258,9 @@ export default function DashboardScreen() {
     const barColor =
       util < 0.3 ? '#10B981' : util < 0.7 ? '#F59E0B' : util < 0.9 ? '#F97316' : '#EF4444';
     const filledSegs = Math.min(12, Math.max(0, Math.round(util * 12)));
-    const usedMinor = Math.round(creditSummary.totalUsed * 100);
-    const limitMinor = Math.round(creditSummary.totalLimit * 100);
+    const payCurrencyFactor = currencyMinorUnitFactor(payCurrency);
+    const usedMinor = Math.round(creditSummary.totalUsed * payCurrencyFactor);
+    const limitMinor = Math.round(creditSummary.totalLimit * payCurrencyFactor);
     const nextIso = creditSummary.nextDueDate;
     const nextDays = nextIso != null ? daysUntilDue(nextIso) : NaN;
     const showNextRow = nextIso != null && Number.isFinite(nextDays);

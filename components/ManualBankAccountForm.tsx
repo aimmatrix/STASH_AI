@@ -153,11 +153,11 @@ export function ManualBankAccountForm({ mode }: ManualBankAccountFormProps) {
     };
 
     const canSubmit = useMemo(() => {
-        const balMinor = parseMajorToMinor(balance);
+        const balMinor = parseMajorToMinor(balance, currency);
         const nameOk = accountName.trim().length > 0;
         const bankOk = bankName.trim().length > 0;
         return nameOk && bankOk && balMinor != null && balMinor >= 0 && !saving;
-    }, [accountName, balance, bankName, saving]);
+    }, [accountName, balance, bankName, currency, saving]);
 
     const currencyMeta = SUPPORTED_CURRENCIES[currency];
 

@@ -13,6 +13,7 @@ import { TextInput } from '../../components/TextInput';
 import { Text } from '../../components/Text';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { BankCardArt } from '../../components/BankCardArt';
+import { currencyMinorUnitFactor } from '../../constants/Currencies';
 import { supabase } from '../../lib/supabase';
 import { formatBalance, isDebitCard } from '../../lib/banking/trueLayer';
 import { confirmAction } from '../../lib/webConfirm';
@@ -73,7 +74,8 @@ function formatTxnDate(iso: string | null | undefined): string {
 }
 
 function formatTxnAmountMajor(amount: number, currency: string): string {
-    return formatBalance(Math.round(amount * 100), currency || 'GBP');
+    const code = currency || 'GBP';
+    return formatBalance(Math.round(amount * currencyMinorUnitFactor(code)), code);
 }
 
 export default function DebitCardDetailScreen() {

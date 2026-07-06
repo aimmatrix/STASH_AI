@@ -1,4 +1,4 @@
-import type { CurrencyCode } from '../constants/Currencies';
+import { currencyMinorUnitFactor, type CurrencyCode } from '../constants/Currencies';
 import { parseMoneyInput } from './parseMoneyInput';
 
 export type ManualCardNetwork = 'visa' | 'mastercard' | 'amex' | 'other';
@@ -52,13 +52,14 @@ export function sanitizeCardColor(input: string | null | undefined): string | nu
     return HEX_RE.test(input) ? input : null;
 }
 
-export function parseMajorToMinor(value: string): number | null {
+export function parseMajorToMinor(value: string, currency: CurrencyCode = 'GBP'): number | null {
     const trimmed = value.trim();
     if (!trimmed) return null;
     // Locale-aware: "12,50" (EU) must parse as 12.50, not 1250. See parseMoneyInput.
     const parsed = parseMoneyInput(trimmed);
     if (!Number.isFinite(parsed)) return null;
-    return Math.round(parsed * 100);
+    // Currency-aware scale: x100 for 2-decimal currencies, x1000 for OMR (baisa).
+    return Math.round(parsed * currencyMinorUnitFactor(currency));
 }
 
 export function parseOptionalApr(value: string): number | null {
@@ -80,7 +81,7 @@ export function manualCardExternalId(userId: string): string {
 }
 
 export function buildManualCreditCardPayload(input: ManualCreditCardInput): ManualCreditCardPayload {
-    const balanceMinor = parseMajorToMinor(input.balance);
+    const balanceMinor = parseMajorToMinor(input.balance, input.currency);
     if (balanceMinor == null || balanceMinor <= 0) {
         throw new Error('Balance owed must be greater than zero.');
     }
@@ -90,9 +91,9 @@ export function buildManualCreditCardPayload(input: ManualCreditCardInput): Manu
         throw new Error('Card name is required.');
     }
 
-    const creditLimitMinor = parseMajorToMinor(input.creditLimit);
-    const statementMinor = parseMajorToMinor(input.statementBalance);
-    const minimumMinor = parseMajorToMinor(input.minimumPayment);
+    const creditLimitMinor = parseMajorToMinor(input.creditLimit, input.currency);
+    const statementMinor = parseMajorToMinor(input.statementBalance, input.currency);
+    const minimumMinor = parseMajorToMinor(input.minimumPayment, input.currency);
     const apr = parseOptionalApr(input.apr);
 
     if (apr != null && (apr < 0 || apr > 100)) {

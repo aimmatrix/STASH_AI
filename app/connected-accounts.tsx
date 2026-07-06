@@ -22,6 +22,7 @@ import { ActivityIndicator, Alert, FlatList, Image, Pressable, RefreshControl, S
 import { Text } from '../components/Text';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { CATEGORY_COLORS, CATEGORY_EMOJIS } from '../constants/Categories';
+import { currencyFractionDigits, currencyMinorUnitFactor } from '../constants/Currencies';
 import { useBankConnections } from '../hooks/useBankConnections';
 import {
     bucketByCurrency,
@@ -124,10 +125,10 @@ interface CardsAtGlanceStats {
     topCategoryCurrency: string | null;
 }
 
-function amountToSpendMinor(amount: CardSpendRow['amount']): number {
+function amountToSpendMinor(amount: CardSpendRow['amount'], currency: string): number {
     const major = typeof amount === 'number' ? amount : Number(amount);
     if (!Number.isFinite(major)) return 0;
-    return Math.round(Math.abs(major * 100));
+    return Math.round(Math.abs(major * currencyMinorUnitFactor(currency)));
 }
 
 function addSpend(bucket: Map<string, number>, key: string, amountMinor: number): void {
@@ -156,9 +157,9 @@ function aggregateCardSpend(rows: CardSpendRow[], fallbackCurrency: string): Car
     let totalSpendMinor = 0;
 
     rows.forEach(row => {
-        const spendMinor = amountToSpendMinor(row.amount);
-        totalSpendMinor += spendMinor;
         const currency = (row.currency_code || fallbackCurrency || 'GBP').toUpperCase();
+        const spendMinor = amountToSpendMinor(row.amount, currency);
+        totalSpendMinor += spendMinor;
         spendByCurrency.set(currency, (spendByCurrency.get(currency) ?? 0) + spendMinor);
 
         if (!byCategoryByCurrency.has(currency)) byCategoryByCurrency.set(currency, new Map());
@@ -197,12 +198,13 @@ function aggregateCardSpend(rows: CardSpendRow[], fallbackCurrency: string): Car
 }
 
 function formatWholeCurrency(minor: number, currency: string): string {
+    const code = currency || 'GBP';
     return new Intl.NumberFormat('en-GB', {
         style: 'currency',
-        currency: currency || 'GBP',
+        currency: code,
         maximumFractionDigits: 0,
         minimumFractionDigits: 0,
-    }).format(minor / 100);
+    }).format(minor / currencyMinorUnitFactor(code));
 }
 
 const COLORS = {

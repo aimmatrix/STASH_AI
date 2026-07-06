@@ -1,4 +1,4 @@
-import type { CurrencyCode } from '../constants/Currencies';
+import { currencyMinorUnitFactor, type CurrencyCode } from '../constants/Currencies';
 import { sanitizeCardColor } from './manualCreditCards';
 import { parseMoneyInput } from './parseMoneyInput';
 
@@ -43,13 +43,14 @@ export interface ManualBankAccountPayload {
     card_color: string | null;
 }
 
-export function parseMajorToMinor(value: string): number | null {
+export function parseMajorToMinor(value: string, currency: CurrencyCode = 'GBP'): number | null {
     const trimmed = value.trim();
     if (!trimmed) return null;
     // Locale-aware: "12,50" (EU) must parse as 12.50, not 1250. See parseMoneyInput.
     const parsed = parseMoneyInput(trimmed);
     if (!Number.isFinite(parsed)) return null;
-    return Math.round(parsed * 100);
+    // Currency-aware scale: x100 for 2-decimal currencies, x1000 for OMR (baisa).
+    return Math.round(parsed * currencyMinorUnitFactor(currency));
 }
 
 export function manualBankExternalId(userId: string): string {
@@ -58,7 +59,7 @@ export function manualBankExternalId(userId: string): string {
 
 /** Builds insert payload for a manually tracked bank account (current/savings). */
 export function buildManualBankAccountPayload(input: ManualBankAccountInput): ManualBankAccountPayload {
-    const balanceMinor = parseMajorToMinor(input.balance);
+    const balanceMinor = parseMajorToMinor(input.balance, input.currency);
     if (balanceMinor == null || balanceMinor < 0) {
         throw new Error('Starting balance must be zero or greater.');
     }
