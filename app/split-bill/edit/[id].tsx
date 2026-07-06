@@ -22,6 +22,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { supabase } from '../../../lib/supabase';
 import { SplitBillParticipant } from '../../../lib/splitBill';
 import { parseMoneyInput } from '../../../lib/parseMoneyInput';
+import { computeParticipantLocalAmounts } from '../../../lib/splitBillConversion';
 
 const C = {
     bg: '#111827', surface: '#1F2937', surfaceAlt: '#0B1220', border: '#374151',
@@ -41,6 +42,8 @@ interface ParticipantDraft {
     autoFilled?: boolean;
     /** Stable input key — id when present, otherwise a counter. */
     key: string;
+    /** FX rate bill.currency → this participant's currency_code, locked at accept time (1 for pending/same-currency rows). */
+    fxRateLocked: number;
 }
 
 export default function EditSplitBillScreen() {
@@ -76,7 +79,7 @@ export default function EditSplitBillScreen() {
             }
             const { data: parts } = await supabase
                 .from('split_bill_participants')
-                .select('id, contact_name, amount_owed, status, is_self')
+                .select('id, contact_name, amount_owed, status, is_self, fx_rate_locked')
                 .eq('split_bill_id', id)
                 .order('created_at', { ascending: true });
             setTitle(bill.title);
@@ -91,6 +94,9 @@ export default function EditSplitBillScreen() {
                 status: p.status as SplitBillParticipant['status'],
                 isSelf: p.is_self === true,
                 key: p.id as string,
+                fxRateLocked: Number.isFinite(Number(p.fx_rate_locked)) && Number(p.fx_rate_locked) > 0
+                    ? Number(p.fx_rate_locked)
+                    : 1,
             }));
             setParticipants(partRows);
             setOriginalIds(partRows.map((p) => p.id!));
@@ -160,6 +166,7 @@ export default function EditSplitBillScreen() {
             amount: '',
             status: 'pending',
             key: `new-${counter}`,
+            fxRateLocked: 1,
         }]);
     };
 
@@ -239,26 +246,41 @@ export default function EditSplitBillScreen() {
                 if (delErr) throw delErr;
             }
 
+            const billCurrency = currency.trim().toUpperCase();
+
             for (const p of clean) {
                 const isSelfFinal = direction === 'i_owe_them' && p.isSelf === true;
                 if (p.id) {
                     if (p.status === 'paid') continue;
+                    // Keep amount_owed_local consistent with whatever FX rate is
+                    // already locked for this participant (1 for pending/same-
+                    // currency rows; their own accept-time rate otherwise) — see
+                    // lib/splitBillConversion.ts and migration 20260522000000.
+                    const { amountOwedLocal } = computeParticipantLocalAmounts(p.amountNum, p.fxRateLocked);
                     const { error: upErr } = await supabase
                         .from('split_bill_participants')
                         .update({
                             contact_name: p.contactName,
                             amount_owed: p.amountNum,
+                            amount_owed_local: amountOwedLocal,
                             is_self: isSelfFinal,
                         })
                         .eq('id', p.id);
                     if (upErr) throw upErr;
                 } else {
+                    // New rows have no locked FX yet — seed at the bill currency,
+                    // rate 1, exactly like splitbill-create. splitbill-respond
+                    // re-locks these to the participant's own currency on accept.
+                    const { amountOwedLocal, fxRateLocked } = computeParticipantLocalAmounts(p.amountNum, 1, billCurrency);
                     const { error: insErr } = await supabase
                         .from('split_bill_participants')
                         .insert({
                             split_bill_id: id,
                             contact_name: p.contactName,
                             amount_owed: p.amountNum,
+                            amount_owed_local: amountOwedLocal,
+                            currency_code: billCurrency,
+                            fx_rate_locked: fxRateLocked,
                             status: 'pending',
                             is_self: isSelfFinal,
                         });
