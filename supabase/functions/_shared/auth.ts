@@ -51,6 +51,31 @@ export async function requireAuthenticatedUser(req: Request): Promise<AuthContex
     return { user, userClient, serviceClient };
 }
 
+/**
+ * Gate a dev/benchmark endpoint to an explicit admin allowlist.
+ *
+ * The solon-bench-* functions run full STT→LLM→TTS pipelines against paid
+ * third-party APIs on server-held keys, with no quota or Pro gate. Left open to
+ * any authenticated user, they are a denial-of-wallet vector (extract the anon
+ * key from the shipped app, make a free account, loop requests). These are
+ * comparison tools reached only via a hidden dev deep link, never by real users.
+ *
+ * Fail-closed: if ADMIN_USER_IDS is unset/empty, NOBODY passes. Set it (comma-
+ * separated Supabase user ids) in the environments where you actually run the
+ * bench. Returns the AuthContext so callers can reuse the resolved user/clients.
+ */
+export async function requireBenchAdmin(req: Request): Promise<AuthContext> {
+    const ctx = await requireAuthenticatedUser(req);
+    const allow = (Deno.env.get('ADMIN_USER_IDS') ?? '')
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+    if (allow.length === 0 || !allow.includes(ctx.user.id)) {
+        throw new AuthError(403, 'Forbidden: bench endpoints are admin-only');
+    }
+    return ctx;
+}
+
 // ─── Pro entitlement resolution ───────────────────────────────────────────────
 //
 // The RevenueCat entitlement identifier — must match ENTITLEMENT_ID in

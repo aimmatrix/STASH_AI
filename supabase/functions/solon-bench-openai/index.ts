@@ -4,7 +4,7 @@
 //
 // Required env: OPENAI_API_KEY
 
-import { AuthError, authErrorResponse, requireAuthenticatedUser } from '../_shared/auth.ts';
+import { AuthError, authErrorResponse, requireBenchAdmin } from '../_shared/auth.ts';
 import {
     SOLON_SYSTEM_PROMPT,
     base64ToBytes,
@@ -24,7 +24,7 @@ Deno.serve(async (req: Request) => {
     if (req.method === 'OPTIONS') return new Response('ok', { headers: getBenchCorsHeaders(req) });
 
     try {
-        await requireAuthenticatedUser(req);
+        await requireBenchAdmin(req); // dev bench: admin allowlist only (denial-of-wallet guard)
 
         const apiKey = Deno.env.get('OPENAI_API_KEY');
         if (!apiKey) return benchJson({ error: 'OPENAI_API_KEY not configured' }, 500, req);

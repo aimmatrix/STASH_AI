@@ -5,7 +5,7 @@
 //
 // Required env: GROQ_API_KEY, OPENAI_API_KEY (for TTS only)
 
-import { AuthError, authErrorResponse, requireAuthenticatedUser } from '../_shared/auth.ts';
+import { AuthError, authErrorResponse, requireBenchAdmin } from '../_shared/auth.ts';
 import {
     SOLON_SYSTEM_PROMPT,
     base64ToBytes,
@@ -27,7 +27,7 @@ Deno.serve(async (req: Request) => {
     if (req.method === 'OPTIONS') return new Response('ok', { headers: getBenchCorsHeaders(req) });
 
     try {
-        await requireAuthenticatedUser(req);
+        await requireBenchAdmin(req); // dev bench: admin allowlist only (denial-of-wallet guard)
 
         const apiKey = Deno.env.get('GROQ_API_KEY');
         const openaiKey = Deno.env.get('OPENAI_API_KEY');
