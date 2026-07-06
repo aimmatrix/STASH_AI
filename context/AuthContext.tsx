@@ -231,8 +231,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
         const warmAuthenticatedServices = (authUser: User) => {
             try {
+                // Identify by user id only — never send email/PII to PostHog.
                 posthog.identify(authUser.id, {
-                    $set: { email: authUser.email ?? '' },
                     $set_once: { first_seen_at: authUser.created_at },
                 });
             } catch {

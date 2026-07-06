@@ -1,0 +1,131 @@
+/**
+ * __tests__/analyticsPrivacy.test.ts
+ *
+ * Guards the PostHog privacy policy in lib/analytics.ts: exact monetary
+ * amounts, merchant/pot/goal names, and direct PII (email, price) must never
+ * reach PostHog. Event builders band amounts via amountBand() and drop
+ * free-text/PII props before calling posthog.capture().
+ *
+ * lib/posthog.ts constructs a real PostHog client at import time (pulls in
+ * expo-constants/native modules) — mocked here so only lib/analytics.ts's
+ * own logic runs (see repo memory: jest expo-modules-core load crash).
+ */
+
+// jest.mock() factories are hoisted above top-level const declarations, so a
+// mock fn declared outside the factory would be `undefined` when the factory
+// first runs. Create the mock INSIDE the factory instead, and pull a
+// reference back out via require() after the mock registry is set up.
+jest.mock('../lib/posthog', () => ({
+    posthog: { capture: jest.fn(), identify: jest.fn(), reset: jest.fn() },
+}));
+
+import { Analytics, amountBand } from '../lib/analytics';
+const { posthog: mockPosthog } = require('../lib/posthog') as {
+    posthog: { capture: jest.Mock };
+};
+const mockCapture = mockPosthog.capture;
+
+beforeEach(() => {
+    mockCapture.mockClear();
+});
+
+describe('amountBand', () => {
+    test.each([
+        [0, '0'],
+        [9.99, '<10'],
+        [10, '10-50'],
+        [49.99, '10-50'],
+        [50, '50-100'],
+        [99.99, '50-100'],
+        [100, '100-500'],
+        [499.99, '100-500'],
+        [500, '500+'],
+        [-49.99, '10-50'], // absolute value, sign ignored
+    ])('bands %p as %p', (input, expected) => {
+        expect(amountBand(input)).toBe(expected);
+    });
+});
+
+describe('Analytics event builders never leak amount/merchant/price/email', () => {
+    test('transactionLogged bands the amount and drops no other prop leakage', () => {
+        Analytics.transactionLogged({ category: 'Food', amount: 12.5, currency: '£' });
+
+        expect(mockCapture).toHaveBeenCalledTimes(1);
+        const [event, props] = mockCapture.mock.calls[0];
+        expect(event).toBe('transaction_logged');
+        expect(props).toEqual({ category: 'Food', amount_band: '10-50', currency: '£' });
+        expect(props).not.toHaveProperty('amount');
+        expect(props).not.toHaveProperty('merchant');
+        expect(props).not.toHaveProperty('price');
+        expect(props).not.toHaveProperty('email');
+    });
+
+    test('potDeposited bands the amount and removes pot_name', () => {
+        Analytics.potDeposited({ amount: 250, pot_name: 'Holiday Fund' });
+
+        const [event, props] = mockCapture.mock.calls[0];
+        expect(event).toBe('pot_deposited');
+        expect(props).toEqual({ amount_band: '100-500' });
+        expect(props).not.toHaveProperty('pot_name');
+        expect(props).not.toHaveProperty('amount');
+    });
+
+    test('potWithdrawn bands the amount and removes pot_name', () => {
+        Analytics.potWithdrawn({ amount: 5, pot_name: 'Rent', reason: 'emergency' });
+
+        const [, props] = mockCapture.mock.calls[0];
+        expect(props).toEqual({ amount_band: '<10', reason: 'emergency' });
+        expect(props).not.toHaveProperty('pot_name');
+        expect(props).not.toHaveProperty('amount');
+    });
+
+    test('goalCreated bands target_amount', () => {
+        Analytics.goalCreated({ is_shared: false, has_target_date: true, target_amount: 1000 });
+
+        const [, props] = mockCapture.mock.calls[0];
+        expect(props).toEqual({ is_shared: false, has_target_date: true, target_amount_band: '500+' });
+        expect(props).not.toHaveProperty('target_amount');
+    });
+
+    test('subscriptionStarted removes price entirely', () => {
+        Analytics.subscriptionStarted({ product_id: 'pro_monthly', price: 4.99, arm: 'default', trigger: 'upgrade' });
+
+        const [event, props] = mockCapture.mock.calls[0];
+        expect(event).toBe('subscription_started');
+        expect(props).toEqual({ product_id: 'pro_monthly', arm: 'default', trigger: 'upgrade' });
+        expect(props).not.toHaveProperty('price');
+    });
+
+    test('merchantNudgeShown bands est_saving and carries no merchant name', () => {
+        Analytics.merchantNudgeShown({ category: 'Subscriptions', est_saving: 15.5 });
+
+        const [, props] = mockCapture.mock.calls[0];
+        expect(props).toEqual({ category: 'Subscriptions', est_saving_band: '10-50' });
+        expect(props).not.toHaveProperty('merchant');
+        expect(props).not.toHaveProperty('est_saving');
+    });
+
+    test('savePlanCreated bands the amount', () => {
+        Analytics.savePlanCreated({ amount: 750, weeks: 12 });
+
+        const [, props] = mockCapture.mock.calls[0];
+        expect(props).toEqual({ amount_band: '500+', weeks: 12 });
+        expect(props).not.toHaveProperty('amount');
+    });
+
+    test('roundupSwept bands the amount', () => {
+        Analytics.roundupSwept({ amount: 0.25 });
+
+        const [, props] = mockCapture.mock.calls[0];
+        expect(props).toEqual({ amount_band: '<10' });
+        expect(props).not.toHaveProperty('amount');
+    });
+
+    test('splitClaimMade drops the free-text item name', () => {
+        Analytics.splitClaimMade({ item: 'Chicken Tikka Masala', even: true });
+
+        const [, props] = mockCapture.mock.calls[0];
+        expect(props).toEqual({ even: true });
+        expect(props).not.toHaveProperty('item');
+    });
+});

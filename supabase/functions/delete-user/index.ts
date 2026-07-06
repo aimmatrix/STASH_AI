@@ -3,13 +3,35 @@
 //
 // Flow:
 //   1. Verify caller JWT and get user id.
-//   2. Call `delete_user_account()` RPC as the user to atomically remove all
+//   2. Delete the caller's own Storage objects (avatars/<uid>/*) while the JWT
+//      (and thus RLS-scoped auth) is still valid. Best-effort: a storage
+//      failure never blocks the row/auth deletion below, so retries remain
+//      possible even if a prior storage delete partially failed.
+//   3. Call `delete_user_account()` RPC as the user to atomically remove all
 //      user-scoped rows across the public schema (goals, contributions,
 //      contributors, pots, transactions, push tokens, etc.). The RPC also
 //      deletes the auth.users row at the end.
-//   3. If the RPC-driven auth.users delete did not complete (e.g. run under a
+//   4. If the RPC-driven auth.users delete did not complete (e.g. run under a
 //      DB role that can't touch auth.users), fall back to the Admin REST API
 //      so the auth row is always removed.
+//
+// Idempotency: every step here tolerates being re-run after a prior partial
+// failure (client 30s timeout, cold start, transient error). Storage removal
+// no-ops on already-deleted objects; the RPC's per-table deletes are
+// unconditional DELETE ... WHERE user_id = $1 (no-op if rows are already
+// gone); and the Admin API delete treats "not found" as success. A retry of
+// this function after any prior attempt — full or partial — is always safe.
+//
+// NOTE: goal-scoped attachments (goal-chat-attachments / goal-journal-
+// attachments buckets, paths `<goalId>/...`) are intentionally NOT deleted
+// here. Those buckets are keyed by goal id, not user id, and shared goals
+// keep their attachment history for remaining members after one member
+// leaves/deletes their account — deleting the goalId folder would destroy
+// other members' shared history. When a goal itself is fully deleted (all
+// members gone / owner deletes a solo goal), that cleanup belongs with goal
+// deletion, not account deletion. The `invite` and `split-bill-proofs`
+// buckets currently have no client upload path, so there is nothing to clean
+// up there today.
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 
@@ -110,7 +132,41 @@ Deno.serve(async (req: Request) => {
             global: { headers: { Authorization: authHeader } },
         });
 
-        // 2. Call delete_user_account RPC to atomically purge user data.
+        // 2. Delete the caller's own Storage objects before touching any
+        //    database rows or the auth user. Best-effort and non-fatal: a
+        //    storage error here must never prevent the account/data deletion
+        //    from proceeding (a stray file is a much smaller privacy/harm
+        //    issue than a user being stuck unable to delete their account).
+        //    Uses the service client because storage access needs to survive
+        //    even if the anon/user client's RLS setup changes; the path is
+        //    always scoped to this caller's own uid, so no other user's
+        //    objects can ever be touched.
+        try {
+            const storageClient = createClient(supabaseUrl, supabaseServiceKey, {
+                auth: { autoRefreshToken: false, persistSession: false },
+            });
+
+            const { data: avatarFiles, error: listError } = await storageClient
+                .storage
+                .from('avatars')
+                .list(userId);
+
+            if (listError) {
+                // "not found" / empty prefix is fine; log anything else but continue.
+                console.warn('delete-user: avatar list error (continuing):', listError.message);
+            } else if (avatarFiles && avatarFiles.length > 0) {
+                const paths = avatarFiles.map((f) => `${userId}/${f.name}`);
+                const { error: removeError } = await storageClient.storage.from('avatars').remove(paths);
+                if (removeError) {
+                    console.warn('delete-user: avatar remove error (continuing):', removeError.message);
+                }
+            }
+        } catch (storageErr) {
+            // Never let a storage hiccup block account deletion.
+            console.warn('delete-user: unexpected storage cleanup error (continuing):', storageErr);
+        }
+
+        // 3. Call delete_user_account RPC to atomically purge user data.
         //    This runs as SECURITY DEFINER, so even though the caller has
         //    limited privileges, it can clean up every user-scoped table.
         const { error: rpcError } = await userClient.rpc('delete_user_account');
@@ -121,7 +177,7 @@ Deno.serve(async (req: Request) => {
             console.error('delete_user_account RPC error:', rpcError);
         }
 
-        // 3. Fall back to Admin REST API to ensure the auth.users row is gone.
+        // 4. Fall back to Admin REST API to ensure the auth.users row is gone.
         //    If the RPC already deleted the auth row (it does this at the end),
         //    this will return 404 which we treat as success.
         const adminClient = createClient(supabaseUrl, supabaseServiceKey, {

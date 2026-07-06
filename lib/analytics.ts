@@ -12,6 +12,26 @@ import { posthog } from './posthog';
 type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };
 type JsonProps = { [key: string]: JsonValue };
 
+// ─── Privacy: coarse amount banding ─────────────────────────────────────────
+
+/**
+ * Exact monetary amounts intentionally never leave the device. Any event prop
+ * that would otherwise carry a precise value (transaction amount, pot
+ * deposit/withdrawal, save-plan target, merchant-nudge est. saving, etc.) is
+ * replaced with a coarse band via this helper before it reaches PostHog.
+ * Banding uses the absolute value, so sign/direction must be conveyed by a
+ * separate prop (e.g. event name or a `direction` field) if needed.
+ */
+export function amountBand(n: number): '0' | '<10' | '10-50' | '50-100' | '100-500' | '500+' {
+  const abs = Math.abs(n);
+  if (abs === 0) return '0';
+  if (abs < 10) return '<10';
+  if (abs < 50) return '10-50';
+  if (abs < 100) return '50-100';
+  if (abs < 500) return '100-500';
+  return '500+';
+}
+
 // ─── Identify ────────────────────────────────────────────────────────────────
 
 /**
@@ -34,7 +54,7 @@ export function identifyUser(
  * Track a custom event.
  *
  * Usage:
- *   track('transaction_logged', { category: 'Food', amount: 12.50 });
+ *   track('transaction_logged', { category: 'Food', amount_band: '10-50' });
  */
 export function track(
   event: string,
@@ -67,15 +87,27 @@ export const Analytics = {
   activated: (props: { first_action: string }) => track('activated', props),
 
   // Core actions
+  // Exact amounts intentionally never leave the device — banded via amountBand().
   transactionLogged: (props: { category: string; amount: number; currency?: string }) =>
-    track('transaction_logged', props),
+    track('transaction_logged', {
+      category: props.category,
+      amount_band: amountBand(props.amount),
+      currency: props.currency ?? null,
+    }),
   potCreated: () => track('pot_created'),
   potDeposited: (props: { amount: number; pot_name: string }) =>
-    track('pot_deposited', props),
+    track('pot_deposited', { amount_band: amountBand(props.amount) }),
   potWithdrawn: (props: { amount: number; pot_name: string; reason?: string }) =>
-    track('pot_withdrawn', props),
+    track('pot_withdrawn', { amount_band: amountBand(props.amount), reason: props.reason ?? null }),
   goalCreated: (props?: { is_shared: boolean; has_target_date: boolean; target_amount: number }) =>
-    track('goal_created', props),
+    track(
+      'goal_created',
+      props && {
+        is_shared: props.is_shared,
+        has_target_date: props.has_target_date,
+        target_amount_band: amountBand(props.target_amount),
+      }
+    ),
   goalInviteShared: (props: { invite_code: string }) =>
     track('goal_invite_shared', props),
   subscriptionDetected: () => track('subscription_detected'),
@@ -180,8 +212,13 @@ export const Analytics = {
   // 2026-06-15.
   paywallViewed: (props?: { trigger?: string; arm?: string }) =>
     track('paywall_viewed', props),
+  // RevenueCat is the revenue source of truth — never send price to PostHog.
   subscriptionStarted: (props: { product_id: string; price: number; arm?: string; trigger?: string }) =>
-    track('subscription_started', props),
+    track('subscription_started', {
+      product_id: props.product_id,
+      arm: props.arm ?? null,
+      trigger: props.trigger ?? null,
+    }),
   subscriptionCancelled: () => track('subscription_cancelled'),
   freeTrialStarted: (props?: { arm?: string; trigger?: string }) =>
     track('free_trial_started', props),
@@ -272,14 +309,14 @@ export const Analytics = {
   affiliateLinkClick: (p: { retailer: string }) =>
     track('affiliate_link_click', p),
   savePlanCreated: (p: { amount: number; weeks: number }) =>
-    track('save_plan_created', p),
+    track('save_plan_created', { amount_band: amountBand(p.amount), weeks: p.weeks }),
 
   // Merchant savings nudge (Feature B) — added 2026-06-21.
   // `merchantNudgeShown` fires when the MerchantNudgeCard mounts (candidate
   // visible); `merchantNudgeClicked` fires if the user taps the card body;
   // `merchantNudgeDismissed` fires on either dismiss action, keyed by reason.
   merchantNudgeShown: (p: { category: string; est_saving: number }) =>
-    track('merchant_nudge_shown', p),
+    track('merchant_nudge_shown', { category: p.category, est_saving_band: amountBand(p.est_saving) }),
   merchantNudgeClicked: (p: { category: string }) =>
     track('merchant_nudge_clicked', p),
   merchantNudgeDismissed: (p: { category: string; reason: 'dismiss' | 'optout' }) =>
@@ -315,8 +352,10 @@ export const Analytics = {
     track('receipt_scanned', p),
   splitItemsCreated: (p: { count: number }) =>
     track('split_items_created', p),
+  // `item` is a user/receipt-derived free-text line-item name — never sent to
+  // PostHog; only the boolean split-mode is retained.
   splitClaimMade: (p: { item: string; even: boolean }) =>
-    track('split_claim_made', p),
+    track('split_claim_made', { even: p.even }),
   splitFinalized: (p: { item_count: number; participant_count: number }) =>
     track('split_finalized', p),
 
@@ -329,7 +368,7 @@ export const Analytics = {
   // `potEarlyWithdraw` fires when the user confirms a forced withdrawal from a locked pot.
   // `autoSaveOpened` fires when the auto-save settings screen is viewed.
   roundupSwept: (p: { amount: number }) =>
-    track('roundup_swept', p),
+    track('roundup_swept', { amount_band: amountBand(p.amount) }),
   roundupRuleSaved: (p: { round_to: number; enabled: boolean }) =>
     track('roundup_rule_saved', p),
   paydaySweepRuleSaved: (p: { mode: 'fixed' | 'topup_to'; enabled: boolean }) =>
