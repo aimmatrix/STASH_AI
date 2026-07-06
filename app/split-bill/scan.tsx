@@ -43,6 +43,7 @@ import {
     Users,
 } from 'lucide-react-native';
 import { useCallback, useMemo, useRef, useState } from 'react';
+import { roundMoney } from '../../constants/Currencies';
 import { FriendPicker } from '../../components/FriendPicker';
 import { ProGate } from '../../components/ProGate';
 import { ReceiptScanBeam } from '../../components/animations/ReceiptScanBeam';
@@ -108,6 +109,8 @@ interface ParticipantDraft extends SplitParticipant {
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
+// Rounds quantities (item counts / fractional shares), which are never
+// currency-denominated — always 2dp regardless of bill currency.
 function round2(n: number): number {
     return Math.round(n * 100) / 100;
 }
@@ -176,8 +179,8 @@ export default function ScanReceiptScreen() {
     const statedTotalNum = parseMoneyInput(statedTotal) || 0;
     const symbol = useMemo(() => currencySymbolFrom(billCurrency), [billCurrency]);
     const reconcile = useMemo(
-        () => (items.length > 0 ? reconcileReceipt(items, statedTotalNum) : null),
-        [items, statedTotalNum],
+        () => (items.length > 0 ? reconcileReceipt(items, statedTotalNum, billCurrency) : null),
+        [items, statedTotalNum, billCurrency],
     );
     const splitResult = useMemo(
         () =>
@@ -187,8 +190,9 @@ export default function ScanReceiptScreen() {
                 participants,
                 organizerId,
                 statedTotalNum > 0 ? statedTotalNum : undefined,
+                billCurrency,
             ),
-        [items, claims, participants, organizerId, statedTotalNum],
+        [items, claims, participants, organizerId, statedTotalNum, billCurrency],
     );
 
     // ─── Step navigation ───────────────────────────────────────────────────────
@@ -263,12 +267,12 @@ export default function ScanReceiptScreen() {
                 const next = { ...it, ...patch };
                 // Recompute lineTotal when qty or unitPrice changes.
                 if (patch.quantity !== undefined || patch.unitPrice !== undefined) {
-                    next.lineTotal = round2(next.quantity * next.unitPrice);
+                    next.lineTotal = roundMoney(next.quantity * next.unitPrice, billCurrency);
                 }
                 return next;
             }),
         );
-    }, []);
+    }, [billCurrency]);
 
     const removeItem = useCallback((id: string) => {
         setItems((prev) => prev.filter((it) => it.id !== id));
@@ -395,7 +399,7 @@ export default function ScanReceiptScreen() {
                     lineItemRef: itemIdx,
                     participantName: participant.name,
                     claimedQty: c.claimedQty,
-                    claimedAmount: round2(c.claimedQty * item.unitPrice),
+                    claimedAmount: roundMoney(c.claimedQty * item.unitPrice, billCurrency),
                 }];
             });
 
@@ -408,7 +412,7 @@ export default function ScanReceiptScreen() {
                     if (!p) return [];
                     return [{
                         contactName: p.name,
-                        amountOwed: round2(pt.total),
+                        amountOwed: roundMoney(pt.total, billCurrency),
                         isSelf: p.isSelf === true,
                         userId: p.userId ?? null,
                     }];
@@ -1077,7 +1081,7 @@ export default function ScanReceiptScreen() {
                                                     </Pressable>
                                                 </View>
                                                 <Text style={styles.claimAmount}>
-                                                    {symbol}{round2(myQty * item.unitPrice).toFixed(2)}
+                                                    {symbol}{roundMoney(myQty * item.unitPrice, billCurrency).toFixed(2)}
                                                 </Text>
                                             </View>
                                         );

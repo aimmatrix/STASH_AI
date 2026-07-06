@@ -7,6 +7,8 @@
  * is needed in this module.
  */
 
+import { roundMoney } from '../constants/Currencies';
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Types
 // ─────────────────────────────────────────────────────────────────────────────
@@ -67,9 +69,13 @@ export const RECONCILE_EPSILON = 0.01;
 // Helpers
 // ─────────────────────────────────────────────────────────────────────────────
 
-/** Round to 2 decimal places (banker-safe for display). */
-function round2(n: number): number {
-    return Math.round(n * 100) / 100;
+/**
+ * Round to the bill's minor unit (banker-safe for display). Defaults to GBP's
+ * 2dp when no currency is supplied — byte-identical to the old hardcoded
+ * round2 for every 2dp currency; only OMR (3dp / baisa) rounds differently.
+ */
+function round2(n: number, currency: string = 'GBP'): number {
+    return roundMoney(n, currency);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -91,21 +97,26 @@ function round2(n: number): number {
 export function reconcileReceipt(
     items: SplitLineItem[],
     statedTotal: number,
+    currency: string = 'GBP',
 ): ReconcileResult {
     const itemsSum = round2(
         items.filter((i) => i.kind === 'item').reduce((s, i) => s + i.lineTotal, 0),
+        currency,
     );
     const taxTotal = round2(
         items.filter((i) => i.kind === 'tax').reduce((s, i) => s + i.lineTotal, 0),
+        currency,
     );
     const serviceTotal = round2(
         items.filter((i) => i.kind === 'service').reduce((s, i) => s + i.lineTotal, 0),
+        currency,
     );
     const discountTotal = round2(
         items.filter((i) => i.kind === 'discount').reduce((s, i) => s + i.lineTotal, 0),
+        currency,
     );
-    const computedTotal = round2(itemsSum + taxTotal + serviceTotal - discountTotal);
-    const remainder = round2(statedTotal - computedTotal);
+    const computedTotal = round2(itemsSum + taxTotal + serviceTotal - discountTotal, currency);
+    const remainder = round2(statedTotal - computedTotal, currency);
     const reconciled = Math.abs(remainder) <= RECONCILE_EPSILON;
     return { itemsSum, computedTotal, remainder, reconciled };
 }
@@ -137,17 +148,21 @@ export function computeSplit(
     participants: SplitParticipant[],
     organizerId: string,
     statedTotal?: number,
+    currency: string = 'GBP',
 ): SplitResult {
     // Separate line item kinds
     const itemRows = items.filter((i) => i.kind === 'item');
     const taxTotal = round2(
         items.filter((i) => i.kind === 'tax').reduce((s, i) => s + i.lineTotal, 0),
+        currency,
     );
     const serviceTotal = round2(
         items.filter((i) => i.kind === 'service').reduce((s, i) => s + i.lineTotal, 0),
+        currency,
     );
     const discountTotal = round2(
         items.filter((i) => i.kind === 'discount').reduce((s, i) => s + i.lineTotal, 0),
+        currency,
     );
 
     // Build a quick lookup map: lineItemId → SplitLineItem (for 'item' rows only)
@@ -165,35 +180,35 @@ export function computeSplit(
             if (!item) return s; // claim on a non-item row → skip
             return s + c.claimedQty * item.unitPrice;
         }, 0);
-        subtotals.set(p.id, round2(sub));
+        subtotals.set(p.id, round2(sub, currency));
     }
 
     // Total of all claimed item value (across all participants)
     let claimedItemsValue = 0;
     for (const [, sub] of subtotals) {
-        claimedItemsValue = round2(claimedItemsValue + sub);
+        claimedItemsValue = round2(claimedItemsValue + sub, currency);
     }
 
     // itemsTotal = Σ item lineTotal (irrespective of claims)
-    const itemsTotal = round2(itemRows.reduce((s, i) => s + i.lineTotal, 0));
+    const itemsTotal = round2(itemRows.reduce((s, i) => s + i.lineTotal, 0), currency);
 
     // unclaimedAmount = value of unclaimed item quantities (≥ 0)
-    const unclaimedAmount = round2(Math.max(0, itemsTotal - claimedItemsValue));
+    const unclaimedAmount = round2(Math.max(0, itemsTotal - claimedItemsValue), currency);
 
     // billTotal
     const billTotal =
         statedTotal !== undefined
             ? statedTotal
-            : round2(itemsTotal + taxTotal + serviceTotal - discountTotal);
+            : round2(itemsTotal + taxTotal + serviceTotal - discountTotal, currency);
 
     // Build participant totals with pro-rata shares
     const participantTotals: ParticipantTotal[] = participants.map((p) => {
         const itemsSubtotal = subtotals.get(p.id) ?? 0;
         const frac = claimedItemsValue > 0 ? itemsSubtotal / claimedItemsValue : 0;
-        const taxShare = round2(taxTotal * frac);
-        const serviceShare = round2(serviceTotal * frac);
-        const discountShare = round2(discountTotal * frac);
-        const total = round2(itemsSubtotal + taxShare + serviceShare - discountShare);
+        const taxShare = round2(taxTotal * frac, currency);
+        const serviceShare = round2(serviceTotal * frac, currency);
+        const discountShare = round2(discountTotal * frac, currency);
+        const total = round2(itemsSubtotal + taxShare + serviceShare - discountShare, currency);
         return { participantId: p.id, itemsSubtotal, taxShare, serviceShare, discountShare, total };
     });
 
@@ -208,8 +223,8 @@ export function computeSplit(
     // the unclaimedAmount represents the item value only — the caller handles
     // the unclaimed tax/service/discount as part of the unreconciled remainder.
     const assignedSum = participantTotals.reduce((s, pt) => s + pt.total, 0);
-    const claimedTarget = claimedItemsValue > 0 ? round2(billTotal - unclaimedAmount) : 0;
-    const diff = claimedItemsValue > 0 ? round2(claimedTarget - assignedSum) : 0;
+    const claimedTarget = claimedItemsValue > 0 ? round2(billTotal - unclaimedAmount, currency) : 0;
+    const diff = claimedItemsValue > 0 ? round2(claimedTarget - assignedSum, currency) : 0;
 
     if (diff !== 0) {
         const organizerIdx = participantTotals.findIndex(
@@ -219,14 +234,14 @@ export function computeSplit(
         if (participantTotals[idx]) {
             participantTotals[idx] = {
                 ...participantTotals[idx],
-                total: round2(participantTotals[idx].total + diff),
+                total: round2(participantTotals[idx].total + diff, currency),
             };
         }
     }
 
     // reconciled = whether the line items account for the bill total
     const reconciled =
-        Math.abs(round2(itemsTotal + taxTotal + serviceTotal - discountTotal) - billTotal) <=
+        Math.abs(round2(itemsTotal + taxTotal + serviceTotal - discountTotal, currency) - billTotal) <=
         RECONCILE_EPSILON;
 
     return {

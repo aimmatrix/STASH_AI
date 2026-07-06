@@ -5,6 +5,8 @@
  * Added 2026-06-23 (Feature H-B).
  */
 
+import { roundMoney } from '../constants/Currencies';
+
 /**
  * Returns true if a BNPL payment is due within `days` calendar days of `nowISO`.
  *
@@ -54,16 +56,16 @@ export function formatBnplBadge(provider?: string | null): string {
 
 export type BnplCycle = 'weekly' | 'biweekly' | 'monthly' | 'yearly';
 
-/** Per-installment amount for a total spread over `count` payments (2dp, never negative). */
-export function installmentAmount(total: number, count: number): number {
+/** Per-installment amount for a total spread over `count` payments (currency minor-unit rounded, never negative). */
+export function installmentAmount(total: number, count: number, currencyCode = 'GBP'): number {
   const n = Math.floor(count || 0);
   if (n <= 0) return 0;
-  return Math.round((Math.max(0, total || 0) / n) * 100) / 100;
+  return roundMoney(Math.max(0, total || 0) / n, currencyCode);
 }
 
-/** Total cost of a plan of `count` payments of `perInstallment` (2dp). */
-export function planTotal(perInstallment: number, count: number): number {
-  return Math.round(Math.max(0, perInstallment || 0) * Math.max(0, Math.floor(count || 0)) * 100) / 100;
+/** Total cost of a plan of `count` payments of `perInstallment` (currency minor-unit rounded). */
+export function planTotal(perInstallment: number, count: number, currencyCode = 'GBP'): number {
+  return roundMoney(Math.max(0, perInstallment || 0) * Math.max(0, Math.floor(count || 0)), currencyCode);
 }
 
 /**
@@ -79,12 +81,13 @@ export function resolveBnplTotal(
   perInstallment: number,
   count: number,
   totalOverride?: number | null,
+  currencyCode = 'GBP',
 ): number {
   const override =
     totalOverride != null && Number.isFinite(totalOverride) && totalOverride > 0
-      ? Math.round(totalOverride * 100) / 100
+      ? roundMoney(totalOverride, currencyCode)
       : 0;
-  return override > 0 ? override : planTotal(perInstallment, count);
+  return override > 0 ? override : planTotal(perInstallment, count, currencyCode);
 }
 
 /**
@@ -96,8 +99,9 @@ export function bnplExtraOverSimpleSum(
   perInstallment: number,
   count: number,
   total: number,
+  currencyCode = 'GBP',
 ): number {
-  return Math.round(Math.max(0, (total || 0) - planTotal(perInstallment, count)) * 100) / 100;
+  return roundMoney(Math.max(0, (total || 0) - planTotal(perInstallment, count, currencyCode)), currencyCode);
 }
 
 export interface BnplProgress {
@@ -122,14 +126,16 @@ export function bnplProgress(input: {
   count: number;
   perInstallment: number;
   total?: number | null;
+  currencyCode?: string;
 }): BnplProgress {
+  const currencyCode = input.currencyCode ?? 'GBP';
   const totalCount = Math.max(0, Math.floor(input.count || 0));
   const paidCount = Math.max(0, Math.min(totalCount, Math.floor(input.paid || 0)));
   const perInstallment = Math.max(0, input.perInstallment || 0);
   const totalAmount = input.total != null && input.total > 0
-    ? Math.round(input.total * 100) / 100
-    : planTotal(perInstallment, totalCount);
-  const paidAmount = Math.round(perInstallment * paidCount * 100) / 100;
+    ? roundMoney(input.total, currencyCode)
+    : planTotal(perInstallment, totalCount, currencyCode);
+  const paidAmount = roundMoney(perInstallment * paidCount, currencyCode);
   return {
     paidCount,
     totalCount,
@@ -137,7 +143,7 @@ export function bnplProgress(input: {
     perInstallment,
     paidAmount,
     totalAmount,
-    remainingAmount: Math.round(Math.max(0, totalAmount - paidAmount) * 100) / 100,
+    remainingAmount: roundMoney(Math.max(0, totalAmount - paidAmount), currencyCode),
     fraction: totalCount > 0 ? paidCount / totalCount : 0,
     isComplete: totalCount > 0 && paidCount >= totalCount,
   };

@@ -20,6 +20,7 @@
  */
 
 import { isCountableSpend } from './transactionFilters';
+import { roundMoney } from '../constants/Currencies';
 
 export interface CategorySpendRow {
     /** Canonical category name (falls back to 'Other' when unset). */
@@ -78,7 +79,10 @@ interface TxRow {
 /** How many top categories to keep inside each month bucket (payload guard). */
 const TOP_CATEGORIES_PER_MONTH = 6;
 
-const round2 = (n: number): number => Math.round((n + Number.EPSILON) * 100) / 100;
+// Defaults to GBP's 2dp — byte-identical to the old hardcoded round2 for every
+// 2dp currency; only OMR (3dp / baisa) rounds differently. See roundMoney doc
+// in constants/Currencies.ts (same rationale as lib/tax/regions/engine.ts).
+const round2 = (n: number, currency: string = 'GBP'): number => roundMoney(n, currency);
 
 /**
  * First day (local time) of the calendar month `months - 1` before `now`.
@@ -101,6 +105,7 @@ export function buildCategorySpendingHistory(
     transactions: TxRow[],
     now: Date = new Date(),
     months = 3,
+    currency: string = 'GBP',
 ): CategorySpendingHistory {
     const span = Math.max(1, Math.floor(months));
     const start = categoryWindowStart(now, span);
@@ -139,11 +144,11 @@ export function buildCategorySpendingHistory(
     const by_category: CategorySpendRow[] = [...catTotals.entries()]
         .map(([category, t]) => ({
             category,
-            total: round2(t),
+            total: round2(t, currency),
             // Divide by the FIXED window length (span), not monthsCovered, so the
             // figure is a stable "average over the last N months" and a sparse /
             // partial-month user isn't handed an inflated run-rate. See doc above.
-            monthly_average: round2(t / span),
+            monthly_average: round2(t / span, currency),
             share_pct: total > 0 ? Math.round((t / total) * 100) : 0,
         }))
         .sort((a, b) => b.total - a.total);
@@ -161,8 +166,8 @@ export function buildCategorySpendingHistory(
                 .sort(([, x], [, y]) => y - x)
                 .slice(0, TOP_CATEGORIES_PER_MONTH);
             const byCat: Record<string, number> = {};
-            for (const [c, v] of topCats) byCat[c] = round2(v);
-            return { month, label, total: round2(b.total), by_category: byCat };
+            for (const [c, v] of topCats) byCat[c] = round2(v, currency);
+            return { month, label, total: round2(b.total, currency), by_category: byCat };
         });
 
     const currentKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
@@ -172,7 +177,7 @@ export function buildCategorySpendingHistory(
         months_covered: monthsCovered,
         window_start: start.toISOString(),
         latest_month_partial: monthMap.has(currentKey),
-        total: round2(total),
+        total: round2(total, currency),
         by_category,
         by_month,
     };

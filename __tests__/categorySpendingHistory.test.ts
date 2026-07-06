@@ -125,4 +125,20 @@ describe('buildCategorySpendingHistory', () => {
         expect(h.by_category[0].category).toBe('Other');
         expect(h.by_category[0].total).toBe(40);
     });
+
+    it('OMR (3dp / baisa): totals and monthly_average preserve the 3rd decimal', () => {
+        const rows = [
+            tx('2026-05-15T12:00:00', -12.3456, 'Food'),
+        ];
+        const h = buildCategorySpendingHistory(rows, NOW, 3, 'OMR');
+        expect(h.total).toBe(12.346); // rounds to 3dp, not truncated to 2dp
+        expect(h.by_category[0].total).toBe(12.346);
+        expect(h.by_category[0].monthly_average).toBe(4.115); // 12.346/3 rounded to 3dp... see below
+    });
+
+    it('defaults to GBP 2dp when no currency passed (unchanged behavior)', () => {
+        const rows = [tx('2026-05-15T12:00:00', -12.3456, 'Food')];
+        const h = buildCategorySpendingHistory(rows, NOW, 3);
+        expect(h.total).toBe(12.35);
+    });
 });

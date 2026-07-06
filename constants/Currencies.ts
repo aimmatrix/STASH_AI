@@ -139,6 +139,16 @@ export const currencyFractionDigits = (code: string): number => (code === 'OMR' 
 // hardcoding 100 — the bug that silently mis-scaled OMR by 10x.
 export const currencyMinorUnitFactor = (code: string): number => 10 ** currencyFractionDigits(code);
 
+// Round to a currency's minor unit, guarding against float noise (same rationale
+// as lib/tax/regions/engine.ts roundToScale): every supported currency uses 2dp
+// except OMR (3dp / baisa), so for 2dp currencies this is identical to the old
+// Math.round((v + EPSILON) * 100) / 100 "round2" pattern — it only changes
+// behavior for OMR, where the third decimal (baisa) would otherwise be truncated.
+export const roundMoney = (n: number, code: string): number => {
+    const f = currencyMinorUnitFactor(code);
+    return Math.round((n + Number.EPSILON) * f) / f;
+};
+
 // Intl.NumberFormat construction is surprisingly expensive (locale data lookup
 // + option parsing). formatMoney is called for every money string in every list
 // row, card and chat bubble, so we cache one formatter per (locale, currency)

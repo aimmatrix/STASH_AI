@@ -123,4 +123,33 @@ describe('computeRoundup', () => {
         const result = computeRoundup(3.40);
         expect(result.roundup).toBeCloseTo(0.60, 5);
     });
+
+    // ── OMR (3dp / baisa) currency threading ──────────────────────────────────
+
+    test('OMR: 3.4321 rial @ step 1 → roundedTotal preserves 3dp, not truncated to 2dp', () => {
+        // ceil(3.4321) = 4 rial. roundup = 4 - 3.4321 = 0.5679 → rounds to 3dp = 0.568
+        const result = computeRoundup(3.4321, 1, undefined, 'OMR');
+        expect(result.roundedTotal).toBe(4);
+        expect(result.roundup).toBeCloseTo(0.568, 5);
+    });
+
+    test('OMR: exact multiple of the roundTo step → no roundup regardless of currency', () => {
+        const result = computeRoundup(4.000, 1, undefined, 'OMR');
+        expect(result.roundup).toBe(0);
+        expect(result.roundedTotal).toBe(4);
+    });
+
+    test('OMR: roundTo step is a whole-unit target, unaffected by currency decimals', () => {
+        // step=1 means "nearest 1 rial", same whole-unit meaning as "nearest £1" —
+        // currency only affects the remainder's rounding precision, not the step.
+        const omr = computeRoundup(3.40, 1, undefined, 'OMR');
+        const gbp = computeRoundup(3.40, 1, undefined, 'GBP');
+        expect(omr.roundedTotal).toBe(gbp.roundedTotal);
+    });
+
+    test('defaults to GBP 2dp when no currency passed (unchanged behavior)', () => {
+        const result = computeRoundup(3.4321, 1);
+        expect(result.roundedTotal).toBe(4);
+        expect(result.roundup).toBeCloseTo(0.57, 5);
+    });
 });

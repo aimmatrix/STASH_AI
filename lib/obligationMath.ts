@@ -4,6 +4,7 @@
 // Keep in sync with supabase/migrations/20260527000000_obligation_monthly_by_frequency.sql
 
 import type { ObligationFrequency } from '../hooks/useObligations';
+import { roundMoney } from '../constants/Currencies';
 
 function monthsUntilDue(nextDueDateIso: string, today = new Date()): number {
     const start = new Date(today);
@@ -16,21 +17,21 @@ function monthsUntilDue(nextDueDateIso: string, today = new Date()): number {
     return Math.max(0, months);
 }
 
-function sinkingMonthly(totalAmount: number, monthsUntil: number): number {
+function sinkingMonthly(totalAmount: number, monthsUntil: number, currency: string): number {
     const divisor = Math.max(1, monthsUntil);
-    return round2(totalAmount / divisor);
+    return round2(totalAmount / divisor, currency);
 }
 
-function frequencyMonthly(totalAmount: number, frequency: ObligationFrequency): number | null {
+function frequencyMonthly(totalAmount: number, frequency: ObligationFrequency, currency: string): number | null {
     switch (frequency) {
         case 'weekly':
-            return round2((totalAmount * 52) / 12);
+            return round2((totalAmount * 52) / 12, currency);
         case 'monthly':
-            return round2(totalAmount);
+            return round2(totalAmount, currency);
         case 'quarterly':
-            return round2(totalAmount / 3);
+            return round2(totalAmount / 3, currency);
         case 'semi_annual':
-            return round2(totalAmount / 6);
+            return round2(totalAmount / 6, currency);
         case 'yearly':
             return null;
         default:
@@ -38,8 +39,8 @@ function frequencyMonthly(totalAmount: number, frequency: ObligationFrequency): 
     }
 }
 
-function round2(n: number): number {
-    return Math.round(n * 100) / 100;
+function round2(n: number, currency: string = 'GBP'): number {
+    return roundMoney(n, currency);
 }
 
 /** Monthly set-aside for one obligation (matches DB RPC). */
@@ -48,12 +49,13 @@ export function obligationMonthlyNeeded(
     frequency: ObligationFrequency,
     nextDueDateIso: string,
     today?: Date,
+    currency: string = 'GBP',
 ): number {
     if (!(totalAmount > 0)) return 0;
 
     const months = monthsUntilDue(nextDueDateIso, today);
-    const sinking = sinkingMonthly(totalAmount, months);
-    const fromFrequency = frequencyMonthly(totalAmount, frequency);
+    const sinking = sinkingMonthly(totalAmount, months, currency);
+    const fromFrequency = frequencyMonthly(totalAmount, frequency, currency);
 
     if (frequency === 'yearly' || fromFrequency == null) {
         return sinking;

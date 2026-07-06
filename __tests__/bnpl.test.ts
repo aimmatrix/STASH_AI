@@ -93,6 +93,10 @@ describe('installmentAmount / planTotal', () => {
     expect(planTotal(25, 4)).toBe(100);
     expect(planTotal(0, 4)).toBe(0);
   });
+  it('rounds to 3dp (baisa) for OMR instead of truncating to 2dp', () => {
+    expect(installmentAmount(100, 3, 'OMR')).toBe(33.333);
+    expect(planTotal(33.333, 3, 'OMR')).toBe(99.999);
+  });
 });
 
 describe('resolveBnplTotal', () => {
@@ -111,6 +115,9 @@ describe('resolveBnplTotal', () => {
     expect(resolveBnplTotal(55, 4, 0)).toBe(220);
     expect(resolveBnplTotal(55, 4, -10)).toBe(220);
   });
+  it('rounds an OMR override to 3dp (baisa) instead of truncating', () => {
+    expect(resolveBnplTotal(18.333, 12, 220.0834, 'OMR')).toBe(220.083);
+  });
 });
 
 describe('bnplExtraOverSimpleSum', () => {
@@ -122,6 +129,9 @@ describe('bnplExtraOverSimpleSum', () => {
   });
   it('never goes negative when the total is below the sum', () => {
     expect(bnplExtraOverSimpleSum(55, 4, 200)).toBe(0);
+  });
+  it('rounds an OMR result to 3dp (baisa) instead of truncating', () => {
+    expect(bnplExtraOverSimpleSum(33.333, 3, 105.5, 'OMR')).toBe(5.501);
   });
 });
 
@@ -139,6 +149,12 @@ describe('bnplProgress', () => {
   it('prefers a stored total over the derived one', () => {
     const p = bnplProgress({ paid: 0, count: 3, perInstallment: 33.33, total: 100 });
     expect(p.totalAmount).toBe(100);
+  });
+  it('rounds OMR amounts to 3dp (baisa) instead of truncating', () => {
+    const p = bnplProgress({ paid: 1, count: 3, perInstallment: 33.333, currencyCode: 'OMR' });
+    expect(p.totalAmount).toBe(99.999);
+    expect(p.paidAmount).toBe(33.333);
+    expect(p.remainingAmount).toBe(66.666);
   });
   it('flags completion and clamps paid to count', () => {
     const p = bnplProgress({ paid: 9, count: 4, perInstallment: 25 });

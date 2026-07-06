@@ -20,7 +20,7 @@ import { SubGoalList } from '../../../components/SubGoalList';
 import { SubGoalBottomSheet, SubGoalBottomSheetRef } from '../../../components/SubGoalBottomSheet';
 import { SubGoalPicker } from '../../../components/SubGoalPicker';
 import { useSubGoals } from '../../../hooks/useSubGoals';
-import { CurrencyCode, SUPPORTED_CURRENCIES, formatMoney } from '../../../constants/Currencies';
+import { CurrencyCode, SUPPORTED_CURRENCIES, formatMoney, roundMoney } from '../../../constants/Currencies';
 import { useAuth } from '../../../context/AuthContext';
 import { useCurrency } from '../../../context/CurrencyContext';
 import { useGoalWithdrawals } from '../../../hooks/useGoalWithdrawals';
@@ -575,7 +575,7 @@ function SharedGoalDetailScreen() {
         let goalAmt: number;
         if (entryCurrency === goalCurrency) {
             rateAtSubmit = 1;
-            goalAmt = Math.round(sourceAmt * 100) / 100;
+            goalAmt = roundMoney(sourceAmt, goalCurrency);
         } else {
             const conv = await convertAmount(sourceAmt, entryCurrency, goalCurrency);
             if (!conv) {
@@ -793,8 +793,8 @@ function SharedGoalDetailScreen() {
     const previewGoalAmount = useMemo(() => {
         if (!isCrossCurrency || liveRate === null) return null;
         if (isNaN(sourceAmtNumeric) || sourceAmtNumeric <= 0) return null;
-        return Math.round(sourceAmtNumeric * liveRate * 100) / 100;
-    }, [isCrossCurrency, liveRate, sourceAmtNumeric]);
+        return roundMoney(sourceAmtNumeric * liveRate, goalCurrency);
+    }, [isCrossCurrency, liveRate, sourceAmtNumeric, goalCurrency]);
 
     const entryCurrencyMeta = SUPPORTED_CURRENCIES[entryCurrency];
     const goalCurrencyMeta = SUPPORTED_CURRENCIES[goalCurrency];

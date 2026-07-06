@@ -1,3 +1,4 @@
+import { roundMoney } from '../constants/Currencies';
 import {
     scheduleFreeTrialEndingReminder,
     scheduleSubscriptionReminder,
@@ -66,7 +67,7 @@ export interface ConfirmSubscriptionTrial {
  * Groups by merchant + similar amount, looking for 2+ occurrences.
  * Excludes merchants already in the subscriptions table.
  */
-export async function detectRecurringPayments(): Promise<DetectedSubscription[]> {
+export async function detectRecurringPayments(currencyCode = 'GBP'): Promise<DetectedSubscription[]> {
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return [];
 
@@ -170,10 +171,10 @@ export async function detectRecurringPayments(): Promise<DetectedSubscription[]>
 
         detected.push({
             merchant: group.merchant,
-            amount: Math.round(avgAmount * 100) / 100,
+            amount: roundMoney(avgAmount, currencyCode),
             category: group.category,
             occurrences: group.amounts.length,
-            averageAmount: Math.round(avgAmount * 100) / 100,
+            averageAmount: roundMoney(avgAmount, currencyCode),
             lastSeen: lastDate.toISOString(),
             estimatedBillingDay: billingDay,
             suggestedCycle,

@@ -9,6 +9,8 @@
  *   additive — adding both would double-penalise the same obligations.
  */
 
+import { roundMoney } from '../constants/Currencies';
+
 export type AffordabilityVerdict = 'green' | 'amber' | 'red';
 
 export interface AffordabilityInput {
@@ -22,6 +24,8 @@ export interface AffordabilityInput {
   comfortFactor?: number;          // default DEFAULT_COMFORT_FACTOR
   isIrregularIncome?: boolean;
   nextPaydayISO?: string | null;
+  /** Wallet/display currency code (e.g. 'GBP', 'OMR'). Defaults to 'GBP'. */
+  currency?: string;
 }
 
 export interface AffordabilityPlan {
@@ -50,8 +54,8 @@ export const DEFAULT_COMFORT_FACTOR = 0.6;
 export const SAVE_PLAN_RATE = 0.25;       // % of weekly safe-to-spend earmarked to save
 export const SAVE_PLAN_MIN_WEEKLY = 5;
 
-function round2(n: number): number {
-  return Math.round(n * 100) / 100;
+function round2(n: number, currency: string = 'GBP'): number {
+  return roundMoney(n, currency);
 }
 
 export function evaluateAffordability(input: AffordabilityInput): AffordabilityResult {
@@ -64,6 +68,7 @@ export function evaluateAffordability(input: AffordabilityInput): AffordabilityR
     expectedIncome,
     safetyBuffer,
     comfortFactor,
+    currency = 'GBP',
   } = input;
 
   const days = Math.max(1, Math.round(daysUntilPayday));
@@ -71,8 +76,8 @@ export function evaluateAffordability(input: AffordabilityInput): AffordabilityR
   const comfort = comfortFactor ?? DEFAULT_COMFORT_FACTOR;
 
   const pool = Math.max(0, safeToSpendDaily * days);
-  const greenCeiling = round2(pool * comfort);
-  const amberCeiling = round2(pool);
+  const greenCeiling = round2(pool * comfort, currency);
+  const amberCeiling = round2(pool, currency);
   const committed = Math.max(0, committedBeforePayday);
 
   // Open-ended (price == null)
@@ -80,19 +85,19 @@ export function evaluateAffordability(input: AffordabilityInput): AffordabilityR
     return {
       verdict: 'green',
       price: null,
-      discretionaryPool: round2(pool),
+      discretionaryPool: round2(pool, currency),
       greenCeiling,
       amberCeiling,
-      currentDailySafeToSpend: round2(safeToSpendDaily),
-      newDailySafeToSpend: round2(safeToSpendDaily),
+      currentDailySafeToSpend: round2(safeToSpendDaily, currency),
+      newDailySafeToSpend: round2(safeToSpendDaily, currency),
       daysUntilPayday: days,
       balanceAfter: null,
     };
   }
 
   // Price present
-  const balanceAfter = round2(balance - price);
-  const newDailySafeToSpend = round2(Math.max(0, (pool - price) / days));
+  const balanceAfter = round2(balance - price, currency);
+  const newDailySafeToSpend = round2(Math.max(0, (pool - price) / days), currency);
   const solvencyOk = balanceAfter >= committed + buffer;
 
   // GREEN
@@ -100,10 +105,10 @@ export function evaluateAffordability(input: AffordabilityInput): AffordabilityR
     return {
       verdict: 'green',
       price,
-      discretionaryPool: round2(pool),
+      discretionaryPool: round2(pool, currency),
       greenCeiling,
       amberCeiling,
-      currentDailySafeToSpend: round2(safeToSpendDaily),
+      currentDailySafeToSpend: round2(safeToSpendDaily, currency),
       newDailySafeToSpend,
       daysUntilPayday: days,
       balanceAfter,
@@ -115,10 +120,10 @@ export function evaluateAffordability(input: AffordabilityInput): AffordabilityR
     return {
       verdict: 'amber',
       price,
-      discretionaryPool: round2(pool),
+      discretionaryPool: round2(pool, currency),
       greenCeiling,
       amberCeiling,
-      currentDailySafeToSpend: round2(safeToSpendDaily),
+      currentDailySafeToSpend: round2(safeToSpendDaily, currency),
       newDailySafeToSpend,
       daysUntilPayday: days,
       balanceAfter,
@@ -132,11 +137,12 @@ export function evaluateAffordability(input: AffordabilityInput): AffordabilityR
       price - amberCeiling,
       !solvencyOk ? (committed + buffer) - balanceAfter : 0,
     ),
+    currency,
   );
 
   const weeklyAmount = Math.max(
     SAVE_PLAN_MIN_WEEKLY,
-    round2(safeToSpendDaily * 7 * SAVE_PLAN_RATE),
+    round2(safeToSpendDaily * 7 * SAVE_PLAN_RATE, currency),
   );
   const savePlan: AffordabilityPlan = {
     weeklyAmount,
@@ -145,16 +151,16 @@ export function evaluateAffordability(input: AffordabilityInput): AffordabilityR
 
   const waitUntilPayday =
     expectedIncome != null
-      ? { days, availableAfter: round2(balance + expectedIncome - committed) }
+      ? { days, availableAfter: round2(balance + expectedIncome - committed, currency) }
       : undefined;
 
   return {
     verdict: 'red',
     price,
-    discretionaryPool: round2(pool),
+    discretionaryPool: round2(pool, currency),
     greenCeiling,
     amberCeiling,
-    currentDailySafeToSpend: round2(safeToSpendDaily),
+    currentDailySafeToSpend: round2(safeToSpendDaily, currency),
     newDailySafeToSpend,
     daysUntilPayday: days,
     balanceAfter,

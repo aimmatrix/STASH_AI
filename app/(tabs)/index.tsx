@@ -972,7 +972,7 @@ export default function DashboardScreen() {
         // Run subscription scanner + schedule reminders once per session
         if (!subChecked.current) {
           subChecked.current = true;
-          detectRecurringPayments().then(detected => {
+          detectRecurringPayments(currencyCode).then(detected => {
             if (detected.length > 0) {
               setDetectedSub(detected[0]);
               setSubToastVisible(true);

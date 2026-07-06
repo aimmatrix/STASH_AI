@@ -97,6 +97,7 @@ export default function SplitBillDetailScreen() {
             participants.map((p) => ({ id: p.id, name: p.contact_name })),
             organizerParticipantId,
             Number(bill.total_amount),
+            bill.currency,
         );
     }, [isSelfClaim, bill, participants, lineItems, itemClaims, organizerParticipantId]);
 

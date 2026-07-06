@@ -37,7 +37,7 @@ interface QuickSubscriptionModalProps {
 
 export function QuickSubscriptionModal({ visible, onClose }: QuickSubscriptionModalProps) {
     const { user } = useAuth();
-    const { currencySymbol } = useCurrency();
+    const { currencySymbol, currencyCode } = useCurrency();
     const [siriSheetOpen, setSiriSheetOpen] = useState(false);
     // Shares the same key as the TransactionBottomSheet tip — once a user
     // learns the Siri setup it's not shown on either modal again.
@@ -148,7 +148,7 @@ export function QuickSubscriptionModal({ visible, onClose }: QuickSubscriptionMo
                         // `amount` is the per-installment charge. An explicit
                         // total (e.g. an interest-bearing plan) wins; otherwise
                         // the total is per-payment × count.
-                        totalAmount: resolveBnplTotal(snapshot.amountValue, bnplCount, parseMoneyInput(bnplTotal)),
+                        totalAmount: resolveBnplTotal(snapshot.amountValue, bnplCount, parseMoneyInput(bnplTotal), currencyCode),
                     }
                     : undefined
             );
@@ -419,14 +419,14 @@ export function QuickSubscriptionModal({ visible, onClose }: QuickSubscriptionMo
                                     const ready = Number.isFinite(count) && count >= 1 && Number.isFinite(per) && per > 0;
                                     const override = parseMoneyInput(bnplTotal);
                                     const hasOverride = Number.isFinite(override) && override > 0;
-                                    const total = ready ? resolveBnplTotal(per, count, hasOverride ? override : 0) : 0;
-                                    const extra = ready ? bnplExtraOverSimpleSum(per, count, total) : 0;
+                                    const total = ready ? resolveBnplTotal(per, count, hasOverride ? override : 0, currencyCode) : 0;
+                                    const extra = ready ? bnplExtraOverSimpleSum(per, count, total, currencyCode) : 0;
                                     return (
                                         <>
                                             <TextInput
                                                 style={[styles.input, { marginTop: 8 }]}
                                                 placeholder={ready
-                                                    ? `${translateUiString('Total to repay')} (${currencySymbol}${planTotal(per, count).toFixed(2)})`
+                                                    ? `${translateUiString('Total to repay')} (${currencySymbol}${planTotal(per, count, currencyCode).toFixed(2)})`
                                                     : translateUiString('Total to repay — optional, if it includes interest')}
                                                 placeholderTextColor="#555555"
                                                 value={bnplTotal}

@@ -1004,6 +1004,7 @@ export default function Chat() {
                         (historyTx ?? []) as Array<{ amount: number; category: string | null; created_at: string }>,
                         now,
                         3,
+                        profile?.currency_code ?? 'USD',
                     );
 
                     setContext({
@@ -1656,6 +1657,7 @@ export default function Chat() {
                                 committedBeforePayday,
                                 expectedIncome,
                                 nextPaydayISO,
+                                currency: context!.currencyCode,
                             });
 
                             Analytics.affordabilityCheck({

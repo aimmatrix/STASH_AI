@@ -29,6 +29,18 @@ describe('obligationMonthlyNeeded', () => {
             obligationMonthlyNeeded(50, 'weekly', '2027-05-23', today),
         ).toBe(216.67);
     });
+
+    it('OMR (3dp / baisa): yearly 60.5 rial due in 10 months sinks preserving the 3rd decimal', () => {
+        expect(
+            obligationMonthlyNeeded(60.5, 'yearly', '2027-03-23', today, 'OMR'),
+        ).toBe(6.05);
+    });
+
+    it('OMR (3dp / baisa): monthly 12.3456 rial stays at 3dp precision, not truncated to 2dp', () => {
+        expect(
+            obligationMonthlyNeeded(12.3456, 'monthly', '2027-05-23', today, 'OMR'),
+        ).toBe(12.346);
+    });
 });
 
 describe('defaultDueDateForFrequency', () => {

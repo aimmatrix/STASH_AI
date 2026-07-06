@@ -164,4 +164,30 @@ describe('evaluateAffordability', () => {
     expect(result.verdict).toBe('red');
     expect(result.savePlan!.weeklyAmount).toBe(SAVE_PLAN_MIN_WEEKLY);
   });
+
+  // 14. OMR (3dp / baisa) currency threading
+  it('preserves 3dp (baisa) precision when currency is OMR', () => {
+    const result = evaluateAffordability({
+      price: 12.3456,
+      balance: 100.1234,
+      safeToSpendDaily: 10.1234,
+      daysUntilPayday: 3,
+      committedBeforePayday: 0,
+      currency: 'OMR',
+    });
+    // balanceAfter = 100.1234 - 12.3456 = 87.7778 → rounds to 3dp = 87.778
+    expect(result.balanceAfter).toBe(87.778);
+  });
+
+  it('defaults to GBP 2dp when no currency passed (unchanged behavior)', () => {
+    const result = evaluateAffordability({
+      price: 12.3456,
+      balance: 100.1234,
+      safeToSpendDaily: 10.1234,
+      daysUntilPayday: 3,
+      committedBeforePayday: 0,
+    });
+    // balanceAfter rounds to 2dp
+    expect(result.balanceAfter).toBe(87.78);
+  });
 });

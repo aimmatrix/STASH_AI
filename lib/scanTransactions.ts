@@ -9,6 +9,7 @@
 // Screenshots are sent inline to the AI and never uploaded to storage.
 
 import * as FileSystem from 'expo-file-system/legacy';
+import { roundMoney } from '../constants/Currencies';
 import { Analytics, markActivatedOnce } from './analytics';
 import { bumpLoggingStreak } from './loggingStreak';
 import { redeemPendingReferral } from './referral';
@@ -162,6 +163,7 @@ export async function applyScannedTransactions(
     userId: string,
     rows: ApplyRow[],
     currencySymbol: string,
+    currencyCode = 'GBP',
 ): Promise<ApplyResult> {
     let inserted = 0;
     let failed = 0;
@@ -219,7 +221,7 @@ export async function applyScannedTransactions(
         Analytics.transactionLogged({ category: row.category, amount: row.amount, currency: currencySymbol });
     }
 
-    walletDelta = Math.round(walletDelta * 100) / 100;
+    walletDelta = roundMoney(walletDelta, currencyCode);
 
     if (walletDelta !== 0) {
         try {

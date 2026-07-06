@@ -169,7 +169,7 @@ export default function ScanExpensesScreen() {
         Keyboard.dismiss();
         setStep('saving');
         try {
-            const applied = await applyScannedTransactions(user.id, prepared, currencySymbol);
+            const applied = await applyScannedTransactions(user.id, prepared, currencySymbol, currencyCode);
             setResult(applied);
             setStep('done');
             Haptics.notificationAsync(
@@ -180,7 +180,7 @@ export default function ScanExpensesScreen() {
             const msg = err instanceof Error ? err.message : '';
             Alert.alert('Could not save', msg || 'Something went wrong while saving — nothing may have been logged. Try again.');
         }
-    }, [user, includedRows, currencySymbol]);
+    }, [user, includedRows, currencySymbol, currencyCode]);
 
     const resetForAnotherScan = useCallback(() => {
         setScreenshots([]);

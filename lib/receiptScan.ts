@@ -6,6 +6,7 @@
 // and returns a typed ScannedReceipt with stable local ids on line items.
 
 import * as FileSystem from 'expo-file-system/legacy';
+import { roundMoney } from '../constants/Currencies';
 import { invokeGeminiProxy } from './gemini_v2';
 import type { LineItemKind, SplitLineItem } from './splitMath';
 
@@ -157,7 +158,7 @@ export async function scanReceipt(
         const qty = typeof li.qty === 'number' && li.qty > 0 ? li.qty : 1;
         const unitPrice = typeof li.unit_price === 'number' ? li.unit_price : 0;
         const lineTotal =
-            typeof li.line_total === 'number' ? li.line_total : Math.round(qty * unitPrice * 100) / 100;
+            typeof li.line_total === 'number' ? li.line_total : roundMoney(qty * unitPrice, currency);
         return {
             id: makeLocalId(),
             name: li.name ?? 'Item',

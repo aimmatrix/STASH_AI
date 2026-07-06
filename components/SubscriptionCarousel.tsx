@@ -121,6 +121,7 @@ const SubRow = React.memo(function SubRow({
             count: sub.bnpl_installment_count!,
             perInstallment: Number(sub.amount),
             total: sub.bnpl_total_amount,
+            currencyCode: sub.currency_code || currencyCode,
         })
         : null;
 
@@ -513,7 +514,7 @@ function SubscriptionCarouselBase({ currencySymbol, currencyCode, onUpdate, comp
                 ? {
                     provider: addBnplProvider.trim() || null,
                     installmentCount: bnplCount,
-                    totalAmount: resolveBnplTotal(amount, bnplCount, parseMoneyInput(addBnplTotal)),
+                    totalAmount: resolveBnplTotal(amount, bnplCount, parseMoneyInput(addBnplTotal), currencyCode),
                 }
                 : undefined
         );
@@ -1112,14 +1113,14 @@ function SubscriptionCarouselBase({ currencySymbol, currencyCode, onUpdate, comp
                                                 const ready = Number.isFinite(count) && count >= 1 && Number.isFinite(per) && per > 0;
                                                 const override = parseMoneyInput(addBnplTotal);
                                                 const hasOverride = Number.isFinite(override) && override > 0;
-                                                const total = ready ? resolveBnplTotal(per, count, hasOverride ? override : 0) : 0;
-                                                const extra = ready ? bnplExtraOverSimpleSum(per, count, total) : 0;
+                                                const total = ready ? resolveBnplTotal(per, count, hasOverride ? override : 0, currencyCode) : 0;
+                                                const extra = ready ? bnplExtraOverSimpleSum(per, count, total, currencyCode) : 0;
                                                 return (
                                                     <>
                                                         <TextInput
                                                             style={[styles.addInput, { marginTop: 8 }]}
                                                             placeholder={ready
-                                                                ? `${translateUiString('Total to repay')} (${currencySymbol}${planTotal(per, count).toFixed(2)})`
+                                                                ? `${translateUiString('Total to repay')} (${currencySymbol}${planTotal(per, count, currencyCode).toFixed(2)})`
                                                                 : translateUiString('Total to repay — optional, if it includes interest')}
                                                             placeholderTextColor="#555555"
                                                             value={addBnplTotal}

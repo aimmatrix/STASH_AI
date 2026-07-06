@@ -380,3 +380,40 @@ describe('computeSplit — global invariant', () => {
         }
     });
 });
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 15. OMR (3dp / baisa) threading — currency param preserves the 3rd decimal
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('reconcileReceipt / computeSplit — OMR (3dp) currency threading', () => {
+    test('reconcileReceipt rounds to 3dp (baisa) when currency is OMR', () => {
+        const items: SplitLineItem[] = [
+            { id: 'a', name: 'Item', quantity: 1, unitPrice: 1.2345, lineTotal: 1.2345, kind: 'item' },
+        ];
+        const res = reconcileReceipt(items, 1.235, 'OMR');
+        expect(res.itemsSum).toBe(1.235); // 1.2345 rounds to 3dp, not truncated to 1.23
+        expect(res.remainder).toBe(0);
+        expect(res.reconciled).toBe(true);
+    });
+
+    test('reconcileReceipt defaults to GBP 2dp when no currency passed (unchanged behavior)', () => {
+        const items: SplitLineItem[] = [
+            { id: 'a', name: 'Item', quantity: 1, unitPrice: 1.2345, lineTotal: 1.2345, kind: 'item' },
+        ];
+        const res = reconcileReceipt(items, 1.23);
+        expect(res.itemsSum).toBe(1.23); // rounds to 2dp
+    });
+
+    test('computeSplit preserves the 3rd decimal (baisa) for OMR', () => {
+        // Built directly (not via makeItem, which hardcodes 2dp rounding for
+        // lineTotal) so the 1.2345 input isn't truncated before it reaches computeSplit.
+        const items: SplitLineItem[] = [
+            { id: 'a', name: 'Item', quantity: 1, unitPrice: 1.2345, lineTotal: 1.2345, kind: 'item' },
+        ];
+        const participants = [p('alice', 'Alice')];
+        const claims = [claim('a', 'alice', 1)];
+        const res = computeSplit(items, claims, participants, 'alice', undefined, 'OMR');
+        expect(res.itemsTotal).toBe(1.235);
+        expect(res.participantTotals[0].total).toBe(1.235);
+    });
+});

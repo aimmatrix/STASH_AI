@@ -617,6 +617,7 @@ export async function buildAtlasContext(userId: string): Promise<AtlasFinancialC
             (historyTx ?? []) as Array<{ amount: number; category: string | null; created_at: string }>,
             now,
             3,
+            currencyCode,
         );
 
         // camelCase → snake_case mapping (mirrors the getAtlasResponse call
