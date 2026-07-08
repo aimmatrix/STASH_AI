@@ -48,6 +48,27 @@ import { isBankLinkingEnabled } from '../lib/featureFlags';
 
 const CARD_SURFACE = '#23303F';
 
+// Countries TrueLayer can filter providers for once `bankLinking` flips on —
+// mirrors the COUNTRY_PROVIDER_FILTERS table in
+// supabase/functions/_shared/trueLayerClient.ts. Keep these two lists in
+// sync; this one is presentation-only (label + ISO code), the server owns
+// the actual provider-token mapping.
+const CONNECT_COUNTRIES: ReadonlyArray<{ code: string; label: string }> = [
+    { code: 'GB', label: 'UK' },
+    { code: 'IE', label: 'Ireland' },
+    { code: 'FR', label: 'France' },
+    { code: 'DE', label: 'Germany' },
+    { code: 'ES', label: 'Spain' },
+    { code: 'IT', label: 'Italy' },
+    { code: 'NL', label: 'Netherlands' },
+    { code: 'PT', label: 'Portugal' },
+    { code: 'PL', label: 'Poland' },
+    { code: 'BE', label: 'Belgium' },
+    { code: 'AT', label: 'Austria' },
+    { code: 'FI', label: 'Finland' },
+    { code: 'LT', label: 'Lithuania' },
+];
+
 function utilBarColor(util: number): string {
     if (util < 0.3) return '#10B981';
     if (util < 0.7) return '#F59E0B';
@@ -226,6 +247,10 @@ export default function ConnectedAccountsScreen() {
     const { connections, accounts, loading, refreshing, refresh } = useBankConnections();
     const [connecting, setConnecting] = useState(false);
     const [syncingId, setSyncingId] = useState<string | null>(null);
+    // Which country's providers to show in TrueLayer's hosted picker. GB
+    // preselected since that's the only market live today; the chip row only
+    // renders while isBankLinkingEnabled() is true (see ListFooterComponent).
+    const [connectCountry, setConnectCountry] = useState<string>('GB');
     const [cardsAtGlance, setCardsAtGlance] = useState<CardsAtGlanceStats | null>(null);
     // User's primary currency — fetched once and used as the base for any
     // multi-currency aggregation on this screen. Defaults to GBP until the
@@ -305,7 +330,7 @@ export default function ConnectedAccountsScreen() {
         if (connecting) return;
         setConnecting(true);
         try {
-            const result = await connectTrueLayer();
+            const result = await connectTrueLayer({ country: connectCountry });
             // After connect, kick off a sync to pull balances + transactions
             await syncBankConnections(result.connectionId).catch(err => {
                 console.error('[connected-accounts] post-connect sync failed', err);
@@ -679,20 +704,39 @@ export default function ConnectedAccountsScreen() {
                     ListFooterComponent={
                         <View style={styles.footerActions}>
                             {isBankLinkingEnabled() ? (
-                                <Pressable
-                                    onPress={handleConnect}
-                                    disabled={connecting}
-                                    style={[styles.connectBtn, connecting && { opacity: 0.6 }]}
-                                >
-                                    {connecting ? (
-                                        <Loader size={18} color={COLORS.bg} />
-                                    ) : (
-                                        <LinkIcon size={18} color={COLORS.bg} />
-                                    )}
-                                    <Text style={styles.connectBtnText}>
-                                        {connecting ? 'Opening secure browser…' : 'Connect a bank'}
-                                    </Text>
-                                </Pressable>
+                                <>
+                                    <Text style={styles.countryLabel}>Bank's country</Text>
+                                    <View style={styles.countryChipRow}>
+                                        {CONNECT_COUNTRIES.map(({ code, label }) => (
+                                            <Pressable
+                                                key={code}
+                                                onPress={() => setConnectCountry(code)}
+                                                style={[styles.countryChip, connectCountry === code && styles.countryChipActive]}
+                                                accessibilityRole="button"
+                                                accessibilityLabel={`Select ${label}`}
+                                                accessibilityState={{ selected: connectCountry === code }}
+                                            >
+                                                <Text style={[styles.countryChipText, connectCountry === code && styles.countryChipTextActive]}>
+                                                    {code}
+                                                </Text>
+                                            </Pressable>
+                                        ))}
+                                    </View>
+                                    <Pressable
+                                        onPress={handleConnect}
+                                        disabled={connecting}
+                                        style={[styles.connectBtn, connecting && { opacity: 0.6 }]}
+                                    >
+                                        {connecting ? (
+                                            <Loader size={18} color={COLORS.bg} />
+                                        ) : (
+                                            <LinkIcon size={18} color={COLORS.bg} />
+                                        )}
+                                        <Text style={styles.connectBtnText}>
+                                            {connecting ? 'Opening secure browser…' : 'Connect a bank'}
+                                        </Text>
+                                    </Pressable>
+                                </>
                             ) : (
                                 <View style={styles.connectBtnDisabled} accessibilityRole="text">
                                     <LinkIcon size={18} color={COLORS.textMuted} />
@@ -1019,6 +1063,21 @@ const styles = StyleSheet.create({
         backgroundColor: COLORS.emerald, padding: 16, borderRadius: 12, marginTop: 8,
     },
     connectBtnText: { color: COLORS.bg, fontSize: 15, fontWeight: '600' },
+    countryLabel: {
+        color: COLORS.textMuted, fontSize: 12, fontWeight: '600', marginTop: 4,
+    },
+    countryChipRow: {
+        flexDirection: 'row', flexWrap: 'wrap', gap: 6,
+    },
+    countryChip: {
+        paddingHorizontal: 10, paddingVertical: 6, borderRadius: 14,
+        backgroundColor: COLORS.surfaceAlt, borderWidth: 1, borderColor: COLORS.border,
+    },
+    countryChipActive: {
+        backgroundColor: COLORS.emerald, borderColor: COLORS.emerald,
+    },
+    countryChipText: { color: COLORS.textMuted, fontSize: 12, fontWeight: '500' },
+    countryChipTextActive: { color: COLORS.bg, fontWeight: '700' },
     connectBtnDisabled: {
         flexDirection: 'row', alignItems: 'flex-start', gap: 12,
         backgroundColor: '#1E293B', padding: 16, borderRadius: 12, marginTop: 8,

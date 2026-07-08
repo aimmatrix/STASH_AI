@@ -140,10 +140,15 @@ async function invoke<T>(fn: string, body?: unknown): Promise<T> {
  */
 export async function connectTrueLayer(opts?: {
     providerFilter?: string;
+    /** ISO alpha-2 country code (e.g. 'FR'). Undefined lets the server default to UK. */
+    country?: string;
 }): Promise<{ connectionId: string; institutionName: string; accountCount: number }> {
+    const authUrlBody: { providerFilter?: string; country?: string } = {};
+    if (opts?.providerFilter) authUrlBody.providerFilter = opts.providerFilter;
+    if (opts?.country) authUrlBody.country = opts.country;
     const { authUrl, state } = await invoke<{ authUrl: string; state: string }>(
         'truelayer-auth-url',
-        opts?.providerFilter ? { providerFilter: opts.providerFilter } : {},
+        authUrlBody,
     );
 
     // We rely on the bundle's `expo.scheme` ('stashai') matching the server's
@@ -221,7 +226,12 @@ export function formatBalance(minor: number | null, currency: string): string {
     // Currency-aware scale: x100 for 2-decimal currencies, x1000 for OMR (baisa).
     const major = minor / currencyMinorUnitFactor(code);
     const digits = currencyFractionDigits(code);
-    return new Intl.NumberFormat('en-GB', {
+    // Locale-less (device default) rather than hardcoded 'en-GB' — with
+    // non-UK bank linking, a user in e.g. France shouldn't get UK-formatted
+    // numbers just because this string constant said so. `style: 'currency'`
+    // + explicit currency code still drives the symbol/placement; only digit
+    // grouping/decimal punctuation follow the device locale.
+    return new Intl.NumberFormat(undefined, {
         style: 'currency', currency: code,
         // Set explicitly (per ISO 4217 minor unit) rather than relying on the
         // engine's ICU data to infer 3dp for OMR — matches getCurrencyFormatter

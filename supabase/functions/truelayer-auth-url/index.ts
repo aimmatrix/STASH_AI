@@ -80,11 +80,21 @@ Deno.serve(async (req: Request) => {
         // can't be enumerated by anonymous traffic.
         let probe = false;
         let providerFilter: string | undefined;
+        let country: string | undefined;
         try {
             const body = await req.json();
             if (body && body.probe === true) probe = true;
             if (body && typeof body.providerFilter === 'string') {
                 providerFilter = body.providerFilter;
+            }
+            if (body && body.country !== undefined && body.country !== null) {
+                if (typeof body.country !== 'string' || !/^[A-Z]{2}$/.test(body.country)) {
+                    return new Response(
+                        JSON.stringify({ error: 'Invalid country: expected a 2-letter uppercase ISO alpha-2 code (e.g. "GB").' }),
+                        { status: 400, headers: { ...cors, 'Content-Type': 'application/json' } },
+                    );
+                }
+                country = body.country;
             }
         } catch {
             // body is optional
@@ -120,7 +130,15 @@ Deno.serve(async (req: Request) => {
         const { user } = await requireProUser(req);
 
         const state = await signState(user.id);
-        const authUrl = buildAuthUrl(state, providerFilter);
+        // `country` is NOT folded into the signed state payload: the callback
+        // (truelayer-callback/index.ts verifyState) hard-requires exactly 4
+        // dot-separated parts (`userId.nonce.exp.sig`) and re-derives the HMAC
+        // over `userId.nonce.exp`. Adding a 5th field would break that parsing
+        // and signature check unless truelayer-callback is updated in lockstep,
+        // which is out of scope here — country only affects which providers
+        // TrueLayer's hosted picker shows, not anything the callback needs to
+        // trust. So it's threaded straight into buildAuthUrl and dropped.
+        const authUrl = buildAuthUrl(state, providerFilter, country);
 
         return new Response(JSON.stringify({ authUrl, state, env: TL_ENV }), {
             status: 200,

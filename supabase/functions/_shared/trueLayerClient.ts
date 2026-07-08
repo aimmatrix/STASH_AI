@@ -275,6 +275,31 @@ export async function listCardTransactions(
     return json.results ?? [];
 }
 
+// ─── Country → TrueLayer provider-filter tokens ─────────────────────────────
+// Bank linking is UK-only while `bankLinking` is behind a feature flag
+// (lib/featureFlags.ts isBankLinkingEnabled()). This table is what lets the
+// flag flip to non-UK/EU markets without another round of client changes —
+// it's wired end-to-end now (client → truelayer-auth-url → buildAuthUrl) but
+// UNVALIDATED: every token below MUST be checked against TrueLayer's current
+// provider docs (https://docs.truelayer.com/docs/providers) before the flag
+// is turned on for a given country. Provider IDs/categories drift as
+// TrueLayer onboards or drops institutions and standards (STET, XS2A, etc.).
+const COUNTRY_PROVIDER_FILTERS: Readonly<Record<string, string>> = {
+    GB: 'uk-ob-all uk-oauth-all',
+    IE: 'ie-ob-all',
+    FR: 'fr-ob-all fr-stet-all',
+    DE: 'de-ob-all de-xs2a-all',
+    ES: 'es-ob-all es-xs2a-all',
+    IT: 'it-ob-all it-cbi-all',
+    NL: 'nl-ob-all nl-xs2a-all',
+    PT: 'pt-ob-all pt-sibs-all',
+    PL: 'pl-ob-all pl-polishapi-all',
+    BE: 'be-ob-all be-xs2a-all',
+    AT: 'at-ob-all at-xs2a-all',
+    FI: 'fi-ob-all',
+    LT: 'lt-ob-all',
+};
+
 // ─── OAuth: build the authorisation URL ────────────────────────────────────
 // TrueLayer's hosted login UI is picky:
 //   - On SANDBOX the bank list is empty unless `enable_mock=true` AND
@@ -286,11 +311,28 @@ export async function listCardTransactions(
 //     explicitly opted in; some client_ids ship with all categories disabled
 //     by default, which also produces "Bad Request" on the hosted UI.
 //
+// `country` is an optional ISO alpha-2 code (e.g. 'FR'). Unknown or missing
+// countries fall back to the original UK-only filter for backwards
+// compatibility. `providerFilter`, when given, wins over both — it's the
+// escape hatch already used by the probe/admin path.
+//
 // Reference: TrueLayer Data API quickstart auth URL fields.
-export function buildAuthUrl(state: string, providerFilter?: string): string {
-    const defaultProviders = IS_LIVE
+export function buildAuthUrl(state: string, providerFilter?: string, country?: string): string {
+    const ukProviders = IS_LIVE
         ? 'uk-ob-all uk-oauth-all'
         : 'uk-cs-mock uk-ob-all uk-oauth-all';
+
+    const normalisedCountry = country?.toUpperCase();
+    const countryProviders = normalisedCountry ? COUNTRY_PROVIDER_FILTERS[normalisedCountry] : undefined;
+
+    let defaultProviders: string;
+    if (!countryProviders || normalisedCountry === 'GB') {
+        // No country, unknown country, or explicitly GB — use the UK filter,
+        // which alone carries the sandbox mock-bank token.
+        defaultProviders = ukProviders;
+    } else {
+        defaultProviders = countryProviders;
+    }
 
     const params = new URLSearchParams({
         response_type: 'code',
