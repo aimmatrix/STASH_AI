@@ -109,7 +109,11 @@ export async function invokeEdgeFunction<T>(fn: string, payload?: unknown): Prom
                 errorBody = undefined;
                 msg = `${fn} failed (${statusFallback}): ${error.message}`;
             }
-            console.error('[edgeFunctions] invoke error', { fn, status, code, body: errorBody });
+            if (status === 402 || code === 'pro_required') {
+                console.info('[edgeFunctions] invoke error', { fn, status, code, body: errorBody });
+            } else {
+                console.error('[edgeFunctions] invoke error', { fn, status, code, body: errorBody });
+            }
             throw new EdgeFunctionError({ fn, message: msg, status, code, body: errorBody });
         }
 

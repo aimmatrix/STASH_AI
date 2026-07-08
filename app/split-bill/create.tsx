@@ -11,8 +11,7 @@ import { TextInput } from '../../components/TextInput';
 import { Text } from '../../components/Text';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as Clipboard from 'expo-clipboard';
-import { ProGate } from '../../components/ProGate';
-import { useProStatus } from '../../context/ProStatusContext';
+import { Analytics } from '../../lib/analytics';
 import { useEdgeFunctionError } from '../../hooks/useEdgeFunctionError';
 import { buildShareMessage } from '../../lib/inviteLinks';
 import { createSplitBill, type SplitBillDirection } from '../../lib/splitBill';
@@ -68,7 +67,6 @@ interface BankAccountOption {
 
 export default function CreateSplitBillScreen() {
     const router = useRouter();
-    const { viewerIsPro } = useProStatus();
     const handleEdgeError = useEdgeFunctionError();
     // Pre-fill from query params so callers (e.g. "Split this" buttons in
     // the activity feed or post-expense flow) can hand the user a started
@@ -110,9 +108,6 @@ export default function CreateSplitBillScreen() {
     const { data: friendsData } = useFriends();
 
     useEffect(() => {
-        // Free users see the ProGate, not the form — skip the fetch so a
-        // deep-linked non-Pro user never triggers any server call here.
-        if (!viewerIsPro) return;
         (async () => {
             const { data: { user } } = await supabase.auth.getUser();
             if (!user) return;
@@ -128,15 +123,26 @@ export default function CreateSplitBillScreen() {
             setAccounts(opts);
             if (opts.length > 0) setPayeeId(opts[0].id);
         })();
-    }, [viewerIsPro]);
+    }, []);
 
     const totalNum = parseMoneyInput(total) || 0;
 
     const computedParticipants = useMemo(() => {
         if (!evenSplit) return participants;
         if (totalNum <= 0 || participants.length === 0) return participants;
-        const each = totalNum / participants.length;
-        return participants.map((p) => ({ ...p, amount: each.toFixed(2) }));
+        // Distribute to the cent so the rows sum to the bill EXACTLY. A naive
+        // each=total/n with toFixed(2) leaves a ±penny residue (e.g. £100/3 →
+        // 33.33×3 = 99.99) that the create handler then rejects with "Amounts
+        // don't match", blocking the feature's own output. Give the leftover
+        // pennies to the first rows (organizer-first), matching computeSplit.
+        const n = participants.length;
+        const totalCents = Math.round(totalNum * 100);
+        const baseCents = Math.floor(totalCents / n);
+        const remainder = totalCents - baseCents * n; // 0..n-1 leftover pennies
+        return participants.map((p, i) => ({
+            ...p,
+            amount: ((baseCents + (i < remainder ? 1 : 0)) / 100).toFixed(2),
+        }));
     }, [evenSplit, totalNum, participants]);
 
     const namedParticipantCount = computedParticipants.filter((p) => p.contactName.trim()).length;
@@ -290,6 +296,7 @@ export default function CreateSplitBillScreen() {
                 payeeContactName: direction === 'i_owe_them' ? payeeName.trim() : undefined,
             });
             if (__DEV__) console.log('[split-bill] create:success', { billId: result.billId, inviteCode: result.inviteCode });
+            Analytics.splitBillCreated({ participant_count: cleanParts.length, even_split: evenSplit, direction });
 
             // Fire push notifications to friend-participants (best-effort).
             // Only fires if at least one friend was added via the picker.
@@ -339,33 +346,6 @@ export default function CreateSplitBillScreen() {
             setSubmitting(false);
         }
     };
-
-    // Creating a split bill is Pro. Deep-link safety net: if a free user lands
-    // here directly, show the lock instead of the form (the server also 402s).
-    // Joining via invite stays free and lives on a different screen.
-    if (!viewerIsPro) {
-        return (
-            <SafeAreaView style={styles.container} edges={['top']}>
-                <Stack.Screen options={{ headerShown: false }} />
-                <View style={styles.header}>
-                    <Pressable
-                        onPress={() => {
-                            if (router.canGoBack()) router.back();
-                            else router.replace('/split-bill');
-                        }}
-                        hitSlop={12}
-                        accessibilityRole="button"
-                        accessibilityLabel="Back"
-                    >
-                        <ArrowLeft size={24} color={C.text} />
-                    </Pressable>
-                    <Text style={styles.headerTitle}>New split bill</Text>
-                    <View style={{ width: 24 }} />
-                </View>
-                <ProGate featureKey="splitBills" />
-            </SafeAreaView>
-        );
-    }
 
     return (
         <SafeAreaView style={styles.container} edges={['top']}>

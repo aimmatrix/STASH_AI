@@ -32,7 +32,7 @@ export interface OfflineTransaction {
      */
     bank_account_id?: string | null;
     description?: string | null;
-    type?: 'income' | 'expense';
+    type?: 'income' | 'expense' | 'transfer';
     /**
      * Set true for audit-trail-only rows whose wallet balance was already
      * moved elsewhere (e.g. lib/wallet.ts pot transfers via RPC) — flushQueue
@@ -122,7 +122,7 @@ export async function flushQueue(
         }
 
         try {
-            const derivedType: 'income' | 'expense' = txn.type
+            const derivedType: 'income' | 'expense' | 'transfer' = txn.type
                 ?? (Number(txn.amount) < 0 ? 'expense' : 'income');
 
             const insertPayload: Record<string, unknown> = {

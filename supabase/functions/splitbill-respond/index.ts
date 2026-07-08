@@ -118,6 +118,7 @@ Deno.serve(async (req: Request) => {
         // Find target participant slot (we also need amount_owed for the FX lock)
         let targetId: string | null = null;
         let amountOwed = 0;
+        let targetStatus: string | null = null;
         if (participantId) {
             const { data: p } = await ctx.serviceClient
                 .from('split_bill_participants')
@@ -130,12 +131,13 @@ Deno.serve(async (req: Request) => {
                 throw new AuthError(409, 'That slot is already claimed');
             }
             targetId = p.id;
+            targetStatus = p.status;
             amountOwed = Number(p.amount_owed ?? 0);
         } else {
             // Claim the first unclaimed pending slot
             const { data: first } = await ctx.serviceClient
                 .from('split_bill_participants')
-                .select('id, amount_owed')
+                .select('id, amount_owed, status')
                 .eq('split_bill_id', bill.id)
                 .is('user_id', null)
                 .eq('status', 'pending')
@@ -144,7 +146,12 @@ Deno.serve(async (req: Request) => {
                 .maybeSingle();
             if (!first) throw new AuthError(409, 'No unclaimed slots remain');
             targetId = first.id;
+            targetStatus = first.status;
             amountOwed = Number(first.amount_owed ?? 0);
+        }
+
+        if (response === 'decline' && targetStatus === 'paid') {
+            throw new AuthError(409, 'already settled — ask the organizer to change it');
         }
 
         const newStatus = response === 'accept' ? 'accepted' : 'declined';
@@ -159,7 +166,21 @@ Deno.serve(async (req: Request) => {
         //   invitee, who could then never claim their own slot.
         const update: Record<string, unknown> = newStatus === 'accepted'
             ? { user_id: ctx.user.id, status: 'accepted' }
-            : { user_id: null, status: 'pending' };
+            : {
+                user_id: null,
+                status: 'pending',
+                currency_code: billCurrency,
+                amount_owed_local: 0,
+                fx_rate_locked: 1,
+                amount_paid: 0,
+                amount_paid_local: 0,
+                paid_at: null,
+                payment_method: null,
+                payment_reference: null,
+                proof_url: null,
+                proof_status: 'none',
+                settle_rail: null,
+            };
 
         if (newStatus === 'accepted') {
             // Look up the accepting user's profile currency. If we can't read

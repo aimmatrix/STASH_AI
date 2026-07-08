@@ -17,7 +17,7 @@
 import { router } from 'expo-router';
 import * as Haptics from 'expo-haptics';
 import { useFocusEffect } from '@react-navigation/native';
-import { Check, ChevronDown, ChevronRight, ChevronUp, MessageCircle, Plus } from 'lucide-react-native';
+import { Check, ChevronDown, ChevronRight, ChevronUp, MessageCircle, Phone, Plus } from 'lucide-react-native';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { Text } from './Text';
@@ -29,6 +29,7 @@ import {
     hasRetiredFirstWins,
     markFirstWinsRetired,
 } from '../lib/firstWins';
+import { canUseSolonCall } from '../lib/subscription';
 
 const COLORS = {
     bg: '#0B1220',
@@ -52,15 +53,23 @@ interface Props {
     hasLoggedExpense: boolean;
     /** Opens the same add-transaction sheet as the dashboard + button. */
     onLogExpense: () => void;
+    /**
+     * Optional: start a Solon voice call. When provided, an EXTRA "Talk to Solon"
+     * nudge row renders below the three wins. It is intentionally NON-COUNTING —
+     * it never affects the 3-win progress or retirement math — it just surfaces
+     * the differentiator (Solon voice, ~1% discovery) to the activation cohort.
+     */
+    onCallSolon?: () => void;
 }
 
-export const FirstWinsCard = React.memo(function FirstWinsCard({ userId, hasLoggedExpense, onLogExpense }: Props) {
+export const FirstWinsCard = React.memo(function FirstWinsCard({ userId, hasLoggedExpense, onLogExpense, onCallSolon }: Props) {
     const [ready, setReady] = useState(false);
     const [show, setShow] = useState(false);
     const [readDone, setReadDone] = useState(false);
     const [expenseDone, setExpenseDone] = useState(hasLoggedExpense);
     const [collapsed, setCollapsed] = useState(false);
     const [completing, setCompleting] = useState(false);
+    const [solonAllowed, setSolonAllowed] = useState(false);
 
     const shownFiredRef = useRef(false);
     const completedFiredRef = useRef(false);
@@ -115,6 +124,22 @@ export const FirstWinsCard = React.memo(function FirstWinsCard({ userId, hasLogg
     useEffect(() => {
         if (hasLoggedExpense) setExpenseDone(true);
     }, [hasLoggedExpense]);
+
+    useEffect(() => {
+        if (!onCallSolon) {
+            setSolonAllowed(false);
+            return;
+        }
+        let cancelled = false;
+        canUseSolonCall()
+            .then((access) => {
+                if (!cancelled) setSolonAllowed(access.allowed);
+            })
+            .catch(() => {
+                if (!cancelled) setSolonAllowed(false);
+            });
+        return () => { cancelled = true; };
+    }, [onCallSolon]);
 
     // Fire card_shown once, plus the pre-done account row.
     useEffect(() => {
@@ -214,6 +239,16 @@ export const FirstWinsCard = React.memo(function FirstWinsCard({ userId, hasLogg
                         label={translateUiString('Log your first expense')}
                         onPress={onExpensePress}
                     />
+                    {/* NON-COUNTING extra nudge — surfaces the Solon voice call to
+                        the activation cohort without touching the 3-win math. */}
+                    {onCallSolon && solonAllowed ? (
+                        <WinRow
+                            done={false}
+                            icon={<Phone size={14} color={COLORS.emerald} strokeWidth={2.5} />}
+                            label={translateUiString('Talk to Solon before a big buy')}
+                            onPress={onCallSolon}
+                        />
+                    ) : null}
                 </View>
             )}
         </View>

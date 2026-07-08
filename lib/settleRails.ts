@@ -1,0 +1,270 @@
+// lib/settleRails.ts
+// Pure, dependency-free deep-link builders + payment-reference generator +
+// country-aware bank-field templates/validators for split-bill settle-up.
+// STASH is a launcher, not a custodian — these build the URL that opens the
+// payer's money app pre-filled as far as each scheme allows. No IO; fully unit-testable.
+
+export type SettleRail = 'paypal' | 'monzo' | 'revolut' | 'wise' | 'cashapp' | 'bank';
+
+export interface RailUrlCapability { carriesAmount: boolean; carriesReference: boolean; }
+
+export const RAIL_CAPABILITIES: Record<Exclude<SettleRail, 'bank'>, RailUrlCapability> = {
+    paypal:  { carriesAmount: true,  carriesReference: false },
+    monzo:   { carriesAmount: true,  carriesReference: true },
+    revolut: { carriesAmount: false, carriesReference: false },
+    wise:    { carriesAmount: false, carriesReference: false },
+    cashapp: { carriesAmount: true,  carriesReference: false },
+};
+
+function cleanHandle(raw: string): string {
+    let h = (raw ?? '').trim();
+    if (h.includes('/')) {
+        const parts = h.split('/').filter(Boolean);
+        h = parts[parts.length - 1] ?? h;
+    }
+    return h.replace(/^[@$]+/, '').trim();
+}
+
+function formatAmountForUrl(amount: number): string {
+    if (!Number.isFinite(amount) || amount <= 0) return '';
+    const fixed = Math.round(amount * 100) / 100;
+    return Number.isInteger(fixed) ? String(fixed) : fixed.toFixed(2);
+}
+
+export function paypalMeUrl(handle: string, amount: number, currency?: string, _ref?: string): string {
+    const h = cleanHandle(handle);
+    if (!h) return '';
+    const amt = formatAmountForUrl(amount);
+    if (!amt) return `https://www.paypal.me/${h}`;
+    const cur = (currency ?? 'GBP').trim().toUpperCase();
+    return `https://www.paypal.me/${h}/${amt}${cur}`;
+}
+
+export function monzoMeUrl(handle: string, amount: number, ref?: string): string {
+    const h = cleanHandle(handle);
+    if (!h) return '';
+    const amt = formatAmountForUrl(amount);
+    if (!amt) return `https://monzo.me/${h}`;
+    const params = new URLSearchParams();
+    params.set('amount', amt);
+    if (ref) params.set('description', ref);
+    return `https://monzo.me/${h}?${params.toString()}`;
+}
+
+export function revolutUrl(handle: string, _amount?: number, _ref?: string): string {
+    const h = cleanHandle(handle);
+    return h ? `https://revolut.me/${h}` : '';
+}
+
+export function wiseUrl(handle: string, _amount?: number, _ref?: string): string {
+    const h = cleanHandle(handle);
+    return h ? `https://wise.com/pay/me/${h}` : '';
+}
+
+export function cashAppUrl(handle: string, amount: number, _ref?: string): string {
+    const h = cleanHandle(handle);
+    if (!h) return '';
+    const amt = formatAmountForUrl(amount);
+    return amt ? `https://cash.app/$${h}/${amt}` : `https://cash.app/$${h}`;
+}
+
+export function railUrl(
+    rail: Exclude<SettleRail, 'bank'>,
+    handle: string,
+    amount: number,
+    ref?: string,
+    currency?: string,
+): string {
+    switch (rail) {
+        case 'paypal':  return paypalMeUrl(handle, amount, currency, ref);
+        case 'monzo':   return monzoMeUrl(handle, amount, ref);
+        case 'revolut': return revolutUrl(handle, amount, ref);
+        case 'wise':    return wiseUrl(handle, amount, ref);
+        case 'cashapp': return cashAppUrl(handle, amount, ref);
+    }
+}
+
+/** Inputs for currency-aware deep links opened from SettleUpSheet. */
+export interface RailLinkInput {
+    rail: Exclude<SettleRail, 'bank'>;
+    handle: string;
+    reference?: string;
+    /** Amount in the debtor's locked local currency. */
+    localAmount: number;
+    debtorCurrency: string;
+    billCurrency: string;
+    handleCurrency?: string | null;
+    /** FX rate bill.currency → debtorCurrency frozen at accept. */
+    fxRateLocked: number;
+}
+
+export interface RailLinkResult {
+    url: string;
+    /** When true the sheet should show a currency-mismatch warning. */
+    omitAmountFromUrl: boolean;
+    /** Link amount in `linkCurrency` (bill/handle currency). */
+    linkAmount: number;
+    linkCurrency: string;
+    /** Debtor sees their local amount as the "equivalent" note. */
+    showEquivalentNote: boolean;
+}
+
+/**
+ * Builds a payer-app deep link with currency-safe amount handling.
+ * PayPal appends ISO currency; Monzo/CashApp/Revolut/Wise omit the amount
+ * when the debtor's currency differs from the handle's.
+ */
+export function buildRailLink(input: RailLinkInput): RailLinkResult {
+    const debtorCur = (input.debtorCurrency || 'GBP').trim().toUpperCase();
+    const railCur = (input.handleCurrency ?? input.billCurrency ?? 'GBP').trim().toUpperCase();
+    const fx = input.fxRateLocked > 0 ? input.fxRateLocked : 1;
+    const billAmount = Math.round((input.localAmount / fx) * 100) / 100;
+    const sameCurrency = debtorCur === railCur;
+
+    if (sameCurrency) {
+        const url = railUrl(input.rail, input.handle, input.localAmount, input.reference, railCur);
+        return {
+            url,
+            omitAmountFromUrl: false,
+            linkAmount: input.localAmount,
+            linkCurrency: railCur,
+            showEquivalentNote: false,
+        };
+    }
+
+    // Debtor currency ≠ handle/bill currency — link amount is bill-currency equivalent.
+    const linkAmount = billAmount;
+    const showEquivalentNote = true;
+
+    if (input.rail === 'paypal') {
+        return {
+            url: paypalMeUrl(input.handle, linkAmount, railCur, input.reference),
+            omitAmountFromUrl: false,
+            linkAmount,
+            linkCurrency: railCur,
+            showEquivalentNote,
+        };
+    }
+
+    // Monzo / Cash App: omit amount when currencies mismatch.
+    // Revolut / Wise: never carry amount in URL anyway.
+    const url = input.rail === 'monzo'
+        ? monzoMeUrl(input.handle, 0, input.reference)
+        : input.rail === 'cashapp'
+            ? cashAppUrl(input.handle, 0, input.reference)
+            : input.rail === 'revolut'
+                ? revolutUrl(input.handle)
+                : wiseUrl(input.handle);
+
+    return {
+        url,
+        omitAmountFromUrl: true,
+        linkAmount,
+        linkCurrency: railCur,
+        showEquivalentNote,
+    };
+}
+
+/** Human-readable label for a settle rail (UI badges). */
+export function railDisplayName(rail: SettleRail | 'cash' | null | undefined): string {
+    switch (rail) {
+        case 'paypal':  return 'PayPal';
+        case 'monzo':   return 'Monzo';
+        case 'revolut': return 'Revolut';
+        case 'wise':    return 'Wise';
+        case 'cashapp': return 'Cash App';
+        case 'bank':    return 'bank transfer';
+        case 'cash':    return 'cash';
+        default:        return 'payment';
+    }
+}
+
+const REF_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'; // no I/L/O/0/1
+
+export function paymentReference(billId: string, participantId: string): string {
+    const seed = `${billId}:${participantId}`;
+    let hash = 0x811c9dc5;
+    for (let i = 0; i < seed.length; i++) {
+        hash ^= seed.charCodeAt(i);
+        hash = Math.imul(hash, 0x01000193) >>> 0;
+    }
+    let code = '';
+    let n = hash >>> 0;
+    for (let i = 0; i < 4; i++) {
+        code += REF_ALPHABET[n % REF_ALPHABET.length];
+        n = Math.floor(n / REF_ALPHABET.length);
+        if (n === 0) n = (hash >>> ((i + 1) * 3)) >>> 0;
+    }
+    return `STASH-${code}`;
+}
+
+// ── Country-aware bank-transfer field templates + validators ──────────────────
+export type BankFieldKey =
+    | 'account_name' | 'sort_code' | 'account_number'
+    | 'bank_name' | 'routing_number' | 'iban' | 'bic';
+
+export interface BankFieldSpec {
+    key: BankFieldKey;
+    label: string;
+    placeholder: string;
+    keyboardType: 'default' | 'number-pad';
+    validate: (value: string) => string | null;
+}
+
+const required = (label: string) => (v: string): string | null =>
+    v.trim().length === 0 ? `${label} is required` : null;
+const digitsExactly = (label: string, len: number) => (v: string): string | null => {
+    const d = v.replace(/\s/g, '');
+    if (d.length === 0) return `${label} is required`;
+    return /^\d+$/.test(d) && d.length === len ? null : `${label} must be ${len} digits`;
+};
+const digitsRange = (label: string, min: number, max: number) => (v: string): string | null => {
+    const d = v.replace(/\s/g, '');
+    if (d.length === 0) return `${label} is required`;
+    return /^\d+$/.test(d) && d.length >= min && d.length <= max ? null : `${label} must be ${min}-${max} digits`;
+};
+const validateIban = (v: string): string | null => {
+    const s = v.replace(/\s/g, '').toUpperCase();
+    if (s.length === 0) return 'IBAN is required';
+    if (!/^[A-Z]{2}\d{2}[A-Z0-9]{10,30}$/.test(s)) return 'Enter a valid IBAN';
+    const rearranged = s.slice(4) + s.slice(0, 4);
+    const expanded = rearranged.replace(/[A-Z]/g, (c) => String(c.charCodeAt(0) - 55));
+    let rem = 0;
+    for (const ch of expanded) rem = (rem * 10 + Number(ch)) % 97;
+    return rem === 1 ? null : 'IBAN checksum failed';
+};
+
+const f = {
+    accountName: (): BankFieldSpec => ({ key: 'account_name', label: 'Account name', placeholder: 'e.g. Alex Carter', keyboardType: 'default', validate: required('Account name') }),
+    sortCode: (): BankFieldSpec => ({ key: 'sort_code', label: 'Sort code', placeholder: '12-34-56', keyboardType: 'number-pad', validate: digitsExactly('Sort code', 6) }),
+    accountNumberUK: (): BankFieldSpec => ({ key: 'account_number', label: 'Account number', placeholder: '12345678', keyboardType: 'number-pad', validate: digitsExactly('Account number', 8) }),
+    bankName: (): BankFieldSpec => ({ key: 'bank_name', label: 'Bank name', placeholder: 'e.g. GTBank', keyboardType: 'default', validate: required('Bank name') }),
+    nuban: (): BankFieldSpec => ({ key: 'account_number', label: 'Account number (NUBAN)', placeholder: '0123456789', keyboardType: 'number-pad', validate: digitsExactly('Account number', 10) }),
+    routing: (): BankFieldSpec => ({ key: 'routing_number', label: 'Routing number (ABA)', placeholder: '021000021', keyboardType: 'number-pad', validate: digitsExactly('Routing number', 9) }),
+    accountNumberUS: (): BankFieldSpec => ({ key: 'account_number', label: 'Account number', placeholder: '000123456789', keyboardType: 'number-pad', validate: digitsRange('Account number', 4, 17) }),
+    iban: (): BankFieldSpec => ({ key: 'iban', label: 'IBAN', placeholder: 'GB29 NWBK 6016 1331 9268 19', keyboardType: 'default', validate: validateIban }),
+    bic: (): BankFieldSpec => ({ key: 'bic', label: 'BIC (optional)', placeholder: 'NWBKGB2L', keyboardType: 'default',
+        validate: (v: string) => v.trim().length === 0 ? null
+            : /^[A-Z]{6}[A-Z0-9]{2}([A-Z0-9]{3})?$/.test(v.replace(/\s/g, '').toUpperCase()) ? null : 'Enter a valid BIC' }),
+};
+
+export function bankFieldsForCountry(isoCode: string | null | undefined): BankFieldSpec[] {
+    switch ((isoCode ?? '').toUpperCase()) {
+        case 'GB': return [f.accountName(), f.sortCode(), f.accountNumberUK()];
+        case 'NG': return [f.accountName(), f.bankName(), f.nuban()];
+        case 'US': return [f.accountName(), f.routing(), f.accountNumberUS()];
+        default:   return [f.accountName(), f.iban(), f.bic()];
+    }
+}
+
+export function validateBankFields(
+    isoCode: string | null | undefined,
+    values: Partial<Record<BankFieldKey, string>>,
+): Partial<Record<BankFieldKey, string>> {
+    const errors: Partial<Record<BankFieldKey, string>> = {};
+    for (const spec of bankFieldsForCountry(isoCode)) {
+        const err = spec.validate(values[spec.key] ?? '');
+        if (err) errors[spec.key] = err;
+    }
+    return errors;
+}

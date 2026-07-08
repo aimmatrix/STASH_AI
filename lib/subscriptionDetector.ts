@@ -30,6 +30,9 @@ export interface Subscription {
     created_at: string;
     is_free_trial?: boolean;
     trial_end_date?: string | null;
+    /** True for clearly-flagged first-run SAMPLE subscriptions, auto-removed
+     *  once the user has real activity (lib/onboardingSeed.ts). */
+    is_sample?: boolean;
     /**
      * ISO 4217 code when the row is priced in its OWN currency (store-billed
      * rows like Stash Pro, fixed by the App Store storefront). NULL/absent =

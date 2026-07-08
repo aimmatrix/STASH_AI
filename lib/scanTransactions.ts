@@ -15,7 +15,7 @@ import { bumpLoggingStreak } from './loggingStreak';
 import { redeemPendingReferral } from './referral';
 import { buildKey, invalidate } from './cache/persistentCache';
 import { invokeGeminiProxy } from './gemini_v2';
-import { flagDuplicates, parseScanResult, type ScanDirection, type ScannedTransaction } from './scanParsing';
+import { flagDuplicates, parseScanResult, duplicateFetchSinceISO, type ScanDirection, type ScannedTransaction } from './scanParsing';
 import { advanceSubscriptionIfMatch } from './subscriptionBilling';
 import { maybeSweepRoundupBatch } from './roundupSweep';
 import { supabase } from './supabase';
@@ -94,7 +94,8 @@ function localTodayISO(): string {
 
 /**
  * Send the screenshots through gemini-proxy and return validated rows with
- * duplicate flags against the user's last 14 days of transactions.
+ * duplicate flags against transactions since DUPLICATE_WINDOW_DAYS before the
+ * earliest scanned charge (not a fixed lookback — see duplicateFetchSinceISO).
  * Throws gemini_v2 sentinel errors (PRO_REQUIRED / RATE_LIMIT / AUTH_ERROR…)
  * for the screen to map to copy.
  */
@@ -116,7 +117,7 @@ export async function scanTransactionScreenshots(
     // Best-effort duplicate check against recent history — a fetch failure
     // should never block the scan, it just means no history flags.
     try {
-        const since = new Date(Date.now() - 14 * 24 * 60 * 60 * 1000).toISOString();
+        const since = duplicateFetchSinceISO(rows);
         const { data } = await supabase
             .from('transactions')
             .select('merchant, amount, type, created_at')
@@ -164,16 +165,28 @@ export async function applyScannedTransactions(
     rows: ApplyRow[],
     currencySymbol: string,
     currencyCode = 'GBP',
+    /**
+     * Lowercased merchant names already reconciled in the post-scan subscription
+     * flow (added / date-fixed). Their subscriptions were set with the scanned
+     * charge as the current period, so the fire-and-forget auto-advance below
+     * must skip them or it would push next_billing_date a cycle too far.
+     */
+    skipAdvanceMerchants?: Set<string>,
+    /** Row indices already persisted — only the remainder are inserted on retry. */
+    insertedIndices?: Set<number>,
 ): Promise<ApplyResult> {
     let inserted = 0;
     let failed = 0;
     let walletDelta = 0;
     const insertedMerchants = new Set<string>();
     const savedRows: SavedScanRow[] = [];
+    const advancedRows: { merchant: string; dateISO: string }[] = [];
     // Expense rows that persisted — fed to the round-up sweep below.
     const sweptExpenses: { amount: number; category: string }[] = [];
 
-    for (const row of rows) {
+    for (let rowIndex = 0; rowIndex < rows.length; rowIndex += 1) {
+        const row = rows[rowIndex];
+        if (insertedIndices?.has(rowIndex)) continue;
         const isExpense = row.direction === 'expense';
         const signedAmount = isExpense ? -row.amount : row.amount;
         // Use midday local time so the row sorts inside the right day
@@ -215,8 +228,10 @@ export async function applyScannedTransactions(
         }
 
         inserted += 1;
+        insertedIndices?.add(rowIndex);
         insertedMerchants.add(row.merchant);
         savedRows.push({ merchant: row.merchant, amount: row.amount, direction: row.direction });
+        advancedRows.push({ merchant: row.merchant, dateISO: row.dateISO });
         if (isExpense) sweptExpenses.push({ amount: row.amount, category: row.category });
         Analytics.transactionLogged({ category: row.category, amount: row.amount, currency: currencySymbol });
     }
@@ -247,9 +262,11 @@ export async function applyScannedTransactions(
         // spare change. Runs after the wallet settles above; best-effort.
         void maybeSweepRoundupBatch(userId, sweptExpenses);
         // Nudge next_billing_date forward for any merchant that matches a
-        // tracked subscription — fire-and-forget.
-        for (const merchant of insertedMerchants) {
-            advanceSubscriptionIfMatch(userId, merchant).catch(() => {});
+        // tracked subscription — fire-and-forget. Skip merchants already handled
+        // by the post-scan reconcile flow (they were set to the right cycle).
+        for (const { merchant, dateISO } of advancedRows) {
+            if (skipAdvanceMerchants?.has(merchant.trim().toLowerCase())) continue;
+            advanceSubscriptionIfMatch(userId, merchant, dateISO).catch(() => {});
         }
     }
 

@@ -15,30 +15,6 @@ import { UsernameForm } from '../components/UsernameGate';
 import { InvitesBanner } from '../components/InvitesBanner';
 import { PENDING_INVITE_KEY } from './join-goal/[code]';
 import { parseInviteUrl } from '../lib/inviteLinks';
-
-// Storage key for a pending split-bill invite. Read by app/join-split/[code]
-// or the split-bill list screen after auth completes.
-export const PENDING_SPLIT_INVITE_KEY = 'pending_split_invite_code';
-// Full deep-link URL (incl. the recovery token fragment) for the password-reset
-// flow. Stashed here because the `url` event can fire before the reset-password
-// screen mounts; the screen reads + clears this key. See (auth)/reset-password.
-export const PENDING_RECOVERY_KEY = 'pending_recovery_url';
-
-// Show incoming push notifications as foreground banners (in-app toast)
-// so users see goal-chat messages, card alerts, etc. without having to
-// background the app. Without this handler, Expo silently drops the alert
-// when the app is in the foreground.
-if (Platform.OS !== 'web') {
-  Notifications.setNotificationHandler({
-    handleNotification: async () => ({
-      shouldShowBanner: true,
-      shouldShowList: true,
-      shouldPlaySound: true,
-      shouldSetBadge: true,
-      shouldShowAlert: true, // legacy SDK compatibility — superseded by Banner/List on SDK 51+
-    }),
-  });
-}
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import 'react-native-reanimated';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
@@ -72,7 +48,7 @@ import { useInAppChatNotifier } from '../hooks/useInAppChatNotifier';
 import { CurrencyProvider } from '../context/CurrencyContext';
 import { LanguageProvider } from '../context/LanguageContext';
 import { NetworkProvider } from '../context/NetworkContext';
-import { ProStatusProvider } from '../context/ProStatusContext';
+import { openGlobalPaywall, ProStatusProvider } from '../context/ProStatusContext';
 import { RegionProvider } from '../context/RegionProvider';
 import { startShakeDetector, stopShakeDetector, onShake } from '../lib/shakeDetector';
 import { getShakeEnabled, onShakeEnabledChange } from '../lib/shakePrefs';
@@ -80,9 +56,33 @@ import { startAutoSync } from '../lib/offlineQueue';
 import { maybeRequestReview, openReviewFlow } from '../lib/reviewPrompt';
 import { redeemPendingReferral, captureReferralFromDeepLink } from '../lib/referral';
 import { supabase } from '../lib/supabase';
-import { getSubscriptionStatus } from '../lib/subscription';
+import { canUseSolonCall, getSubscriptionStatus } from '../lib/subscription';
 import { Analytics } from '../lib/analytics';
 import "../global.css";
+
+// Storage key for a pending split-bill invite. Read by app/join-split/[code]
+// or the split-bill list screen after auth completes.
+export const PENDING_SPLIT_INVITE_KEY = 'pending_split_invite_code';
+// Full deep-link URL (incl. the recovery token fragment) for the password-reset
+// flow. Stashed here because the `url` event can fire before the reset-password
+// screen mounts; the screen reads + clears this key. See (auth)/reset-password.
+export const PENDING_RECOVERY_KEY = 'pending_recovery_url';
+
+// Show incoming push notifications as foreground banners (in-app toast)
+// so users see goal-chat messages, card alerts, etc. without having to
+// background the app. Without this handler, Expo silently drops the alert
+// when the app is in the foreground.
+if (Platform.OS !== 'web') {
+  Notifications.setNotificationHandler({
+    handleNotification: async () => ({
+      shouldShowBanner: true,
+      shouldShowList: true,
+      shouldPlaySound: true,
+      shouldSetBadge: true,
+      shouldShowAlert: true, // legacy SDK compatibility — superseded by Banner/List on SDK 51+
+    }),
+  });
+}
 
 // Backstop so the splash overlay never traps the UI if `runOnJS(onFinish)` is
 // dropped on a native cold-start (bug-244). Derived from the splash's own
@@ -110,8 +110,7 @@ const SPLASH_FALLBACK_MS = SPLASH_TOTAL_MS + 650;
  *   Deep-links to `/obligations`.
  * - `lifecycle` — sent by the `lifecycle-push` edge function (growth plan §6
  *   D0–D14 drip). Carries a `touch` id (for analytics) and a `target` that
- *   maps to a route (solon → /solon-call, weekly → home + weekly recap, all
- *   others → the home dashboard).
+ *   maps to a route (solon/audit/atlas/weekly/dashboard).
  */
 type CardAlertType = 'utilization' | 'sub_price_increase' | 'overdue_payment';
 
@@ -143,7 +142,7 @@ function isCardDueData(value: NotificationData): value is Extract<NotificationDa
 function isCardAlertData(value: NotificationData): value is Extract<NotificationData, { type: 'card_alert' }> {
   if (value.type !== 'card_alert') return false;
   const v = value as { accountId?: unknown; alertType?: unknown };
-  const validAlertTypes: ReadonlyArray<CardAlertType> = [
+  const validAlertTypes: readonly CardAlertType[] = [
     'utilization',
     'sub_price_increase',
     'overdue_payment',
@@ -167,19 +166,47 @@ function navigateToCreditCard(accountId: string): void {
   }
 }
 
+function pushRoute(path: Href, deepLink: string): void {
+  try {
+    router.push(path);
+  } catch {
+    try { Linking.openURL(deepLink).catch(() => {}); } catch { /* noop */ }
+  }
+}
+
 /**
- * Route a tapped lifecycle-drip push (growth plan §6) by its `target`. solon →
- * the voice-call screen; weekly → home with the weekly-recap modal queued;
- * everything else → the home dashboard (which surfaces the Atlas CTA, the
- * Strategic Audit card, and the weekly recap).
+ * Route a tapped lifecycle-drip push (growth plan §6) by its `target`.
+ * Solon runs the same entitlement/free-call gate as the dashboard before
+ * routing; audit and Atlas land on their actual surfaces.
  */
-function routeLifecycleTarget(target: string): void {
+async function routeLifecycleTarget(target: string): Promise<void> {
   if (target === 'solon') {
     try {
-      router.push('/solon-call' as Href);
+      const access = await canUseSolonCall();
+      if (access.allowed) {
+        const path = access.isFreeCall ? '/solon-call?freeCall=1' : '/solon-call';
+        const deepLink = access.isFreeCall ? 'stashai:///solon-call?freeCall=1' : 'stashai:///solon-call';
+        pushRoute(path as Href, deepLink);
+        return;
+      }
+      Analytics.solonCallBlocked({ reason: 'not_eligible' });
+      openGlobalPaywall('solon_push');
     } catch {
-      try { Linking.openURL('stashai:///solon-call').catch(() => {}); } catch { /* noop */ }
+      // Gate CHECK failed (offline, auth hiccup) — that is not a verdict on
+      // eligibility. Route to the call screen and let the server gate decide;
+      // paywalling a Pro user over a transient read error is worse than an
+      // ineligible free user hitting the in-call gate.
+      Analytics.solonCallBlocked({ reason: 'gate_error' });
+      pushRoute('/solon-call' as Href, 'stashai:///solon-call');
     }
+    return;
+  }
+  if (target === 'audit') {
+    pushRoute('/(tabs)/audit' as Href, 'stashai:///(tabs)/audit');
+    return;
+  }
+  if (target === 'atlas') {
+    pushRoute('/assistant/atlas' as Href, 'stashai:///assistant/atlas');
     return;
   }
   if (target === 'weekly') {
@@ -241,7 +268,7 @@ function handleTypedNotificationTap(data: unknown): void {
     const touch = typeof d.touch === 'string' ? d.touch : 'unknown';
     const target = typeof d.target === 'string' ? d.target : 'dashboard';
     try { Analytics.lifecyclePushTapped({ touch }); } catch { /* analytics never throws */ }
-    routeLifecycleTarget(target);
+    void routeLifecycleTarget(target);
     return;
   }
   if (data.type === 'personality_drift') {

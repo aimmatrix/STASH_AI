@@ -1,115 +1,190 @@
 # Stash AI — App Store & Google Play Listing Copy
 
-> Refreshed for v2.0.0 (2026-05-20). All v1 copy below has been replaced with
-> v2-accurate language. Anything mentioning bank linking, split-bill instant
-> transfer, or the UK Tax helper assumes a UK user — those features are
-> UK-only per TrueLayer's coverage. Apple App Store guideline 3.1.2(c) was
-> consulted when wording the AI / Pro sections so the listing matches what
-> actually ships in v2.
+> **CHANGELOG — 2026-06-29 anti-impulse reposition.** This doc replaces the
+> v2.0.0 "AI money team / live UK bank linking" framing. Per the PMF report
+> (`PMF_REPORT_2026-06-29.md`, §4–5), both go-to-market surfaces were still
+> selling the contested generic "AI money coach / Finance Tracker" category we
+> pivoted away from. The listing now leads with the **anti-impulse wedge** —
+> *the money app that talks you out of it, before you buy* — built on the
+> **Affordability Check** (Green / Amber / Red verdict, payday-aware) as the
+> moat, with the **Solon call** as the delivery ritual. Budgeting / tracking /
+> bank-linking are demoted to supporting features; finance keywords live in the
+> ASO keyword field, not the positioning copy.
+>
+> **Positioning spine:** *"The money coach that calls you before you overspend."*
+>
+> **Guardrails honoured in this copy:**
+> - **No voice-exclusivity claims.** Cleo (Cleo 3.0, Jul 2025) and Starling
+>   (Mar 2026) both shipped voice — "the only AI you can talk to about money"
+>   is factually false. Solon is framed as an *experience* ("call Solon before
+>   you splurge"), never as exclusive. The description was grepped for
+>   `only / first / no other / nobody / unlike any` — **clean**.
+> - **Claims mirror shipping behaviour.** The Green/Amber/Red verdict lines are
+>   paraphrased from the live strings in `components/AffordabilityCard.tsx`
+>   (verdict headlines + the Red wait-until-payday / save-plan options). No
+>   invented UI.
+> - **No price or specific trial-length number** in the description — the trial
+>   length is under A/B test (`default_redesign` paywall experiment). The
+>   mandatory Apple subscription-info block + Terms/Privacy URLs are retained.
+> - **Brand:** the "Stash AI" brand token is kept. See the App Name section for
+>   the recommendation vs. alternates and the **unresolved "Stash" trademark
+>   caveat** (`TRADEMARK_REPORT.md` — SEVERE risk: Grab $425M acq, FRIENDSTASH
+>   TTAB, Cleo tagline). Store metadata is reversible, so we proceed; resolve
+>   the name before pouring paid spend behind it.
+>
+> Anything mentioning UK bank linking / instant split-bill transfer / UK Tax
+> assumes a UK user — those are UK-only (TrueLayer coverage) and are now
+> supporting bullets, not the headline.
 
 ---
 
 ## 🍎 APPLE APP STORE
 
 ### App Name (30 chars max)
+
+**✅ Recommendation — keep the brand, swap the generic descriptor:**
 ```
-Stash AI
+Stash AI: Stop Overspending
 ```
+*(27 chars)*
+
+**Alternates (founder's pick — drops the "AI" token to buy room for the wedge verb):**
+```
+Stash: Talk Before You Spend
+```
+*(28 chars)*
+```
+Stash: Stop Impulse Buys
+```
+*(24 chars)*
+
+> Recommendation leads with the retained **Stash AI** brand + an anti-impulse
+> descriptor that replaces the old "Finance Tracker." All three are ≤30 chars
+> (`printf '%s' "<name>" | wc -c`). **Caveat:** the "Stash" mark carries SEVERE
+> trademark risk (`TRADEMARK_REPORT.md`); metadata is reversible so ship now,
+> but settle the brand before funding acquisition against it.
+
+---
 
 ### Subtitle (30 chars max)
-```
-Stop overspending. Split bills
-```
-*(30 chars)*
 
-### Promotional Text (170 chars — can update anytime without resubmission)
+**✅ Recommendation:**
 ```
-Link your UK bank, split bills with instant transfer, and chat with Atlas + Solon — your AI money team, built around your payday, your goals, your life.
+Talks you out of it. Calmly.
 ```
-*(149 chars)*
+*(28 chars)*
+
+**Alternates:**
+```
+Pause before you splurge
+```
+*(24 chars)*
+```
+The pre-spend money check
+```
+*(25 chars)*
+
+> All ≤30 chars. The subtitle reinforces the anti-impulse promise; it does
+> **not** repeat the "Stash"/"overspending"/"spend" tokens already carried by
+> the title (ASO de-duplication).
+
+---
+
+### Promotional Text (170 chars — updatable anytime without resubmission)
+```
+Before you tap your card, ask: can I really afford this? Stash gives you a Green, Amber or Red verdict against your payday — and you can call Solon to talk it through.
+```
+*(167 chars — anti-impulse hook + the affordability verdict + the Solon call.
+Verify with `python3 -c "print(len(open('promo.txt',encoding='utf-8').read()))"`;
+note `wc -c` over-counts because the em-dash is 3 bytes / 1 Apple char.)*
+
+---
 
 ### Description (4000 chars max)
 
 ```
-Stash AI helps you understand where your money goes, stay ahead of bills, and actually reach your goals. v2.0 brings live bank linking, instant bill splitting, two AI coaches, and a calmer dashboard built around your real pay cycle.
+The money app that talks you out of it — before you buy.
+
+Most finance apps show you what you already spent. Stash AI steps in at the moment that actually matters: right before you tap your card. Ask "can I really afford this?" and get a straight, honest answer built around your real pay cycle — not a guilt-trip after the damage is done.
 
 ──────────────
-YOUR AI MONEY TEAM
+THE AFFORDABILITY CHECK
 ──────────────
-Atlas, your warm financial sidekick. Solon, the stern older sibling who'll talk you out of an impulse buy. Ask either anything — they answer in plain English, in seconds. Free Atlas chat 5/day, unlimited with Stash Pro.
+Tell Stash what you're about to buy. It checks your wallet, your goals and how many days are left until payday, then gives you one clear verdict:
+
+• Green — "Yes, you'll still have enough per day until payday." Go for it.
+• Amber — "Doable, but it tightens things." See exactly how much your daily safe-to-spend drops, and for how many days, before you decide.
+• Red — "Not right now — that's more than you can comfortably spare before payday." Get a wait-until-payday option and a save-this-much-a-week plan instead.
+
+It's the gut-check you'd text a sensible friend — except it actually knows your numbers.
 
 ──────────────
-LIVE UK BANK LINKING
+CALL SOLON BEFORE YOU SPLURGE
 ──────────────
-Connect Monzo, Starling, Barclays, Lloyds, Halifax, Chase, HSBC, NatWest, Revolut and 90+ UK banks via TrueLayer's FCA-authorised open-banking API. Transactions land in seconds, balances stay current, everything is auto-categorised.
+Solon is the voice you call when you're tempted. Talk it through out loud — "should I book this?" — and Solon walks you back through your wallet, your payday and your goals, calmly, and tells you straight. The pause that saves you money, on a phone call instead of a buried menu.
 
 ──────────────
-SPLIT BILLS — INSTANT BANK PAY
+ATLAS — YOUR MONEY CHAT
 ──────────────
-Send a link, friends settle in seconds via Faster Payments (under 10s). No Stash account needed on their side. Multi-currency — FX handled automatically.
+Atlas is your warm, plain-English money chat. Ask anything — "where did my money go this week?", "can I afford a £200 weekend?" — and get an answer in seconds, with the real context of your spending. No jargon, no lectures.
 
 ──────────────
-BUDGETS AROUND YOUR PAYDAY
+BUDGETS BUILT AROUND PAYDAY
 ──────────────
-Tell Stash AI when you get paid; your budget spreads across YOUR pay cycle, not the calendar month. Daily Safe-to-Spend updates live across every linked account. Category alerts fire before you overspend.
+Tell Stash when you get paid and your budget spreads across YOUR pay cycle, not the calendar month. A live daily safe-to-spend keeps the affordability check honest, and category nudges fire before you overspend.
 
 ──────────────
-SHARED GOALS + CHAT
+GOALS, POTS & SAVING TOGETHER
 ──────────────
-Save with a partner or housemates. Add friends, chat in-thread, break a big goal into sub-goals, and earmark contributions to specific milestones.
+Set goals, split them into milestones, and stash money toward what matters. Save with a partner or housemates in a shared goal with in-thread chat, and round up spare change into pots automatically.
 
 ──────────────
-SOLON IMPULSE GUARD
+SUBSCRIPTIONS, SURFACED
 ──────────────
-About to drop £80 on something you'll regret? Solon checks your wallet, your cycle, your goals — and tells you straight if it's a bad call. Works pre-purchase or reactive.
+See every recurring charge, its billing date and what it costs you a year — so the forgotten free-trials and creeping renewals stop quietly draining you.
 
 ──────────────
-VOICE-FIRST (PRO)
+PRIVATE & HONEST BY DESIGN
 ──────────────
-Hold to talk, ask anything financial, hear Atlas reply. Whisper-grade transcription + natural TTS.
-
-──────────────
-SUBSCRIPTION TRACKER
-──────────────
-Auto-detected from your bank feed. Every billing date, monthly cost, total annual spend — one place.
-
-──────────────
-UK TAX HELPER (UK)
-──────────────
-Take-home estimate, Income Tax, NI, student loan, marriage allowance — 2025/26 bands. On the dashboard, full calculator inside.
+Stash makes money when you subscribe, never by pushing you to spend more. No selling your data. No upsell mid-conversation. And if Stash Pro isn't for you, cancel in one tap from your Apple settings — no dark patterns, no hoops.
 
 ──────────────
 STASH PRO
 ──────────────
-Unlimited Atlas, weekly recaps, AI Cashflow hub, monthly audits, voice mode, simulations, AI-generated category budgets.
-
-──────────────
-PRIVATE & SECURE
-──────────────
-Bank-grade encryption. Open-banking sessions are read-only and revocable. Face ID / Touch ID. No data selling.
+Stash Pro unlocks the deeper layer: unlimited Atlas chat, Solon voice calls, weekly money recaps, monthly audits, AI-built category budgets and spending simulations. Start free; upgrade once Stash has already earned it.
 
 ──────────────
 SUBSCRIPTION INFORMATION
 ──────────────
-Stash Pro is a monthly or annual auto-renewing subscription. Payment is charged to your Apple ID at confirmation. Auto-renews unless cancelled 24h before the period ends. Manage or cancel in Settings → Apple ID → Subscriptions.
+Stash Pro is a monthly or annual auto-renewing subscription. Payment is charged to your Apple ID at confirmation of purchase. The subscription auto-renews unless cancelled at least 24 hours before the end of the current period. Manage or cancel anytime in Settings → Apple ID → Subscriptions.
 
 Terms of Use: https://diamond-canid-0ba.notion.site/Terms-of-Service-33dde97f67178083bb28cef2b2ae5446
 Privacy Policy: https://diamond-canid-0ba.notion.site/Stash-AI-Privacy-Policy-31ede97f6717809591a6c8130deef04a
 ```
 
-*(Verified 3,289 chars — comfortable margin under Apple's 4,000 limit. Re-verify
-with `wc -m` after any further edit; the divider line is `──────────────`
-(14 box-drawing chars, no spaces).)*
+*(**3,474 chars** — Apple counts characters, not bytes. Verify with
+`LC_ALL=en_US.UTF-8 wc -m < description.txt` or
+`python3 -c "print(len(open('description.txt',encoding='utf-8').read()))"`.
+NOTE: a plain `wc -c` reports ~4,022 because every em-dash (—) and the divider
+`──────────────` are multi-byte UTF-8 — that's the byte count, NOT Apple's
+limit. The divider line is 14 box-drawing chars `──────────────`, no spaces.
+Grepped for exclusivity words `only/first/no other/nobody/unlike any` — **clean**.
+The Green/Amber/Red lines paraphrase the live verdict strings in
+`components/AffordabilityCard.tsx`.)*
 
 ---
 
 ### Keywords (100 chars max, comma-separated, NO spaces after commas)
 ```
-budget,bank,open banking,split bill,savings,goals,subscriptions,UK tax,payday,AI coach,money,finance
+budget,impulse,affordability,payday,subscriptions,savings,goals,money,finance,split bill,no spend
 ```
-*(99 chars — verify exactly with `printf '%s' "<paste>" | wc -c` before
-upload; Apple rejects on overflow and adds a space after the comma if you
-paste from Markdown.)*
+*(**97 chars** — verify with `printf '%s' "<paste>" | wc -c` before upload;
+Apple rejects on overflow and a Markdown paste can silently add a space after
+each comma. Keeps the ASO finance terms (budget, subscriptions, savings, goals,
+money, finance, split bill) plus the new wedge terms (impulse, affordability,
+payday, no spend). Deliberately does NOT repeat the title/subtitle tokens
+`stash / overspending / spend / spending` — duplicating them wastes keyword
+space.)*
 
 ---
 
@@ -133,142 +208,163 @@ https://diamond-canid-0ba.notion.site/Stash-AI-Privacy-Policy-31ede97f6717809591
 ```
 https://diamond-canid-0ba.notion.site/Terms-of-Service-33dde97f67178083bb28cef2b2ae5446
 ```
-*(Apple requires a support URL distinct from the privacy policy — point it
-to a dedicated Notion page if the Terms doc doesn't double as a support
-contact route.)*
+*(Apple requires a support URL distinct from the privacy policy — point it to a
+dedicated Notion/contact page if the Terms doc doesn't double as a support route.)*
 
 ### Marketing URL (optional)
 ```
 https://stash.astraai.co.uk
 ```
+*(NOTE: the marketing site still sells the old "AI money coach" framing with
+dead nav links — per the PMF report it needs the same anti-impulse reposition
+before paid spend. Flag, don't block this listing on it.)*
+
+---
+
+## 📸 SCREENSHOT CAPTIONS & SOURCE SCREENS
+*(On-screen text for the AppMockUp / Figma frames. 6–8 screenshots is the App
+Store sweet spot; **the first 3 carry the most ASO weight** so they lead with
+the affordability aha + the Solon call. Export at **6.9" / 1320×2868** (iPhone
+17 Pro Max) and **6.5" / 1242×2688** (iPhone 11 Pro Max / XS Max fallback).)*
+
+| # | Caption (on-frame text) | Exact source screen |
+|---|---|---|
+| **1** | **"Before you buy, ask: can I afford this?"** | Atlas chat showing an `AffordabilityCard` — **GREEN** verdict ("Yes, you'll still have enough per day until payday"). `components/AffordabilityCard.tsx` green state in the assistant thread (`app/assistant/[id].tsx`). |
+| **2** | **"Red means wait. Here's the plan."** | Atlas chat `AffordabilityCard` — **RED** verdict ("Not right now…") with the *wait-until-payday* line + the *"Save £X/week — ready in N weeks"* row and the **Start a Save Plan** button visible. |
+| **3** | **"Call Solon before you splurge."** | Solon voice-call screen — the live particle orb mid-call (the Solon call UI). Frame the "talk it through out loud" moment. |
+| **4** | **"Amber? See the cost before you decide."** | `AffordabilityCard` — **AMBER** verdict ("Doable, but it tightens things") showing the daily safe-to-spend drop + the **Go ahead / Maybe later** buttons. |
+| **5** | **"Budgets built around YOUR payday."** | Dashboard hero with the live daily safe-to-spend across the pay cycle. |
+| **6** | **"Ask Atlas anything, in plain English."** | Atlas chat with a "where did my money go this week?" exchange. |
+| **7** | **"Every subscription, every renewal date."** | Subscription tracker list (billing date + annual cost per row). |
+| **8** | **"Save together — goals, pots, shared."** | Shared goal detail with sub-goals / milestones + in-thread chat preview. |
+
+> Frames 1–4 are the wedge: two affordability verdicts (Green + Red) and the
+> Solon call lead, exactly the "aha" the PMF report says is buried in-product.
+> Captions avoid exclusivity language and mirror shipping verdict copy.
+
+---
+
+## 📝 WHAT'S NEW — Release Notes (anti-impulse reposition)
+```
+Stash now steps in before you spend, not after.
+
+NEW
+• The Affordability Check — ask "can I afford this?" and get a Green / Amber / Red verdict built around your payday, plus a wait-til-payday option and a save-per-week plan when the answer is no.
+• Call Solon — talk a tempting purchase through out loud and get a calm, honest gut-check.
+• Atlas chat now reads your real spending history for sharper answers.
+
+IMPROVED
+• Payday-based budgets with a live daily safe-to-spend.
+• Subscriptions surfaced with their annual cost.
+
+Thanks for being on the journey with us.
+```
+*(567 chars — App Store allows up to 4,000 in release notes; this stays tight
+and leads with the new positioning.)*
+
+---
+
+## 🌍 LOCALIZATION-READINESS NOTE
+
+The app ships **8 UI languages** — `en`, `ar` (RTL), `de`, `fr`, `es`, `it`,
+`nl`, `tr` — but the **App Store listing is English-only**. That's a wasted ASO
+surface: localized metadata both improves search ranking in each storefront and
+lifts conversion for non-English users who already have a fully translated app.
+
+**Recommended rollout (highest-value Western-European storefronts first):**
+1. **de, fr, es, it, nl** — localize the App Name, Subtitle, Promotional Text,
+   Description, **and the Keyword field** for each. Keyword fields must be
+   localized **per-locale**, not machine-translated from English — search terms
+   differ (e.g. DE users search *"Geld sparen"*, not *"savings"*; FR *"budget
+   paie"* not *"payday"*). Localize keywords against native ASO terms.
+2. **tr, ar** — second wave. For **ar**, confirm the RTL listing renders and
+   that the affordability-verdict screenshots use the Arabic UI build.
+3. Keep the wedge intact in every locale: lead with the anti-impulse promise +
+   the affordability verdict; do not let translation drift back into a generic
+   "finance tracker" framing.
+
+> Apple allows a distinct keyword field per localization — use all of them; the
+> per-locale keyword space is the single biggest free ASO lever here.
 
 ---
 
 ## 🤖 GOOGLE PLAY STORE
+*(Repositioned to match the anti-impulse wedge. UK bank-linking demoted to a
+supporting bullet.)*
 
 ### App Title (50 chars max)
 ```
-Stash AI: Spend Less & Split Bills
+Stash AI: Stop Overspending
 ```
-*(34 chars)*
+*(27 chars)*
 
 ### Short Description (80 chars max)
 ```
-Link your UK bank, split bills instantly, and meet your AI money team.
+Ask "can I afford this?" before you buy — get a clear yes, careful, or no.
 ```
-*(69 chars)*
+*(73 chars)*
 
 ### Full Description (4000 chars max)
-
 ```
-Stash AI is your intelligent money companion. v2.0 brings live UK bank linking, instant bill splitting, and an AI money team that knows your budget cold.
+The money app that talks you out of it — before you buy.
+
+Most finance apps show you what you already spent. Stash AI steps in at the moment that matters: right before you tap your card.
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━
-🤖 TWO AI COACHES
+✅ THE AFFORDABILITY CHECK
 ━━━━━━━━━━━━━━━━━━━━━━━━━
-Atlas (warm, sidekick) and Solon (stern, anti-impulse) answer in seconds. Free Atlas chat 5/day, unlimited with Stash Pro.
+Tell Stash what you're about to buy. It checks your wallet, your goals and the days left until payday, then gives one clear verdict:
+• Green — you'll still have enough per day until payday. Go for it.
+• Amber — doable, but it tightens things. See how much your daily safe-to-spend drops, and for how long, before you decide.
+• Red — not right now. Get a wait-until-payday option and a save-this-much-a-week plan instead.
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━
-🏦 UK BANK LINKING
+📞 CALL SOLON BEFORE YOU SPLURGE
 ━━━━━━━━━━━━━━━━━━━━━━━━━
-Connect Monzo, Starling, Barclays, Lloyds, Halifax, Chase, HSBC, NatWest, RBS, Revolut, and 90+ other UK banks via TrueLayer's FCA-authorised open-banking API. Read-only, revocable any time.
+Talk a tempting purchase through out loud — "should I book this?" — and Solon walks you back through your wallet, payday and goals, calmly, and tells you straight.
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━
-💸 SPLIT BILLS — INSTANT BANK PAY
+💬 ATLAS — YOUR MONEY CHAT
 ━━━━━━━━━━━━━━━━━━━━━━━━━
-Send a link, friends settle in seconds via Faster Payments. No Stash account needed on their side. Multi-currency.
-
-━━━━━━━━━━━━━━━━━━━━━━━━━
-🎯 BUDGETS AROUND YOUR PAYDAY
-━━━━━━━━━━━━━━━━━━━━━━━━━
-Daily Safe-to-Spend spread across YOUR pay cycle. Live per-account view. Category alerts before you overspend.
+Ask anything in plain English — "where did my money go this week?" — and get an answer in seconds, with the real context of your spending.
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━
-👥 SHARED GOALS + CHAT
+🗓️ BUDGETS BUILT AROUND PAYDAY
 ━━━━━━━━━━━━━━━━━━━━━━━━━
-Save with partners or housemates. In-thread chat, sub-goals, earmarked contributions.
-
-━━━━━━━━━━━━━━━━━━━━━━━━━
-🛑 SOLON IMPULSE GUARD
-━━━━━━━━━━━━━━━━━━━━━━━━━
-Before you tap your card, Solon checks the wallet, the cycle, your goals — and tells you straight if it's a bad call.
+Your budget spreads across YOUR pay cycle, not the calendar month. A live daily safe-to-spend keeps the affordability check honest.
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━
-🎤 VOICE-FIRST (PRO)
+🎯 GOALS, POTS & SAVING TOGETHER
 ━━━━━━━━━━━━━━━━━━━━━━━━━
-Hold to talk to Atlas. Whisper-grade transcription + natural TTS replies.
-
-━━━━━━━━━━━━━━━━━━━━━━━━━
-🔄 SUBSCRIPTION TRACKER
-━━━━━━━━━━━━━━━━━━━━━━━━━
-Auto-detected from your bank feed.
+Set goals, split them into milestones, save with a partner or housemates in a shared goal with in-thread chat, and round up spare change into pots.
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━
-🇬🇧 UK TAX HELPER
+🔄 SUBSCRIPTIONS, SURFACED
 ━━━━━━━━━━━━━━━━━━━━━━━━━
-Take-home estimate, Income Tax, NI, student loan, marriage allowance — 2025/26 bands.
+Every recurring charge, its billing date and yearly cost — so forgotten trials and creeping renewals stop draining you.
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━
-🔒 SECURE & PRIVATE
+🔒 PRIVATE & HONEST BY DESIGN
 ━━━━━━━━━━━━━━━━━━━━━━━━━
-Bank-grade encryption, biometric login, read-only open banking. No data selling.
+Stash makes money when you subscribe, never by pushing you to spend more. No selling your data. No upsell mid-conversation. Cancel Stash Pro in a tap.
 
-Download Stash AI free. Stash Pro is a monthly / annual subscription unlocking unlimited Atlas, voice mode, weekly recaps, and the AI Cashflow hub.
-```
-
----
-
-## 📸 SCREENSHOT CAPTIONS
-*(Use these as on-screen text in your AppMockUp / Figma screenshot frames.
-v2 added 4 new screens — caption suggestions below. ~6–8 screenshots is the
-sweet spot for App Store; first 3 carry the most weight.)*
-
-1. **"Daily safe-to-spend, live across every account"** — Dashboard hero with the multi-account safe-to-spend pager (Total + per-account dots).
-2. **"Link your bank in 30 seconds"** — TrueLayer bank-picker screen (Monzo / Starling / Barclays / etc. tiles).
-3. **"Two AI coaches, on call 24/7"** — Atlas chat screen with the Solon persona switcher visible.
-4. **"Split bills — pay via bank, no account needed"** — Split-bill detail with "Pay via bank" CTA + Faster Payments badge.
-5. **"Stop impulse spending before it happens"** — Solon impulse modal mid-conversation.
-6. **"Save with friends, chat in-thread"** — Shared goal detail with sub-goals + recent chat preview.
-7. **"AI Whisper insights tailored to you"** — Dashboard AI Whisper card with a fresh weekly insight.
-8. **"UK tax, sorted in one tap"** — UK Tax dashboard tile expanded into the calculator (UK locale).
-
----
-
-## 📝 WHAT'S NEW — v2.0.0 Release Notes (~500 chars max on App Store)
-```
-Welcome to Stash AI 2.0 — a complete rebuild around live bank data and AI.
-
-NEW
-• Live UK bank linking via TrueLayer — every account, every transaction, in real time
-• Split bills with instant bank pay (Faster Payments — under 10s)
-• Two AI coaches: Atlas (sidekick) and Solon (anti-impulse)
-• Voice-first Atlas — hold to talk, hear the reply (Pro)
-• Shared goals with in-thread chat + sub-goals
-• Friends graph + invite links
-• Goal retention auto-archive
-
-IMPROVED
-• Calmer dashboard, smoother scrolling
-• Daily safe-to-spend across every linked account
-• Faster cold-start, no auth banner flashes
-
-Thanks for being on the journey with us. ✌️
+Download Stash AI free. Stash Pro unlocks unlimited Atlas chat, Solon voice calls, weekly recaps, monthly audits, AI-built category budgets and simulations.
 ```
 
 ---
 
 ## ✅ PRE-SUBMISSION CHECKLIST
 
-- [ ] Run `printf '%s' "$KEYWORDS" | wc -c` on the Keywords line — confirm ≤ 100
-- [ ] Run `wc -m < description` on the Description block — confirm ≤ 4000
-- [ ] Verify Terms of Use + Privacy Policy URLs resolve 200 OK and reflect
-      every processor in `LEGAL_SUBPROCESSORS.md` by name
-- [ ] App Privacy questionnaire in App Store Connect:
-      Contact Info (email), Financial Info (transactions), Identifiers
-      (user ID), Usage Data (PostHog), Diagnostics (Sentry)
-- [ ] Screenshots: 6.7" (iPhone 17 Pro Max) + 5.5" (iPhone 8 Plus fallback)
-      + iPad 13" if `ios.supportsTablet: true` (it is)
-- [ ] App Review notes: provide a demo Pro account + TrueLayer sandbox
-      credentials so Apple reviewers can hit gated features
-- [ ] If "Atlas" / "Solon" / "TrueLayer" appear in screenshots: verify
-      they're not Apple-trademarked or in conflict with existing apps
+- [ ] **App Name**: `printf '%s' "Stash AI: Stop Overspending" | wc -c` ≤ 30 (27 ✓)
+- [ ] **Subtitle**: `printf '%s' "Talks you out of it. Calmly." | wc -c` ≤ 30 (28 ✓)
+- [ ] **Keywords**: `printf '%s' "<line>" | wc -c` ≤ 100 (97 ✓) — confirm NO spaces after commas
+- [ ] **Description**: `python3 -c "print(len(open('d.txt',encoding='utf-8').read()))"` ≤ 4000 (3,474 ✓) — do NOT trust `wc -c` (byte count over-reports to ~4,022)
+- [ ] **Promo text**: ≤ 170 (167 ✓)
+- [ ] **Grep description for exclusivity words** — `grep -niwE 'only|first|no other|nobody|unlike any'` returns nothing (✓ clean)
+- [ ] Verify Terms of Use + Privacy Policy URLs resolve 200 OK and reflect every processor in `LEGAL_SUBPROCESSORS.md`
+- [ ] Screenshots exported at **6.9" / 1320×2868** AND **6.5" / 1242×2688**, frames 1–4 = affordability verdicts (Green + Red + Amber) and a Solon call
+- [ ] App Privacy questionnaire: Contact Info (email), Financial Info (transactions), Identifiers (user ID), Usage Data (PostHog), Diagnostics (Sentry)
+- [ ] App Review notes: provide a demo Pro account so reviewers can hit the affordability check, a Solon call, and gated Pro features
+- [ ] If "Atlas" / "Solon" appear in screenshots: confirm no trademark conflict
+- [ ] **Brand caveat:** resolve the "Stash" trademark risk (`TRADEMARK_REPORT.md`) before funding paid acquisition behind the name — metadata is reversible, ad spend behind a name you may have to change is not
+```

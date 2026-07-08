@@ -1,4 +1,5 @@
 // __tests__/dashboardLayout.test.ts
+/* eslint-disable import/first */
 // Unit tests for the pure functions in lib/dashboardLayout.ts.
 // These tests do NOT touch AsyncStorage.
 
@@ -91,6 +92,34 @@ describe('resolveOrder', () => {
     const result = resolveOrder([]);
     expect(result).toEqual(DEFAULT_WIDGET_ORDER);
   });
+
+  // The Solon dashboard call card (added 2026-06-29) sits immediately after
+  // aiWhisper in the canonical order, so resolveOrder must auto-place it there
+  // for both fresh users (empty saved order) and legacy users whose saved order
+  // predates the widget (so it never falls to the bottom of their dashboard).
+  it('places solonCall immediately after aiWhisper for an empty saved order', () => {
+    const result = resolveOrder([]);
+    const aiIdx = result.indexOf('aiWhisper');
+    const solonIdx = result.indexOf('solonCall');
+    expect(aiIdx).toBeGreaterThanOrEqual(0);
+    expect(solonIdx).toBe(aiIdx + 1);
+  });
+
+  it('inserts solonCall right after aiWhisper for a legacy saved order missing it', () => {
+    // Simulate a saved order from before solonCall existed: every canonical id
+    // EXCEPT solonCall, in canonical order.
+    const legacy = DEFAULT_WIDGET_ORDER.filter(
+      (id) => id !== 'solonCall',
+    ) as DashboardWidgetId[];
+    expect(legacy).not.toContain('solonCall');
+
+    const result = resolveOrder(legacy);
+    const aiIdx = result.indexOf('aiWhisper');
+    const solonIdx = result.indexOf('solonCall');
+    // Reappears in its canonical slot directly after aiWhisper, not appended.
+    expect(solonIdx).toBe(aiIdx + 1);
+    expect(result.length).toBe(DEFAULT_WIDGET_ORDER.length);
+  });
 });
 
 // ── sanitizeHidden ────────────────────────────────────────────────────────────
@@ -139,6 +168,7 @@ describe('defaultLayout', () => {
   it('hides exactly the widgets that have defaultHidden === true', () => {
     const layout = defaultLayout();
     const expectedHidden: DashboardWidgetId[] = [
+      'taxCard',
       'categoryBudgets',
       'monthlyReview',
       'cashflow',
@@ -157,7 +187,6 @@ describe('defaultLayout', () => {
       'reviewTransactions',
       'topGoal',
       'solonFlags',
-      'taxCard',
     ];
     for (const id of shouldBeVisible) {
       expect(layout.hidden).not.toContain(id);

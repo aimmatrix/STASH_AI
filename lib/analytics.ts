@@ -113,8 +113,8 @@ export const Analytics = {
   subscriptionDetected: () => track('subscription_detected'),
 
   // Atlas (AI)
-  atlasChatOpened: () => track('atlas_chat_opened'),
-  atlasMessageSent: (props: { isPro: boolean }) =>
+  atlasChatOpened: (props?: { persona: 'atlas' | 'solon' }) => track('atlas_chat_opened', props),
+  atlasMessageSent: (props: { isPro: boolean; persona: 'atlas' | 'solon' }) =>
     track('atlas_message_sent', props),
   atlasLimitReached: () => track('atlas_limit_reached'),
 
@@ -123,13 +123,17 @@ export const Analytics = {
   // fires when the call screen opens (a call attempt); `solonCallEnded` fires
   // once from the screen's teardown — the single path every exit funnels
   // through — carrying how the call went (turns, errors, why it ended).
-  solonCallStarted: () => track('solon_call_started'),
+  solonCallStarted: (props?: { is_free_call?: boolean }) =>
+    track('solon_call_started', props),
   solonCallEnded: (props: {
     duration_sec: number;
     turns: number;
     error_count: number;
     end_reason: 'user' | 'fatal' | 'unmount';
+    is_free_call?: boolean;
   }) => track('solon_call_ended', props),
+  solonCallBlocked: (props: { reason: string }) =>
+    track('solon_call_blocked', props),
 
   // Free Solon call (growth plan #7) — every new user gets ONE Solon voice call
   // in their first 7 days. `offered` fires once when the celebratory banner is
@@ -201,7 +205,12 @@ export const Analytics = {
   // tapped events let us see which door new users actually pick. Added
   // 2026-06-17.
   coachMessageTapped: () => track('coach_message_tapped'),
-  coachCallTapped: () => track('coach_call_tapped'),
+  // `source` segments where the Solon call was started ('chat' = Chat-tab coach
+  // card, 'dashboard' = the new dashboard Call-Solon card, 'first_wins' = the
+  // first-run checklist) so the ~1% voice-discovery problem can be attacked by
+  // surface. Added the dashboard surface 2026-06-29.
+  coachCallTapped: (props?: { source?: 'dashboard' | 'chat' | 'first_wins' }) =>
+    track('coach_call_tapped', props),
 
   // Monetisation
   // `trigger` = what surfaced the paywall (e.g. 'atlas_limit', 'value_moment',
@@ -212,15 +221,21 @@ export const Analytics = {
   // 2026-06-15.
   paywallViewed: (props?: { trigger?: string; arm?: string }) =>
     track('paywall_viewed', props),
+  proGateViewed: (props: { feature: string }) =>
+    track('pro_gate_viewed', props),
   // RevenueCat is the revenue source of truth — never send price to PostHog.
-  subscriptionStarted: (props: { product_id: string; price: number; arm?: string; trigger?: string }) =>
+  // `trial_length` (days) is captured alongside `arm` so the 3-vs-7-day trial
+  // A/B (RevenueCat-side) is sliceable directly in PostHog by realised trial
+  // length, not just by offering id. Added 2026-06-29.
+  subscriptionStarted: (props: { product_id: string; price: number; arm?: string; trigger?: string; trial_length?: number }) =>
     track('subscription_started', {
       product_id: props.product_id,
       arm: props.arm ?? null,
       trigger: props.trigger ?? null,
+      trial_length: props.trial_length ?? null,
     }),
   subscriptionCancelled: () => track('subscription_cancelled'),
-  freeTrialStarted: (props?: { arm?: string; trigger?: string }) =>
+  freeTrialStarted: (props?: { arm?: string; trigger?: string; trial_length?: number }) =>
     track('free_trial_started', props),
   // Exit surveys — churn reasons. `reason` is a stable id from
   // lib/exitSurveyReasons (or 'skipped'); `detail` is free-text for "Other".
@@ -233,6 +248,21 @@ export const Analytics = {
   subscriptionCancelIntent: (props?: { source?: string }) =>
     track('subscription_cancel_intent', props),
 
+  // PMF (Sean Ellis) survey — added 2026-06-29. Shown ONCE to the activated
+  // cohort (activated ≥3 days ago). `pmfSurveyAnswered` carries the Sean-Ellis
+  // bucket so % "very disappointed" (the ≥40% PMF threshold) is queryable;
+  // `has_reason` flags whether free-text was given. Responses also persist to
+  // Supabase pmf_survey_responses for cross-tab. shown→answered/dismissed =
+  // response rate.
+  pmfSurveyShown: () => track('pmf_survey_shown'),
+  pmfSurveyAnswered: (props: {
+    answer: 'very' | 'somewhat' | 'not';
+    has_reason: boolean;
+    activation_action?: string;
+    days_since_activation?: number;
+  }) => track('pmf_survey_answered', props),
+  pmfSurveyDismissed: () => track('pmf_survey_dismissed'),
+
   // Activation aha CTA — the dashboard "Ask Atlas about this" bridge that turns
   // the passive AI Whisper insight into a one-tap Atlas chat (growth plan #1).
   // The shown→tapped→atlas_message_sent funnel measures the activation lift.
@@ -241,6 +271,17 @@ export const Analytics = {
   // Onboarding → chat bridge (growth plan #2): user tapped "Ask Atlas about my
   // plan" on the budget reveal and gets dropped into Atlas after onboarding.
   onboardingAskAtlas: () => track('onboarding_ask_atlas'),
+  // Onboarding → Atlas by DEFAULT (P0 activation fix 2026-06-28): every new
+  // non-invite user is auto-routed into a seeded Atlas chat at completion, not
+  // just opt-in tappers. Pairs with atlas_message_sent so the
+  // autostart→message funnel confirms the seeded auto-send actually lands.
+  onboardingAtlasAutostart: () => track('onboarding_atlas_autostart'),
+  // Onboarding → affordability AHA by default (PMF activation fix 2026-06-29):
+  // new non-invite users are auto-routed into the affordability check ("can I
+  // afford X?") — the anti-impulse wedge — instead of a generic budget question.
+  // autostart→affordability_check measures whether the seeded aha lands in
+  // session 1; distinct from onboardingAtlasAutostart so the cohorts don't blur.
+  onboardingAffordabilityAutostart: () => track('onboarding_affordability_autostart'),
   // Daily-insight habit streak (growth plan #5) — fired only when a streak day
   // milestone is newly reached, so it tracks habit formation, not every open.
   insightStreakMilestone: (days: number) => track('insight_streak_milestone', { days }),
@@ -252,6 +293,11 @@ export const Analytics = {
   dashboardViewed: () => track('dashboard_viewed'),
   budgetViewed: () => track('budget_viewed'),
   auditViewed: () => track('audit_viewed'),
+  statementExported: (props: { range: string }) =>
+    track('statement_exported', props),
+  dashboardLayoutChanged: (props: { action: string }) =>
+    track('dashboard_layout_changed', props),
+  moneyPersonalityViewed: () => track('money_personality_viewed'),
 
   // Smart Import
   smartImportStarted: (props?: { source?: string }) =>
@@ -344,10 +390,14 @@ export const Analytics = {
     track('budget_rebalance_dismissed', p),
 
   // Receipt scan → split bill (Feature C) — added 2026-06-21.
+  // `splitBillCreated` fires on successful manual/even/itemised split bill creation
+  // from the create screen (not the receipt-scan flow).
   // `receiptScanned` fires after the AI returns parsed items (capture step).
   // `splitItemsCreated` fires when the user confirms the item list (review step).
   // `splitClaimMade` fires each time a participant claims an item (claim step).
   // `splitFinalized` fires on successful split bill creation (confirm step).
+  splitBillCreated: (p: { participant_count: number; even_split: boolean; direction: string }) =>
+    track('split_bill_created', p),
   receiptScanned: (p: { items: number }) =>
     track('receipt_scanned', p),
   splitItemsCreated: (p: { count: number }) =>
@@ -431,6 +481,38 @@ export const Analytics = {
   debtAdviceShown: (p: { context: 'audit' | 'debt_help' }) =>
     track('debt_advice_shown', p),
   debtAdviceOpened: () => track('debt_advice_opened'),
+
+  // Split-bill settle loop (P6) — added 2026-07-01.
+  settleSheetOpened: () => track('settle_sheet_opened'),
+  settleRailOpened: (p: { rail: string }) => track('settle_rail_opened', p),
+  settleSubmitted: (p: { has_proof: boolean }) => track('settle_submitted', p),
+  settleConfirmed: () => track('settle_confirmed'),
+  settleRejected: () => track('settle_rejected'),
+
+  // Screenshot scan → subscription reconcile sheet — added 2026-07-01.
+  scanSubscriptionPromptShown: (p: { merchant_hash?: string; cycle: string; source: 'scan' }) =>
+    track('scan_subscription_prompt_shown', p),
+  scanSubscriptionAdded: (p: { merchant_hash?: string; cycle: string; source: 'scan' }) =>
+    track('scan_subscription_added', p),
+  scanSubscriptionDateFixed: (p: { merchant_hash?: string; cycle: string; source: 'scan' }) =>
+    track('scan_subscription_date_fixed', p),
+  scanSubscriptionDeclined: (p: { merchant_hash?: string; cycle: string; source: 'scan' }) =>
+    track('scan_subscription_declined', p),
+
+  // Goals save/withdraw funnel — added 2026-07-01.
+  goalSavingsAdded: (p: { is_shared: boolean; source: 'quick_add' | 'custom' | 'detail'; amount_bucket: string }) =>
+    track('goal_savings_added', p),
+  goalWithdrawn: (p: { is_shared: boolean }) =>
+    track('goal_withdrawn', p),
+
+  /** Privacy-safe merchant fingerprint for scan-subscription analytics. */
+  merchantHash(merchant: string): string | undefined {
+    const n = merchant.trim().toLowerCase().replace(/[^a-z0-9]+/g, ' ').replace(/\s+/g, ' ').trim();
+    if (!n) return undefined;
+    let h = 5381;
+    for (let i = 0; i < n.length; i += 1) h = ((h << 5) + h) ^ n.charCodeAt(i);
+    return (h >>> 0).toString(16);
+  },
 };
 
 // ─── Activation (fire once per install) ───────────────────────────────────────
@@ -466,5 +548,60 @@ export async function markActivatedOnce(firstAction: string): Promise<void> {
     }
   } catch {
     // AsyncStorage unavailable — skip silently; a later value moment retries.
+  }
+}
+
+// ─── Sign-up (fire once per install, across all auth providers) ────────────────
+
+const SIGNUP_FLAG_KEY = 'analytics:signup_v1';
+
+/**
+ * Fire the `sign_up` event exactly once per install. The email path calls this at
+ * submit time (before email verification); the Google/Apple paths reach it via
+ * trackSignUpIfNew(). The install guard makes it idempotent, so two paths can
+ * never double-count one signup. `method` segments the funnel by provider. Never
+ * throws. Historically only the email path fired sign_up, so ~70% of signups
+ * (OAuth) were missing from the activation funnel.
+ */
+export async function markSignUpOnce(method: string): Promise<void> {
+  try {
+    const already = await AsyncStorage.getItem(SIGNUP_FLAG_KEY);
+    if (already) return;
+    await AsyncStorage.setItem(SIGNUP_FLAG_KEY, new Date().toISOString());
+    try {
+      posthog.capture('sign_up', {
+        method,
+        $set_once: { signed_up_at: new Date().toISOString(), signup_method: method },
+      });
+    } catch {
+      // analytics must never crash the app
+    }
+  } catch {
+    // AsyncStorage unavailable — skip silently; a later sign-in retries.
+  }
+}
+
+/**
+ * Fire `sign_up` for a brand-new Google/Apple user. Those sign-in methods are
+ * shared by new and returning users, so "new" is detected by comparing two SERVER
+ * timestamps — created_at vs last_sign_in_at — which is immune to client clock
+ * skew: a returning user's account was created long before this sign-in, while a
+ * new user's first sign-in coincides with creation. Idempotent via markSignUpOnce
+ * (and harmless for the email path, whose created_at predates verification by far
+ * more than the window). Never throws.
+ */
+export async function trackSignUpIfNew(
+  user: { created_at?: string; last_sign_in_at?: string; app_metadata?: { provider?: string } } | null | undefined,
+): Promise<void> {
+  try {
+    if (!user?.created_at) return;
+    const created = new Date(user.created_at).getTime();
+    if (!Number.isFinite(created)) return;
+    const lastSignIn = user.last_sign_in_at ? new Date(user.last_sign_in_at).getTime() : created;
+    // First sign-in within 60s of account creation ⇒ this session IS the signup.
+    if (Math.abs(lastSignIn - created) > 60_000) return;
+    await markSignUpOnce(user.app_metadata?.provider ?? 'oauth');
+  } catch {
+    // best-effort — analytics must never affect auth
   }
 }

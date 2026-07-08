@@ -124,7 +124,7 @@ Deno.serve(async (req: Request) => {
         //    self-claim bill.
         const { data: bill, error: billErr } = await ctx.serviceClient
             .from('split_bills')
-            .select('id, status, creator_id, currency, claim_mode')
+            .select('id, status, creator_id, currency, claim_mode, finalized_at')
             .eq('invite_code', inviteCode.toUpperCase())
             .maybeSingle();
 
@@ -132,6 +132,9 @@ Deno.serve(async (req: Request) => {
         if (bill.status !== 'open') throw new AuthError(409, `Bill is ${bill.status}`);
         if (bill.claim_mode !== 'self') {
             throw new AuthError(409, 'This bill is not in self-claim mode');
+        }
+        if (bill.finalized_at) {
+            throw new AuthError(409, 'Bill is finalized — claims can no longer be changed');
         }
 
         const billCurrency = String((bill as { currency?: string }).currency ?? 'GBP')

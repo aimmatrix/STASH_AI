@@ -45,8 +45,8 @@ export function currentAppVersion(): string {
  * True when we have a version AND the user hasn't dismissed What's New on this
  * exact version yet. Any read error fails closed (returns false) so a flaky
  * AsyncStorage call never nags. Note this does NOT check whether a deck has
- * content — the caller owns that (buildWhatsNewSlides may legitimately be a
- * single intro slide for a quiet release, or the caller can choose to skip).
+ * content — the caller owns that. Unknown app versions should be marked seen
+ * without showing so stale release notes never replay on an unregistered build.
  */
 export async function isWhatsNewDue(): Promise<boolean> {
     const current = currentAppVersion();

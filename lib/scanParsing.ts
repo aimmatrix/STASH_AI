@@ -19,6 +19,26 @@ const CATEGORY_SET = new Set<string>(SCAN_CATEGORIES);
 
 export type ScanDirection = 'expense' | 'income';
 
+/** Billing cadence shared with lib/subscriptionDetector + subscriptionBilling. */
+export type SubscriptionCycle = 'weekly' | 'biweekly' | 'monthly' | 'yearly';
+
+const CYCLE_SET = new Set<SubscriptionCycle>(['weekly', 'biweekly', 'monthly', 'yearly']);
+
+/**
+ * Merchants that are almost always recurring — mirrors the keyword list in
+ * supabase/functions/analyze-bank-statement so a screenshot scan flags the same
+ * subscriptions a full statement import would. Used as a client-side fallback
+ * for when the model doesn't set `isSubscription` (e.g. a gym filed under Health
+ * or a phone bill filed under Bills).
+ */
+const SUBSCRIPTION_MERCHANT_RE = /\b(netflix|spotify|disney|prime video|amazon prime|amazon music|apple\.?com\/?bill|itunes|icloud|apple (tv|music|one|arcade)|youtube premium|now ?tv|dazn|hulu|hbo|paramount|audible|deezer|tidal|adobe|canva|office ?365|google (one|storage|workspace)|dropbox|notion|patreon|substack|chatgpt|openai|claude|anthropic|midjourney|github|nordvpn|expressvpn|surfshark|vpn|puregym|the gym|gymbox|fitness first|peloton|strava|duolingo|game ?pass|ps ?plus|o2|vodafone|\bee\b|giffgaff|sky mobile|talktalk|broadband|insurance|calm|headspace|grammarly|1password|lastpass)\b/i;
+
+/** True when merchant/category strongly suggest a recurring subscription. */
+export function looksLikeSubscription(merchant: string, category: string): boolean {
+    if (category === 'Subscriptions') return true;
+    return SUBSCRIPTION_MERCHANT_RE.test(merchant);
+}
+
 export interface ScannedTransaction {
     /** Stable local id for list keys / edits (not persisted). */
     id: string;
@@ -35,6 +55,14 @@ export interface ScannedTransaction {
     duplicate: boolean;
     /** Why it was flagged — shown in the review UI. */
     duplicateReason: 'batch' | 'history' | null;
+    /**
+     * True when the row looks like a recurring subscription / membership / bill.
+     * Set from the model's `isSubscription` flag, the Subscriptions category, or
+     * a known-merchant keyword match. Drives the post-scan "track this?" prompt.
+     */
+    isSubscription: boolean;
+    /** Billing cadence the model inferred, else null — pre-fills a new sub's cycle. */
+    suggestedCycle: SubscriptionCycle | null;
 }
 
 export interface RecentTransactionLike {
@@ -50,7 +78,7 @@ const MAX_SCAN_AMOUNT = 1_000_000;
 const MAX_ROWS = 60;
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
 /** A scanned row matching a recent txn within this many days is flagged. */
-const DUPLICATE_WINDOW_DAYS = 3;
+export const DUPLICATE_WINDOW_DAYS = 3;
 
 /** Lowercased alphanumeric core of a merchant string, for fuzzy matching. */
 export function normalizeMerchant(name: string): string {
@@ -136,6 +164,16 @@ export function parseScanResult(raw: string, todayISO: string): ScannedTransacti
         const confidenceRaw = typeof r.confidence === 'number' ? r.confidence : 1;
         const confidence = Math.min(1, Math.max(0, confidenceRaw));
 
+        // Subscription signal: trust the model's explicit flag; keyword fallback
+        // only when the model omitted isSubscription (undefined). Income is never
+        // a subscription.
+        const isSubscription = direction === 'expense'
+            && (r.isSubscription === true
+                || (r.isSubscription === undefined && looksLikeSubscription(merchant, category)));
+        const rawCycle = typeof r.cycle === 'string' ? r.cycle.toLowerCase() : '';
+        const suggestedCycle: SubscriptionCycle | null =
+            CYCLE_SET.has(rawCycle as SubscriptionCycle) ? (rawCycle as SubscriptionCycle) : null;
+
         const key = `${normalizeMerchant(merchant)}|${amount.toFixed(2)}|${dateISO}|${direction}`;
         const isBatchDupe = seen.has(key);
         seen.add(key);
@@ -150,6 +188,8 @@ export function parseScanResult(raw: string, todayISO: string): ScannedTransacti
             confidence,
             duplicate: isBatchDupe,
             duplicateReason: isBatchDupe ? 'batch' : null,
+            isSubscription,
+            suggestedCycle,
         });
     }
 
@@ -201,6 +241,18 @@ export function flagDuplicates(
             ? { ...row, duplicate: true, duplicateReason: 'history' as const }
             : { ...row };
     });
+}
+
+/** Earliest ISO timestamp to fetch recent txns for duplicate detection. */
+export function duplicateFetchSinceISO(
+    rows: Pick<ScannedTransaction, 'dateISO'>[],
+    windowDays: number = DUPLICATE_WINDOW_DAYS,
+): string {
+    if (rows.length === 0) return new Date(0).toISOString();
+    const minDate = rows.reduce((min, r) => (r.dateISO < min ? r.dateISO : min), rows[0].dateISO);
+    const since = new Date(`${minDate}T00:00:00Z`);
+    since.setUTCDate(since.getUTCDate() - windowDays);
+    return since.toISOString();
 }
 
 /** Net wallet/balance effect of a set of rows: positive = money out. */

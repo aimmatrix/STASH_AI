@@ -47,6 +47,15 @@ const RESEND_API_URL = 'https://api.resend.com/emails';
 const DEFAULT_EMAIL_FROM = 'Stash <hello@stash.astraai.co.uk>';
 const APP_OPEN_URL = 'https://stash.astraai.co.uk';
 
+function buildEmailCtaUrl(touchKey: string): string {
+    const params = new URLSearchParams({
+        utm_source: 'lifecycle',
+        utm_medium: 'email',
+        utm_campaign: touchKey,
+    });
+    return `${APP_OPEN_URL}?${params.toString()}`;
+}
+
 function getCorsHeaders(req?: Request) {
     const origin = req?.headers.get('Origin') ?? '';
     const allowedOrigin = ALLOWED_ORIGINS.includes(origin) ? origin : ALLOWED_ORIGINS[0];
@@ -428,14 +437,15 @@ async function trySendEmail(
     try {
         const copy = getEmailCopy(touch.key, user.language, user);
         const unsubscribeUrl = await buildUnsubscribeUrl(cfg.functionsBaseUrl, user.user_id, cfg.unsubSecret);
+        const ctaUrl = buildEmailCtaUrl(touch.key);
         const html = renderEmailHtml({
             heading: copy.heading,
             paragraphs: copy.body,
             cta: copy.cta,
-            ctaUrl: APP_OPEN_URL,
+            ctaUrl,
             unsubscribeUrl,
         });
-        const text = `${copy.heading}\n\n${copy.body.join('\n\n')}\n\n${copy.cta}: ${APP_OPEN_URL}\n\nUnsubscribe: ${unsubscribeUrl}`;
+        const text = `${copy.heading}\n\n${copy.body.join('\n\n')}\n\n${copy.cta}: ${ctaUrl}\n\nUnsubscribe: ${unsubscribeUrl}`;
         await sendResendEmail({
             apiKey: cfg.resendKey,
             from: cfg.emailFrom,

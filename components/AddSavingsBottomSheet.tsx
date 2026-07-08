@@ -92,8 +92,6 @@ export const AddSavingsBottomSheet = forwardRef<AddSavingsBottomSheetRef, AddSav
                     setAmount('');
                     bottomSheetRef.current?.close();
                 }
-            } else {
-                Alert.alert('Error', 'Failed to add savings');
             }
 
             setLoading(false);
@@ -109,6 +107,7 @@ export const AddSavingsBottomSheet = forwardRef<AddSavingsBottomSheetRef, AddSav
         const remaining = currentGoal
             ? Math.max(0, currentGoal.target_amount - currentGoal.current_amount)
             : 0;
+        const goalCurrencyCode = (currentGoal?.currency_code || currencyCode) as CurrencyCode;
 
         return (
             <>
@@ -138,10 +137,10 @@ export const AddSavingsBottomSheet = forwardRef<AddSavingsBottomSheetRef, AddSav
 
                                 <View style={styles.progressInfo}>
                                     <Text style={styles.progressText}>
-                                        {formatMoney(currentGoal.current_amount, currencyCode as CurrencyCode)} of {formatMoney(currentGoal.target_amount, currencyCode as CurrencyCode)}
+                                        {formatMoney(currentGoal.current_amount, goalCurrencyCode)} of {formatMoney(currentGoal.target_amount, goalCurrencyCode)}
                                     </Text>
                                     <Text style={styles.remainingText}>
-                                        {remaining > 0 ? `${formatMoney(remaining, currencyCode as CurrencyCode)} remaining` : 'Goal complete! 🎉'}
+                                        {remaining > 0 ? `${formatMoney(remaining, goalCurrencyCode)} remaining` : 'Goal complete! 🎉'}
                                     </Text>
                                 </View>
 

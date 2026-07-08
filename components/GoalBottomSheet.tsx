@@ -6,6 +6,7 @@ import { forwardRef, useEffect, useState } from 'react';
 import { Alert, ActivityIndicator, Keyboard, Platform, Pressable, ScrollView, Share, StyleSheet, Switch, View } from 'react-native';
 import { Text } from './Text';
 import { useAuth } from '../context/AuthContext';
+import { useCurrency } from '../context/CurrencyContext';
 import { emitGoalsChanged, generateInviteCodeFallback } from '../lib/goals';
 import { buildInviteUrl } from '../lib/inviteLinks';
 import { parseMoneyInput } from '../lib/parseMoneyInput';
@@ -30,6 +31,7 @@ const GOAL_EMOJIS = ['🎯', '🏠', '🚗', '✈️', '💍', '📱', '🎓', '
 export const GoalBottomSheet = forwardRef<BottomSheet, GoalBottomSheetProps>(
     function GoalBottomSheet({ onGoalAdded, currencySymbol = '£', initialName, initialTargetAmount, initialTargetDate }, ref) {
         const { user } = useAuth();
+        const { currencyCode } = useCurrency();
         const [name, setName] = useState(initialName || '');
         const [targetAmount, setTargetAmount] = useState(initialTargetAmount || '');
         const [selectedEmoji, setSelectedEmoji] = useState('🎯');
@@ -82,6 +84,8 @@ export const GoalBottomSheet = forwardRef<BottomSheet, GoalBottomSheetProps>(
                     current_amount: 0,
                     is_top_goal: false,
                     is_shared: isShared,
+                    // Stamp the creator's currency so non-GBP goals are not mislabeled by the DB default.
+                    currency_code: currencyCode,
                     target_date: targetDate ? targetDate.toISOString().split('T')[0] : null,
                     created_at: new Date().toISOString(),
                 };

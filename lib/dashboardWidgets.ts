@@ -11,6 +11,7 @@ import {
   Inbox,
   Landmark,
   ListChecks,
+  Phone,
   PieChart,
   Scale,
   ShieldAlert,
@@ -21,6 +22,7 @@ import {
 
 export type DashboardWidgetId =
   | 'aiWhisper'
+  | 'solonCall'
   | 'habitChange'
   | 'budgetRebalance'
   | 'firstWins'
@@ -59,6 +61,16 @@ export const DASHBOARD_WIDGETS: DashboardWidgetMeta[] = [
     title: 'Daily insight',
     description: 'Your AI-generated daily money tip based on recent spending.',
     icon: Sparkles,
+    defaultHidden: false,
+  },
+  {
+    id: 'solonCall',
+    title: 'Call Solon',
+    description: 'A one-tap voice call with Solon to talk through a purchase before you buy.',
+    icon: Phone,
+    // No proFeature: gating is runtime via canUseSolonCall (free users get one
+    // call in their 7-day window), NOT a static Pro lock that would hide it
+    // from exactly the activation cohort we want to reach.
     defaultHidden: false,
   },
   {
@@ -117,7 +129,7 @@ export const DASHBOARD_WIDGETS: DashboardWidgetMeta[] = [
     title: 'Tax estimate',
     description: 'Real-time estimate of your self-assessment tax based on income and expenses.',
     icon: Landmark,
-    defaultHidden: false,
+    defaultHidden: true,
   },
   {
     id: 'categoryBudgets',

@@ -11,8 +11,8 @@
 //
 // Persistence:
 //   - First read: a local AsyncStorage flag set at the Atlas send point, with a
-//     one-time back-fill from the `conversations` table so users who messaged
-//     Atlas before this shipped are credited too.
+//     one-time back-fill from a user-role `chat_history` row in an Atlas
+//     conversation so empty "New Chat" rows do not count.
 //   - Retirement: DB-backed nudge `firstWinsV1` (survives reinstall / 2nd device,
 //     fail-closed on read error), so the card never re-appears once complete.
 
@@ -34,9 +34,9 @@ export async function markFirstReadDone(userId: string | undefined | null): Prom
 
 /**
  * Has the user had their first money read? Checks the local flag first; if absent,
- * falls back to whether an Atlas conversation already exists (covers users who
- * messaged Atlas before this feature shipped) and back-fills the flag so the
- * remote check only runs once. Fail-closed → false (row stays actionable).
+ * falls back to whether an Atlas conversation has a user message (covers users
+ * who messaged Atlas before this feature shipped) and back-fills the flag so
+ * the remote check only runs once. Fail-closed → false (row stays actionable).
  */
 export async function detectFirstReadDone(userId: string | undefined | null): Promise<boolean> {
     if (!userId) return false;
@@ -47,11 +47,23 @@ export async function detectFirstReadDone(userId: string | undefined | null): Pr
         // fall through to the remote back-fill
     }
     try {
-        const { data, error } = await supabase
+        const { data: conversations, error: conversationsError } = await supabase
             .from('conversations')
             .select('id')
             .eq('user_id', userId)
-            .eq('persona', 'atlas')
+            .eq('persona', 'atlas');
+        if (conversationsError) return false;
+        const conversationIds = (conversations ?? [])
+            .map((row: { id?: string | null }) => row.id)
+            .filter((id): id is string => typeof id === 'string' && id.length > 0);
+        if (conversationIds.length === 0) return false;
+
+        const { data, error } = await supabase
+            .from('chat_history')
+            .select('id')
+            .eq('user_id', userId)
+            .eq('role', 'user')
+            .in('conversation_id', conversationIds)
             .limit(1)
             .maybeSingle();
         if (!error && data) {

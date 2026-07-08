@@ -19,6 +19,7 @@ import { LAST_HEALTH_SCORE_KEY } from '../../lib/notificationService';
 import { supabase } from '../../lib/supabase';
 import { parseLocalDate } from '../../utils/paydayLogic';
 import { useMerchantNudge } from '../../hooks/useMerchantNudge';
+import { manualWalletFromProfile } from '../../lib/wallet';
 
 /** ISO year-week (Monday-anchored) — matches card-alerts dedupe format. */
 function isoYearWeekKey(date: Date): string {
@@ -44,6 +45,25 @@ interface PaydayBannerState {
     incomeAmount: number;
     alreadyProcessed: boolean;
 }
+
+// Short-TTL client cache for the free-tier "Pro required" outcome. The audit
+// tab refetches on every focus (see useFocusEffect below) — without this a
+// free user pays an RC forceSync round trip + a doomed Gemini call on every
+// single visit, not just the first.
+const PRO_REQUIRED_TTL_MS = 6 * 60 * 60 * 1000; // 6h
+const proRequiredCacheKey = (userId: string) => `strategic_audit_pro_required_${userId}`;
+const UPGRADE_AUDIT: AIAudit = {
+    score: null,
+    grade: null,
+    headline: null,
+    insights: [{
+        id: 'upgrade',
+        icon: '⭐',
+        title: 'Upgrade for Live Insights',
+        summary: 'Free users get a monthly Strategic Audit. Upgrade to Stash Pro to refresh anytime.',
+        severity: 'watch',
+    }],
+};
 
 export default function AuditScreen() {
     const { currencySymbol, currencyCode } = useCurrency();
@@ -94,10 +114,10 @@ export default function AuditScreen() {
             // 2. Fetch Profile for Balance + payday fields
             const { data: profile } = await supabase
                 .from('profiles')
-                .select('manual_wallet_balance, monthly_income, next_payday, last_income_processed_at, pay_day')
+                .select('manual_wallet_balance, wallet_balance, monthly_income, next_payday, last_income_processed_at, pay_day')
                 .eq('id', user.id)
                 .single();
-            const balance = profile?.manual_wallet_balance || 0;
+            const balance = manualWalletFromProfile(profile);
 
             // ── Payday detection ─────────────────────────────────────────
             // Show the celebratory banner if EITHER:
@@ -183,27 +203,32 @@ export default function AuditScreen() {
                             return; // Stop here if we have a cache hit
                         } catch { /* ignore parse error and re-fetch */ }
                     }
+
+                    // Short-TTL "Pro required" outcome — skips the RC forceSync
+                    // + Gemini round trip below entirely on repeat focuses.
+                    const proReqRaw = await AsyncStorage.getItem(proRequiredCacheKey(user.id));
+                    if (proReqRaw) {
+                        try {
+                            const { ts } = JSON.parse(proReqRaw);
+                            if (typeof ts === 'number' && Date.now() - ts < PRO_REQUIRED_TTL_MS) {
+                                setAudit(UPGRADE_AUDIT);
+                                setLoading(false);
+                                return;
+                            }
+                        } catch { /* stale/corrupt marker — fall through to a real check */ }
+                    }
                 }
 
                 // Live entitlement check with a forced Supabase sync so the
                 // server-side AI gate sees the upgraded profile immediately.
                 const { isPro } = await getSubscriptionStatus({ forceSync: true });
-                if (!isPro && forceRefresh) {
-                    setAudit({
-                        score: null,
-                        grade: null,
-                        headline: null,
-                        insights: [{
-                            id: 'upgrade',
-                            icon: '⭐',
-                            title: 'Upgrade for Live Insights',
-                            summary: 'Free users get a monthly Strategic Audit. Upgrade to Stash Pro to refresh anytime.',
-                            severity: 'watch',
-                        }],
-                    });
+                if (!isPro) {
+                    await AsyncStorage.setItem(proRequiredCacheKey(user.id), JSON.stringify({ ts: Date.now() })).catch(() => {});
+                    setAudit(UPGRADE_AUDIT);
                     setLoading(false);
                     return;
                 }
+                await AsyncStorage.removeItem(proRequiredCacheKey(user.id)).catch(() => {});
 
                 // If no cache, generate for everyone (first load)
                 const generated = await generateAIInsights(recentTransactions, balance, currencyCode as CurrencyCode);
@@ -258,23 +283,12 @@ export default function AuditScreen() {
         }, [])
     );
 
-    if (loading) {
-        return (
-            <SafeAreaView style={styles.container} edges={['bottom']}>
-                <View style={styles.header}>
-                    <FileText color="#10B981" size={24} />
-                    <Text style={styles.headerTitle}>Strategic Audit</Text>
-                </View>
-                {/* B4 — lens glides the month grid, leaks dock into the row */}
-                <View style={styles.auditScanWrap}>
-                    <MonthlyAuditScan />
-                    <Text style={styles.auditScanTitle}>Analysing Financial Data…</Text>
-                    <Text style={styles.auditScanSub}>Finding leaks, scoring your month</Text>
-                </View>
-            </SafeAreaView>
-        );
-    }
-
+    // NOTE: `loading` only gates the AI insights slot below (Strategic Audit
+    // carousel) — the chart, merchant nudge, and subscription audit render
+    // immediately since they don't depend on the Gemini call finishing. A free
+    // user hitting the short-TTL Pro-required cache above never even reaches a
+    // network call, so gating the whole screen on `loading` cost them a blank
+    // screen for no reason.
     return (
         <SafeAreaView style={styles.container} edges={['bottom']}>
             <ScrollView ref={scrollRef} contentContainerStyle={styles.content}>
@@ -330,8 +344,18 @@ export default function AuditScreen() {
                     />
                 )}
 
-                {/* Strategic Audit — scored hero + severity-coded insight deck */}
-                <AIAuditCarousel audit={audit} />
+                {/* Strategic Audit — scored hero + severity-coded insight deck.
+                    Only THIS slot waits on the Gemini call; everything else on
+                    the screen has already rendered above. */}
+                {loading ? (
+                    <View style={styles.auditScanWrap}>
+                        <MonthlyAuditScan />
+                        <Text style={styles.auditScanTitle}>Analysing Financial Data…</Text>
+                        <Text style={styles.auditScanSub}>Finding leaks, scoring your month</Text>
+                    </View>
+                ) : (
+                    <AIAuditCarousel audit={audit} />
+                )}
 
                 {/* AI Subscription Audit */}
                 <View ref={subAuditRef}>

@@ -9,20 +9,22 @@
 //
 // Flow:
 //   connecting (build finance context) → Listening → (silence) → Processing →
-//   Speaking (streaming TTS, barge-in armed) → Listening → … → idle
+//   Speaking (streaming TTS) → Listening → … → idle
 //
 // On mount we build the SAME AtlasFinancialContext the text chat uses so Solon
 // can actually see the user's pots, cards, obligations, net worth, etc., then
-// carry a rolling history across turns. Barge-in lets the user cut in while
-// Solon is talking. Pro-gating + daily STT/TTS budgets are inherited from the
-// reused whisper-stt / tts-stream pipeline; classifyVoiceError decides whether
-// an error is fatal (hang up) or transient (retry with backoff).
+// carry a rolling history across turns. Tap-the-orb is the only cut-in while
+// Solon speaks (no speak-to-interrupt — expo-av has no AEC). Pro-gating + daily
+// STT/TTS budgets are inherited from the reused whisper-stt / tts-stream pipeline;
+// classifyVoiceError decides whether an error is fatal (hang up) or transient
+// (retry with backoff).
 
 import * as Haptics from 'expo-haptics';
 import { router, useLocalSearchParams } from 'expo-router';
+import { useNavigation } from '@react-navigation/native';
 import { Mic, MicOff, PhoneOff, Send, Volume2 } from 'lucide-react-native';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AccessibilityInfo, Alert, Pressable, StyleSheet, View } from 'react-native';
+import { AccessibilityInfo, Alert, AppState, Pressable, StyleSheet, View } from 'react-native';
 import Animated, { FadeIn, FadeInDown, LinearTransition } from 'react-native-reanimated';
 import { Text } from '../components/Text';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -32,6 +34,7 @@ import { ProPaywallModal } from '../components/ProPaywallModal';
 import { Analytics, markActivatedOnce } from '../lib/analytics';
 import { hasSeenNudge, markNudgeSeen, NUDGE_KEYS } from '../lib/featureNudges';
 import { redeemPendingReferral } from '../lib/referral';
+import { translateUiString } from '../lib/i18n/translationStore';
 import { buildAtlasContext } from '../lib/atlasContext';
 import type { AtlasFinancialContext } from '../lib/gemini_v2';
 import { supabase } from '../lib/supabase';
@@ -47,7 +50,6 @@ import {
     isBlankTranscript,
     setSpeakingAudioSession,
     startListening,
-    stopBargeInListen,
     transcribeTurn,
     THINKING_FILLER_DELAY_MS,
 } from '../lib/solonCall';
@@ -56,8 +58,11 @@ import { DEFAULT_LANGUAGE, type LanguageCode } from '../constants/i18n/languages
 import {
     appendRevealedChunk,
     mapStateToHaptic,
+    nextNoSpeechAction,
+    normalizeVoiceErrorSubtitle,
     shouldResumeListeningOnUnmute,
     speakingEnvelope,
+    type VoiceErrorKind,
 } from '../lib/voiceTurnLogic';
 import {
     isVoicePlaybackActive,
@@ -70,9 +75,11 @@ import { getVoiceString } from '../lib/voice/voiceStrings';
 
 const MAX_CONSECUTIVE_ERRORS = 3;
 const RETRY_BACKOFF_MS = 800;
+const BACKGROUND_END_MS = 3 * 60 * 1000;
 
 export default function SolonCall() {
     const insets = useSafeAreaInsets();
+    const navigation = useNavigation();
     // The chat screen passes ?freeCall=1 when this is the user's one free Solon
     // call (free user, first 7 days). The free call is a peak value moment, so
     // on hang-up we warmly ask "Want this every day?" once (growth plan #8).
@@ -95,11 +102,19 @@ export default function SolonCall() {
     // Synthesized orb energy while Solon speaks (expo-av exposes no playback
     // amplitude, so we animate a speech-cadence envelope + per-sentence kick).
     const [speakingEnergy, setSpeakingEnergy] = useState(0.5);
+    const [callPrompt, setCallPrompt] = useState<string | null>(null);
     const [reduceMotion, setReduceMotion] = useState(false);
 
     const activeRef = useRef(true);                       // false once the user ends the call
+    const allowExitRef = useRef(false);                   // true once teardown + paywall handled
+    const endingRef = useRef(false);                       // prevents double end-call from swipe + button
     const mutedRef = useRef(false);                       // mirror of `muted` for callbacks
     const speakerRef = useRef(false);                     // mirror of `speakerOn` for callbacks
+    const stateRef = useRef<CallState>('connecting');
+    const bgPausedRef = useRef(false);                    // suppress metering while backgrounded
+    const bgAtRef = useRef<number | null>(null);
+    const bgResumeListeningRef = useRef(false);
+    const noSpeechCountRef = useRef(0);
     const consecutiveErrorsRef = useRef(0);
     // Analytics tallies for the single solon_call_ended event fired from the
     // unmount teardown. Refs (not state) because the teardown runs inside a
@@ -133,14 +148,11 @@ export default function SolonCall() {
     const fillerSpokenThisTurnRef = useRef(false);
     const fillerPromiseRef = useRef<Promise<void> | null>(null);
 
-    // Single-recorder discipline: only ONE listen (foreground or barge-in) may
-    // be active at a time. `listenGuardRef` prevents the playback-end listener
-    // and a barge-in interrupt from both kicking off beginListening at once.
+    // Single-recorder discipline: only ONE listen may be active at a time.
+    // `listenGuardRef` prevents double-entry from racing callbacks.
     const listenGuardRef = useRef(false);
     // Unsubscriber for the one-shot playback-end listener armed per spoken turn.
     const playbackEndUnsubRef = useRef<(() => void) | null>(null);
-    // True while barge-in is armed (Solon is speaking, mic listening for a cut-in).
-    const bargeInArmedRef = useRef(false);
 
     // ── Forward declaration plumbing ─────────────────────────────────────────
     // beginListening, processTurn and speakTurn are mutually recursive (a turn
@@ -150,6 +162,8 @@ export default function SolonCall() {
     const beginListeningRef = useRef<() => void>(() => {});
     const processTurnRef = useRef<(uri: string, durationMs: number) => Promise<void>>(async () => {});
     const speakTextRef = useRef<(text: string, opts?: SpeakTextOpts) => Promise<void>>(async () => {});
+    const handleEndCallRef = useRef<() => Promise<void>>(async () => {});
+    const maybeShowSolonValuePaywallRef = useRef<() => Promise<boolean>>(async () => false);
 
     type SpeakTextOpts = {
         isGreeting?: boolean;
@@ -163,14 +177,6 @@ export default function SolonCall() {
         if (playbackEndUnsubRef.current) {
             playbackEndUnsubRef.current();
             playbackEndUnsubRef.current = null;
-        }
-    }, []);
-
-    // Stop any in-flight barge-in listen + drop its armed flag.
-    const disarmBargeIn = useCallback(async () => {
-        if (bargeInArmedRef.current) {
-            bargeInArmedRef.current = false;
-            await stopBargeInListen().catch(() => {});
         }
     }, []);
 
@@ -201,16 +207,23 @@ export default function SolonCall() {
     }, []);
 
     // Fatal error → tell the user, tear down, pop the screen.
-    const hangUpFatal = useCallback(async (message: string) => {
+    const hangUpFatal = useCallback(async (message: string, kind?: VoiceErrorKind) => {
         activeRef.current = false;
         endReasonRef.current = 'fatal';
+        const freeCallExpired = isFreeCall && kind === 'pro';
+        const displayMessage = freeCallExpired
+            ? translateUiString('Your free call has ended')
+            : message;
         setState('error');
-        setErrorMessage(message);
+        setErrorMessage(displayMessage);
         clearPlaybackEndSub();
+        clearRetryTimer();
         await endCallTeardown().catch(() => {});
-        Alert.alert('Call ended', message);
+        Alert.alert(translateUiString('Call ended'), displayMessage);
+        if (freeCallExpired && await maybeShowSolonValuePaywallRef.current()) return;
+        allowExitRef.current = true;
         router.back();
-    }, [clearPlaybackEndSub]);
+    }, [clearPlaybackEndSub, clearRetryTimer, isFreeCall]);
 
     // Map a thrown error to fatal-hangup vs transient-retry. Shared by the
     // recorder, STT and brain phases so all three honour the consecutive-error
@@ -220,7 +233,7 @@ export default function SolonCall() {
         if (!activeRef.current) return;
         const e = classifyVoiceError(err);
         if (e.fatal) {
-            await hangUpFatal(e.message);
+            await hangUpFatal(e.message, e.kind);
             return;
         }
         consecutiveErrorsRef.current += 1;
@@ -237,6 +250,40 @@ export default function SolonCall() {
             if (activeRef.current && !mutedRef.current) onRetry();
         }, RETRY_BACKOFF_MS);
     }, [hangUpFatal, clearRetryTimer]);
+
+    const playStillTherePrompt = useCallback(async () => {
+        if (!activeRef.current || mutedRef.current) return;
+        const msg = translateUiString('Still there?');
+        setCallPrompt(msg);
+        setState('speaking');
+        await setSpeakingAudioSession(speakerRef.current).catch(() => {});
+        if (!activeRef.current) return;
+        try {
+            await playVoiceTtsChunked(makeSpeakable(msg, ctxRef.current?.currency_code), {
+                keepRecordingMode: true,
+            });
+        } catch {
+            // Best-effort — the subtitle still shows the prompt.
+        }
+        setCallPrompt(null);
+        if (activeRef.current && !mutedRef.current) beginListeningRef.current();
+    }, []);
+
+    const handleNoSpeech = useCallback(() => {
+        listenGuardRef.current = false;
+        if (!activeRef.current || mutedRef.current) return;
+        noSpeechCountRef.current += 1;
+        const action = nextNoSpeechAction(noSpeechCountRef.current);
+        if (action === 'end') {
+            void handleEndCallRef.current();
+            return;
+        }
+        if (action === 'prompt') {
+            void playStillTherePrompt();
+            return;
+        }
+        beginListeningRef.current();
+    }, [playStillTherePrompt]);
 
     // ── The auto-loop ────────────────────────────────────────────────────────
     const beginListening = useCallback(() => {
@@ -255,30 +302,16 @@ export default function SolonCall() {
         // permission denial or a recorder hiccup stranded the screen until the
         // user ended the call themselves.)
         void startListening({
-            onLevel: (db) => setLevel(db),
+            onLevel: (db) => {
+                if (!bgPausedRef.current) setLevel(db);
+            },
             onSilence: (uri, durationMs) => {
                 listenGuardRef.current = false;
                 if (!activeRef.current) return;
                 noSpeechCountRef.current = 0;
                 void processTurnRef.current(uri, durationMs);
             },
-            onNoSpeech: () => {
-                listenGuardRef.current = false;
-                if (!activeRef.current || mutedRef.current) return;
-                noSpeechCountRef.current += 1;
-                if (noSpeechCountRef.current >= 4) {
-                    void hangUpFatal('Call ended — no response.');
-                    return;
-                }
-                if (noSpeechCountRef.current === 3) {
-                    void speakTextRef.current(
-                        getVoiceString('stillThere', languageRef.current),
-                        { isPrompt: true, resumeListeningOnEnd: true },
-                    );
-                    return;
-                }
-                beginListeningRef.current();
-            },
+            onNoSpeech: handleNoSpeech,
             onError: (err) => {
                 listenGuardRef.current = false;
                 void handleTurnError(err, () => beginListeningRef.current());
@@ -287,7 +320,7 @@ export default function SolonCall() {
             listenGuardRef.current = false;
             void handleTurnError(err, () => beginListeningRef.current());
         });
-    }, [handleTurnError, hangUpFatal]);
+    }, [handleTurnError, handleNoSpeech]);
 
     const clearFillerTimer = useCallback(() => {
         if (fillerTimerRef.current) {
@@ -308,6 +341,16 @@ export default function SolonCall() {
 
     // Speak any TTS text (reply, greeting, filler, still-there). Shared playback
     // path so interrupt handling and audio session setup stay consistent.
+    //
+    // The audio session is set to PlayAndRecord ONCE here, BEFORE playback, and
+    // kept constant for the whole turn (playVoiceTts gets keepRecordingMode so it
+    // never flips it): the clip actually finishes → didJustFinish → playback-end
+    // → re-listen fires. There is NO speak-to-interrupt detector (expo-av has no
+    // AEC — the mic would hear Solon and self-trigger); the user cuts in by
+    // tapping the orb, which stops playback → playback-end → a fresh listen.
+    // NOTE: we deliberately do NOT bail on mutedRef here. Mute is mic-only —
+    // Solon should still speak his reply through a mute (you just won't be
+    // recorded). The playback-end re-listen won't grab the mic while muted.
     const speakText = useCallback(async (rawText: string, opts: SpeakTextOpts = {}) => {
         if (!activeRef.current) return;
 
@@ -328,14 +371,12 @@ export default function SolonCall() {
         if (!activeRef.current) return;
 
         clearPlaybackEndSub();
-        bargeInArmedRef.current = false;
         let ended = false;
         const onEnd = () => {
             if (ended) return;
             ended = true;
             clearPlaybackEndSub();
-            bargeInArmedRef.current = false;
-            void stopBargeInListen()
+            void cancelListening()
                 .catch(() => {})
                 .finally(() => {
                     if (!activeRef.current) return;
@@ -371,8 +412,10 @@ export default function SolonCall() {
             );
         } catch (err) {
             clearPlaybackEndSub();
-            bargeInArmedRef.current = false;
-            await stopBargeInListen().catch(() => {});
+            await cancelListening().catch(() => {});
+            // Muted: we won't retry/re-listen now (unmute recovers), so drop to a
+            // muted-idle — otherwise state stays 'speaking' and the orb keeps
+            // pretending Solon is talking while he's silent and the mic is off.
             if (mutedRef.current) {
                 if (activeRef.current) setState('listening');
                 return;
@@ -384,7 +427,7 @@ export default function SolonCall() {
             }
             const e = classifyVoiceError(err);
             if (e.fatal) {
-                await hangUpFatal(e.message);
+                await hangUpFatal(e.message, e.kind);
                 return;
             }
             consecutiveErrorsRef.current += 1;
@@ -427,9 +470,7 @@ export default function SolonCall() {
     // re-record, no second STT commit); an STT failure re-listens.
     const processTurn = useCallback(async (uri: string, durationMs: number) => {
         if (!activeRef.current) return;
-        // A turn may be kicked off by a barge-in interrupt; make sure no stray
-        // barge-in recorder is still live before we transcribe.
-        await disarmBargeIn();
+        await cancelListening();
         clearPlaybackEndSub();
         clearRetryTimer();
         setState('processing');
@@ -468,6 +509,7 @@ export default function SolonCall() {
             beginListeningRef.current();
             return;
         }
+        noSpeechCountRef.current = 0;
         pendingTranscriptRef.current = transcript;
         noSpeechCountRef.current = 0;
 
@@ -511,11 +553,23 @@ export default function SolonCall() {
             }
         };
         await runBrain();
-    }, [clearFillerTimer, clearPlaybackEndSub, clearRetryTimer, disarmBargeIn, speakTurn, handleTurnError, waitForPlaybackEnd]);
+    }, [clearFillerTimer, clearPlaybackEndSub, clearRetryTimer, speakTurn, handleTurnError, waitForPlaybackEnd]);
 
     // Keep the refs pointed at the latest callbacks.
     useEffect(() => { beginListeningRef.current = beginListening; }, [beginListening]);
     useEffect(() => { processTurnRef.current = processTurn; }, [processTurn]);
+    useEffect(() => { stateRef.current = state; }, [state]);
+
+    const pauseForBackground = useCallback(async () => {
+        bgPausedRef.current = true;
+        bgResumeListeningRef.current = stateRef.current === 'listening' && !mutedRef.current;
+        if (stateRef.current === 'listening') {
+            listenGuardRef.current = false;
+            clearRetryTimer();
+            pendingTranscriptRef.current = null;
+            await cancelListening().catch(() => {});
+        }
+    }, [clearRetryTimer]);
 
     // ── Mount: start listening NOW, build the finance context in parallel ────
     useEffect(() => {
@@ -526,7 +580,7 @@ export default function SolonCall() {
         // reaching the voice agent as an activation moment (it's the headline
         // differentiator); no-ops if the user already activated elsewhere.
         callStartRef.current = Date.now();
-        Analytics.solonCallStarted();
+        Analytics.solonCallStarted({ is_free_call: isFreeCall });
         void markActivatedOnce('solon_call');
         // Activation just fired — redeem any pending referral so the reward is
         // credited on activation, not install (growth plan #6).
@@ -568,7 +622,6 @@ export default function SolonCall() {
         return () => {
             activeRef.current = false;
             listenGuardRef.current = false;
-            bargeInArmedRef.current = false;
             if (retryTimerRef.current) {
                 clearTimeout(retryTimerRef.current);
                 retryTimerRef.current = null;
@@ -591,9 +644,42 @@ export default function SolonCall() {
                 turns: turnCountRef.current,
                 error_count: errorCountRef.current,
                 end_reason: endReasonRef.current,
+                is_free_call: isFreeCall,
             });
         };
-    }, []);
+    }, [isFreeCall]);
+
+    // AppState: cancel in-flight listen while backgrounded; resume on return;
+    // end gracefully after 3+ minutes away (with free-call paywall when applicable).
+    useEffect(() => {
+        const sub = AppState.addEventListener('change', (nextState) => {
+            if (nextState === 'background' || nextState === 'inactive') {
+                if (bgAtRef.current == null) bgAtRef.current = Date.now();
+                void pauseForBackground();
+                return;
+            }
+            if (nextState !== 'active') return;
+
+            bgPausedRef.current = false;
+            const bgMs = bgAtRef.current != null ? Date.now() - bgAtRef.current : 0;
+            bgAtRef.current = null;
+            if (!activeRef.current) return;
+
+            if (bgMs > BACKGROUND_END_MS) {
+                void handleEndCallRef.current();
+                return;
+            }
+
+            const shouldResume = bgResumeListeningRef.current
+                && !mutedRef.current
+                && stateRef.current !== 'speaking'
+                && stateRef.current !== 'processing'
+                && !isVoicePlaybackActive();
+            bgResumeListeningRef.current = false;
+            if (shouldResume) beginListeningRef.current();
+        });
+        return () => sub.remove();
+    }, [pauseForBackground]);
 
     // Haptic cue on GENUINE turn boundaries only (mapStateToHaptic filters out
     // silent re-listen loops and error-retries): a soft tap when it's your turn,
@@ -611,12 +697,12 @@ export default function SolonCall() {
     // turn it is without seeing the orb.
     useEffect(() => {
         const label = muted
-            ? 'Muted'
-            : state === 'listening' ? 'Listening. Go ahead.'
-            : state === 'processing' ? 'Thinking.'
-            : state === 'speaking' ? 'Solon is speaking.'
-            : state === 'connecting' ? 'Connecting.'
-            : state === 'error' ? 'Connection issue.'
+            ? translateUiString('Muted')
+            : state === 'listening' ? translateUiString('Listening. Go ahead.')
+            : state === 'processing' ? translateUiString('Thinking.')
+            : state === 'speaking' ? translateUiString('Solon is speaking.')
+            : state === 'connecting' ? translateUiString('Connecting.')
+            : state === 'error' ? translateUiString('Connection issue')
             : '';
         if (label) AccessibilityInfo.announceForAccessibility(label);
     }, [state, muted]);
@@ -672,6 +758,8 @@ export default function SolonCall() {
     }, [isFreeCall]);
 
     const handleEndCall = useCallback(async () => {
+        if (endingRef.current) return;
+        endingRef.current = true;
         activeRef.current = false;
         endReasonRef.current = 'user';
         clearRetryTimer();
@@ -681,8 +769,22 @@ export default function SolonCall() {
         // If the warm value-moment paywall is shown, defer navigation until it's
         // dismissed (its onClose / onSubscribe call router.back()).
         if (await maybeShowSolonValuePaywall()) return;
+        allowExitRef.current = true;
         router.back();
     }, [clearPlaybackEndSub, clearRetryTimer, maybeShowSolonValuePaywall]);
+
+    useEffect(() => { handleEndCallRef.current = handleEndCall; }, [handleEndCall]);
+    useEffect(() => { maybeShowSolonValuePaywallRef.current = maybeShowSolonValuePaywall; }, [maybeShowSolonValuePaywall]);
+
+    // Swipe-down modal dismiss runs the same end-of-call paywall path as End call.
+    useEffect(() => {
+        const unsub = navigation.addListener('beforeRemove', (e) => {
+            if (allowExitRef.current) return;
+            e.preventDefault();
+            void handleEndCallRef.current();
+        });
+        return unsub;
+    }, [navigation]);
 
     // Mute is MIC-ONLY — like muting yourself on a phone call. It silences your
     // microphone (stops the foreground listen + the barge-in mic detector) but
@@ -711,10 +813,9 @@ export default function SolonCall() {
             // an in-flight turn so unmute starts fresh (the brain retry, if any,
             // was just cancelled by clearRetryTimer).
             pendingTranscriptRef.current = null;
-            await disarmBargeIn();
             await cancelListening();
         }
-    }, [state, clearRetryTimer, disarmBargeIn]);
+    }, [state, clearRetryTimer]);
 
     // Speakerphone toggle. iOS routing is category-driven and the session must
     // stay constant for a whole clip (flipping it mid-playback interrupts the
@@ -737,18 +838,14 @@ export default function SolonCall() {
     }, [state]);
 
     // RELIABLE tap-to-interrupt: tapping the orb while Solon is speaking always
-    // cuts him off, even if VAD barge-in is flaky (echo, quiet mic, Simulator).
-    // We disarm the barge-in recorder FIRST (so it can't also fire onSpeech and
-    // race a second turn — and so its bargeInArmedRef flag is cleared), then stop
-    // playback. stopVoicePlayback fires playback-end, and because barge-in is now
-    // disarmed that listener re-listens with a FRESH full recorder — giving the
-    // user a clean turn to speak.
+    // cuts him off. stopVoicePlayback fires playback-end, and the listener
+    // starts a fresh foreground listen — giving the user a clean turn to speak.
     const handleTapInterrupt = useCallback(async () => {
         if (state !== 'speaking' || mutedRef.current || !activeRef.current) return;
         await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-        await disarmBargeIn();
+        await cancelListening().catch(() => {});
         await stopVoicePlayback().catch(() => {});
-    }, [state, disarmBargeIn]);
+    }, [state]);
 
     // ── Visual mapping ───────────────────────────────────────────────────────
     // `speaking` takes precedence over `muted`: mute is mic-only, so while Solon
@@ -756,18 +853,54 @@ export default function SolonCall() {
     const stateInfo = (() => {
         if (state === 'speaking') {
             return {
-                label: 'Speaking…',
+                label: translateUiString('Speaking…'),
                 color: '#3B82F6',
-                subtitle: muted ? 'Mic muted — tap the mic to reply' : 'Tap the orb to cut in',
+                subtitle: callPrompt
+                    ?? (muted
+                        ? translateUiString('Mic muted — tap the mic to reply')
+                        : translateUiString('Tap the orb to cut in')),
             };
         }
-        if (muted) return { label: 'Muted', color: '#6B7280', subtitle: 'Tap the mic to talk' };
+        if (muted) {
+            return {
+                label: translateUiString('Muted'),
+                color: '#6B7280',
+                subtitle: translateUiString('Tap the mic to talk'),
+            };
+        }
         switch (state) {
-            case 'listening':  return { label: 'Listening…', color: '#10B981', subtitle: 'Speak — tap Send when done' };
-            case 'processing': return { label: 'Thinking…', color: '#F59E0B', subtitle: 'Checking your finances' };
-            case 'error':      return { label: 'Connection issue', color: '#EF4444', subtitle: errorMessage ?? 'Retrying…' };
-            case 'connecting': return { label: 'Connecting…', color: '#6B7280', subtitle: 'Getting your finances ready…' };
-            default:           return { label: 'Connecting…', color: '#6B7280', subtitle: 'Getting your finances ready…' };
+            case 'listening':
+                return {
+                    label: translateUiString('Listening…'),
+                    color: '#10B981',
+                    subtitle: callPrompt ?? translateUiString('Speak — tap Send when done'),
+                };
+            case 'processing':
+                return {
+                    label: translateUiString('Thinking…'),
+                    color: '#F59E0B',
+                    subtitle: translateUiString('Checking your finances'),
+                };
+            case 'error':
+                return {
+                    label: translateUiString('Connection issue'),
+                    color: '#EF4444',
+                    subtitle: translateUiString(
+                        normalizeVoiceErrorSubtitle(errorMessage),
+                    ),
+                };
+            case 'connecting':
+                return {
+                    label: translateUiString('Connecting…'),
+                    color: '#6B7280',
+                    subtitle: translateUiString('Getting your finances ready…'),
+                };
+            default:
+                return {
+                    label: translateUiString('Connecting…'),
+                    color: '#6B7280',
+                    subtitle: translateUiString('Getting your finances ready…'),
+                };
         }
     })();
 
@@ -808,8 +941,8 @@ export default function SolonCall() {
                     style={styles.orbPressable}
                     accessibilityRole="button"
                     accessibilityState={{ disabled: state !== 'speaking' || muted }}
-                    accessibilityLabel="Interrupt Solon"
-                    accessibilityHint="Stops Solon talking so you can speak"
+                    accessibilityLabel={translateUiString('Interrupt Solon')}
+                    accessibilityHint={translateUiString('Stops Solon talking so you can speak')}
                 >
                     <ParticleOrb
                         state={muted && state !== 'speaking' ? 'idle' : state}
@@ -883,7 +1016,7 @@ export default function SolonCall() {
                         disabled={connecting}
                         style={[styles.smallButton, muted && styles.smallButtonActive, connecting && styles.smallButtonDisabled]}
                         accessibilityRole="button"
-                        accessibilityLabel={muted ? 'Unmute mic' : 'Mute mic'}
+                        accessibilityLabel={muted ? translateUiString('Unmute mic') : translateUiString('Mute mic')}
                     >
                         {muted
                             ? <MicOff size={22} color="#fff" />
@@ -899,8 +1032,8 @@ export default function SolonCall() {
                         style={[styles.smallButton, speakerOn && styles.smallButtonSpeakerOn, connecting && styles.smallButtonDisabled]}
                         accessibilityRole="button"
                         accessibilityState={{ selected: speakerOn }}
-                        accessibilityLabel={speakerOn ? 'Speaker on' : 'Speaker off'}
-                        accessibilityHint="Plays Solon through the loudspeaker"
+                        accessibilityLabel={speakerOn ? translateUiString('Speaker on') : translateUiString('Speaker off')}
+                        accessibilityHint={translateUiString('Plays Solon through the loudspeaker')}
                     >
                         <Volume2 size={22} color="#fff" />
                     </Pressable>
@@ -912,7 +1045,7 @@ export default function SolonCall() {
                         onPress={handleEndCall}
                         style={styles.endCallButton}
                         accessibilityRole="button"
-                        accessibilityLabel="End call"
+                        accessibilityLabel={translateUiString('End call')}
                     >
                         <PhoneOff size={28} color="#fff" />
                     </Pressable>
@@ -929,7 +1062,7 @@ export default function SolonCall() {
                             (state !== 'listening' || muted) && styles.smallButtonDisabled,
                         ]}
                         accessibilityRole="button"
-                        accessibilityLabel="Send now"
+                        accessibilityLabel={translateUiString('Send now')}
                     >
                         <Send size={20} color="#fff" />
                     </Pressable>
@@ -943,7 +1076,7 @@ export default function SolonCall() {
                 visible={valuePaywallVisible}
                 trigger="value_moment"
                 variant="warm"
-                onClose={() => { setValuePaywallVisible(false); router.back(); }}
+                onClose={() => { setValuePaywallVisible(false); allowExitRef.current = true; router.back(); }}
             />
         </View>
     );

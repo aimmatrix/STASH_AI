@@ -35,23 +35,32 @@ function tx(overrides: Partial<WeeklyTxRow> & { amount: number }): WeeklyTxRow {
 // ─── startOfWeek ─────────────────────────────────────────────────────────────
 
 describe('startOfWeek', () => {
-    it('returns the most recent Sunday at local midnight', () => {
-        // 2026-06-10 is a Wednesday
+    it('returns the most recent Monday at local midnight', () => {
+        // 2026-06-10 is a Wednesday; the Monday of that week is Jun 8.
+        // Monday-based (delegates to lib/budgetPeriod.getWeekWindow) so the
+        // recap modal and push agree with the Weekly Budgets card.
         const wed = new Date(2026, 5, 10, 15, 30, 0);
         const sow = startOfWeek(wed);
-        expect(sow.getDay()).toBe(0); // Sunday
-        expect(sow.getDate()).toBe(7); // Sun Jun 7
+        expect(sow.getDay()).toBe(1); // Monday
+        expect(sow.getDate()).toBe(8); // Mon Jun 8
         expect(sow.getHours()).toBe(0);
         expect(sow.getMinutes()).toBe(0);
         expect(sow.getSeconds()).toBe(0);
     });
 
-    it('returns the same day when called on a Sunday', () => {
-        const sun = new Date(2026, 5, 7, 8, 0, 0); // Sun Jun 7
-        const sow = startOfWeek(sun);
-        expect(sow.getDay()).toBe(0);
-        expect(sow.getDate()).toBe(7);
+    it('returns the same day when called on a Monday', () => {
+        const mon = new Date(2026, 5, 8, 8, 0, 0); // Mon Jun 8
+        const sow = startOfWeek(mon);
+        expect(sow.getDay()).toBe(1);
+        expect(sow.getDate()).toBe(8);
         expect(sow.getHours()).toBe(0);
+    });
+
+    it('rolls a Sunday back to the preceding Monday (Sunday is week-end, not week-start)', () => {
+        const sun = new Date(2026, 5, 7, 8, 0, 0); // Sun Jun 7 — last day of the Jun 1 week
+        const sow = startOfWeek(sun);
+        expect(sow.getDay()).toBe(1);
+        expect(sow.getDate()).toBe(1); // Mon Jun 1
     });
 });
 

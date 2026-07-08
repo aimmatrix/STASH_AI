@@ -4,10 +4,14 @@ import React from 'react';
 import { StyleSheet, View } from 'react-native';
 import { OnboardingFlow } from '../../components/onboarding/OnboardingFlow';
 import { useAuth } from '../../context/AuthContext';
+import { useCurrency } from '../../context/CurrencyContext';
+import { Analytics } from '../../lib/analytics';
 import { markWelcomeTourPending } from '../../lib/featureTour';
 import { takePendingOnboardingInviteRoute } from '../../lib/inviteRedeem';
 import { markWhatsNewSeen } from '../../lib/whatsNew';
 import { translateUiString } from '../../lib/i18n/translationStore';
+import { supabase } from '../../lib/supabase';
+import { seedSampleSubscriptions } from '../../lib/onboardingSeed';
 
 // Set by OnboardingFlow when the user taps "Ask Atlas about my plan" on the
 // budget reveal (growth plan #2). Read once here to bridge straight into chat.
@@ -16,6 +20,7 @@ const ASK_ATLAS_FLAG = '@stashai:onboarding_ask_atlas';
 const OnboardingScreen = () => {
     const router = useRouter();
     const { setHasCompletedOnboarding } = useAuth();
+    const { currencySymbol } = useCurrency();
 
     const handleComplete = () => {
         // Arm the welcome variant of the dashboard feature tour. Fire-and-forget:
@@ -32,22 +37,30 @@ const OnboardingScreen = () => {
         void (async () => {
             // A hand-entered goal/split invite code (OnboardingFlow stashed it)
             // routes the new user straight into the join/accept screen. It takes
-            // priority over the Atlas budget handoff so they don't lose the
-            // invite they came for.
+            // priority over the Atlas handoff so they don't lose the invite they
+            // came for.
             let inviteRoute: string | null = null;
             try { inviteRoute = await takePendingOnboardingInviteRoute(); } catch { /* noop */ }
 
-            let askAtlas = false;
+            // Seed clearly-flagged sample subscriptions so the billing calendar
+            // isn't empty on day one and Atlas is aware of some recurring costs.
+            // Balance-safe (subscriptions have no balance trigger) and auto-removed
+            // on first real activity. Best-effort, fire-and-forget.
+            try {
+                const { data: { user } } = await supabase.auth.getUser();
+                if (user) void seedSampleSubscriptions(user.id);
+            } catch { /* best-effort */ }
+
+            // Did the user explicitly tap "Ask Atlas about my plan" on the budget
+            // reveal? Read+clear the flag either way — every non-invite user now
+            // lands in Atlas regardless; the flag only distinguishes the opt-in
+            // cohort from the auto-routed one for activation analytics.
+            let optedInToAtlas = false;
             try {
                 const flag = await AsyncStorage.getItem(ASK_ATLAS_FLAG);
                 if (flag === '1') {
-                    askAtlas = true;
+                    optedInToAtlas = true;
                     await AsyncStorage.removeItem(ASK_ATLAS_FLAG);
-                    // Suppress this week's auto weekly-recap so it doesn't pop
-                    // behind the screen we're about to open.
-                    const d = new Date();
-                    d.setDate(d.getDate() - d.getDay());
-                    await AsyncStorage.setItem('weekly_recap_shown_week', d.toISOString().slice(0, 10));
                 }
             } catch { /* best-effort */ }
 
@@ -56,12 +69,55 @@ const OnboardingScreen = () => {
 
             if (inviteRoute) {
                 router.push(inviteRoute as never);
-            } else if (askAtlas) {
-                const seed = translateUiString(
-                    'I just set up my budget — what is the single smartest move to hit my goal faster?'
-                );
-                router.push(`/assistant/atlas?ask=${encodeURIComponent(seed)}`);
+                return;
             }
+
+            // Activation aha: drop EVERY new user straight into a seeded Atlas
+            // conversation instead of the dashboard. Reaching the AI is the
+            // activation moment, and gating it behind an opt-in tap left
+            // session-1 activation at ~8% (P0 fix 2026-06-28). The budget seed
+            // fits all users — onboarding builds a budget for everyone.
+            // Suppress this week's auto weekly-recap so it doesn't pop behind the
+            // chat we're about to open.
+            try {
+                const d = new Date();
+                d.setDate(d.getDate() - d.getDay());
+                await AsyncStorage.setItem('weekly_recap_shown_week', d.toISOString().slice(0, 10));
+            } catch { /* best-effort */ }
+
+            // The opt-in tap already fired onboarding_ask_atlas in the flow; tag
+            // the auto-routed cohort so the existing autostart→atlas_message_sent
+            // funnel keeps its denominator.
+            if (!optedInToAtlas) {
+                try { Analytics.onboardingAtlasAutostart(); } catch { /* best-effort */ }
+            }
+            // Every new user now gets the affordability seed (below); tag it
+            // distinctly so the autostart→affordability_check aha funnel is
+            // measurable on its own.
+            try { Analytics.onboardingAffordabilityAutostart(); } catch { /* best-effort */ }
+
+            // PMF activation fix 2026-06-29: seed the AFFORDABILITY aha — the
+            // anti-impulse wedge — rather than a generic budget question. A
+            // concrete priced "can I afford X?" deterministically triggers the
+            // affordability path (gemini-proxy Rule 5), so a new user's very
+            // first moment is the differentiated verdict (Red/Amber/Green, tied
+            // to their real balance + payday) plus a save-plan and cheaper
+            // "Green" alternatives — not a plain text reply. The verdict reads
+            // the user's real money; the alternatives come from the item query,
+            // so this lands even before any spending history exists.
+            const seedText = translateUiString(
+                'Can I afford a £129 pair of trainers this weekend?'
+            );
+            // Swap the cosmetic £ for the user's own currency symbol so a non-GBP
+            // user's very first affordability moment doesn't show £ against their
+            // own-currency balance/verdict. The price number is what the engine
+            // parses; the symbol is display only. (Latin-script translations embed
+            // a literal £, so this swaps cleanly; the verdict currency itself comes
+            // from the user's profile, not this string.)
+            const seed = currencySymbol && currencySymbol !== '£'
+                ? seedText.replace('£', currencySymbol)
+                : seedText;
+            router.push(`/assistant/atlas?ask=${encodeURIComponent(seed)}`);
         })();
     };
 

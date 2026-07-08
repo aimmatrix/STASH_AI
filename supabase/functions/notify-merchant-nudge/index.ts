@@ -216,6 +216,9 @@ interface EligibleUser {
     user_id: string;
     language: string | null;
     currency_symbol: string | null;
+    /** Per-category "Don't show these again" opt-outs, mirrored from the
+     *  in-app card via profiles.merchant_nudge_opt_out (lib/merchantNudgeState). */
+    category_opt_out: string[];
 }
 
 async function fetchEligibleUsers(serviceClient: SupabaseClient, now: Date): Promise<EligibleUser[]> {
@@ -259,21 +262,31 @@ async function fetchEligibleUsers(serviceClient: SupabaseClient, now: Date): Pro
         console.log(`[notify-merchant-nudge] eligible set capped ${eligibleIds.length} → ${MAX_USERS_PER_RUN}`);
     }
 
-    // 4. Fetch language + currency_symbol from profiles (batched in one query)
+    // 4. Fetch language + currency_symbol + per-category opt-outs from profiles
+    //    (batched in one query)
     const { data: profileRows, error: profErr } = await serviceClient
         .from('profiles')
-        .select('id, language, currency_symbol')
+        .select('id, language, currency_symbol, merchant_nudge_opt_out')
         .in('id', cappedIds);
     if (profErr) throw new Error(`profiles fetch failed: ${profErr.message}`);
 
-    const profileMap = new Map<string, { language: string | null; currency_symbol: string | null }>();
-    for (const p of (profileRows ?? []) as { id: string; language: string | null; currency_symbol: string | null }[]) {
-        profileMap.set(p.id, { language: p.language, currency_symbol: p.currency_symbol });
+    const profileMap = new Map<string, { language: string | null; currency_symbol: string | null; category_opt_out: string[] }>();
+    for (const p of (profileRows ?? []) as { id: string; language: string | null; currency_symbol: string | null; merchant_nudge_opt_out: string[] | null }[]) {
+        profileMap.set(p.id, {
+            language: p.language,
+            currency_symbol: p.currency_symbol,
+            category_opt_out: Array.isArray(p.merchant_nudge_opt_out) ? p.merchant_nudge_opt_out : [],
+        });
     }
 
     return cappedIds.map((uid) => {
         const p = profileMap.get(uid);
-        return { user_id: uid, language: p?.language ?? null, currency_symbol: p?.currency_symbol ?? null };
+        return {
+            user_id: uid,
+            language: p?.language ?? null,
+            currency_symbol: p?.currency_symbol ?? null,
+            category_opt_out: p?.category_opt_out ?? [],
+        };
     });
 }
 
@@ -383,6 +396,15 @@ async function runMerchantNudgeJob(serviceClient: SupabaseClient): Promise<RunSu
         // Step 3: Compute top nudge (deterministic — same logic as client lib)
         const nudge = findTopMerchantNudge(txns, now);
         if (!nudge) {
+            summary.skipped += 1;
+            continue;
+        }
+
+        // Step 3b: honor the in-app "Don't show these again" per-category
+        // opt-out (profiles.merchant_nudge_opt_out — same group label the
+        // client card writes). Case-insensitive to be safe across versions.
+        const nudgeCategoryLc = nudge.category.trim().toLowerCase();
+        if (user.category_opt_out.some((c) => c.trim().toLowerCase() === nudgeCategoryLc)) {
             summary.skipped += 1;
             continue;
         }

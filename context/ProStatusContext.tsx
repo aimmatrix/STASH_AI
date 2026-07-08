@@ -11,7 +11,7 @@
 //   upsell is consistent everywhere. A single <ProPaywallModal> is mounted here.
 // - refreshProStatus(): re-read entitlement (e.g. after a purchase).
 
-import React, { createContext, useCallback, useContext, useMemo, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { useSubscription } from '../hooks/useSubscription';
 import { ProPaywallModal } from '../components/ProPaywallModal';
 
@@ -29,20 +29,38 @@ const ProStatusContext = createContext<ProStatusValue>({
   refreshProStatus: () => {},
 });
 
+let globalOpenPaywall: ((featureKey?: string) => void) | null = null;
+
+export function openGlobalPaywall(featureKey?: string): boolean {
+  if (!globalOpenPaywall) return false;
+  globalOpenPaywall(featureKey);
+  return true;
+}
+
 export function ProStatusProvider({ children }: { children: React.ReactNode }) {
   const { isPro, refresh } = useSubscription();
   const [paywallVisible, setPaywallVisible] = useState(false);
+  const [paywallTrigger, setPaywallTrigger] = useState<string | undefined>(undefined);
 
-  const openPaywall = useCallback((_featureKey?: string) => {
+  const openPaywall = useCallback((featureKey?: string) => {
+    setPaywallTrigger(featureKey);
     setPaywallVisible(true);
   }, []);
 
   const closePaywall = useCallback(() => {
     setPaywallVisible(false);
+    setPaywallTrigger(undefined);
     // Re-check entitlement on close so a fresh purchase updates badges/gates
     // immediately instead of waiting for the next app-foreground refresh.
     void refresh();
   }, [refresh]);
+
+  useEffect(() => {
+    globalOpenPaywall = openPaywall;
+    return () => {
+      if (globalOpenPaywall === openPaywall) globalOpenPaywall = null;
+    };
+  }, [openPaywall]);
 
   const refreshProStatus = useCallback(() => {
     void refresh();
@@ -56,7 +74,7 @@ export function ProStatusProvider({ children }: { children: React.ReactNode }) {
   return (
     <ProStatusContext.Provider value={value}>
       {children}
-      <ProPaywallModal visible={paywallVisible} onClose={closePaywall} />
+      <ProPaywallModal visible={paywallVisible} onClose={closePaywall} trigger={paywallTrigger} />
     </ProStatusContext.Provider>
   );
 }

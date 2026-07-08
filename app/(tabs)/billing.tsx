@@ -411,6 +411,9 @@ export default function BillingCalendar() {
                                             <View style={styles.detailInfo}>
                                                 <Text style={styles.detailName}>{sub.merchant}</Text>
                                                 <Text style={styles.detailSub}>{sub.category || 'Subscription'} · {sub.cycle}</Text>
+                                                {sub.is_sample ? (
+                                                    <Text style={{ fontSize: 11, fontWeight: '700', color: '#F59E0B', marginTop: 2 }}>Sample</Text>
+                                                ) : null}
                                             </View>
                                             <Text style={[styles.detailAmount, { color: '#EF4444' }]}>
                                                 -{formatMoney(Number(sub.amount), currencyCode as CurrencyCode)}

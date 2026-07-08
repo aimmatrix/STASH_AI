@@ -1083,7 +1083,7 @@ export default function Profile() {
                                     onPress={() => setPayFrequency(freq.value)}
                                     accessible={true}
                                     accessibilityRole="button"
-                                    accessibilityLabel={`Set pay frequency to ${freq.label}`}
+                                    accessibilityLabel={`${translateUiString('Set pay frequency to')} ${freq.label}`}
                                 >
                                     <Text style={[
                                         styles.frequencyBtnText,
@@ -1528,7 +1528,7 @@ export default function Profile() {
                                                 disabled={cardPrefsLoading}
                                                 accessibilityRole="button"
                                                 accessibilityState={{ selected }}
-                                                accessibilityLabel={`${value} percent utilization`}
+                                                accessibilityLabel={`${value} ${translateUiString('percent utilization')}`}
                                             >
                                                 <Text
                                                     style={[
@@ -1602,7 +1602,7 @@ export default function Profile() {
                                                 disabled={cardPrefsLoading}
                                                 accessibilityRole="button"
                                                 accessibilityState={{ selected }}
-                                                accessibilityLabel={`Plus ${value} percent price increase threshold`}
+                                                accessibilityLabel={`${translateUiString('Plus')} ${value} ${translateUiString('percent price increase threshold')}`}
                                             >
                                                 <Text
                                                     style={[
@@ -1717,6 +1717,22 @@ export default function Profile() {
                             <Text style={styles.siriShortcutTitle}>Split Bills</Text>
                             <Text style={styles.siriShortcutHint}>
                                 Split a dinner, rent, or trip across friends. Pay via bank transfer or mark cash.
+                            </Text>
+                        </View>
+                    </Pressable>
+
+                    <Pressable
+                        style={styles.siriShortcutCard}
+                        onPress={() => router.push('/payment-methods' as any)}
+                        accessible={true}
+                        accessibilityRole="button"
+                        accessibilityLabel="How people pay you back"
+                    >
+                        <Text style={styles.siriShortcutEmoji}>💳</Text>
+                        <View style={{ flex: 1 }}>
+                            <Text style={styles.siriShortcutTitle}>How people pay you</Text>
+                            <Text style={styles.siriShortcutHint}>
+                                Save your PayPal, Monzo, Revolut, Wise, Cash App or bank details so split-bill friends can settle up in one tap.
                             </Text>
                         </View>
                     </Pressable>
@@ -1844,7 +1860,7 @@ export default function Profile() {
                             onPress={() => router.push('/region-tax')}
                             accessible={true}
                             accessibilityRole="button"
-                            accessibilityLabel={`Open ${taxJurisdiction.model.name} tax calculator`}
+                            accessibilityLabel={`${translateUiString('Open')} ${taxJurisdiction.model.name} ${translateUiString('tax calculator')}`}
                         >
                             <Text style={styles.siriShortcutEmoji}>{taxJurisdiction.model.flag}</Text>
                             <View style={{ flex: 1 }}>
@@ -2137,8 +2153,9 @@ export default function Profile() {
                     >
                         <View style={styles.modalContent}>
                             <Text style={styles.modalTitle}>{t('select_language')}</Text>
+                            {/* RTL languages hidden until the dedicated RTL layout pass ships. */}
                             <FlatList
-                                data={LANGUAGES}
+                                data={LANGUAGES.filter((l) => !l.rtl)}
                                 keyExtractor={(item) => item.code}
                                 renderItem={({ item }) => (
                                     <Pressable

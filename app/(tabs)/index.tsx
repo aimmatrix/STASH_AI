@@ -43,6 +43,8 @@ import SwipeQueue from '../../components/SwipeQueue';
 import { dashboardTutorialSeenKey } from '../../components/DashboardTutorial';
 import { FirstRunTutorial } from '../../components/FirstRunTutorial';
 import { FirstWinsCard } from '../../components/FirstWinsCard';
+import { SolonCallCard } from '../../components/SolonCallCard';
+import { PmfSurveyModal, type PmfSurveyResult } from '../../components/PmfSurveyModal';
 import { CoachMarks, type CoachStep } from '../../components/CoachMarks';
 import { translateUiString } from '../../lib/i18n/translationStore';
 import { buildWhatsNew208Slides, buildWhatsNewSlides, FeatureTourModal, type FeatureTourCloseReason, type TourSlide } from '../../components/FeatureTourModal';
@@ -78,7 +80,9 @@ import {
 } from '../../lib/notificationService';
 import { scheduleAllSubscriptionReminders } from '../../lib/subscriptionNotifications';
 import { scheduleAllObligationReminders } from '../../lib/obligationNotifications';
-import { getSubscriptionStatus, ensureStashProSync } from '../../lib/subscription';
+import { getSubscriptionStatus, ensureStashProSync, canUseSolonCall } from '../../lib/subscription';
+import { shouldShowPmfSurvey, recordPmfResponse, dismissPmfSurvey } from '../../lib/pmfSurvey';
+import { clearSampleSubscriptionsIfReal } from '../../lib/onboardingSeed';
 import { getShakeEnabled, setShakeEnabled, hasShownShakePrompt, markShakePromptShown } from '../../lib/shakePrefs';
 import { useNetwork } from '../../context/NetworkContext';
 import { posthog } from '../../lib/posthog';
@@ -91,7 +95,7 @@ import { markTourSeen, resolvePendingTour, type FeatureTourMode } from '../../li
 import { isSolonFreeCallEligible } from '../../lib/solonFreeCall';
 import { currentAppVersion, isWhatsNewDue, markWhatsNewSeen } from '../../lib/whatsNew';
 import { formatBalance, syncBankConnections } from '../../lib/banking/trueLayer';
-import { clearImportHistoryOpenRequest, subscribeToImportHistoryRequests } from '../../lib/dashboardEvents';
+import { clearImportHistoryOpenRequest, subscribeToImportHistoryRequests, clearBudgetModalOpenRequest, subscribeBudgetModalOpen } from '../../lib/dashboardEvents';
 import { getCachedTile, setCachedTile } from '../../lib/tileCache';
 
 interface CardAlert {
@@ -271,6 +275,7 @@ export default function DashboardScreen() {
   const debtSheetRef = useRef<BottomSheet>(null);
   const [solonImpulseVisible, setSolonImpulseVisible] = useState(false);
   const aiWhisperRef = useRef<AIWhisperRef>(null);
+  const router = useRouter();
 
   // Guided coach-mark walkthrough — spotlights the real Safe-to-Spend ring,
   // AI Whisper, and + button after the hero. Refs are measured live by CoachMarks.
@@ -312,23 +317,27 @@ export default function DashboardScreen() {
         router.push(`/assistant/atlas?ask=${encodeURIComponent(translateUiString(chip))}` as Href);
       },
     },
-  ], []);
+  ], [router]);
   const [shakePromptVisible, setShakePromptVisible] = useState(false);
   const [weeklyRecapVisible, setWeeklyRecapVisible] = useState(false);
+  const recapVisibleRef = useRef(false);
   const [notifPromptVisible, setNotifPromptVisible] = useState(false);
   // Feature tour (welcome / what's-new) — once per tour version (lib/featureTour.ts).
   const [tourMode, setTourMode] = useState<FeatureTourMode | null>(null);
   const [tourSlides, setTourSlides] = useState<TourSlide[] | null>(null);
   const tourVisibleRef = useRef(false);
-  // Tour resolved while the basics DashboardTutorial is still unseen — parked
-  // here and launched from the tutorial's onDone so the two never stack.
-  const pendingTourModeRef = useRef<FeatureTourMode | null>(null);
   // "What's New" — per-release carousel, re-fires on every app version bump
   // (lib/whatsNew.ts). Distinct from the one-time tour above; only one of the
   // two ever shows on a given mount.
   const [whatsNewSlides, setWhatsNewSlides] = useState<TourSlide[] | null>(null);
   const whatsNewVisibleRef = useRef(false);
   const [paywallVisible, setPaywallVisible] = useState(false);
+  // Solon dashboard card — precomputed "1 free call" badge state (one-shot read).
+  const [solonFreeAvailable, setSolonFreeAvailable] = useState(false);
+  // Sean-Ellis PMF survey — shown once to the activated cohort. The ref mirrors
+  // tourVisibleRef/whatsNewVisibleRef so the survey never stacks on another modal.
+  const [pmfVisible, setPmfVisible] = useState(false);
+  const pmfVisibleRef = useRef(false);
   const { user, nickname } = useAuth();
   const dashboardLayout = useDashboardLayout(user?.id ?? null);
 
@@ -346,7 +355,6 @@ export default function DashboardScreen() {
     }, 900); // let the dashboard render so the spotlight targets can be measured
     return () => { cancelled = true; clearTimeout(timer); };
   }, [user]);
-  const router = useRouter();
   const [topUpLoading, setTopUpLoading] = useState<number | null>(null);
   const [activityModalVisible, setActivityModalVisible] = useState(false);
   const [budgetModalVisible, setBudgetModalVisible] = useState(false);
@@ -476,13 +484,37 @@ export default function DashboardScreen() {
     };
   }, [regionResolved, isUk]);
 
-  // Open weekly recap if a notification tap set the pending flag
+  const hasBlockingDashboardModal = useCallback(() => (
+    tourVisibleRef.current ||
+    whatsNewVisibleRef.current ||
+    recapVisibleRef.current ||
+    pmfVisibleRef.current ||
+    paywallVisible ||
+    notifPromptVisible ||
+    subToastVisible ||
+    subModalVisible ||
+    billedModalVisible
+  ), [paywallVisible, notifPromptVisible, subToastVisible, subModalVisible, billedModalVisible]);
+
+  const openWeeklyRecap = useCallback(() => {
+    // Ungated (growth plan #4): the weekly "money check-in" is the Day-7 habit
+    // hook for the 95% on free — they get the notification AND the report, not a
+    // paywall. The recap reads only the user's own transactions (no Pro data),
+    // so a free user who taps the (now ungated) Sunday push actually sees it.
+    recapVisibleRef.current = true;
+    setWeeklyRecapVisible(true);
+  }, []);
+
+  // Open weekly recap if a notification tap set the pending flag. It uses the
+  // same modal deferral gate as tours/What's New/PMF so push deep links do not
+  // stack on top of first-run or monetisation surfaces.
   useFocusEffect(
     useCallback(() => {
       let cancelled = false;
       AsyncStorage.getItem('pending_weekly_recap_open').then((v) => {
         if (cancelled) return;
         if (v === '1') {
+          if (hasBlockingDashboardModal()) return;
           AsyncStorage.removeItem('pending_weekly_recap_open').catch(() => {});
           openWeeklyRecap();
         }
@@ -490,13 +522,37 @@ export default function DashboardScreen() {
       return () => {
         cancelled = true;
       };
-    }, [])
+    }, [hasBlockingDashboardModal, openWeeklyRecap])
   );
 
+  useEffect(() => {
+    if (hasBlockingDashboardModal()) return;
+    let cancelled = false;
+    AsyncStorage.getItem('pending_weekly_recap_open').then((v) => {
+      if (cancelled || v !== '1' || hasBlockingDashboardModal()) return;
+      AsyncStorage.removeItem('pending_weekly_recap_open').catch(() => {});
+      openWeeklyRecap();
+    }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [
+    hasBlockingDashboardModal,
+    openWeeklyRecap,
+    tourMode,
+    whatsNewSlides,
+    weeklyRecapVisible,
+    pmfVisible,
+    paywallVisible,
+    notifPromptVisible,
+    subToastVisible,
+    subModalVisible,
+    billedModalVisible,
+  ]);
+
   // Feature tour — decide once per dashboard mount whether a tour is due.
-  // Brand-new users see the basics DashboardTutorial first; the tour chains
-  // after it via onDone. Everyone else gets it shortly after the dashboard
-  // settles. Seen-state is DB-backed (survives reinstall); see lib/featureTour.ts.
+  // FirstRunTutorial supersedes the old DashboardTutorial chain for new users
+  // and marks the legacy tour seen itself. Existing users get the one-time tour
+  // shortly after the dashboard settles. Seen-state is DB-backed; see
+  // lib/featureTour.ts.
   useEffect(() => {
     if (!user) return;
     let cancelled = false;
@@ -505,12 +561,6 @@ export default function DashboardScreen() {
         const mode = await resolvePendingTour(user.id);
         if (cancelled) return;
         if (mode) {
-          const basicsSeen = await AsyncStorage.getItem(dashboardTutorialSeenKey(user.id));
-          if (cancelled) return;
-          if (basicsSeen !== '1') {
-            pendingTourModeRef.current = mode;
-            return;
-          }
           // The one-time tour wins this mount; stamp What's New seen so the
           // per-version deck doesn't immediately stack on top of it (the user
           // is catching up on everything via this deck anyway).
@@ -522,6 +572,7 @@ export default function DashboardScreen() {
             : null;
           setTimeout(() => {
             if (cancelled) return;
+            if (hasBlockingDashboardModal()) return;
             tourVisibleRef.current = true;
             setTourSlides(slides);
             setTourMode(mode);
@@ -544,6 +595,7 @@ export default function DashboardScreen() {
         }
         setTimeout(() => {
           if (cancelled) return;
+          if (hasBlockingDashboardModal()) return;
           whatsNewVisibleRef.current = true;
           setWhatsNewSlides(slides);
           Analytics.whatsNewShown({ version });
@@ -555,7 +607,100 @@ export default function DashboardScreen() {
     return () => {
       cancelled = true;
     };
+  }, [user, hasBlockingDashboardModal]);
+
+  // One-shot read for the Solon dashboard card's "1 free call" badge. The card
+  // itself is presentational; this drives only the badge. The authoritative gate
+  // re-runs in startSolonCall on tap, so a stale badge never grants anything.
+  useEffect(() => {
+    if (!user) return;
+    let cancelled = false;
+    canUseSolonCall()
+      .then((access) => {
+        if (!cancelled) setSolonFreeAvailable(!!access.isFreeCall);
+      })
+      .catch(() => { /* badge stays hidden on error */ });
+    return () => { cancelled = true; };
   }, [user]);
+
+  // Sean-Ellis PMF survey resolver — show ONCE to the activated cohort (activated
+  // ≥3 days ago). Ordered to defer to every other dashboard modal so the survey
+  // never stacks: it bails if a feature tour, what's-new deck, paywall, or the
+  // subscription-detected toast/confirm is up, and re-tries on the next mount.
+  useEffect(() => {
+    if (!user) return;
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      (async () => {
+        try {
+          // Defer to any other modal currently on screen.
+          if (hasBlockingDashboardModal()) {
+            return;
+          }
+          const eligible = await shouldShowPmfSurvey(user.id);
+          if (cancelled || !eligible) return;
+          // Re-check the coordination refs after the async gap.
+          if (hasBlockingDashboardModal()) return;
+          pmfVisibleRef.current = true;
+          setPmfVisible(true);
+          Analytics.pmfSurveyShown();
+        } catch {
+          // never block the dashboard on the survey
+        }
+      })();
+    }, 3500);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+    // Re-evaluate when the blocking modals clear so a deferred survey can show
+    // later in the same session without a remount.
+  }, [
+    user,
+    hasBlockingDashboardModal,
+    tourMode,
+    whatsNewSlides,
+    weeklyRecapVisible,
+    pmfVisible,
+    paywallVisible,
+    notifPromptVisible,
+    subToastVisible,
+    subModalVisible,
+    billedModalVisible,
+  ]);
+
+  const handlePmfSubmit = useCallback((result: PmfSurveyResult) => {
+    pmfVisibleRef.current = false;
+    setPmfVisible(false);
+    (async () => {
+      let wasPro = false;
+      try {
+        wasPro = (await getSubscriptionStatus()).isPro;
+      } catch { /* default false */ }
+      let daysSinceActivation: number | undefined;
+      try {
+        const raw = await AsyncStorage.getItem('analytics:activated_v1');
+        if (raw) {
+          const d = new Date(raw);
+          if (!Number.isNaN(d.getTime())) {
+            daysSinceActivation = Math.max(0, Math.floor((Date.now() - d.getTime()) / 86400000));
+          }
+        }
+      } catch { /* optional metadata */ }
+      await recordPmfResponse({
+        answer: result.answer,
+        reason: result.reason,
+        daysSinceActivation,
+        wasPro,
+      });
+    })();
+  }, []);
+
+  const handlePmfDismiss = useCallback(() => {
+    pmfVisibleRef.current = false;
+    setPmfVisible(false);
+    if (user?.id) void dismissPmfSurvey(user.id);
+  }, [user?.id]);
 
   // NOTE: the old DashboardTutorial chained the welcome feature-tour via its
   // onDone. FirstRunTutorial supersedes that for new users (it marks the tour
@@ -617,6 +762,13 @@ export default function DashboardScreen() {
     };
   }, [user]);
 
+  // Remove the seeded first-run SAMPLE subscriptions once the user has real
+  // activity (a real subscription or a logged expense). Best-effort; the util
+  // self-guards against repeat work and never throws.
+  useEffect(() => {
+    if (user?.id) void clearSampleSubscriptionsIfReal(user.id);
+  }, [user]);
+
   const handleNotifEnable = useCallback(async () => {
     setNotifPromptVisible(false);
     await AsyncStorage.setItem('notif_preprompt_seen', '1').catch(() => {});
@@ -653,9 +805,9 @@ export default function DashboardScreen() {
 
         await AsyncStorage.setItem('weekly_recap_shown_week', weekKey);
         if (!cancelled) {
-          // Skip this week's auto-recap if the one-time feature tour is up —
-          // the recap returns next week, the tour never does.
-          setTimeout(() => { if (!tourVisibleRef.current) openWeeklyRecap(); }, 1200);
+          // Skip this week's auto-recap if any dashboard modal is up — the recap
+          // returns next week, while first-run/update surfaces should stay focused.
+          setTimeout(() => { if (!hasBlockingDashboardModal()) openWeeklyRecap(); }, 1200);
         }
       } catch {
         // ignore
@@ -664,7 +816,7 @@ export default function DashboardScreen() {
     return () => {
       cancelled = true;
     };
-  }, [user, data]);
+  }, [user, data, hasBlockingDashboardModal, openWeeklyRecap]);
 
   useEffect(() => {
     if (data && data.todayWindfall > 0 && data.todayWindfall !== prevWindfall.current) {
@@ -1051,14 +1203,6 @@ export default function DashboardScreen() {
     }
   };
 
-  const openWeeklyRecap = useCallback(() => {
-    // Ungated (growth plan #4): the weekly "money check-in" is the Day-7 habit
-    // hook for the 95% on free — they get the notification AND the report, not a
-    // paywall. The recap reads only the user's own transactions (no Pro data),
-    // so a free user who taps the (now ungated) Sunday push actually sees it.
-    setWeeklyRecapVisible(true);
-  }, []);
-
   const handleEditWallet = useCallback(() => setWalletModalVisible(true), []);
   const handleOpenBudgetModal = useCallback(() => setBudgetModalVisible(true), []);
   const handleOpenMoneyProfile = useCallback(() => router.push('/money-personality' as Href), [router]);
@@ -1079,6 +1223,27 @@ export default function DashboardScreen() {
     [safeToSpendPages, data?.safeToSpendDisplayTotal, data?.safeToSpend],
   );
 
+  // Start a Solon voice call from the dashboard. Mirrors chat.tsx startCall's
+  // gating EXACTLY (Pro = unlimited; a free user gets ONE call in their first 7
+  // days, else the paywall). Routes to /solon-call (the VOICE call) — NOT the
+  // SolonImpulseModal/Atlas-text impulse flow. Reuses the existing paywall.
+  const startSolonCall = useCallback(async () => {
+    Haptics.selectionAsync();
+    Analytics.coachCallTapped({ source: 'dashboard' });
+    const access = await canUseSolonCall();
+    if (!access.allowed) {
+      Analytics.solonCallBlocked({ reason: 'dashboard_gate' });
+      setPaywallVisible(true);
+      return;
+    }
+    if (access.isFreeCall) {
+      try { Analytics.solonFreeCallTaken(); } catch { /* best-effort */ }
+    }
+    await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    router.push(access.isFreeCall ? '/solon-call?freeCall=1' : '/solon-call');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const handleOpenImportSheet = () => {
     setImportModalVisible(true);
   };
@@ -1089,6 +1254,15 @@ export default function DashboardScreen() {
     const unsub = subscribeToImportHistoryRequests(() => {
       setImportModalVisible(true);
       clearImportHistoryOpenRequest();
+    });
+    return unsub;
+  }, []);
+
+  // Atlas "Adjust Budget" CTA — open EditBudgetModal when routed from assistant.
+  useEffect(() => {
+    const unsub = subscribeBudgetModalOpen(() => {
+      setBudgetModalVisible(true);
+      clearBudgetModalOpenRequest();
     });
     return unsub;
   }, []);
@@ -1399,6 +1573,11 @@ export default function DashboardScreen() {
           </View>
         );
 
+      case 'solonCall':
+        return (
+          <SolonCallCard onCall={startSolonCall} freeCallAvailable={solonFreeAvailable} />
+        );
+
       case 'firstWins':
         // Self-hides internally once all wins are complete — preserve that by
         // always mounting it when visible; the card itself decides to render null.
@@ -1407,6 +1586,7 @@ export default function DashboardScreen() {
             userId={user.id}
             hasLoggedExpense={(d.recentTransactions ?? []).length > 0}
             onLogExpense={handleOpenBottomSheet}
+            onCallSolon={startSolonCall}
           />
         ) : null;
 
@@ -1423,7 +1603,7 @@ export default function DashboardScreen() {
 
       case 'topGoal':
         return topGoal && topGoal.percentage < 100 ? (
-          <Pressable style={styles.topGoalCard} onPress={() => router.push('/goals')} accessible={true} accessibilityRole="button" accessibilityLabel={`Top goal: ${topGoal.name}, ${topGoal.percentage.toFixed(0)}% complete. Tap to view goals`}>
+          <Pressable style={styles.topGoalCard} onPress={() => router.push('/goals')} accessible={true} accessibilityRole="button" accessibilityLabel={`${translateUiString('Top goal:')} ${topGoal.name}, ${topGoal.percentage.toFixed(0)}${translateUiString('% complete. Tap to view goals')}`}>
             <View style={styles.topGoalHeader}>
               <View style={styles.topGoalInfo}>
                 <Text style={styles.topGoalEmoji}>{topGoal.emoji}</Text>
@@ -1450,7 +1630,7 @@ export default function DashboardScreen() {
                 disabled={topUpLoading !== null}
                 accessible={true}
                 accessibilityRole="button"
-                accessibilityLabel={`Quick add ${formatMoney(10, currencyCode)} to goal`}
+                accessibilityLabel={`${translateUiString('Quick add')} ${formatMoney(10, currencyCode)} ${translateUiString('to goal')}`}
               >
                 {topUpLoading === 10 ? (
                   <ActivityIndicator size="small" color="#000" />
@@ -1464,7 +1644,7 @@ export default function DashboardScreen() {
                 disabled={topUpLoading !== null}
                 accessible={true}
                 accessibilityRole="button"
-                accessibilityLabel={`Quick add ${formatMoney(50, currencyCode)} to goal`}
+                accessibilityLabel={`${translateUiString('Quick add')} ${formatMoney(50, currencyCode)} ${translateUiString('to goal')}`}
               >
                 {topUpLoading === 50 ? (
                   <ActivityIndicator size="small" color="#000" />
@@ -1486,7 +1666,7 @@ export default function DashboardScreen() {
       case 'budgetRebalance':
         return (
           <BudgetRebalanceCard
-            currentBudgets={Object.fromEntries((d.categoryBudgets ?? []).map((b) => [b.category, b.monthlyLimit]))}
+            currentBudgets={d.categoryLimitsRaw ?? {}}
             monthlyIncome={d.monthlyIncome}
             goals={goals}
             currencySymbol={currencySymbol}
@@ -1728,7 +1908,7 @@ export default function DashboardScreen() {
             {/* Bottom Grid (Budget, Wallet, Locked, Goals, Activity) */}
             <View style={styles.grid}>
               {/* Monthly Budget Card — tappable to edit */}
-              <Pressable style={[styles.card, styles.cardHalf]} onPress={() => setBudgetModalVisible(true)} accessible={true} accessibilityRole="button" accessibilityLabel={`Monthly budget to spend: ${formatMoney(data.monthlyBudget, currencyCode)}${data.savingsMonthlyBudget > 0 ? `, plus ${formatMoney(data.savingsMonthlyBudget, currencyCode)} set aside to savings` : ''}. Tap to edit`}>
+              <Pressable style={[styles.card, styles.cardHalf]} onPress={() => setBudgetModalVisible(true)} accessible={true} accessibilityRole="button" accessibilityLabel={`${translateUiString('Monthly budget to spend:')} ${formatMoney(data.monthlyBudget, currencyCode)}${data.savingsMonthlyBudget > 0 ? `${translateUiString(', plus ')}${formatMoney(data.savingsMonthlyBudget, currencyCode)}${translateUiString(' set aside to savings')}` : ''}${translateUiString('. Tap to edit')}`}>
                 <View style={styles.cardHeader}>
                   <Coins color="#10B981" size={24} strokeWidth={1.5} />
                   <Text style={styles.cardTitle}>Budget</Text>
@@ -1748,7 +1928,7 @@ export default function DashboardScreen() {
               {/* Total Balance card — tappable to edit wallet. Labelled "Total
                   Balance" (Wallet + Pots − Debt) to stop clashing with the
                   bank-linked Net Worth tile in the Show-more group. */}
-              <Pressable style={[styles.card, styles.cardHalf]} onPress={() => setWalletModalVisible(true)} accessible={true} accessibilityRole="button" accessibilityLabel={`Total balance: ${formatMoney(data.totalBalance, currencyCode)}. Tap to edit wallet`}>
+              <Pressable style={[styles.card, styles.cardHalf]} onPress={() => setWalletModalVisible(true)} accessible={true} accessibilityRole="button" accessibilityLabel={`${translateUiString('Total balance:')} ${formatMoney(data.totalBalance, currencyCode)}${translateUiString('. Tap to edit wallet')}`}>
                 <View style={styles.cardHeader}>
                   <Wallet color="#10B981" size={24} strokeWidth={1.5} />
                   <Text style={styles.cardTitle}>Total Balance</Text>
@@ -1764,7 +1944,7 @@ export default function DashboardScreen() {
               </Pressable>
 
               {/* Locked in Pots Card — tappable to navigate to Pots */}
-              <Pressable style={[styles.card, styles.cardHalf]} onPress={() => router.push('/spending')} accessible={true} accessibilityRole="button" accessibilityLabel={`Locked in pots: ${formatMoney(data.totalLocked, currencyCode)}. Tap to view pots`}>
+              <Pressable style={[styles.card, styles.cardHalf]} onPress={() => router.push('/spending')} accessible={true} accessibilityRole="button" accessibilityLabel={`${translateUiString('Locked in pots:')} ${formatMoney(data.totalLocked, currencyCode)}${translateUiString('. Tap to view pots')}`}>
                 <View style={styles.cardHeader}>
                   <Lock color="#10B981" size={24} strokeWidth={1.5} />
                   <Text style={styles.cardTitle}>In Pots</Text>
@@ -2064,7 +2244,10 @@ export default function DashboardScreen() {
           {/* Weekly Recap Modal */}
           <WeeklyRecapModal
             visible={weeklyRecapVisible}
-            onClose={() => setWeeklyRecapVisible(false)}
+            onClose={() => {
+              recapVisibleRef.current = false;
+              setWeeklyRecapVisible(false);
+            }}
             userId={user?.id}
             currencyCode={currencyCode}
           />
@@ -2072,6 +2255,7 @@ export default function DashboardScreen() {
           {/* Pro Paywall */}
           <ProPaywallModal
             visible={paywallVisible}
+            trigger="solon_gate"
             onClose={() => setPaywallVisible(false)}
             onSubscribe={async () => {
               // FIX (BUG-26-6): await the RC→Supabase sync BEFORE re-reading
@@ -2088,6 +2272,13 @@ export default function DashboardScreen() {
               setSubRefetchToken(k => k + 1);
               refetch();
             }}
+          />
+
+          {/* Sean-Ellis PMF survey — once, to the activated cohort */}
+          <PmfSurveyModal
+            visible={pmfVisible}
+            onSubmit={handlePmfSubmit}
+            onDismiss={handlePmfDismiss}
           />
 
           {/* Subscription Auto-Billed Modal */}
@@ -2341,7 +2532,7 @@ function CardAlertBanner(props: {
       ]}
       accessible
       accessibilityRole="button"
-      accessibilityLabel={`${alert.title}. ${alert.body}. View card.`}
+      accessibilityLabel={`${alert.title}. ${alert.body}${translateUiString('. View card.')}`}
     >
       <View style={styles.alertHeader}>
         <View style={styles.alertTitleRow}>
@@ -2356,7 +2547,7 @@ function CardAlertBanner(props: {
           style={styles.alertDismissBtn}
           accessible
           accessibilityRole="button"
-          accessibilityLabel={`Dismiss ${alert.title}`}
+          accessibilityLabel={`${translateUiString('Dismiss')} ${alert.title}`}
         >
           <X color="#9CA3AF" size={16} strokeWidth={2.4} />
         </Pressable>

@@ -19,7 +19,8 @@ export interface AffordabilityInput {
   safeToSpendDaily: number;        // existing daily safe-to-spend figure
   daysUntilPayday: number;         // payCycle.daysRemaining
   committedBeforePayday: number;   // sum of bills/subs due before nextPayday (>=0)
-  expectedIncome?: number;         // income landing at payday (major units)
+  expectedIncome?: number;         // income landing at payday (major units, monthly-normalized)
+  payFrequency?: string | null;    // profile pay_frequency — scales expectedIncome per paycheck
   safetyBuffer?: number;           // default DEFAULT_SAFETY_BUFFER
   comfortFactor?: number;          // default DEFAULT_COMFORT_FACTOR
   isIrregularIncome?: boolean;
@@ -58,6 +59,14 @@ function round2(n: number, currency: string = 'GBP'): number {
   return roundMoney(n, currency);
 }
 
+/** Scale monthly-normalized income to a single paycheck amount. */
+export function perPaycheckIncome(monthlyIncome: number, payFrequency?: string | null): number {
+  const f = String(payFrequency ?? 'monthly').toLowerCase().replace(/[\s-]+/g, '_');
+  if (f === 'weekly') return round2(monthlyIncome / 4.333);
+  if (f === 'biweekly' || f === 'bi_weekly') return round2(monthlyIncome / 2.166);
+  return round2(monthlyIncome);
+}
+
 export function evaluateAffordability(input: AffordabilityInput): AffordabilityResult {
   const {
     price,
@@ -66,6 +75,7 @@ export function evaluateAffordability(input: AffordabilityInput): AffordabilityR
     daysUntilPayday,
     committedBeforePayday,
     expectedIncome,
+    payFrequency,
     safetyBuffer,
     comfortFactor,
     currency = 'GBP',
@@ -149,10 +159,13 @@ export function evaluateAffordability(input: AffordabilityInput): AffordabilityR
     weeks: Math.max(1, Math.ceil(price / weeklyAmount)),
   };
 
-  const waitUntilPayday =
-    expectedIncome != null
-      ? { days, availableAfter: round2(balance + expectedIncome - committed, currency) }
-      : undefined;
+  const waitUntilPayday = (() => {
+    if (expectedIncome == null) return undefined;
+    const paycheckIncome = perPaycheckIncome(expectedIncome, payFrequency);
+    const availableAfter = round2(balance + paycheckIncome - committed, currency);
+    if (availableAfter - buffer < price) return undefined;
+    return { days, availableAfter };
+  })();
 
   return {
     verdict: 'red',

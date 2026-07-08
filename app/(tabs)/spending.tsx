@@ -28,6 +28,7 @@ interface Pot {
     id: string;
     name: string;
     amount_locked: number;
+    lock_until?: string | null;
 }
 
 type PendingWithdraw = { amount: number; potId: string; potName: string };
@@ -211,7 +212,6 @@ export default function SpendingScreen() {
     // Rename handlers
     const handleStartRename = useCallback((pot: Pot) => {
         if (Platform.OS === 'web') {
-            // eslint-disable-next-line no-alert
             const newName = window.prompt('Rename pot', pot.name);
             if (newName && newName.trim() && newName.trim() !== pot.name) {
                 supabase
@@ -220,7 +220,6 @@ export default function SpendingScreen() {
                     .eq('id', pot.id)
                     .then(({ error }) => {
                         if (error) {
-                            // eslint-disable-next-line no-alert
                             window.alert('Failed to rename pot');
                         } else {
                             void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
@@ -433,6 +432,55 @@ export default function SpendingScreen() {
         const pot = pots.find(p => p.id === potId);
         const potAmount = pot?.amount_locked || 0;
         const potName = pot?.name || 'Pot';
+        const lockUntil = pot?.lock_until;
+        const isLocked = !!lockUntil && new Date(lockUntil) > new Date();
+
+        const proceedDelete = async () => {
+            if (!user) return;
+
+            // Return pot funds to manual_wallet_balance first
+            if (potAmount > 0) {
+                const result = await returnPotFundsToWallet(user.id, potAmount, potName);
+                if (!result.success) {
+                    Alert.alert('Error', result.error || 'Failed to return funds');
+                    return;
+                }
+            }
+
+            const { error } = await supabase
+                .from('pots')
+                .delete()
+                .eq('id', potId);
+
+            if (error) {
+                Alert.alert('Error', 'Failed to delete pot');
+                return;
+            }
+
+            await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+            fetchPots();
+        };
+
+        const confirmLockedDelete = () => {
+            const lockedUntil = lockUntil
+                ? new Date(lockUntil).toLocaleDateString()
+                : 'a future date';
+            confirmAction(
+                'Pot is locked',
+                `This pot is locked until ${lockedUntil}. Withdraw anyway?`,
+                [
+                    { text: 'Cancel', style: 'cancel' },
+                    {
+                        text: 'Withdraw anyway',
+                        style: 'destructive',
+                        onPress: async () => {
+                            Analytics.potEarlyWithdraw();
+                            await proceedDelete();
+                        },
+                    },
+                ],
+            );
+        };
 
         confirmAction(
             'Delete Pot',
@@ -445,29 +493,11 @@ export default function SpendingScreen() {
                     text: 'Delete',
                     style: 'destructive',
                     onPress: async () => {
-                        if (!user) return;
-
-                        // Return pot funds to manual_wallet_balance first
-                        if (potAmount > 0) {
-                            const result = await returnPotFundsToWallet(user.id, potAmount, potName);
-                            if (!result.success) {
-                                Alert.alert('Error', result.error || 'Failed to return funds');
-                                return;
-                            }
-                        }
-
-                        const { error } = await supabase
-                            .from('pots')
-                            .delete()
-                            .eq('id', potId);
-
-                        if (error) {
-                            Alert.alert('Error', 'Failed to delete pot');
+                        if (isLocked) {
+                            confirmLockedDelete();
                             return;
                         }
-
-                        await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-                        fetchPots();
+                        await proceedDelete();
                     },
                 },
             ]

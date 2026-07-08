@@ -69,7 +69,7 @@ Deno.serve(async (req: Request) => {
         // 1) Load bill — creator only.
         const { data: bill, error: billErr } = await ctx.serviceClient
             .from('split_bills')
-            .select('id, creator_id, status, total_amount, claim_mode, currency')
+            .select('id, creator_id, status, total_amount, claim_mode, currency, finalized_at')
             .eq('id', billId)
             .maybeSingle();
         if (billErr || !bill) throw new AuthError(404, 'Bill not found');
@@ -89,7 +89,7 @@ Deno.serve(async (req: Request) => {
         ] = await Promise.all([
             ctx.serviceClient
                 .from('split_bill_participants')
-                .select('id, is_self, currency_code, fx_rate_locked, contact_name')
+                .select('id, is_self, currency_code, fx_rate_locked, contact_name, status, amount_owed')
                 .eq('split_bill_id', bill.id),
             ctx.serviceClient
                 .from('split_line_items')
@@ -111,7 +111,16 @@ Deno.serve(async (req: Request) => {
             currency_code: string | null;
             fx_rate_locked: number | null;
             contact_name: string;
+            status: string;
+            amount_owed: number;
         }[];
+
+        if (bill.finalized_at) {
+            const anyPaid = participants.some((p) => p.status === 'paid');
+            if (anyPaid) {
+                throw new AuthError(409, 'Bill is already finalized and has paid participants');
+            }
+        }
         const lineItems = (lineItemRows ?? []) as {
             id: string;
             name: string;
@@ -182,6 +191,10 @@ Deno.serve(async (req: Request) => {
         // not the bill's.
         const totals: { participantId: string; amountOwed: number }[] = [];
         for (const p of participants) {
+            if (p.status === 'paid') {
+                totals.push({ participantId: p.id, amountOwed: round2(Number(p.amount_owed), billCurrency) });
+                continue;
+            }
             const amountOwed = round2(totalById.get(p.id) ?? 0, billCurrency);
             const rate = Number.isFinite(Number(p.fx_rate_locked)) ? Number(p.fx_rate_locked) : 1;
             const participantCurrency = String(p.currency_code ?? billCurrency).trim().toUpperCase() || billCurrency;
@@ -196,6 +209,15 @@ Deno.serve(async (req: Request) => {
                 throw new AuthError(500, 'Could not write owed amounts');
             }
             totals.push({ participantId: p.id, amountOwed });
+        }
+
+        const { error: finErr } = await ctx.serviceClient
+            .from('split_bills')
+            .update({ finalized_at: new Date().toISOString() })
+            .eq('id', bill.id);
+        if (finErr) {
+            console.error('[splitbill-finalize] finalized_at update failed:', finErr);
+            throw new AuthError(500, 'Could not finalize bill');
         }
 
         return new Response(

@@ -32,6 +32,7 @@ import {
     hydrateCacheEntry,
     __resetMemoryCacheForTests as resetPersistentCache,
 } from '../lib/cache/persistentCache';
+import { isProRequiredError } from '../lib/functionsErrorInfo';
 
 export type NetWorthWindow = '30d' | '90d' | '365d';
 
@@ -95,6 +96,7 @@ export interface UseNetWorthResult {
     data: NetWorthResponse | null;
     loading: boolean;
     error: string | null;
+    proRequired: boolean;
     refetch: () => Promise<void>;
 }
 
@@ -120,6 +122,7 @@ export function useNetWorth(window: NetWorthWindow = '30d'): UseNetWorthResult {
     const [data, setData] = useState<NetWorthResponse | null>(null);
     const [loading, setLoading] = useState<boolean>(false);
     const [error, setError] = useState<string | null>(null);
+    const [proRequired, setProRequired] = useState<boolean>(false);
 
     // Track the active (userId, window) so a stale in-flight fetch
     // can't overwrite state after the caller swaps targets.
@@ -133,6 +136,7 @@ export function useNetWorth(window: NetWorthWindow = '30d'): UseNetWorthResult {
                 setData(null);
                 setLoading(false);
                 setError(null);
+                setProRequired(false);
                 return;
             }
 
@@ -146,12 +150,14 @@ export function useNetWorth(window: NetWorthWindow = '30d'): UseNetWorthResult {
                     setData(cached.data);
                     setLoading(false);
                     setError(null);
+                    setProRequired(false);
                     return;
                 }
             }
 
             setLoading(true);
             setError(null);
+            setProRequired(false);
 
             try {
                 const { data: fnData, error: fnError } = await supabase.functions.invoke<NetWorthResponse>(
@@ -163,6 +169,11 @@ export function useNetWorth(window: NetWorthWindow = '30d'): UseNetWorthResult {
                 if (activeKeyRef.current !== key) return;
 
                 if (fnError) {
+                    if (await isProRequiredError(fnError)) {
+                        setProRequired(true);
+                        setLoading(false);
+                        return;
+                    }
                     // Preserve previously-successful data on error.
                     setError(fnError.message || 'Failed to load net worth');
                     setLoading(false);
@@ -177,9 +188,15 @@ export function useNetWorth(window: NetWorthWindow = '30d'): UseNetWorthResult {
 
                 setCache<NetWorthResponse>(key, fnData);
                 setData(fnData);
+                setProRequired(false);
                 setLoading(false);
             } catch (err) {
                 if (activeKeyRef.current !== key) return;
+                if (await isProRequiredError(err)) {
+                    setProRequired(true);
+                    setLoading(false);
+                    return;
+                }
                 // Preserve `data` — do not clear on error.
                 setError(err instanceof Error ? err.message : 'Failed to load net worth');
                 setLoading(false);
@@ -197,6 +214,7 @@ export function useNetWorth(window: NetWorthWindow = '30d'): UseNetWorthResult {
             setData(null);
             setLoading(false);
             setError(null);
+            setProRequired(false);
             return;
         }
         const key = cacheKey(userId, window);
@@ -216,5 +234,5 @@ export function useNetWorth(window: NetWorthWindow = '30d'): UseNetWorthResult {
         await fetchNetWorth(true);
     }, [fetchNetWorth]);
 
-    return { data, loading, error, refetch };
+    return { data, loading, error, proRequired, refetch };
 }

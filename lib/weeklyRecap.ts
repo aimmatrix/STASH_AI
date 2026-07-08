@@ -6,7 +6,7 @@
 
 import { CurrencyCode } from '../constants/Currencies';
 import { canonicalizeBudgetCategory } from './budgetCategories';
-import { weeklyFromMonthly } from './budgetPeriod';
+import { getWeekWindow, weeklyFromMonthly } from './budgetPeriod';
 import { supabase } from './supabase';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -42,17 +42,15 @@ export type WeeklyTxRow = {
 // ─── startOfWeek ─────────────────────────────────────────────────────────────
 
 /**
- * Return the start of the current calendar week (Sunday midnight, local time).
- * Kept Sunday-based — matches what WeeklyRecapModal shipped with. The budget
- * card uses Monday-based weeks (lib/budgetPeriod.getWeekWindow); the push
- * intentionally keeps Sunday here so the numbers the modal shows and the push
- * describes are over the same Sunday-Saturday window.
+ * Return the start of the current calendar week (Monday midnight, local
+ * time) — delegates to lib/budgetPeriod.getWeekWindow so the recap modal and
+ * the weekly push always describe the same Monday-Sunday window the Weekly
+ * Budgets card uses. (Previously Sunday-based: the modal and push agreed
+ * with each other but not with the budget card, so tapping the push and
+ * opening the budget card showed different numbers for "this week".)
  */
 export function startOfWeek(d: Date = new Date()): Date {
-    const result = new Date(d);
-    result.setDate(result.getDate() - result.getDay()); // rewind to Sunday
-    result.setHours(0, 0, 0, 0);
-    return result;
+    return getWeekWindow(d, 1).start;
 }
 
 // ─── aggregateWeeklyRecap ─────────────────────────────────────────────────────
@@ -131,11 +129,9 @@ export function aggregateWeeklyRecap(txs: WeeklyTxRow[]): WeeklyRecapData {
  *  - budgetLimit = sum of monthly category_budgets limits (excl. Savings),
  *    converted weekly via weeklyFromMonthly (÷4).
  *  - budgetedSpent = this week's spend in categories that have a budget.
- *    Week window: Sunday-based (same as startOfWeek) so the numbers shown
- *    in the push match the modal's window, NOT the Monday-based budget card
- *    (which uses a different window). The spend numbers still agree with the
- *    modal — they just won't match the budget CARD. This is the best we can
- *    do without a second, Monday-based fetch.
+ *    Week window: Monday-based (same as startOfWeek / the Weekly Budgets
+ *    card), so the numbers shown in the push, the recap modal, and the
+ *    budget card all describe the same week.
  */
 export async function computeWeeklyPushSummary(): Promise<WeeklyPushSummary | null> {
     try {
@@ -144,9 +140,10 @@ export async function computeWeeklyPushSummary(): Promise<WeeklyPushSummary | nu
         const userId = sessionData?.session?.user?.id;
         if (!userId) return null;
 
-        // 2. Week window — Sunday-based, same as the modal. Lower bound only
-        // (gte weekStart), exactly as WeeklyRecapModal fetches, so the push and
-        // the modal aggregate the identical set of rows.
+        // 2. Week window — Monday-based (same as the modal AND the Weekly
+        // Budgets card). Lower bound only (gte weekStart), exactly as
+        // WeeklyRecapModal fetches, so the push and the modal aggregate the
+        // identical set of rows.
         const weekStart = startOfWeek(new Date());
 
         // 3. Fetch this week's transactions
@@ -183,7 +180,7 @@ export async function computeWeeklyPushSummary(): Promise<WeeklyPushSummary | nu
         );
 
         // Budgeted spend: this week's negative txns in budgeted categories
-        // (using the same Sunday-based window as the modal)
+        // (using the same Monday-based window as the modal / budget card)
         const budgetedSpent = (txs || []).reduce((sum, t: any) => {
             const amt = Number(t.amount);
             if (amt >= 0) return sum;

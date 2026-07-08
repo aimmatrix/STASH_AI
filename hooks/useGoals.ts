@@ -1,7 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { DeviceEventEmitter } from 'react-native';
+import { Alert, DeviceEventEmitter } from 'react-native';
+import { type CurrencyCode } from '../constants/Currencies';
 import { DEMO_GOALS, USE_DEMO_DATA } from '../lib/demoData';
+import { Analytics } from '../lib/analytics';
+import { convertAmount } from '../lib/exchangeRates';
 import { GOALS_CHANGED_EVENT, emitGoalsChanged, type RetentionDays } from '../lib/goals';
+import { translateUiString } from '../lib/i18n/translationStore';
 import { scheduleGoalReachedNotification } from '../lib/notificationService';
 import { supabase } from '../lib/supabase';
 
@@ -27,6 +31,14 @@ export interface Goal {
 
 const IS_DEMO = __DEV__ && USE_DEMO_DATA;
 
+function amountBucket(amount: number): string {
+    if (amount < 10) return 'under_10';
+    if (amount < 50) return '10_49';
+    if (amount < 100) return '50_99';
+    if (amount < 500) return '100_499';
+    return '500_plus';
+}
+
 interface GoalRow {
     id: string;
     user_id: string;
@@ -39,6 +51,7 @@ interface GoalRow {
     target_date?: string | null;
     is_shared?: boolean | null;
     invite_code?: string | null;
+    currency_code?: string | null;
     retention_after_completion_days?: number | null;
     completed_at?: string | null;
 }
@@ -194,6 +207,7 @@ export function useGoals() {
                 target_date: goal.target_date || null,
                 is_shared: goal.is_shared || false,
                 invite_code: goal.invite_code || null,
+                currency_code: goal.currency_code || null,
                 // Retention (auto-archive after completion). NULL = forever; default 30 server-side.
                 retention_after_completion_days:
                     goal.retention_after_completion_days === undefined
@@ -234,74 +248,140 @@ export function useGoals() {
     }, []);
 
     const addSavings = useCallback(async (goalId: string, amount: number): Promise<boolean> => {
+        const alertFailure = (message = 'Please try again.'): false => {
+            Alert.alert(translateUiString('Could not add savings'), translateUiString(message));
+            return false;
+        };
+
         try {
             const { data: { user } } = await supabase.auth.getUser();
-            if (!user) return false;
+            if (!user) return alertFailure('Please sign in again.');
+            if (!goalId || !Number.isFinite(amount) || amount <= 0) {
+                return alertFailure('Please enter a valid amount.');
+            }
 
-            // Get current goal
-            const { data: goal, error: fetchError } = await supabase
-                .from('goals')
-                .select('current_amount, target_amount, name, emoji')
-                .eq('id', goalId)
-                .eq('user_id', user.id)
-                .single();
+            const [{ data: goal, error: fetchError }, { data: profile, error: profileError }] = await Promise.all([
+                supabase
+                    .from('goals')
+                    .select('id, user_id, current_amount, target_amount, name, emoji, is_shared, currency_code')
+                    .eq('id', goalId)
+                    .maybeSingle(),
+                supabase
+                    .from('profiles')
+                    .select('currency_code')
+                    .eq('id', user.id)
+                    .maybeSingle(),
+            ]);
 
             if (fetchError || !goal) {
                 console.error('Error fetching goal:', fetchError);
-                return false;
+                return alertFailure('Could not find that goal.');
+            }
+            if (profileError) {
+                console.error('Error fetching profile currency:', profileError);
+                return alertFailure();
             }
 
-            const newAmount = Number(goal.current_amount || 0) + amount;
+            const sourceCurrency = ((profile?.currency_code || currencyCode || 'GBP') as CurrencyCode);
+            const goalCurrency = ((goal.currency_code || sourceCurrency) as CurrencyCode);
+            const goalName = goal.name || 'Goal';
+            const currentAmount = Number(goal.current_amount || 0);
+            const targetAmount = Number(goal.target_amount || 0);
+            let goalAmount = Math.round(amount * 100) / 100;
+            let exchangeRate = 1;
 
-            // Update the goal
-            const { error: updateError } = await supabase
-                .from('goals')
-                .update({ current_amount: newAmount })
-                .eq('id', goalId)
-                .eq('user_id', user.id);
-
-            if (updateError) {
-                console.error('Error updating goal:', updateError);
-                return false;
+            if (goal.is_shared && sourceCurrency !== goalCurrency) {
+                const converted = await convertAmount(amount, sourceCurrency, goalCurrency);
+                if (!converted) {
+                    return alertFailure(`We couldn't fetch the ${sourceCurrency} → ${goalCurrency} exchange rate. Try again in a moment.`);
+                }
+                goalAmount = converted.converted;
+                exchangeRate = converted.rate;
             }
 
-            // Create a transaction for this saving event
-            // This ensures it affects "Safe to Spend" and appears in Activity
+            if (goalAmount <= 0) {
+                return alertFailure('After conversion the contribution rounded to zero. Try a larger amount.');
+            }
+
+            let newTotal = currentAmount + goalAmount;
+
+            if (goal.is_shared) {
+                const { data, error: rpcError } = await supabase.rpc('add_shared_goal_contribution', {
+                    p_goal_id: goal.id,
+                    p_amount: goalAmount,
+                    p_note: null,
+                    p_source_amount: amount,
+                    p_source_currency: sourceCurrency,
+                    p_exchange_rate: exchangeRate,
+                });
+
+                if (rpcError || !data?.success) {
+                    console.error('Error adding shared goal contribution:', rpcError || data);
+                    return alertFailure(data?.message || 'Could not add contribution.');
+                }
+
+                newTotal = Number(data?.new_total) || newTotal;
+            } else if (goal.user_id === user.id) {
+                const { data, error: rpcError } = await supabase.rpc('add_personal_goal_savings', {
+                    p_goal_id: goal.id,
+                    p_amount: amount,
+                });
+
+                if (rpcError || !data?.success) {
+                    console.error('Error adding personal goal savings:', rpcError || data);
+                    return alertFailure(data?.message || 'Could not add savings.');
+                }
+
+                newTotal = Number(data?.new_total) || newTotal;
+            } else {
+                return alertFailure('You do not have access to add savings to that goal.');
+            }
+
             const { error: transactionError } = await supabase
                 .from('transactions')
                 .insert({
                     user_id: user.id,
-                    amount: -Math.abs(amount), // Negative because it reduces safe-to-spend
-                    merchant: `Saved to ${goal.name || 'Goal'}`,
+                    amount: -Math.abs(amount),
+                    type: 'expense',
+                    merchant: goal.is_shared ? `Contributed to ${goalName}` : `Saved to ${goalName}`,
                     category: 'Goal',
-                    created_at: new Date().toISOString()
+                    created_at: new Date().toISOString(),
                 });
 
             if (transactionError) {
-                console.error('Error creating goal transaction:', transactionError);
-                // We don't return false here because the goal WAS updated successfully.
-                // In a perfect world we'd use a transaction (RPC) to ensure atomicity.
+                // NON-FATAL: the contribution RPC has already committed (row +
+                // current_amount). Reporting failure here invites a retry that
+                // would double-count the contribution — same rule as saveToGoal
+                // (useGoalWithdrawals). The wallet mirror is best-effort.
+                console.error('Error creating goal transaction (contribution already saved):', transactionError);
+                Alert.alert(
+                    translateUiString('Saved to goal'),
+                    translateUiString('The money was added to your goal, but the wallet entry could not be logged.'),
+                );
             }
 
-            // Fire goal-reached notification if this top-up completes the goal
-            const targetAmount = Number(goal.target_amount || 0);
-            const wasIncomplete = Number(goal.current_amount || 0) < targetAmount;
-            if (wasIncomplete && targetAmount > 0 && newAmount >= targetAmount) {
+            const wasIncomplete = currentAmount < targetAmount;
+            if (wasIncomplete && targetAmount > 0 && newTotal >= targetAmount) {
                 scheduleGoalReachedNotification(
-                    goal.name || 'Goal',
+                    goalName,
                     goal.emoji || '🎯',
                     goalId,
                 ).catch(() => {});
             }
 
-            // Refresh goals list
+            Analytics.goalSavingsAdded({
+                is_shared: !!goal.is_shared,
+                source: 'quick_add',
+                amount_bucket: amountBucket(amount),
+            });
+
             await fetchGoals(true);
             return true;
         } catch (error) {
             console.error('Error adding savings:', error);
-            return false;
+            return alertFailure();
         }
-    }, [fetchGoals]);
+    }, [currencyCode, fetchGoals]);
 
     const deleteGoal = useCallback(async (goalId: string): Promise<boolean> => {
         try {

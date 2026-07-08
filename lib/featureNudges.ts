@@ -44,6 +44,10 @@ export const NUDGE_KEYS = {
     // done (or the returning user already had them) so it never re-appears.
     // "Reset feature tips" re-arms it via resetAllNudges.
     firstWinsV1: 'firstWinsV1',
+    // Sean-Ellis PMF survey ("how would you feel if you could no longer use
+    // Stash?"). Shown ONCE to the activated cohort (activated ≥3 days ago).
+    // DB-backed so the one-shot guarantee survives reinstalls / second devices.
+    pmfSurveyV1: 'pmfSurveyV1',
 } as const;
 
 export type NudgeKey = typeof NUDGE_KEYS[keyof typeof NUDGE_KEYS];

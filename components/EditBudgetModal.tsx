@@ -12,6 +12,7 @@ import { canonicalizeBudgetCategory, isCanonicalBudgetCategory, splitBudgetBySpe
 import { weeklyFromMonthly } from '../lib/budgetPeriod';
 import { KeyboardDoneBar } from './KeyboardDoneBar';
 import { parseMoneyInput } from '../lib/parseMoneyInput';
+import { translateUiString } from '../lib/i18n/translationStore';
 
 interface EditBudgetModalProps {
     visible: boolean;
@@ -358,7 +359,7 @@ export function EditBudgetModal({ visible, onClose, monthlyBudget, currencySymbo
                                                     onFocus={() => setFocusedCategory(cat.name)}
                                                     onBlur={() => setFocusedCategory(null)}
                                                     inputAccessoryViewID="doneButton"
-                                                    accessibilityLabel={`${cat.name} monthly budget limit, in ${currencySymbol}`}
+                                                    accessibilityLabel={`${cat.name} ${translateUiString('monthly budget limit, in')} ${currencySymbol}`}
                                                 />
                                             </View>
                                         </View>

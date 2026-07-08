@@ -59,7 +59,7 @@ export interface SpendingFlag {
 }
 
 export interface SpendingAudit {
-  /** Distinct calendar months the transactions span (min 1). */
+  /** The date span of expense rows, in months (min 1) — see auditSpending. */
   monthsCovered: number;
   /** Monthly income used for ratios (provided, else estimated from credits). */
   income: number;
@@ -122,7 +122,21 @@ export function auditSpending(
     const k = monthKey(t.created_at);
     if (k !== 'unknown') months.add(k);
   }
-  const monthsCovered = Math.max(1, months.size);
+
+  // monthsCovered drives every monthly-average calculation below. Derived
+  // from the actual date SPAN of expense rows, not the count of distinct
+  // YYYY-MM keys touched — a 90-day window straddles 4 partial calendar
+  // months (e.g. 3 days of month 1, full months 2-3, a few days of month 4),
+  // so counting keys inflated the divisor and deflated every monthly average
+  // by ~25%. Expense rows only (not `txns`/income) so a lone stray credit at
+  // the edge of the window can't stretch the span with zero matching spend.
+  const expenseDates = expenses
+    .map((t) => new Date(t.created_at).getTime())
+    .filter((n) => Number.isFinite(n));
+  const spanDays = expenseDates.length > 0
+    ? (Math.max(...expenseDates) - Math.min(...expenseDates)) / (1000 * 60 * 60 * 24)
+    : 0;
+  const monthsCovered = Math.max(1, Math.round(spanDays / 30.44));
 
   // Income: prefer the figure the app already knows; otherwise estimate from credits.
   let income = Math.max(0, Number(opts.monthlyIncome) || 0);

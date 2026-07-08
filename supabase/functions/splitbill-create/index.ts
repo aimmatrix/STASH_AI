@@ -31,7 +31,7 @@
 import {
     AuthError,
     authErrorResponse,
-    requireProUser,
+    requireAuthenticatedUser,
 } from '../_shared/auth.ts';
 
 // Currency-aware rounding/epsilon helpers — mirror
@@ -208,6 +208,15 @@ Deno.serve(async (req: Request) => {
             );
         }
 
+        const seenNames = new Set<string>();
+        for (const p of participants) {
+            const key = p.contactName.trim().toLowerCase();
+            if (seenNames.has(key)) {
+                return jsonError(400, 'Participant names must be unique', 'validation_failed', cors);
+            }
+            seenNames.add(key);
+        }
+
         const sumOwed = participants.reduce((s, p) => s + (Number(p.amountOwed) || 0), 0);
 
         // Validate optional lineItems / claims when present
@@ -297,16 +306,11 @@ Deno.serve(async (req: Request) => {
 
         let ctx;
         try {
-            ctx = await requireProUser(req);
+            // Basic split-bill creation (equal + manual + itemised) is FREE.
+            // The Pro wall lives only at the AI receipt-scan step
+            // (gemini-proxy `scan_receipt_items`). Settle-up is free too.
+            ctx = await requireAuthenticatedUser(req);
         } catch (err) {
-            if (err instanceof AuthError && err.status === 402) {
-                return jsonError(
-                    402,
-                    'This is a Pro feature. Upgrade to Stash Pro to create split bills.',
-                    'pro_required',
-                    cors,
-                );
-            }
             if (err instanceof AuthError) {
                 return jsonError(err.status, err.message, 'auth_error', cors);
             }
@@ -378,13 +382,7 @@ Deno.serve(async (req: Request) => {
         // Insert participants — auto-link creator's row if their name is in there
         const billCurrency = currency.toUpperCase();
         const rows = participants.map((p) => {
-            // On a SELF-CLAIM bill the organizer's own row (isSelf) is linked to
-            // the creator and pre-accepted so they can self-claim their items via
-            // splitbill-self-claim (which requires user_id === auth.uid() +
-            // status='accepted') and so finalize can identify the organizer as the
-            // rounding-residue recipient. This linking is gated to self-claim mode
-            // to keep the creator-assigns flow byte-identical.
-            const isOrganizerSelf = isSelfClaim && p.isSelf === true;
+            const isOrganizerSelf = p.isSelf === true;
             return {
                 split_bill_id: bill.id,
                 contact_name: p.contactName.trim(),
@@ -405,8 +403,7 @@ Deno.serve(async (req: Request) => {
                 // boundary: we only trust this when the client is the bill creator
                 // (which requireAuthenticatedUser already enforces above) and we
                 // never let them set their own user_id this way — self goes via
-                // the existing contactName='You' branch. The ONLY exception is the
-                // organizer's own self-claim row, linked to the creator above.
+                // isSelf. The organizer's own row is linked to the creator.
                 user_id: isOrganizerSelf
                     ? ctx.user.id
                     : (p.userId && p.userId !== ctx.user.id ? p.userId : null),

@@ -5,16 +5,20 @@
 
 import * as Linking from 'expo-linking';
 import * as WebBrowser from 'expo-web-browser';
+import * as FileSystem from 'expo-file-system/legacy';
+import { pickChatImage } from './chatAttachments';
 import {
     FunctionsFetchError,
     FunctionsHttpError,
     FunctionsRelayError,
 } from '@supabase/supabase-js';
 import { supabase } from './supabase';
+import type { SettleRail } from './settleRails';
 
 export type SplitBillStatus = 'open' | 'completed' | 'cancelled';
 export type ParticipantStatus = 'pending' | 'accepted' | 'declined' | 'paid';
 export type PaymentMethod = 'pis' | 'cash';
+export type ProofStatus = 'none' | 'submitted' | 'verified' | 'rejected';
 /**
  * Direction of the bill:
  *  * 'owed_to_me' — creator paid up-front; participants owe the creator
@@ -37,6 +41,8 @@ export interface SplitBill {
     payee_bank_account_id: string | null;
     created_at: string;
     completed_at: string | null;
+    /** Set when a self-claim bill is finalized (server-written). */
+    finalized_at: string | null;
 }
 
 export interface SplitBillParticipant {
@@ -74,6 +80,9 @@ export interface SplitBillParticipant {
      * Always `1` when same-currency or before accept.
      */
     fx_rate_locked: number;
+    settle_rail: SettleRail | 'cash' | null;
+    proof_url: string | null;
+    proof_status: ProofStatus;
 }
 
 /**
@@ -268,6 +277,10 @@ export async function markParticipantPaid(input: {
     return invoke('splitbill-mark-paid', input);
 }
 
+export async function rejectParticipantProof(participantId: string): Promise<{ ok: boolean }> {
+    return invoke('splitbill-mark-paid', { participantId, action: 'reject_proof' });
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Self-claim split bills
 // ─────────────────────────────────────────────────────────────────────────────
@@ -377,4 +390,56 @@ export function formatSplitAmount(amount: number, currency: string): string {
     return new Intl.NumberFormat('en-GB', {
         style: 'currency', currency: currency || 'GBP',
     }).format(amount);
+}
+
+// ── Proof of payment — upload a confirmation screenshot + best-effort OCR ──────
+const PROOF_BUCKET = 'split-bill-proofs';
+const MAX_PROOF_B64_CHARS = 7_000_000;
+const PROOF_MIME_EXT: Record<string, string> = { 'image/jpeg': 'jpg', 'image/jpg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/heic': 'heic', 'image/heif': 'heif' };
+function proofBase64ToBytes(b64: string): Uint8Array {
+    const binary = globalThis.atob(b64);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    return bytes;
+}
+export async function pickProofScreenshot(): Promise<{ uri: string; mime: string } | null> {
+    const picked = await pickChatImage();
+    if (!picked) return null;
+    return { uri: picked.uri, mime: picked.mime ?? 'image/jpeg' };
+}
+/**
+ * Settle a participant's share — the single client entry point for "I've paid".
+ * Routes BOTH the no-screenshot and with-screenshot cases through the
+ * service-role edge fn `splitbill-submit-proof`. A direct client update is NOT
+ * usable here: split_bill_participants only has a creator-only UPDATE RLS
+ * policy, so a debtor (non-creator) settling their own row would silently match
+ * zero rows. The edge fn persists the reference so the creditor can reconcile.
+ */
+export async function settleParticipant(input: {
+    billId: string; participantId: string; reference: string; settleRail?: SettleRail; image?: { uri: string; mime: string };
+}): Promise<{ proofStatus: ProofStatus; paid: boolean }> {
+    const { billId, participantId, reference, settleRail, image } = input;
+    let proofPath: string | undefined;
+    if (image) {
+        const b64 = await FileSystem.readAsStringAsync(image.uri, { encoding: FileSystem.EncodingType.Base64 });
+        if (!b64) throw new EdgeFunctionError({ fn: 'settleParticipant', message: 'Could not read the screenshot.' });
+        if (b64.length > MAX_PROOF_B64_CHARS) throw new EdgeFunctionError({ fn: 'settleParticipant', message: 'Screenshot too large (max ~5MB).' });
+        const mimeType = (image.mime || 'image/jpeg').toLowerCase();
+        const ext = PROOF_MIME_EXT[mimeType] ?? 'jpg';
+        const key = `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+        proofPath = `${billId}/${participantId}/${key}.${ext}`;
+        const { error: upErr } = await supabase.storage.from(PROOF_BUCKET).upload(proofPath, proofBase64ToBytes(b64), { contentType: mimeType, upsert: false });
+        if (upErr) throw new EdgeFunctionError({ fn: 'settleParticipant', message: upErr.message || 'Upload failed' });
+    }
+    // The edge fn downloads the image from storage itself (via proofPath) and
+    // validates the path prefix server-side — it no longer accepts an inline
+    // imageBase64 payload (see splitbill-submit-proof).
+    const res = await invoke<{ ok: boolean; proofStatus: ProofStatus; paid: boolean }>('splitbill-submit-proof',
+        { participantId, reference, settleRail: settleRail ?? 'bank', proofPath });
+    return { proofStatus: res.proofStatus, paid: res.paid };
+}
+export async function getProofSignedUrl(proofPath: string): Promise<string | null> {
+    if (!proofPath) return null;
+    const { data, error } = await supabase.storage.from(PROOF_BUCKET).createSignedUrl(proofPath, 3600);
+    return error || !data?.signedUrl ? null : data.signedUrl;
 }

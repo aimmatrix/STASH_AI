@@ -25,8 +25,8 @@ import { VoicePlaybackButton } from '../../components/VoicePlaybackButton';
 import { useAuth } from '../../context/AuthContext';
 import { safeParseGeminiResponse, scrubAtlasReply } from '../../lib/api/geminiWrapper';
 import { NEW_CONVERSATION_INACTIVITY_MS, shouldResumeConversation } from '../../lib/chatSession';
-import { AtlasResponse, getAtlasResponse } from '../../lib/gemini_v2';
-import { canCreateGoal, canCreatePot, canUseAtlas, canUseSolonCall, incrementAtlasCount, getSubscriptionStatus, ensureStashProSync, canCreateNewConversation, formatTimeUntilReset } from '../../lib/subscription';
+import { AtlasResponse, getAtlasResponse, isAtlasErrorReply } from '../../lib/gemini_v2';
+import { canCreateGoal, canCreatePot, canUseAtlas, canUseSolonCall, getSubscriptionStatus, ensureStashProSync, canCreateNewConversation, formatTimeUntilReset } from '../../lib/subscription';
 import { Analytics, markActivatedOnce } from '../../lib/analytics';
 import { markFirstReadDone } from '../../lib/firstWins';
 import { hasSeenNudge, markNudgeSeen, NUDGE_KEYS } from '../../lib/featureNudges';
@@ -39,6 +39,7 @@ import { buildCategorySpendingHistory, type CategorySpendingHistory } from '../.
 import { manualWalletFromProfile } from '../../lib/wallet';
 import { currencyMinorUnitFactor } from '../../constants/Currencies';
 import { maybeSweepRoundup } from '../../lib/roundupSweep';
+import { requestBudgetModalOpen } from '../../lib/dashboardEvents';
 import { getPayCycle } from '../../utils/payCycle';
 import { hasIncomeEstimate, isIrregularFrequency } from '../../utils/paydayLogic';
 import { ProPaywallModal } from '../../components/ProPaywallModal';
@@ -198,6 +199,10 @@ interface Message {
     conversation_id?: string;
     plannerIntent?: 'pot' | 'goal' | null;
     plannerDismissed?: boolean;
+    /** Optimistic user bubble that failed chat_history insert — tap to retry. */
+    sendFailed?: boolean;
+    /** Ephemeral assistant bubble — never persisted to chat_history. */
+    localOnly?: boolean;
 }
 
 function detectPlannerIntent(text: string): 'pot' | 'goal' | null {
@@ -1133,8 +1138,8 @@ export default function Chat() {
     useEffect(() => {
         if (atlasOpenedRef.current) return;
         atlasOpenedRef.current = true;
-        try { Analytics.atlasChatOpened(); } catch {}
-    }, []);
+        try { Analytics.atlasChatOpened({ persona }); } catch {}
+    }, [persona]);
 
 
     const dismissIntro = useCallback(async () => {
@@ -1451,13 +1456,38 @@ export default function Chat() {
             }
         }
 
+        const optimisticId = `pending-user-${Date.now()}`;
+        const optimisticMsg: Message = {
+            id: optimisticId,
+            role: 'user',
+            content: userMessage,
+            created_at: new Date().toISOString(),
+            conversation_id: convId ?? undefined,
+        };
+        setMessages(prev => [optimisticMsg, ...prev]);
+
         const savedUserMsg = await saveMessage('user', userMessage, convId!);
-        if (savedUserMsg) {
-            setMessages(prev => {
-                if (prev.some(m => m.id === savedUserMsg.id)) return prev;
-                return [savedUserMsg, ...prev];
-            });
+        if (!savedUserMsg) {
+            setMessages(prev => prev.map(m =>
+                m.id === optimisticId ? { ...m, sendFailed: true } : m,
+            ));
+            setInputText(userMessage);
+            setSending(false);
+            if (newlyCreatedConvId) setCurrentConversationId(newlyCreatedConvId);
+            return;
         }
+        setMessages(prev => prev.map(m => (m.id === optimisticId ? savedUserMsg : m)));
+
+        const reconcileAtlasCounter = async () => {
+            if (isPro === true) return;
+            try {
+                const check = await canUseAtlas();
+                setAtlasResetAt(check.resetAt);
+                if (check.limit !== Infinity) {
+                    setAtlasRemaining(Math.max(0, check.limit - check.used));
+                }
+            } catch { /* non-fatal */ }
+        };
 
         try {
             // Exclude local-only opener messages (id starts with "opener-") — they are
@@ -1481,7 +1511,7 @@ export default function Chat() {
             }
 
             const atlasTimeoutPromise = new Promise<never>((_, reject) =>
-                setTimeout(() => reject(new Error('ATLAS_TIMEOUT')), 20000)
+                setTimeout(() => reject(new Error('ATLAS_TIMEOUT')), 30000)
             );
             const atlasResponse = await Promise.race([
                 getAtlasResponse(
@@ -1536,19 +1566,18 @@ export default function Chat() {
             ]);
 
             // Don't persist transient error fallbacks — they clutter conversation history
-            // and appear as stale "Something went wrong" messages on next reload.
-            const isErrorFallback = atlasResponse.text_reply.startsWith('Something went wrong') ||
-                atlasResponse.text_reply.startsWith("Can't reach Atlas") ||
-                atlasResponse.text_reply.startsWith('My circuits are running hot');
-            if (isErrorFallback) {
+            // and appear as stale messages on next reload.
+            if (isAtlasErrorReply(atlasResponse)) {
                 const localErrMsg: Message = {
                     id: `err-${Date.now()}`,
                     role: 'assistant',
-                    content: atlasResponse.text_reply,
+                    content: atlasResponse.text,
                     created_at: new Date().toISOString(),
                     conversation_id: convId ?? undefined,
+                    localOnly: true,
                 };
                 setMessages(prev => [localErrMsg, ...prev]);
+                await reconcileAtlasCounter();
                 setSending(false);
                 if (newlyCreatedConvId) setCurrentConversationId(newlyCreatedConvId);
                 return;
@@ -1596,19 +1625,20 @@ export default function Chat() {
                                 : 0;
                             let nextPaydayISO: string | null = null;
                             let committedBeforePayday = 0;
+                            let payFrequency: string | null = null;
 
-                            if (daysUntilPayday <= 0) {
-                                // Fetch profile pay-cycle fields for an accurate count
-                                const { data: profileCycle } = await supabase
-                                    .from('profiles')
-                                    .select('pay_day, next_payday, working_days_only, pay_frequency, stretch_horizon_days, monthly_income')
-                                    .eq('id', user!.id)
-                                    .single();
-                                if (profileCycle) {
-                                    const cycle = getPayCycle(profileCycle, new Date());
+                            const { data: profileCycle } = await supabase
+                                .from('profiles')
+                                .select('pay_day, next_payday, working_days_only, pay_frequency, stretch_horizon_days, monthly_income')
+                                .eq('id', user!.id)
+                                .single();
+                            if (profileCycle) {
+                                payFrequency = profileCycle.pay_frequency ?? null;
+                                const cycle = getPayCycle(profileCycle, new Date());
+                                if (daysUntilPayday <= 0) {
                                     daysUntilPayday = cycle.daysRemaining;
-                                    nextPaydayISO = cycle.nextPayday?.toISOString() ?? null;
                                 }
+                                nextPaydayISO = cycle.nextPayday?.toISOString() ?? null;
                             }
 
                             // Sum obligations due on or before nextPayday
@@ -1656,6 +1686,7 @@ export default function Chat() {
                                 daysUntilPayday: daysForCalc,
                                 committedBeforePayday,
                                 expectedIncome,
+                                payFrequency,
                                 nextPaydayISO,
                                 currency: context!.currencyCode,
                             });
@@ -1665,6 +1696,11 @@ export default function Chat() {
                                 has_price: result.price != null,
                                 is_pro: !!isPro,
                             });
+                            // An affordability check is a core activation action
+                            // (the anti-impulse wedge). Mark it so affordability-
+                            // only users count as activated — the PMF activation
+                            // definition. No-ops if already activated.
+                            void markActivatedOnce('affordability_check');
 
                             // Fetch product suggestions when: there's an item_query,
                             // verdict is red, or price is null (open-ended browse).
@@ -1720,9 +1756,7 @@ export default function Chat() {
                 }
             }
 
-            await incrementAtlasCount();
-            setAtlasRemaining(prev => Math.max(0, prev - 1));
-            Analytics.atlasMessageSent({ isPro: isPro === true });
+            Analytics.atlasMessageSent({ isPro: isPro === true, persona });
             // Reaching the AI is the real activation moment for this product
             // (the funnel's biggest cliff), not logging a transaction. Mark it
             // so AI-first users count as activated; no-ops if already activated.
@@ -1741,6 +1775,12 @@ export default function Chat() {
 
         } catch (error: any) {
             if (__DEV__) console.error('Atlas send error:', error);
+            if (error?.message === 'ATLAS_QUOTA') {
+                await reconcileAtlasCounter();
+                setPaywallTrigger('atlas_limit');
+                setPaywallVisible(true);
+                return;
+            }
             const isTimeout = error?.message === 'ATLAS_TIMEOUT';
             const isNetworkError = error?.message?.includes('network') || error?.message?.includes('fetch') || error?.message?.includes('Failed to fetch');
             let errContent: string;
@@ -1751,13 +1791,16 @@ export default function Chat() {
             } else {
                 errContent = 'Atlas couldn\'t process that right now. Please try again in a moment.';
             }
-            const errorMsg = await saveMessage('assistant', errContent, convId!);
-            if (errorMsg) {
-                setMessages(prev => {
-                    if (prev.some(m => m.id === errorMsg.id)) return prev;
-                    return [errorMsg, ...prev];
-                });
-            }
+            const localErrMsg: Message = {
+                id: `err-${Date.now()}`,
+                role: 'assistant',
+                content: errContent,
+                created_at: new Date().toISOString(),
+                conversation_id: convId ?? undefined,
+                localOnly: true,
+            };
+            setMessages(prev => [localErrMsg, ...prev]);
+            await reconcileAtlasCounter();
         } finally {
             setSending(false);
             if (newlyCreatedConvId) setCurrentConversationId(newlyCreatedConvId);
@@ -1765,11 +1808,7 @@ export default function Chat() {
     };
 
     const sendMessage = useCallback(async () => {
-        if (!inputText.trim() || sending) return;
-        if (!context) {
-            Alert.alert('Loading', 'Your financial data is still loading. Please wait a moment and try again.');
-            return;
-        }
+        if (!inputText.trim() || sending || !context) return;
 
         const userMessage = inputText.trim();
 
@@ -1862,10 +1901,38 @@ export default function Chat() {
         const isUser = item.role === 'user';
 
         if (isUser) {
+            if (item.sendFailed) {
+                return (
+                    <Pressable
+                        style={[styles.bubbleWrapper, styles.userWrapper]}
+                        onPress={() => {
+                            setMessages(prev => prev.filter(m => m.id !== item.id));
+                            setInputText(item.content);
+                        }}
+                    >
+                        <View style={[styles.bubble, styles.userBubble, { borderColor: '#EF4444', borderWidth: 1 }]}>
+                            <Text style={styles.userText}>{item.content}</Text>
+                            <Text style={{ color: '#FCA5A5', fontSize: 11, marginTop: 4 }}>
+                                {translateUiString('Tap to retry')}
+                            </Text>
+                        </View>
+                    </Pressable>
+                );
+            }
             return (
                 <View style={[styles.bubbleWrapper, styles.userWrapper]}>
                     <View style={[styles.bubble, styles.userBubble]}>
                         <Text style={styles.userText}>{item.content}</Text>
+                    </View>
+                </View>
+            );
+        }
+
+        if (item.localOnly) {
+            return (
+                <View style={[styles.bubbleWrapper, styles.atlasWrapper]}>
+                    <View style={[styles.bubble, styles.atlasBubble]}>
+                        <Text style={styles.atlasText}>{item.content}</Text>
                     </View>
                 </View>
             );
@@ -2007,7 +2074,8 @@ export default function Chat() {
                                 // action) → hand off to the dashboard where category
                                 // budgets are edited (EditBudgetModal), instead of a
                                 // placeholder alert.
-                                router.push('/(tabs)');
+                                requestBudgetModalOpen();
+                                router.navigate('/(tabs)');
                             }
                         }}
                     />
@@ -2290,7 +2358,7 @@ export default function Chat() {
                     onChangeText={setInputText}
                     multiline
                     maxLength={500}
-                    editable={!sending && (isPro === true || isPro === null || atlasRemaining > 0)}
+                    editable={!sending && !!context && (isPro === true || isPro === null || atlasRemaining > 0)}
                     inputAccessoryViewID={INPUT_ACCESSORY_ID}
                     accessible={true}
                     accessibilityLabel="Type a message to Atlas"
@@ -2318,9 +2386,9 @@ export default function Chat() {
                     />
                 ) : (
                     <Pressable
-                        style={[styles.sendButton, (!inputText.trim() || sending) && styles.sendButtonDisabled]}
+                        style={[styles.sendButton, (!inputText.trim() || sending || !context) && styles.sendButtonDisabled]}
                         onPress={sendMessage}
-                        disabled={!inputText.trim() || sending}
+                        disabled={!inputText.trim() || sending || !context}
                         accessible={true}
                         accessibilityRole="button"
                         accessibilityLabel="Send message"
@@ -2389,15 +2457,19 @@ export default function Chat() {
                 onClose={() => setPlannerPaywallVisible(false)}
             />
 
-            {/* Atlas Intro — shown once on first visit for free users */}
+            {/* Coach intro — shown once on first visit for free users */}
             <Modal visible={atlasIntroVisible} transparent animationType="fade">
                 <View style={styles.modalOverlay}>
                     <View style={styles.modalCard}>
-                        <Text style={styles.modalEmoji}>🤖</Text>
-                        <Text style={styles.modalTitle}>Meet Atlas</Text>
+                        <Text style={styles.modalEmoji}>{personaMeta.introEmoji}</Text>
+                        <Text style={styles.modalTitle}>{translateUiString(personaMeta.introTitle)}</Text>
                         <Text style={styles.modalBody}>
-                            Every user gets <Text style={styles.modalHighlight}>{FREE_ATLAS_LIMIT} Atlas messages every 24 hours</Text> — free.
-                            {'\n\n'}Your count resets 24 hours after your first message. Make them count — Atlas can help you budget, plan, and understand your finances.
+                            {fillTemplate(
+                                "Every user gets {n} messages from your coach every 24 hours — free.",
+                                { '{n}': String(FREE_ATLAS_LIMIT) },
+                            )}
+                            {'\n\n'}
+                            {translateUiString('Your count resets 24 hours after your first message. Make them count — your coach can help you budget, plan, and understand your finances.')}
                         </Text>
                         <Text style={styles.modalSubtext}>
                             {atlasRemaining < FREE_ATLAS_LIMIT

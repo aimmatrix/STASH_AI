@@ -15,10 +15,20 @@ interface FeatureFlags {
      *  mode active" warning banner. Manual bank/card entry stays available
      *  regardless of this flag. */
     bankLinking: boolean;
+    /** Defer the end-of-onboarding Pro paywall (PMF activation fix 2026-06-29).
+     *  When true (default), a brand-new user hands straight off from onboarding
+     *  into the seeded affordability AHA instead of hitting a paywall first —
+     *  the premature paywall was shown to 64% and converted ~0% because it
+     *  gated value the user hadn't felt yet. The existing value-moment +
+     *  Atlas-limit paywalls still capture the upsell AFTER first value. Flip to
+     *  false via OTA (app.json extra.featureFlags) to instantly restore the old
+     *  end-of-onboarding paywall if conversion regresses. */
+    deferOnboardingPaywall: boolean;
 }
 
 const DEFAULT_FLAGS: FeatureFlags = {
     bankLinking: false,
+    deferOnboardingPaywall: true,
 };
 
 function readRaw(): Partial<FeatureFlags> {
@@ -30,6 +40,10 @@ function resolve(): FeatureFlags {
     const raw = readRaw();
     return {
         bankLinking: typeof raw.bankLinking === 'boolean' ? raw.bankLinking : DEFAULT_FLAGS.bankLinking,
+        deferOnboardingPaywall:
+            typeof raw.deferOnboardingPaywall === 'boolean'
+                ? raw.deferOnboardingPaywall
+                : DEFAULT_FLAGS.deferOnboardingPaywall,
     };
 }
 
@@ -40,6 +54,10 @@ const FLAGS: FeatureFlags = resolve();
 
 export function isBankLinkingEnabled(): boolean {
     return FLAGS.bankLinking;
+}
+
+export function isOnboardingPaywallDeferred(): boolean {
+    return FLAGS.deferOnboardingPaywall;
 }
 
 export function getAllFlags(): Readonly<FeatureFlags> {

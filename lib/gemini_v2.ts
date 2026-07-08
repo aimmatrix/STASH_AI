@@ -83,7 +83,11 @@ function sanitizeReplyText(raw: string): string {
 function mapProxyHttpError(status: number, serverMsg: string, fallbackMsg: string): never {
     if (status === 401) throw new Error('AUTH_ERROR');
     if (status === 402) throw new Error('PRO_REQUIRED');
-    if (status === 429 || serverMsg.includes('429')) throw new Error('RATE_LIMIT');
+    if (status === 429) {
+        if (serverMsg.includes('atlas_quota_exceeded')) throw new Error('ATLAS_QUOTA');
+        throw new Error('RATE_LIMIT');
+    }
+    if (serverMsg.includes('429')) throw new Error('RATE_LIMIT');
     if (status === 500 && serverMsg.includes('not configured')) throw new Error('SERVER_CONFIG');
     throw new Error(serverMsg || fallbackMsg);
 }
@@ -110,12 +114,17 @@ export async function invokeGeminiProxy(action: string, payload: object): Promis
         const msg = error.message ?? '';
         if (status === 401) throw new Error('AUTH_ERROR');
         if (status === 402) throw new Error('PRO_REQUIRED');
-        if (status === 429 || msg.includes('429')) throw new Error('RATE_LIMIT');
+        if (status === 429) {
+            if (msg.includes('atlas_quota_exceeded')) throw new Error('ATLAS_QUOTA');
+            throw new Error('RATE_LIMIT');
+        }
+        if (msg.includes('429')) throw new Error('RATE_LIMIT');
         if (status === 500 && msg.includes('not configured')) throw new Error('SERVER_CONFIG');
         throw error;
     }
     if (data?.error) {
         if (data.error.includes('not configured')) throw new Error('SERVER_CONFIG');
+        if (data.error.includes('atlas_quota_exceeded')) throw new Error('ATLAS_QUOTA');
         throw new Error(data.error);
     }
     return data?.result ?? '';
@@ -156,7 +165,6 @@ export const getGroupChatAdvice = async (
     userMessage: string,
     transcript: string,
 ): Promise<string> => {
-    const personaLabel = persona === 'solon' ? 'Solon' : persona === 'simulator' ? 'Simulator' : 'Atlas';
     try {
         const raw = await invokeGeminiProxy('group_chat', {
             persona,
@@ -175,7 +183,7 @@ export const getGroupChatAdvice = async (
             const fallback = await getFinancialAdvice([], ctx, userMessage);
             return sanitizeReplyText(fallback);
         }
-        return mapGeminiClientError(error, personaLabel);
+        throw error;
     }
 };
 
@@ -254,7 +262,7 @@ export const categorizeMerchantsWithAI = async (
 
         const raw = await invokeGeminiProxy('categorize_transactions', { merchants: unique });
         const jsonStr = raw.replace(/```json?\s*/g, '').replace(/```/g, '').trim();
-        const arr = JSON.parse(jsonStr) as Array<{ merchant?: string; category?: string }>;
+        const arr = JSON.parse(jsonStr) as { merchant?: string; category?: string }[];
         if (!Array.isArray(arr)) return {};
 
         const out: Record<string, string> = {};
@@ -432,13 +440,6 @@ const KNOWN_CODES = new Set([
     'RON','THB','IDR','MYR','PHP','VND','TWD','ILS','CLP','COP','PEN',
 ]);
 
-function resolveCurrencyCode(token: string): string | null {
-    const upper = token.trim().toUpperCase();
-    if (KNOWN_CODES.has(upper)) return upper;
-    const lower = token.trim().toLowerCase();
-    return SYMBOL_TO_CODE[lower] ?? SYMBOL_TO_CODE[token.trim()] ?? null;
-}
-
 /**
  * Detects whether a message is asking about currency exchange.
  * Returns { from, to, amount } if detected, otherwise null.
@@ -517,6 +518,26 @@ export interface CascadeData {
     is_sustainable: boolean;
 }
 
+export type AtlasErrorCode =
+    | 'RATE_LIMIT'
+    | 'PRO_REQUIRED'
+    | 'AUTH_ERROR'
+    | 'SERVER_CONFIG'
+    | 'NETWORK'
+    | 'UNKNOWN';
+
+export interface AtlasErrorReply {
+    kind: 'error';
+    code: AtlasErrorCode;
+    text: string;
+}
+
+export type AtlasReply = AtlasResponse | AtlasErrorReply;
+
+export function isAtlasErrorReply(reply: AtlasReply): reply is AtlasErrorReply {
+    return 'kind' in reply && reply.kind === 'error';
+}
+
 export interface AtlasResponse {
     type: 'chat' | 'simulation' | 'cascade' | 'affordability' | 'complaint';
     text_reply: string;
@@ -567,7 +588,7 @@ export interface AtlasFinancialContext {
     total_locked_in_pots: number;
     upcoming_obligations_total: number;
     pots: { name: string; amount_locked: number }[];
-    goals: { name: string; target_amount: number; current_amount: number; target_date?: string | null }[];
+    goals: { name: string; target_amount: number; current_amount: number; target_date?: string | null; is_shared?: boolean | null }[];
     upcoming_obligations: { name: string; total_amount: number; next_due_date: string }[];
     all_obligations: { name: string; total_amount: number; next_due_date: string; frequency: string }[];
     subscriptions?: { merchant: string; amount: number; cycle: string }[];
@@ -599,7 +620,7 @@ export interface AtlasFinancialContext {
     // spend_30d_minor / top_category_30d are this single card's slice of the
     // 30-day card-spend window. last4 is the printed last-4 (may be null for
     // manual cards). utilization_pct is balance / limit × 100 when limit > 0.
-    cards?: Array<{
+    cards?: {
         id: string;
         name: string;
         network: 'visa' | 'mastercard' | 'amex' | 'other' | null;
@@ -621,13 +642,13 @@ export interface AtlasFinancialContext {
         // user with a US card while living in the UK gets their Amex
         // balance labelled in £ when it's actually in $.
         currency: string;
-    }>;
+    }[];
     // Full per-cash-account breakdown so Atlas can answer "how much is in my
     // Monzo current account?", "what's in my Chase savings?", etc. Sourced
     // from bank_accounts where account_type != 'CREDIT_CARD' and is_hidden=false.
     // balance_minor here is CASH (positive = available). Hidden accounts and
     // credit cards are excluded.
-    cash_accounts?: Array<{
+    cash_accounts?: {
         id: string;
         name: string;
         account_type: string | null;     // 'TRANSACTION', 'SAVINGS', etc.
@@ -636,7 +657,7 @@ export interface AtlasFinancialContext {
         last4: string | null;
         balance_minor: number | null;
         currency: string;
-    }>;
+    }[];
     // Per-debit-card breakdown. Sourced from bank_accounts where
     // account_type='DEBIT_CARD'. Debit cards are cash (positive balance =
     // money you can spend, NOT debt) but live in their own bucket so Atlas
@@ -644,7 +665,7 @@ export interface AtlasFinancialContext {
     // "what's in my Halifax current account?" when both exist.
     // spend_30d_minor / top_category_30d come from the same transactions
     // query that powers the credit-card per-card slice.
-    debit_cards?: Array<{
+    debit_cards?: {
         id: string;
         name: string;
         network: 'visa' | 'mastercard' | 'amex' | 'other' | null;
@@ -656,17 +677,17 @@ export interface AtlasFinancialContext {
         currency: string;
         spend_30d_minor: number;
         top_category_30d: string | null;
-    }>;
+    }[];
     // Smart card alerts (proactive) — populated from the `card_alerts` table
     // by `useChatContext` / `chat.tsx::fetchContext`. Only undismissed rows
     // from the last 14 days are forwarded. Atlas opens with the most-critical
     // one when severity === 'critical'.
-    active_card_alerts?: Array<{
+    active_card_alerts?: {
         alert_type: 'utilization' | 'sub_price_increase' | 'overdue_payment';
         severity: 'info' | 'warning' | 'critical';
         title: string;
         body: string;
-    }>;
+    }[];
     // Pay-cycle Cashflow Hub rollup — sourced from the `cashflow-summary`
     // edge function and cached for 60s in the chat-context build path so
     // re-opening the chat doesn't hammer it. All amounts are minor units
@@ -774,7 +795,7 @@ export const getAtlasResponse = async (
     // Solon voice turn through the free-call gate (consume_solon_call) instead of
     // the Atlas daily cap, so a multi-turn call doesn't burn the 5/day quota.
     opts?: { voiceCall?: boolean },
-): Promise<AtlasResponse> => {
+): Promise<AtlasReply> => {
     const cs = context.currency_symbol;
     const now = new Date();
     const currentDate = now.toLocaleDateString('en-GB', {
@@ -834,6 +855,7 @@ export const getAtlasResponse = async (
         })),
         goals: context.goals.map(g => ({
             name: g.name,
+            ...(g.is_shared ? { type: 'shared' } : {}),
             target: `${cs}${g.target_amount.toFixed(2)}`,
             saved: `${cs}${g.current_amount.toFixed(2)}`,
             remaining: `${cs}${Math.max(0, g.target_amount - g.current_amount).toFixed(2)}`,
@@ -1075,7 +1097,7 @@ export const getAtlasResponse = async (
         let parsed: any;
         try {
             parsed = JSON.parse(jsonStr);
-        } catch (parseErr) {
+        } catch {
             // If JSON parse still fails, return what Gemini actually said as a plain chat
             if (__DEV__) console.warn('[Atlas] JSON parse failed, raw:', raw.substring(0, 300));
             return { type: 'chat', text_reply: sanitizeReplyText(raw), simulation_data: null };
@@ -1149,24 +1171,27 @@ export const getAtlasResponse = async (
     } catch (error: any) {
         if (__DEV__) console.warn(`[Atlas] Error: ${error.message}`);
         const msg = error.message ?? '';
+        if (msg === 'ATLAS_QUOTA') throw error;
         if (msg === 'RATE_LIMIT' || msg.includes('429')) {
-            return { type: 'chat', text_reply: "My circuits are running hot \u2014 rate limit hit. Give me a moment.", simulation_data: null };
+            return { kind: 'error', code: 'RATE_LIMIT', text: "My circuits are running hot \u2014 rate limit hit. Give me a moment." };
         }
         if (msg === 'PRO_REQUIRED') {
-            // Atlas chat is free with a rolling 24h limit — this branch should
-            // no longer fire, but kept for safety in case an older build hits it.
-            return { type: 'chat', text_reply: "You've used your 5 free Atlas messages. Your count resets 24 hours after your first message — or upgrade to Pro for unlimited chat.", simulation_data: null };
+            return {
+                kind: 'error',
+                code: 'PRO_REQUIRED',
+                text: "You've used your 5 free Atlas messages. Your count resets 24 hours after your first message — or upgrade to Pro for unlimited chat.",
+            };
         }
         if (msg === 'AUTH_ERROR') {
-            return { type: 'chat', text_reply: "Your session has expired. Please sign out and sign back in.", simulation_data: null };
+            return { kind: 'error', code: 'AUTH_ERROR', text: "Your session has expired. Please sign out and sign back in." };
         }
         if (msg === 'SERVER_CONFIG') {
-            return { type: 'chat', text_reply: "AI service is not configured on the server. Please contact support.", simulation_data: null };
+            return { kind: 'error', code: 'SERVER_CONFIG', text: "AI service is not configured on the server. Please contact support." };
         }
         if (msg.includes('network') || msg.includes('fetch') || msg.includes('Network')) {
-            return { type: 'chat', text_reply: "Can't reach Atlas right now \u2014 check your connection and try again.", simulation_data: null };
+            return { kind: 'error', code: 'NETWORK', text: "Can't reach Atlas right now \u2014 check your connection and try again." };
         }
-        return { type: 'chat', text_reply: "Something went wrong on my end. Try asking again!", simulation_data: null };
+        return { kind: 'error', code: 'UNKNOWN', text: "Something went wrong on my end. Try asking again!" };
     }
 };
 

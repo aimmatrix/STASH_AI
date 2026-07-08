@@ -51,7 +51,7 @@ export function useSplitBills() {
         // so a single SELECT * pulls both.
         const { data: bills, error: billsErr } = await supabase
             .from('split_bills')
-            .select('id, creator_id, title, total_amount, currency, status, direction, payee_contact_name, invite_code, payee_bank_account_id, created_at, completed_at, claim_mode')
+            .select('id, creator_id, title, total_amount, currency, status, direction, payee_contact_name, invite_code, payee_bank_account_id, created_at, completed_at, claim_mode, finalized_at')
             .order('created_at', { ascending: false });
 
         if (billsErr) {
@@ -65,7 +65,7 @@ export function useSplitBills() {
         if (billIds.length > 0) {
             const { data: pData, error: pErr } = await supabase
                 .from('split_bill_participants')
-                .select('id, split_bill_id, user_id, contact_name, amount_owed, amount_paid, status, payment_method, payment_reference, paid_at, is_self, created_at, currency_code, amount_owed_local, amount_paid_local, fx_rate_locked')
+                .select('id, split_bill_id, user_id, contact_name, amount_owed, amount_paid, status, payment_method, payment_reference, paid_at, is_self, created_at, currency_code, amount_owed_local, amount_paid_local, fx_rate_locked, settle_rail, proof_url, proof_status')
                 .in('split_bill_id', billIds);
             if (pErr) {
                 console.error('[useSplitBills] participants fetch failed:', pErr);
@@ -85,6 +85,7 @@ export function useSplitBills() {
             bills: (bills ?? []).map((b) => ({
                 ...(b as SplitBill),
                 claim_mode: ((b as { claim_mode?: string }).claim_mode ?? 'creator') as 'creator' | 'self',
+                finalized_at: (b as { finalized_at?: string | null }).finalized_at ?? null,
             })),
             participantsByBill: grouped,
             loading: false,

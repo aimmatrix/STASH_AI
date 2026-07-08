@@ -46,15 +46,17 @@ export default function UpgradeScreen() {
       if (!ent) return;
       const productId = ent.productIdentifier;
       const pkg = offering?.availablePackages.find((p) => p.product.identifier === productId) ?? null;
+      const trialLen = introToDays(pkg?.product.introPrice) ?? undefined;
       Analytics.subscriptionStarted({
         product_id: productId,
         price: pkg?.product.price ?? 0,
         arm,
         trigger: 'upgrade',
+        trial_length: trialLen,
       });
       const periodType = String(ent.periodType ?? '').toUpperCase();
       if (periodType === 'TRIAL' || periodType === 'INTRO') {
-        Analytics.freeTrialStarted({ arm, trigger: 'upgrade' });
+        Analytics.freeTrialStarted({ arm, trigger: 'upgrade', trial_length: trialLen });
         void scheduleTrialEndingReminder({ trialDays: introToDays(pkg?.product.introPrice) });
       }
     } catch {

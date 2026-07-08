@@ -1,7 +1,8 @@
+/* eslint-disable import/first */
 /**
  * firstWins logic tests — the first-run "First Wins" checklist state
  * (lib/firstWins.ts). Covers the action-gated first-read detection (local flag
- * first, conversations back-fill second, fail-closed on error) and the
+ * first, Atlas chat_history back-fill second, fail-closed on error) and the
  * retire/seen delegation to the nudge layer.
  *
  * jest.mock factories may only reference `mock`-prefixed outer variables.
@@ -18,15 +19,28 @@ jest.mock('@react-native-async-storage/async-storage', () => ({
     },
 }));
 
-let mockConversationsResult: { data: unknown; error: unknown } = { data: null, error: null };
-const mockMaybeSingle = jest.fn(async () => mockConversationsResult);
-const mockBuilder: Record<string, jest.Mock> = {
-    select: jest.fn(() => mockBuilder),
-    eq: jest.fn(() => mockBuilder),
-    limit: jest.fn(() => mockBuilder),
-    maybeSingle: mockMaybeSingle,
+let mockConversationsResult: { data: unknown; error: unknown } = { data: [], error: null };
+let mockChatHistoryResult: { data: unknown; error: unknown } = { data: null, error: null };
+type MockBuilder = {
+    select: jest.Mock;
+    eq: jest.Mock;
+    in: jest.Mock;
+    limit: jest.Mock;
+    maybeSingle: jest.Mock;
+    then: Promise<{ data: unknown; error: unknown }>['then'];
 };
-const mockFrom = jest.fn((_table?: string) => mockBuilder);
+const mockFrom = jest.fn((table: string) => {
+    const resultForTable = () => (table === 'chat_history' ? mockChatHistoryResult : mockConversationsResult);
+    const builder: MockBuilder = {
+        select: jest.fn(() => builder),
+        eq: jest.fn(() => builder),
+        in: jest.fn(() => builder),
+        limit: jest.fn(() => builder),
+        maybeSingle: jest.fn(async () => resultForTable()),
+        then: (onFulfilled, onRejected) => Promise.resolve(resultForTable()).then(onFulfilled, onRejected),
+    };
+    return builder;
+});
 jest.mock('../lib/supabase', () => ({ supabase: { from: (table: string) => mockFrom(table) } }));
 
 const mockHasSeenNudge = jest.fn(async (_userId?: string, _key?: string) => false);
@@ -47,7 +61,8 @@ import {
 beforeEach(() => {
     mockMem.clear();
     jest.clearAllMocks();
-    mockConversationsResult = { data: null, error: null };
+    mockConversationsResult = { data: [], error: null };
+    mockChatHistoryResult = { data: null, error: null };
     mockHasSeenNudge.mockImplementation(async () => false);
 });
 
@@ -71,22 +86,24 @@ describe('detectFirstReadDone', () => {
         expect(mockFrom).not.toHaveBeenCalled();
     });
 
-    it('falls back to an existing Atlas conversation and back-fills the flag', async () => {
-        mockConversationsResult = { data: { id: 'c1' }, error: null };
+    it('falls back to a user Atlas message and back-fills the flag', async () => {
+        mockConversationsResult = { data: [{ id: 'c1' }], error: null };
+        mockChatHistoryResult = { data: { id: 'm1' }, error: null };
         const res = await detectFirstReadDone('u2');
         expect(res).toBe(true);
         expect(mockFrom).toHaveBeenCalledWith('conversations');
+        expect(mockFrom).toHaveBeenCalledWith('chat_history');
         expect(mockMem.get('stash_first_read_done_u2')).toBe('1');
     });
 
     it('returns false when no flag and no conversation exist', async () => {
-        mockConversationsResult = { data: null, error: null };
+        mockConversationsResult = { data: [], error: null };
         const res = await detectFirstReadDone('u3');
         expect(res).toBe(false);
     });
 
     it('fails closed (false) on a DB error so the read row stays actionable', async () => {
-        mockConversationsResult = { data: { id: 'c1' }, error: { message: 'boom' } };
+        mockConversationsResult = { data: [{ id: 'c1' }], error: { message: 'boom' } };
         const res = await detectFirstReadDone('u4');
         expect(res).toBe(false);
         expect(mockMem.get('stash_first_read_done_u4')).toBeUndefined();

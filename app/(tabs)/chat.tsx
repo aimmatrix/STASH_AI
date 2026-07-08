@@ -217,8 +217,8 @@ const ChatRow = memo(function ChatRow({
                 activeOpacity={0.7}
                 onPress={() => onPress(item)}
                 accessibilityRole="button"
-                accessibilityLabel={`Open ${item.goal.name ?? 'group goal'} chat — ${STATUS_LABELS[status]}${
-                    hasUnread ? `, ${unreadCount} unread` : ''
+                accessibilityLabel={`${translateUiString('Open')} ${item.goal.name ?? translateUiString('group goal')} ${translateUiString('chat —')} ${translateUiString(STATUS_LABELS[status])}${
+                    hasUnread ? `, ${unreadCount} ${translateUiString('unread')}` : ''
                 }`}
                 style={styles.rowTouch}
             >

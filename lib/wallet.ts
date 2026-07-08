@@ -89,7 +89,7 @@ interface AuditTransactionInsert {
     category: string;
     is_one_off: boolean;
     created_at: string;
-    type: 'income' | 'expense';
+    type: 'income' | 'expense' | 'transfer';
 }
 
 /**
@@ -208,7 +208,9 @@ export async function moveMoneyToPot(
             category: 'Manual Stash',
             is_one_off: false,
             created_at: new Date().toISOString(),
-            type: 'expense',
+            // 'transfer': pot moves are not spending/income — the balance
+            // already moved via the RPC and analytics must exclude them.
+            type: 'transfer',
         });
 
         return {
@@ -303,7 +305,7 @@ export async function withdrawFromPot(
             category: 'Manual Stash',
             is_one_off: false,
             created_at: new Date().toISOString(),
-            type: 'income',
+            type: 'transfer',
         });
 
         return {
@@ -332,6 +334,7 @@ export async function returnPotFundsToWallet(
             return { success: true, newWalletBalance: await getManualWalletBalance(userId) };
         }
 
+        // CLAUDE: replace this client read-then-write with a row-locked RPC before deploy-sensitive changes.
         const currentWallet = await getManualWalletBalance(userId);
         const newWalletBalance = currentWallet + potAmount;
         const { error: walletError } = await setWalletBalance(userId, newWalletBalance);
@@ -346,6 +349,7 @@ export async function returnPotFundsToWallet(
         await supabase.from('transactions').insert({
             user_id: userId,
             amount: potAmount,
+            type: 'transfer',
             merchant: label,
             category: 'Manual Stash',
             is_one_off: false,

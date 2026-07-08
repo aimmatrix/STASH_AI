@@ -15,8 +15,8 @@ import {
     Trash2,
     XCircle,
 } from 'lucide-react-native';
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Alert, Platform, RefreshControl, ScrollView, Share, StyleSheet, View } from 'react-native';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ActivityIndicator, Alert, Linking, Platform, RefreshControl, ScrollView, Share, StyleSheet, View } from 'react-native';
 import { Pressable } from '../../components/Pressable';
 import { Text } from '../../components/Text';
 import * as Clipboard from 'expo-clipboard';
@@ -26,16 +26,23 @@ import { useSplitBills, useSplitBillClaims } from '../../hooks/useSplitBills';
 import {
     finalizeSplitBill,
     formatSplitAmount,
+    getProofSignedUrl,
     markParticipantPaid,
     payParticipantViaBank,
+    pickProofScreenshot,
+    rejectParticipantProof,
+    settleParticipant,
     SplitBill,
     SplitBillParticipant,
 } from '../../lib/splitBill';
 import { computeSplit, type SplitLineItem } from '../../lib/splitMath';
-import { track } from '../../lib/analytics';
+import { Analytics, track } from '../../lib/analytics';
 import { translateUiString } from '../../lib/i18n/translationStore';
 import { supabase } from '../../lib/supabase';
 import { resolveDisplayName } from '../../lib/userDisplay';
+import { SettleUpSheet, type SettleUpSheetRef, type SettleMethod } from '../../components/SettleUpSheet';
+import { paymentReference, railDisplayName } from '../../lib/settleRails';
+import { fetchCreditorMethods, type RevealedMethod } from '../../lib/paymentHandles';
 
 const C = {
     bg: '#111827', surface: '#1F2937', border: '#374151',
@@ -48,6 +55,10 @@ export default function SplitBillDetailScreen() {
     const { bills, participantsByBill, loading, refreshing, refresh } = useSplitBills();
     const [viewerId, setViewerId] = useState<string | null>(null);
     const [actingId, setActingId] = useState<string | null>(null);
+    const settleSheetRef = useRef<SettleUpSheetRef>(null);
+    const [settleTarget, setSettleTarget] = useState<SplitBillParticipant | null>(null);
+    const [creditorMethods, setCreditorMethods] = useState<RevealedMethod[]>([]);
+    const [settleSubmitting, setSettleSubmitting] = useState(false);
 
     useEffect(() => {
         supabase.auth.getUser().then(({ data: { user } }) => setViewerId(user?.id ?? null));
@@ -69,6 +80,8 @@ export default function SplitBillDetailScreen() {
     );
     const isCreator = !!viewerId && bill?.creator_id === viewerId;
     const isSelfClaim = bill?.claim_mode === 'self';
+    const isSelfClaimFinalized = isSelfClaim && !!bill?.finalized_at;
+    const hideSettleBeforeFinalize = isSelfClaim && !bill?.finalized_at;
 
     // Live receipt items + claims for self-claim bills (realtime-subscribed).
     const {
@@ -290,9 +303,13 @@ export default function SplitBillDetailScreen() {
                             .update({
                                 status: 'pending',
                                 amount_paid: 0,
+                                amount_paid_local: 0,
                                 paid_at: null,
                                 payment_method: null,
                                 payment_reference: null,
+                                proof_status: 'none',
+                                proof_url: null,
+                                settle_rail: null,
                             })
                             .eq('id', p.id);
                         // If the bill auto-completed when this row was marked
@@ -357,6 +374,7 @@ export default function SplitBillDetailScreen() {
         );
     };
 
+    // dormant: PIS Approach C
     const handlePayViaBank = async (p: SplitBillParticipant) => {
         setActingId(p.id);
         try {
@@ -374,6 +392,71 @@ export default function SplitBillDetailScreen() {
             setActingId(null);
         }
     };
+
+    const handleRejectProof = useCallback(async (p: SplitBillParticipant) => {
+        setActingId(p.id);
+        try {
+            await rejectParticipantProof(p.id);
+            Analytics.settleRejected();
+            await refresh();
+        } catch (err) {
+            Alert.alert('Failed', err instanceof Error ? err.message : 'Try again.');
+        } finally {
+            setActingId(null);
+        }
+    }, [refresh]);
+
+    const handleConfirmProof = useCallback(async (p: SplitBillParticipant) => {
+        setActingId(p.id);
+        try {
+            const method =
+                p.settle_rail && p.settle_rail !== 'bank' && p.settle_rail !== 'cash' ? 'pis' : 'cash';
+            await markParticipantPaid({
+                participantId: p.id,
+                method,
+                paymentReference: p.payment_reference ?? undefined,
+            });
+            Analytics.settleConfirmed();
+            await refresh();
+        } catch (err) {
+            Alert.alert('Failed', err instanceof Error ? err.message : 'Try again.');
+        } finally {
+            setActingId(null);
+        }
+    }, [refresh]);
+
+    const handleViewProof = useCallback(async (proofPath: string) => {
+        const u = await getProofSignedUrl(proofPath);
+        if (u) Linking.openURL(u);
+    }, []);
+
+    const handleOpenSettle = useCallback(async (p: SplitBillParticipant) => {
+        if (!bill) return;
+        setSettleTarget(p);
+        try {
+            const methods = await fetchCreditorMethods(bill.creator_id, bill.invite_code, p.id);
+            setCreditorMethods(methods);
+        } catch { setCreditorMethods([]); }
+        settleSheetRef.current?.open();
+    }, [bill]);
+
+    const handleSettlePaid = useCallback(async (rail: SettleMethod['kind'], proof?: { uri: string; mime: string }) => {
+        const p = settleTarget;
+        if (!p || !bill) return;
+        setSettleSubmitting(true);
+        try {
+            // Always go through the service-role edge fn — a direct client
+            // update on split_bill_participants is creator-only via RLS, so a
+            // debtor settling their own row would silently no-op.
+            const ref = p.payment_reference ?? paymentReference(bill.id, p.id);
+            await settleParticipant({ billId: bill.id, participantId: p.id, reference: ref, settleRail: rail, image: proof });
+            settleSheetRef.current?.close();
+            setSettleTarget(null);
+            setCreditorMethods([]);
+            await refresh();
+        } catch (err) { Alert.alert('Could not update', err instanceof Error ? err.message : 'Try again.'); }
+        finally { setSettleSubmitting(false); }
+    }, [settleTarget, bill, refresh]);
 
     const runFinalize = useCallback(async () => {
         if (!bill) return;
@@ -585,9 +668,23 @@ export default function SplitBillDetailScreen() {
                         loading={claimsLoading}
                         isCreator={isCreator}
                         finalizing={finalizing}
+                        finalized={isSelfClaimFinalized}
                         onFinalize={handleFinalize}
                         onEditMyPicks={handleEditMyPicks}
                     />
+                )}
+
+                {isCreator && participants.some((p) => p.proof_status === 'submitted' && p.status !== 'paid') && (
+                    <View style={styles.pendingBanner}>
+                        <Text style={styles.pendingBannerText}>
+                            {(() => {
+                                const n = participants.filter((p) => p.proof_status === 'submitted' && p.status !== 'paid').length;
+                                return n === 1
+                                    ? translateUiString('1 pending confirmation')
+                                    : `${n} ${translateUiString('pending confirmations')}`;
+                            })()}
+                        </Text>
+                    </View>
                 )}
 
                 {participants.map((p) => {
@@ -596,8 +693,12 @@ export default function SplitBillDetailScreen() {
                     // For owed_to_me bills, the user's own (is_self) row is
                     // just their share they covered themselves — never a
                     // debt to settle. Hide the Mark-paid actions entirely.
-                    const hideActions = bill.direction === 'owed_to_me' && p.is_self === true;
+                    const hideActions =
+                        (bill.direction === 'owed_to_me' && p.is_self === true)
+                        || hideSettleBeforeFinalize;
                     const displayName = resolveParticipantName(p);
+                    const pendingProof = p.proof_status === 'submitted' && p.status !== 'paid';
+                    const rejectedProof = p.proof_status === 'rejected' && p.status !== 'paid';
 
                     return (
                         <View key={p.id} style={styles.partCard}>
@@ -605,50 +706,116 @@ export default function SplitBillDetailScreen() {
                                 <View style={{ flex: 1 }}>
                                     <Text style={styles.partName}>{displayName}</Text>
                                     <Text style={styles.partMeta}>
-                                        {/* On a not-yet-finalized self-claim bill the stored
-                                            amount_owed is still 0, so show the LIVE computed
-                                            share from current claims instead. */}
                                         {formatSplitAmount(
-                                            isSelfClaim && bill.status === 'open'
+                                            isSelfClaim && !bill.finalized_at
                                                 ? (shareByParticipant[p.id] ?? 0)
                                                 : p.amount_owed,
                                             bill.currency,
                                         )}
-                                        {isSelfClaim && bill.status === 'open' && (
+                                        {isSelfClaim && !bill.finalized_at && (
                                             <Text style={styles.partMetaLive}> {translateUiString('· live')}</Text>
                                         )}
                                         {' '}·{' '}<Text style={statusColor(p.status)}>{p.status}</Text>
                                     </Text>
+                                    {pendingProof && isCreator && (
+                                        <Text style={styles.pendingClaimBadge}>
+                                            {translateUiString("Says they've paid via")}{' '}
+                                            {railDisplayName(p.settle_rail)}
+                                            {p.payment_reference ? ` · ref ${p.payment_reference}` : ''}
+                                        </Text>
+                                    )}
+                                    {pendingProof && isMine && (
+                                        <Text style={styles.pendingClaimBadge}>
+                                            {translateUiString('Awaiting confirmation')}
+                                        </Text>
+                                    )}
+                                    {rejectedProof && isMine && (
+                                        <Text style={styles.rejectedNote}>
+                                            {translateUiString("Creditor didn't receive this — try again")}
+                                        </Text>
+                                    )}
                                 </View>
                                 {p.status === 'paid' && <CheckCircle2 size={20} color={C.emerald} />}
                                 {p.status === 'declined' && <XCircle size={20} color={C.rose} />}
                             </View>
 
-                            {p.status !== 'paid' && p.status !== 'declined' && !hideActions && (
+                            {pendingProof && isCreator && !hideActions && (
                                 <View style={styles.actions}>
-                                    {(isMine || isCreator) && bill.payee_bank_account_id && isMine && (
+                                    <Pressable
+                                        style={[styles.actionBtn, styles.actionBtnPrimary, isLoading && { opacity: 0.6 }]}
+                                        onPress={() => handleConfirmProof(p)}
+                                        disabled={isLoading}
+                                        accessibilityRole="button"
+                                        accessibilityLabel={translateUiString('Confirm payment')}
+                                    >
+                                        <Text style={styles.actionBtnPrimaryText}>{translateUiString('Confirm')}</Text>
+                                    </Pressable>
+                                    {!!p.proof_url && (
                                         <Pressable
-                                            style={[styles.actionBtn, styles.actionBtnPrimary, isLoading && { opacity: 0.6 }]}
-                                            onPress={() => handlePayViaBank(p)}
+                                            style={[styles.actionBtn, isLoading && { opacity: 0.6 }]}
+                                            onPress={() => handleViewProof(p.proof_url!)}
                                             disabled={isLoading}
+                                            accessibilityRole="button"
+                                            accessibilityLabel={translateUiString('View screenshot')}
                                         >
-                                            {isLoading ? (
-                                                <ActivityIndicator size="small" color={C.bg} />
-                                            ) : (
-                                                <>
-                                                    <Building2 size={14} color={C.bg} />
-                                                    <Text style={styles.actionBtnPrimaryText}>Pay via bank</Text>
-                                                </>
-                                            )}
+                                            <Text style={styles.actionBtnText}>{translateUiString('View screenshot')}</Text>
                                         </Pressable>
                                     )}
-                                    {(isMine || isCreator) && (
+                                    <Pressable
+                                        style={[styles.actionBtn, isLoading && { opacity: 0.6 }]}
+                                        onPress={() => handleRejectProof(p)}
+                                        disabled={isLoading}
+                                        accessibilityRole="button"
+                                        accessibilityLabel={translateUiString('Not received')}
+                                    >
+                                        <Text style={styles.actionBtnUndoText}>{translateUiString('Not received')}</Text>
+                                    </Pressable>
+                                </View>
+                            )}
+
+                            {p.status !== 'paid' && p.status !== 'declined' && !hideActions && !(pendingProof && isCreator) && (
+                                <View style={styles.actions}>
+                                    {isMine && (
+                                        pendingProof
+                                            ? (
+                                                <>
+                                                    <View style={styles.actionBtn} accessibilityRole="text">
+                                                        <Text style={styles.actionBtnPendingText}>{translateUiString('Awaiting confirmation')}</Text>
+                                                    </View>
+                                                    <Pressable
+                                                        style={[styles.actionBtn, isLoading && { opacity: 0.6 }]}
+                                                        onPress={() => handleOpenSettle(p)}
+                                                        disabled={isLoading}
+                                                        accessibilityRole="button"
+                                                        accessibilityLabel={translateUiString('Add screenshot / change')}
+                                                    >
+                                                        <Text style={styles.actionBtnText}>{translateUiString('Add screenshot / change')}</Text>
+                                                    </Pressable>
+                                                </>
+                                            )
+                                            : (
+                                                <Pressable
+                                                    style={[styles.actionBtn, styles.actionBtnPrimary, isLoading && { opacity: 0.6 }]}
+                                                    onPress={() => handleOpenSettle(p)}
+                                                    disabled={isLoading}
+                                                    accessibilityRole="button"
+                                                    accessibilityLabel={`${translateUiString('Settle up')} ${formatSplitAmount(p.amount_owed_local, p.currency_code)}`}
+                                                >
+                                                    <Building2 size={14} color={C.bg} />
+                                                    <Text style={styles.actionBtnPrimaryText}>
+                                                        {translateUiString('Settle up')}{' '}
+                                                        {formatSplitAmount(p.amount_owed_local, p.currency_code)}
+                                                    </Text>
+                                                </Pressable>
+                                            )
+                                    )}
+                                    {(isMine || isCreator) && !pendingProof && (
                                         <Pressable
                                             style={[styles.actionBtn, isLoading && { opacity: 0.6 }]}
                                             onPress={() => handleMarkPaid(p, 'cash')}
                                             disabled={isLoading}
                                         >
-                                            <Text style={styles.actionBtnText}>Mark paid in cash</Text>
+                                            <Text style={styles.actionBtnText}>{translateUiString('Mark paid in cash')}</Text>
                                         </Pressable>
                                     )}
                                 </View>
@@ -661,18 +828,43 @@ export default function SplitBillDetailScreen() {
                                         onPress={() => handleMarkUnpaid(p)}
                                         disabled={isLoading}
                                         accessibilityRole="button"
-                                        accessibilityLabel={`Mark ${displayName} as unpaid`}
+                                        accessibilityLabel={`${translateUiString('Mark')} ${displayName} ${translateUiString('as unpaid')}`}
                                     >
                                         {isLoading
                                             ? <ActivityIndicator size="small" color={C.text} />
                                             : <Text style={styles.actionBtnUndoText}>Mark as unpaid</Text>}
                                     </Pressable>
+                                    {!!p.proof_url && (
+                                        <Pressable
+                                            style={styles.actionBtn}
+                                            onPress={async () => {
+                                                const u = await getProofSignedUrl(p.proof_url!);
+                                                if (u) Linking.openURL(u);
+                                            }}
+                                            accessibilityRole="button"
+                                            accessibilityLabel={`${translateUiString('View payment proof from')} ${displayName}`}
+                                        >
+                                            <Text style={styles.actionBtnText}>View proof</Text>
+                                        </Pressable>
+                                    )}
                                 </View>
                             )}
                         </View>
                     );
                 })}
             </ScrollView>
+            <SettleUpSheet
+                ref={settleSheetRef}
+                methods={creditorMethods}
+                amount={settleTarget?.amount_owed_local ?? 0}
+                currency={settleTarget?.currency_code ?? bill.currency}
+                billCurrency={bill.currency}
+                fxRateLocked={settleTarget?.fx_rate_locked ?? 1}
+                reference={settleTarget ? (settleTarget.payment_reference ?? paymentReference(bill.id, settleTarget.id)) : ''}
+                onPaid={handleSettlePaid}
+                onPickProof={pickProofScreenshot}
+                submitting={settleSubmitting}
+            />
         </SafeAreaView>
     );
 }
@@ -689,6 +881,7 @@ function SelfClaimReceipt({
     loading,
     isCreator,
     finalizing,
+    finalized,
     onFinalize,
     onEditMyPicks,
 }: {
@@ -699,11 +892,11 @@ function SelfClaimReceipt({
     loading: boolean;
     isCreator: boolean;
     finalizing: boolean;
+    finalized: boolean;
     onFinalize: () => void;
     onEditMyPicks: () => void;
 }) {
     const itemRows = lineItems.filter((i) => i.kind === 'item');
-    const finalized = bill.status !== 'open';
 
     return (
         <View style={styles.receiptCard}>
@@ -910,5 +1103,16 @@ const styles = StyleSheet.create({
     actionBtnPrimary: { backgroundColor: C.emerald, borderColor: C.emerald },
     actionBtnPrimaryText: { color: C.bg, fontSize: 13, fontWeight: '600' },
     actionBtnText: { color: C.text, fontSize: 13, fontWeight: '500' },
+    actionBtnPendingText: { color: C.muted, fontSize: 13, fontWeight: '500' },
     actionBtnUndoText: { color: C.amber, fontSize: 13, fontWeight: '500' },
+    pendingBanner: {
+        backgroundColor: 'rgba(245, 158, 11, 0.12)',
+        borderRadius: 10,
+        padding: 12,
+        borderWidth: 1,
+        borderColor: 'rgba(245, 158, 11, 0.35)',
+    },
+    pendingBannerText: { color: C.amber, fontSize: 13, fontWeight: '600' },
+    pendingClaimBadge: { color: C.amber, fontSize: 12, marginTop: 4, fontWeight: '500' },
+    rejectedNote: { color: C.rose, fontSize: 12, marginTop: 4, fontStyle: 'italic' },
 });

@@ -21,6 +21,7 @@ import { Goal, useGoals } from '../../../hooks/useGoals';
 import { getManualWalletBalance } from '../../../lib/wallet';
 import { canCreateGoal, FREE_LIMITS, getSubscriptionStatus } from '../../../lib/subscription';
 import { useAuth } from '../../../context/AuthContext';
+import { translateUiString } from '../../../lib/i18n/translationStore';
 import { FeatureNudgeCard } from '../../../components/FeatureNudgeCard';
 import { useFeatureNudge } from '../../../hooks/useFeatureNudge';
 import { NUDGE_KEYS } from '../../../lib/featureNudges';
@@ -72,7 +73,7 @@ const GoalRow = memo(function GoalRow({
                 currencySymbol={currencySymbol}
                 currencyCode={currencyCode}
                 onPress={() => onPress(goal)}
-                accessibilityLabel={`${goal.name}. ${goal.is_shared ? 'Tap to view group' : 'Tap to view goal details'}`}
+                accessibilityLabel={`${goal.name}. ${goal.is_shared ? translateUiString('Tap to view group') : translateUiString('Tap to view goal details')}`}
             />
 
             {subGoalCount > 0 ? (
@@ -96,7 +97,7 @@ const GoalRow = memo(function GoalRow({
                             disabled={anyLoading}
                             accessible={true}
                             accessibilityRole="button"
-                            accessibilityLabel={`Quick add ${goalSymbol}${amount} to ${goal.name}`}
+                            accessibilityLabel={`${translateUiString('Quick add')} ${goalSymbol}${amount} ${translateUiString('to')} ${goal.name}`}
                         >
                             {loadingAmount === amount ? (
                                 <ActivityIndicator size="small" color="#000" />
@@ -111,7 +112,7 @@ const GoalRow = memo(function GoalRow({
                     onPress={() => onCustomAdd(goal)}
                     accessible={true}
                     accessibilityRole="button"
-                    accessibilityLabel={`Add custom amount to ${goal.name}`}
+                    accessibilityLabel={`${translateUiString('Add custom amount to')} ${goal.name}`}
                 >
                     <Text style={styles.customAddBtnText}>Custom</Text>
                 </Pressable>
@@ -140,7 +141,7 @@ const GoalRow = memo(function GoalRow({
                         onPress={() => onConvertToShared(goal)}
                         accessible={true}
                         accessibilityRole="button"
-                        accessibilityLabel={`Convert ${goal.name} to a shared goal`}
+                        accessibilityLabel={`${translateUiString('Convert')} ${goal.name} ${translateUiString('to a shared goal')}`}
                     >
                         <Share2 color="#10B981" size={16} />
                         <Text style={styles.actionBtnText}>Make Shared</Text>

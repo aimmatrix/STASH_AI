@@ -244,6 +244,7 @@ export const DEMO_DASHBOARD_DATA: DashboardData = {
     savingsMonthlyBudget: 0, // demo has no separate Savings category
     weeklySpending: 107.89,
     categoryBudgets: DEMO_CATEGORY_BUDGETS,
+    categoryLimitsRaw: Object.fromEntries(DEMO_CATEGORY_BUDGETS.map(b => [b.category, b.monthlyLimit])),
     weeklyBudget: {
         limit: DEMO_CATEGORY_BUDGETS.reduce((s, b) => s + b.limit, 0),
         spent: DEMO_CATEGORY_BUDGETS.reduce((s, b) => s + b.spent, 0),

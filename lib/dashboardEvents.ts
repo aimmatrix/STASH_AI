@@ -1,25 +1,49 @@
 type Listener = () => void;
 
-const listeners = new Set<Listener>();
-let pendingOpen = false;
+const importHistoryListeners = new Set<Listener>();
+let importHistoryPendingOpen = false;
 
 export function requestImportHistoryOpen() {
-    pendingOpen = true;
-    for (const listener of Array.from(listeners)) {
+    importHistoryPendingOpen = true;
+    for (const listener of Array.from(importHistoryListeners)) {
         listener();
     }
 }
 
 export function clearImportHistoryOpenRequest() {
-    pendingOpen = false;
+    importHistoryPendingOpen = false;
 }
 
 export function subscribeToImportHistoryRequests(listener: Listener) {
-    listeners.add(listener);
-    if (pendingOpen) {
+    importHistoryListeners.add(listener);
+    if (importHistoryPendingOpen) {
         setTimeout(listener, 0);
     }
     return () => {
-        listeners.delete(listener);
+        importHistoryListeners.delete(listener);
+    };
+}
+
+const budgetModalListeners = new Set<Listener>();
+let budgetModalPendingOpen = false;
+
+export function requestBudgetModalOpen() {
+    budgetModalPendingOpen = true;
+    for (const listener of Array.from(budgetModalListeners)) {
+        listener();
+    }
+}
+
+export function clearBudgetModalOpenRequest() {
+    budgetModalPendingOpen = false;
+}
+
+export function subscribeBudgetModalOpen(listener: Listener) {
+    budgetModalListeners.add(listener);
+    if (budgetModalPendingOpen) {
+        setTimeout(listener, 0);
+    }
+    return () => {
+        budgetModalListeners.delete(listener);
     };
 }

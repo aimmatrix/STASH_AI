@@ -18,7 +18,7 @@
 
 import { Audio } from 'expo-av';
 
-import { getAtlasResponse, type AtlasFinancialContext } from './gemini_v2';
+import { getAtlasResponse, isAtlasErrorReply, type AtlasFinancialContext } from './gemini_v2';
 import { transcribeAudioWithWhisper } from './voice/whisper';
 import { stopVoicePlayback } from './voice/tts';
 import {
@@ -57,20 +57,6 @@ const METERING_INTERVAL_MS = 150;
 // ticks (~300ms). One sustain window serves both the foreground listen (a
 // breath/tap can no longer start a turn) and barge-in onset.
 const SPEECH_ONSET_HOLD_MS = 300;
-
-// Barge-in threshold. expo-av has NO acoustic echo cancellation, so Solon's own
-// TTS — routed to the iOS EARPIECE while we record (PlayAndRecord category, see
-// startBargeInListen) — bleeds back into the mic. We keep this a touch less
-// sensitive than the normal speech threshold so that quiet playback bleed is
-// unlikely to self-trigger onSpeechStart, but sensitive enough that ordinary
-// close-held speech crosses it. -42 dB is a deliberate middle ground: lower
-// (more sensitive) than the old -35 so normal speech actually trips it.
-//
-// NOTE: on the iOS Simulator the Mac speaker → Mac mic loop GUARANTEES echo and
-// there is no AEC, so barge-in self-triggering is expected there. ON-DEVICE
-// testing (where the earpiece is far quieter than a laptop speaker) is required
-// to validate the real sensitivity.
-const BARGE_IN_THRESHOLD_DB = -42;
 
 // Wall-clock cap on the model turn so a hung request can't freeze the call.
 const ATLAS_TIMEOUT_MS = 20_000;
@@ -342,7 +328,10 @@ export async function runVoiceTurn(
  * without committing the STT budget twice for one utterance.
  */
 export async function transcribeTurn(audioUri: string, durationMs: number): Promise<string> {
-    return transcribeAudioWithWhisper(audioUri, durationMs);
+    // voiceCall:true — this is a Solon call turn, so the STT proxy allows a free
+    // user's one-free-call window (Pro-only otherwise). The brain (consume_solon_call)
+    // remains the single authority on the one-call limit.
+    return transcribeAudioWithWhisper(audioUri, durationMs, true);
 }
 
 /**
@@ -374,6 +363,10 @@ export async function brainTurn(
         if (timeoutHandle) clearTimeout(timeoutHandle);
     });
 
+    if (isAtlasErrorReply(resp)) {
+        throw new Error(resp.code);
+    }
+
     const reply = (resp.text_reply || '').trim() || "Sorry, I didn't catch that — say it again?";
 
     // getAtlasResponse swallows brain-side errors into a friendly fallback
@@ -394,10 +387,10 @@ export async function brainTurn(
  * Set a RECORD-CAPABLE audio session (PlayAndRecord on iOS) for the speaking
  * phase. The call sets this ONCE, BEFORE playback, and keeps it constant for the
  * whole turn: playVoiceTts is invoked with keepRecordingMode so it does NOT flip
- * the session to playback-only. Keeping the category constant is what lets the
- * barge-in mic detector run during playback AND stops the playback being
- * interrupted by a mid-stream category switch (the old bug: switching the
- * category mid-clip killed didJustFinish, so the call never re-listened).
+ * the session to playback-only. Keeping the category constant is what stops the
+ * playback being interrupted by a mid-stream category switch (the old bug:
+ * switching the category mid-clip killed didJustFinish, so the call never
+ * re-listened).
  *
  * iOS routing tradeoff (unavoidable with expo-av): PlayAndRecord routes playback
  * to the EARPIECE, not the loudspeaker, and expo-av exposes no "force speaker"
@@ -431,52 +424,11 @@ export async function setSpeakingAudioSession(speakerOn: boolean): Promise<void>
 }
 
 /**
- * Arm a barge-in DETECTOR while Solon is speaking, so the user can cut in by
- * SPEAKING. It is metering-only: onSpeechStart fires once on speech ONSET
- * (~300ms sustained above BARGE_IN_THRESHOLD_DB) and the screen reacts by
- * stopping Solon's playback. It deliberately does NOT capture the turn — once
- * playback stops, the screen starts a FRESH foreground listen (Solon now silent,
- * so no echo) that records the user's reply cleanly. onSilence / onNoSpeech are
- * therefore no-ops; the detector's recorder is torn down by that re-listen.
- *
- * Requires a record-capable (PlayAndRecord) session, which the call sets ONCE
- * before playback (see speakTurn + reassertRecordSession) and keeps constant —
- * playVoiceTts is invoked with keepRecordingMode so it never flips the session.
- *
- * Echo caveat: expo-av has NO acoustic echo cancellation, and PlayAndRecord
- * routes Solon's TTS to the iOS earpiece, which still bleeds into the mic. The
- * threshold is tuned so quiet earpiece bleed is unlikely to cross it while
- * close-held speech does — but it is not real AEC. On the iOS Simulator the Mac
- * speaker → Mac mic loop guarantees echo, so self-triggering is expected there;
- * ON-DEVICE testing is required. Tap-to-interrupt (the orb) is the guaranteed
- * fallback regardless.
- */
-export async function startBargeInListen(opts: {
-    onSpeechStart: () => void;
-    onLevel?: (db: number) => void;
-}): Promise<void> {
-    await startListening({
-        thresholdDb: BARGE_IN_THRESHOLD_DB,
-        onSpeechStart: opts.onSpeechStart,
-        onLevel: opts.onLevel,
-        onSilence: () => { /* no-op — the clean re-listen captures the turn */ },
-        onNoSpeech: () => { /* no-op — playback-end drives the re-listen */ },
-        onError: () => { /* best-effort; swallow mic errors */ },
-    });
-}
-
-/** Cancel the barge-in recording (shares the single recorder slot). */
-export async function stopBargeInListen(): Promise<void> {
-    await cancelListening();
-}
-
-/**
- * Tear the call down: stop any recording (foreground listen or barge-in), stop
- * TTS playback, and release the recording audio session.
+ * Tear the call down: stop any recording, stop TTS playback, and release the
+ * recording audio session.
  */
 export async function endCallTeardown(): Promise<void> {
     await cancelListening();
-    await stopBargeInListen();
     await stopVoicePlayback();
     await prepareCallAudioSession(false);
 }

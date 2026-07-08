@@ -7,7 +7,7 @@ import { Check } from 'lucide-react-native';
 import { LEGAL_URLS } from '../../constants/Legal';
 import { SocialAuthButtons } from '../../components/SocialAuthButtons';
 import { useAuth } from '../../context/AuthContext';
-import { Analytics } from '../../lib/analytics';
+import { markSignUpOnce } from '../../lib/analytics';
 import { authStyles } from '../../styles/authStyles';
 
 export default function SignupScreen() {
@@ -78,7 +78,10 @@ export default function SignupScreen() {
         if (signUpError) {
             setError(signUpError.message);
         } else {
-            Analytics.signUp();
+            // Fire-and-forget; the once-per-install guard dedupes against the
+            // central OAuth path. Email tracks here (at submit) because email
+            // verification delays the first sign-in past the new-user window.
+            void markSignUpOnce('email');
             // Redirect to email verification screen
             router.replace({ pathname: '/(auth)/verify-email', params: { email } });
         }

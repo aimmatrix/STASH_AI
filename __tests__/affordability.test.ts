@@ -1,5 +1,6 @@
 import {
   evaluateAffordability,
+  perPaycheckIncome,
   DEFAULT_SAFETY_BUFFER,
   DEFAULT_COMFORT_FACTOR,
   SAVE_PLAN_RATE,
@@ -112,14 +113,41 @@ describe('evaluateAffordability', () => {
     expect(result.savePlan!.weeks).toBe(6);
   });
 
-  // 10. waitUntilPayday present only when expectedIncome given
-  it('includes waitUntilPayday only when expectedIncome is provided', () => {
+  // 10. waitUntilPayday present only when expectedIncome given and affordable at payday
+  it('includes waitUntilPayday only when expectedIncome is provided and covers the price', () => {
     const withIncome = evaluateAffordability({ ...base, price: 400, expectedIncome: 2000 });
     expect(withIncome.waitUntilPayday).toBeDefined();
     expect(withIncome.waitUntilPayday!.days).toBe(14);
 
     const withoutIncome = evaluateAffordability({ ...base, price: 400, expectedIncome: undefined });
     expect(withoutIncome.waitUntilPayday).toBeUndefined();
+
+    const incomeTooLow = evaluateAffordability({
+      ...base,
+      price: 400,
+      balance: 100,
+      expectedIncome: 200,
+      committedBeforePayday: 150,
+    });
+    expect(incomeTooLow.waitUntilPayday).toBeUndefined();
+  });
+
+  // 10b. perPaycheckIncome scales monthly income by pay frequency
+  it('scales expectedIncome to per-paycheck amount for weekly and biweekly payers', () => {
+    expect(perPaycheckIncome(4333, 'weekly')).toBeCloseTo(1000, 0);
+    expect(perPaycheckIncome(2166, 'bi_weekly')).toBeCloseTo(1000, 0);
+    expect(perPaycheckIncome(3000, 'monthly')).toBe(3000);
+
+    const weeklyWait = evaluateAffordability({
+      ...base,
+      price: 400,
+      balance: 100,
+      expectedIncome: 4333,
+      payFrequency: 'weekly',
+      committedBeforePayday: 50,
+    });
+    expect(weeklyWait.waitUntilPayday).toBeDefined();
+    expect(weeklyWait.waitUntilPayday!.availableAfter).toBeCloseTo(1050, 0);
   });
 
   // 11. "No double count" — high balance + low daily → amber/red driven by pool
