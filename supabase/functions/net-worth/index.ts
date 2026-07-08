@@ -3,6 +3,38 @@ import {
     authErrorResponse,
     requireProUser,
 } from '../_shared/auth.ts';
+import { convertMinor } from '../_shared/minorUnits.ts';
+
+interface ErApiResponse {
+    result?: string;
+    rates?: Record<string, number>;
+}
+
+/**
+ * Fetch the FX rate table for `base` (open.er-api.com, 8s timeout). Returns the
+ * `rates` map (`base -> other` multipliers) or null on any failure so the caller
+ * can fall back to the legacy raw sum. Mirrors the pattern in
+ * splitbill-respond/index.ts::fetchFxRate.
+ */
+async function fetchRatesForBase(base: string): Promise<Record<string, number> | null> {
+    const b = base.trim().toUpperCase();
+    if (!b) return null;
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 8000);
+    try {
+        const res = await fetch(`https://open.er-api.com/v6/latest/${encodeURIComponent(b)}`, {
+            signal: controller.signal,
+        });
+        if (!res.ok) return null;
+        const json = (await res.json()) as ErApiResponse;
+        if (json.result && json.result !== 'success') return null;
+        return json.rates ?? null;
+    } catch {
+        return null;
+    } finally {
+        clearTimeout(timeoutId);
+    }
+}
 
 const ALLOWED_ORIGINS = [
     'https://stashai.app',
@@ -189,6 +221,7 @@ Deno.serve(async (req: Request) => {
                 },
                 breakdown: { liquid: [], debt: [] },
                 historyAvailable: false,
+                fx_converted: true,
             }, 200, req);
         }
 
@@ -202,6 +235,63 @@ Deno.serve(async (req: Request) => {
         const primaryCurrency = Array.from(currencyCounts.entries())
             .sort((a, b) => b[1] - a[1])[0]?.[0] ?? 'GBP';
 
+        // Total-line currency: the user's profile currency (what the app displays
+        // balances in). Fall back to the most-frequent account currency if the
+        // profile has no code — this keeps single-currency users byte-identical.
+        const { data: profile } = await ctx.serviceClient
+            .from('profiles')
+            .select('currency_code')
+            .eq('id', ctx.user.id)
+            .maybeSingle();
+        const profileCurrency = String((profile as { currency_code?: string } | null)?.currency_code ?? '')
+            .trim()
+            .toUpperCase() || primaryCurrency;
+
+        // Bucket per currency and convert into the profile currency. Balances in
+        // different currencies cannot be summed raw. Fetch live FX once (profile
+        // currency as base, 8s timeout); if it fails or any needed rate is
+        // missing, fall back to the legacy raw sum labelled with primaryCurrency
+        // and flag fx_converted:false so the client can distinguish the two.
+        const sourceCurrencies = new Set<string>();
+        for (const a of accounts) {
+            const c = (a.currency ?? '').trim().toUpperCase();
+            if (c) sourceCurrencies.add(c);
+        }
+        const needsConversion = Array.from(sourceCurrencies).some((c) => c !== profileCurrency);
+
+        const rateMap = new Map<string, number>(); // source currency -> profile currency
+        let fxConverted = true;
+        if (needsConversion) {
+            // rates[base->X]: X units per 1 profile. We need X->profile, i.e. the
+            // inverse (profile per 1 X). One network call covers every currency.
+            const rates = await fetchRatesForBase(profileCurrency);
+            if (!rates) {
+                fxConverted = false;
+            } else {
+                for (const c of sourceCurrencies) {
+                    if (c === profileCurrency) continue;
+                    const perProfile = rates[c];
+                    if (typeof perProfile === 'number' && Number.isFinite(perProfile) && perProfile > 0) {
+                        rateMap.set(c, 1 / perProfile);
+                    } else {
+                        fxConverted = false;
+                        break;
+                    }
+                }
+            }
+        }
+
+        const totalCurrency = fxConverted ? profileCurrency : primaryCurrency;
+        // Convert a native-currency minor amount into the total-line currency.
+        // When FX is unavailable this is the identity (raw sum = legacy behavior);
+        // same-currency accounts also pass through unchanged (rate 1, factors cancel).
+        const toTotal = (nativeMinor: number, cur: string | null | undefined): number => {
+            if (!fxConverted) return nativeMinor;
+            const code = (cur ?? '').trim().toUpperCase();
+            const rate = code === profileCurrency ? 1 : (rateMap.get(code) ?? 1);
+            return convertMinor(nativeMinor, code, profileCurrency, rate);
+        };
+
         let liquidMinor = 0;
         let debtMinor = 0;
 
@@ -209,7 +299,10 @@ Deno.serve(async (req: Request) => {
             .filter((a) => !isCard(a))
             .map((a) => {
                 const balanceMinor = Math.round(asNumber(a.balance_minor));
-                liquidMinor += balanceMinor;
+                // Breakdown rows stay in each account's NATIVE currency (the client
+                // renders row.balanceMinor with row.currency); only the total-line
+                // liquidMinor is converted into the profile currency.
+                liquidMinor += toTotal(balanceMinor, a.currency);
                 return {
                     institutionName: institutionName(a),
                     accountName: a.account_name?.trim() || 'Account',
@@ -222,7 +315,7 @@ Deno.serve(async (req: Request) => {
             .filter((a) => isCard(a))
             .map((a) => {
                 const balanceMinor = Math.max(0, Math.round(asNumber(a.balance_minor)));
-                debtMinor += balanceMinor;
+                debtMinor += toTotal(balanceMinor, a.currency);
                 const limitMinor = a.credit_limit_minor == null ? null : Math.round(asNumber(a.credit_limit_minor));
                 const utilization = limitMinor != null && limitMinor > 0
                     ? Number(Math.max(0, Math.min(1, balanceMinor / limitMinor)).toFixed(4))
@@ -263,6 +356,13 @@ Deno.serve(async (req: Request) => {
         const lastByAccount = new Map<string, number>();
         const accountIdSet = new Set(accountIds);
         const cardAccountIds = new Set(accounts.filter(isCard).map((a) => a.id));
+        // account id -> native currency, so history snapshots (which store only
+        // bank_account_id + balance_minor) convert on the same FX basis as the
+        // total line above.
+        const currencyByAccount = new Map<string, string>();
+        for (const a of accounts) {
+            currencyByAccount.set(a.id, (a.currency ?? '').trim().toUpperCase());
+        }
         const history: HistoryPoint[] = [];
 
         for (const day of sortedDates) {
@@ -282,9 +382,10 @@ Deno.serve(async (req: Request) => {
             let dayDebt = 0;
 
             for (const accountId of accountIds) {
-                const balance = lastByAccount.get(accountId) ?? 0;
-                if (cardAccountIds.has(accountId)) dayDebt += Math.max(0, balance);
-                else dayLiquid += balance;
+                const nativeBalance = lastByAccount.get(accountId) ?? 0;
+                const cur = currencyByAccount.get(accountId);
+                if (cardAccountIds.has(accountId)) dayDebt += toTotal(Math.max(0, nativeBalance), cur);
+                else dayLiquid += toTotal(nativeBalance, cur);
             }
 
             history.push({
@@ -317,7 +418,7 @@ Deno.serve(async (req: Request) => {
             netWorthMinor,
             liquidMinor,
             debtMinor,
-            currency: primaryCurrency,
+            currency: totalCurrency,
             history,
             change: {
                 change7d: changeFor(7),
@@ -329,6 +430,10 @@ Deno.serve(async (req: Request) => {
                 debt: sortDescByBalance(debtBreakdown),
             },
             historyAvailable: history.length >= 2,
+            // true = netWorthMinor/liquidMinor/debtMinor + history are in `currency`
+            // (profile currency). false = FX lookup failed; values are the legacy
+            // raw cross-currency sum labelled with the most-frequent currency.
+            fx_converted: fxConverted,
         }, 200, req);
     } catch (err) {
         console.error('[net-worth] error:', err instanceof Error ? err.message : err);

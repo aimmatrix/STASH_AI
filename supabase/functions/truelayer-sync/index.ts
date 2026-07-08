@@ -20,6 +20,7 @@ import {
     type TLCard,
 } from '../_shared/trueLayerClient.ts';
 import { encryptToken, decryptToken } from '../_shared/cryptoTokens.ts';
+import { minorUnitFactor } from '../_shared/minorUnits.ts';
 import {
     AuthError,
     authErrorResponse,
@@ -225,12 +226,17 @@ async function syncOne(
             try {
                 const bal = await getAccountBalance(accessToken, a.account_id);
                 if (bal) {
+                    // Scale major→minor by the ACCOUNT's own currency (3-decimal
+                    // OMR = x1000, 0-decimal JPY = x1), NOT a hardcoded x100 which
+                    // mis-scales those. x100 for every 2-decimal currency (GBP/EUR/…)
+                    // so existing linked accounts are unchanged.
+                    const factor = minorUnitFactor(a.currency);
                     await serviceClient
                         .from('bank_accounts')
                         .update({
-                            balance_minor: Math.round(bal.current * 100),
-                            available_balance_minor: Math.round(bal.available * 100),
-                            overdraft_minor: bal.overdraft != null ? Math.round(bal.overdraft * 100) : null,
+                            balance_minor: Math.round(bal.current * factor),
+                            available_balance_minor: Math.round(bal.available * factor),
+                            overdraft_minor: bal.overdraft != null ? Math.round(bal.overdraft * factor) : null,
                             last_balance_at: bal.update_timestamp ?? new Date().toISOString(),
                         })
                         .eq('id', accountRow.id);
@@ -242,8 +248,8 @@ async function syncOne(
                                 bank_account_id: accountRow.id,
                                 user_id: conn.user_id,
                                 snapshot_date: new Date().toISOString().slice(0, 10),
-                                balance_minor: Math.round(bal.current * 100),
-                                available_balance_minor: Math.round(bal.available * 100),
+                                balance_minor: Math.round(bal.current * factor),
+                                available_balance_minor: Math.round(bal.available * factor),
                                 credit_limit_minor: null,
                             }, { onConflict: 'bank_account_id,snapshot_date' });
                     } catch (snapshotErr) {
@@ -345,19 +351,23 @@ async function syncOne(
                 try {
                     const bal = await getCardBalance(accessToken, c.account_id);
                     if (bal) {
+                        // Scale major→minor by the CARD's own currency (see account
+                        // balance block above) — x100 for 2-decimal currencies keeps
+                        // existing cards unchanged; x1000/x1 fixes 3-/0-decimal ones.
+                        const factor = minorUnitFactor(c.currency);
                         await serviceClient
                             .from('bank_accounts')
                             .update({
-                                balance_minor: Math.round(bal.current * 100),
-                                available_balance_minor: Math.round(bal.available * 100),
-                                credit_limit_minor: Math.round(bal.credit_limit * 100),
-                                available_credit_minor: Math.round(bal.available * 100),
+                                balance_minor: Math.round(bal.current * factor),
+                                available_balance_minor: Math.round(bal.available * factor),
+                                credit_limit_minor: Math.round(bal.credit_limit * factor),
+                                available_credit_minor: Math.round(bal.available * factor),
                                 last_statement_balance_minor: bal.last_statement_balance != null
-                                    ? Math.round(bal.last_statement_balance * 100)
+                                    ? Math.round(bal.last_statement_balance * factor)
                                     : null,
                                 last_statement_date: bal.last_statement_date ?? null,
                                 minimum_payment_minor: bal.payment_due != null
-                                    ? Math.round(bal.payment_due * 100)
+                                    ? Math.round(bal.payment_due * factor)
                                     : null,
                                 payment_due_date: bal.payment_due_date ?? null,
                                 last_balance_at: bal.update_timestamp ?? new Date().toISOString(),
@@ -371,10 +381,10 @@ async function syncOne(
                                     bank_account_id: cardRow.id,
                                     user_id: conn.user_id,
                                     snapshot_date: new Date().toISOString().slice(0, 10),
-                                    balance_minor: Math.round(bal.current * 100),
-                                    available_balance_minor: Math.round(bal.available * 100),
+                                    balance_minor: Math.round(bal.current * factor),
+                                    available_balance_minor: Math.round(bal.available * factor),
                                     credit_limit_minor: bal.credit_limit != null
-                                        ? Math.round(bal.credit_limit * 100)
+                                        ? Math.round(bal.credit_limit * factor)
                                         : null,
                                 }, { onConflict: 'bank_account_id,snapshot_date' });
                         } catch (snapshotErr) {
