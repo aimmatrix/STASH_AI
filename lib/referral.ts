@@ -395,6 +395,9 @@ export async function shareInvite(
   const code = await getMyReferralCode();
   const { webLink } = buildAddFriendLinks(username, code);
 
+  const lead = translateUiString(
+    'Save money together on Stash AI — invite a friend to a shared goal and you both get 14 days of Pro, free. \u{1F91D}',
+  );
   const title = translateUiString('Invite a friend to Stash AI');
   const codeLine = code
     ? `\n${translateUiString('Your invite code (enter it when you sign up):')} ${code}`

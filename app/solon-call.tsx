@@ -143,7 +143,6 @@ export default function SolonCall() {
     const speakingPhaseRef = useRef(0);
     const chunkPulseRef = useRef(0);
     const languageRef = useRef<LanguageCode>(DEFAULT_LANGUAGE);
-    const noSpeechCountRef = useRef(0);
     const fillerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const fillerSpokenThisTurnRef = useRef(false);
     const fillerPromiseRef = useRef<Promise<void> | null>(null);

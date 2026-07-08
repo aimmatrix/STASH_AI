@@ -179,7 +179,7 @@ describe('moveMoneyToPot', () => {
       user_id: 'user-1',
       amount: -50,
       category: 'Manual Stash',
-      type: 'expense',
+      type: 'transfer',
       skipWalletAdjust: true,
     });
   });
@@ -310,7 +310,7 @@ describe('withdrawFromPot', () => {
       user_id: 'user-1',
       amount: 100,
       category: 'Manual Stash',
-      type: 'income',
+      type: 'transfer',
       skipWalletAdjust: true,
     });
   });

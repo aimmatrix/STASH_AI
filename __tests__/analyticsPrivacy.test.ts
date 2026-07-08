@@ -92,7 +92,7 @@ describe('Analytics event builders never leak amount/merchant/price/email', () =
 
         const [event, props] = mockCapture.mock.calls[0];
         expect(event).toBe('subscription_started');
-        expect(props).toEqual({ product_id: 'pro_monthly', arm: 'default', trigger: 'upgrade' });
+        expect(props).toEqual({ product_id: 'pro_monthly', arm: 'default', trigger: 'upgrade', trial_length: null });
         expect(props).not.toHaveProperty('price');
     });
 
