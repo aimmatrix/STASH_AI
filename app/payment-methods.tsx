@@ -8,7 +8,7 @@ import { Pressable } from '../components/Pressable';
 import { Text } from '../components/Text';
 import { TextInput } from '../components/TextInput';
 import { supabase } from '../lib/supabase';
-import { countryByValue, COUNTRIES } from '../constants/Currencies';
+import { countryByValue, COUNTRIES, CURRENCY_LIST } from '../constants/Currencies';
 import { bankFieldsForCountry, validateBankFields, type SettleRail, type BankFieldKey } from '../lib/settleRails';
 import { listPaymentHandles, upsertPaymentHandle, deletePaymentHandle, type PaymentHandle } from '../lib/paymentHandles';
 
@@ -140,7 +140,7 @@ export default function PaymentMethodsScreen() {
                                         Canadian users can still settle via the link rails (PayPal/Wise/etc.).
                                         Follow-up: add a proper CA template (institution/transit/account). */}
                                     {COUNTRIES.filter((c) => c.code !== 'CA').map((c) => (
-                                        <Pressable key={c.code} onPress={() => setDraft({ ...draft, bankCountry: c.code, bankFields: {} })}
+                                        <Pressable key={c.code} onPress={() => setDraft({ ...draft, bankCountry: c.code, bankFields: {}, currencyCode: draft.currencyCode || c.currency.code })}
                                             style={[styles.countryChip, draft.bankCountry === c.code && styles.countryChipActive]}
                                             accessibilityRole="button" accessibilityState={{ selected: draft.bankCountry === c.code }}>
                                             <Text style={[styles.countryChipText, draft.bankCountry === c.code && styles.countryChipTextActive]}>{c.label}</Text>
@@ -157,6 +157,17 @@ export default function PaymentMethodsScreen() {
                                 ))}
                             </>
                         )}
+                        <Text style={styles.label}>Currency (optional)</Text>
+                        <View style={styles.currencyRow}>
+                            {CURRENCY_LIST.map((cur) => (
+                                <Pressable key={cur.code}
+                                    onPress={() => setDraft({ ...draft, currencyCode: draft.currencyCode === cur.code ? '' : cur.code })}
+                                    style={[styles.currencyChip, draft.currencyCode === cur.code && styles.currencyChipActive]}
+                                    accessibilityRole="button" accessibilityState={{ selected: draft.currencyCode === cur.code }}>
+                                    <Text style={[styles.currencyChipText, draft.currencyCode === cur.code && styles.currencyChipTextActive]}>{cur.code}</Text>
+                                </Pressable>
+                            ))}
+                        </View>
                         <View style={styles.formActions}>
                             <Pressable onPress={() => setDraft(null)} style={styles.cancelBtn} accessibilityRole="button" accessibilityLabel="Cancel"><Text style={styles.cancelText}>Cancel</Text></Pressable>
                             <Pressable onPress={save} disabled={saving} style={[styles.saveBtn, saving && { opacity: 0.6 }]} accessibilityRole="button" accessibilityLabel="Save method">
@@ -193,6 +204,11 @@ const styles = StyleSheet.create({
     countryChipActive: { borderColor: C.emerald, backgroundColor: 'rgba(16,185,129,0.12)' },
     countryChipText: { color: C.muted, fontSize: 12 },
     countryChipTextActive: { color: C.emerald, fontWeight: '700' },
+    currencyRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+    currencyChip: { paddingHorizontal: 10, paddingVertical: 8, borderRadius: 999, borderWidth: 1, borderColor: C.border, backgroundColor: C.bg },
+    currencyChipActive: { borderColor: C.emerald, backgroundColor: 'rgba(16,185,129,0.12)' },
+    currencyChipText: { color: C.muted, fontSize: 12 },
+    currencyChipTextActive: { color: C.emerald, fontWeight: '700' },
     formActions: { flexDirection: 'row', gap: 8, marginTop: 12 },
     cancelBtn: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingVertical: 13, borderRadius: 12, borderWidth: 1, borderColor: C.border },
     cancelText: { color: C.text, fontSize: 14, fontWeight: '600' },
