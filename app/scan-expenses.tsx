@@ -89,8 +89,8 @@ export default function ScanExpensesScreen() {
     const [pendingPrepared, setPendingPrepared] = useState<ReviewRow[] | null>(null);
     /** Lowercased merchants handled in the reconcile sheet — kept until save succeeds. */
     const [handledMerchants, setHandledMerchants] = useState<string[]>([]);
-    /** Indices of prepared rows already inserted — survives failed save retries. */
-    const [insertedIndices, setInsertedIndices] = useState<Set<number>>(new Set());
+    /** Ids of prepared rows already inserted — survives failed save retries. */
+    const [insertedIds, setInsertedIds] = useState<Set<string>>(new Set());
 
     useEffect(() => {
         if (!user?.id) return;
@@ -166,7 +166,7 @@ export default function ScanExpensesScreen() {
     const commitSave = useCallback(async (
         prepared: ReviewRow[],
         merchantsHandled: string[],
-        progress: Set<number>,
+        progress: Set<string>,
     ) => {
         if (!user) return;
         setStep('saving');
@@ -181,14 +181,14 @@ export default function ScanExpensesScreen() {
             );
             setResult(applied);
             setHandledMerchants([]);
-            setInsertedIndices(new Set());
+            setInsertedIds(new Set());
             setStep('done');
             Haptics.notificationAsync(
                 applied.failed > 0 ? Haptics.NotificationFeedbackType.Warning : Haptics.NotificationFeedbackType.Success,
             ).catch(() => {});
         } catch (err) {
             setHandledMerchants(merchantsHandled);
-            setInsertedIndices(new Set(progress));
+            setInsertedIds(new Set(progress));
             setStep('review');
             const msg = err instanceof Error ? err.message : '';
             Alert.alert('Could not save', msg || 'Something went wrong while saving — nothing may have been logged. Try again.');
@@ -259,15 +259,15 @@ export default function ScanExpensesScreen() {
             }
         }
 
-        await commitSave(prepared, handledMerchants, insertedIndices);
-    }, [user, includedRows, commitSave, handledMerchants, insertedIndices]);
+        await commitSave(prepared, handledMerchants, insertedIds);
+    }, [user, includedRows, commitSave, handledMerchants, insertedIds]);
 
     const resetForAnotherScan = useCallback(() => {
         setScreenshots([]);
         setRows([]);
         setResult(null);
         setHandledMerchants([]);
-        setInsertedIndices(new Set());
+        setInsertedIds(new Set());
         setStep('pick');
     }, []);
 
@@ -683,7 +683,7 @@ export default function ScanExpensesScreen() {
                         setPendingPrepared(null);
                         if (prepared) {
                             setHandledMerchants(handled);
-                            void commitSave(prepared, handled, insertedIndices);
+                            void commitSave(prepared, handled, insertedIds);
                         }
                     }}
                 />

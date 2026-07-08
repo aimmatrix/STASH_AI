@@ -97,6 +97,8 @@ describe('buildSplitTransactions', () => {
     const base = {
         participantId: 'p1',
         amountOwed: 25,
+        amountOwedLocal: 25,
+        participantCurrency: null as string | null,
         billTitle: 'Dinner',
         billCurrency: 'GBP',
         contactName: 'Alice',
@@ -126,6 +128,24 @@ describe('buildSplitTransactions', () => {
         });
         expect(walletDeltas.get('creator')).toBe(25);
         expect(walletDeltas.get('payer')).toBe(-25);
+    });
+
+    it('cross-currency: payer leg uses locked local amount + currency, creditor leg stays bill currency', () => {
+        const { txns, walletDeltas } = buildSplitTransactions({
+            ...base,
+            direction: 'owed_to_me',
+            amountOwed: 30,          // GBP
+            amountOwedLocal: 14.61,  // OMR, locked at accept
+            participantCurrency: 'OMR',
+        });
+        expect(txns[0]).toMatchObject({
+            user_id: 'creator', type: 'income', amount: 30, currency_code: 'GBP',
+        });
+        expect(txns[1]).toMatchObject({
+            user_id: 'payer', type: 'expense', amount: -14.61, currency_code: 'OMR',
+        });
+        expect(walletDeltas.get('creator')).toBe(30);
+        expect(walletDeltas.get('payer')).toBe(-14.61);
     });
 
     it('owed_to_me: skips ledger for is_self participant', () => {

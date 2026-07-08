@@ -172,8 +172,10 @@ export async function applyScannedTransactions(
      * must skip them or it would push next_billing_date a cycle too far.
      */
     skipAdvanceMerchants?: Set<string>,
-    /** Row indices already persisted — only the remainder are inserted on retry. */
-    insertedIndices?: Set<number>,
+    /** Row ids already persisted — only the remainder are inserted on retry.
+     * Keyed by stable row id (NOT position): the row list can be re-filtered
+     * between a partial failure and the retry. */
+    insertedIds?: Set<string>,
 ): Promise<ApplyResult> {
     let inserted = 0;
     let failed = 0;
@@ -186,7 +188,7 @@ export async function applyScannedTransactions(
 
     for (let rowIndex = 0; rowIndex < rows.length; rowIndex += 1) {
         const row = rows[rowIndex];
-        if (insertedIndices?.has(rowIndex)) continue;
+        if (insertedIds?.has(row.id)) continue;
         const isExpense = row.direction === 'expense';
         const signedAmount = isExpense ? -row.amount : row.amount;
         // Use midday local time so the row sorts inside the right day
@@ -228,7 +230,7 @@ export async function applyScannedTransactions(
         }
 
         inserted += 1;
-        insertedIndices?.add(rowIndex);
+        insertedIds?.add(row.id);
         insertedMerchants.add(row.merchant);
         savedRows.push({ merchant: row.merchant, amount: row.amount, direction: row.direction });
         advancedRows.push({ merchant: row.merchant, dateISO: row.dateISO });

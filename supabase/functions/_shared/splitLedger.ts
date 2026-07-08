@@ -48,7 +48,7 @@ export async function markParticipantPaid(
     const { data: row, error: fetchErr } = await serviceClient
         .from('split_bill_participants')
         .select(
-            'id, split_bill_id, user_id, contact_name, amount_owed, amount_owed_local, status, is_self, split_bills!inner(id, title, currency, creator_id, status, direction, payee_contact_name)',
+            'id, split_bill_id, user_id, contact_name, amount_owed, amount_owed_local, currency_code, status, is_self, split_bills!inner(id, title, currency, creator_id, status, direction, payee_contact_name)',
         )
         .eq('id', participantId)
         .maybeSingle();
@@ -112,8 +112,10 @@ export async function markParticipantPaid(
     const { txns: txnsToInsert, walletDeltas } = buildSplitTransactions({
         participantId,
         amountOwed,
+        amountOwedLocal: localOwed,
         billTitle: bill.title,
         billCurrency: bill.currency,
+        participantCurrency: (row as { currency_code?: string | null }).currency_code ?? null,
         direction,
         contactName: row.contact_name as string,
         payeeName: bill.payee_contact_name,

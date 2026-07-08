@@ -15,9 +15,12 @@
 // hardcoded `* 100` / `/ 100`, so existing GBP/EUR/USD data is unchanged.
 //
 // This mirrors constants/Currencies.ts::currencyMinorUnitFactor for the currency
-// that actually matters to the app (OMR, the only supported 3-decimal currency);
-// the extra defensive entries here can never diverge from the client in practice
-// because they are not selectable currencies.
+// that actually matters to the app (OMR, the only supported 3-decimal currency).
+// CAUTION: the extra entries (BHD/KWD/JOD/TND/JPY/KRW/VND) exist ONLY here —
+// the client special-cases OMR alone. They're unreachable today (not selectable
+// currencies, TrueLayer is UK/EU), but if any ever becomes selectable, add it
+// to currencyMinorUnitFactor on the client FIRST or reads/writes will disagree
+// on scale.
 //
 // Pure: no IO, no Deno globals, no imports — so jest can import it directly
 // (see __tests__/minorUnitsServerParity.test.ts) as well as the Deno runtime.

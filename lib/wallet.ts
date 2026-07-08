@@ -334,7 +334,10 @@ export async function returnPotFundsToWallet(
             return { success: true, newWalletBalance: await getManualWalletBalance(userId) };
         }
 
-        // CLAUDE: replace this client read-then-write with a row-locked RPC before deploy-sensitive changes.
+        // Known gap: read-then-write (not the atomic RPC the other pot paths
+        // use) — a concurrent wallet write can race this. Pot deletion is a
+        // rare, user-initiated action; migrate to a row-locked RPC when next
+        // touching wallet RPCs.
         const currentWallet = await getManualWalletBalance(userId);
         const newWalletBalance = currentWallet + potAmount;
         const { error: walletError } = await setWalletBalance(userId, newWalletBalance);

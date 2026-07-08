@@ -38,6 +38,7 @@ import {
 import { computeSplit, type SplitLineItem } from '../../lib/splitMath';
 import { Analytics, track } from '../../lib/analytics';
 import { translateUiString } from '../../lib/i18n/translationStore';
+import { buildShareMessage } from '../../lib/inviteLinks';
 import { supabase } from '../../lib/supabase';
 import { resolveDisplayName } from '../../lib/userDisplay';
 import { SettleUpSheet, type SettleUpSheetRef, type SettleMethod } from '../../components/SettleUpSheet';
@@ -170,7 +171,7 @@ export default function SplitBillDetailScreen() {
     );
 
     const sharingPayload = bill
-        ? `Join my split bill "${bill.title}" on Stash AI:\nstashai://join-split/${bill.invite_code}\n\nOr enter code ${bill.invite_code}`
+        ? buildShareMessage({ kind: 'split', code: bill.invite_code, title: bill.title })
         : '';
 
     const handleShare = async () => {

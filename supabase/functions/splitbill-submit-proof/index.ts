@@ -113,7 +113,7 @@ Deno.serve(async (req: Request) => {
 
         const { data: row, error: fetchErr } = await ctx.serviceClient
             .from('split_bill_participants')
-            .select('id, split_bill_id, user_id, amount_owed, amount_owed_local, status, payment_reference, split_bills!inner(creator_id, status, currency)')
+            .select('id, split_bill_id, user_id, amount_owed, amount_owed_local, currency_code, status, payment_reference, split_bills!inner(creator_id, status, currency)')
             .eq('id', participantId)
             .maybeSingle();
         if (fetchErr || !row) throw new AuthError(404, 'Participant not found');
@@ -188,7 +188,13 @@ Deno.serve(async (req: Request) => {
         const ocr = await ocrPaymentScreenshot(b64, mime);
 
         const owedLocal = Number((row as { amount_owed_local?: number }).amount_owed_local ?? row.amount_owed);
-        const currencyMismatch = ocr.currency !== null && ocr.currency !== billCurrency;
+        // owedLocal is in the participant's locked currency, so the OCR'd
+        // currency must be compared against THAT, not the bill currency —
+        // otherwise cross-currency debtors can never auto-verify.
+        const participantCurrency = String(
+            (row as { currency_code?: string | null }).currency_code ?? billCurrency,
+        ).trim().toUpperCase() || billCurrency;
+        const currencyMismatch = ocr.currency !== null && ocr.currency !== participantCurrency;
         const amountOk = ocr.amount !== null && ocrAmountWithinTolerance(ocr.amount, owedLocal);
         const expectedRef = normRef((row as { payment_reference?: string | null }).payment_reference ?? ref);
         const refOk = expectedRef ? normRef(ocr.reference) === expectedRef : true;

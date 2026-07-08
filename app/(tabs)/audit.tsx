@@ -12,6 +12,7 @@ import { MonthlyAuditScan } from '../../components/animations/MonthlyAuditScan';
 import { SubscriptionAuditCard } from '../../components/SubscriptionAuditCard';
 import { WealthGrowthChart } from '../../components/WealthGrowthChart';
 import { useCurrency } from '../../context/CurrencyContext';
+import { useProStatus } from '../../context/ProStatusContext';
 import { AIAudit, generateAIInsights } from '../../lib/gemini_v2';
 import type { CurrencyCode } from '../../constants/Currencies';
 import { ensureStashProSync, getSubscriptionStatus } from '../../lib/subscription';
@@ -74,6 +75,12 @@ export default function AuditScreen() {
     const [subAuditRefreshKey, setSubAuditRefreshKey] = useState(0);
     const [paydayBanner, setPaydayBanner] = useState<PaydayBannerState | null>(null);
     const [userId, setUserId] = useState<string | null>(null);
+    // Ref (not a direct read) because fetchReportData is invoked from a
+    // []-dep useFocusEffect closure — a plain context read would be stale
+    // after an in-session upgrade and keep serving the Pro-required marker.
+    const { viewerIsPro } = useProStatus();
+    const viewerIsProRef = useRef(viewerIsPro);
+    useEffect(() => { viewerIsProRef.current = viewerIsPro; }, [viewerIsPro]);
 
     // Scroll-to-subscriptions wiring (for open_audit_subscriptions action)
     const scrollRef = useRef<ScrollView>(null);
@@ -206,7 +213,9 @@ export default function AuditScreen() {
 
                     // Short-TTL "Pro required" outcome — skips the RC forceSync
                     // + Gemini round trip below entirely on repeat focuses.
-                    const proReqRaw = await AsyncStorage.getItem(proRequiredCacheKey(user.id));
+                    const proReqRaw = viewerIsProRef.current
+                        ? null // upgraded this session — never trust the stale marker
+                        : await AsyncStorage.getItem(proRequiredCacheKey(user.id));
                     if (proReqRaw) {
                         try {
                             const { ts } = JSON.parse(proReqRaw);

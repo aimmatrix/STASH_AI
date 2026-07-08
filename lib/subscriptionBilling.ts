@@ -108,6 +108,11 @@ export async function processSubscriptionBilling(): Promise<BillingResult | null
             const amount = Number(sub.amount);
 
             // --- Idempotency: skip if already billed today (fuzzy merchant match) ---
+            // Deliberately fuzzy AND amount-exact: a scanner/manual row for the
+            // same real-world charge ("SPOTIFY UK" vs "Spotify") must count as
+            // billed, so we can't require auto-bill shape. Accepted collateral:
+            // an unrelated same-day, same-amount, name-overlapping one-off
+            // suppresses this cycle's auto-bill (rare; next cycle unaffected).
             const { data: existingTx } = await supabase
                 .from('transactions')
                 .select('id, merchant, amount')

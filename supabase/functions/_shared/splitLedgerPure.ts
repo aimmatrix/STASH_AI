@@ -44,8 +44,12 @@ export function participantBlocksBillCompletion(
 export function buildSplitTransactions(input: {
     participantId: string;
     amountOwed: number;
+    /** amount_owed_local — the debtor's share in THEIR locked currency. */
+    amountOwedLocal: number;
     billTitle: string;
     billCurrency: string;
+    /** Participant's locked currency_code (falls back to bill currency). */
+    participantCurrency: string | null;
     direction: SplitBillDirection;
     contactName: string;
     payeeName: string | null;
@@ -56,8 +60,10 @@ export function buildSplitTransactions(input: {
     const {
         participantId,
         amountOwed,
+        amountOwedLocal,
         billTitle,
         billCurrency,
+        participantCurrency,
         direction,
         contactName,
         payeeName,
@@ -75,6 +81,11 @@ export function buildSplitTransactions(input: {
 
     const participantIsCreator = !!participantUserId && participantUserId === billCreatorId;
 
+    // The payer's ledger row and wallet delta must be in THEIR locked local
+    // currency (amount_owed_local / currency_code) — their wallet is
+    // denominated in their own profile currency, not the bill's.
+    const payerCurrency = (participantCurrency ?? '').trim().toUpperCase() || billCurrency;
+
     if (direction === 'owed_to_me') {
         if (!isSelf && !participantIsCreator) {
             txns.push({
@@ -91,30 +102,30 @@ export function buildSplitTransactions(input: {
             if (participantUserId) {
                 txns.push({
                     user_id: participantUserId,
-                    amount: -amountOwed,
+                    amount: -amountOwedLocal,
                     merchant: `Split: ${billTitle}`,
                     description: 'paid back',
                     category: 'Split bill',
                     type: 'expense',
-                    currency_code: billCurrency,
+                    currency_code: payerCurrency,
                     external_id: `split:${participantId}:payer`,
                 });
-                bumpWallet(participantUserId, -amountOwed);
+                bumpWallet(participantUserId, -amountOwedLocal);
             }
         }
     } else if (participantUserId) {
         const to = payeeName ? `paid ${payeeName}` : 'paid back';
         txns.push({
             user_id: participantUserId,
-            amount: -amountOwed,
+            amount: -amountOwedLocal,
             merchant: `Split: ${billTitle}`,
             description: to,
             category: 'Split bill',
             type: 'expense',
-            currency_code: billCurrency,
+            currency_code: payerCurrency,
             external_id: `split:${participantId}:payer`,
         });
-        bumpWallet(participantUserId, -amountOwed);
+        bumpWallet(participantUserId, -amountOwedLocal);
     }
 
     return { txns, walletDeltas };
