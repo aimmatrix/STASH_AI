@@ -1,6 +1,9 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CATEGORY_EMOJIS } from '../constants/Categories';
+import { currencyMinorUnitFactor } from '../constants/Currencies';
+import { useExchangeRates } from '../lib/currencyAggregation';
+import { computeBankNetWorth, type BankNetWorthRow } from '../lib/bankNetWorth';
 import { canonicalizeBudgetCategory, isSavingsCategory, splitBudgetBySpendable } from '../lib/budgetCategories';
 import { getWeekWindow, weeklyFromMonthly } from '../lib/budgetPeriod';
 import { DEMO_DASHBOARD_DATA, USE_DEMO_DATA } from '../lib/demoData';
@@ -161,11 +164,26 @@ export type TransactionChangeHandler = (payload: {
     old?: Record<string, unknown>;
 }) => void;
 
+// Currency-aware net-worth aggregation lives in lib/bankNetWorth.ts (pure,
+// unit-tested there). Re-exported so type references via this hook still resolve.
+export { computeBankNetWorth } from '../lib/bankNetWorth';
+export type { BankNetWorthRow, BankNetWorthResult } from '../lib/bankNetWorth';
+
 export function useDashboardData() {
     const [data, setData] = useState<DashboardData | null>(IS_DEMO ? DEMO_DASHBOARD_DATA : null);
     const [loading, setLoading] = useState(!IS_DEMO);
     const [refreshing, setRefreshing] = useState(false);
     const [error, setError] = useState<string | null>(null);
+    // Inputs for the async, currency-aware net-worth recompute. Set on every
+    // successful fetch. `nonBankMajor` is the currency-agnostic part of net
+    // worth (wallet + savings pots − tracked debts); `rows` are the bank
+    // balances that must be FX-converted into `base` once rates resolve. Null
+    // until the first fetch (and in demo mode, where it stays null).
+    const [fxNetWorth, setFxNetWorth] = useState<{
+        rows: BankNetWorthRow[];
+        base: string;
+        nonBankMajor: number;
+    } | null>(null);
     // Keep the user's current currency symbol available to the real-time
     // transaction-notification listener, which fires outside fetchData scope.
     // Default '$' is only used until the first successful profile fetch.
@@ -272,7 +290,7 @@ export function useDashboardData() {
                 supabase
                     .from('bank_accounts')
                     .select(
-                        'id, account_type, balance_minor, available_credit_minor, credit_limit_minor, payment_due_date, minimum_payment_minor, account_name, card_name, is_manual, is_hidden',
+                        'id, account_type, balance_minor, currency, available_credit_minor, credit_limit_minor, payment_due_date, minimum_payment_minor, account_name, card_name, is_manual, is_hidden',
                     )
                     .eq('user_id', user.id)
                     .eq('is_hidden', false),
@@ -384,6 +402,7 @@ export function useDashboardData() {
                 id: string;
                 account_type: string;
                 balance_minor: number | null;
+                currency: string | null;
                 available_credit_minor: number | null;
                 credit_limit_minor: number | null;
                 payment_due_date: string | null;
@@ -573,7 +592,10 @@ export function useDashboardData() {
                     acc.account_type === 'CREDIT_CARD'
                         ? Number(acc.available_credit_minor ?? 0)
                         : Number(acc.balance_minor ?? 0);
-                const sts = Math.max(0, minorBase / 100 / daysDivSts);
+                // Per-account figure — single currency, so no FX needed; just
+                // convert at THIS account's minor-unit factor (OMR /1000).
+                const accFactor = currencyMinorUnitFactor(acc.currency || currencyCode);
+                const sts = Math.max(0, minorBase / accFactor / daysDivSts);
                 const fallbackName = acc.account_type === 'CREDIT_CARD'
                     ? (acc.card_name?.trim() || 'Card')
                     : 'Account';
@@ -620,30 +642,18 @@ export function useDashboardData() {
             // (balance_minor on credit-card rows is owed; on debit-card rows
             // it's cash you have).
             //
-            // CAVEAT: Right now we sum balance_minor across accounts
-            // regardless of currency — this is correct only when every
-            // account is in the same currency. Multi-currency users will
-            // see a number that mathematically blends currencies. The fix
-            // is to bucket by currency and convert via lib/exchangeRates.ts
-            // (already used by the Connected Accounts screen). Flagged as
-            // a follow-up because this hook is sync and the dashboard
-            // renders before FX rates can resolve — proper fix needs a
-            // small state machine here. For now we surface the dominant
-            // currency assumption explicitly so it's auditable.
-            const liquidMinorSum = bankRows
-                .filter(a => a.account_type === 'TRANSACTION'
-                    || a.account_type === 'SAVINGS'
-                    || a.account_type === 'DEBIT_CARD')
-                .reduce((s, a) => s + Number(a.balance_minor || 0), 0);
-            const creditDebtMinorSum = bankRows
-                .filter(a => a.account_type === 'CREDIT_CARD')
-                .reduce((s, a) => s + Number(a.balance_minor || 0), 0);
-            const totalBalance =
-                walletBalance +
-                liquidMinorSum / 100 +
-                totalLocked -
-                totalDebt -
-                creditDebtMinorSum / 100;
+            // Currency-aware: computeBankNetWorth buckets each account by its
+            // own `currency` and converts to the profile currency using each
+            // currency's minor-unit factor (OMR /1000, not /100). Same-currency
+            // users (the common case) get an exact, synchronous total right
+            // here. Multi-currency users get a same-number blend synchronously
+            // (rates=null) that a follow-up effect below re-converts once
+            // useExchangeRates resolves the async FX rates — and if those rates
+            // never resolve, the blended fallback stands rather than showing
+            // nothing (see computeBankNetWorth.fullyConverted).
+            const nonBankMajor = walletBalance + totalLocked - totalDebt;
+            const bankNet = computeBankNetWorth(bankRows, currencyCode, null);
+            const totalBalance = nonBankMajor + bankNet.liquidMajor - bankNet.creditDebtMajor;
 
             // Monthly Review: actual income aggregated across ALL accounts
             // (bank-imported deposits + manual income entries), so the report
@@ -834,6 +844,19 @@ export function useDashboardData() {
             };
 
             setData(dashboardPayload);
+            // Hand the raw bank rows to the FX-recompute effect. For
+            // same-currency users this is a no-op (the effect returns early);
+            // for multi-currency users it drives the async re-conversion of
+            // totalBalance once useExchangeRates loads.
+            setFxNetWorth({
+                rows: bankRows.map(b => ({
+                    account_type: b.account_type,
+                    balance_minor: b.balance_minor,
+                    currency: b.currency,
+                })),
+                base: currencyCode,
+                nonBankMajor,
+            });
             lastFetchedAtRef.current = Date.now();
 
             // Cache for offline use
@@ -863,6 +886,36 @@ export function useDashboardData() {
     useEffect(() => {
         fetchData(false, true);
     }, [fetchData]);
+
+    // Async FX for multi-currency net worth. useExchangeRates is memoised on a
+    // stable join key, so same-currency users (fromCurrencies === [base]) get a
+    // synchronous {base:1} map with no network call, and identical currency
+    // sets across refetches don't re-fetch rates.
+    const fxFromCurrencies = useMemo(
+        () => (fxNetWorth
+            ? [...new Set(fxNetWorth.rows.map(r => (r.currency || 'GBP').toUpperCase()))]
+            : []),
+        [fxNetWorth],
+    );
+    const { rates: fxRates } = useExchangeRates(fxFromCurrencies, fxNetWorth?.base || 'GBP');
+
+    // Re-convert totalBalance once FX rates resolve — but ONLY for the
+    // multi-currency case. Single-currency totals were already computed exactly
+    // and synchronously in fetchData, so needsFx is false and we bail. The
+    // near-equality guard makes this a no-op when the recomputed figure matches
+    // (including the rates-failed fallback that equals the synchronous blend),
+    // so this effect can never drive a render loop.
+    useEffect(() => {
+        if (!fxNetWorth) return;
+        const bankNet = computeBankNetWorth(fxNetWorth.rows, fxNetWorth.base, fxRates);
+        if (!bankNet.needsFx) return;
+        const recomputed = fxNetWorth.nonBankMajor + bankNet.liquidMajor - bankNet.creditDebtMajor;
+        setData(prev => {
+            if (!prev) return prev;
+            if (Math.abs(prev.totalBalance - recomputed) < 0.005) return prev;
+            return { ...prev, totalBalance: recomputed };
+        });
+    }, [fxNetWorth, fxRates]);
 
     const subscribeTransactionChanges = useCallback((handler: TransactionChangeHandler) => {
         transactionListenersRef.current.add(handler);
