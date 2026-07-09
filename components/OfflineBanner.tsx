@@ -34,10 +34,10 @@ export const OfflineBanner: React.FC = () => {
                 <Text style={styles.dot}>{isOnline ? '🔄' : '📡'}</Text>
                 <Text style={styles.text}>
                     {isSyncing
-                        ? `Syncing ${pendingCount} offline expense${pendingCount > 1 ? 's' : ''}…`
+                        ? `Catching up on ${pendingCount} offline expense${pendingCount > 1 ? 's' : ''}…`
                         : pendingCount > 0
-                            ? `No internet · ${pendingCount} expense${pendingCount > 1 ? 's' : ''} saved offline`
-                            : 'No internet connection'}
+                            ? `You're offline · ${pendingCount} expense${pendingCount > 1 ? 's' : ''} saved locally`
+                            : "You're offline — changes will sync when you're back"}
                 </Text>
             </View>
         </Animated.View>
@@ -58,7 +58,7 @@ const styles = StyleSheet.create({
         elevation: 9999,
     },
     bannerOffline: {
-        backgroundColor: '#EF4444',
+        backgroundColor: '#DC2626',
     },
     bannerSyncing: {
         backgroundColor: '#F59E0B',
