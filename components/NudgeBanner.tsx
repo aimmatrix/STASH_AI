@@ -30,7 +30,7 @@
  *   - Border `#374151`
  *   - Primary `#10B981`
  *   - Secondary text `#9CA3AF`
- *   - Radius 12
+ *   - Radius 14
  *   - Inter type family
  */
 
@@ -101,7 +101,7 @@ const styles = StyleSheet.create({
         backgroundColor: '#1F2937',
         borderColor: '#374151',
         borderWidth: 1,
-        borderRadius: 12,
+        borderRadius: 14,
         padding: 14,
         gap: 12,
     },

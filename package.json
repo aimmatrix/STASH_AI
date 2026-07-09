@@ -26,7 +26,7 @@
     "@react-navigation/native": "^7.1.8",
     "@sentry/react-native": "~7.2.0",
     "@shopify/react-native-skia": "2.2.12",
-    "@supabase/supabase-js": "^2.93.2",
+    "@supabase/supabase-js": "^2.94.0",
     "@types/uuid": "^10.0.0",
     "clsx": "^2.1.1",
     "expo": "~54.0.32",
