@@ -1,8 +1,8 @@
 /**
  * Skeleton — base loading-placeholder primitive.
  *
- * Renders an animated grey block that pulses opacity 0.3 → 0.7 → 0.3.
- * Reuses the same animation tempo as `SkeletonCarousel` for consistency.
+ * Renders a grey block that pulses opacity 0.3 → 0.7 → 0.3. When Reduce
+ * Motion is enabled, it stays at a calm static opacity instead.
  *
  * Usage:
  *   <Skeleton width={120} height={16} radius={4} />
@@ -12,25 +12,38 @@
  * Designed to be composed inside screen-specific skeleton components that
  * mirror the real layout (e.g. HomeSkeleton mirrors HomeScreen JSX).
  */
-import React, { useEffect, useRef } from 'react';
-import { Animated, StyleSheet, View, ViewStyle, StyleProp } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import {
+    AccessibilityInfo,
+    Animated,
+    StyleSheet,
+    View,
+    ViewStyle,
+    StyleProp,
+} from 'react-native';
 
 const PULSE_LOW = 0.3;
 const PULSE_HIGH = 0.7;
+const STATIC_OPACITY = 0.5;
 const PULSE_DURATION_MS = 800;
 const FILL = '#1A1A1A';
 const FILL_DIM = '#161616';
 
 /**
- * One Animated.Value drives every Skeleton in the tree via a shared module-level
- * loop. Cheaper than spawning one per block and keeps pulses in phase.
+ * One Animated.Value and one Reduce Motion subscription are shared by all
+ * mounted skeleton blocks. The loop exists only while at least one mounted
+ * skeleton is allowed to animate.
  */
 const sharedPulse = new Animated.Value(PULSE_LOW);
-let pulseStarted = false;
-function ensurePulseStarted() {
-    if (pulseStarted) return;
-    pulseStarted = true;
-    Animated.loop(
+let sharedAnimation: ReturnType<typeof Animated.loop> | null = null;
+let pulseConsumers = 0;
+
+function startSharedPulse() {
+    pulseConsumers += 1;
+    if (sharedAnimation) return;
+
+    sharedPulse.setValue(PULSE_LOW);
+    sharedAnimation = Animated.loop(
         Animated.sequence([
             Animated.timing(sharedPulse, {
                 toValue: PULSE_HIGH,
@@ -43,7 +56,90 @@ function ensurePulseStarted() {
                 useNativeDriver: true,
             }),
         ]),
-    ).start();
+    );
+    sharedAnimation.start();
+}
+
+function stopSharedPulse() {
+    sharedAnimation?.stop();
+    sharedAnimation = null;
+    sharedPulse.stopAnimation();
+    sharedPulse.setValue(PULSE_LOW);
+}
+
+function releaseSharedPulse() {
+    pulseConsumers = Math.max(0, pulseConsumers - 1);
+    if (pulseConsumers === 0) stopSharedPulse();
+}
+
+type ReduceMotionListener = (enabled: boolean) => void;
+
+let reduceMotionPreference = true;
+let reduceMotionSubscription: ReturnType<typeof AccessibilityInfo.addEventListener> | null = null;
+let reduceMotionObserverGeneration = 0;
+const reduceMotionListeners = new Set<ReduceMotionListener>();
+
+function updateReduceMotionPreference(enabled: boolean) {
+    if (reduceMotionPreference === enabled) return;
+    reduceMotionPreference = enabled;
+    reduceMotionListeners.forEach((listener) => listener(enabled));
+}
+
+function startReduceMotionObserver() {
+    const generation = ++reduceMotionObserverGeneration;
+    let receivedChangeEvent = false;
+
+    AccessibilityInfo.isReduceMotionEnabled()
+        .then((enabled) => {
+            if (
+                generation === reduceMotionObserverGeneration
+                && !receivedChangeEvent
+                && reduceMotionListeners.size > 0
+            ) {
+                updateReduceMotionPreference(enabled);
+            }
+        })
+        .catch(() => {
+            if (generation === reduceMotionObserverGeneration && reduceMotionListeners.size > 0) {
+                updateReduceMotionPreference(false);
+            }
+        });
+
+    reduceMotionSubscription = AccessibilityInfo.addEventListener(
+        'reduceMotionChanged',
+        (enabled) => {
+            receivedChangeEvent = true;
+            updateReduceMotionPreference(enabled);
+        },
+    );
+}
+
+function stopReduceMotionObserver() {
+    reduceMotionObserverGeneration += 1;
+    reduceMotionSubscription?.remove();
+    reduceMotionSubscription = null;
+    reduceMotionPreference = true;
+    pulseConsumers = 0;
+    stopSharedPulse();
+}
+
+function subscribeToReduceMotion(listener: ReduceMotionListener) {
+    reduceMotionListeners.add(listener);
+    listener(reduceMotionPreference);
+    if (reduceMotionListeners.size === 1) startReduceMotionObserver();
+
+    return () => {
+        reduceMotionListeners.delete(listener);
+        if (reduceMotionListeners.size === 0) stopReduceMotionObserver();
+    };
+}
+
+function useReduceMotionPreference() {
+    const [reduceMotion, setReduceMotion] = useState(reduceMotionPreference);
+
+    useEffect(() => subscribeToReduceMotion(setReduceMotion), []);
+
+    return reduceMotion;
 }
 
 interface SkeletonProps {
@@ -55,7 +151,14 @@ interface SkeletonProps {
 }
 
 export function Skeleton({ width = '100%', height = 16, radius = 4, style, dim }: SkeletonProps) {
-    useEffect(ensurePulseStarted, []);
+    const reduceMotion = useReduceMotionPreference();
+
+    useEffect(() => {
+        if (reduceMotion) return;
+        startSharedPulse();
+        return releaseSharedPulse;
+    }, [reduceMotion]);
+
     return (
         <Animated.View
             style={[
@@ -64,7 +167,7 @@ export function Skeleton({ width = '100%', height = 16, radius = 4, style, dim }
                     height: height as any,
                     borderRadius: radius,
                     backgroundColor: dim ? FILL_DIM : FILL,
-                    opacity: sharedPulse,
+                    opacity: reduceMotion ? STATIC_OPACITY : sharedPulse,
                 },
                 style,
             ]}

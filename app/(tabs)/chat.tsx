@@ -2,7 +2,7 @@ import { router, useLocalSearchParams } from 'expo-router';
 import * as Haptics from 'expo-haptics';
 import { Check, CheckCheck, ChevronRight, MessageCircle, Phone } from 'lucide-react-native';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, FlatList, StyleSheet, TouchableOpacity, View } from 'react-native';
+import { FlatList, StyleSheet, TouchableOpacity, View } from 'react-native';
 import { Text } from '../../components/Text';
 import { useGoals } from '../../hooks/useGoals';
 import type { Goal } from '../../hooks/useGoals';
@@ -20,6 +20,7 @@ import { ProPaywallModal } from '../../components/ProPaywallModal';
 import { Analytics } from '../../lib/analytics';
 import { translateUiString } from '../../lib/i18n/translationStore';
 import TypingDots from '../../components/TypingDots';
+import ChatListSkeleton from '../../components/skeletons/ChatListSkeleton';
 
 // The Chat tab used to present Atlas / Solon / Simulator as three co-equal
 // rows — the single clearest activation-path confusion: a new user had no idea
@@ -425,35 +426,38 @@ export default function ChatList() {
         [coachHasUnread, showFreeCallOffer, openMessage, startCall, openSimulator],
     );
 
-    const initialLoad = goalsLoading && previewsLoading && rows.length === 0;
+    const chatDataLoading = goalsLoading || previewsLoading;
+    const showChatSkeleton = chatDataLoading && rows.length === 0;
+
+    const listFooter = useMemo(() => {
+        if (showChatSkeleton) {
+            return <ChatListSkeleton testID="chat-loading-skeleton" />;
+        }
+        if (sharedGoals.length === 0) {
+            return (
+                <View style={styles.emptyHint}>
+                    <Text style={styles.emptyHintText}>
+                        {translateUiString(
+                            'No group chats yet. Convert a personal goal to a shared goal from the Goals tab to start one with friends.'
+                        )}
+                    </Text>
+                </View>
+            );
+        }
+        return null;
+    }, [showChatSkeleton, sharedGoals.length]);
 
     return (
         <View style={styles.container}>
-            {initialLoad ? (
-                <View style={styles.loadingWrap}>
-                    <ActivityIndicator color={COLORS.emerald} />
-                </View>
-            ) : (
-                <FlatList
-                    data={rows}
-                    keyExtractor={(r) => r.key}
-                    renderItem={renderRow}
-                    ListHeaderComponent={listHeader}
-                    contentContainerStyle={styles.listContent}
-                    ItemSeparatorComponent={() => <View style={styles.divider} />}
-                    ListFooterComponent={
-                        sharedGoals.length === 0 ? (
-                            <View style={styles.emptyHint}>
-                                <Text style={styles.emptyHintText}>
-                                    {translateUiString(
-                                        'No group chats yet. Convert a personal goal to a shared goal from the Goals tab to start one with friends.'
-                                    )}
-                                </Text>
-                            </View>
-                        ) : null
-                    }
-                />
-            )}
+            <FlatList
+                data={rows}
+                keyExtractor={(r) => r.key}
+                renderItem={renderRow}
+                ListHeaderComponent={listHeader}
+                contentContainerStyle={styles.listContent}
+                ItemSeparatorComponent={() => <View style={styles.divider} />}
+                ListFooterComponent={listFooter}
+            />
             <ProPaywallModal
                 visible={paywallVisible}
                 onClose={() => setPaywallVisible(false)}
@@ -471,11 +475,6 @@ const styles = StyleSheet.create({
     container: {
         flex: 1,
         backgroundColor: COLORS.bg,
-    },
-    loadingWrap: {
-        flex: 1,
-        alignItems: 'center',
-        justifyContent: 'center',
     },
     listContent: {
         paddingTop: 4,
@@ -552,7 +551,7 @@ const styles = StyleSheet.create({
         alignItems: 'center',
         justifyContent: 'center',
         gap: 8,
-        height: 46,
+        minHeight: 46,
         borderRadius: 12,
     },
     coachBtnPrimary: {

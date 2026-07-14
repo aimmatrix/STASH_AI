@@ -26,6 +26,7 @@ import { resolveDisplayName } from '../../lib/userDisplay';
 import { avatarColor } from '../../lib/avatarColor';
 import { ProBadge } from '../../components/ProBadge';
 import { VerifiedBadge } from '../../components/VerifiedBadge';
+import FriendsListSkeleton from '../../components/skeletons/FriendsListSkeleton';
 
 const ACCENT = '#10B981';
 const BG = '#111827';
@@ -122,6 +123,7 @@ export default function FriendsScreen() {
     const [requestsOpen, setRequestsOpen] = useState(false);
     const [sendingFor, setSendingFor] = useState<string | null>(null);
     const searchToken = useRef(0);
+    const showEmptyListSkeleton = loading && data.friends.length === 0;
 
     const incomingCount = data.incoming_pending.length;
     const trimmedQuery = query.trim();
@@ -464,27 +466,31 @@ export default function FriendsScreen() {
                 </View>
             }
             ListEmptyComponent={
-                <View style={styles.emptyState}>
-                    <View style={styles.emptyIconCircle}>
-                        <Users size={28} color={ACCENT} />
-                    </View>
-                    <Text style={styles.emptyTitle}>No friends yet</Text>
-                    <Text style={styles.emptySubtitle}>
-                        Search a username above to send your first friend request.
-                    </Text>
-                    <Pressable
-                        onPress={handleInvite}
-                        style={({ pressed }) => [pressed && styles.pressed]}
-                        accessibilityRole="button"
-                        accessibilityLabel="Invite a friend to Stash AI"
-                    >
-                        {/* fill on inner View — Pressable bg doesn't paint on iOS Fabric */}
-                        <View style={styles.inviteBtn}>
-                            <Share2 size={16} color="#000000" />
-                            <Text style={styles.inviteBtnText}>Invite a friend</Text>
+                showEmptyListSkeleton ? (
+                    <FriendsListSkeleton testID="friends-loading-skeleton" />
+                ) : (
+                    <View style={styles.emptyState}>
+                        <View style={styles.emptyIconCircle}>
+                            <Users size={28} color={ACCENT} />
                         </View>
-                    </Pressable>
-                </View>
+                        <Text style={styles.emptyTitle}>No friends yet</Text>
+                        <Text style={styles.emptySubtitle}>
+                            Search a username above to send your first friend request.
+                        </Text>
+                        <Pressable
+                            onPress={handleInvite}
+                            style={({ pressed }) => [pressed && styles.pressed]}
+                            accessibilityRole="button"
+                            accessibilityLabel="Invite a friend to Stash AI"
+                        >
+                            {/* fill on inner View — Pressable bg doesn't paint on iOS Fabric */}
+                            <View style={styles.inviteBtn}>
+                                <Share2 size={16} color="#000000" />
+                                <Text style={styles.inviteBtnText}>Invite a friend</Text>
+                            </View>
+                        </Pressable>
+                    </View>
+                )
             }
             ListFooterComponent={
                 <View style={{ gap: 16 }}>
