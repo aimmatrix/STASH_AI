@@ -19,4 +19,14 @@ module.exports = {
   moduleNameMapper: {
     '^lucide-react-native/dist/esm/icons/.+$': '<rootDir>/__mocks__/lucideIconMock.js',
   },
+  collectCoverageFrom: [
+    'lib/**/*.{ts,tsx}',
+    'hooks/**/*.{ts,tsx}',
+    'context/**/*.{ts,tsx}',
+    '!**/__tests__/**',
+  ],
+  // Start at 0 so coverage reporting can land without blocking CI; raise over time.
+  coverageThreshold: {
+    global: { branches: 0, functions: 0, lines: 0, statements: 0 },
+  },
 };
