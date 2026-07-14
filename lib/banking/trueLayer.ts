@@ -24,7 +24,7 @@ export type BankConnectionStatus =
 export interface BankConnection {
     id: string;
     user_id: string;
-    provider: 'truelayer' | 'plaid' | 'stripe_fc' | 'mono' | 'flutterwave' | 'manual';
+    provider: 'truelayer' | 'plaid' | 'stripe_fc' | 'mono' | 'flutterwave' | 'manual' | 'enable_banking';
     institution_id: string | null;
     institution_name: string | null;
     institution_logo_url: string | null;
@@ -239,6 +239,26 @@ export function formatBalance(minor: number | null, currency: string): string {
         minimumFractionDigits: digits,
         maximumFractionDigits: digits,
     }).format(major);
+}
+
+/**
+ * Human-readable label for an account's raw account_type (e.g. 'TRANSACTION',
+ * 'CREDIT_CARD') — used anywhere a screen shows account type to the user
+ * instead of the raw enum value.
+ */
+export function humanizeAccountType(type: string | null | undefined): string {
+    switch (type) {
+        case 'TRANSACTION':
+            return 'Current';
+        case 'SAVINGS':
+            return 'Savings';
+        case 'CREDIT_CARD':
+            return 'Credit card';
+        case 'LOAN':
+            return 'Loan';
+        default:
+            return 'Account';
+    }
 }
 
 export function isCreditCard(account: BankAccount): boolean;

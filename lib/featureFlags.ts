@@ -15,6 +15,12 @@ interface FeatureFlags {
      *  mode active" warning banner. Manual bank/card entry stays available
      *  regardless of this flag. */
     bankLinking: boolean;
+    /** Enable Banking (PSD2 aggregator) "Connect a bank" flow — beta, trialled
+     *  alongside TrueLayer. Stays false in production until the integration is
+     *  deployed + commercial/production access is confirmed. `isEnableBankingEnabled()`
+     *  additionally forces it ON in __DEV__ so it can be exercised in the
+     *  simulator without flipping the OTA flag. */
+    enableBanking: boolean;
     /** Defer the end-of-onboarding Pro paywall (PMF activation fix 2026-06-29).
      *  When true (default), a brand-new user hands straight off from onboarding
      *  into the seeded affordability AHA instead of hitting a paywall first —
@@ -28,6 +34,7 @@ interface FeatureFlags {
 
 const DEFAULT_FLAGS: FeatureFlags = {
     bankLinking: false,
+    enableBanking: false,
     deferOnboardingPaywall: true,
 };
 
@@ -40,6 +47,7 @@ function resolve(): FeatureFlags {
     const raw = readRaw();
     return {
         bankLinking: typeof raw.bankLinking === 'boolean' ? raw.bankLinking : DEFAULT_FLAGS.bankLinking,
+        enableBanking: typeof raw.enableBanking === 'boolean' ? raw.enableBanking : DEFAULT_FLAGS.enableBanking,
         deferOnboardingPaywall:
             typeof raw.deferOnboardingPaywall === 'boolean'
                 ? raw.deferOnboardingPaywall
@@ -54,6 +62,12 @@ const FLAGS: FeatureFlags = resolve();
 
 export function isBankLinkingEnabled(): boolean {
     return FLAGS.bankLinking;
+}
+
+// Forced on in dev so the Enable Banking beta flow is reachable in the
+// simulator without an OTA flag flip; honours the OTA flag in production.
+export function isEnableBankingEnabled(): boolean {
+    return FLAGS.enableBanking || __DEV__;
 }
 
 export function isOnboardingPaywallDeferred(): boolean {

@@ -38,13 +38,16 @@ import {
     creditUtilization,
     disconnectBankConnection,
     formatBalance,
+    humanizeAccountType,
     isCreditCard,
     isDebitCard,
     syncBankConnections,
 } from '../lib/banking/trueLayer';
+import { syncEnableBanking } from '../lib/banking/enableBanking';
 import { supabase } from '../lib/supabase';
 import { confirmAction } from '../lib/webConfirm';
-import { isBankLinkingEnabled } from '../lib/featureFlags';
+import { isBankLinkingEnabled, isEnableBankingEnabled } from '../lib/featureFlags';
+import { openGlobalPaywall } from '../context/ProStatusContext';
 
 const CARD_SURFACE = '#23303F';
 
@@ -372,7 +375,11 @@ export default function ConnectedAccountsScreen() {
                         'Bank linking is a Pro feature. Upgrade to connect your accounts.',
                         [
                             { text: 'Cancel', style: 'cancel' },
-                            { text: 'Upgrade', onPress: () => router.push('/upgrade') },
+                            { text: 'Upgrade', onPress: () => {
+                                if (!openGlobalPaywall('bank_linking')) {
+                                    router.push('/upgrade');
+                                }
+                            } },
                         ],
                     );
                 } else {
@@ -394,7 +401,12 @@ export default function ConnectedAccountsScreen() {
         if (syncingId) return;
         setSyncingId(connectionId);
         try {
-            const result = await syncBankConnections(connectionId);
+            // Dispatch by provider — each open-banking provider has its own
+            // sync edge function (truelayer-sync vs enablebanking-sync).
+            const provider = connections.find(c => c.id === connectionId)?.provider;
+            const result = provider === 'enable_banking'
+                ? await syncEnableBanking(connectionId)
+                : await syncBankConnections(connectionId);
             if (result.failed > 0) {
                 Alert.alert('Sync Issue', result.errors[0]?.message ?? 'Sync failed.');
             }
@@ -424,6 +436,38 @@ export default function ConnectedAccountsScreen() {
                                 .eq('id', conn.id);
                             if (error) {
                                 Alert.alert('Remove failed', error.message);
+                                return;
+                            }
+                            await refresh();
+                        },
+                    },
+                ],
+            );
+            return;
+        }
+
+        if (conn.provider === 'enable_banking') {
+            // Enable Banking stores no per-connection OAuth tokens, so there is
+            // nothing to revoke via truelayer-disconnect (which would try to
+            // decrypt the NULL ciphertext columns and fail). Deleting the row
+            // (cascade removes bank_accounts) is the whole disconnect; the
+            // consent itself lapses at consent_expires_at. A server-side
+            // session-revoke can be added later if needed.
+            confirmAction(
+                'Disconnect Bank',
+                `Disconnect ${conn.institution_name ?? 'this connection'}?\n\nYour past transactions stay in Stash, but new ones will stop syncing.`,
+                [
+                    { text: 'Cancel', style: 'cancel' },
+                    {
+                        text: 'Disconnect',
+                        style: 'destructive',
+                        onPress: async () => {
+                            const { error } = await supabase
+                                .from('bank_connections')
+                                .delete()
+                                .eq('id', conn.id);
+                            if (error) {
+                                Alert.alert('Disconnect Failed', error.message);
                                 return;
                             }
                             await refresh();
@@ -617,7 +661,7 @@ export default function ConnectedAccountsScreen() {
                             >
                                 <Text style={styles.accountName}>{a.account_name ?? 'Account'}</Text>
                                 <Text style={styles.accountSub}>
-                                    {a.account_type ?? '—'}
+                                    {humanizeAccountType(a.account_type)}
                                     {a.account_number_last4 ? ` · ••${a.account_number_last4}` : ''}
                                 </Text>
                             </Pressable>
@@ -750,6 +794,17 @@ export default function ConnectedAccountsScreen() {
                                     </View>
                                 </View>
                             )}
+                            {isEnableBankingEnabled() ? (
+                                <Pressable
+                                    onPress={() => router.push('/enablebanking-connect' as Href)}
+                                    style={styles.manualCardBtn}
+                                    accessibilityRole="button"
+                                    accessibilityLabel="Connect a bank via Enable Banking (beta)"
+                                >
+                                    <LinkIcon size={18} color={COLORS.emerald} />
+                                    <Text style={styles.manualCardBtnText}>Connect a bank (Enable Banking · beta)</Text>
+                                </Pressable>
+                            ) : null}
                             <Pressable
                                 onPress={() => router.push('/credit-card/manual/new' as Href)}
                                 style={styles.manualCardBtn}
