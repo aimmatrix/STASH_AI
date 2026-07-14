@@ -3,14 +3,21 @@ import BottomSheet, { BottomSheetModalProvider } from '@gorhom/bottom-sheet';
 import { useFocusEffect } from '@react-navigation/native';
 import * as Haptics from 'expo-haptics';
 import { useRouter, type Href } from 'expo-router';
-import { AlertCircle, AlertTriangle, ChevronRight, Coins, CreditCard, FileText, Info, Lock, Pencil, Plus, ScanLine, SlidersHorizontal, Target, TrendingUp, Upload, Wallet, X, Zap } from 'lucide-react-native';
+import { AlertCircle, AlertTriangle, ChevronRight, Coins, CreditCard, FileText, Info, Lock, Minus, Pencil, Plus, ScanLine, SlidersHorizontal, Target, TrendingUp, Upload, Wallet, X, Zap } from 'lucide-react-native';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, Animated, InteractionManager, Modal, Pressable, RefreshControl, ScrollView, StyleSheet, View, type GestureResponderEvent } from 'react-native';
+import { AccessibilityInfo, ActivityIndicator, Alert, Animated, InteractionManager, Modal, Pressable, RefreshControl, ScrollView, StyleSheet, View, type GestureResponderEvent } from 'react-native';
+// Aliased to avoid colliding with RN's own `Animated` (already imported above,
+// used for pulseAnim) — reanimated drives the edit-mode widget layout/exit
+// transitions per the idiom already used in app/solon-call.tsx.
+import ReanimatedAnimated, { FadeOut, LinearTransition } from 'react-native-reanimated';
 import { Text } from '../../components/Text';
 import { Pressable as StashPressable } from '../../components/Pressable';
 import { DashboardCustomizeModal } from '../../components/DashboardCustomizeModal';
+import { NudgeBanner } from '../../components/NudgeBanner';
 import { AddCashModal } from '../../components/AddCashModal';
 import { useDashboardLayout } from '../../hooks/useDashboardLayout';
+import { useFeatureNudge } from '../../hooks/useFeatureNudge';
+import { NUDGE_KEYS } from '../../lib/featureNudges';
 import type { DashboardWidgetId } from '../../lib/dashboardWidgets';
 // NOTE (bug-244): a single GestureHandlerRootView already wraps the whole app
 // in app/_layout.tsx. Nesting another one inside a tab screen on RN new arch
@@ -397,6 +404,27 @@ export default function DashboardScreen() {
   const [cardAlertsFetchFailed, setCardAlertsFetchFailed] = useState(false);
   // Dashboard customisation modal.
   const [customizeVisible, setCustomizeVisible] = useState(false);
+  // Live in-place dashboard edit mode — Customize button (or the "did you
+  // know" hint CTA) enters it; per-widget remove badges + a floating Done
+  // pill are the exit. DashboardCustomizeModal stays the add-back/reorder
+  // surface, opened from the "Add widgets" pill while editing.
+  const [editMode, setEditMode] = useState(false);
+  // Mirrors the reduceMotion idiom in app/solon-call.tsx — reanimated's
+  // layout/exiting transitions are skipped for users with the OS setting on.
+  const [reduceMotion, setReduceMotion] = useState(false);
+  useEffect(() => {
+    let cancelled = false;
+    AccessibilityInfo.isReduceMotionEnabled()
+      .then((v) => { if (!cancelled) setReduceMotion(v); })
+      .catch(() => {});
+    const sub = AccessibilityInfo.addEventListener('reduceMotionChanged', (v: boolean) => setReduceMotion(v));
+    return () => { cancelled = true; sub.remove(); };
+  }, []);
+  // "Did you know you can edit your dashboard?" one-shot hint (U1). CTA
+  // enters editMode directly; dismiss retires it for good.
+  const dashboardEditNudge = useFeatureNudge(NUDGE_KEYS.dashboardEditHint, {
+    surface: 'dashboard_edit_hint',
+  });
   // Add Cash modal — surfaced from the "Your money" header and ActivityModal.
   const [addCashVisible, setAddCashVisible] = useState(false);
   // Logging streak chip in BalanceHeader — read from AsyncStorage, refreshed
@@ -1979,25 +2007,90 @@ export default function DashboardScreen() {
               <Pressable style={styles.reportsButton} onPress={() => router.push('/audit')} accessible={true} accessibilityRole="button" accessibilityLabel="View reports">
                 <FileText color="#10B981" size={20} />
               </Pressable>
-              {/* Customize Dashboard Button - Top Left */}
-              <StashPressable
-                style={styles.customizeButton}
-                onPress={() => setCustomizeVisible(true)}
-                accessible
-                accessibilityRole="button"
-                accessibilityLabel="Customize dashboard"
-              >
-                <SlidersHorizontal size={18} color="#9CA3AF" strokeWidth={2} />
-              </StashPressable>
+              {/* Customize Dashboard Button - Top Left. Now ENTERS live edit mode
+                  (U2) instead of opening the modal directly; hidden while
+                  editing — the floating Done pill is the only way out. */}
+              {!editMode && (
+                <StashPressable
+                  style={styles.customizeButton}
+                  onPress={() => {
+                    try { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {}); } catch {}
+                    setEditMode(true);
+                  }}
+                  accessible
+                  accessibilityRole="button"
+                  accessibilityLabel={translateUiString('Customize dashboard')}
+                >
+                  <SlidersHorizontal size={18} color="#9CA3AF" strokeWidth={2} />
+                </StashPressable>
+              )}
             </View>
 
+            {/* "Did you know?" one-shot hint (U1) — points at the edit-mode
+                flow below. Hidden while already editing so it never overlaps
+                the edit-mode chrome it's advertising. */}
+            {dashboardEditNudge.shouldShow && !editMode && (
+              <View style={styles.dashboardEditHintWrap}>
+                <NudgeBanner
+                  title={translateUiString('Did you know?')}
+                  body={translateUiString('You can edit your dashboard — remove or rearrange widgets to make it yours.')}
+                  ctaLabel={translateUiString('Try it')}
+                  onPressCta={() => {
+                    dashboardEditNudge.markActed();
+                    try { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {}); } catch {}
+                    setEditMode(true);
+                  }}
+                  onDismiss={dashboardEditNudge.dismiss}
+                  testID="dashboard-edit-hint-banner"
+                />
+              </View>
+            )}
+
             {/* Registry-driven middle stack — widgets are shown/hidden/reordered
-                by the user via DashboardCustomizeModal. The old "Show more/less"
+                by the user via DashboardCustomizeModal, or live in editMode (U2)
+                via the per-widget remove badge below. The old "Show more/less"
                 toggle is replaced by per-widget visibility (categoryBudgets,
                 monthlyReview, cashflow, netWorth are defaultHidden=true). */}
-            {dashboardLayout.visibleOrder.map((id) => (
-              <React.Fragment key={id}>{renderDashboardWidget(id)}</React.Fragment>
-            ))}
+            {dashboardLayout.visibleOrder.map((id) => {
+              const widgetEl = renderDashboardWidget(id);
+              // Some widgets render null when there's no data to show (e.g.
+              // cashflow/netWorth tiles) — skip the edit-mode wrapper entirely
+              // so we never float a remove badge over nothing.
+              if (!widgetEl) return null;
+              // Transitions run ONLY during edit mode — outside it the stack
+              // must behave exactly like the old React.Fragment render (no
+              // slide/fade when widgets appear or vanish on data churn), and
+              // edit-only animation also sidesteps Fabric's fragile
+              // exiting-inside-plain-ScrollView path on background refetches.
+              const animateEdits = editMode && !reduceMotion;
+              return (
+                <ReanimatedAnimated.View
+                  key={id}
+                  layout={animateEdits ? LinearTransition.duration(200) : undefined}
+                  exiting={animateEdits ? FadeOut.duration(180) : undefined}
+                  style={editMode ? styles.editModeWidgetWrap : undefined}
+                >
+                  {/* Widget bodies are inert while editing (iOS jiggle-mode
+                      convention) — a tap must never navigate away mid-edit.
+                      No wrapper at all in normal mode. */}
+                  {editMode ? <View pointerEvents="none">{widgetEl}</View> : widgetEl}
+                  {editMode && (
+                    <StashPressable
+                      onPress={() => {
+                        try { Haptics.selectionAsync().catch(() => {}); } catch {}
+                        dashboardLayout.setHidden(id, true);
+                      }}
+                      style={styles.removeWidgetBadge}
+                      hitSlop={8}
+                      accessibilityRole="button"
+                      accessibilityLabel={translateUiString('Remove widget')}
+                    >
+                      <Minus size={16} color="#EF4444" strokeWidth={2.5} />
+                    </StashPressable>
+                  )}
+                </ReanimatedAnimated.View>
+              );
+            })}
 
             {/* Section header — cashflow/debt/bills/grid follow, so the label
                 is "Your money", not "Recent Activity" (transactions live in
@@ -2178,37 +2271,72 @@ export default function DashboardScreen() {
 
           {/* Secondary FAB — Add Debt. Sits above the primary FAB so users
               have a parallel entry point for "track a debt" alongside
-              "log an expense". */}
-          <Pressable
-            style={styles.fabSecondary}
-            onPress={handleOpenDebtSheet}
-            accessible={true}
-            accessibilityRole="button"
-            accessibilityLabel="Add a debt to track"
-          >
-            <Text style={styles.fabSecondaryText}>+ Debt</Text>
-          </Pressable>
+              "log an expense". Hidden in edit mode — it shares the same
+              bottom-center/right FAB tray as the Done/Add widgets chrome. */}
+          {!editMode && (
+            <Pressable
+              style={styles.fabSecondary}
+              onPress={handleOpenDebtSheet}
+              accessible={true}
+              accessibilityRole="button"
+              accessibilityLabel="Add a debt to track"
+            >
+              <Text style={styles.fabSecondaryText}>+ Debt</Text>
+            </Pressable>
+          )}
 
           {/* Floating Action Button */}
-          <Pressable
-            ref={fabRef}
-            collapsable={false}
-            style={styles.fab}
-            onPress={() => {
-              Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-              handleOpenBottomSheet();
-            }}
-            onLongPress={() => {
-              Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
-              setShowSwipeQueue(true);
-            }}
-            delayLongPress={400}
-            accessible={true}
-            accessibilityRole="button"
-            accessibilityLabel="Log a transaction. Hold to open review queue."
-          >
-            <Plus color="#000000" size={28} strokeWidth={2.5} />
-          </Pressable>
+          {!editMode && (
+            <Pressable
+              ref={fabRef}
+              collapsable={false}
+              style={styles.fab}
+              onPress={() => {
+                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+                handleOpenBottomSheet();
+              }}
+              onLongPress={() => {
+                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
+                setShowSwipeQueue(true);
+              }}
+              delayLongPress={400}
+              accessible={true}
+              accessibilityRole="button"
+              accessibilityLabel="Log a transaction. Hold to open review queue."
+            >
+              <Plus color="#000000" size={28} strokeWidth={2.5} />
+            </Pressable>
+          )}
+
+          {/* Edit-mode floating chrome — replaces the FABs above while editing.
+              "Add widgets" reopens the existing DashboardCustomizeModal (the
+              add-back/reorder surface); "Done" exits edit mode. */}
+          {editMode && (
+            <View style={styles.editModeChrome} pointerEvents="box-none">
+              <StashPressable
+                style={styles.editModeAddWidgetsBtn}
+                onPress={() => {
+                  try { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {}); } catch {}
+                  setCustomizeVisible(true);
+                }}
+                accessibilityRole="button"
+                accessibilityLabel={translateUiString('Add widgets')}
+              >
+                <Text style={styles.editModeAddWidgetsText}>{translateUiString('Add widgets')}</Text>
+              </StashPressable>
+              <StashPressable
+                style={styles.editModeDoneBtn}
+                onPress={() => {
+                  try { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {}); } catch {}
+                  setEditMode(false);
+                }}
+                accessibilityRole="button"
+                accessibilityLabel={translateUiString('Done')}
+              >
+                <Text style={styles.editModeDoneText}>{translateUiString('Done')}</Text>
+              </StashPressable>
+            </View>
+          )}
 
           {/* Transaction Bottom Sheet — the "+" can switch to Add money (income)
               instead of only logging an expense. */}
@@ -2898,6 +3026,37 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: '#374151',
   },
+  dashboardEditHintWrap: {
+    marginBottom: 16,
+  },
+  // Live in-place edit-mode wrapper (U2) — a subtle dashed outline is the
+  // only visual cue while editing; no style at all outside of edit mode so
+  // normal dashboard appearance is untouched.
+  editModeWidgetWrap: {
+    position: 'relative',
+    borderWidth: 1,
+    borderStyle: 'dashed',
+    borderColor: '#374151',
+    borderRadius: 16,
+    padding: 6,
+  },
+  removeWidgetBadge: {
+    position: 'absolute',
+    top: 6,
+    right: 6,
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: '#1F2937',
+    borderWidth: 1,
+    borderColor: '#374151',
+    alignItems: 'center',
+    justifyContent: 'center',
+    zIndex: 10,
+    // Android routes touches by elevation — must beat every wrapped card
+    // (cards in this file go up to elevation 8) or taps land on the widget.
+    elevation: 12,
+  },
   heroSubtext: {
     fontSize: 14,
     color: '#9CA3AF',
@@ -3069,6 +3228,57 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '700',
     fontFamily: 'Inter_700Bold',
+  },
+  // Edit-mode floating chrome — replaces the FAB tray while editing (U2).
+  editModeChrome: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 30,
+    flexDirection: 'row',
+    justifyContent: 'center',
+    alignItems: 'center',
+    gap: 12,
+  },
+  editModeAddWidgetsBtn: {
+    backgroundColor: '#1F2937',
+    borderWidth: 1,
+    borderColor: '#374151',
+    paddingHorizontal: 20,
+    paddingVertical: 14,
+    borderRadius: 24,
+    alignItems: 'center',
+    justifyContent: 'center',
+    elevation: 6,
+    shadowColor: '#000000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.3,
+    shadowRadius: 6,
+  },
+  editModeAddWidgetsText: {
+    color: '#10B981',
+    fontSize: 14,
+    fontWeight: '600',
+    fontFamily: 'Inter_600SemiBold',
+  },
+  editModeDoneBtn: {
+    backgroundColor: '#10B981',
+    paddingHorizontal: 28,
+    paddingVertical: 14,
+    borderRadius: 24,
+    alignItems: 'center',
+    justifyContent: 'center',
+    elevation: 8,
+    shadowColor: '#10B981',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.3,
+    shadowRadius: 8,
+  },
+  editModeDoneText: {
+    color: '#000000',
+    fontSize: 15,
+    fontWeight: '600',
+    fontFamily: 'Inter_600SemiBold',
   },
   updatingContainer: {
     flexDirection: 'row',

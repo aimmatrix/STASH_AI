@@ -48,6 +48,10 @@ export const NUDGE_KEYS = {
     // Stash?"). Shown ONCE to the activated cohort (activated ≥3 days ago).
     // DB-backed so the one-shot guarantee survives reinstalls / second devices.
     pmfSurveyV1: 'pmfSurveyV1',
+    // "Did you know you can edit your dashboard?" hint on the homepage. CTA
+    // enters the live in-place widget edit mode (remove badges + Done pill);
+    // dismiss retires it for good. One-shot like the others above.
+    dashboardEditHint: 'dashboardEditHint',
 } as const;
 
 export type NudgeKey = typeof NUDGE_KEYS[keyof typeof NUDGE_KEYS];
