@@ -9,6 +9,12 @@ import { Analytics } from '@/lib/analytics';
 import { scheduleTrialEndingReminder } from '@/lib/notificationService';
 
 const ENTITLEMENT_ID = 'stash_ai_pro';
+const BG = '#111827';
+const TEXT_PRIMARY = '#F9FAFB';
+const TEXT_MUTED = '#9CA3AF';
+const ACCENT = '#10B981';
+const PAYWALL_ERROR_TITLE = 'Upgrade unavailable';
+const PAYWALL_ERROR_MESSAGE = 'We couldn’t load upgrade options. Please try again.';
 
 // Convert a RevenueCat introPrice period to whole days, matching ProPaywallModal.
 function introToDays(introPrice: { periodNumberOfUnits?: number; periodUnit?: string } | null | undefined): number | null {
@@ -24,11 +30,13 @@ function introToDays(introPrice: { periodNumberOfUnits?: number; periodUnit?: st
 export default function UpgradeScreen() {
   const router = useRouter();
   const [restoring, setRestoring] = useState(false);
+  const [paywallPending, setPaywallPending] = useState(true);
 
   // Always have a safe way off this screen: pop if we can, otherwise go to the
   // dashboard. Used by Cancel/Error/exception paths and the manual Close link so
   // the bare "Loading…" screen can never become a dead end.
   const leave = () => {
+    setPaywallPending(false);
     if (router.canGoBack()) router.back();
     else router.replace('/(tabs)');
   };
@@ -67,6 +75,7 @@ export default function UpgradeScreen() {
   // Present the full-screen RevenueCat paywall
   // This uses the Offering and Paywall you configure in the RevenueCat dashboard
   const handlePaywall = async () => {
+    setPaywallPending(true);
     try {
       // Capture the served arm BEFORE presenting so paywall_viewed + conversion
       // share the same offering identifier.
@@ -95,7 +104,8 @@ export default function UpgradeScreen() {
           router.replace('/(tabs)');
           break;
         case PAYWALL_RESULT.ERROR:
-          Alert.alert('Error', 'Something went wrong. Please try again.', [
+          setPaywallPending(false);
+          Alert.alert(PAYWALL_ERROR_TITLE, PAYWALL_ERROR_MESSAGE, [
             { text: 'OK', onPress: leave },
           ]);
           break;
@@ -104,10 +114,11 @@ export default function UpgradeScreen() {
           leave();
           break;
       }
-    } catch (e: any) {
-      // Never leave the user stranded on the bare "Loading…" screen — surface the
-      // error and return them to where they came from.
-      Alert.alert('Error', e?.message ?? 'Something went wrong.', [
+    } catch {
+      setPaywallPending(false);
+      // SDK/App Store errors can contain implementation details. Keep the
+      // user-facing copy fixed and actionable.
+      Alert.alert(PAYWALL_ERROR_TITLE, PAYWALL_ERROR_MESSAGE, [
         { text: 'OK', onPress: leave },
       ]);
     }
@@ -135,17 +146,29 @@ export default function UpgradeScreen() {
   }, []);
 
   return (
-    <View style={styles.container}>
-      <ActivityIndicator size="large" color="#10B981" />
-      <Text style={styles.text}>Loading...</Text>
+    <View style={styles.container} testID="upgrade-screen">
+      <ActivityIndicator size="large" color={ACCENT} accessibilityLabel="Loading upgrade options" />
+      <Text style={styles.text}>{paywallPending ? 'Loading upgrade options…' : 'Upgrade unavailable'}</Text>
 
-      <TouchableOpacity onPress={handleRestore} disabled={restoring} style={styles.restore}>
+      <TouchableOpacity
+        onPress={handleRestore}
+        disabled={restoring}
+        style={styles.restore}
+        accessibilityRole="button"
+        accessibilityLabel="Restore purchases"
+        accessibilityState={{ disabled: restoring, busy: restoring }}
+      >
         <Text style={styles.restoreText}>
-          {restoring ? 'Restoring...' : 'Restore purchases'}
+          {restoring ? 'Restoring…' : 'Restore purchases'}
         </Text>
       </TouchableOpacity>
 
-      <TouchableOpacity onPress={leave} style={styles.close}>
+      <TouchableOpacity
+        onPress={leave}
+        style={styles.close}
+        accessibilityRole="button"
+        accessibilityLabel="Close upgrade screen"
+      >
         <Text style={styles.closeText}>Close</Text>
       </TouchableOpacity>
     </View>
@@ -153,10 +176,17 @@ export default function UpgradeScreen() {
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, justifyContent: 'center', alignItems: 'center', gap: 16, backgroundColor: '#fff' },
-  text: { color: '#6B7280', fontSize: 14 },
-  restore: { marginTop: 8 },
-  restoreText: { color: '#10B981', fontSize: 14, textDecorationLine: 'underline' },
-  close: { marginTop: 4 },
-  closeText: { color: '#9CA3AF', fontSize: 14 },
+  container: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    gap: 16,
+    backgroundColor: BG,
+    paddingHorizontal: 24,
+  },
+  text: { color: TEXT_MUTED, fontSize: 14, fontFamily: 'Inter_400Regular' },
+  restore: { marginTop: 8, minHeight: 44, justifyContent: 'center', paddingHorizontal: 12 },
+  restoreText: { color: ACCENT, fontSize: 14, textDecorationLine: 'underline', fontFamily: 'Inter_600SemiBold' },
+  close: { marginTop: 4, minHeight: 44, justifyContent: 'center', paddingHorizontal: 12 },
+  closeText: { color: TEXT_PRIMARY, fontSize: 14, fontFamily: 'Inter_500Medium' },
 });
