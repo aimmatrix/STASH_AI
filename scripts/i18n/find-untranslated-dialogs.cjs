@@ -33,7 +33,11 @@ function loadTableKeys(file, covered) {
     const i = src.indexOf('= {');
     const j = src.lastIndexOf('};');
     if (i === -1 || j === -1) return;
-    const obj = JSON.parse(src.slice(i + 2, j + 1).replace(/,(\s*[}\]])/g, '$1'));
+    // tolerate full-line // comments and trailing commas (valid TS, not valid JSON)
+    const body = src.slice(i + 2, j + 1)
+      .split('\n').filter((l) => !/^\s*\/\//.test(l)).join('\n')
+      .replace(/,(\s*[}\]])/g, '$1');
+    const obj = JSON.parse(body);
     for (const lang of Object.keys(obj)) for (const k of Object.keys(obj[lang])) covered.add(k);
   } catch { /* file may not exist yet */ }
 }
