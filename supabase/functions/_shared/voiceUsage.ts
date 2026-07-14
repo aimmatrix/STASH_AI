@@ -1,6 +1,6 @@
 // Daily voice usage caps for STT/TTS edge proxies (server-side abuse guard).
-// Applies to Pro AND free users. Fail-open on read/write errors so infra
-// hiccups never block legitimate calls.
+// Applies to Pro AND free users. Reads fail-closed (503) so a DB outage cannot
+// be abused to bypass caps; writes stay best-effort post-success.
 
 import { type SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { AuthError } from './auth.ts';
@@ -26,13 +26,13 @@ async function fetchTodayUsage(
         .eq('day', day)
         .maybeSingle();
     if (error) {
-        console.warn('[voice-usage] fetch failed (failing open):', error.message);
-        return null;
+        console.warn('[voice-usage] fetch failed (fail-closed):', error.message);
+        throw new AuthError(503, 'Voice usage check unavailable');
     }
     return data as UsageRow | null;
 }
 
-/** Reject with 429 when the request would exceed the daily cap. Fail-open on read errors. */
+/** Reject with 429 when the request would exceed the daily cap. Fail-closed on read errors. */
 export async function assertVoiceUsageAllowed(
     serviceClient: SupabaseClient,
     userId: string,

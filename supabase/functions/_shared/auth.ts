@@ -296,14 +296,18 @@ export async function requireSolonVoiceAccess(req: Request): Promise<AuthContext
             try {
                 const { data, error } = await ctx.serviceClient
                     .rpc('consume_solon_call', { p_user_id: ctx.user.id });
+                if (error) {
+                    throw new AuthError(503, 'Unable to verify free call eligibility');
+                }
                 const grant = Array.isArray(data) ? data[0] : data;
-                if (!error && grant && grant.allowed === false) {
+                if (grant && grant.allowed === false) {
                     throw new AuthError(402, 'Pro subscription required');
                 }
             } catch (e) {
                 if (e instanceof AuthError) throw e;
-                console.warn('[requireSolonVoiceAccess] consume_solon_call failed (failing open):',
+                console.warn('[requireSolonVoiceAccess] consume_solon_call failed (fail-closed):',
                     e instanceof Error ? e.message : e);
+                throw new AuthError(503, 'Unable to verify free call eligibility');
             }
             return ctx;
         }
@@ -339,9 +343,9 @@ export async function requireSolonVoiceAccess(req: Request): Promise<AuthContext
  * requireSolonVoiceAccess exclusively once lib/voice/{whisper,tts}.ts are
  * updated to pass voice_call:true for Solon-call turns specifically.
  *
- * Fails OPEN on any infra error checking the grant, matching the gemini-proxy
- * consume_solon_call pattern — only an explicit false (definitely free, no
- * active grant) blocks.
+ * Fails CLOSED on any infra error checking the grant — a DB/RPC outage must not
+ * grant free voice access. Only an explicit false (definitely free, no active
+ * grant) blocks with 402.
  */
 export async function requireProOrActiveSolonCall(req: Request): Promise<AuthContext> {
     let ctx: AuthContext;
@@ -356,15 +360,19 @@ export async function requireProOrActiveSolonCall(req: Request): Promise<AuthCon
         const { data, error } = await ctx.serviceClient.rpc('has_active_solon_grant', {
             p_user_id: ctx.user.id,
         });
-        if (!error && data === false) {
+        if (error) {
+            throw new AuthError(503, 'Unable to verify subscription');
+        }
+        if (data === false) {
             throw new AuthError(402, 'Pro subscription required');
         }
     } catch (e) {
         if (e instanceof AuthError) throw e;
-        console.error('[auth] has_active_solon_grant check failed (failing open)', {
+        console.error('[auth] has_active_solon_grant check failed (fail-closed)', {
             userId: ctx.user.id,
             message: e instanceof Error ? e.message : String(e),
         });
+        throw new AuthError(503, 'Unable to verify subscription');
     }
     return ctx;
 }

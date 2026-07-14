@@ -84,7 +84,7 @@ const CAPPED_ATLAS_ACTIONS = new Set<string>([
 // day for free users + Pro refresh cooldown; product_discovery: only fires
 // inside Atlas affordability flows), so these caps exist to bound abuse via an
 // extracted anon key, not to gate legitimate use — hence the generous limits.
-// consume_free_action no-ops for Pro and FAILS OPEN on any infra error.
+// consume_free_action no-ops for Pro and fails closed on any infra error.
 const FREE_METERED_ACTIONS: Record<string, number> = {
     chat: 15,               // AI Whisper / home coach card
     product_discovery: 20,  // affordability product suggestions
@@ -163,9 +163,9 @@ Deno.serve(async (req: Request) => {
         // consumer — it checks created_at SERVER-side (never trust client time) and
         // is idempotent within a short grant so the many turns of one call don't
         // each burn the allowance. A voice turn does NOT consume the Atlas daily
-        // quota. Fails OPEN on any infra error; only an explicit allowed:false (the
-        // free call is spent / the 7-day window elapsed) blocks, as a 402 the client
-        // classifies as Pro-required (isProRequiredError) → paywall.
+        // quota. Fails CLOSED on any infra error (503); only an explicit
+        // allowed:false (the free call is spent / the 7-day window elapsed)
+        // blocks, as a 402 the client classifies as Pro-required → paywall.
         const isSolonVoiceCall =
             action === 'atlas_chat' && payload?.persona === 'solon' && payload?.voice_call === true;
 
@@ -173,8 +173,18 @@ Deno.serve(async (req: Request) => {
             try {
                 const { data, error } = await authContext.serviceClient
                     .rpc('consume_solon_call', { p_user_id: authContext.user.id });
+                if (error) {
+                    console.error('[gemini-proxy] solon call consume RPC error (fail-closed)', {
+                        userId: authContext.user.id,
+                        message: error.message,
+                    });
+                    return json({
+                        error: 'quota_check_unavailable',
+                        reason: 'Unable to verify free call eligibility',
+                    }, 503, req);
+                }
                 const grant = Array.isArray(data) ? data[0] : data;
-                if (!error && grant && grant.allowed === false) {
+                if (grant && grant.allowed === false) {
                     return json({
                         error: 'solon_call_requires_pro',
                         code: 'pro_required',
@@ -182,10 +192,14 @@ Deno.serve(async (req: Request) => {
                     }, 402, req);
                 }
             } catch (e) {
-                console.error('[gemini-proxy] solon call consume failed (failing open)', {
+                console.error('[gemini-proxy] solon call consume failed (fail-closed)', {
                     userId: authContext.user.id,
                     message: e instanceof Error ? e.message : String(e),
                 });
+                return json({
+                    error: 'quota_check_unavailable',
+                    reason: 'Unable to verify free call eligibility',
+                }, 503, req);
             }
         } else if (CAPPED_ATLAS_ACTIONS.has(action)) {
             // Free-tier Atlas quota — ENFORCED here, not just on the client. The client
@@ -193,13 +207,23 @@ Deno.serve(async (req: Request) => {
             // release build, so the cap must hold at the call site. consume_atlas_message
             // is the single authoritative consumer (the client no longer increments): it
             // no-ops for Pro (unlimited) and for the uncapped 'chat'/utility actions we
-            // don't list here. It FAILS OPEN on any error so an infra hiccup never blocks
-            // a legitimate user — only an explicit allowed:false (quota spent) blocks.
+            // don't list here. Fails CLOSED on any error (503); only an explicit
+            // allowed:false (quota spent) blocks.
             try {
                 const { data, error } = await authContext.serviceClient
                     .rpc('consume_atlas_message', { p_user_id: authContext.user.id });
+                if (error) {
+                    console.error('[gemini-proxy] atlas quota consume RPC error (fail-closed)', {
+                        userId: authContext.user.id,
+                        message: error.message,
+                    });
+                    return json({
+                        error: 'quota_check_unavailable',
+                        reason: 'Unable to verify Atlas message quota',
+                    }, 503, req);
+                }
                 const quota = Array.isArray(data) ? data[0] : data;
-                if (!error && quota && quota.allowed === false) {
+                if (quota && quota.allowed === false) {
                     return json({
                         error: 'atlas_quota_exceeded',
                         reason: `You've used all ${quota.msg_limit} free Atlas messages. Upgrade to Pro for unlimited chat.`,
@@ -209,17 +233,19 @@ Deno.serve(async (req: Request) => {
                     }, 429, req);
                 }
             } catch (e) {
-                console.error('[gemini-proxy] atlas quota consume failed (failing open)', {
+                console.error('[gemini-proxy] atlas quota consume failed (fail-closed)', {
                     userId: authContext.user.id,
                     message: e instanceof Error ? e.message : String(e),
                 });
+                return json({
+                    error: 'quota_check_unavailable',
+                    reason: 'Unable to verify Atlas message quota',
+                }, 503, req);
             }
         } else if (FREE_METERED_ACTIONS[action] !== undefined) {
             // C8 — abuse cap on free actions with no other server meter. Same
-            // fail-open contract as the Atlas quota above: only an explicit
-            // allowed:false (cap genuinely spent) blocks, as a 429 the client
-            // already degrades on (AIWhisper falls back to a static line;
-            // product suggestions simply don't render).
+            // fail-closed contract as the Atlas quota above: infra errors return
+            // 503; only an explicit allowed:false (cap genuinely spent) blocks.
             try {
                 const { data, error } = await authContext.serviceClient
                     .rpc('consume_free_action', {
@@ -227,8 +253,19 @@ Deno.serve(async (req: Request) => {
                         p_action: action,
                         p_cap: FREE_METERED_ACTIONS[action],
                     });
+                if (error) {
+                    console.error('[gemini-proxy] free action quota consume RPC error (fail-closed)', {
+                        userId: authContext.user.id,
+                        action,
+                        message: error.message,
+                    });
+                    return json({
+                        error: 'quota_check_unavailable',
+                        reason: 'Unable to verify free action quota',
+                    }, 503, req);
+                }
                 const quota = Array.isArray(data) ? data[0] : data;
-                if (!error && quota && quota.allowed === false) {
+                if (quota && quota.allowed === false) {
                     return json({
                         error: 'free_quota_exceeded',
                         reason: 'Daily limit for this feature reached. It resets within 24 hours.',
@@ -238,11 +275,15 @@ Deno.serve(async (req: Request) => {
                     }, 429, req);
                 }
             } catch (e) {
-                console.error('[gemini-proxy] free action quota consume failed (failing open)', {
+                console.error('[gemini-proxy] free action quota consume failed (fail-closed)', {
                     userId: authContext.user.id,
                     action,
                     message: e instanceof Error ? e.message : String(e),
                 });
+                return json({
+                    error: 'quota_check_unavailable',
+                    reason: 'Unable to verify free action quota',
+                }, 503, req);
             }
         }
 
