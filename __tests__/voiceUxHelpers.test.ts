@@ -1,14 +1,18 @@
 import {
   appendRevealedChunk,
   buildGreeting,
+  buildVoiceAccessibilityAnnouncement,
+  isUpgradeVoiceErrorKind,
   speakingEnvelope,
   mapStateToHaptic,
   nextNoSpeechAction,
   normalizeVoiceErrorSubtitle,
   shouldEndpoint,
+  shouldOfferVoiceValueMomentPaywall,
   shouldResumeListeningOnUnmute,
   detectSwallowedBrainError,
   createSpeechGate,
+  voiceFatalRecoveryCopy,
   NO_SPEECH_PROMPT_AT,
   NO_SPEECH_END_AT,
   ENDPOINT_HOLD_SHORT_MS,
@@ -16,6 +20,7 @@ import {
   ENDPOINT_MIN_MS,
   SPEECH_FLOOR_MARGIN_DB,
   SPEECH_LATCH_TICKS,
+  VOICE_SERVICE_UNAVAILABLE_MESSAGE,
 } from '../lib/voiceTurnLogic';
 
 describe('detectSwallowedBrainError — exact match (no false hang-ups)', () => {
@@ -195,6 +200,10 @@ describe('normalizeVoiceErrorSubtitle', () => {
     const msg = 'Daily voice transcription limit reached.';
     expect(normalizeVoiceErrorSubtitle(msg)).toBe(msg);
   });
+  it('passes through friendly fail-closed service copy', () => {
+    expect(normalizeVoiceErrorSubtitle(VOICE_SERVICE_UNAVAILABLE_MESSAGE))
+      .toBe(VOICE_SERVICE_UNAVAILABLE_MESSAGE);
+  });
   it('maps opaque server text to the connection hiccup string', () => {
     expect(normalizeVoiceErrorSubtitle('upstream 502 bad gateway'))
       .toBe('Connection hiccup — trying again.');
@@ -276,5 +285,98 @@ describe('shouldResumeListeningOnUnmute (mute = mic only, Solon keeps talking)',
   });
   it('recovers from an error state on unmute', () => {
     expect(shouldResumeListeningOnUnmute('error', false)).toBe(true);
+  });
+});
+
+describe('isUpgradeVoiceErrorKind', () => {
+  it('flags pro and budget as upgrade paths', () => {
+    expect(isUpgradeVoiceErrorKind('pro')).toBe(true);
+    expect(isUpgradeVoiceErrorKind('budget')).toBe(true);
+  });
+  it('does not flag auth/mic/server as upgrade paths', () => {
+    expect(isUpgradeVoiceErrorKind('auth')).toBe(false);
+    expect(isUpgradeVoiceErrorKind('mic')).toBe(false);
+    expect(isUpgradeVoiceErrorKind('server')).toBe(false);
+  });
+});
+
+describe('shouldOfferVoiceValueMomentPaywall', () => {
+  it('offers once after a completed free-call turn', () => {
+    expect(shouldOfferVoiceValueMomentPaywall({
+      isFreeCall: true,
+      turnCount: 1,
+      recoveryUpgradeOffered: false,
+    })).toBe(true);
+  });
+
+  it('does not stack after recovery already offered upgrade', () => {
+    expect(shouldOfferVoiceValueMomentPaywall({
+      isFreeCall: true,
+      turnCount: 2,
+      recoveryUpgradeOffered: true,
+    })).toBe(false);
+  });
+});
+
+describe('voiceFatalRecoveryCopy', () => {
+  it('returns pro-specific title', () => {
+    expect(voiceFatalRecoveryCopy('pro', 'Solon voice calls are a Pro feature.').title)
+      .toBe('Solon voice is a Pro feature');
+  });
+  it('returns budget-specific title', () => {
+    expect(voiceFatalRecoveryCopy('budget', 'Daily voice limit reached.').title)
+      .toBe('Daily voice limit reached');
+  });
+});
+
+describe('buildVoiceAccessibilityAnnouncement', () => {
+  it('announces listening on a genuine transition', () => {
+    expect(buildVoiceAccessibilityAnnouncement({
+      state: 'listening',
+      muted: false,
+      prevState: 'speaking',
+    })).toBe('Listening. Go ahead.');
+  });
+
+  it('does not re-announce the same label', () => {
+    expect(buildVoiceAccessibilityAnnouncement({
+      state: 'listening',
+      muted: false,
+      prevState: 'speaking',
+      prevAnnouncement: 'Listening. Go ahead.',
+    })).toBeNull();
+  });
+
+  it('announces transient error once, not on error→error', () => {
+    expect(buildVoiceAccessibilityAnnouncement({
+      state: 'error',
+      muted: false,
+      prevState: 'processing',
+      fatalEnded: false,
+    })).toBe('Connection issue. Retrying.');
+    expect(buildVoiceAccessibilityAnnouncement({
+      state: 'error',
+      muted: false,
+      prevState: 'error',
+      fatalEnded: false,
+    })).toBeNull();
+  });
+
+  it('leaves fatal Pro recovery announcement to the panel live region', () => {
+    expect(buildVoiceAccessibilityAnnouncement({
+      state: 'error',
+      muted: false,
+      prevState: 'processing',
+      fatalEnded: true,
+    })).toBeNull();
+  });
+
+  it('leaves fatal budget recovery announcement to the panel live region', () => {
+    expect(buildVoiceAccessibilityAnnouncement({
+      state: 'error',
+      muted: false,
+      prevState: 'listening',
+      fatalEnded: true,
+    })).toBeNull();
   });
 });

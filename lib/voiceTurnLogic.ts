@@ -12,6 +12,8 @@ import type { LanguageCode } from '../constants/i18n/languages';
 export type ChatTurn = { role: 'user' | 'model'; parts: { text: string }[] };
 
 export type VoiceErrorKind = 'pro' | 'auth' | 'budget' | 'rate' | 'server' | 'mic' | 'transient';
+export const VOICE_SERVICE_UNAVAILABLE_MESSAGE =
+    'Voice is temporarily unavailable. Try again in a moment.';
 
 /**
  * The call's lifecycle states. Single source of truth — solonCall.ts aliases
@@ -117,6 +119,20 @@ export function classifyVoiceError(err: unknown): {
     if (raw.includes('SERVER_CONFIG')) {
         return { kind: 'server', fatal: true, message: "Voice isn't configured on the server." };
     }
+    // Fail-closed quota / entitlement infrastructure failures are temporary,
+    // but deliberately deny access while verification is unavailable. Retry
+    // through the call's existing bounded consecutive-error budget; never leak
+    // raw service codes or "Unable to verify..." server text into the UI.
+    if (
+        raw.includes('SERVICE_UNAVAILABLE') ||
+        /\b503\b|service unavailable|quota_check_unavailable|rate_limit_unavailable|voice usage check unavailable|unable to verify (?:subscription|free call eligibility|atlas message quota|free action quota)/i.test(raw)
+    ) {
+        return {
+            kind: 'server',
+            fatal: false,
+            message: VOICE_SERVICE_UNAVAILABLE_MESSAGE,
+        };
+    }
     return { kind: 'transient', fatal: false, message: 'Connection hiccup — trying again.' };
 }
 
@@ -186,6 +202,7 @@ const KNOWN_VOICE_ERROR_SUBTITLES = new Set([
     'Session expired — sign out and back in.',
     "Solon's a bit busy — one sec.",
     "Voice isn't configured on the server.",
+    VOICE_SERVICE_UNAVAILABLE_MESSAGE,
     'Connection hiccup — trying again.',
     'Microphone access is off — enable it in Settings to call Solon.',
     'Too many consecutive errors. Hanging up.',
@@ -401,4 +418,112 @@ export function detectSwallowedBrainError(reply: string): string | null {
         if (r === sentence) return sentinel;
     }
     return null;
+}
+
+/** Pro gate or daily voice budget exhaustion — offer an upgrade path in-call. */
+export function isUpgradeVoiceErrorKind(kind: VoiceErrorKind): boolean {
+    return kind === 'pro' || kind === 'budget';
+}
+
+/** Prevent a recovery upgrade and post-call value pitch from stacking. */
+export function shouldOfferVoiceValueMomentPaywall(args: {
+    isFreeCall: boolean;
+    turnCount: number;
+    recoveryUpgradeOffered: boolean;
+}): boolean {
+    return args.isFreeCall && args.turnCount >= 1 && !args.recoveryUpgradeOffered;
+}
+
+export interface VoiceFatalRecoveryCopy {
+    title: string;
+    body: string;
+}
+
+/** User-facing copy for the in-call fatal recovery panel (no native Alert). */
+export function voiceFatalRecoveryCopy(
+    kind: VoiceErrorKind | null,
+    message: string,
+): VoiceFatalRecoveryCopy {
+    const m = message.trim();
+    switch (kind) {
+        case 'pro':
+            return {
+                title: 'Solon voice is a Pro feature',
+                body: m || 'Solon voice calls are a Pro feature.',
+            };
+        case 'budget':
+            return {
+                title: 'Daily voice limit reached',
+                body: m || 'You have used your voice budget for today. Upgrade to Pro for more, or try again tomorrow.',
+            };
+        case 'auth':
+            return {
+                title: 'Session expired',
+                body: m || 'Session expired — sign out and back in.',
+            };
+        case 'mic':
+            return {
+                title: 'Microphone access needed',
+                body: m || 'Microphone access is off — enable it in Settings to call Solon.',
+            };
+        case 'server':
+            return {
+                title: 'Voice unavailable',
+                body: m || "Voice isn't configured on the server.",
+            };
+        default:
+            return {
+                title: 'Call ended',
+                body: m || 'Too many consecutive errors. Hanging up.',
+            };
+    }
+}
+
+export interface VoiceAccessibilityInput {
+    state: VoiceCallState;
+    muted: boolean;
+    prevState: VoiceCallState | null;
+    /** Fatal recovery is announced by the recovery panel's single live region. */
+    fatalEnded?: boolean;
+    /** Prior announced label — suppress duplicate announcements. */
+    prevAnnouncement?: string | null;
+}
+
+/**
+ * Screen-reader announcement for meaningful Solon call state changes.
+ * Skips silent re-listen loops, duplicate labels, and repeated transient retries.
+ */
+export function buildVoiceAccessibilityAnnouncement(input: VoiceAccessibilityInput): string | null {
+    const {
+        state,
+        muted,
+        prevState,
+        fatalEnded = false,
+        prevAnnouncement = null,
+    } = input;
+
+    if (fatalEnded) return null;
+
+    if (muted && state !== 'speaking') {
+        const label = 'Muted';
+        return label === prevAnnouncement ? null : label;
+    }
+
+    if (state === 'error') {
+        // Transient retry — announce once per error spell, not every backoff tick.
+        if (prevState === 'error') return null;
+        return 'Connection issue. Retrying.';
+    }
+
+    let label = '';
+    if (state === 'listening') label = 'Listening. Go ahead.';
+    else if (state === 'processing') label = 'Thinking.';
+    else if (state === 'speaking') label = 'Solon is speaking.';
+    else if (state === 'connecting') label = 'Connecting.';
+    else return null;
+
+    if (!label || label === prevAnnouncement) return null;
+    // Suppress listening→listening style no-ops (shouldn't happen, but safe).
+    if (state === prevState) return null;
+    return label;
 }

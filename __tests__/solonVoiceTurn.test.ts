@@ -3,6 +3,7 @@ import {
     classifyVoiceError,
     isBlankTranscript,
     MAX_HISTORY_TURNS,
+    VOICE_SERVICE_UNAVAILABLE_MESSAGE,
     type ChatTurn,
 } from '../lib/voiceTurnLogic';
 
@@ -161,6 +162,21 @@ describe('classifyVoiceError', () => {
         expect(r.kind).toBe('server');
         expect(r.fatal).toBe(true);
         expect(r.message).toBe("Voice isn't configured on the server.");
+    });
+
+    it.each([
+        'SERVICE_UNAVAILABLE',
+        'Voice usage check unavailable',
+        'quota_check_unavailable: Unable to verify free call eligibility',
+        'rate_limit_unavailable',
+        'Unable to verify subscription',
+        'Request failed with status 503 Service Unavailable',
+    ])('fail-closed infrastructure error %s → bounded server retry with friendly copy', (raw) => {
+        const r = classifyVoiceError(new Error(raw));
+        expect(r.kind).toBe('server');
+        expect(r.fatal).toBe(false);
+        expect(r.message).toBe(VOICE_SERVICE_UNAVAILABLE_MESSAGE);
+        expect(r.message).not.toMatch(/SERVICE_UNAVAILABLE|quota_check|unable to verify|503/i);
     });
 
     it('mic permission denied → mic, fatal (iOS only prompts once; retrying cannot succeed)', () => {

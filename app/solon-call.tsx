@@ -24,13 +24,14 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { useNavigation } from '@react-navigation/native';
 import { Mic, MicOff, PhoneOff, Send, Volume2 } from 'lucide-react-native';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AccessibilityInfo, Alert, AppState, Pressable, StyleSheet, View } from 'react-native';
+import { AccessibilityInfo, AppState, Pressable, StyleSheet, View } from 'react-native';
 import Animated, { FadeIn, FadeInDown, LinearTransition } from 'react-native-reanimated';
 import { Text } from '../components/Text';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ParticleOrb } from '../components/ParticleOrb';
 import { ProPaywallModal } from '../components/ProPaywallModal';
+import { SolonCallRecoveryPanel } from '../components/solon/SolonCallRecoveryPanel';
 import { Analytics, markActivatedOnce } from '../lib/analytics';
 import { hasSeenNudge, markNudgeSeen, NUDGE_KEYS } from '../lib/featureNudges';
 import { redeemPendingReferral } from '../lib/referral';
@@ -57,9 +58,11 @@ import { resolveLanguage } from '../lib/languageService';
 import { DEFAULT_LANGUAGE, type LanguageCode } from '../constants/i18n/languages';
 import {
     appendRevealedChunk,
+    buildVoiceAccessibilityAnnouncement,
     mapStateToHaptic,
     nextNoSpeechAction,
     normalizeVoiceErrorSubtitle,
+    shouldOfferVoiceValueMomentPaywall,
     shouldResumeListeningOnUnmute,
     speakingEnvelope,
     type VoiceErrorKind,
@@ -86,9 +89,12 @@ export default function SolonCall() {
     const params = useLocalSearchParams<{ freeCall?: string }>();
     const isFreeCall = params.freeCall === '1';
     const [valuePaywallVisible, setValuePaywallVisible] = useState(false);
+    const [gatePaywallVisible, setGatePaywallVisible] = useState(false);
     const [state, setState] = useState<CallState>('connecting');
     const [lastTurn, setLastTurn] = useState<VoiceTurnResult | null>(null);
     const [errorMessage, setErrorMessage] = useState<string | null>(null);
+    const [fatalErrorKind, setFatalErrorKind] = useState<VoiceErrorKind | null>(null);
+    const [recoveryVisible, setRecoveryVisible] = useState(false);
     const [level, setLevel] = useState(-160);
     const [muted, setMuted] = useState(false);
     // Speakerphone: routes Solon's voice to the LOUDSPEAKER instead of the
@@ -146,6 +152,11 @@ export default function SolonCall() {
     const fillerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const fillerSpokenThisTurnRef = useRef(false);
     const fillerPromiseRef = useRef<Promise<void> | null>(null);
+    const lastA11yAnnouncementRef = useRef<string | null>(null);
+    const a11yPrevStateRef = useRef<CallState | null>(null);
+    // Once a fatal Pro/budget recovery has offered its upgrade path, this call
+    // must never chain into the separate post-call value-moment paywall.
+    const recoveryUpgradeOfferedRef = useRef(false);
 
     // Single-recorder discipline: only ONE listen may be active at a time.
     // `listenGuardRef` prevents double-entry from racing callbacks.
@@ -205,7 +216,22 @@ export default function SolonCall() {
         Haptics.selectionAsync().catch(() => {});
     }, []);
 
-    // Fatal error → tell the user, tear down, pop the screen.
+    const exitCallAfterRecovery = useCallback(async () => {
+        setRecoveryVisible(false);
+        setGatePaywallVisible(false);
+        if (
+            !recoveryUpgradeOfferedRef.current &&
+            isFreeCall &&
+            turnCountRef.current >= 1 &&
+            await maybeShowSolonValuePaywallRef.current()
+        ) {
+            return;
+        }
+        allowExitRef.current = true;
+        router.back();
+    }, [isFreeCall]);
+
+    // Fatal error → in-call recovery surface (no native Alert / immediate navigation).
     const hangUpFatal = useCallback(async (message: string, kind?: VoiceErrorKind) => {
         activeRef.current = false;
         endReasonRef.current = 'fatal';
@@ -213,16 +239,26 @@ export default function SolonCall() {
         const displayMessage = freeCallExpired
             ? translateUiString('Your free call has ended')
             : message;
+        if (kind === 'pro' || kind === 'budget') {
+            recoveryUpgradeOfferedRef.current = true;
+        }
+        setFatalErrorKind(kind ?? null);
+        setRecoveryVisible(true);
         setState('error');
         setErrorMessage(displayMessage);
         clearPlaybackEndSub();
         clearRetryTimer();
         await endCallTeardown().catch(() => {});
-        Alert.alert(translateUiString('Call ended'), displayMessage);
-        if (freeCallExpired && await maybeShowSolonValuePaywallRef.current()) return;
-        allowExitRef.current = true;
-        router.back();
     }, [clearPlaybackEndSub, clearRetryTimer, isFreeCall]);
+
+    const handleRecoveryClose = useCallback(() => {
+        void exitCallAfterRecovery();
+    }, [exitCallAfterRecovery]);
+
+    const handleRecoveryUpgrade = useCallback(() => {
+        recoveryUpgradeOfferedRef.current = true;
+        setGatePaywallVisible(true);
+    }, []);
 
     // Map a thrown error to fatal-hangup vs transient-retry. Shared by the
     // recorder, STT and brain phases so all three honour the consecutive-error
@@ -240,7 +276,10 @@ export default function SolonCall() {
         setErrorMessage(e.message);
         setState('error');
         if (consecutiveErrorsRef.current >= MAX_CONSECUTIVE_ERRORS) {
-            await hangUpFatal('Too many consecutive errors. Hanging up.');
+            await hangUpFatal(
+                e.kind === 'server' ? e.message : 'Too many consecutive errors. Hanging up.',
+                e.kind === 'server' ? 'server' : undefined,
+            );
             return;
         }
         clearRetryTimer();
@@ -433,7 +472,10 @@ export default function SolonCall() {
             errorCountRef.current += 1;
             setErrorMessage(e.message);
             if (consecutiveErrorsRef.current >= MAX_CONSECUTIVE_ERRORS) {
-                await hangUpFatal('Too many consecutive errors. Hanging up.');
+                await hangUpFatal(
+                    e.kind === 'server' ? e.message : 'Too many consecutive errors. Hanging up.',
+                    e.kind === 'server' ? 'server' : undefined,
+                );
                 return;
             }
             scheduleReListen(RETRY_BACKOFF_MS);
@@ -692,19 +734,23 @@ export default function SolonCall() {
         else if (cue === 'turn') Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
     }, [state, muted]);
 
-    // Screen-reader: announce each state so a VoiceOver/TalkBack user knows whose
-    // turn it is without seeing the orb.
+    // Screen-reader: announce meaningful state changes without spamming retries.
     useEffect(() => {
-        const label = muted
-            ? translateUiString('Muted')
-            : state === 'listening' ? translateUiString('Listening. Go ahead.')
-            : state === 'processing' ? translateUiString('Thinking.')
-            : state === 'speaking' ? translateUiString('Solon is speaking.')
-            : state === 'connecting' ? translateUiString('Connecting.')
-            : state === 'error' ? translateUiString('Connection issue')
-            : '';
-        if (label) AccessibilityInfo.announceForAccessibility(label);
-    }, [state, muted]);
+        const previousState = a11yPrevStateRef.current;
+        a11yPrevStateRef.current = state;
+        // Fatal recovery is announced once by SolonCallRecoveryPanel's assertive
+        // live region. Do not duplicate it through the imperative API.
+        if (recoveryVisible) return;
+        const label = buildVoiceAccessibilityAnnouncement({
+            state,
+            muted,
+            prevState: previousState,
+            prevAnnouncement: lastA11yAnnouncementRef.current,
+        });
+        if (!label) return;
+        lastA11yAnnouncementRef.current = label;
+        AccessibilityInfo.announceForAccessibility(translateUiString(label));
+    }, [state, muted, recoveryVisible]);
 
     // Respect Reduce Motion — the orb drops its spin/oscillation for a calm glow.
     useEffect(() => {
@@ -742,8 +788,13 @@ export default function SolonCall() {
     // dismissed. Best-effort: any failure just lets the call exit normally.
     const maybeShowSolonValuePaywall = useCallback(async (): Promise<boolean> => {
         // Only after a FREE call where they actually had a conversation — an
-        // instant hang-up isn't a value moment worth upselling.
-        if (!isFreeCall || turnCountRef.current < 1) return false;
+        // instant hang-up isn't a value moment worth upselling. A Pro/budget
+        // recovery already offered an upgrade, so never stack a second pitch.
+        if (!shouldOfferVoiceValueMomentPaywall({
+            isFreeCall,
+            turnCount: turnCountRef.current,
+            recoveryUpgradeOffered: recoveryUpgradeOfferedRef.current,
+        })) return false;
         try {
             const { data: { user } } = await supabase.auth.getUser();
             if (!user) return false;
@@ -957,17 +1008,29 @@ export default function SolonCall() {
                 in (no exiting animation — avoids a double-render flash). The
                 subtitle can change within a state (mute, error detail) without
                 re-triggering the entrance. */}
-            <Animated.View
-                key={stateInfo.label}
-                entering={reduceMotion ? undefined : FadeIn.duration(220)}
-                style={styles.stateBlock}
-                accessibilityLiveRegion="polite"
-            >
-                <Text style={[styles.stateLabel, { color: stateInfo.color }]}>{stateInfo.label}</Text>
-                <Text style={styles.stateSubtitle}>{stateInfo.subtitle}</Text>
-            </Animated.View>
+            {!recoveryVisible ? (
+                <Animated.View
+                    key={stateInfo.label}
+                    entering={reduceMotion ? undefined : FadeIn.duration(220)}
+                    style={styles.stateBlock}
+                    accessibilityLiveRegion="polite"
+                >
+                    <Text style={[styles.stateLabel, { color: stateInfo.color }]}>{stateInfo.label}</Text>
+                    <Text style={styles.stateSubtitle}>{stateInfo.subtitle}</Text>
+                </Animated.View>
+            ) : null}
 
-            {(lastTurn || revealedText) && !connecting && (
+            {recoveryVisible && errorMessage ? (
+                <SolonCallRecoveryPanel
+                    message={errorMessage}
+                    kind={fatalErrorKind}
+                    reduceMotion={reduceMotion}
+                    onUpgrade={handleRecoveryUpgrade}
+                    onClose={handleRecoveryClose}
+                />
+            ) : null}
+
+            {(lastTurn || revealedText) && !connecting && !recoveryVisible && (
                 <Animated.View
                     style={styles.transcriptCard}
                     entering={reduceMotion ? undefined : FadeInDown.duration(320)}
@@ -1068,6 +1131,17 @@ export default function SolonCall() {
                     <Text style={styles.controlLabel}>Send</Text>
                 </View>
             </View>
+
+            {/* Pro / budget gate — single paywall from the in-call recovery surface. */}
+            <ProPaywallModal
+                visible={gatePaywallVisible}
+                trigger="solon_gate"
+                onClose={() => setGatePaywallVisible(false)}
+                onSubscribe={() => {
+                    setGatePaywallVisible(false);
+                    void exitCallAfterRecovery();
+                }}
+            />
 
             {/* Growth #8 — warm "Want this every day?" upsell shown once after the
                 free Solon call ends. Dismissing (or subscribing) returns to chat. */}
