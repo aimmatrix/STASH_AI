@@ -71,6 +71,49 @@ describe('deriveSafeToSpend — non-stretch (budget) mode', () => {
         expect(r.cycleSpent).toBeCloseTo(30, 2); // unchanged
     });
 
+    // Foreign-currency linked-account spend must NOT deflate a home-currency
+    // budget: a €500 card charge cannot subtract £500 of budget with no FX.
+    // This is the regression guard for the open-banking import polluting the
+    // Daily Safe to Spend hero (imported EUR rows counted as home currency).
+    it('excludes foreign-currency linked-account spend when homeCurrency is set', () => {
+        const withForeignBank: SafeToSpendTxn[] = [
+            ...txns,
+            // Foreign-currency BANK row — must be dropped from the GBP total.
+            { amount: -500, category: 'Shopping', created_at: '2026-06-22T09:00:00Z', currency_code: 'EUR', bank_account_id: 'acc-eur' },
+            // Home-currency BANK row — must still count (real GBP card spend).
+            { amount: -25, category: 'Food', created_at: '2026-06-22T09:00:00Z', currency_code: 'GBP', bank_account_id: 'acc-gbp' },
+        ];
+        const r = deriveSafeToSpend({ profile: monthlyProfile, transactions: withForeignBank, totalLocked: 0, walletBalance: 1000, now: NOW, homeCurrency: 'GBP' });
+        // 30 (manual GBP) + 25 (home-currency bank) — the €500 is excluded.
+        expect(r.cycleSpent).toBeCloseTo(55, 2);
+        expect(r.todaySpending).toBeCloseTo(35, 2); // today's -10 + -25 bank, not the €500
+    });
+
+    // Manual entries inherit the currency_code column default and are NOT a
+    // trustworthy currency signal — a non-GBP user's manual rows may read 'GBP'.
+    // Only bank_account_id rows are currency-filtered, so manual spend always
+    // counts regardless of a mismatching stored currency_code.
+    it('never drops manual entries on a currency mismatch (only bank rows are filtered)', () => {
+        const manualMislabelled: SafeToSpendTxn[] = [
+            // Manual row (no bank_account_id) with a stale 'GBP' default while the
+            // user is really on EUR — must still count toward the EUR budget.
+            { amount: -40, category: 'Food', created_at: '2026-06-22T09:00:00Z', currency_code: 'GBP', bank_account_id: null },
+        ];
+        const r = deriveSafeToSpend({ profile: monthlyProfile, transactions: manualMislabelled, totalLocked: 0, walletBalance: 1000, now: NOW, homeCurrency: 'EUR' });
+        expect(r.cycleSpent).toBeCloseTo(40, 2);
+    });
+
+    // Backward-compatible: with no homeCurrency, every countable row counts
+    // (legacy behaviour — existing callers that don't thread currency).
+    it('counts every countable row when homeCurrency is omitted', () => {
+        const withForeignBank: SafeToSpendTxn[] = [
+            ...txns,
+            { amount: -500, category: 'Shopping', created_at: '2026-06-22T09:00:00Z', currency_code: 'EUR', bank_account_id: 'acc-eur' },
+        ];
+        const r = deriveSafeToSpend({ profile: monthlyProfile, transactions: withForeignBank, totalLocked: 0, walletBalance: 1000, now: NOW });
+        expect(r.cycleSpent).toBeCloseTo(530, 2); // 30 + 500, no exclusion
+    });
+
     // The whole point of the refactor: identical inputs → identical output, so
     // the dashboard and both Atlas paths can never report different numbers.
     it('is deterministic for identical inputs (dashboard == Atlas)', () => {

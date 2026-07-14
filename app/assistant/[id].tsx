@@ -752,7 +752,9 @@ export default function Chat() {
 
                     const { data: transactions } = await supabase
                         .from('transactions')
-                        .select('amount, category, created_at')
+                        // currency_code + bank_account_id let deriveSafeToSpend drop
+                        // foreign-currency linked-account spend (see homeCurrency).
+                        .select('amount, category, created_at, currency_code, bank_account_id')
                         .eq('user_id', user.id)
                         .gte('created_at', fetchFrom.toISOString())
                         .lt('amount', 0);
@@ -786,6 +788,7 @@ export default function Chat() {
                         totalLocked,
                         walletBalance,
                         now,
+                        homeCurrency: (profile as { currency_code?: string })?.currency_code,
                     }).safeToSpend;
 
                     // Upcoming obligations (due within 30 days)

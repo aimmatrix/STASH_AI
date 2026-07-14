@@ -14,6 +14,7 @@ type ProfileRow = PaydayProfile & {
     monthly_budget?: number | null;
     monthly_income?: number | null;
     stretch_horizon_days?: number | null;
+    currency_code?: string | null;
 };
 
 /**
@@ -26,7 +27,7 @@ export async function loadSolonSpendContext(userId: string): Promise<SolonSpendC
     const { data: profile, error: profileErr } = await supabase
         .from('profiles')
         .select(
-            'monthly_income, monthly_budget, next_payday, pay_day, working_days_only, pay_frequency, stretch_horizon_days',
+            'monthly_income, monthly_budget, next_payday, pay_day, working_days_only, pay_frequency, stretch_horizon_days, currency_code',
         )
         .eq('id', userId)
         .single();
@@ -48,7 +49,9 @@ export async function loadSolonSpendContext(userId: string): Promise<SolonSpendC
             supabase.from('pots').select('amount_locked').eq('user_id', userId).neq('goal_type', 'debt_payoff'),
             supabase
                 .from('transactions')
-                .select('amount, category, created_at')
+                // currency_code + bank_account_id let deriveSafeToSpend drop
+                // foreign-currency linked-account spend (see homeCurrency).
+                .select('amount, category, created_at, currency_code, bank_account_id')
                 .eq('user_id', userId)
                 .gte('created_at', transactionStart)
                 .order('created_at', { ascending: false }),
@@ -69,6 +72,7 @@ export async function loadSolonSpendContext(userId: string): Promise<SolonSpendC
         totalLocked,
         walletBalance,
         now,
+        homeCurrency: p.currency_code,
     }).safeToSpend;
 
     const weekAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);

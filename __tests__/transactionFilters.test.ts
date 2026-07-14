@@ -2,6 +2,7 @@ import {
     isCountableSpend,
     isCountableIncome,
     isInternalTransfer,
+    isForeignLinkedTxn,
 } from '../lib/transactionFilters';
 
 describe('isCountableSpend', () => {
@@ -56,5 +57,31 @@ describe('isInternalTransfer', () => {
         expect(isInternalTransfer('Adjustment')).toBe(false);
         expect(isInternalTransfer('Food')).toBe(false);
         expect(isInternalTransfer(null)).toBe(false);
+    });
+});
+
+describe('isForeignLinkedTxn', () => {
+    it('flags a foreign-currency LINKED-account row', () => {
+        expect(isForeignLinkedTxn({ currency_code: 'EUR', bank_account_id: 'acc-1' }, 'GBP')).toBe(true);
+    });
+
+    it('is case-insensitive on the currency comparison', () => {
+        expect(isForeignLinkedTxn({ currency_code: 'eur', bank_account_id: 'acc-1' }, 'gbp')).toBe(true);
+        expect(isForeignLinkedTxn({ currency_code: 'gbp', bank_account_id: 'acc-1' }, 'GBP')).toBe(false);
+    });
+
+    it('never flags a manual row (no bank_account_id), even on a currency mismatch', () => {
+        expect(isForeignLinkedTxn({ currency_code: 'EUR', bank_account_id: null }, 'GBP')).toBe(false);
+        expect(isForeignLinkedTxn({ currency_code: 'GBP', bank_account_id: undefined }, 'EUR')).toBe(false);
+    });
+
+    it('does not flag a home-currency linked row', () => {
+        expect(isForeignLinkedTxn({ currency_code: 'GBP', bank_account_id: 'acc-1' }, 'GBP')).toBe(false);
+    });
+
+    it('excludes nothing when home currency or row currency is unknown (legacy-safe)', () => {
+        expect(isForeignLinkedTxn({ currency_code: 'EUR', bank_account_id: 'acc-1' }, null)).toBe(false);
+        expect(isForeignLinkedTxn({ currency_code: 'EUR', bank_account_id: 'acc-1' }, undefined)).toBe(false);
+        expect(isForeignLinkedTxn({ currency_code: null, bank_account_id: 'acc-1' }, 'GBP')).toBe(false);
     });
 });

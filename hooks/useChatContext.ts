@@ -364,7 +364,9 @@ export function useChatContext(): ChatContext {
 
                 const { data: transactions } = await supabase
                     .from('transactions')
-                    .select('amount, category, created_at')
+                    // currency_code + bank_account_id let deriveSafeToSpend drop
+                    // foreign-currency linked-account spend (see homeCurrency).
+                    .select('amount, category, created_at, currency_code, bank_account_id')
                     .eq('user_id', user.id)
                     .gte('created_at', fetchFrom.toISOString())
                     .lt('amount', 0); // Only spending (negative amounts)
@@ -397,6 +399,7 @@ export function useChatContext(): ChatContext {
                     totalLocked,
                     walletBalance,
                     now,
+                    homeCurrency: (profile as { currency_code?: string })?.currency_code,
                 }).safeToSpend;
                 setSafeToSpend(safe);
 

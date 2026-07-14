@@ -4,7 +4,7 @@ import React, { memo, useEffect, useRef, useState } from 'react';
 import { Animated, Easing, NativeScrollEvent, NativeSyntheticEvent, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import Svg, { Circle, Defs, LinearGradient as SvgLinearGradient, Stop } from 'react-native-svg';
 import { Text } from './Text';
-import { formatMoney, type CurrencyCode } from '../constants/Currencies';
+import { formatMoney, formatMoneyAnyCurrency, type CurrencyCode } from '../constants/Currencies';
 import { HiddenAmount } from './HiddenAmount';
 
 const BALANCE_HIDDEN_KEY = 'balance_hidden';
@@ -26,12 +26,33 @@ const RING_INNER_WIDTH = 150;
 const RING_WARN_BELOW = 0.4;
 const RING_LOW_BELOW = 0.15;
 
-type RingTone = 'ok' | 'warn' | 'low';
+type RingTone = 'ok' | 'warn' | 'low' | 'zero';
 
 const RING_TONE_COLORS: Record<RingTone, { from: string; to: string; text: string }> = {
     ok: { from: '#0B8C63', to: '#34D8A4', text: '#10B981' },
     warn: { from: '#B45309', to: '#FBBF24', text: '#FBBF24' },
     low: { from: '#7F1D1D', to: '#EF4444', text: '#EF4444' },
+    // Exactly "at today's limit" (safe-to-spend === 0): grey empty ring + amber
+    // text. Communicates "you're at the line" without the emerald-on-empty lie.
+    zero: { from: '#4B5563', to: '#6B7280', text: '#9CA3AF' },
+};
+
+// Per-account "identity" ring: a full, non-draining ring whose SOLID colour
+// encodes the account kind. Deliberately outside the emerald/amber/red gauge
+// family so a full account ring never reads as "100% good" or as an alarm.
+const ACCOUNT_RING_COLORS: Record<string, string> = {
+    CREDIT_CARD: '#A78BFA', // violet
+    TRANSACTION: '#38BDF8', // sky
+    SAVINGS: '#2DD4BF', // teal
+};
+const ACCOUNT_RING_FALLBACK = '#38BDF8';
+const RING_OVERDRAWN = '#F87171';
+const RING_HIDDEN = '#4B5563';
+
+const TYPE_WORD: Record<string, string> = {
+    CREDIT_CARD: 'Card',
+    TRANSACTION: 'Current',
+    SAVINGS: 'Savings',
 };
 
 function ringToneFor(progress: number, negative: boolean): RingTone {
@@ -40,16 +61,32 @@ function ringToneFor(progress: number, negative: boolean): RingTone {
     return 'ok';
 }
 
+// Text colour for a Total (budget) figure, computed PER PAGE — never from the
+// live ring tone, so an off-screen Total page keeps its correct colour while an
+// account page is the active one (all pager pages render simultaneously).
+function totalTextColor(amount: number, dailyBudget: number, isStretch: boolean): string {
+    if (amount < 0) return '#EF4444';
+    if (amount === 0) return '#FBBF24';
+    const p = isStretch ? 1 : (dailyBudget > 0 ? amount / dailyBudget : 1);
+    if (p < RING_LOW_BELOW) return '#EF4444';
+    if (p < RING_WARN_BELOW) return '#FBBF24';
+    return '#10B981';
+}
+
 const AnimatedCircle = Animated.createAnimatedComponent(Circle);
 
 function SafeToSpendRing({
     progress,
     tone,
+    solidColor,
     children,
 }: {
     /** 0..1 — fraction of the daily budget still left. */
     progress: number;
     tone: RingTone;
+    /** When set, the ring is a flat solid colour (account identity / hidden)
+     *  instead of the draining tone gradient. */
+    solidColor?: string;
     children: React.ReactNode;
 }) {
     const animated = useRef(new Animated.Value(progress)).current;
@@ -69,24 +106,28 @@ function SafeToSpendRing({
         outputRange: [RING_CIRCUMFERENCE, 0],
     });
 
+    const stroke = solidColor ?? `url(#stsRingGrad-${tone})`;
+
     return (
         <View style={styles.ringWrap}>
             <Svg width={RING_SIZE} height={RING_SIZE} viewBox="0 0 160 160" style={styles.ringSvg}>
-                <Defs>
-                    {/* Keyed by tone so the gradient defs re-register when the
-                        tier changes — react-native-svg caches by id. */}
-                    <SvgLinearGradient id={`stsRingGrad-${tone}`} x1="0" y1="0" x2="1" y2="1">
-                        <Stop offset="0" stopColor={RING_TONE_COLORS[tone].from} />
-                        <Stop offset="1" stopColor={RING_TONE_COLORS[tone].to} />
-                    </SvgLinearGradient>
-                </Defs>
+                {solidColor ? null : (
+                    <Defs>
+                        {/* Keyed by tone so the gradient defs re-register when the
+                            tier changes — react-native-svg caches by id. */}
+                        <SvgLinearGradient id={`stsRingGrad-${tone}`} x1="0" y1="0" x2="1" y2="1">
+                            <Stop offset="0" stopColor={RING_TONE_COLORS[tone].from} />
+                            <Stop offset="1" stopColor={RING_TONE_COLORS[tone].to} />
+                        </SvgLinearGradient>
+                    </Defs>
+                )}
                 <Circle cx="80" cy="80" r={RING_RADIUS} fill="none" stroke="#1F2937" strokeWidth={RING_STROKE} />
                 <AnimatedCircle
                     cx="80"
                     cy="80"
                     r={RING_RADIUS}
                     fill="none"
-                    stroke={`url(#stsRingGrad-${tone})`}
+                    stroke={stroke}
                     strokeWidth={RING_STROKE}
                     strokeLinecap="round"
                     strokeDasharray={`${RING_CIRCUMFERENCE}`}
@@ -102,9 +143,18 @@ export interface SafeToSpendPage {
     id: string;
     label: string;
     amount: number;
-    /** Optional small note under the label — used by per-account pages to
-     *  clarify the figure is a balance÷days-remaining estimate, distinct from
-     *  the Total page's budget-based safe-to-spend. */
+    /** 'total' = home-currency budget page; 'account' = a linked account. */
+    kind: 'total' | 'account';
+    /** ISO 4217 the `amount` is denominated in (home currency for the total). */
+    currency: string;
+    accountType?: 'CREDIT_CARD' | 'TRANSACTION' | 'SAVINGS';
+    /** Signed raw balance / available-credit in major units (account pages). */
+    balanceMajor?: number;
+    /** True when the account's own balance is below zero (overdrawn / over limit). */
+    isNegativeBalance?: boolean;
+    /** Days the balance is spread over for the per-day figure. */
+    spreadDays?: number;
+    /** @deprecated no longer rendered — kept for back-compat. */
     sublabel?: string;
 }
 
@@ -182,18 +232,53 @@ const BalanceHeaderImpl = ({
     // usable inner width rather than the container width.
     const pageWidth = RING_INNER_WIDTH;
 
-    const displayedForRing = pagerActive && pages ? pages[pageIdx]?.amount ?? safeToSpend : safeToSpend;
-    const ringNegative = displayedForRing < 0;
-    // Full ring in stretch mode (there's no per-day budget to drain against);
-    // otherwise remaining ÷ daily budget, clamped. An overspent day reads as
-    // an empty (red-tinted) ring.
-    const ringProgress = isStretchMode
-        ? 1
-        : ringNegative
-            ? 0
-            : Math.min(1, Math.max(0, (dailyBudget ?? 0) > 0 ? displayedForRing / (dailyBudget as number) : 1));
-    const ringTone = ringToneFor(ringProgress, ringNegative);
-    const amountColor = RING_TONE_COLORS[ringTone].text;
+    // The ring's meaning is chosen by the CURRENT page's KIND — never by
+    // dividing one page's metric by another's denominator:
+    //   • Total page  → draining budget gauge (gradient, emerald→amber→red).
+    //   • Account page → full, non-draining SOLID identity ring (type colour /
+    //     red when overdrawn) — it makes no progress claim.
+    //   • Balance hidden → flat grey ring so colour can't leak state.
+    const current = pagerActive && pages ? pages[pageIdx] : null;
+    const currentKind: 'total' | 'account' = current?.kind ?? 'total';
+
+    let ringProgress: number;
+    let ringTone: RingTone = 'ok';
+    let ringSolid: string | undefined;
+    if (isBalanceHidden) {
+        ringProgress = 1;
+        ringSolid = RING_HIDDEN;
+    } else if (currentKind === 'account' && current) {
+        ringProgress = 1;
+        ringSolid = current.isNegativeBalance
+            ? RING_OVERDRAWN
+            : (ACCOUNT_RING_COLORS[current.accountType ?? ''] ?? ACCOUNT_RING_FALLBACK);
+    } else {
+        // Total budget gauge (also the no-linked-accounts single view).
+        const amt = current?.amount ?? safeToSpend;
+        if (isStretchMode) {
+            ringProgress = 1;
+            ringTone = 'ok';
+        } else if (amt < 0) {
+            ringProgress = 0;
+            ringTone = 'low';
+        } else if (amt === 0) {
+            ringProgress = 0;
+            ringTone = 'zero';
+        } else {
+            ringProgress = Math.min(1, Math.max(0, (dailyBudget ?? 0) > 0 ? amt / (dailyBudget as number) : 1));
+            ringTone = ringToneFor(ringProgress, false);
+        }
+    }
+
+    // Per-page text colour — resolved independently for every page so an
+    // off-screen page keeps the right colour during a swipe.
+    const pageAmountColor = (p: SafeToSpendPage): string => {
+        if (p.kind === 'account') {
+            if (p.isNegativeBalance) return RING_OVERDRAWN;
+            return p.amount === 0 ? '#9CA3AF' : '#E8EDF4';
+        }
+        return totalTextColor(p.amount, dailyBudget ?? 0, !!isStretchMode);
+    };
 
     const updatePageFromOffset = (offsetX: number) => {
         const lastIdx = (pages?.length ?? 1) - 1;
@@ -261,7 +346,7 @@ const BalanceHeaderImpl = ({
 
             {pagerActive && pages ? (
                 <>
-                    <SafeToSpendRing progress={ringProgress} tone={ringTone}>
+                    <SafeToSpendRing progress={ringProgress} tone={ringTone} solidColor={ringSolid}>
                         <ScrollView
                             ref={scrollRef}
                             horizontal
@@ -277,31 +362,59 @@ const BalanceHeaderImpl = ({
                             style={[styles.pageScroll, { width: pageWidth }]}
                             contentContainerStyle={styles.pageScrollInner}
                         >
-                            {pages.map((p) => (
-                                <View key={p.id} style={[styles.pageItem, { width: pageWidth }]}>
-                                    <Text style={styles.pageCaption} numberOfLines={1}>{p.label}</Text>
-                                    {p.sublabel ? (
-                                        <Text style={styles.pageSublabel} numberOfLines={1}>{p.sublabel}</Text>
-                                    ) : null}
-                                    {isBalanceHidden ? (
-                                        <View style={styles.hiddenInRing}>
-                                            <HiddenAmount currencyCode={currencyCode} variant="hero" />
-                                        </View>
-                                    ) : (
-                                        <Animated.Text
-                                            style={[
-                                                styles.safeToSpendAmount,
-                                                { color: p.amount < 0 ? '#EF4444' : '#10B981' },
-                                            ]}
-                                            numberOfLines={1}
-                                            adjustsFontSizeToFit
-                                            minimumFontScale={0.35}
-                                        >
-                                            {formatMoney(p.amount, currencyCode as CurrencyCode)}
-                                        </Animated.Text>
-                                    )}
-                                </View>
-                            ))}
+                            {pages.map((p) => {
+                                const isTot = p.kind !== 'account';
+                                // Overdrawn accounts show their REAL signed balance,
+                                // not the clamped max(0,…) per-day figure.
+                                const overdrawn = !isTot && !!p.isNegativeBalance;
+                                const displayValue = overdrawn ? (p.balanceMajor ?? 0) : p.amount;
+                                // NON-NEGOTIABLE: account pages format in their OWN
+                                // currency; only the Total uses the home currency.
+                                const formatted = isTot
+                                    ? formatMoney(displayValue, currencyCode as CurrencyCode)
+                                    : formatMoneyAnyCurrency(displayValue, p.currency);
+                                const chipColor = p.isNegativeBalance
+                                    ? RING_OVERDRAWN
+                                    : (ACCOUNT_RING_COLORS[p.accountType ?? ''] ?? ACCOUNT_RING_FALLBACK);
+                                return (
+                                    <View key={p.id} style={[styles.pageItem, { width: pageWidth }]}>
+                                        <Text style={styles.pageCaption} numberOfLines={1}>{p.label}</Text>
+                                        {isBalanceHidden ? (
+                                            <View style={styles.hiddenInRing}>
+                                                <HiddenAmount currencyCode={currencyCode} variant="hero" />
+                                            </View>
+                                        ) : (
+                                            <Animated.Text
+                                                style={[
+                                                    isTot ? styles.safeToSpendAmount : styles.pageAmountAccount,
+                                                    { color: pageAmountColor(p) },
+                                                ]}
+                                                numberOfLines={1}
+                                                adjustsFontSizeToFit
+                                                minimumFontScale={0.35}
+                                            >
+                                                {formatted}
+                                            </Animated.Text>
+                                        )}
+                                        {isTot ? (
+                                            (!isStretchMode && (dailyBudget ?? 0) > 0 && !isBalanceHidden) ? (
+                                                <Text style={styles.ringCaption} numberOfLines={1}>
+                                                    {'of '}{formatMoney(dailyBudget as number, currencyCode as CurrencyCode)}{'/day'}
+                                                </Text>
+                                            ) : null
+                                        ) : (
+                                            <View style={styles.pageChipRow}>
+                                                <View style={[styles.chipDot, { backgroundColor: chipColor }]} />
+                                                <Text style={styles.pageMeta} numberOfLines={1}>
+                                                    {p.isNegativeBalance
+                                                        ? (p.accountType === 'CREDIT_CARD' ? 'Over limit' : 'Overdrawn')
+                                                        : `${TYPE_WORD[p.accountType ?? ''] ?? 'Account'} · ${p.currency}`}
+                                                </Text>
+                                            </View>
+                                        )}
+                                    </View>
+                                );
+                            })}
                         </ScrollView>
                     </SafeToSpendRing>
                     {pages.length > 1 ? (
@@ -318,9 +431,16 @@ const BalanceHeaderImpl = ({
                             ))}
                         </View>
                     ) : null}
+                    {/* One shared footnote explains the per-day metric once,
+                        instead of repeating it on every account page. */}
+                    {current?.kind === 'account' && !current?.isNegativeBalance && !isBalanceHidden ? (
+                        <Text style={styles.pagerFootnote} numberOfLines={1}>
+                            {`Balance ÷ ${current.spreadDays ?? 1} day${(current.spreadDays ?? 1) === 1 ? '' : 's'} remaining`}
+                        </Text>
+                    ) : null}
                 </>
             ) : (
-                <SafeToSpendRing progress={ringProgress} tone={ringTone}>
+                <SafeToSpendRing progress={ringProgress} tone={ringTone} solidColor={ringSolid}>
                     {isBalanceHidden ? (
                         <View style={styles.hiddenInRing}>
                             <HiddenAmount currencyCode={currencyCode} variant="hero" />
@@ -329,7 +449,7 @@ const BalanceHeaderImpl = ({
                         <Animated.Text
                             style={[
                                 styles.safeToSpendAmount,
-                                { color: displayedAmount < 0 ? '#EF4444' : amountColor },
+                                { color: totalTextColor(displayedAmount, dailyBudget ?? 0, !!isStretchMode) },
                             ]}
                             numberOfLines={1}
                             adjustsFontSizeToFit
@@ -338,7 +458,7 @@ const BalanceHeaderImpl = ({
                             {formatMoney(displayedAmount, currencyCode as CurrencyCode)}
                         </Animated.Text>
                     )}
-                    {!isStretchMode && (dailyBudget ?? 0) > 0 ? (
+                    {!isStretchMode && (dailyBudget ?? 0) > 0 && !isBalanceHidden ? (
                         <Text style={styles.ringCaption} numberOfLines={1}>
                             {'of '}{formatMoney(dailyBudget as number, currencyCode as CurrencyCode)}{'/day'}
                         </Text>
@@ -433,17 +553,43 @@ const styles = StyleSheet.create({
     },
     pageCaption: {
         fontSize: 11,
-        color: '#9CA3AF',
+        // Brighter than the muted grey — the account name / anchor label is the
+        // identity focal point of the page.
+        color: '#E5E7EB',
         fontFamily: 'Inter_500Medium',
         marginBottom: 2,
         maxWidth: RING_INNER_WIDTH - 16,
     },
-    pageSublabel: {
-        fontSize: 9,
+    // Slightly smaller than the 34px Total amount so wide multi-currency values
+    // ("€2,069.78", "−€15.29") fit inside the ring alongside the identity chip.
+    pageAmountAccount: {
+        fontSize: 30,
+        fontWeight: '800',
+        fontFamily: 'Inter_700Bold',
+        lineHeight: 36,
+        letterSpacing: -0.5,
+        maxWidth: RING_INNER_WIDTH - 8,
+        textAlign: 'center',
+    },
+    pageChipRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 5,
+        marginTop: 3,
+        maxWidth: RING_INNER_WIDTH - 12,
+    },
+    // All-radius view (Fabric-safe) — tied to the ring colour so a swipe is
+    // colour-coded top (ring) and bottom (dot).
+    chipDot: {
+        width: 5,
+        height: 5,
+        borderRadius: 2.5,
+    },
+    pageMeta: {
+        fontSize: 9.5,
         color: '#9CA3AF',
-        fontFamily: 'Inter_400Regular',
-        marginBottom: 2,
-        maxWidth: RING_INNER_WIDTH - 16,
+        fontFamily: 'Inter_500Medium',
     },
     dotsRow: {
         flexDirection: 'row',
@@ -461,6 +607,16 @@ const styles = StyleSheet.create({
     dotActive: {
         backgroundColor: '#10B981',
         width: 14,
+    },
+    // Sits below the dots, OUTSIDE the ring, so it never crowds the 3 rows
+    // inside the medallion.
+    pagerFootnote: {
+        fontSize: 10.5,
+        color: '#64748B',
+        fontFamily: 'Inter_400Regular',
+        marginTop: 2,
+        marginBottom: 8,
+        textAlign: 'center',
     },
     safeToSpendAmount: {
         fontSize: 34,

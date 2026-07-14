@@ -24,7 +24,7 @@ import {
     type PaydayProfile,
 } from '../utils/payCycle';
 import { shouldUseStretchMode } from '../utils/paydayLogic';
-import { isCountableSpend } from './transactionFilters';
+import { isCountableSpend, isForeignLinkedTxn } from './transactionFilters';
 
 export interface SafeToSpendProfile extends PaydayProfile {
     monthly_budget?: number | string | null;
@@ -36,6 +36,12 @@ export interface SafeToSpendTxn {
     amount: number | string | null | undefined;
     category?: string | null;
     created_at: string | Date;
+    /** ISO currency of the row. Manual entries inherit the column default and
+     *  are NOT a reliable currency signal (see homeCurrency handling below);
+     *  linked-account rows carry the provider's real currency. */
+    currency_code?: string | null;
+    /** Set for linked open-banking transactions; null for manual entries. */
+    bank_account_id?: string | null;
 }
 
 export interface SafeToSpendInputs {
@@ -55,6 +61,17 @@ export interface SafeToSpendInputs {
     walletBalance: number;
     /** Defaults to `new Date()`. Pass explicitly in tests for determinism. */
     now?: Date;
+    /**
+     * The user's home currency (profile.currency_code). When provided,
+     * FOREIGN-currency LINKED-account transactions are excluded from the spend
+     * sums: they cannot be added into a home-currency budget total without an
+     * FX conversion we don't carry on the row (e.g. a €50 card purchase must not
+     * subtract £50 from a GBP budget). Manual entries always count regardless of
+     * their stored currency_code — the manual flow is single-currency and the
+     * column merely inherits a default, so it is not a trustworthy signal.
+     * Omit to preserve the legacy behaviour (count every countable row).
+     */
+    homeCurrency?: string | null;
 }
 
 export interface SafeToSpendResult {
@@ -84,6 +101,23 @@ function sumAbsSince(txns: SafeToSpendTxn[], since: Date): number {
 }
 
 /**
+ * Does this transaction count toward the home-currency spend total?
+ *
+ * A row counts when it is countable spend (isCountableSpend excludes income,
+ * internal transfers and manual 'Adjustment' rows) AND it is not a
+ * foreign-currency linked-account transaction. The currency exclusion only
+ * applies to bank_account_id rows: manual entries are home-currency by
+ * construction even though their currency_code column carries a default.
+ */
+function countsTowardHomeSpend(t: SafeToSpendTxn, homeCurrency?: string | null): boolean {
+    if (!isCountableSpend({ amount: t.amount, category: t.category })) return false;
+    // Shared with the dashboard's spend/income tiles so the hero and the tiles
+    // can never disagree about which foreign rows are excluded.
+    if (isForeignLinkedTxn(t, homeCurrency)) return false;
+    return true;
+}
+
+/**
  * Compute the daily safe-to-spend figure and its supporting numbers.
  *
  * Non-stretch users: spread the remaining monthly budget across the days left
@@ -99,7 +133,7 @@ export function deriveSafeToSpend(inputs: SafeToSpendInputs): SafeToSpendResult 
     const payCycle = getPayCycle(profile ?? null, now);
 
     const realSpend = (transactions ?? []).filter(t =>
-        isCountableSpend({ amount: t.amount, category: t.category }),
+        countsTowardHomeSpend(t, inputs.homeCurrency),
     );
     const cycleSpent = sumAbsSince(realSpend, payCycle.cycleStart);
     const todaySpending = sumAbsSince(realSpend, startOfLocalDay(now));

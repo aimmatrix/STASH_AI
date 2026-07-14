@@ -56,3 +56,27 @@ export function isCountableIncome(
     if (tx.category === 'Adjustment') return false;
     return true;
 }
+
+/**
+ * True when a row is a LINKED-account (open-banking) transaction denominated in
+ * a currency other than the user's home currency. Such a row cannot be summed
+ * into a home-currency total without an FX conversion we don't carry on the row
+ * (a €50 charge is NOT £50), so every home-currency spend/income aggregate must
+ * exclude it — the account's own screen shows its figure in its own currency.
+ *
+ * Only bank_account_id rows are ever excluded: manual entries are single-
+ * currency by construction and their currency_code column merely inherits a
+ * default, so it is not a trustworthy signal. Returns false when homeCurrency is
+ * falsy (unknown home currency → exclude nothing; legacy-safe, and keeps the
+ * dashboard hero and its spend tiles in agreement with the Atlas/Solon
+ * context builders that pass the same raw profile currency).
+ */
+export function isForeignLinkedTxn(
+    tx: { currency_code?: string | null; bank_account_id?: string | null },
+    homeCurrency?: string | null,
+): boolean {
+    if (!homeCurrency) return false;
+    if (!tx.bank_account_id) return false;
+    if (!tx.currency_code) return false;
+    return tx.currency_code.toUpperCase() !== homeCurrency.toUpperCase();
+}
