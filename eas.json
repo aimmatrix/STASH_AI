@@ -4,47 +4,20 @@
       "developmentClient": true,
       "distribution": "internal",
       "env": {
-        "SENTRY_DISABLE_AUTO_UPLOAD": "true",
-        "EXPO_PUBLIC_SUPABASE_URL": "https://inilmwnucqhxdnznlidt.supabase.co",
-        "EXPO_PUBLIC_SUPABASE_ANON_KEY": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImluaWxtd251Y3FoeGRuem5saWR0Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3Njk2MTYzODgsImV4cCI6MjA4NTE5MjM4OH0.s3uGeLd3joUukjTrRi0acWVgPLrs1Vxdr1t6Cd_KieM",
-        "EXPO_PUBLIC_REVENUECAT_IOS_KEY": "appl_mnbLnKCGHoXmYkxlabNlSaTuhsz",
-        "EXPO_PUBLIC_REVENUECAT_ANDROID_KEY": "goog_xdQSrtNSGsu0SIyViMYDNRUELJT",
-        "POSTHOG_PROJECT_TOKEN": "phc_oowTK96y7boVrVCzvsYnjWrnpVmeikHYrtPxv6zhxqKE",
-        "POSTHOG_HOST": "https://eu.i.posthog.com",
-        "EXPO_PUBLIC_SENTRY_DSN": "https://2b7e86c3b9edbfb50514b1d9ea34475a@o4511190755835904.ingest.de.sentry.io/4511190758916176",
-        "EXPO_PUBLIC_SKIMLINKS_ID": "305102X1793294",
-        "EXPO_PUBLIC_AMAZON_ASSOC_TAG": "stashai-21"
+        "SENTRY_DISABLE_AUTO_UPLOAD": "true"
       }
     },
     "preview": {
       "distribution": "internal",
       "env": {
-        "SENTRY_DISABLE_AUTO_UPLOAD": "true",
-        "EXPO_PUBLIC_SUPABASE_URL": "https://inilmwnucqhxdnznlidt.supabase.co",
-        "EXPO_PUBLIC_SUPABASE_ANON_KEY": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImluaWxtd251Y3FoeGRuem5saWR0Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3Njk2MTYzODgsImV4cCI6MjA4NTE5MjM4OH0.s3uGeLd3joUukjTrRi0acWVgPLrs1Vxdr1t6Cd_KieM",
-        "EXPO_PUBLIC_REVENUECAT_IOS_KEY": "appl_mnbLnKCGHoXmYkxlabNlSaTuhsz",
-        "EXPO_PUBLIC_REVENUECAT_ANDROID_KEY": "goog_xdQSrtNSGsu0SIyViMYDNRUELJT",
-        "POSTHOG_PROJECT_TOKEN": "phc_oowTK96y7boVrVCzvsYnjWrnpVmeikHYrtPxv6zhxqKE",
-        "POSTHOG_HOST": "https://eu.i.posthog.com",
-        "EXPO_PUBLIC_SENTRY_DSN": "https://2b7e86c3b9edbfb50514b1d9ea34475a@o4511190755835904.ingest.de.sentry.io/4511190758916176",
-        "EXPO_PUBLIC_SKIMLINKS_ID": "305102X1793294",
-        "EXPO_PUBLIC_AMAZON_ASSOC_TAG": "stashai-21"
+        "SENTRY_DISABLE_AUTO_UPLOAD": "true"
       }
     },
     "production": {
       "distribution": "store",
       "autoIncrement": true,
       "env": {
-        "SENTRY_DISABLE_AUTO_UPLOAD": "true",
-        "EXPO_PUBLIC_SUPABASE_URL": "https://inilmwnucqhxdnznlidt.supabase.co",
-        "EXPO_PUBLIC_SUPABASE_ANON_KEY": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImluaWxtd251Y3FoeGRuem5saWR0Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3Njk2MTYzODgsImV4cCI6MjA4NTE5MjM4OH0.s3uGeLd3joUukjTrRi0acWVgPLrs1Vxdr1t6Cd_KieM",
-        "EXPO_PUBLIC_REVENUECAT_IOS_KEY": "appl_mnbLnKCGHoXmYkxlabNlSaTuhsz",
-        "EXPO_PUBLIC_REVENUECAT_ANDROID_KEY": "goog_xdQSrtNSGsu0SIyViMYDNRUELJT",
-        "POSTHOG_PROJECT_TOKEN": "phc_oowTK96y7boVrVCzvsYnjWrnpVmeikHYrtPxv6zhxqKE",
-        "POSTHOG_HOST": "https://eu.i.posthog.com",
-        "EXPO_PUBLIC_SENTRY_DSN": "https://2b7e86c3b9edbfb50514b1d9ea34475a@o4511190755835904.ingest.de.sentry.io/4511190758916176",
-        "EXPO_PUBLIC_SKIMLINKS_ID": "305102X1793294",
-        "EXPO_PUBLIC_AMAZON_ASSOC_TAG": "stashai-21"
+        "SENTRY_DISABLE_AUTO_UPLOAD": "true"
       },
       "ios": {
         "resourceClass": "m-medium"

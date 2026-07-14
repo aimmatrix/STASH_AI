@@ -13,6 +13,8 @@ expo-env.d.ts
 .kotlin/
 *.orig.*
 *.jks
+*.bak.jks
+@astraiai__stash-ai*.jks
 *.p8
 *.p12
 *.key
