@@ -6,7 +6,8 @@ import { Text } from '../../components/Text';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { BankCardArt } from '../../components/BankCardArt';
 import { CardColorPicker } from '../../components/CardColorPicker';
-import { formatBalance } from '../../lib/banking/trueLayer';
+import { currencyMinorUnitFactor } from '../../constants/Currencies';
+import { formatBalance, humanizeAccountType } from '../../lib/banking/trueLayer';
 import { sanitizeCardColor } from '../../lib/manualCreditCards';
 import { safeGoBack } from '../../lib/navigation';
 import { supabase } from '../../lib/supabase';
@@ -34,12 +35,23 @@ interface BankAccountRow {
     bank_connections?: { institution_name: string | null } | null;
 }
 
+interface RecentTransaction {
+    id: string;
+    amount: number;
+    merchant: string | null;
+    category: string | null;
+    created_at: string;
+    currency_code: string | null;
+}
+
 export default function BankAccountDetailScreen() {
     const { id } = useLocalSearchParams<{ id: string }>();
     const router = useRouter();
     const [loading, setLoading] = useState(true);
     const [saving, setSaving] = useState(false);
     const [account, setAccount] = useState<BankAccountRow | null>(null);
+    const [transactions, setTransactions] = useState<RecentTransaction[]>([]);
+    const [spend30dMajor, setSpend30dMajor] = useState(0);
 
     const load = useCallback(async () => {
         if (!id) return;
@@ -55,6 +67,29 @@ export default function BankAccountDetailScreen() {
             return;
         }
         setAccount(data as unknown as BankAccountRow);
+
+        const { data: txnData } = await supabase
+            .from('transactions')
+            .select('id, amount, merchant, category, created_at, currency_code')
+            .eq('bank_account_id', id)
+            .order('created_at', { ascending: false })
+            .limit(20);
+        setTransactions((txnData as RecentTransaction[] | null) ?? []);
+
+        // 30-day spend total queried separately — the display list above is
+        // capped at 20 rows, which would silently undercount a busy month.
+        const since = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString();
+        const { data: spendData } = await supabase
+            .from('transactions')
+            .select('amount')
+            .eq('bank_account_id', id)
+            .lt('amount', 0)
+            .gte('created_at', since);
+        setSpend30dMajor(
+            ((spendData as { amount: number }[] | null) ?? [])
+                .reduce((sum, t) => sum + Math.abs(Number(t.amount)), 0),
+        );
+
         setLoading(false);
     }, [id]);
 
@@ -127,8 +162,19 @@ export default function BankAccountDetailScreen() {
 
     const institution = account.bank_connections?.institution_name ?? null;
     const balance = formatBalance(account.balance_minor, account.currency);
-    const accountTypeLabel =
-        account.account_type === 'SAVINGS' ? 'Savings' : 'Current';
+    const accountTypeLabel = humanizeAccountType(account.account_type);
+
+    const formatTxnAmount = (amountMajor: number, rowCurrency: string | null) => {
+        const currency = rowCurrency || account.currency;
+        const minor = Math.round(amountMajor * currencyMinorUnitFactor(currency));
+        const formatted = formatBalance(minor, currency);
+        return amountMajor >= 0 ? `+${formatted}` : formatted;
+    };
+
+    const last30DaysSpendLabel = `−${formatBalance(
+        Math.round(spend30dMajor * currencyMinorUnitFactor(account.currency)),
+        account.currency,
+    )}`;
 
     return (
         <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
@@ -153,7 +199,7 @@ export default function BankAccountDetailScreen() {
                     customColor={account.card_color}
                     name={account.account_name ?? 'Bank account'}
                     subtitle={institution ?? undefined}
-                    footer={account.account_type === 'SAVINGS' ? 'SAVINGS' : 'CURRENT'}
+                    footer={accountTypeLabel.toUpperCase()}
                     badge={account.is_manual ? 'MANUAL' : undefined}
                 />
 
@@ -167,6 +213,53 @@ export default function BankAccountDetailScreen() {
                 </View>
 
                 <CardColorPicker value={account.card_color} onChange={updateColor} />
+
+                <View style={styles.sectionCard}>
+                    <View style={styles.sectionHeaderRow}>
+                        <Text style={styles.sectionTitle}>Recent activity</Text>
+                        {transactions.length > 0 ? (
+                            <Text style={styles.sectionSubtotal}>
+                                Last 30 days: {last30DaysSpendLabel}
+                            </Text>
+                        ) : null}
+                    </View>
+                    {transactions.length === 0 ? (
+                        <Text style={styles.emptyText}>
+                            {account.is_manual ? 'No transactions yet' : 'No transactions synced yet'}
+                        </Text>
+                    ) : (
+                        transactions.map((t, index) => {
+                            const isNegative = t.amount < 0;
+                            const date = new Date(t.created_at).toLocaleDateString('en-GB', {
+                                day: 'numeric',
+                                month: 'short',
+                            });
+                            return (
+                                <View
+                                    key={t.id}
+                                    style={[styles.txnRow, index > 0 ? styles.txnRowDivider : null]}
+                                >
+                                    <View style={styles.txnLeft}>
+                                        <Text style={styles.txnMerchant} numberOfLines={1}>
+                                            {t.merchant ?? 'Transaction'}
+                                        </Text>
+                                        <Text style={styles.txnMeta} numberOfLines={1}>
+                                            {(t.category ?? 'Uncategorized')} · {date}
+                                        </Text>
+                                    </View>
+                                    <Text
+                                        style={[
+                                            styles.txnAmount,
+                                            { color: isNegative ? COLORS.text : COLORS.emerald },
+                                        ]}
+                                    >
+                                        {formatTxnAmount(t.amount, t.currency_code)}
+                                    </Text>
+                                </View>
+                            );
+                        })
+                    )}
+                </View>
 
                 {account.is_manual ? (
                     <View style={styles.actionsBlock}>
@@ -212,6 +305,43 @@ const styles = StyleSheet.create({
     },
     rowLabel: { color: COLORS.textMuted, fontSize: 13, fontFamily: 'Inter_500Medium' },
     rowValue: { color: COLORS.text, fontSize: 15, fontWeight: '700', fontFamily: 'Inter_600SemiBold' },
+    sectionCard: {
+        backgroundColor: COLORS.surface,
+        borderRadius: 12,
+        borderWidth: 1,
+        borderColor: COLORS.border,
+        paddingHorizontal: 14,
+        paddingVertical: 12,
+    },
+    sectionHeaderRow: {
+        flexDirection: 'row',
+        justifyContent: 'space-between',
+        alignItems: 'center',
+        marginBottom: 4,
+    },
+    sectionTitle: { color: COLORS.text, fontSize: 15, fontWeight: '700', fontFamily: 'Inter_600SemiBold' },
+    sectionSubtotal: { color: COLORS.textMuted, fontSize: 12, fontFamily: 'Inter_500Medium' },
+    emptyText: {
+        color: COLORS.textMuted,
+        fontSize: 13,
+        fontFamily: 'Inter_500Medium',
+        paddingVertical: 12,
+    },
+    txnRow: {
+        flexDirection: 'row',
+        justifyContent: 'space-between',
+        alignItems: 'center',
+        paddingVertical: 10,
+        gap: 12,
+    },
+    txnRowDivider: {
+        borderTopWidth: StyleSheet.hairlineWidth,
+        borderTopColor: COLORS.border,
+    },
+    txnLeft: { flex: 1, gap: 2 },
+    txnMerchant: { color: COLORS.text, fontSize: 14, fontWeight: '600', fontFamily: 'Inter_600SemiBold' },
+    txnMeta: { color: COLORS.textMuted, fontSize: 12, fontFamily: 'Inter_500Medium' },
+    txnAmount: { fontSize: 14, fontWeight: '700', fontFamily: 'Inter_600SemiBold' },
     actionsBlock: {
         backgroundColor: COLORS.surface,
         borderRadius: 16,

@@ -654,13 +654,15 @@ export default function CreditCardDetailScreen() {
                 keyboardShouldPersistTaps="handled"
             >
                 <View style={styles.stickyHeader}>
-                    <Pressable onPress={() => safeGoBack()} hitSlop={12} style={styles.headerIcon} accessibilityRole="button" accessibilityLabel="Go back">
-                        <ArrowLeft size={24} color={COLORS.text} />
-                    </Pressable>
-                    <Text style={styles.headerTitle}>Card Details</Text>
-                    <Pressable onPress={openHeaderMenu} hitSlop={12} style={styles.headerIcon} accessibilityRole="button" accessibilityLabel="Card options">
-                        <MoreVertical size={22} color={COLORS.text} />
-                    </Pressable>
+                    <View style={styles.stickyHeaderRow}>
+                        <Pressable onPress={() => safeGoBack()} hitSlop={12} style={styles.headerIcon} accessibilityRole="button" accessibilityLabel="Go back">
+                            <ArrowLeft size={24} color={COLORS.text} />
+                        </Pressable>
+                        <Text style={styles.headerTitle}>Card Details</Text>
+                        <Pressable onPress={openHeaderMenu} hitSlop={12} style={styles.headerIcon} accessibilityRole="button" accessibilityLabel="Card options">
+                            <MoreVertical size={22} color={COLORS.text} />
+                        </Pressable>
+                    </View>
                 </View>
 
                 <View style={styles.heroWrap}>
@@ -700,28 +702,32 @@ export default function CreditCardDetailScreen() {
                             {formatBalance(account.balance_minor, account.currency)}
                         </Text>
                     </View>
-                    <View style={styles.utilRow}>
-                        <Text style={styles.utilLabel}>Available credit</Text>
-                        <Text style={styles.utilValue}>
-                            {availableMinor != null
-                                ? formatBalance(availableMinor, account.currency)
-                                : '—'}
-                        </Text>
-                    </View>
-                    <View style={[styles.utilRow, { marginBottom: 12 }]}>
-                        <Text style={styles.utilLabel}>Credit limit</Text>
-                        <Text style={styles.utilValue}>
-                            {formatBalance(account.credit_limit_minor ?? null, account.currency)}
-                        </Text>
-                    </View>
-                    <View style={styles.utilTrack}>
-                        <View
-                            style={[
-                                styles.utilFill,
-                                { width: `${Math.round(util.ratio * 100)}%`, backgroundColor: util.barColor },
-                            ]}
-                        />
-                    </View>
+                    {availableMinor != null ? (
+                        <View style={styles.utilRow}>
+                            <Text style={styles.utilLabel}>Available credit</Text>
+                            <Text style={styles.utilValue}>
+                                {formatBalance(availableMinor, account.currency)}
+                            </Text>
+                        </View>
+                    ) : null}
+                    {account.credit_limit_minor != null ? (
+                        <>
+                            <View style={[styles.utilRow, { marginBottom: 12 }]}>
+                                <Text style={styles.utilLabel}>Credit limit</Text>
+                                <Text style={styles.utilValue}>
+                                    {formatBalance(account.credit_limit_minor, account.currency)}
+                                </Text>
+                            </View>
+                            <View style={styles.utilTrack}>
+                                <View
+                                    style={[
+                                        styles.utilFill,
+                                        { width: `${Math.round(util.ratio * 100)}%`, backgroundColor: util.barColor },
+                                    ]}
+                                />
+                            </View>
+                        </>
+                    ) : null}
                 </View>
 
                 {showPaymentCard ? (
@@ -1078,14 +1084,16 @@ const styles = StyleSheet.create({
     centerFill: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24 },
     scrollContent: { paddingBottom: 32 },
     stickyHeader: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'space-between',
         paddingHorizontal: 16,
         paddingVertical: 12,
         backgroundColor: COLORS.bg,
         borderBottomWidth: StyleSheet.hairlineWidth,
         borderBottomColor: COLORS.border,
+    },
+    stickyHeaderRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
     },
     headerIcon: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
     headerTitle: { color: COLORS.text, fontSize: 17, fontWeight: '600' },
