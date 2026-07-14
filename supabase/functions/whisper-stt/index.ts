@@ -1,8 +1,9 @@
 // supabase/functions/whisper-stt/index.ts
 // Pro-only Whisper STT proxy — OpenAI key stays server-side.
 
-import { AuthError, authErrorResponse, requireProOrActiveSolonCall, requireSolonVoiceAccess } from '../_shared/auth.ts';
+import { AuthError, authErrorResponse, requireProUser, requireSolonVoiceAccess } from '../_shared/auth.ts';
 import { assertVoiceUsageAllowed, recordVoiceUsage } from '../_shared/voiceUsage.ts';
+import { parseJsonBody, whisperSttBody } from '../_shared/validation.ts';
 
 const ALLOWED_ORIGINS = [
   'https://stashai.app',
@@ -12,7 +13,6 @@ const ALLOWED_ORIGINS = [
 ];
 
 const MAX_AUDIO_BYTES = 24 * 1024 * 1024; // under OpenAI 25MB cap
-const MAX_DURATION_MS = 60 * 60 * 1000;
 
 function getCorsHeaders(req?: Request) {
   const origin = req?.headers.get('Origin') ?? '';
@@ -45,33 +45,19 @@ Deno.serve(async (req: Request) => {
 
     if (req.method !== 'POST') return json({ error: 'Method not allowed' }, 405, req);
 
-    const body = (await req.json()) as {
-      audio_base64?: string;
-      mime_type?: string;
-      duration_ms?: number;
-      voice_call?: boolean;
-    };
+    const body = await parseJsonBody(req, whisperSttBody);
 
     let authCtx;
     if (body.voice_call === true) {
       authCtx = await requireSolonVoiceAccess(req);
     } else {
-      // Neither push-to-talk dictation nor a Solon call currently set
-      // voice_call:true (see requireProOrActiveSolonCall's doc comment), so
-      // this is the path every real request takes today. Falls back to the
-      // free Solon call grant instead of hard-requiring Pro.
-      authCtx = await requireProOrActiveSolonCall(req);
+      // Push-to-talk dictation (Atlas) — Pro-only. Client sends voice_call from
+      // lib/voice/whisper.ts; Solon call turns set voice_call:true.
+      authCtx = await requireProUser(req);
     }
 
     const b64 = body.audio_base64;
-    if (!b64 || typeof b64 !== 'string') {
-      return json({ error: 'Missing audio_base64' }, 400, req);
-    }
-
-    const durationMs = Number(body.duration_ms ?? 0);
-    if (!Number.isFinite(durationMs) || durationMs < 0 || durationMs > MAX_DURATION_MS) {
-      return json({ error: 'Invalid duration_ms' }, 400, req);
-    }
+    const durationMs = body.duration_ms;
 
     await assertVoiceUsageAllowed(authCtx.serviceClient, authCtx.user.id, { sttMs: durationMs });
 

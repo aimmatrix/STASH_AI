@@ -16,6 +16,8 @@
 // Deploy: supabase functions deploy invite-preview --no-verify-jwt
 
 import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { AuthError } from '../_shared/auth.ts';
+import { parseInvitePreviewQuery } from '../_shared/validation.ts';
 
 const ALLOWED_ORIGINS = [
     'https://stash.astraai.co.uk',
@@ -25,8 +27,6 @@ const ALLOWED_ORIGINS = [
 ];
 
 const RATE_LIMIT_PER_MIN = 30;
-const CODE_RE = /^[A-Z0-9]{4,12}$/;
-type Kind = 'goal' | 'split' | 'friend';
 
 function corsHeaders(origin: string | null): Record<string, string> {
     const allow = origin && ALLOWED_ORIGINS.includes(origin) ? origin : ALLOWED_ORIGINS[0];
@@ -91,11 +91,15 @@ Deno.serve(async (req: Request) => {
     if (req.method !== 'GET') return json({ error: 'method_not_allowed' }, 405, origin);
 
     const url = new URL(req.url);
-    const code = (url.searchParams.get('code') ?? '').trim().toUpperCase();
-    const kind = (url.searchParams.get('kind') ?? '').trim().toLowerCase() as Kind;
-
-    if (!CODE_RE.test(code) || !['goal', 'split', 'friend'].includes(kind)) {
-        return json({ error: 'bad_request' }, 400, origin);
+    let code: string;
+    let kind: 'goal' | 'split' | 'friend';
+    try {
+        ({ code, kind } = parseInvitePreviewQuery(url));
+    } catch (e) {
+        if (e instanceof AuthError && e.status === 400) {
+            return json({ error: 'bad_request' }, 400, origin);
+        }
+        throw e;
     }
 
     let db: SupabaseClient;
@@ -105,7 +109,8 @@ Deno.serve(async (req: Request) => {
         return json({ error: 'server_error' }, 500, origin);
     }
 
-    // Rate limit by IP (best-effort; a DB error here must not block the page).
+    // Rate limit by IP — fail-closed on limiter errors so a DB outage cannot be
+    // abused to enumerate invite codes.
     try {
         const { data: allowed } = await db.rpc('rate_limit_hit', {
             p_bucket: 'invite_preview',
@@ -114,8 +119,11 @@ Deno.serve(async (req: Request) => {
             p_window_secs: 60,
         });
         if (allowed === false) return json({ error: 'rate_limited' }, 429, origin);
-    } catch {
-        /* fail open on limiter errors */
+    } catch (e) {
+        console.error('[invite-preview] rate_limit_hit failed (fail-closed)', {
+            message: e instanceof Error ? e.message : String(e),
+        });
+        return json({ error: 'rate_limit_unavailable' }, 503, origin);
     }
 
     try {

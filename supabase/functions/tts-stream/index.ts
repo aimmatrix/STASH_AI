@@ -1,8 +1,9 @@
 // supabase/functions/tts-stream/index.ts
 // Pro-only OpenAI TTS proxy — streams MP3 chunks from OpenAI to the client.
 
-import { AuthError, authErrorResponse, requireProOrActiveSolonCall, requireSolonVoiceAccess } from '../_shared/auth.ts';
+import { AuthError, authErrorResponse, requireProUser, requireSolonVoiceAccess } from '../_shared/auth.ts';
 import { assertVoiceUsageAllowed, recordVoiceUsage } from '../_shared/voiceUsage.ts';
+import { parseJsonBody, ttsStreamBody } from '../_shared/validation.ts';
 
 const ALLOWED_ORIGINS = [
   'https://stashai.app',
@@ -39,28 +40,18 @@ Deno.serve(async (req: Request) => {
 
     if (req.method !== 'POST') return jsonErr('Method not allowed', 405, req);
 
-    const body = (await req.json()) as {
-      text?: string;
-      voice?: string;
-      model?: string;
-      voice_call?: boolean;
-    };
+    const body = await parseJsonBody(req, ttsStreamBody);
 
     let authCtx;
     if (body.voice_call === true) {
       authCtx = await requireSolonVoiceAccess(req);
     } else {
-      // Neither read-aloud nor the Solon call currently set voice_call:true
-      // (see requireProOrActiveSolonCall's doc comment), so this is the path
-      // every real request takes today. Falls back to the free Solon call
-      // grant instead of hard-requiring Pro.
-      authCtx = await requireProOrActiveSolonCall(req);
+      // Read-aloud (Atlas) — Pro-only. Client sends voice_call from
+      // lib/voice/tts.ts; Solon call turns set voice_call:true.
+      authCtx = await requireProUser(req);
     }
 
-    const rawText = typeof body.text === 'string' ? body.text.trim() : '';
-    if (!rawText) return jsonErr('Missing text', 400, req);
-
-    const text = rawText.slice(0, MAX_INPUT_CHARS);
+    const text = body.text.slice(0, MAX_INPUT_CHARS);
     await assertVoiceUsageAllowed(authCtx.serviceClient, authCtx.user.id, { ttsChars: text.length });
 
     const voice = typeof body.voice === 'string' && ALLOWED_VOICES.has(body.voice)
