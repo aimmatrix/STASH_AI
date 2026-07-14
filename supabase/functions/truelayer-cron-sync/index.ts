@@ -16,6 +16,7 @@ import {
     refreshAccessToken,
 } from '../_shared/trueLayerClient.ts';
 import { decryptToken, encryptToken } from '../_shared/cryptoTokens.ts';
+import { assertCronAuth } from '../_shared/cronAuth.ts';
 
 const ALLOWED_ORIGINS = [
     'https://stashai.app',
@@ -146,15 +147,6 @@ function createServiceClient(): SupabaseClient {
             },
         },
     );
-}
-
-function assertCronAuthorization(req: Request): Response | null {
-    const expectedSecret = requireEnv('TRUELAYER_CRON_SECRET');
-    const authHeader = req.headers.get('Authorization') ?? '';
-    if (authHeader !== `Bearer ${expectedSecret}`) {
-        return json({ error: 'Unauthorized' }, 401, req);
-    }
-    return null;
 }
 
 function getErrorMessage(err: unknown): string {
@@ -446,7 +438,10 @@ async function fetchConnections(serviceClient: SupabaseClient): Promise<Connecti
                 'id, user_id, access_token_ciphertext, refresh_token_ciphertext, token_expires_at, consent_expires_at, status, last_synced_at, sync_in_progress',
             )
             .in('status', ['active', 'error'])
-            .neq('provider', 'manual')
+            // TrueLayer connections only — enable_banking rows have NULL token
+            // ciphertexts and their own sync fn; sweeping them here "refreshes"
+            // a token that doesn't exist and flips the connection to error.
+            .eq('provider', 'truelayer')
             .order('created_at', { ascending: true })
             .range(from, to);
 
@@ -474,7 +469,7 @@ Deno.serve(async (req: Request) => {
     }
 
     try {
-        const unauthorized = assertCronAuthorization(req);
+        const unauthorized = assertCronAuth(req, 'TRUELAYER_CRON_SECRET');
         if (unauthorized) return unauthorized;
 
         const serviceClient = createServiceClient();

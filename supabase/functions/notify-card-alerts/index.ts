@@ -6,9 +6,10 @@
 // - overdue payment
 //
 // Public HTTP endpoint, protected by:
-//   Authorization: Bearer ${TRUELAYER_CRON_SECRET}
+//   Authorization: Bearer ${NOTIFY_CARD_ALERTS_CRON_SECRET}
 
 import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { assertCronAuth } from '../_shared/cronAuth.ts';
 
 const ALLOWED_ORIGINS = [
     'https://stashai.app',
@@ -134,15 +135,6 @@ function createServiceClient(): SupabaseClient {
             },
         },
     );
-}
-
-function assertCronAuthorization(req: Request): Response | null {
-    const expectedSecret = requireEnv('TRUELAYER_CRON_SECRET');
-    const authHeader = req.headers.get('Authorization') ?? '';
-    if (authHeader !== `Bearer ${expectedSecret}`) {
-        return json({ error: 'Unauthorized' }, 401, req);
-    }
-    return null;
 }
 
 function asNumber(value: number | string | null | undefined): number {
@@ -615,7 +607,7 @@ Deno.serve(async (req: Request) => {
     }
 
     try {
-        const unauthorized = assertCronAuthorization(req);
+        const unauthorized = assertCronAuth(req, 'NOTIFY_CARD_ALERTS_CRON_SECRET');
         if (unauthorized) return unauthorized;
 
         const serviceClient = createServiceClient();

@@ -18,12 +18,12 @@
 //      RESEND_API_KEY is configured (otherwise the email arm is inert — safe by
 //      default until the human provisions Resend + a verified domain).
 //
-// Public HTTP endpoint, protected by the shared cron secret:
-//   Authorization: Bearer ${TRUELAYER_CRON_SECRET}
-// (TRUELAYER_CRON_SECRET is the de-facto shared cron secret across all notify-*
-//  functions — reused here to avoid a new secret + new GUC for the human.)
+// Public HTTP endpoint, protected by the cron secret:
+//   Authorization: Bearer ${LIFECYCLE_CRON_SECRET}
+// (Falls back to TRUELAYER_CRON_SECRET during migration — see docs/CRON_SECRETS.md.)
 
 import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { assertCronAuth } from '../_shared/cronAuth.ts';
 import {
     type CohortUser,
     type LifecycleTouch,
@@ -89,15 +89,6 @@ function createServiceClient(): SupabaseClient {
         requireEnv('SUPABASE_SERVICE_ROLE_KEY'),
         { auth: { persistSession: false, autoRefreshToken: false } },
     );
-}
-
-function assertCronAuthorization(req: Request): Response | null {
-    const expectedSecret = requireEnv('TRUELAYER_CRON_SECRET');
-    const authHeader = req.headers.get('Authorization') ?? '';
-    if (authHeader !== `Bearer ${expectedSecret}`) {
-        return json({ error: 'Unauthorized' }, 401, req);
-    }
-    return null;
 }
 
 function getErrorMessage(err: unknown): string {
@@ -467,7 +458,7 @@ Deno.serve(async (req: Request) => {
     if (req.method !== 'POST') return json({ error: 'Method not allowed' }, 405, req);
 
     try {
-        const unauthorized = assertCronAuthorization(req);
+        const unauthorized = assertCronAuth(req, 'LIFECYCLE_CRON_SECRET');
         if (unauthorized) return unauthorized;
 
         const serviceClient = createServiceClient();

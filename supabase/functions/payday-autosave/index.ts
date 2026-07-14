@@ -3,7 +3,7 @@
 // Daily cron (06:00 UTC) that sweeps a configured amount from a user's wallet
 // into their chosen pot on payday — Phase 2 Roundups + Payday Auto-Save feature.
 //
-// Auth: Bearer ${TRUELAYER_CRON_SECRET}  (shared cron secret, same as lifecycle-push)
+// Auth: Bearer ${PAYDAY_CRON_SECRET}  (falls back to TRUELAYER_CRON_SECRET — see docs/CRON_SECRETS.md)
 // verify_jwt: false  (set in supabase/functions/payday-autosave/config.toml or via CLI)
 //
 // Logic:
@@ -18,6 +18,7 @@
 //   7. Return summary { scanned, swept, skipped, errors }.
 
 import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { assertCronAuth } from '../_shared/cronAuth.ts';
 
 // ─── Helpers (verbatim from lifecycle-push/index.ts) ─────────────────────────
 
@@ -59,15 +60,6 @@ function createServiceClient(): SupabaseClient {
         requireEnv('SUPABASE_SERVICE_ROLE_KEY'),
         { auth: { persistSession: false, autoRefreshToken: false } },
     );
-}
-
-function assertCronAuthorization(req: Request): Response | null {
-    const expectedSecret = requireEnv('TRUELAYER_CRON_SECRET');
-    const authHeader = req.headers.get('Authorization') ?? '';
-    if (authHeader !== `Bearer ${expectedSecret}`) {
-        return json({ error: 'Unauthorized' }, 401, req);
-    }
-    return null;
 }
 
 interface ExpoPushMessage {
@@ -370,7 +362,7 @@ Deno.serve(async (req: Request) => {
     if (req.method !== 'POST') return json({ error: 'Method not allowed' }, 405, req);
 
     try {
-        const unauthorized = assertCronAuthorization(req);
+        const unauthorized = assertCronAuth(req, 'PAYDAY_CRON_SECRET');
         if (unauthorized) return unauthorized;
 
         const serviceClient = createServiceClient();

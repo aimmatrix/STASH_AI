@@ -6,10 +6,11 @@
 // Localized copy × 8 langs (en/ar/de/es/fr/it/nl/tr).
 //
 // Cron schedule: Sunday 18:00 UTC (see migration 20260621000001_merchant_nudge_push.sql)
-// Auth: Authorization: Bearer ${TRUELAYER_CRON_SECRET}  (same shared cron secret)
+// Auth: Authorization: Bearer ${NOTIFY_MERCHANT_NUDGE_CRON_SECRET}
 // Deploy with verify_jwt=false (cron-secret protected, same as other notify-* fns).
 
 import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { assertCronAuth } from '../_shared/cronAuth.ts';
 import { findTopMerchantNudge, type MerchantTxn } from '../_shared/merchantNudge.ts';
 
 // ─── Constants ────────────────────────────────────────────────────────────────
@@ -154,15 +155,6 @@ function createServiceClient(): SupabaseClient {
         requireEnv('SUPABASE_SERVICE_ROLE_KEY'),
         { auth: { persistSession: false, autoRefreshToken: false } },
     );
-}
-
-function assertCronAuthorization(req: Request): Response | null {
-    const expectedSecret = requireEnv('TRUELAYER_CRON_SECRET');
-    const authHeader = req.headers.get('Authorization') ?? '';
-    if (authHeader !== `Bearer ${expectedSecret}`) {
-        return json({ error: 'Unauthorized' }, 401, req);
-    }
-    return null;
 }
 
 function getErrorMessage(err: unknown): string {
@@ -458,7 +450,7 @@ Deno.serve(async (req: Request) => {
     if (req.method !== 'POST') return json({ error: 'Method not allowed' }, 405, req);
 
     try {
-        const unauthorized = assertCronAuthorization(req);
+        const unauthorized = assertCronAuth(req, 'NOTIFY_MERCHANT_NUDGE_CRON_SECRET');
         if (unauthorized) return unauthorized;
 
         const serviceClient = createServiceClient();

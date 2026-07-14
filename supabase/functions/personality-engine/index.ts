@@ -2,7 +2,7 @@
 //
 // Computes + persists each user's financial PERSONALITY (Phase 1: understanding).
 // Two invocation modes:
-//   1. Cron (Bearer TRUELAYER_CRON_SECRET, daily) → recompute for every active
+//   1. Cron (Bearer PERSONALITY_CRON_SECRET, daily) → recompute for every active
 //      Pro user. See 20260622000002_personality_engine_cron.sql.
 //   2. Client (authenticated JWT) → recompute the caller's own profile on demand
 //      (Pro-gated via requireProUser). Used when the user opens the
@@ -16,6 +16,7 @@ import {
     authErrorResponse,
     requireProUser,
 } from '../_shared/auth.ts';
+import { assertCronAuth } from '../_shared/cronAuth.ts';
 import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { buildPersonality, type RawTxn } from '../_shared/personality.ts';
 import {
@@ -166,11 +167,9 @@ async function maybeSendDriftPush(
     }
 }
 
-/** Cron requests authenticate with the shared cron secret, not a user JWT. */
+/** Cron requests authenticate with the dedicated cron secret, not a user JWT. */
 function isCronRequest(req: Request): boolean {
-    const secret = Deno.env.get('TRUELAYER_CRON_SECRET');
-    if (!secret) return false;
-    return (req.headers.get('Authorization') ?? '') === `Bearer ${secret}`;
+    return assertCronAuth(req, 'PERSONALITY_CRON_SECRET') === null;
 }
 
 interface ProfileRow {
