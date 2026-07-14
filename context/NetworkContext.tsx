@@ -8,6 +8,7 @@ import NetInfo, { NetInfoState } from '@react-native-community/netinfo';
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState, AppStateStatus } from 'react-native';
 import { getPendingCount } from '../lib/offlineQueue';
+import { getSupabaseProbeUrl } from '../lib/networkProbeUrl';
 
 interface NetworkContextType {
     /** true when device has an active internet connection */
@@ -91,7 +92,10 @@ export function NetworkProvider({ children }: { children: React.ReactNode }) {
     // During grace, NetInfo offline events are suppressed; active HEAD probes
     // confirm real connectivity and clear the grace early if the network is up.
     useEffect(() => {
-        const supabaseUrl = process.env.EXPO_PUBLIC_SUPABASE_URL ?? 'https://yhohrkdsnwsfthndznpq.supabase.co';
+        const supabaseUrl = getSupabaseProbeUrl();
+        if (!supabaseUrl) {
+            return;
+        }
 
         const probe = async () => {
             try {

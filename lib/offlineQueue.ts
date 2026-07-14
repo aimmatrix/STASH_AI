@@ -11,6 +11,13 @@
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import NetInfo, { NetInfoState } from '@react-native-community/netinfo';
+import {
+    emitDashboardInvalidate,
+    emitOfflineQueueChanged,
+    emitOfflineSyncStatus,
+    syncStatusFromResult,
+    type OfflineSyncResult,
+} from './offlineEvents';
 import { maybeSweepRoundup } from './roundupSweep';
 
 // ─── Types ───────────────────────────────────────────────────────────────────
@@ -68,18 +75,27 @@ export async function enqueue(txn: OfflineTransaction): Promise<void> {
     const queue = await getQueue();
     queue.push(txn);
     await AsyncStorage.setItem(QUEUE_KEY, JSON.stringify(queue));
+    emitOfflineQueueChanged();
 }
 
-/** Remove a single item from the queue by localId */
-export async function dequeue(localId: string): Promise<void> {
+/** Remove a single item from the queue by localId.
+ *  Pass `{ silent: true }` during a batch flush to avoid N UI refreshes —
+ *  the flush emits a single queue-changed at the end.
+ */
+export async function dequeue(
+    localId: string,
+    opts?: { silent?: boolean },
+): Promise<void> {
     const queue = await getQueue();
     const filtered = queue.filter(t => t.localId !== localId);
     await AsyncStorage.setItem(QUEUE_KEY, JSON.stringify(filtered));
+    if (!opts?.silent) emitOfflineQueueChanged();
 }
 
 /** Clear the entire queue (used after successful full sync) */
 export async function clearQueue(): Promise<void> {
     await AsyncStorage.removeItem(QUEUE_KEY);
+    emitOfflineQueueChanged();
 }
 
 /** Get the number of pending items */
@@ -92,32 +108,41 @@ export async function getPendingCount(): Promise<number> {
 
 type SyncCallback = (synced: number, failed: number) => void;
 
+export type FlushQueueResult = OfflineSyncResult;
+
 /**
  * Flush queued offline transactions to Supabase.
- * Returns { synced, failed } counts.
+ * Returns { synced, failed } counts. Failed items stay queued (never counted as synced).
  */
 export async function flushQueue(
     supabase: any,
     onComplete?: SyncCallback,
-): Promise<{ synced: number; failed: number }> {
+): Promise<FlushQueueResult> {
     const queue = await getQueue();
-    if (queue.length === 0) return { synced: 0, failed: 0 };
+    if (queue.length === 0) {
+        emitOfflineSyncStatus({ phase: 'idle' });
+        return { synced: 0, failed: 0 };
+    }
 
     let synced = 0;
     let failed = 0;
+
+    emitOfflineSyncStatus({ phase: 'syncing', pending: queue.length });
 
     // Validate that queued transactions belong to the current authenticated user
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) {
         console.warn('[OfflineQueue] No authenticated user — skipping sync.');
+        // Preserve queue — do not count as failed sync of user data
+        emitOfflineSyncStatus({ phase: 'idle' });
         return { synced: 0, failed: 0 };
     }
 
     for (const txn of queue) {
-        // Skip transactions that don't belong to the current user (e.g. account switch while offline)
+        // Skip transactions that don't belong to the current user (e.g. account switch while offline).
+        // Leave them queued for the correct user — not a sync failure for this session.
         if (txn.user_id !== user.id) {
             console.warn('[OfflineQueue] Skipping transaction for different user:', txn.localId);
-            failed++;
             continue;
         }
 
@@ -156,7 +181,7 @@ export async function flushQueue(
                         console.warn('[OfflineQueue] Wallet debit failed for:', txn.localId, walletError.message);
                     }
                 }
-                await dequeue(txn.localId);
+                await dequeue(txn.localId, { silent: true });
                 synced++;
                 // Round-up the expense now that it has synced online (the offline
                 // log path can't move money into a pot, so it's applied here).
@@ -172,8 +197,15 @@ export async function flushQueue(
         }
     }
 
+    const result: FlushQueueResult = { synced, failed };
+    emitOfflineSyncStatus(syncStatusFromResult(result));
+    // Pending count may have changed via dequeue; ensure listeners refresh.
+    emitOfflineQueueChanged();
+    if (synced > 0) {
+        emitDashboardInvalidate('offline-sync');
+    }
     onComplete?.(synced, failed);
-    return { synced, failed };
+    return result;
 }
 
 // ─── Auto-Sync Listener ─────────────────────────────────────────────────────
@@ -181,13 +213,31 @@ export async function flushQueue(
 let unsubscribeNetInfo: (() => void) | null = null;
 let syncInProgress = false;
 
+export type AutoSyncCallback =
+    | ((synced: number) => void)
+    | ((synced: number, failed: number) => void)
+    | ((result: FlushQueueResult) => void);
+
+function invokeAutoSyncCallback(
+    cb: AutoSyncCallback | undefined,
+    result: FlushQueueResult,
+): void {
+    if (!cb) return;
+    // Extra args are ignored by legacy (synced) => void callbacks.
+    (cb as (synced: number, failed: number) => void)(result.synced, result.failed);
+}
+
 /**
  * Start listening for connectivity changes and auto-sync when online.
  * Call this once at app startup (e.g. in _layout.tsx).
+ *
+ * Callback is backward-compatible:
+ *   - (synced: number) => void
+ *   - (synced: number, failed: number) => void
  */
 export function startAutoSync(
     supabase: any,
-    onSynced?: (synced: number) => void,
+    onSynced?: AutoSyncCallback,
 ): () => void {
     // Avoid double-subscribing
     if (unsubscribeNetInfo) unsubscribeNetInfo();
@@ -198,9 +248,9 @@ export function startAutoSync(
         if (isOnline && !syncInProgress) {
             syncInProgress = true;
             try {
-                const { synced } = await flushQueue(supabase);
-                if (synced > 0) {
-                    onSynced?.(synced);
+                const result = await flushQueue(supabase);
+                if (result.synced > 0 || result.failed > 0) {
+                    invokeAutoSyncCallback(onSynced, result);
                 }
             } finally {
                 syncInProgress = false;
@@ -214,6 +264,29 @@ export function startAutoSync(
             unsubscribeNetInfo = null;
         }
     };
+}
+
+/**
+ * Manually flush the queue (e.g. banner retry). Shares syncInProgress lock
+ * with auto-sync so we never double-flush.
+ */
+export type FlushQueueSafeResult = FlushQueueResult & {
+    /** False when an existing auto/manual flush already owns the sync lock. */
+    started: boolean;
+};
+
+export async function flushQueueSafe(
+    supabase: any,
+    onComplete?: SyncCallback,
+): Promise<FlushQueueSafeResult> {
+    if (syncInProgress) return { synced: 0, failed: 0, started: false };
+    syncInProgress = true;
+    try {
+        const result = await flushQueue(supabase, onComplete);
+        return { ...result, started: true };
+    } finally {
+        syncInProgress = false;
+    }
 }
 
 // ─── Dashboard Cache ─────────────────────────────────────────────────────────

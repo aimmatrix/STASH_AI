@@ -398,11 +398,15 @@ function RootLayoutNav({ splashFinished }: { splashFinished: boolean }) {
     return subscribeToQuickSubscriptionRequests(openQuickSubscription);
   }, [openQuickSubscription]);
 
-  // Start auto-sync of offline queue when user is authenticated
+  // Start auto-sync of offline queue when user is authenticated.
+  // Banner + dashboard listen to offline events emitted by flushQueue;
+  // keep this callback for dev visibility (synced/failed).
   useEffect(() => {
     if (!user) return;
-    const stopSync = startAutoSync(supabase, (synced) => {
-      if (__DEV__) console.log(`[OfflineSync] Synced ${synced} offline transaction(s)`);
+    const stopSync = startAutoSync(supabase, (synced, failed) => {
+      if (__DEV__) {
+        console.log(`[OfflineSync] synced=${synced} failed=${failed ?? 0}`);
+      }
     });
     return () => stopSync();
   }, [user]);

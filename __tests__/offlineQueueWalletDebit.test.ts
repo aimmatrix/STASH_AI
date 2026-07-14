@@ -7,7 +7,13 @@
  * account and must NOT hit adjust_wallet_balance.
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { flushQueue, type OfflineTransaction } from '../lib/offlineQueue';
+import NetInfo from '@react-native-community/netinfo';
+import {
+    flushQueue,
+    flushQueueSafe,
+    startAutoSync,
+    type OfflineTransaction,
+} from '../lib/offlineQueue';
 
 jest.mock('@react-native-async-storage/async-storage', () => ({
     getItem: jest.fn(),
@@ -86,5 +92,46 @@ describe('flushQueue wallet debit', () => {
             p_user_id: USER,
             p_delta: 50,
         });
+    });
+});
+
+describe('flushQueueSafe sync lock', () => {
+    beforeEach(() => jest.clearAllMocks());
+
+    it('reports that retry did not start while auto-sync owns the lock', async () => {
+        queueOf([baseTxn({})]);
+        let netInfoListener:
+            | ((state: { isConnected: boolean; isInternetReachable: boolean }) => Promise<void>)
+            | undefined;
+        (NetInfo.addEventListener as jest.Mock).mockImplementation((listener) => {
+            netInfoListener = listener;
+            return jest.fn();
+        });
+
+        let resolveUser!: (value: { data: { user: { id: string } } }) => void;
+        const sb = makeSupabase();
+        sb.auth.getUser.mockImplementation(
+            () =>
+                new Promise((resolve) => {
+                    resolveUser = resolve;
+                }),
+        );
+
+        const stop = startAutoSync(sb as never);
+        const autoSyncPromise = netInfoListener?.({
+            isConnected: true,
+            isInternetReachable: true,
+        });
+        await Promise.resolve();
+
+        await expect(flushQueueSafe(sb as never)).resolves.toEqual({
+            synced: 0,
+            failed: 0,
+            started: false,
+        });
+
+        resolveUser({ data: { user: { id: USER } } });
+        await autoSyncPromise;
+        stop();
     });
 });
