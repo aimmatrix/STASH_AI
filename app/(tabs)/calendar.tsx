@@ -1,12 +1,20 @@
 import { useFocusEffect } from '@react-navigation/native';
 import { useRouter, type Href } from 'expo-router';
-import { Calendar as CalendarIcon, Clock, CreditCard, TrendingUp } from 'lucide-react-native';
+import {
+    Calendar as CalendarIcon,
+    ChevronLeft,
+    ChevronRight,
+    Clock,
+    CreditCard,
+    TrendingUp,
+} from 'lucide-react-native';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, Dimensions, ScrollView, StyleSheet, View } from 'react-native';
 import { Pressable } from '../../components/Pressable';
 import { Text } from '../../components/Text';
-import { Calendar } from 'react-native-calendars';
+import { Calendar, type DateData } from 'react-native-calendars';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import CalendarSkeleton from '../../components/skeletons/CalendarSkeleton';
 import { formatMoney, formatMoneyAnyCurrency, type CurrencyCode } from '../../constants/Currencies';
 import { useCurrency } from '../../context/CurrencyContext';
 import { Subscription } from '../../lib/subscriptionDetector';
@@ -25,6 +33,160 @@ import {
 
 const { width } = Dimensions.get('window');
 
+type MarkKind = 'payday' | 'intended' | 'goal' | 'subscription' | 'today' | 'default';
+type CalendarDayState = 'selected' | 'disabled' | 'inactive' | 'today' | '';
+
+const WEEKDAYS = [
+    { short: 'Sun', full: 'Sunday' },
+    { short: 'Mon', full: 'Monday' },
+    { short: 'Tue', full: 'Tuesday' },
+    { short: 'Wed', full: 'Wednesday' },
+    { short: 'Thu', full: 'Thursday' },
+    { short: 'Fri', full: 'Friday' },
+    { short: 'Sat', full: 'Saturday' },
+] as const;
+
+interface AccessibleCalendarHeaderProps {
+    month?: { toString: (format?: string) => string };
+    addMonth?: (amount: number) => void;
+    firstDay?: number;
+}
+
+function AccessibleCalendarHeader({
+    month,
+    addMonth,
+    firstDay = 0,
+}: AccessibleCalendarHeaderProps) {
+    const weekdayLabels = useMemo(() => {
+        const offset = ((firstDay % 7) + 7) % 7;
+        return [...WEEKDAYS.slice(offset), ...WEEKDAYS.slice(0, offset)];
+    }, [firstDay]);
+
+    return (
+        <View style={styles.calendarHeader}>
+            <View style={styles.calendarHeaderRow}>
+                <Pressable
+                    onPress={() => addMonth?.(-1)}
+                    disabled={!addMonth}
+                    accessibilityRole="button"
+                    accessibilityLabel="Previous month"
+                    accessibilityState={{ disabled: !addMonth }}
+                    style={({ pressed }) => [
+                        styles.calendarArrowButton,
+                        pressed && styles.calendarArrowPressed,
+                    ]}
+                    testID="calendar-previous-month"
+                >
+                    <ChevronLeft size={22} color="#10B981" strokeWidth={2.5} />
+                </Pressable>
+                <Text accessibilityRole="header" style={styles.calendarMonthTitle}>
+                    {month?.toString('MMMM yyyy') ?? ''}
+                </Text>
+                <Pressable
+                    onPress={() => addMonth?.(1)}
+                    disabled={!addMonth}
+                    accessibilityRole="button"
+                    accessibilityLabel="Next month"
+                    accessibilityState={{ disabled: !addMonth }}
+                    style={({ pressed }) => [
+                        styles.calendarArrowButton,
+                        pressed && styles.calendarArrowPressed,
+                    ]}
+                    testID="calendar-next-month"
+                >
+                    <ChevronRight size={22} color="#10B981" strokeWidth={2.5} />
+                </Pressable>
+            </View>
+            <View style={styles.calendarWeekdays} importantForAccessibility="yes">
+                {weekdayLabels.map((weekday) => (
+                    <Text
+                        key={weekday.full}
+                        style={styles.calendarWeekday}
+                        accessibilityLabel={weekday.full}
+                    >
+                        {weekday.short}
+                    </Text>
+                ))}
+            </View>
+        </View>
+    );
+}
+
+function describeMarkedDay(dateStr: string, kinds: MarkKind[]): string {
+    const d = parseLocalDate(dateStr);
+    const label = d.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
+    const unique = Array.from(new Set(kinds.filter((k) => k !== 'default')));
+    if (unique.length === 0) return label;
+    const parts = unique.map((kind) => {
+        switch (kind) {
+            case 'payday':
+                return 'payday';
+            case 'intended':
+                return 'intended payday';
+            case 'goal':
+                return 'goal deadline';
+            case 'subscription':
+                return 'subscription billing';
+            case 'today':
+                return 'today';
+            default:
+                return '';
+        }
+    }).filter(Boolean);
+    return `${label}, ${parts.join(', ')}`;
+}
+
+function AccessibleDay({
+    date,
+    state,
+    marking,
+    onPress,
+}: {
+    date?: DateData;
+    state?: CalendarDayState;
+    marking?: { _markKinds?: MarkKind[]; customStyles?: { container?: object; text?: object } };
+    onPress?: (date?: DateData) => void;
+}) {
+    if (!date) return null;
+    const disabled = state === 'disabled';
+    const isToday = state === 'today';
+    const kinds: MarkKind[] = [...(marking?._markKinds ?? [])];
+    if (isToday && !kinds.includes('today')) kinds.push('today');
+    if (kinds.length === 0) kinds.push('default');
+    const label = describeMarkedDay(date.dateString, kinds);
+    return (
+        <Pressable
+            onPress={() => onPress?.(date)}
+            disabled={disabled}
+            accessibilityRole="button"
+            accessibilityLabel={label}
+            accessibilityState={{ disabled, ...(isToday ? { selected: true } : {}) }}
+            style={({ pressed }) => [
+                styles.dayTouchTarget,
+                disabled && styles.dayTouchTargetDisabled,
+                pressed && !disabled && styles.dayTouchTargetPressed,
+            ]}
+        >
+            <View
+                style={[
+                    styles.dayMarker,
+                    marking?.customStyles?.container,
+                ]}
+            >
+                <Text
+                    style={[
+                        styles.dayCellText,
+                        marking?.customStyles?.text,
+                        disabled && styles.dayCellTextDisabled,
+                    ]}
+                >
+                    {date.day}
+                </Text>
+            </View>
+        </Pressable>
+    );
+}
+
 export default function PaydayCalendar() {
     const router = useRouter();
     const { currencyCode } = useCurrency();
@@ -35,12 +197,14 @@ export default function PaydayCalendar() {
     const [isIrregular, setIsIrregular] = useState(false);
     const [goals, setGoals] = useState<{ name: string; emoji: string; target_date: string; percentage: number; target_amount: number; current_amount: number }[]>([]);
     const [subscriptions, setSubscriptions] = useState<Subscription[]>([]);
+    const [profileLoading, setProfileLoading] = useState(true);
     const pulseAnim = useRef(new Animated.Value(1)).current;
 
     // Load profile data
     const loadProfile = useCallback(async () => {
-        const { data: { user } } = await supabase.auth.getUser();
-        if (!user) return;
+        try {
+            const { data: { user } } = await supabase.auth.getUser();
+            if (!user) return;
 
         const { data: profile } = await supabase
             .from('profiles')
@@ -86,6 +250,9 @@ export default function PaydayCalendar() {
 
         if (subsData) {
             setSubscriptions(subsData as Subscription[]);
+        }
+        } finally {
+            setProfileLoading(false);
         }
     }, []);
 
@@ -153,6 +320,7 @@ export default function PaydayCalendar() {
                 // Intended payday (gray ring)
                 if (intendedStr !== actualStr) {
                     marks[intendedStr] = {
+                        _markKinds: ['intended'],
                         customStyles: {
                             container: {
                                 borderWidth: 2,
@@ -169,6 +337,7 @@ export default function PaydayCalendar() {
 
                 // Actual payday (solid emerald)
                 marks[actualStr] = {
+                    _markKinds: ['payday'],
                     customStyles: {
                         container: {
                             backgroundColor: '#10B981',
@@ -188,6 +357,7 @@ export default function PaydayCalendar() {
         const todayStr = toDateString(now);
         if (!marks[todayStr]) {
             marks[todayStr] = {
+                _markKinds: ['today'],
                 customStyles: {
                     container: {
                         borderWidth: 1,
@@ -210,6 +380,7 @@ export default function PaydayCalendar() {
             // Don't overwrite payday markers, merge if needed
             if (!marks[goalDateStr]) {
                 marks[goalDateStr] = {
+                    _markKinds: ['goal'],
                     customStyles: {
                         container: {
                             backgroundColor: '#FBBF24',
@@ -225,6 +396,7 @@ export default function PaydayCalendar() {
                 // Add a gold border to existing markers
                 marks[goalDateStr] = {
                     ...marks[goalDateStr],
+                    _markKinds: [...(marks[goalDateStr]._markKinds ?? []), 'goal'],
                     customStyles: {
                         ...marks[goalDateStr].customStyles,
                         container: {
@@ -241,6 +413,7 @@ export default function PaydayCalendar() {
         const markBilling = (dateStr: string) => {
             if (!marks[dateStr]) {
                 marks[dateStr] = {
+                    _markKinds: ['subscription'],
                     customStyles: {
                         container: {
                             backgroundColor: '#F97316',
@@ -256,6 +429,7 @@ export default function PaydayCalendar() {
                 // Add an orange border to existing markers
                 marks[dateStr] = {
                     ...marks[dateStr],
+                    _markKinds: [...(marks[dateStr]._markKinds ?? []), 'subscription'],
                     customStyles: {
                         ...marks[dateStr].customStyles,
                         container: {
@@ -312,6 +486,9 @@ export default function PaydayCalendar() {
     return (
         <SafeAreaView style={styles.container} edges={['bottom']}>
             <ScrollView style={{ flex: 1 }}>
+                {profileLoading ? (
+                    <CalendarSkeleton testID="calendar-loading-skeleton" />
+                ) : (
                 <View style={styles.content}>
                     {/* Cashflow Hub entry point — minimal Pressable styled
                         like other in-tab entry buttons. Routes to /cashflow. */}
@@ -326,10 +503,14 @@ export default function PaydayCalendar() {
                     </Pressable>
 
                     {/* Calendar */}
-                    <View style={styles.calendarWrapper}>
+                    <View style={styles.calendarWrapper} accessibilityLabel="Payday calendar">
                         <Calendar
                             markingType="custom"
                             markedDates={markedDates}
+                            dayComponent={AccessibleDay as never}
+                            customHeader={AccessibleCalendarHeader}
+                            accessibilityElementsHidden={false}
+                            importantForAccessibility="yes"
                             theme={{
                                 backgroundColor: '#111827',
                                 calendarBackground: '#111827',
@@ -341,7 +522,6 @@ export default function PaydayCalendar() {
                                 textDayFontSize: 14,
                                 textDayFontWeight: '500',
                                 todayTextColor: '#10B981',
-                                arrowColor: '#10B981',
                             }}
                             style={{ backgroundColor: '#111827', width: width - 32 }}
                         />
@@ -520,6 +700,7 @@ export default function PaydayCalendar() {
                         </View>
                     )}
                 </View>
+                )}
             </ScrollView>
         </SafeAreaView >
     );
@@ -553,6 +734,7 @@ const styles = StyleSheet.create({
         paddingHorizontal: 16,
         marginTop: 12,
         marginBottom: 12,
+        minHeight: 44,
     },
     cashflowEntryText: {
         color: '#FFFFFF',
@@ -764,5 +946,72 @@ const styles = StyleSheet.create({
         color: '#888888',
         fontWeight: '400',
         fontFamily: 'Inter_400Regular',
+    },
+    calendarHeader: {
+        paddingHorizontal: 10,
+        paddingTop: 6,
+    },
+    calendarHeaderRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+    },
+    calendarArrowButton: {
+        width: 44,
+        height: 44,
+        alignItems: 'center',
+        justifyContent: 'center',
+        borderRadius: 22,
+    },
+    calendarArrowPressed: {
+        backgroundColor: 'rgba(16, 185, 129, 0.12)',
+    },
+    calendarMonthTitle: {
+        color: '#FFFFFF',
+        fontSize: 18,
+        fontWeight: '700',
+        fontFamily: 'Inter_700Bold',
+    },
+    calendarWeekdays: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        marginTop: 7,
+    },
+    calendarWeekday: {
+        flex: 1,
+        color: '#6B7280',
+        fontSize: 13,
+        fontFamily: 'Inter_500Medium',
+        textAlign: 'center',
+        marginTop: 2,
+        marginBottom: 7,
+    },
+    dayTouchTarget: {
+        width: 44,
+        height: 44,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    dayTouchTargetDisabled: {
+        opacity: 0.35,
+    },
+    dayTouchTargetPressed: {
+        opacity: 0.85,
+    },
+    dayMarker: {
+        width: 34,
+        height: 34,
+        alignItems: 'center',
+        justifyContent: 'center',
+        borderRadius: 17,
+    },
+    dayCellText: {
+        fontSize: 14,
+        color: '#FFFFFF',
+        fontFamily: 'Inter_500Medium',
+        fontWeight: '500',
+    },
+    dayCellTextDisabled: {
+        color: '#333333',
     },
 });
