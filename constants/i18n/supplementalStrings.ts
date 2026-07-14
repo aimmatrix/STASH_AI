@@ -32,7 +32,6 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Track a plan": "تتبّع خطة",
     "Try Split Bills": "جرّب تقسيم الفواتير",
     "Open Complaints": "افتح الشكاوى",
-    // Dashboard customization + Add money — added 2026-06-19
     "Customize dashboard": "تخصيص لوحة التحكم",
     "Show only what matters. Hide, reorder, or pin to the top.": "أظهر ما يهمّك فقط. أخفِ أو أعد الترتيب أو ثبّت في الأعلى.",
     "Reset layout": "إعادة ضبط التخطيط",
@@ -70,7 +69,6 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "End-of-month income, spend, and net savings summary.": "ملخّص نهاية الشهر للدخل والإنفاق وصافي الادّخار.",
     "Pay-cycle cashflow forecast so you can see what's coming before it hits.": "توقّع التدفق النقدي حسب دورة الراتب لترى ما هو قادم قبل حدوثه.",
     "Total wealth across every linked account, updated in real time.": "إجمالي الثروة عبر جميع الحسابات المرتبطة، يُحدَّث في الوقت الفعلي.",
-    // Referral loop — invite + reward copy (growth plan #6) — added 2026-06-14.
     "Save money together on Stash AI — invite a friend to a shared goal and you both get 14 days of Pro, free. 🤝": "وفّروا المال معًا على Stash AI — ادعُ صديقًا إلى هدف مشترك واحصلا معًا على 14 يومًا من Pro مجانًا. 🤝",
     "Invite a friend to Stash AI": "ادعُ صديقًا إلى Stash AI",
     "Set a username first": "اختر اسم مستخدم أولًا",
@@ -79,7 +77,6 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "You and a friend each get 14 days of Pro free when they join.": "تحصل أنت وصديقك على 14 يومًا من Pro مجانًا عند انضمامه.",
     "You've been invited 🎉": "لقد تلقّيت دعوة 🎉",
     "You're all set — Pro is active.": "أنت جاهز — Pro مفعّل.",
-    // New-install invite-code entry (onboarding) — added 2026-06-16.
     "Have an invite code?": "لديك رمز دعوة؟",
     "Invite code": "رمز الدعوة",
     "Checking…": "جارٍ التحقق…",
@@ -87,7 +84,6 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "That code isn't valid.": "هذا الرمز غير صالح.",
     "Your invite code (enter it when you sign up):": "رمز دعوتك (أدخله عند التسجيل):",
     "Join Stash AI and you'll both get 14 days of Pro, free.": "انضم إلى Stash AI وستحصلان معًا على 14 يومًا من Pro مجانًا.",
-    // Referral loop revival — clipboard capture + celebration UI — added 2026-07-02.
     "Were you invited?": "هل تمت دعوتك؟",
     "Got an invite code? Enter it to join their goal or split bill — or claim 14 days of Pro from a friend. No code? Just skip ahead.": "لديك رمز دعوة؟ أدخله للانضمام إلى هدفهم أو فاتورة مشتركة — أو للحصول على 14 يومًا من Pro من صديق. لا يوجد رمز؟ تابع بدون رمز.",
     "Enter invite code (optional)": "أدخل رمز الدعوة (اختياري)",
@@ -111,39 +107,30 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Goal smashed! 🎉": "تم تحقيق الهدف! 🎉",
     "Invite a friend to save towards a goal together — you'll both get 14 days of Pro, free.": "ادعُ صديقًا للادّخار نحو هدف معًا — وستحصلان معًا على 14 يومًا من Pro مجانًا.",
     "Not now": "ليس الآن",
-    // Free Solon call + celebratory caps (growth plan #7) — added 2026-06-14.
     "1 free Solon call — try it": "مكالمة سولون مجانية واحدة — جرّبها",
     "Start voice call with Solon": "ابدأ مكالمة صوتية مع سولون",
     "That's all 5 free chats for today — fresh batch in {time}.": "هذه كل دردشاتك المجانية الـ5 لليوم — دفعة جديدة خلال {time}.",
     "{n} of 5 free chats left today": "{n} من 5 دردشات مجانية متبقية اليوم",
-    // Onboarding aha — Atlas verdict CTA + chat seed (growth plan #2) — added 2026-06-14.
     "Ask Atlas about my plan": "اسأل Atlas عن خطتي",
     "I just set up my budget — what is the single smartest move to hit my goal faster?": "لقد أعددت ميزانيتي للتو — ما هي الخطوة الأذكى الوحيدة لتحقيق هدفي بسرعة أكبر؟",
     "Can I afford a £129 pair of trainers this weekend?": "هل يمكنني شراء حذاء رياضي بسعر 129 جنيهاً إسترلينياً نهاية هذا الأسبوع؟",
     "Sample": "عيّنة",
-    // Reworded daily push + ungated weekly check-in (growth plan #4) — added 2026-06-14.
     "🧠 Want today's money insight? Snap your bank app — Stash reads it in 30 seconds.": "🧠 تريد رؤية مالية لليوم؟ صوّر تطبيق بنكك — وسيقرأه Stash خلال 30 ثانية.",
     "📊 Your weekly money check-in is ready — see how this week went and plan the next.": "📊 مراجعتك المالية الأسبوعية جاهزة — اطّلع على أداء هذا الأسبوع وخطّط للأسبوع القادم.",
-    // Weekly push numeric body strings — added 2026-06-19.
     "📊 This week you spent {amount}.": "📊 أنفقتَ {amount} هذا الأسبوع.",
     "You're {amount} under budget. 🎯": "أنت أقل بـ{amount} من ميزانيتك. 🎯",
     "You're {amount} over budget.": "تجاوزتَ ميزانيتك بـ{amount}.",
     "You stashed {amount} this week. 💪": "وفّرتَ {amount} هذا الأسبوع. 💪",
     "Tap to see your full recap.": "اضغط لعرض ملخّصك الكامل.",
-    // App Store rating push (growth) — added 2026-06-16.
     "⭐ Enjoying Stash AI? Help us grow with a quick App Store rating — it takes 10 seconds.": "⭐ تستمتع باستخدام Stash AI؟ ساعِدنا على النمو بتقييم سريع على App Store — لا يستغرق سوى 10 ثوانٍ.",
-    // "Ask Atlas about this" aha CTA + seed question (growth plan #1) — added 2026-06-14.
     "Ask Atlas about this": "اسأل Atlas عن هذه",
     "Give me a quick read on my money — what stands out right now, and the one thing I should do about it?": "أعطني قراءة سريعة لأموالي — ما الأمر اللافت الآن، وما الخطوة الوحيدة التي ينبغي أن أتخذها؟",
-    // Weekly Budgets empty-state CTA — added 2026-06-12.
     "No budgets yet": "لا ميزانيات بعد",
     "Set a monthly limit per category — or let Stash build one from how you actually spend.": "حدّد حدًا شهريًا لكل فئة — أو دع Stash يبني ميزانية من طريقة إنفاقك الفعلية.",
     "Set up budget": "إعداد الميزانية",
-    // Category filter (activity feed + PDF export) — added 2026-06-12.
     "{amount} in {category} · last 30 days": "{amount} في {category} · آخر 30 يومًا",
     "All Categories": "كل الفئات",
     "All": "الكل",
-    // Feature tour (welcome / what's-new deck) — added 2026-06-12.
     "Quick tour": "جولة سريعة",
     "Saves you time": "يوفّر وقتك",
     "Better together": "أفضل معًا",
@@ -179,7 +166,6 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Open the Tax Helper": "افتح مساعد الضرائب",
     "Meet Solon": "تعرّف على سولون",
     "See your score": "اعرض نتيجتك",
-    // What's New 2.0.8 — added 2026-07-03.
     "In your language": "بلغتك",
     "Solon speaks your language": "سولون يتحدث لغتك",
     "Voice calls now handle money amounts, greetings and replies fully in your app language, with no dead air at the start of a call.": "تتعامل المكالمات الصوتية الآن مع مبالغ المال والتحيات والردود بلغة تطبيقك بالكامل، دون صمت مزعج في بداية المكالمة.",
@@ -800,7 +786,6 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Your safe-to-spend today is {amount}.": "المبلغ الآمن للإنفاق اليوم هو {amount}.",
     "Your share:": "حصتك:",
     "Your virtual finance coach. Ask me anything.": "مدرّبك المالي الافتراضي. اسألني أي شيء.",
-    // Share profile card (story share) — added 2026-06-12.
     "Share your profile": "شارك ملفك الشخصي",
     "Pick a style, then share it anywhere": "اختر أسلوبًا، ثم شاركه في أي مكان",
     "Share card": "شارك البطاقة",
@@ -820,17 +805,13 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "with": "مع",
     "Something went wrong": "حدث خطأ ما",
     "Couldn't create your card. Please try again.": "تعذّر إنشاء بطاقتك. يرجى المحاولة مجددًا.",
-    // Value-moment soft paywall + Day-2 trial push (growth plan #8/#9) — added 2026-06-15.
     "Want this every day?": "تريد هذا كل يوم؟",
     "Keep your personal AI money team in your pocket.": "احتفظ بفريقك المالي الذكي الشخصي في جيبك.",
     "⏰ 2 days left on your free trial. Your money health score of {score} is just the start — keep your AI money team with Stash Pro.": "⏰ يومان متبقيان على تجربتك المجانية. درجة صحتك المالية {score} مجرد البداية — احتفظ بفريقك المالي الذكي مع Stash Pro.",
     "⏰ 2 days left on your free trial. Don't lose your AI money team, unlimited Atlas, and Solon calls — keep them with Stash Pro.": "⏰ يومان متبقيان على تجربتك المجانية. لا تفقد فريقك المالي الذكي و Atlas غير المحدود ومكالمات سولون — احتفظ بها مع Stash Pro.",
-    // Logging streak reminder push — added 2026-06-19.
     "🔥 You're on a {days}-day logging streak — log something today to keep it alive.": "🔥 أنت في سلسلة تسجيل من {days} يومًا — سجّل شيئًا اليوم للحفاظ عليها.",
-    // Streak reminder settings toggle — added 2026-06-19.
     "Streak reminders": "تذكيرات السلسلة",
     "A nudge to keep your daily logging streak alive.": "تنبيه للحفاظ على سلسلة تسجيلاتك اليومية.",
-    // Affordability card (Feature A) — added 2026-06-21.
     "Green": "مريح",
     "Amber": "مقبول",
     "Red": "غير متاح",
@@ -846,12 +827,10 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Cheaper options": "خيارات أرخص",
     "Sponsored": "مموّل",
     "Add as planned expense": "أضف كمصروف مخطّط",
-    // Merchant savings nudge (Feature B) — added 2026-06-21.
     "SMART SWAP": "تبديل ذكي",
     "Dismiss": "تجاهل",
     "Not helpful": "غير مفيد",
     "Your average {category} trip is {symbol}{avgPricier} at {pricier} vs {symbol}{avgCheaper} at {cheaper}. Shopping more at {cheaper} could save about {symbol}{saving}/month — though there may be good reasons you prefer {pricier}.": "متوسط زيارتك لـ{category} هو {symbol}{avgPricier} في {pricier} مقابل {symbol}{avgCheaper} في {cheaper}. التسوّق أكثر من {cheaper} قد يوفّر لك حوالي {symbol}{saving}/شهر — رغم أنه قد تكون هناك أسباب وجيهة لتفضيلك {pricier}.",
-    // Receipt scan → split bill (Feature C) — added 2026-06-21.
     "Scan a receipt": "مسح الإيصال ضوئيًا",
     "Take a photo or choose from your library — we'll read the items and split them for you.": "التقط صورة أو اختر من مكتبتك — سنقرأ الأصناف ونقسّمها لك.",
     "Take a photo": "التقاط صورة",
@@ -904,7 +883,6 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Assign items to at least one person before creating the bill.": "عيّن الأصناف لشخص واحد على الأقل قبل إنشاء الفاتورة.",
     "Could not create bill": "تعذّر إنشاء الفاتورة",
     "unassigned — not included in the bill": "غير مُعيَّن — لم يُدرج في الفاتورة",
-    // Self-claim split-bill — scan/join/finalize UI — added 2026-06-21.
     "Accept": "قبول",
     "Add at least one item before you submit.": "أضِف عنصرًا واحدًا على الأقل قبل الإرسال.",
     "Add me & pick items": "أضِفني واختر العناصر",
@@ -963,7 +941,6 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "left": "متبقٍّ",
     "of items are unclaimed — they stay on you. Finalize anyway?": "من العناصر لم تتم المطالبة بها — وستبقى على حسابك. الإنهاء على أي حال؟",
     "· live": "· مباشر",
-    // Split-bill settle loop (P6) — added 2026-07-01.
     "Awaiting confirmation": "في انتظار التأكيد",
     "Add screenshot / change": "إضافة لقطة شاشة / تغيير",
     "Creditor didn't receive this — try again": "لم يستلم الدائن هذا — حاول مرة أخرى",
@@ -988,7 +965,6 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "I've paid": "لقد دفعت",
     "We'll mark this awaiting confirmation. The bill owner confirms when it lands.": "سنضع علامة في انتظار التأكيد. يؤكد صاحب الفاتورة عند وصول الدفع.",
     "Mark paid in cash": "وضع علامة مدفوع نقدًا",
-    // Money Personality (Phase 1) — added 2026-06-22
     "Your Money Personality": "شخصيتك المالية",
     "See how you really spend, what trips up your budget, and how it changes over time.": "اكتشف طريقة إنفاقك الحقيقية، وما الذي يعيق ميزانيتك، وكيف تتغيّر بمرور الوقت.",
     "Getting to know how you spend…": "نتعرّف على أسلوب إنفاقك…",
@@ -1009,12 +985,10 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Balanced Builder": "الباني المتوازن",
     "Comeback Saver": "المدّخر العائد",
     "Getting Started": "الشروع في البدء",
-    // Habit change alerts (Phase 2) — added 2026-06-22
     "Your habits are shifting": "عاداتك تتغير",
     "What's changed this month": "ما الذي تغيّر هذا الشهر",
     "Habit change alerts": "تنبيهات تغيير العادات",
     "A heads-up when your spending in a category jumps above your usual.": "إشعار عند ارتفاع إنفاقك في فئة ما فوق المعتاد.",
-    // AI Complaint Assistant (Feature D) — added 2026-06-22
     "Draft a complaint": "صياغة شكوى",
     "Draft my complaint": "صِغ شكواي",
     "General guidance, not legal advice.": "إرشادات عامة، وليست استشارة قانونية.",
@@ -1047,15 +1021,12 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "You can escalate in {days} days.": "يمكنك التصعيد خلال {days} يومًا.",
     "Describe what went wrong — we'll draft a formal complaint letter with your rights and escalation options.": "صِف ما حدث — سنصيغ رسالة شكوى رسمية مع حقوقك وخيارات التصعيد.",
     "That was your free complaint draft — upgrade for unlimited": "كانت تلك مسودة الشكوى المجانية — الترقية للحصول على عدد غير محدود",
-    // Budget rebalance (Phase 3) — added 2026-06-22
     "Rebalance your budget": "أعد توازن ميزانيتك",
     "Review & apply": "مراجعة وتطبيق",
     "Budget rebalance": "إعادة توازن الميزانية",
     "A proposed budget that fits your real spending while protecting your bills and goals.": "ميزانية مقترحة تتناسب مع إنفاقك الفعلي مع حماية فواتيرك وأهدافك.",
-    // Drift opt-out toggle (Phase 2) — added 2026-06-22
     "Spending habit changes": "تغيرات عادات الإنفاق",
     "A heads-up when your spending shifts from your usual": "تنبيه عندما يتغير إنفاقك عن المعتاد",
-    // Auto-save & Round-ups (Feature E) — added 2026-06-23
     "Auto-save & Round-ups": "الادخار التلقائي والتقريب",
     "Round up spare change into a pot and sweep money automatically on payday.": "قرّب الفكّة إلى وعاء وانقل الأموال تلقائيًا في يوم الراتب.",
     "Round-ups": "تقريب المبالغ",
@@ -1100,7 +1071,6 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Saved": "تم الحفظ",
     "Error": "خطأ",
     "This pot is locked until {date}. Withdraw anyway?": "هذا الوعاء مقفل حتى {date}. هل تريد السحب على أي حال؟",
-    // Money Profile rename + tiles (Phase 3) — added 2026-06-23
     "Money Profile": "الملف المالي",
     "Your money profile": "ملفك المالي",
     "Your Money Profile": "ملفك المالي",
@@ -1109,26 +1079,20 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Income · cash · transfers": "الدخل · النقد · التحويلات",
     "Pro feature": "ميزة Pro",
     "Tap to view": "اضغط للعرض",
-    // Insight action labels (Feature F: Aggregation-to-Action) — added 2026-06-23
-    // (Ask Atlas about this + Draft a complaint already exist above from growth plan #1)
     "Review subscriptions": "مراجعة الاشتراكات",
     "Set up auto-save": "إعداد الادخار التلقائي",
     "Open goals": "فتح الأهداف",
     "See spending": "عرض الإنفاق",
     "Open audit": "فتح التدقيق",
     "See subscription audit": "عرض تدقيق الاشتراكات",
-    // Sub-audit actions (Feature H-A) — added 2026-06-23
     "Help me cancel this": "ساعدني في إلغاء هذا",
     "Find a cheaper option": "ابحث لي عن خيار أرخص",
-    // BNPL tracking (Feature H-B) — added 2026-06-23
     "Buy Now, Pay Later": "اشترِ الآن وادفع لاحقًا",
     "BNPL provider (optional)": "مزوّد BNPL (اختياري)",
     "e.g. Klarna, Clearpay…": "مثلًا: كلارنا أو كليربي…",
-    // Debt-advice card (Feature H-C) — added 2026-06-23
     "Free support is available": "يتوفّر دعم مجاني",
     "Not financial advice. These are free, independent services.": "هذه ليست نصيحة مالية. هذه خدمات مستقلة ومجانية.",
     "Free money support": "دعم مالي مجاني",
-    // Compare / positioning screen (Feature G) — added 2026-06-23
     "Why STASH": "لماذا STASH",
     "How STASH compares": "مقارنة STASH بالمنافسين",
     "AI voice": "صوت الذكاء الاصطناعي",
@@ -1143,16 +1107,13 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Your AI money team — text + voice": "فريقك المالي بالذكاء الاصطناعي — نص وصوت",
     "STASH is read-only. We never move, hold, or have access to your money — we only help you understand it.": "STASH للقراءة فقط. نحن لا نحرّك أموالك ولا نحتفظ بها ولا نملك إمكانية الوصول إليها — نحن فقط نساعدك على فهمها.",
     "Student? Invite friends and you each get STASH Pro free — built for getting money-smart early.": "طالب؟ ادعُ أصدقاءك وستحصل أنت وكلٌّ منهم على STASH Pro مجانًا — صُمِّم لتعلّم إدارة المال مبكرًا.",
-    // Complaint email/copy fallbacks — added 2026-06-23
     "Could not open Mail": "تعذّر فتح البريد",
     "No email app is set up here. The complaint text has been copied — paste it into any email app.": "لا يوجد تطبيق بريد إلكتروني مُهيَّأ هنا. تم نسخ نص الشكوى — الصقه في أي تطبيق بريد.",
     "Copy failed": "فشل النسخ",
     "Could not copy. Please try again.": "تعذّر النسخ. يرجى المحاولة مرة أخرى.",
-    // Bills & Subscriptions unified screen — added 2026-06-23
     "Bills & Subscriptions": "الفواتير والاشتراكات",
     "Committed monthly": "الالتزامات الشهرية",
     "See all bills & subscriptions": "عرض كل الفواتير والاشتراكات",
-    // Solon dashboard call card + PMF survey — added 2026-06-29
     "A one-tap voice call with Solon to talk through a purchase before you buy.": "مكالمة صوتية بنقرة واحدة مع Solon لمناقشة عملية شراء قبل أن تشتري.",
     "Talk it through with your money coach before you buy": "ناقش الأمر مع مدرّبك المالي قبل أن تشتري",
     "Call": "اتصل",
@@ -1165,7 +1126,6 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "What's the main benefit you'd miss?": "ما الفائدة الرئيسية التي ستفتقدها؟",
     "Skip": "تخطّي",
     "Submit": "إرسال",
-    // Scan review + subscription reconcile, edit-transaction sheet, chat statuses, goals alerts, settle rails — added 2026-07-02 (P10 i18n sweep)
     "Edit transaction": "تعديل المعاملة",
     "Delete transaction": "حذف المعاملة",
     "Delete transaction?": "هل تريد حذف المعاملة؟",
@@ -1245,7 +1205,6 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Pay with Wise": "الدفع عبر Wise",
     "Pay with Cash App": "الدفع عبر Cash App",
     "Bank transfer": "تحويل بنكي",
-    // P10 gap-fill — scan errors + a11y template fragments (2026-07-02, batch 2)
     "Screenshot scanning requires Stash Pro.": "يتطلب مسح لقطات الشاشة Stash Pro.",
     "The AI is a bit busy right now — try again in a minute.": "الذكاء الاصطناعي مشغول قليلًا الآن — حاول مرة أخرى خلال دقيقة.",
     "Session expired — please sign out and back in.": "انتهت الجلسة — يرجى تسجيل الخروج ثم الدخول مرة أخرى.",
@@ -1306,7 +1265,6 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Open": "فتح",
     "transactions": "معاملات",
     "to goal": "إلى الهدف",
-    // Multi-currency payment methods + bank linking — added 2026-07-08.
     "Currency (optional)": "العملة (اختياري)",
     "Bank's country": "بلد البنك",
     "UK": "المملكة المتحدة",
@@ -1335,6 +1293,168 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Select Austria": "اختر النمسا",
     "Select Finland": "اختر فنلندا",
     "Select Lithuania": "اختر ليتوانيا",
+    "Did you know?": "هل تعلم؟",
+    "You can edit your dashboard — remove or rearrange widgets to make it yours.": "يمكنك تعديل لوحة التحكم الخاصة بك — احذف الأدوات أو أعد ترتيبها لتناسبك.",
+    "Try it": "جرّبها",
+    "Remove widget": "إزالة الأداة",
+    "Add widgets": "إضافة أدوات",
+    "(You)": "(أنت)",
+    ", and covers your bills": "، ويغطي فواتيرك",
+    ", your plan is ready": "، خطتك جاهزة",
+    ". Updates automatically as you spend.": ". يتحدّث تلقائيًا مع إنفاقك.",
+    "/ payment": "/ الدفعة",
+    "/mo for savings & goals": "/شهريًا للادخار والأهداف",
+    "/w": "/أسبوع",
+    "/wk": "/أسبوع",
+    "1y": "1 سنة",
+    "30d": "30 يوم",
+    "90d": "90 يوم",
+    "APR:": "الفائدة السنوية:",
+    "Add a method": "إضافة وسيلة دفع",
+    "Add to": "أضف إلى",
+    "Add your income to unlock": "أضف دخلك لإلغاء القفل",
+    "Ahead of pace — ease off to stay on track": "متقدّم عن الوتيرة — خفّف قليلاً للبقاء على المسار الصحيح",
+    "Analysing Financial Data…": "جارٍ تحليل البيانات المالية…",
+    "Approve all": "الموافقة على الكل",
+    "Approve all (": "الموافقة على الكل (",
+    "Approve all?": "الموافقة على الكل؟",
+    "Attach": "إرفاق",
+    "Attachment": "مرفق",
+    "Based on": "بناءً على",
+    "Choose a new password for your account": "اختر كلمة مرور جديدة لحسابك",
+    "Coming soon.": "قريبًا.",
+    "Connect a bank (Enable Banking · beta)": "ربط حساب بنكي (Enable Banking · تجريبي)",
+    "Could not approve": "تعذّرت الموافقة",
+    "Could not confirm": "تعذّر التأكيد",
+    "Could not ignore": "تعذّر التجاهل",
+    "Could not reject": "تعذّر الرفض",
+    "Could not remove": "تعذّرت الإزالة",
+    "Could not save complaint.": "تعذّر حفظ الشكوى.",
+    "Could not update status.": "تعذّر تحديث الحالة.",
+    "Couldn't load banks": "تعذّر تحميل البنوك",
+    "Creator": "المنشئ",
+    "Debt free": "بلا ديون",
+    "Delete goal": "حذف الهدف",
+    "Delete manual account": "حذف الحساب اليدوي",
+    "Did you mean": "هل تقصد",
+    "Didn't get it? Resend code": "لم يصلك؟ أعد إرسال الرمز",
+    "Due": "مستحق",
+    "EXAMPLE": "مثال",
+    "Enter code": "أدخل الرمز",
+    "Enter the number of installments for this Buy Now, Pay Later plan.": "أدخل عدد الأقساط لخطة الشراء الآن والدفع لاحقًا هذه.",
+    "Enter your username for this app.": "أدخل اسم المستخدم الخاص بك لهذا التطبيق.",
+    "FINANCIAL HEALTH · LAST 30 DAYS": "الصحة المالية · آخر 30 يومًا",
+    "FOUNDER": "مؤسّس",
+    "Finding leaks, scoring your month": "نبحث عن التسريبات، ونقيّم شهرك",
+    "Free to join — we&apos;ll notify you when it&apos;s ready": "مجاني للانضمام — سنُعلمك عندما يصبح جاهزًا",
+    "Free, independent services if money feels tight. Not financial advice.": "خدمات مجانية ومستقلة إن شعرت بضغط مالي. هذه ليست استشارة مالية.",
+    "Goal reached!": "تم تحقيق الهدف!",
+    "Good money habits cost effort, so your brain resists them. Stash leans on three nudges from behavioural science — here's each one, and where it's showing up for you.": "العادات المالية الجيدة تتطلب جهدًا، لذا يقاوم دماغك تبنّيها. يعتمد Stash على ثلاث حيل مستوحاة من علم السلوك — إليك كل واحدة منها، وأين تظهر في حالتك.",
+    "How Stash keeps you on track": "كيف يبقيك Stash على المسار الصحيح",
+    "How many payments?": "كم عدد الدفعات؟",
+    "How people pay you": "كيف يدفع لك الآخرون",
+    "I just got paid": "لقد استلمت راتبي للتو",
+    "Ignore all": "تجاهل الكل",
+    "Ignore all (": "تجاهل الكل (",
+    "Ignore all?": "تجاهل الكل؟",
+    "Invite to join — tap": "ادعُ للانضمام — اضغط",
+    "Keep logging your spending and I'll sharpen this — your archetype, what trips up your budget, and where you can win. Come back in a week or two.": "استمر في تسجيل إنفاقك وسأُحسّن هذا — نمطك الشخصي، وما يعرقل ميزانيتك، وأين يمكنك أن تربح. عُد بعد أسبوع أو أسبوعين.",
+    "Keeps": "يخصص",
+    "Klarna, Clearpay, Paidy, etc.": "Klarna وClearpay وPaidy وغيرها.",
+    "Label (optional)": "التسمية (اختياري)",
+    "Last 30 days:": "آخر 30 يومًا:",
+    "Leaks found": "تسريبات مكتشفة",
+    "Leave goal": "مغادرة الهدف",
+    "Letter": "الخطاب",
+    "Loading banks in": "جارٍ تحميل البنوك في",
+    "Loading upgrade options…": "جارٍ تحميل خيارات الترقية…",
+    "Log it in seconds — straight to your wallet or bank": "سجّله خلال ثوانٍ — مباشرة إلى محفظتك أو حسابك البنكي",
+    "MAX": "الحد الأقصى",
+    "Mark paid": "وضع علامة مدفوع",
+    "Members": "الأعضاء",
+    "Missing handle": "الاسم مفقود",
+    "Month to month": "شهرًا بشهر",
+    "Monthly budget to spend": "الميزانية الشهرية للإنفاق",
+    "New Password": "كلمة مرور جديدة",
+    "Nice to meet you,": "سعدت بلقائك،",
+    "No Enable Banking coverage for": "لا توجد تغطية عبر Enable Banking لـ",
+    "No banks found": "لم يتم العثور على بنوك",
+    "No subscriptions tracked yet.": "لا توجد اشتراكات متتبَّعة بعد.",
+    "No transactions synced yet": "لم تتم مزامنة أي معاملات بعد",
+    "No transactions yet": "لا توجد معاملات بعد",
+    "On track for the week": "على المسار الصحيح لهذا الأسبوع",
+    "Over limit": "تجاوز الحد",
+    "Over your weekly budget": "تجاوزت ميزانيتك الأسبوعية",
+    "Overdrawn": "مسحوب على المكشوف",
+    "Please wait": "يرجى الانتظار",
+    "Recent activity": "النشاط الأخير",
+    "Refresh": "تحديث",
+    "Remove this method?": "إزالة وسيلة الدفع هذه؟",
+    "Request a New Link": "طلب رابط جديد",
+    "Restoring…": "جارٍ الاستعادة…",
+    "Salary received": "تم استلام الراتب",
+    "Save method": "حفظ وسيلة الدفع",
+    "Save the ways your friends can pay you back. We never move money — these just pre-fill the right app when someone settles a split bill.": "احفظ الطرق التي يمكن لأصدقائك الدفع لك من خلالها. نحن لا نحرّك أي أموال أبدًا — هذه البيانات تُستخدم فقط لتعبئة التطبيق الصحيح تلقائيًا عندما يسوّي أحدهم فاتورة مقسّمة.",
+    "Save your PayPal, Monzo, Revolut, Wise, Cash App or bank details so split-bill friends can settle up in one tap.": "احفظ بيانات PayPal أو Monzo أو Revolut أو Wise أو Cash App أو حسابك البنكي حتى يتمكّن أصدقاؤك في الفاتورة المقسّمة من التسوية بنقرة واحدة.",
+    "Scan": "مسح ضوئي",
+    "Scan instead": "امسح ضوئيًا بدلاً من ذلك",
+    "Send Reset Code": "إرسال رمز إعادة التعيين",
+    "Simulating your future…": "جارٍ محاكاة مستقبلك…",
+    "Snap a receipt or bank statement — we'll log it for you": "التقط صورة لإيصال أو كشف حساب بنكي — وسنسجّله نيابة عنك",
+    "Source (optional)": "المصدر (اختياري)",
+    "Spend": "الإنفاق",
+    "Strategic Audit": "التدقيق الاستراتيجي",
+    "Subject": "الموضوع",
+    "Temporarily unavailable": "غير متاح مؤقتًا",
+    "That payment could not be recorded. Please try again.": "تعذّر تسجيل هذه الدفعة. يرجى المحاولة مرة أخرى.",
+    "This reset link is invalid or has expired.": "رابط إعادة التعيين هذا غير صالح أو منتهي الصلاحية.",
+    "Three buckets, one calm overview.": "ثلاث فئات إنفاق في نظرة واحدة هادئة.",
+    "To edit or remove a subscription, tap the Subscriptions card on the dashboard.": "لتعديل اشتراك أو إزالته، اضغط على بطاقة الاشتراكات في لوحة التحكم.",
+    "Transaction": "معاملة",
+    "Uncategorized": "غير مصنّف",
+    "Up to": "حتى",
+    "Update Password": "تحديث كلمة المرور",
+    "Upgrade unavailable": "الترقية غير متاحة",
+    "Uploading…": "جارٍ الرفع…",
+    "Verify Code": "التحقق من الرمز",
+    "Verifying your reset link…": "جارٍ التحقق من رابط إعادة التعيين…",
+    "View proof": "عرض الإثبات",
+    "Watch": "مراقبة",
+    "Wrong email? Change it": "بريد إلكتروني خاطئ؟ غيّره",
+    "YOU, NOW": "أنت الآن",
+    "You can now sign in with it.": "يمكنك الآن تسجيل الدخول باستخدامها.",
+    "You'll be taken to the split bill right after setup 🧾": "ستُنقل إلى الفاتورة المقسّمة مباشرة بعد الإعداد 🧾",
+    "You'll join": "ستنضم إلى",
+    "Your financial health for the last 30 days.": "صحتك المالية لآخر 30 يومًا.",
+    "Your password has been updated.": "تم تحديث كلمة مرورك.",
+    "Your pay has landed in your account. Start the month strong.": "وصل راتبك إلى حسابك. ابدأ الشهر بقوة.",
+    "Your pay is on the way today. Review your budget and plan the month.": "راتبك في الطريق اليوم. راجع ميزانيتك وخطّط لشهرك.",
+    "Your plan is live": "خطتك جاهزة الآن",
+    "Your plan is live,": "خطتك جاهزة الآن،",
+    "added": "أُضيف",
+    "added to your Safe-to-Spend": "أُضيف إلى مبلغك الآمن للإنفاق",
+    "day left": "يوم متبقٍ",
+    "days left": "أيام متبقية",
+    "e.g. Full refund, account correction…": "مثال: استرداد كامل، تصحيح الحساب…",
+    "e.g. Netflix, Barclays…": "مثال: Netflix، Barclays…",
+    "e.g. UK current account": "مثال: حساب جارٍ بريطاني",
+    "of 100": "من 100",
+    "optional": "اختياري",
+    "over": "زيادة",
+    "price": "السعر",
+    "qty": "الكمية",
+    "right after setup 🎯": "مباشرة بعد الإعداد 🎯",
+    "selected": "محدد",
+    "the goal": "الهدف",
+    "to Savings": "إلى الادخار",
+    "tx": "معاملة",
+    "username": "اسم المستخدم",
+    "yet. Try another country.": "بعد. جرّب دولة أخرى.",
+    "— AI voice · Complaint help · Affordability engine.": "— صوت بالذكاء الاصطناعي · مساعدة في الشكاوى · محرك القدرة الشرائية.",
+    "✓ Copied": "✓ تم النسخ",
+    "✦ WELCOME OFFER": "✦ عرض الترحيب",
+    "💰 Savings (set aside)": "💰 الادخار (المخصص جانبًا)",
+    "🔒 Read-only access via Enable Banking (PSD2). We never see your bank password.": "🔒 وصول للقراءة فقط عبر Enable Banking (PSD2). نحن لا نرى كلمة مرور حسابك البنكي أبدًا."
   },
   "de": {
     "supermarket": "Supermarkt",
@@ -1360,7 +1480,6 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Track a plan": "Plan verfolgen",
     "Try Split Bills": "Split Bills ausprobieren",
     "Open Complaints": "Beschwerden öffnen",
-    // Dashboard customization + Add money — added 2026-06-19
     "Customize dashboard": "Dashboard anpassen",
     "Show only what matters. Hide, reorder, or pin to the top.": "Zeige nur, was zählt. Ausblenden, neu anordnen oder oben anheften.",
     "Reset layout": "Layout zurücksetzen",
@@ -1398,7 +1517,6 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "End-of-month income, spend, and net savings summary.": "Monatsende-Übersicht über Einnahmen, Ausgaben und Nettoersparnis.",
     "Pay-cycle cashflow forecast so you can see what's coming before it hits.": "Cashflow-Prognose pro Gehaltszyklus, damit du siehst, was ansteht, bevor es kommt.",
     "Total wealth across every linked account, updated in real time.": "Gesamtvermögen über alle verknüpften Konten, in Echtzeit aktualisiert.",
-    // Referral loop — invite + reward copy (growth plan #6) — added 2026-06-14.
     "Save money together on Stash AI — invite a friend to a shared goal and you both get 14 days of Pro, free. 🤝": "Spart gemeinsam auf Stash AI — lade eine Freundin oder einen Freund zu einem gemeinsamen Ziel ein und ihr bekommt beide 14 Tage Pro gratis. 🤝",
     "Invite a friend to Stash AI": "Lade einen Freund zu Stash AI ein",
     "Set a username first": "Lege zuerst einen Benutzernamen fest",
@@ -1407,7 +1525,6 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "You and a friend each get 14 days of Pro free when they join.": "Du und ein Freund bekommt jeweils 14 Tage Pro gratis, wenn er beitritt.",
     "You've been invited 🎉": "Du wurdest eingeladen 🎉",
     "You're all set — Pro is active.": "Alles erledigt — Pro ist aktiv.",
-    // New-install invite-code entry (onboarding) — added 2026-06-16.
     "Have an invite code?": "Hast du einen Einladungscode?",
     "Invite code": "Einladungscode",
     "Checking…": "Wird geprüft…",
@@ -1415,7 +1532,6 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "That code isn't valid.": "Dieser Code ist ungültig.",
     "Your invite code (enter it when you sign up):": "Dein Einladungscode (gib ihn bei der Anmeldung ein):",
     "Join Stash AI and you'll both get 14 days of Pro, free.": "Tritt Stash AI bei und ihr bekommt beide 14 Tage Pro gratis.",
-    // Referral loop revival — clipboard capture + celebration UI — added 2026-07-02.
     "Were you invited?": "Wurdest du eingeladen?",
     "Got an invite code? Enter it to join their goal or split bill — or claim 14 days of Pro from a friend. No code? Just skip ahead.": "Hast du einen Einladungscode? Gib ihn ein, um einem Ziel oder einer geteilten Rechnung beizutreten — oder 14 Tage Pro von einem Freund zu erhalten. Kein Code? Einfach überspringen.",
     "Enter invite code (optional)": "Einladungscode eingeben (optional)",
@@ -1439,39 +1555,30 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Goal smashed! 🎉": "Ziel erreicht! 🎉",
     "Invite a friend to save towards a goal together — you'll both get 14 days of Pro, free.": "Lade einen Freund ein, gemeinsam auf ein Ziel zu sparen — ihr bekommt beide 14 Tage Pro gratis.",
     "Not now": "Jetzt nicht",
-    // Free Solon call + celebratory caps (growth plan #7) — added 2026-06-14.
     "1 free Solon call — try it": "1 kostenloser Solon-Anruf — probier ihn aus",
     "Start voice call with Solon": "Sprachanruf mit Solon starten",
     "That's all 5 free chats for today — fresh batch in {time}.": "Das waren alle 5 kostenlosen Chats für heute — Nachschub in {time}.",
     "{n} of 5 free chats left today": "Noch {n} von 5 kostenlosen Chats heute",
-    // Onboarding aha — Atlas verdict CTA + chat seed (growth plan #2) — added 2026-06-14.
     "Ask Atlas about my plan": "Frag Atlas zu meinem Plan",
     "I just set up my budget — what is the single smartest move to hit my goal faster?": "Ich habe gerade mein Budget erstellt — was ist der eine klügste Schritt, um mein Ziel schneller zu erreichen?",
     "Can I afford a £129 pair of trainers this weekend?": "Kann ich mir dieses Wochenende ein Paar Sneaker für 129 £ leisten?",
     "Sample": "Beispiel",
-    // Reworded daily push + ungated weekly check-in (growth plan #4) — added 2026-06-14.
     "🧠 Want today's money insight? Snap your bank app — Stash reads it in 30 seconds.": "🧠 Willst du den heutigen Geld-Einblick? Mach ein Foto deiner Banking-App — Stash liest es in 30 Sekunden.",
     "📊 Your weekly money check-in is ready — see how this week went and plan the next.": "📊 Dein wöchentlicher Geld-Check ist da — sieh, wie diese Woche lief, und plane die nächste.",
-    // Weekly push numeric body strings — added 2026-06-19.
     "📊 This week you spent {amount}.": "📊 Diese Woche hast du {amount} ausgegeben.",
     "You're {amount} under budget. 🎯": "Du liegst {amount} unter deinem Budget. 🎯",
     "You're {amount} over budget.": "Du hast dein Budget um {amount} überschritten.",
     "You stashed {amount} this week. 💪": "Du hast diese Woche {amount} zurückgelegt. 💪",
     "Tap to see your full recap.": "Tippe, um deine vollständige Zusammenfassung zu sehen.",
-    // App Store rating push (growth) — added 2026-06-16.
     "⭐ Enjoying Stash AI? Help us grow with a quick App Store rating — it takes 10 seconds.": "⭐ Gefällt dir Stash AI? Hilf uns mit einer kurzen App-Store-Bewertung zu wachsen — dauert nur 10 Sekunden.",
-    // "Ask Atlas about this" aha CTA + seed question (growth plan #1) — added 2026-06-14.
     "Ask Atlas about this": "Frag Atlas dazu",
     "Give me a quick read on my money — what stands out right now, and the one thing I should do about it?": "Gib mir eine kurze Einschätzung meiner Finanzen — was sticht gerade heraus, und was ist die eine Sache, die ich tun sollte?",
-    // Weekly Budgets empty-state CTA — added 2026-06-12.
     "No budgets yet": "Noch keine Budgets",
     "Set a monthly limit per category — or let Stash build one from how you actually spend.": "Lege ein monatliches Limit pro Kategorie fest — oder lass Stash eines aus deinem tatsächlichen Ausgabeverhalten erstellen.",
     "Set up budget": "Budget einrichten",
-    // Category filter (activity feed + PDF export) — added 2026-06-12.
     "{amount} in {category} · last 30 days": "{amount} in {category} · letzte 30 Tage",
     "All Categories": "Alle Kategorien",
     "All": "Alle",
-    // Feature tour (welcome / what's-new deck) — added 2026-06-12.
     "Quick tour": "Kurze Tour",
     "Saves you time": "Spart dir Zeit",
     "Better together": "Besser zusammen",
@@ -1507,7 +1614,6 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Open the Tax Helper": "Steuer-Helfer öffnen",
     "Meet Solon": "Lern Solon kennen",
     "See your score": "Score ansehen",
-    // What's New 2.0.8 — added 2026-07-03.
     "In your language": "In deiner Sprache",
     "Solon speaks your language": "Solon spricht deine Sprache",
     "Voice calls now handle money amounts, greetings and replies fully in your app language, with no dead air at the start of a call.": "Sprachanrufe verarbeiten Geldbeträge, Begrüßungen und Antworten jetzt vollständig in deiner App-Sprache — ohne peinliche Stille am Anfang.",
@@ -2122,7 +2228,6 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Your safe-to-spend today is {amount}.": "Dein sicher verfügbarer Betrag heute ist {amount}.",
     "Your share:": "Dein Anteil:",
     "Your virtual finance coach. Ask me anything.": "Dein virtueller Finanzcoach. Frag mich alles.",
-    // Share profile card (story share) — added 2026-06-12.
     "Share your profile": "Profil teilen",
     "Pick a style, then share it anywhere": "Wähle einen Stil und teile ihn überall",
     "Share card": "Karte teilen",
@@ -2142,17 +2247,13 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "with": "mit",
     "Something went wrong": "Etwas ist schiefgelaufen",
     "Couldn't create your card. Please try again.": "Deine Karte konnte nicht erstellt werden. Bitte versuche es erneut.",
-    // Value-moment soft paywall + Day-2 trial push (growth plan #8/#9) — added 2026-06-15.
     "Want this every day?": "Willst du das jeden Tag?",
     "Keep your personal AI money team in your pocket.": "Behalte dein persönliches KI-Geldteam in der Tasche.",
     "⏰ 2 days left on your free trial. Your money health score of {score} is just the start — keep your AI money team with Stash Pro.": "⏰ Noch 2 Tage in deiner kostenlosen Testphase. Dein Finanz-Gesundheitswert von {score} ist erst der Anfang — behalte dein KI-Geldteam mit Stash Pro.",
     "⏰ 2 days left on your free trial. Don't lose your AI money team, unlimited Atlas, and Solon calls — keep them with Stash Pro.": "⏰ Noch 2 Tage in deiner kostenlosen Testphase. Verliere nicht dein KI-Geldteam, unbegrenztes Atlas und Solon-Anrufe — behalte sie mit Stash Pro.",
-    // Logging streak reminder push — added 2026-06-19.
     "🔥 You're on a {days}-day logging streak — log something today to keep it alive.": "🔥 Du hast eine {days}-tägige Protokoll-Serie — protokolliere heute etwas, um sie am Leben zu erhalten.",
-    // Streak reminder settings toggle — added 2026-06-19.
     "Streak reminders": "Serien-Erinnerungen",
     "A nudge to keep your daily logging streak alive.": "Ein Hinweis, um deine tägliche Protokoll-Serie am Leben zu erhalten.",
-    // Affordability card (Feature A) — added 2026-06-21.
     "Green": "Entspannt",
     "Amber": "Knapp",
     "Red": "Zu viel",
@@ -2168,12 +2269,10 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Cheaper options": "Günstigere Alternativen",
     "Sponsored": "Gesponsert",
     "Add as planned expense": "Als geplante Ausgabe hinzufügen",
-    // Merchant savings nudge (Feature B) — added 2026-06-21.
     "SMART SWAP": "Cleverer Wechsel",
     "Dismiss": "Schließen",
     "Not helpful": "Nicht hilfreich",
     "Your average {category} trip is {symbol}{avgPricier} at {pricier} vs {symbol}{avgCheaper} at {cheaper}. Shopping more at {cheaper} could save about {symbol}{saving}/month — though there may be good reasons you prefer {pricier}.": "Dein durchschnittlicher {category}-Einkauf kostet {symbol}{avgPricier} bei {pricier} vs. {symbol}{avgCheaper} bei {cheaper}. Häufiger bei {cheaper} einzukaufen könnte dir ca. {symbol}{saving}/Monat sparen — auch wenn du gute Gründe haben magst, {pricier} zu bevorzugen.",
-    // Receipt scan → split bill (Feature C) — added 2026-06-21.
     "Scan a receipt": "Kassenbon scannen",
     "Take a photo or choose from your library — we'll read the items and split them for you.": "Mach ein Foto oder wähle eines aus deiner Bibliothek — wir lesen die Artikel und teilen sie für dich auf.",
     "Take a photo": "Foto aufnehmen",
@@ -2226,7 +2325,6 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Assign items to at least one person before creating the bill.": "Weise Artikel mindestens einer Person zu, bevor du die Rechnung erstellst.",
     "Could not create bill": "Rechnung konnte nicht erstellt werden",
     "unassigned — not included in the bill": "nicht zugewiesen — nicht in der Rechnung enthalten",
-    // Self-claim split-bill — scan/join/finalize UI — added 2026-06-21.
     "Accept": "Annehmen",
     "Add at least one item before you submit.": "Füge mindestens einen Posten hinzu, bevor du absendest.",
     "Add me & pick items": "Mich hinzufügen & Posten wählen",
@@ -2285,7 +2383,6 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "left": "übrig",
     "of items are unclaimed — they stay on you. Finalize anyway?": "der Posten sind nicht beansprucht — sie bleiben bei dir. Trotzdem abschließen?",
     "· live": "· live",
-    // Split-bill settle loop (P6) — added 2026-07-01.
     "Awaiting confirmation": "Warten auf Bestätigung",
     "Add screenshot / change": "Screenshot hinzufügen / ändern",
     "Creditor didn't receive this — try again": "Gläubiger hat dies nicht erhalten — erneut versuchen",
@@ -2310,7 +2407,6 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "I've paid": "Ich habe bezahlt",
     "We'll mark this awaiting confirmation. The bill owner confirms when it lands.": "Wir markieren dies als ausstehend. Der Rechnungsersteller bestätigt bei Eingang.",
     "Mark paid in cash": "Als bar bezahlt markieren",
-    // Money Personality (Phase 1) — added 2026-06-22
     "Your Money Personality": "Deine Geldpersönlichkeit",
     "See how you really spend, what trips up your budget, and how it changes over time.": "Sieh, wie du wirklich ausgibst, was dein Budget sabotiert und wie es sich mit der Zeit verändert.",
     "Getting to know how you spend…": "Wir lernen dein Ausgabeverhalten kennen…",
@@ -2331,12 +2427,10 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Balanced Builder": "Ausgeglichener Aufbauer",
     "Comeback Saver": "Comeback-Sparer",
     "Getting Started": "Erste Schritte",
-    // Habit change alerts (Phase 2) — added 2026-06-22
     "Your habits are shifting": "Deine Gewohnheiten verändern sich",
     "What's changed this month": "Was sich diesen Monat verändert hat",
     "Habit change alerts": "Gewohnheitsänderungs-Benachrichtigungen",
     "A heads-up when your spending in a category jumps above your usual.": "Eine Benachrichtigung, wenn deine Ausgaben in einer Kategorie über das Übliche steigen.",
-    // AI Complaint Assistant (Feature D) — added 2026-06-22
     "Draft a complaint": "Beschwerde verfassen",
     "Draft my complaint": "Meine Beschwerde verfassen",
     "General guidance, not legal advice.": "Allgemeine Hinweise, keine Rechtsberatung.",
@@ -2369,15 +2463,12 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "You can escalate in {days} days.": "Du kannst in {days} Tagen eskalieren.",
     "Describe what went wrong — we'll draft a formal complaint letter with your rights and escalation options.": "Beschreibe, was schiefgelaufen ist — wir verfassen ein formelles Beschwerdeschreiben mit deinen Rechten und Eskalationsmöglichkeiten.",
     "That was your free complaint draft — upgrade for unlimited": "Das war dein kostenloser Beschwerdeentwurf — für unbegrenzte Nutzung upgraden",
-    // Budget rebalance (Phase 3) — added 2026-06-22
     "Rebalance your budget": "Dein Budget neu ausbalancieren",
     "Review & apply": "Prüfen & anwenden",
     "Budget rebalance": "Budget-Neuausrichtung",
     "A proposed budget that fits your real spending while protecting your bills and goals.": "Ein vorgeschlagenes Budget, das zu deinen tatsächlichen Ausgaben passt und dabei deine Rechnungen und Ziele schützt.",
-    // Drift opt-out toggle (Phase 2) — added 2026-06-22
     "Spending habit changes": "Änderungen deiner Ausgabengewohnheiten",
     "A heads-up when your spending shifts from your usual": "Eine Benachrichtigung, wenn sich deine Ausgaben von deinem Gewohnten unterscheiden",
-    // Auto-save & Round-ups (Feature E) — added 2026-06-23
     "Auto-save & Round-ups": "Auto-Sparen & Aufrunden",
     "Round up spare change into a pot and sweep money automatically on payday.": "Runde Wechselgeld in ein Topf auf und überweise Geld automatisch am Zahltag.",
     "Round-ups": "Aufrunden",
@@ -2422,7 +2513,6 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Saved": "Gespeichert",
     "Error": "Fehler",
     "This pot is locked until {date}. Withdraw anyway?": "Dieser Topf ist bis {date} gesperrt. Trotzdem abheben?",
-    // Money Profile rename + tiles (Phase 3) — added 2026-06-23
     "Money Profile": "Geldprofil",
     "Your money profile": "Dein Geldprofil",
     "Your Money Profile": "Dein Geldprofil",
@@ -2431,26 +2521,20 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Income · cash · transfers": "Einkommen · Bargeld · Überweisungen",
     "Pro feature": "Pro-Funktion",
     "Tap to view": "Zum Ansehen tippen",
-    // Insight action labels (Feature F: Aggregation-to-Action) — added 2026-06-23
-    // (Ask Atlas about this + Draft a complaint already exist above from growth plan #1)
     "Review subscriptions": "Abonnements prüfen",
     "Set up auto-save": "Automatisches Sparen einrichten",
     "Open goals": "Ziele öffnen",
     "See spending": "Ausgaben anzeigen",
     "Open audit": "Audit öffnen",
     "See subscription audit": "Abonnement-Audit anzeigen",
-    // Sub-audit actions (Feature H-A) — added 2026-06-23
     "Help me cancel this": "Hilf mir, dies zu kündigen",
     "Find a cheaper option": "Finde mir eine günstigere Alternative",
-    // BNPL tracking (Feature H-B) — added 2026-06-23
     "Buy Now, Pay Later": "Jetzt kaufen, später bezahlen",
     "BNPL provider (optional)": "BNPL-Anbieter (optional)",
     "e.g. Klarna, Clearpay…": "z. B. Klarna, Clearpay…",
-    // Debt-advice card (Feature H-C) — added 2026-06-23
     "Free support is available": "Kostenlose Unterstützung verfügbar",
     "Not financial advice. These are free, independent services.": "Keine Finanzberatung. Dies sind kostenlose, unabhängige Dienste.",
     "Free money support": "Kostenlose Finanzhilfe",
-    // Compare / positioning screen (Feature G) — added 2026-06-23
     "Why STASH": "Warum STASH",
     "How STASH compares": "So schneidet STASH ab",
     "AI voice": "KI-Stimme",
@@ -2465,16 +2549,13 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Your AI money team — text + voice": "Dein KI-Geldteam — Text & Stimme",
     "STASH is read-only. We never move, hold, or have access to your money — we only help you understand it.": "STASH ist schreibgeschützt. Wir verschieben, halten oder haben keinen Zugang zu deinem Geld — wir helfen dir nur, es zu verstehen.",
     "Student? Invite friends and you each get STASH Pro free — built for getting money-smart early.": "Student? Lade Freunde ein und erhaltet jeweils STASH Pro gratis — gemacht, um früh finanziell klug zu werden.",
-    // Complaint email/copy fallbacks — added 2026-06-23
     "Could not open Mail": "Mail konnte nicht geöffnet werden",
     "No email app is set up here. The complaint text has been copied — paste it into any email app.": "Hier ist keine E-Mail-App eingerichtet. Der Beschwerdetext wurde kopiert — füge ihn in eine E-Mail-App ein.",
     "Copy failed": "Kopieren fehlgeschlagen",
     "Could not copy. Please try again.": "Konnte nicht kopiert werden. Bitte versuche es erneut.",
-    // Bills & Subscriptions unified screen — added 2026-06-23
     "Bills & Subscriptions": "Rechnungen & Abonnements",
     "Committed monthly": "Monatliche Verpflichtungen",
     "See all bills & subscriptions": "Alle Rechnungen & Abos anzeigen",
-    // Solon dashboard call card + PMF survey — added 2026-06-29
     "A one-tap voice call with Solon to talk through a purchase before you buy.": "Ein Sprachanruf mit Solon per Fingertipp, um einen Kauf zu besprechen, bevor du ihn tätigst.",
     "Talk it through with your money coach before you buy": "Besprich es mit deinem Geld-Coach, bevor du kaufst",
     "Call": "Anrufen",
@@ -2487,7 +2568,6 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "What's the main benefit you'd miss?": "Was wäre der größte Vorteil, den du vermissen würdest?",
     "Skip": "Überspringen",
     "Submit": "Senden",
-    // Scan review + subscription reconcile, edit-transaction sheet, chat statuses, goals alerts, settle rails — added 2026-07-02 (P10 i18n sweep)
     "Edit transaction": "Transaktion bearbeiten",
     "Delete transaction": "Transaktion löschen",
     "Delete transaction?": "Transaktion löschen?",
@@ -2567,7 +2647,6 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Pay with Wise": "Mit Wise bezahlen",
     "Pay with Cash App": "Mit Cash App bezahlen",
     "Bank transfer": "Banküberweisung",
-    // P10 gap-fill — scan errors + a11y template fragments (2026-07-02, batch 2)
     "Screenshot scanning requires Stash Pro.": "Screenshot-Scannen erfordert Stash Pro.",
     "The AI is a bit busy right now — try again in a minute.": "Die KI ist gerade etwas ausgelastet — versuch es in einer Minute erneut.",
     "Session expired — please sign out and back in.": "Sitzung abgelaufen — bitte abmelden und wieder anmelden.",
@@ -2628,7 +2707,6 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Open": "Öffnen",
     "transactions": "Transaktionen",
     "to goal": "zum Ziel",
-    // Multi-currency payment methods + bank linking — added 2026-07-08.
     "Currency (optional)": "Währung (optional)",
     "Bank's country": "Land der Bank",
     "UK": "Vereinigtes Königreich",
@@ -2657,6 +2735,11 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Select Austria": "Österreich auswählen",
     "Select Finland": "Finnland auswählen",
     "Select Lithuania": "Litauen auswählen",
+    "Did you know?": "Wussten Sie schon?",
+    "You can edit your dashboard — remove or rearrange widgets to make it yours.": "Du kannst dein Dashboard bearbeiten – entferne oder ordne Widgets neu an, um es dir passend zu machen.",
+    "Try it": "Ausprobieren",
+    "Remove widget": "Widget entfernen",
+    "Add widgets": "Widgets hinzufügen"
   },
   "fr": {
     "supermarket": "supermarché",
@@ -2682,7 +2765,6 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Track a plan": "Suivre un plan",
     "Try Split Bills": "Essayer Partager l'addition",
     "Open Complaints": "Ouvrir Réclamations",
-    // Dashboard customization + Add money — added 2026-06-19
     "Customize dashboard": "Personnaliser le tableau de bord",
     "Show only what matters. Hide, reorder, or pin to the top.": "Affichez uniquement l'essentiel. Masquez, réorganisez ou épinglez en haut.",
     "Reset layout": "Réinitialiser la disposition",
@@ -2720,7 +2802,6 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "End-of-month income, spend, and net savings summary.": "Récapitulatif de fin de mois des revenus, des dépenses et de l'épargne nette.",
     "Pay-cycle cashflow forecast so you can see what's coming before it hits.": "Prévision de trésorerie par cycle de paie pour voir ce qui arrive avant que cela ne tombe.",
     "Total wealth across every linked account, updated in real time.": "Patrimoine total sur tous vos comptes liés, mis à jour en temps réel.",
-    // Referral loop — invite + reward copy (growth plan #6) — added 2026-06-14.
     "Save money together on Stash AI — invite a friend to a shared goal and you both get 14 days of Pro, free. 🤝": "Économisez ensemble sur Stash AI — invitez un ami à un objectif partagé et recevez tous les deux 14 jours de Pro gratuits. 🤝",
     "Invite a friend to Stash AI": "Inviter un ami sur Stash AI",
     "Set a username first": "Choisissez d'abord un nom d'utilisateur",
@@ -2729,7 +2810,6 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "You and a friend each get 14 days of Pro free when they join.": "Vous et un ami recevez chacun 14 jours de Pro gratuits lorsqu'il vous rejoint.",
     "You've been invited 🎉": "Vous avez été invité 🎉",
     "You're all set — Pro is active.": "Tout est prêt — Pro est actif.",
-    // New-install invite-code entry (onboarding) — added 2026-06-16.
     "Have an invite code?": "Vous avez un code d'invitation ?",
     "Invite code": "Code d'invitation",
     "Checking…": "Vérification…",
@@ -2737,7 +2817,6 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "That code isn't valid.": "Ce code n'est pas valide.",
     "Your invite code (enter it when you sign up):": "Votre code d'invitation (saisissez-le à l'inscription) :",
     "Join Stash AI and you'll both get 14 days of Pro, free.": "Rejoignez Stash AI et recevez tous les deux 14 jours de Pro gratuits.",
-    // Referral loop revival — clipboard capture + celebration UI — added 2026-07-02.
     "Were you invited?": "Quelqu'un vous a invité ?",
     "Got an invite code? Enter it to join their goal or split bill — or claim 14 days of Pro from a friend. No code? Just skip ahead.": "Vous avez un code d'invitation ? Saisissez-le pour rejoindre un objectif ou une addition partagée — ou obtenir 14 jours de Pro d'un ami. Pas de code ? Continuez sans.",
     "Enter invite code (optional)": "Saisir le code d'invitation (facultatif)",
@@ -2761,39 +2840,30 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Goal smashed! 🎉": "Objectif atteint ! 🎉",
     "Invite a friend to save towards a goal together — you'll both get 14 days of Pro, free.": "Invitez un ami à épargner vers un objectif ensemble — vous recevrez tous les deux 14 jours de Pro gratuits.",
     "Not now": "Pas maintenant",
-    // Free Solon call + celebratory caps (growth plan #7) — added 2026-06-14.
     "1 free Solon call — try it": "1 appel Solon gratuit — essayez-le",
     "Start voice call with Solon": "Démarrer un appel vocal avec Solon",
     "That's all 5 free chats for today — fresh batch in {time}.": "Ce sont tes 5 chats gratuits du jour — une nouvelle série dans {time}.",
     "{n} of 5 free chats left today": "{n} chats gratuits sur 5 restants aujourd'hui",
-    // Onboarding aha — Atlas verdict CTA + chat seed (growth plan #2) — added 2026-06-14.
     "Ask Atlas about my plan": "Parler de mon plan à Atlas",
     "I just set up my budget — what is the single smartest move to hit my goal faster?": "Je viens de créer mon budget — quelle est la seule action la plus intelligente pour atteindre mon objectif plus vite ?",
     "Can I afford a £129 pair of trainers this weekend?": "Puis-je m'offrir une paire de baskets à 129 £ ce week-end ?",
     "Sample": "Exemple",
-    // Reworded daily push + ungated weekly check-in (growth plan #4) — added 2026-06-14.
     "🧠 Want today's money insight? Snap your bank app — Stash reads it in 30 seconds.": "🧠 Envie de ton aperçu financier du jour ? Prends ta banque en photo — Stash le lit en 30 secondes.",
     "📊 Your weekly money check-in is ready — see how this week went and plan the next.": "📊 Ton point financier de la semaine est prêt — vois comment s'est passée cette semaine et prépare la suivante.",
-    // Weekly push numeric body strings — added 2026-06-19.
     "📊 This week you spent {amount}.": "📊 Cette semaine, tu as dépensé {amount}.",
     "You're {amount} under budget. 🎯": "Tu es {amount} en dessous de ton budget. 🎯",
     "You're {amount} over budget.": "Tu as dépassé ton budget de {amount}.",
     "You stashed {amount} this week. 💪": "Tu as mis de côté {amount} cette semaine. 💪",
     "Tap to see your full recap.": "Appuie pour voir ton bilan complet.",
-    // App Store rating push (growth) — added 2026-06-16.
     "⭐ Enjoying Stash AI? Help us grow with a quick App Store rating — it takes 10 seconds.": "⭐ Tu aimes Stash AI ? Aide-nous à grandir avec une note rapide sur l'App Store — ça prend 10 secondes.",
-    // "Ask Atlas about this" aha CTA + seed question (growth plan #1) — added 2026-06-14.
     "Ask Atlas about this": "Demande à Atlas",
     "Give me a quick read on my money — what stands out right now, and the one thing I should do about it?": "Donne-moi un aperçu rapide de mes finances — qu'est-ce qui ressort en ce moment, et la seule chose que je devrais faire ?",
-    // Weekly Budgets empty-state CTA — added 2026-06-12.
     "No budgets yet": "Pas encore de budget",
     "Set a monthly limit per category — or let Stash build one from how you actually spend.": "Fixez une limite mensuelle par catégorie — ou laissez Stash en créer une à partir de vos dépenses réelles.",
     "Set up budget": "Configurer le budget",
-    // Category filter (activity feed + PDF export) — added 2026-06-12.
     "{amount} in {category} · last 30 days": "{amount} en {category} · 30 derniers jours",
     "All Categories": "Toutes les catégories",
     "All": "Tout",
-    // Feature tour (welcome / what's-new deck) — added 2026-06-12.
     "Quick tour": "Visite rapide",
     "Saves you time": "Gain de temps",
     "Better together": "Mieux ensemble",
@@ -2827,7 +2897,6 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Open the Tax Helper": "Ouvrir l'assistant fiscal",
     "Meet Solon": "Rencontrer Solon",
     "See your score": "Voir votre score",
-    // What's New 2.0.8 — added 2026-07-03.
     "In your language": "Dans votre langue",
     "Solon speaks your language": "Solon parle votre langue",
     "Voice calls now handle money amounts, greetings and replies fully in your app language, with no dead air at the start of a call.": "Les appels vocaux gèrent désormais les montants, les salutations et les réponses entièrement dans la langue de l'app — sans silence gênant au début de l'appel.",
@@ -3442,7 +3511,6 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Your safe-to-spend today is {amount}.": "Ton montant disponible aujourd'hui est de {amount}.",
     "Your share:": "Votre part :",
     "Your virtual finance coach. Ask me anything.": "Ton coach financier virtuel. Pose-moi toutes tes questions.",
-    // Share profile card (story share) — added 2026-06-12.
     "Share your profile": "Partager ton profil",
     "Pick a style, then share it anywhere": "Choisis un style, puis partage-le n'importe où",
     "Share card": "Partager la carte",
@@ -3462,17 +3530,13 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "with": "avec",
     "Something went wrong": "Une erreur s'est produite",
     "Couldn't create your card. Please try again.": "Impossible de créer ta carte. Réessaie.",
-    // Value-moment soft paywall + Day-2 trial push (growth plan #8/#9) — added 2026-06-15.
     "Want this every day?": "Vous voulez ça chaque jour ?",
     "Keep your personal AI money team in your pocket.": "Gardez votre équipe financière IA personnelle dans votre poche.",
     "⏰ 2 days left on your free trial. Your money health score of {score} is just the start — keep your AI money team with Stash Pro.": "⏰ Plus que 2 jours d'essai gratuit. Votre score de santé financière de {score} n'est qu'un début — gardez votre équipe financière IA avec Stash Pro.",
     "⏰ 2 days left on your free trial. Don't lose your AI money team, unlimited Atlas, and Solon calls — keep them with Stash Pro.": "⏰ Plus que 2 jours d'essai gratuit. Ne perdez pas votre équipe financière IA, Atlas illimité et les appels Solon — gardez-les avec Stash Pro.",
-    // Logging streak reminder push — added 2026-06-19.
     "🔥 You're on a {days}-day logging streak — log something today to keep it alive.": "🔥 Vous êtes sur une série de {days} jours de connexion — enregistrez quelque chose aujourd'hui pour la maintenir.",
-    // Streak reminder settings toggle — added 2026-06-19.
     "Streak reminders": "Rappels de série",
     "A nudge to keep your daily logging streak alive.": "Une incitation à maintenir votre série quotidienne de saisies.",
-    // Affordability card (Feature A) — added 2026-06-21.
     "Green": "Confortable",
     "Amber": "Serré",
     "Red": "Trop cher",
@@ -3488,12 +3552,10 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Cheaper options": "Options moins chères",
     "Sponsored": "Sponsorisé",
     "Add as planned expense": "Ajouter comme dépense prévue",
-    // Merchant savings nudge (Feature B) — added 2026-06-21.
     "SMART SWAP": "Échange malin",
     "Dismiss": "Ignorer",
     "Not helpful": "Pas utile",
     "Your average {category} trip is {symbol}{avgPricier} at {pricier} vs {symbol}{avgCheaper} at {cheaper}. Shopping more at {cheaper} could save about {symbol}{saving}/month — though there may be good reasons you prefer {pricier}.": "Votre dépense moyenne pour {category} est de {symbol}{avgPricier} chez {pricier} contre {symbol}{avgCheaper} chez {cheaper}. Faire vos courses plus souvent chez {cheaper} pourrait vous faire économiser environ {symbol}{saving}/mois — même si vous avez peut-être de bonnes raisons de préférer {pricier}.",
-    // Receipt scan → split bill (Feature C) — added 2026-06-21.
     "Scan a receipt": "Scanner un reçu",
     "Take a photo or choose from your library — we'll read the items and split them for you.": "Prenez une photo ou choisissez dans votre bibliothèque — nous lirons les articles et les diviserons pour vous.",
     "Take a photo": "Prendre une photo",
@@ -3546,7 +3608,6 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Assign items to at least one person before creating the bill.": "Attribuez des articles à au moins une personne avant de créer la facture.",
     "Could not create bill": "Impossible de créer la facture",
     "unassigned — not included in the bill": "non attribué — non inclus dans la facture",
-    // Self-claim split-bill — scan/join/finalize UI — added 2026-06-21.
     "Accept": "Accepter",
     "Add at least one item before you submit.": "Ajoutez au moins un article avant d'envoyer.",
     "Add me & pick items": "M'ajouter et choisir des articles",
@@ -3605,7 +3666,6 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "left": "restant",
     "of items are unclaimed — they stay on you. Finalize anyway?": "des articles ne sont pas réclamés — ils restent à votre charge. Finaliser quand même ?",
     "· live": "· en direct",
-    // Split-bill settle loop (P6) — added 2026-07-01.
     "Awaiting confirmation": "En attente de confirmation",
     "Add screenshot / change": "Ajouter une capture / modifier",
     "Creditor didn't receive this — try again": "Le créancier n'a pas reçu ce paiement — réessayez",
@@ -3630,7 +3690,6 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "I've paid": "J'ai payé",
     "We'll mark this awaiting confirmation. The bill owner confirms when it lands.": "Nous marquerons ceci en attente. Le créateur confirme à réception.",
     "Mark paid in cash": "Marquer payé en espèces",
-    // Money Personality (Phase 1) — added 2026-06-22
     "Your Money Personality": "Votre personnalité financière",
     "See how you really spend, what trips up your budget, and how it changes over time.": "Voyez comment vous dépensez vraiment, ce qui fait dérailler votre budget et comment ça évolue dans le temps.",
     "Getting to know how you spend…": "Nous apprenons à connaître vos habitudes de dépense…",
@@ -3651,12 +3710,10 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Balanced Builder": "Bâtisseur équilibré",
     "Comeback Saver": "Épargnant de retour",
     "Getting Started": "Pour commencer",
-    // Habit change alerts (Phase 2) — added 2026-06-22
     "Your habits are shifting": "Vos habitudes évoluent",
     "What's changed this month": "Ce qui a changé ce mois-ci",
     "Habit change alerts": "Alertes de changement d'habitudes",
     "A heads-up when your spending in a category jumps above your usual.": "Une notification quand vos dépenses dans une catégorie dépassent votre niveau habituel.",
-    // AI Complaint Assistant (Feature D) — added 2026-06-22
     "Draft a complaint": "Rédiger une réclamation",
     "Draft my complaint": "Rédiger ma réclamation",
     "General guidance, not legal advice.": "Conseils généraux, pas de conseil juridique.",
@@ -3689,15 +3746,12 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "You can escalate in {days} days.": "Vous pouvez escalader dans {days} jours.",
     "Describe what went wrong — we'll draft a formal complaint letter with your rights and escalation options.": "Décrivez ce qui s'est passé — nous rédigerons une lettre de réclamation formelle avec vos droits et options d'escalade.",
     "That was your free complaint draft — upgrade for unlimited": "C'était votre brouillon de réclamation gratuit — passez à la version supérieure pour un usage illimité",
-    // Budget rebalance (Phase 3) — added 2026-06-22
     "Rebalance your budget": "Rééquilibrez votre budget",
     "Review & apply": "Vérifier & appliquer",
     "Budget rebalance": "Rééquilibrage du budget",
     "A proposed budget that fits your real spending while protecting your bills and goals.": "Un budget proposé adapté à vos dépenses réelles tout en protégeant vos factures et vos objectifs.",
-    // Drift opt-out toggle (Phase 2) — added 2026-06-22
     "Spending habit changes": "Changements d'habitudes de dépenses",
     "A heads-up when your spending shifts from your usual": "Une alerte quand vos dépenses s'écartent de votre habituel",
-    // Auto-save & Round-ups (Feature E) — added 2026-06-23
     "Auto-save & Round-ups": "Épargne automatique & arrondis",
     "Round up spare change into a pot and sweep money automatically on payday.": "Arrondissez la monnaie dans une tirelire et transférez automatiquement de l'argent le jour de paie.",
     "Round-ups": "Arrondis",
@@ -3742,7 +3796,6 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Saved": "Enregistré",
     "Error": "Erreur",
     "This pot is locked until {date}. Withdraw anyway?": "Cette tirelire est verrouillée jusqu'au {date}. Retirer quand même ?",
-    // Money Profile rename + tiles (Phase 3) — added 2026-06-23
     "Money Profile": "Profil financier",
     "Your money profile": "Votre profil financier",
     "Your Money Profile": "Votre profil financier",
@@ -3751,26 +3804,20 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Income · cash · transfers": "Revenus · espèces · virements",
     "Pro feature": "Fonctionnalité Pro",
     "Tap to view": "Appuyer pour voir",
-    // Insight action labels (Feature F: Aggregation-to-Action) — added 2026-06-23
-    // (Ask Atlas about this + Draft a complaint already exist above from growth plan #1)
     "Review subscriptions": "Vérifier les abonnements",
     "Set up auto-save": "Configurer l'épargne automatique",
     "Open goals": "Ouvrir les objectifs",
     "See spending": "Voir les dépenses",
     "Open audit": "Ouvrir l'audit",
     "See subscription audit": "Voir l'audit des abonnements",
-    // Sub-audit actions (Feature H-A) — added 2026-06-23
     "Help me cancel this": "Aide-moi à annuler ceci",
     "Find a cheaper option": "Trouve-moi une option moins chère",
-    // BNPL tracking (Feature H-B) — added 2026-06-23
     "Buy Now, Pay Later": "Achetez maintenant, payez plus tard",
     "BNPL provider (optional)": "Fournisseur BNPL (optionnel)",
     "e.g. Klarna, Clearpay…": "ex. Klarna, Clearpay…",
-    // Debt-advice card (Feature H-C) — added 2026-06-23
     "Free support is available": "Une aide gratuite est disponible",
     "Not financial advice. These are free, independent services.": "Ceci n'est pas un conseil financier. Ce sont des services gratuits et indépendants.",
     "Free money support": "Soutien financier gratuit",
-    // Compare / positioning screen (Feature G) — added 2026-06-23
     "Why STASH": "Pourquoi STASH",
     "How STASH compares": "STASH face à la concurrence",
     "AI voice": "Voix IA",
@@ -3785,16 +3832,13 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Your AI money team — text + voice": "Votre équipe IA — texte & voix",
     "STASH is read-only. We never move, hold, or have access to your money — we only help you understand it.": "STASH est en lecture seule. Nous ne déplaçons, ne détenons ni n'avons accès à votre argent — nous vous aidons simplement à le comprendre.",
     "Student? Invite friends and you each get STASH Pro free — built for getting money-smart early.": "Étudiant·e ? Invitez des amis et recevez chacun STASH Pro gratuitement — conçu pour devenir financièrement malin tôt.",
-    // Complaint email/copy fallbacks — added 2026-06-23
     "Could not open Mail": "Impossible d'ouvrir Mail",
     "No email app is set up here. The complaint text has been copied — paste it into any email app.": "Aucune application de messagerie n'est configurée ici. Le texte de la plainte a été copié — collez-le dans n'importe quelle application de messagerie.",
     "Copy failed": "Échec de la copie",
     "Could not copy. Please try again.": "Impossible de copier. Veuillez réessayer.",
-    // Bills & Subscriptions unified screen — added 2026-06-23
     "Bills & Subscriptions": "Factures & Abonnements",
     "Committed monthly": "Engagements mensuels",
     "See all bills & subscriptions": "Voir toutes les factures & abonnements",
-    // Solon dashboard call card + PMF survey — added 2026-06-29
     "A one-tap voice call with Solon to talk through a purchase before you buy.": "Un appel vocal en un geste avec Solon pour parler d'un achat avant de le faire.",
     "Call Solon before you splurge": "Appelez Solon avant de craquer",
     "Talk it through with your money coach before you buy": "Parlez-en avec votre coach financier avant d'acheter",
@@ -3809,7 +3853,6 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "What's the main benefit you'd miss?": "Quel est le principal avantage qui vous manquerait ?",
     "Skip": "Passer",
     "Submit": "Envoyer",
-    // Scan review + subscription reconcile, edit-transaction sheet, chat statuses, goals alerts, settle rails — added 2026-07-02 (P10 i18n sweep)
     "Edit transaction": "Modifier la transaction",
     "Delete transaction": "Supprimer la transaction",
     "Delete transaction?": "Supprimer la transaction ?",
@@ -3889,7 +3932,6 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Pay with Wise": "Payer avec Wise",
     "Pay with Cash App": "Payer avec Cash App",
     "Bank transfer": "Virement bancaire",
-    // P10 gap-fill — scan errors + a11y template fragments (2026-07-02, batch 2)
     "Screenshot scanning requires Stash Pro.": "Le scan de captures d'écran nécessite Stash Pro.",
     "The AI is a bit busy right now — try again in a minute.": "L'IA est un peu occupée en ce moment — réessayez dans une minute.",
     "Session expired — please sign out and back in.": "Session expirée — veuillez vous déconnecter puis vous reconnecter.",
@@ -3950,7 +3992,6 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Open": "Ouvrir",
     "transactions": "transactions",
     "to goal": "à l'objectif",
-    // Multi-currency payment methods + bank linking — added 2026-07-08.
     "Currency (optional)": "Devise (facultatif)",
     "Bank's country": "Pays de la banque",
     "UK": "Royaume-Uni",
@@ -3979,6 +4020,11 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Select Austria": "Sélectionner l'Autriche",
     "Select Finland": "Sélectionner la Finlande",
     "Select Lithuania": "Sélectionner la Lituanie",
+    "Did you know?": "Le saviez-vous ?",
+    "You can edit your dashboard — remove or rearrange widgets to make it yours.": "Vous pouvez modifier votre tableau de bord — supprimez ou réorganisez les widgets pour le personnaliser.",
+    "Try it": "Essayer",
+    "Remove widget": "Supprimer le widget",
+    "Add widgets": "Ajouter des widgets"
   },
   "es": {
     "supermarket": "supermercado",
@@ -4004,7 +4050,6 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Track a plan": "Añadir un plan",
     "Try Split Bills": "Probar División de Gastos",
     "Open Complaints": "Abrir Reclamaciones",
-    // Dashboard customization + Add money — added 2026-06-19
     "Customize dashboard": "Personalizar panel",
     "Show only what matters. Hide, reorder, or pin to the top.": "Muestra solo lo que importa. Oculta, reordena o fija arriba.",
     "Reset layout": "Restablecer diseño",
@@ -4042,7 +4087,6 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "End-of-month income, spend, and net savings summary.": "Resumen de fin de mes de ingresos, gastos y ahorro neto.",
     "Pay-cycle cashflow forecast so you can see what's coming before it hits.": "Previsión del flujo de caja por ciclo de pago para que veas lo que viene antes de que ocurra.",
     "Total wealth across every linked account, updated in real time.": "Patrimonio total de todas tus cuentas vinculadas, actualizado en tiempo real.",
-    // Referral loop — invite + reward copy (growth plan #6) — added 2026-06-14.
     "Save money together on Stash AI — invite a friend to a shared goal and you both get 14 days of Pro, free. 🤝": "Ahorrad juntos en Stash AI — invita a un amigo a un objetivo compartido y ambos conseguís 14 días de Pro gratis. 🤝",
     "Invite a friend to Stash AI": "Invita a un amigo a Stash AI",
     "Set a username first": "Primero elige un nombre de usuario",
@@ -4051,7 +4095,6 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "You and a friend each get 14 days of Pro free when they join.": "Tú y un amigo conseguís 14 días de Pro gratis cada uno cuando se une.",
     "You've been invited 🎉": "Te han invitado 🎉",
     "You're all set — Pro is active.": "Todo listo — Pro está activo.",
-    // New-install invite-code entry (onboarding) — added 2026-06-16.
     "Have an invite code?": "¿Tienes un código de invitación?",
     "Invite code": "Código de invitación",
     "Checking…": "Comprobando…",
@@ -4059,7 +4102,6 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "That code isn't valid.": "Ese código no es válido.",
     "Your invite code (enter it when you sign up):": "Tu código de invitación (introdúcelo al registrarte):",
     "Join Stash AI and you'll both get 14 days of Pro, free.": "Únete a Stash AI y ambos conseguiréis 14 días de Pro gratis.",
-    // Referral loop revival — clipboard capture + celebration UI — added 2026-07-02.
     "Were you invited?": "¿Te invitaron?",
     "Got an invite code? Enter it to join their goal or split bill — or claim 14 days of Pro from a friend. No code? Just skip ahead.": "¿Tienes un código de invitación? Introdúcelo para unirte a su objetivo o cuenta compartida — o conseguir 14 días de Pro de un amigo. ¿Sin código? Sigue sin él.",
     "Enter invite code (optional)": "Introduce el código de invitación (opcional)",
@@ -4083,39 +4125,30 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Goal smashed! 🎉": "¡Objetivo conseguido! 🎉",
     "Invite a friend to save towards a goal together — you'll both get 14 days of Pro, free.": "Invita a un amigo a ahorrar juntos para un objetivo — ambos conseguiréis 14 días de Pro gratis.",
     "Not now": "Ahora no",
-    // Free Solon call + celebratory caps (growth plan #7) — added 2026-06-14.
     "1 free Solon call — try it": "1 llamada gratis con Solon — pruébala",
     "Start voice call with Solon": "Iniciar llamada de voz con Solon",
     "That's all 5 free chats for today — fresh batch in {time}.": "Esos son tus 5 chats gratis de hoy — nuevos en {time}.",
     "{n} of 5 free chats left today": "Te quedan {n} de 5 chats gratis hoy",
-    // Onboarding aha — Atlas verdict CTA + chat seed (growth plan #2) — added 2026-06-14.
     "Ask Atlas about my plan": "Pregúntale a Atlas sobre mi plan",
     "I just set up my budget — what is the single smartest move to hit my goal faster?": "Acabo de configurar mi presupuesto: ¿cuál es el movimiento más inteligente para alcanzar mi meta más rápido?",
     "Can I afford a £129 pair of trainers this weekend?": "¿Puedo permitirme unas zapatillas de 129 £ este fin de semana?",
     "Sample": "Ejemplo",
-    // Reworded daily push + ungated weekly check-in (growth plan #4) — added 2026-06-14.
     "🧠 Want today's money insight? Snap your bank app — Stash reads it in 30 seconds.": "🧠 ¿Quieres tu análisis financiero de hoy? Haz una captura de tu app del banco: Stash la lee en 30 segundos.",
     "📊 Your weekly money check-in is ready — see how this week went and plan the next.": "📊 Tu repaso financiero semanal está listo: mira cómo fue esta semana y planifica la siguiente.",
-    // Weekly push numeric body strings — added 2026-06-19.
     "📊 This week you spent {amount}.": "📊 Esta semana gastaste {amount}.",
     "You're {amount} under budget. 🎯": "Llevas {amount} por debajo de tu presupuesto. 🎯",
     "You're {amount} over budget.": "Te has pasado del presupuesto por {amount}.",
     "You stashed {amount} this week. 💪": "Guardaste {amount} esta semana. 💪",
     "Tap to see your full recap.": "Toca para ver tu resumen completo.",
-    // App Store rating push (growth) — added 2026-06-16.
     "⭐ Enjoying Stash AI? Help us grow with a quick App Store rating — it takes 10 seconds.": "⭐ ¿Te gusta Stash AI? Ayúdanos a crecer con una valoración rápida en la App Store — solo toma 10 segundos.",
-    // "Ask Atlas about this" aha CTA + seed question (growth plan #1) — added 2026-06-14.
     "Ask Atlas about this": "Pregúntale a Atlas",
     "Give me a quick read on my money — what stands out right now, and the one thing I should do about it?": "Dame un resumen rápido de mis finanzas: ¿qué destaca ahora mismo y qué es lo único que debería hacer?",
-    // Weekly Budgets empty-state CTA — added 2026-06-12.
     "No budgets yet": "Aún no hay presupuestos",
     "Set a monthly limit per category — or let Stash build one from how you actually spend.": "Establece un límite mensual por categoría — o deja que Stash cree uno según cómo gastas realmente.",
     "Set up budget": "Configurar presupuesto",
-    // Category filter (activity feed + PDF export) — added 2026-06-12.
     "{amount} in {category} · last 30 days": "{amount} en {category} · últimos 30 días",
     "All Categories": "Todas las categorías",
     "All": "Todo",
-    // Feature tour (welcome / what's-new deck) — added 2026-06-12.
     "Quick tour": "Tour rápido",
     "Saves you time": "Te ahorra tiempo",
     "Better together": "Mejor juntos",
@@ -4151,7 +4184,6 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Open the Tax Helper": "Abrir el asistente fiscal",
     "Meet Solon": "Conoce a Solon",
     "See your score": "Ver tu puntuación",
-    // What's New 2.0.8 — added 2026-07-03.
     "In your language": "En tu idioma",
     "Solon speaks your language": "Solon habla tu idioma",
     "Voice calls now handle money amounts, greetings and replies fully in your app language, with no dead air at the start of a call.": "Las llamadas de voz ahora gestionan importes, saludos y respuestas completamente en el idioma de la app, sin silencios incómodos al inicio.",
@@ -4770,7 +4802,6 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Your safe-to-spend today is {amount}.": "Tu disponible para gastar hoy es {amount}.",
     "Your share:": "Tu parte:",
     "Your virtual finance coach. Ask me anything.": "Tu coach financiero virtual. Pregúntame lo que quieras.",
-    // Share profile card (story share) — added 2026-06-12.
     "Share your profile": "Comparte tu perfil",
     "Pick a style, then share it anywhere": "Elige un estilo y compártelo donde quieras",
     "Share card": "Compartir tarjeta",
@@ -4790,17 +4821,13 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "with": "con",
     "Something went wrong": "Algo salió mal",
     "Couldn't create your card. Please try again.": "No se pudo crear tu tarjeta. Inténtalo de nuevo.",
-    // Value-moment soft paywall + Day-2 trial push (growth plan #8/#9) — added 2026-06-15.
     "Want this every day?": "¿Quieres esto cada día?",
     "Keep your personal AI money team in your pocket.": "Lleva tu equipo financiero de IA personal en el bolsillo.",
     "⏰ 2 days left on your free trial. Your money health score of {score} is just the start — keep your AI money team with Stash Pro.": "⏰ Quedan 2 días de tu prueba gratis. Tu puntuación de salud financiera de {score} es solo el comienzo — conserva tu equipo financiero de IA con Stash Pro.",
     "⏰ 2 days left on your free trial. Don't lose your AI money team, unlimited Atlas, and Solon calls — keep them with Stash Pro.": "⏰ Quedan 2 días de tu prueba gratis. No pierdas tu equipo financiero de IA, Atlas ilimitado y las llamadas con Solon — consérvalos con Stash Pro.",
-    // Logging streak reminder push — added 2026-06-19.
     "🔥 You're on a {days}-day logging streak — log something today to keep it alive.": "🔥 Llevas una racha de {days} días registrando — registra algo hoy para mantenerla.",
-    // Streak reminder settings toggle — added 2026-06-19.
     "Streak reminders": "Recordatorios de racha",
     "A nudge to keep your daily logging streak alive.": "Un empujoncito para mantener viva tu racha diaria de registros.",
-    // Affordability card (Feature A) — added 2026-06-21.
     "Green": "Holgado",
     "Amber": "Justo",
     "Red": "Excedido",
@@ -4816,12 +4843,10 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Cheaper options": "Opciones más baratas",
     "Sponsored": "Patrocinado",
     "Add as planned expense": "Añadir como gasto planificado",
-    // Merchant savings nudge (Feature B) — added 2026-06-21.
     "SMART SWAP": "Cambio inteligente",
     "Dismiss": "Descartar",
     "Not helpful": "No es útil",
     "Your average {category} trip is {symbol}{avgPricier} at {pricier} vs {symbol}{avgCheaper} at {cheaper}. Shopping more at {cheaper} could save about {symbol}{saving}/month — though there may be good reasons you prefer {pricier}.": "Tu compra media de {category} cuesta {symbol}{avgPricier} en {pricier} frente a {symbol}{avgCheaper} en {cheaper}. Comprar más en {cheaper} podría ahorrarte unos {symbol}{saving}/mes — aunque puede que tengas buenas razones para preferir {pricier}.",
-    // Receipt scan → split bill (Feature C) — added 2026-06-21.
     "Scan a receipt": "Escanear un recibo",
     "Take a photo or choose from your library — we'll read the items and split them for you.": "Haz una foto o elige de tu biblioteca — leeremos los artículos y los dividiremos por ti.",
     "Take a photo": "Hacer una foto",
@@ -4874,7 +4899,6 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Assign items to at least one person before creating the bill.": "Asigna artículos a al menos una persona antes de crear la factura.",
     "Could not create bill": "No se pudo crear la factura",
     "unassigned — not included in the bill": "sin asignar — no incluido en la factura",
-    // Self-claim split-bill — scan/join/finalize UI — added 2026-06-21.
     "Accept": "Aceptar",
     "Add at least one item before you submit.": "Añade al menos un artículo antes de enviar.",
     "Add me & pick items": "Añadirme y elegir artículos",
@@ -4933,7 +4957,6 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "left": "restante",
     "of items are unclaimed — they stay on you. Finalize anyway?": "de los artículos están sin reclamar — quedan a tu cargo. ¿Finalizar de todos modos?",
     "· live": "· en vivo",
-    // Split-bill settle loop (P6) — added 2026-07-01.
     "Awaiting confirmation": "Esperando confirmación",
     "Add screenshot / change": "Añadir captura / cambiar",
     "Creditor didn't receive this — try again": "El acreedor no recibió esto — inténtalo de nuevo",
@@ -4958,7 +4981,6 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "I've paid": "He pagado",
     "We'll mark this awaiting confirmation. The bill owner confirms when it lands.": "Lo marcaremos en espera. El creador confirma cuando llegue.",
     "Mark paid in cash": "Marcar pagado en efectivo",
-    // Money Personality (Phase 1) — added 2026-06-22
     "Your Money Personality": "Tu personalidad financiera",
     "See how you really spend, what trips up your budget, and how it changes over time.": "Descubre cómo gastas realmente, qué arruina tu presupuesto y cómo cambia con el tiempo.",
     "Getting to know how you spend…": "Conociendo tus hábitos de gasto…",
@@ -4979,12 +5001,10 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Balanced Builder": "Constructor equilibrado",
     "Comeback Saver": "Ahorrador en recuperación",
     "Getting Started": "Primeros pasos",
-    // Habit change alerts (Phase 2) — added 2026-06-22
     "Your habits are shifting": "Tus hábitos están cambiando",
     "What's changed this month": "Qué ha cambiado este mes",
     "Habit change alerts": "Alertas de cambio de hábitos",
     "A heads-up when your spending in a category jumps above your usual.": "Un aviso cuando tu gasto en una categoría supera tu nivel habitual.",
-    // AI Complaint Assistant (Feature D) — added 2026-06-22
     "Draft a complaint": "Redactar una reclamación",
     "Draft my complaint": "Redactar mi reclamación",
     "General guidance, not legal advice.": "Orientación general, no asesoramiento jurídico.",
@@ -5017,15 +5037,12 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "You can escalate in {days} days.": "Puedes escalar en {days} días.",
     "Describe what went wrong — we'll draft a formal complaint letter with your rights and escalation options.": "Describe qué salió mal — redactaremos una carta de reclamación formal con tus derechos y opciones de escalada.",
     "That was your free complaint draft — upgrade for unlimited": "Ese fue tu borrador de reclamación gratuito — actualiza para uso ilimitado",
-    // Budget rebalance (Phase 3) — added 2026-06-22
     "Rebalance your budget": "Reequilibra tu presupuesto",
     "Review & apply": "Revisar & aplicar",
     "Budget rebalance": "Reequilibrio del presupuesto",
     "A proposed budget that fits your real spending while protecting your bills and goals.": "Un presupuesto propuesto que se adapta a tu gasto real mientras protege tus facturas y objetivos.",
-    // Drift opt-out toggle (Phase 2) — added 2026-06-22
     "Spending habit changes": "Cambios en tus hábitos de gasto",
     "A heads-up when your spending shifts from your usual": "Un aviso cuando tu gasto se desvía de lo habitual",
-    // Auto-save & Round-ups (Feature E) — added 2026-06-23
     "Auto-save & Round-ups": "Ahorro automático y redondeos",
     "Round up spare change into a pot and sweep money automatically on payday.": "Redondea el cambio en una alcancía y transfiere dinero automáticamente el día de pago.",
     "Round-ups": "Redondeos",
@@ -5070,7 +5087,6 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Saved": "Guardado",
     "Error": "Error",
     "This pot is locked until {date}. Withdraw anyway?": "Esta alcancía está bloqueada hasta {date}. ¿Retirar de todas formas?",
-    // Money Profile rename + tiles (Phase 3) — added 2026-06-23
     "Money Profile": "Perfil financiero",
     "Your money profile": "Tu perfil financiero",
     "Your Money Profile": "Tu perfil financiero",
@@ -5079,26 +5095,20 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Income · cash · transfers": "Ingresos · efectivo · transferencias",
     "Pro feature": "Función Pro",
     "Tap to view": "Toca para ver",
-    // Insight action labels (Feature F: Aggregation-to-Action) — added 2026-06-23
-    // (Ask Atlas about this + Draft a complaint already exist above from growth plan #1)
     "Review subscriptions": "Revisar suscripciones",
     "Set up auto-save": "Configurar ahorro automático",
     "Open goals": "Abrir objetivos",
     "See spending": "Ver gastos",
     "Open audit": "Abrir auditoría",
     "See subscription audit": "Ver auditoría de suscripciones",
-    // Sub-audit actions (Feature H-A) — added 2026-06-23
     "Help me cancel this": "Ayúdame a cancelar esto",
     "Find a cheaper option": "Encuéntrame una opción más barata",
-    // BNPL tracking (Feature H-B) — added 2026-06-23
     "Buy Now, Pay Later": "Compra ahora, paga después",
     "BNPL provider (optional)": "Proveedor BNPL (opcional)",
     "e.g. Klarna, Clearpay…": "p. ej. Klarna, Clearpay…",
-    // Debt-advice card (Feature H-C) — added 2026-06-23
     "Free support is available": "Hay apoyo gratuito disponible",
     "Not financial advice. These are free, independent services.": "Esto no es asesoramiento financiero. Son servicios gratuitos e independientes.",
     "Free money support": "Apoyo financiero gratuito",
-    // Compare / positioning screen (Feature G) — added 2026-06-23
     "Why STASH": "Por qué STASH",
     "How STASH compares": "Cómo se compara STASH",
     "AI voice": "Voz IA",
@@ -5113,16 +5123,13 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Your AI money team — text + voice": "Tu equipo financiero IA — texto y voz",
     "STASH is read-only. We never move, hold, or have access to your money — we only help you understand it.": "STASH es de solo lectura. Nunca movemos, retenemos ni accedemos a tu dinero — solo te ayudamos a entenderlo.",
     "Student? Invite friends and you each get STASH Pro free — built for getting money-smart early.": "¿Estudiante? Invita amigos y cada uno obtendrá STASH Pro gratis — diseñado para gestionar el dinero desde joven.",
-    // Complaint email/copy fallbacks — added 2026-06-23
     "Could not open Mail": "No se pudo abrir el correo",
     "No email app is set up here. The complaint text has been copied — paste it into any email app.": "No hay ninguna aplicación de correo configurada aquí. El texto de la queja ha sido copiado — pégalo en cualquier aplicación de correo.",
     "Copy failed": "Error al copiar",
     "Could not copy. Please try again.": "No se pudo copiar. Por favor, inténtalo de nuevo.",
-    // Bills & Subscriptions unified screen — added 2026-06-23
     "Bills & Subscriptions": "Facturas y Suscripciones",
     "Committed monthly": "Compromisos mensuales",
     "See all bills & subscriptions": "Ver todas las facturas y suscripciones",
-    // Solon dashboard call card + PMF survey — added 2026-06-29
     "A one-tap voice call with Solon to talk through a purchase before you buy.": "Una llamada de voz con un toque con Solon para hablar de una compra antes de hacerla.",
     "Talk it through with your money coach before you buy": "Háblalo con tu coach financiero antes de comprar",
     "Call": "Llamar",
@@ -5135,7 +5142,6 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "What's the main benefit you'd miss?": "¿Cuál es el principal beneficio que echarías de menos?",
     "Skip": "Omitir",
     "Submit": "Enviar",
-    // Scan review + subscription reconcile, edit-transaction sheet, chat statuses, goals alerts, settle rails — added 2026-07-02 (P10 i18n sweep)
     "Edit transaction": "Editar transacción",
     "Delete transaction": "Eliminar transacción",
     "Delete transaction?": "¿Eliminar transacción?",
@@ -5215,7 +5221,6 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Pay with Wise": "Pagar con Wise",
     "Pay with Cash App": "Pagar con Cash App",
     "Bank transfer": "Transferencia bancaria",
-    // P10 gap-fill — scan errors + a11y template fragments (2026-07-02, batch 2)
     "Screenshot scanning requires Stash Pro.": "Escanear capturas requiere Stash Pro.",
     "The AI is a bit busy right now — try again in a minute.": "La IA está un poco ocupada ahora — inténtalo de nuevo en un minuto.",
     "Session expired — please sign out and back in.": "Sesión caducada — cierra sesión y vuelve a entrar.",
@@ -5276,7 +5281,6 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Open": "Abrir",
     "transactions": "transacciones",
     "to goal": "al objetivo",
-    // Multi-currency payment methods + bank linking — added 2026-07-08.
     "Currency (optional)": "Moneda (opcional)",
     "Bank's country": "País del banco",
     "UK": "Reino Unido",
@@ -5305,6 +5309,175 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Select Austria": "Seleccionar Austria",
     "Select Finland": "Seleccionar Finlandia",
     "Select Lithuania": "Seleccionar Lituania",
+    "Did you know?": "¿Sabías que...?",
+    "You can edit your dashboard — remove or rearrange widgets to make it yours.": "Puedes editar tu panel — elimina o reorganiza los widgets para hacerlo tuyo.",
+    "Try it": "Probarlo",
+    "Remove widget": "Eliminar widget",
+    "Add widgets": "Añadir widgets",
+    "(You)": "(Tú)",
+    ", and covers your bills": ", y cubre tus facturas",
+    ", your plan is ready": ", tu plan está listo",
+    ". Updates automatically as you spend.": ". Se actualiza automáticamente a medida que gastas.",
+    "/ payment": "/ pago",
+    "/mo for savings & goals": "/mes para ahorros y objetivos",
+    "/w": "/sem",
+    "/wk": "/sem",
+    "1y": "1a",
+    "30d": "30d",
+    "90d": "90d",
+    "APR:": "TAE:",
+    "Add a method": "Añadir un método",
+    "Add to": "Añadir a",
+    "Add your income to unlock": "Añade tus ingresos para desbloquear",
+    "Ahead of pace — ease off to stay on track": "Vas por delante — frena un poco para mantener el rumbo",
+    "Analysing Financial Data…": "Analizando datos financieros…",
+    "Approve all": "Aprobar todo",
+    "Approve all (": "Aprobar todo (",
+    "Approve all?": "¿Aprobar todo?",
+    "Attach": "Adjuntar",
+    "Attachment": "Adjunto",
+    "Based on": "Basado en",
+    "Choose a new password for your account": "Elige una nueva contraseña para tu cuenta",
+    "Coming soon.": "Próximamente.",
+    "Connect a bank (Enable Banking · beta)": "Conecta un banco (Enable Banking · beta)",
+    "Could not approve": "No se pudo aprobar",
+    "Could not confirm": "No se pudo confirmar",
+    "Could not ignore": "No se pudo ignorar",
+    "Could not reject": "No se pudo rechazar",
+    "Could not remove": "No se pudo eliminar",
+    "Could not save complaint.": "No se pudo guardar la reclamación.",
+    "Could not update status.": "No se pudo actualizar el estado.",
+    "Couldn't load banks": "No se pudieron cargar los bancos",
+    "Creator": "Creador",
+    "Debt free": "Sin deudas",
+    "Delete goal": "Eliminar objetivo",
+    "Delete manual account": "Eliminar cuenta manual",
+    "Did you mean": "¿Quisiste decir",
+    "Didn't get it? Resend code": "¿No lo recibiste? Reenviar código",
+    "Due": "Vencimiento",
+    "EXAMPLE": "EJEMPLO",
+    "Enter code": "Introduce el código",
+    "Enter the number of installments for this Buy Now, Pay Later plan.": "Introduce el número de cuotas de este plan de compra ahora, paga después.",
+    "Enter your username for this app.": "Introduce tu nombre de usuario para esta app.",
+    "FINANCIAL HEALTH · LAST 30 DAYS": "SALUD FINANCIERA · ÚLTIMOS 30 DÍAS",
+    "FOUNDER": "FUNDADOR",
+    "Finding leaks, scoring your month": "Buscando fugas, puntuando tu mes",
+    "Free, independent services if money feels tight. Not financial advice.": "Servicios gratuitos e independientes si el dinero anda justo. No es asesoramiento financiero.",
+    "General": "General",
+    "Goal reached!": "¡Objetivo alcanzado!",
+    "Good money habits cost effort, so your brain resists them. Stash leans on three nudges from behavioural science — here's each one, and where it's showing up for you.": "Los buenos hábitos financieros cuestan esfuerzo, así que tu cerebro se resiste a ellos. Stash se apoya en tres empujones de la ciencia del comportamiento — aquí tienes cada uno, y dónde aparece en tu caso.",
+    "How Stash keeps you on track": "Cómo Stash te mantiene en el buen camino",
+    "How many payments?": "¿Cuántos pagos?",
+    "How people pay you": "Cómo te paga la gente",
+    "I just got paid": "Acabo de cobrar",
+    "Ignore all": "Ignorar todo",
+    "Ignore all (": "Ignorar todo (",
+    "Ignore all?": "¿Ignorar todo?",
+    "Invite to join — tap": "Invita a unirse — toca",
+    "Keep logging your spending and I'll sharpen this — your archetype, what trips up your budget, and where you can win. Come back in a week or two.": "Sigue registrando tus gastos y afinaré esto — tu perfil, qué descuadra tu presupuesto y dónde puedes ganar. Vuelve en una semana o dos.",
+    "Keeps": "Reserva",
+    "Klarna, Clearpay, Paidy, etc.": "Klarna, Clearpay, Paidy, etc.",
+    "Label (optional)": "Etiqueta (opcional)",
+    "Last 30 days:": "Últimos 30 días:",
+    "Leaks found": "Fugas encontradas",
+    "Leave goal": "Abandonar objetivo",
+    "Letter": "Letra",
+    "Loading banks in": "Cargando bancos en",
+    "Loading upgrade options…": "Cargando opciones de mejora…",
+    "Log it in seconds — straight to your wallet or bank": "Regístralo en segundos — directo a tu cartera o banco",
+    "MANUAL": "MANUAL",
+    "Mark paid": "Marcar como pagado",
+    "Members": "Miembros",
+    "Missing handle": "Falta el usuario",
+    "Month to month": "Mes a mes",
+    "Monthly budget to spend": "Presupuesto mensual para gastar",
+    "New Password": "Nueva contraseña",
+    "Nice to meet you,": "Encantado de conocerte,",
+    "No Enable Banking coverage for": "Sin cobertura de Enable Banking para",
+    "No banks found": "No se encontraron bancos",
+    "No subscriptions tracked yet.": "Aún no hay suscripciones registradas.",
+    "No transactions synced yet": "Aún no hay transacciones sincronizadas",
+    "No transactions yet": "Aún no hay transacciones",
+    "On track for the week": "Vas bien para la semana",
+    "Over limit": "Por encima del límite",
+    "Over your weekly budget": "Por encima de tu presupuesto semanal",
+    "Overdrawn": "En descubierto",
+    "PRO": "PRO",
+    "Please wait": "Espera un momento",
+    "Recent activity": "Actividad reciente",
+    "Refresh": "Actualizar",
+    "Remove this method?": "¿Eliminar este método?",
+    "Request a New Link": "Solicitar un nuevo enlace",
+    "Restoring…": "Restaurando…",
+    "Salary received": "Salario recibido",
+    "Save method": "Guardar método",
+    "Save the ways your friends can pay you back. We never move money — these just pre-fill the right app when someone settles a split bill.": "Guarda las formas en que tus amigos pueden devolverte el dinero. Nunca movemos dinero — esto solo rellena la app correcta cuando alguien salda una cuenta compartida.",
+    "Save your PayPal, Monzo, Revolut, Wise, Cash App or bank details so split-bill friends can settle up in one tap.": "Guarda tu PayPal, Monzo, Revolut, Wise, Cash App o datos bancarios para que tus amigos puedan saldar cuentas compartidas en un toque.",
+    "Scan": "Escanear",
+    "Scan instead": "Escanear en su lugar",
+    "Send Reset Code": "Enviar código de restablecimiento",
+    "Simulating your future…": "Simulando tu futuro…",
+    "Snap a receipt or bank statement — we'll log it for you": "Haz una foto a un ticket o extracto bancario — lo registramos por ti",
+    "Source (optional)": "Origen (opcional)",
+    "Spend": "Gasto",
+    "Strategic Audit": "Auditoría estratégica",
+    "Subject": "Asunto",
+    "Temporarily unavailable": "Temporalmente no disponible",
+    "That payment could not be recorded. Please try again.": "No se pudo registrar ese pago. Inténtalo de nuevo.",
+    "This reset link is invalid or has expired.": "Este enlace de restablecimiento no es válido o ha caducado.",
+    "Three buckets, one calm overview.": "Tres categorías, una visión tranquila.",
+    "To edit or remove a subscription, tap the Subscriptions card on the dashboard.": "Para editar o eliminar una suscripción, toca la tarjeta de Suscripciones en el panel.",
+    "Transaction": "Transacción",
+    "Uncategorized": "Sin categorizar",
+    "Up to": "Hasta",
+    "Update Password": "Actualizar contraseña",
+    "Upgrade unavailable": "Mejora no disponible",
+    "Uploading…": "Subiendo…",
+    "Verify Code": "Verificar código",
+    "Verifying your reset link…": "Verificando tu enlace de restablecimiento…",
+    "View proof": "Ver comprobante",
+    "Watch": "Ver",
+    "Wrong email? Change it": "¿Correo incorrecto? Cámbialo",
+    "YOU, NOW": "TÚ, AHORA",
+    "You can now sign in with it.": "Ya puedes iniciar sesión con ella.",
+    "You'll be taken to the split bill right after setup 🧾": "Irás directo a la cuenta compartida justo después de la configuración 🧾",
+    "You'll join": "Te unirás a",
+    "Your": "Tu",
+    "Your financial health for the last 30 days.": "Tu salud financiera de los últimos 30 días.",
+    "Your password has been updated.": "Tu contraseña se ha actualizado.",
+    "Your pay has landed in your account. Start the month strong.": "Tu nómina ha llegado a tu cuenta. Empieza el mes con fuerza.",
+    "Your pay is on the way today. Review your budget and plan the month.": "Tu nómina está en camino hoy. Revisa tu presupuesto y planifica el mes.",
+    "Your plan is live": "Tu plan ya está activo",
+    "Your plan is live,": "Tu plan ya está activo,",
+    "added": "añadido",
+    "added to your Safe-to-Spend": "añadido a tu dinero disponible",
+    "day left": "día restante",
+    "days left": "días restantes",
+    "e.g. Full refund, account correction…": "p. ej. Reembolso completo, corrección de cuenta…",
+    "e.g. Netflix, Barclays…": "p. ej. Netflix, Barclays…",
+    "e.g. UK current account": "p. ej. cuenta corriente en el Reino Unido",
+    "nd": "",
+    "of 100": "de 100",
+    "optional": "opcional",
+    "over": "por encima de",
+    "price": "precio",
+    "qty": "cant.",
+    "rd": "",
+    "right after setup 🎯": "justo después de la configuración 🎯",
+    "selected": "seleccionado",
+    "st": "",
+    "th": "",
+    "the goal": "el objetivo",
+    "to Savings": "a Ahorros",
+    "tx": "op.",
+    "username": "nombre de usuario",
+    "yet. Try another country.": "todavía. Prueba con otro país.",
+    "· Delta": "· Delta",
+    "— AI voice · Complaint help · Affordability engine.": "— Voz IA · Ayuda con reclamaciones · Motor de asequibilidad.",
+    "✓ Copied": "✓ Copiado",
+    "✦ WELCOME OFFER": "✦ OFERTA DE BIENVENIDA",
+    "💰 Savings (set aside)": "💰 Ahorros (apartado)",
+    "🔒 Read-only access via Enable Banking (PSD2). We never see your bank password.": "🔒 Acceso de solo lectura mediante Enable Banking (PSD2). Nunca vemos la contraseña de tu banco."
   },
   "it": {
     "supermarket": "supermercato",
@@ -5330,7 +5503,6 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Track a plan": "Traccia un piano",
     "Try Split Bills": "Prova Dividi il Conto",
     "Open Complaints": "Apri Reclami",
-    // Dashboard customization + Add money — added 2026-06-19
     "Customize dashboard": "Personalizza dashboard",
     "Show only what matters. Hide, reorder, or pin to the top.": "Mostra solo ciò che conta. Nascondi, riordina o fissa in alto.",
     "Reset layout": "Ripristina layout",
@@ -5368,7 +5540,6 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "End-of-month income, spend, and net savings summary.": "Riepilogo di fine mese di entrate, spese e risparmio netto.",
     "Pay-cycle cashflow forecast so you can see what's coming before it hits.": "Previsione del flusso di cassa per ciclo di pagamento, così vedi cosa sta per arrivare prima che accada.",
     "Total wealth across every linked account, updated in real time.": "Patrimonio totale su tutti i conti collegati, aggiornato in tempo reale.",
-    // Referral loop — invite + reward copy (growth plan #6) — added 2026-06-14.
     "Save money together on Stash AI — invite a friend to a shared goal and you both get 14 days of Pro, free. 🤝": "Risparmiate insieme su Stash AI — invita un amico a un obiettivo condiviso e ottenete entrambi 14 giorni di Pro gratis. 🤝",
     "Invite a friend to Stash AI": "Invita un amico su Stash AI",
     "Set a username first": "Prima scegli un nome utente",
@@ -5377,7 +5548,6 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "You and a friend each get 14 days of Pro free when they join.": "Tu e un amico ottenete ciascuno 14 giorni di Pro gratis quando si unisce.",
     "You've been invited 🎉": "Sei stato invitato 🎉",
     "You're all set — Pro is active.": "Tutto pronto — Pro è attivo.",
-    // New-install invite-code entry (onboarding) — added 2026-06-16.
     "Have an invite code?": "Hai un codice d'invito?",
     "Invite code": "Codice d'invito",
     "Checking…": "Verifica in corso…",
@@ -5385,7 +5555,6 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "That code isn't valid.": "Questo codice non è valido.",
     "Your invite code (enter it when you sign up):": "Il tuo codice d'invito (inseriscilo durante la registrazione):",
     "Join Stash AI and you'll both get 14 days of Pro, free.": "Unisciti a Stash AI e otterrete entrambi 14 giorni di Pro gratis.",
-    // Referral loop revival — clipboard capture + celebration UI — added 2026-07-02.
     "Were you invited?": "Sei stato invitato?",
     "Got an invite code? Enter it to join their goal or split bill — or claim 14 days of Pro from a friend. No code? Just skip ahead.": "Hai un codice invito? Inseriscilo per unirti al loro obiettivo o conto diviso — o ottenere 14 giorni di Pro da un amico. Nessun codice? Salta pure.",
     "Enter invite code (optional)": "Inserisci codice invito (facoltativo)",
@@ -5409,39 +5578,30 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Goal smashed! 🎉": "Obiettivo raggiunto! 🎉",
     "Invite a friend to save towards a goal together — you'll both get 14 days of Pro, free.": "Invita un amico a risparmiare insieme per un obiettivo — otterrete entrambi 14 giorni di Pro gratis.",
     "Not now": "Non ora",
-    // Free Solon call + celebratory caps (growth plan #7) — added 2026-06-14.
     "1 free Solon call — try it": "1 chiamata Solon gratuita — provala",
     "Start voice call with Solon": "Avvia una chiamata vocale con Solon",
     "That's all 5 free chats for today — fresh batch in {time}.": "Questi sono i 5 chat gratis di oggi — nuovi tra {time}.",
     "{n} of 5 free chats left today": "{n} di 5 chat gratis rimasti oggi",
-    // Onboarding aha — Atlas verdict CTA + chat seed (growth plan #2) — added 2026-06-14.
     "Ask Atlas about my plan": "Chiedi ad Atlas del mio piano",
     "I just set up my budget — what is the single smartest move to hit my goal faster?": "Ho appena impostato il mio budget — qual è la mossa più intelligente per raggiungere il mio obiettivo più in fretta?",
     "Can I afford a £129 pair of trainers this weekend?": "Posso permettermi un paio di sneaker da 129 £ questo fine settimana?",
     "Sample": "Esempio",
-    // Reworded daily push + ungated weekly check-in (growth plan #4) — added 2026-06-14.
     "🧠 Want today's money insight? Snap your bank app — Stash reads it in 30 seconds.": "🧠 Vuoi il tuo insight finanziario di oggi? Fotografa l'app della banca — Stash la legge in 30 secondi.",
     "📊 Your weekly money check-in is ready — see how this week went and plan the next.": "📊 Il tuo check-in finanziario settimanale è pronto — guarda com'è andata questa settimana e pianifica la prossima.",
-    // Weekly push numeric body strings — added 2026-06-19.
     "📊 This week you spent {amount}.": "📊 Questa settimana hai speso {amount}.",
     "You're {amount} under budget. 🎯": "Sei {amount} sotto il budget. 🎯",
     "You're {amount} over budget.": "Hai superato il budget di {amount}.",
     "You stashed {amount} this week. 💪": "Hai messo da parte {amount} questa settimana. 💪",
     "Tap to see your full recap.": "Tocca per vedere il riepilogo completo.",
-    // App Store rating push (growth) — added 2026-06-16.
     "⭐ Enjoying Stash AI? Help us grow with a quick App Store rating — it takes 10 seconds.": "⭐ Ti piace Stash AI? Aiutaci a crescere con una rapida recensione sull'App Store — bastano 10 secondi.",
-    // "Ask Atlas about this" aha CTA + seed question (growth plan #1) — added 2026-06-14.
     "Ask Atlas about this": "Chiedi ad Atlas",
     "Give me a quick read on my money — what stands out right now, and the one thing I should do about it?": "Dammi una rapida lettura delle mie finanze: cosa spicca in questo momento e qual è l'unica cosa che dovrei fare?",
-    // Weekly Budgets empty-state CTA — added 2026-06-12.
     "No budgets yet": "Ancora nessun budget",
     "Set a monthly limit per category — or let Stash build one from how you actually spend.": "Imposta un limite mensile per categoria — o lascia che Stash ne crei uno da come spendi davvero.",
     "Set up budget": "Configura il budget",
-    // Category filter (activity feed + PDF export) — added 2026-06-12.
     "{amount} in {category} · last 30 days": "{amount} in {category} · ultimi 30 giorni",
     "All Categories": "Tutte le categorie",
     "All": "Tutto",
-    // Feature tour (welcome / what's-new deck) — added 2026-06-12.
     "Quick tour": "Tour rapido",
     "Saves you time": "Ti fa risparmiare tempo",
     "Better together": "Meglio insieme",
@@ -5477,7 +5637,6 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Open the Tax Helper": "Apri l'assistente fiscale",
     "Meet Solon": "Incontra Solon",
     "See your score": "Vedi il tuo punteggio",
-    // What's New 2.0.8 — added 2026-07-03.
     "In your language": "Nella tua lingua",
     "Solon speaks your language": "Solon parla la tua lingua",
     "Voice calls now handle money amounts, greetings and replies fully in your app language, with no dead air at the start of a call.": "Le chiamate vocali gestiscono ora importi, saluti e risposte interamente nella lingua dell'app, senza silenzi imbarazzanti all'inizio.",
@@ -6085,7 +6244,6 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Your safe-to-spend today is {amount}.": "Il tuo importo sicuro da spendere oggi è {amount}.",
     "Your share:": "La tua quota:",
     "Your virtual finance coach. Ask me anything.": "Il tuo coach finanziario virtuale. Chiedimi qualsiasi cosa.",
-    // Share profile card (story share) — added 2026-06-12.
     "Share your profile": "Condividi il tuo profilo",
     "Pick a style, then share it anywhere": "Scegli uno stile e condividilo ovunque",
     "Share card": "Condividi la scheda",
@@ -6105,17 +6263,13 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "with": "con",
     "Something went wrong": "Qualcosa è andato storto",
     "Couldn't create your card. Please try again.": "Impossibile creare la tua scheda. Riprova.",
-    // Value-moment soft paywall + Day-2 trial push (growth plan #8/#9) — added 2026-06-15.
     "Want this every day?": "Lo vuoi ogni giorno?",
     "Keep your personal AI money team in your pocket.": "Tieni in tasca il tuo team finanziario IA personale.",
     "⏰ 2 days left on your free trial. Your money health score of {score} is just the start — keep your AI money team with Stash Pro.": "⏰ Restano 2 giorni della tua prova gratuita. Il tuo punteggio di salute finanziaria di {score} è solo l'inizio — mantieni il tuo team finanziario IA con Stash Pro.",
     "⏰ 2 days left on your free trial. Don't lose your AI money team, unlimited Atlas, and Solon calls — keep them with Stash Pro.": "⏰ Restano 2 giorni della tua prova gratuita. Non perdere il tuo team finanziario IA, Atlas illimitato e le chiamate con Solon — mantienili con Stash Pro.",
-    // Logging streak reminder push — added 2026-06-19.
     "🔥 You're on a {days}-day logging streak — log something today to keep it alive.": "🔥 Sei in una serie di {days} giorni di registrazione — registra qualcosa oggi per mantenerla.",
-    // Streak reminder settings toggle — added 2026-06-19.
     "Streak reminders": "Promemoria serie",
     "A nudge to keep your daily logging streak alive.": "Un promemoria per mantenere viva la tua serie quotidiana di registrazioni.",
-    // Affordability card (Feature A) — added 2026-06-21.
     "Green": "Tranquillo",
     "Amber": "Stretto",
     "Red": "Troppo",
@@ -6131,12 +6285,10 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Cheaper options": "Alternative più economiche",
     "Sponsored": "Sponsorizzato",
     "Add as planned expense": "Aggiungi come spesa pianificata",
-    // Merchant savings nudge (Feature B) — added 2026-06-21.
     "SMART SWAP": "Scambio intelligente",
     "Dismiss": "Ignora",
     "Not helpful": "Non utile",
     "Your average {category} trip is {symbol}{avgPricier} at {pricier} vs {symbol}{avgCheaper} at {cheaper}. Shopping more at {cheaper} could save about {symbol}{saving}/month — though there may be good reasons you prefer {pricier}.": "La tua spesa media per {category} è {symbol}{avgPricier} da {pricier} contro {symbol}{avgCheaper} da {cheaper}. Fare la spesa più spesso da {cheaper} potrebbe farti risparmiare circa {symbol}{saving}/mese — anche se potresti avere buone ragioni per preferire {pricier}.",
-    // Receipt scan → split bill (Feature C) — added 2026-06-21.
     "Scan a receipt": "Scansiona uno scontrino",
     "Take a photo or choose from your library — we'll read the items and split them for you.": "Scatta una foto o scegli dalla tua libreria — leggeremo gli articoli e li divideremo per te.",
     "Take a photo": "Scatta una foto",
@@ -6189,7 +6341,6 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Assign items to at least one person before creating the bill.": "Assegna articoli ad almeno una persona prima di creare il conto.",
     "Could not create bill": "Impossibile creare il conto",
     "unassigned — not included in the bill": "non assegnato — non incluso nel conto",
-    // Self-claim split-bill — scan/join/finalize UI — added 2026-06-21.
     "Accept": "Accetta",
     "Add at least one item before you submit.": "Aggiungi almeno una voce prima di inviare.",
     "Add me & pick items": "Aggiungimi e scegli le voci",
@@ -6248,7 +6399,6 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "left": "rimanente",
     "of items are unclaimed — they stay on you. Finalize anyway?": "delle voci non sono rivendicate — restano a tuo carico. Finalizzare comunque?",
     "· live": "· in diretta",
-    // Split-bill settle loop (P6) — added 2026-07-01.
     "Awaiting confirmation": "In attesa di conferma",
     "Add screenshot / change": "Aggiungi screenshot / modifica",
     "Creditor didn't receive this — try again": "Il creditore non ha ricevuto — riprova",
@@ -6273,7 +6423,6 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "I've paid": "Ho pagato",
     "We'll mark this awaiting confirmation. The bill owner confirms when it lands.": "Segneremo in attesa. Il creatore conferma all'arrivo.",
     "Mark paid in cash": "Segna pagato in contanti",
-    // Money Personality (Phase 1) — added 2026-06-22
     "Your Money Personality": "La tua personalità finanziaria",
     "See how you really spend, what trips up your budget, and how it changes over time.": "Scopri come spendi davvero, cosa manda in tilt il tuo budget e come cambia nel tempo.",
     "Getting to know how you spend…": "Stiamo imparando a conoscere il tuo stile di spesa…",
@@ -6294,12 +6443,10 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Balanced Builder": "Costruttore equilibrato",
     "Comeback Saver": "Risparmiatore di ritorno",
     "Getting Started": "Per iniziare",
-    // Habit change alerts (Phase 2) — added 2026-06-22
     "Your habits are shifting": "Le tue abitudini stanno cambiando",
     "What's changed this month": "Cosa è cambiato questo mese",
     "Habit change alerts": "Avvisi di cambiamento delle abitudini",
     "A heads-up when your spending in a category jumps above your usual.": "Un avviso quando la tua spesa in una categoria supera il solito livello.",
-    // AI Complaint Assistant (Feature D) — added 2026-06-22
     "Draft a complaint": "Redigi un reclamo",
     "Draft my complaint": "Redigi il mio reclamo",
     "General guidance, not legal advice.": "Indicazioni generali, non consulenza legale.",
@@ -6332,15 +6479,12 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "You can escalate in {days} days.": "Puoi escalare tra {days} giorni.",
     "Describe what went wrong — we'll draft a formal complaint letter with your rights and escalation options.": "Descrivi cosa è andato storto — redigeremo una lettera di reclamo formale con i tuoi diritti e le opzioni di escalation.",
     "That was your free complaint draft — upgrade for unlimited": "Era la tua bozza di reclamo gratuita — passa a Pro per uso illimitato",
-    // Budget rebalance (Phase 3) — added 2026-06-22
     "Rebalance your budget": "Riequilibra il tuo budget",
     "Review & apply": "Rivedi & applica",
     "Budget rebalance": "Riequilibrio del budget",
     "A proposed budget that fits your real spending while protecting your bills and goals.": "Un budget proposto che si adatta alle tue spese reali proteggendo al contempo le tue bollette e i tuoi obiettivi.",
-    // Drift opt-out toggle (Phase 2) — added 2026-06-22
     "Spending habit changes": "Cambiamenti nelle abitudini di spesa",
     "A heads-up when your spending shifts from your usual": "Un avviso quando la tua spesa si discosta dall'abituale",
-    // Auto-save & Round-ups (Feature E) — added 2026-06-23
     "Auto-save & Round-ups": "Risparmio automatico & arrotondamenti",
     "Round up spare change into a pot and sweep money automatically on payday.": "Arrotonda gli spiccioli in un salvadanaio e trasferisci denaro automaticamente il giorno di paga.",
     "Round-ups": "Arrotondamenti",
@@ -6385,7 +6529,6 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Saved": "Salvato",
     "Error": "Errore",
     "This pot is locked until {date}. Withdraw anyway?": "Questo salvadanaio è bloccato fino al {date}. Prelevare comunque?",
-    // Money Profile rename + tiles (Phase 3) — added 2026-06-23
     "Money Profile": "Profilo finanziario",
     "Your money profile": "Il tuo profilo finanziario",
     "Your Money Profile": "Il tuo profilo finanziario",
@@ -6394,26 +6537,20 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Income · cash · transfers": "Reddito · contante · bonifici",
     "Pro feature": "Funzione Pro",
     "Tap to view": "Tocca per visualizzare",
-    // Insight action labels (Feature F: Aggregation-to-Action) — added 2026-06-23
-    // (Ask Atlas about this + Draft a complaint already exist above from growth plan #1)
     "Review subscriptions": "Rivedi abbonamenti",
     "Set up auto-save": "Imposta risparmio automatico",
     "Open goals": "Apri obiettivi",
     "See spending": "Vedi spese",
     "Open audit": "Apri audit",
     "See subscription audit": "Vedi audit abbonamenti",
-    // Sub-audit actions (Feature H-A) — added 2026-06-23
     "Help me cancel this": "Aiutami a cancellare questo",
     "Find a cheaper option": "Trovami un'opzione più economica",
-    // BNPL tracking (Feature H-B) — added 2026-06-23
     "Buy Now, Pay Later": "Compra ora, paga dopo",
     "BNPL provider (optional)": "Fornitore BNPL (opzionale)",
     "e.g. Klarna, Clearpay…": "es. Klarna, Clearpay…",
-    // Debt-advice card (Feature H-C) — added 2026-06-23
     "Free support is available": "È disponibile supporto gratuito",
     "Not financial advice. These are free, independent services.": "Non è una consulenza finanziaria. Sono servizi gratuiti e indipendenti.",
     "Free money support": "Supporto finanziario gratuito",
-    // Compare / positioning screen (Feature G) — added 2026-06-23
     "Why STASH": "Perché STASH",
     "How STASH compares": "Come si confronta STASH",
     "AI voice": "Voce IA",
@@ -6428,16 +6565,13 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Your AI money team — text + voice": "Il tuo team IA — testo e voce",
     "STASH is read-only. We never move, hold, or have access to your money — we only help you understand it.": "STASH è di sola lettura. Non spostiamo, trattiamo né abbiamo accesso al tuo denaro — ti aiutiamo solo a capirlo.",
     "Student? Invite friends and you each get STASH Pro free — built for getting money-smart early.": "Studente? Invita amici e ognuno otterrà STASH Pro gratis — pensato per diventare finanziariamente consapevoli presto.",
-    // Complaint email/copy fallbacks — added 2026-06-23
     "Could not open Mail": "Impossibile aprire Mail",
     "No email app is set up here. The complaint text has been copied — paste it into any email app.": "Nessuna app di posta è configurata qui. Il testo del reclamo è stato copiato — incollalo in qualsiasi app di posta.",
     "Copy failed": "Copia non riuscita",
     "Could not copy. Please try again.": "Impossibile copiare. Riprova.",
-    // Bills & Subscriptions unified screen — added 2026-06-23
     "Bills & Subscriptions": "Fatture e Abbonamenti",
     "Committed monthly": "Impegni mensili",
     "See all bills & subscriptions": "Vedi tutte le fatture e abbonamenti",
-    // Solon dashboard call card + PMF survey — added 2026-06-29
     "A one-tap voice call with Solon to talk through a purchase before you buy.": "Una chiamata vocale con un tocco con Solon per parlare di un acquisto prima di farlo.",
     "Talk it through with your money coach before you buy": "Parlane con il tuo money coach prima di comprare",
     "Call": "Chiama",
@@ -6450,7 +6584,6 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "What's the main benefit you'd miss?": "Qual è il vantaggio principale che ti mancherebbe?",
     "Skip": "Salta",
     "Submit": "Invia",
-    // Scan review + subscription reconcile, edit-transaction sheet, chat statuses, goals alerts, settle rails — added 2026-07-02 (P10 i18n sweep)
     "Edit transaction": "Modifica transazione",
     "Delete transaction": "Elimina transazione",
     "Delete transaction?": "Eliminare la transazione?",
@@ -6530,7 +6663,6 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Pay with Wise": "Paga con Wise",
     "Pay with Cash App": "Paga con Cash App",
     "Bank transfer": "Bonifico bancario",
-    // P10 gap-fill — scan errors + a11y template fragments (2026-07-02, batch 2)
     "Screenshot scanning requires Stash Pro.": "La scansione degli screenshot richiede Stash Pro.",
     "The AI is a bit busy right now — try again in a minute.": "L'IA è un po' occupata in questo momento — riprova tra un minuto.",
     "Session expired — please sign out and back in.": "Sessione scaduta — esci e accedi di nuovo.",
@@ -6591,7 +6723,6 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Open": "Apri",
     "transactions": "transazioni",
     "to goal": "all'obiettivo",
-    // Multi-currency payment methods + bank linking — added 2026-07-08.
     "Currency (optional)": "Valuta (opzionale)",
     "Bank's country": "Paese della banca",
     "UK": "Regno Unito",
@@ -6620,6 +6751,11 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Select Austria": "Seleziona Austria",
     "Select Finland": "Seleziona Finlandia",
     "Select Lithuania": "Seleziona Lituania",
+    "Did you know?": "Lo sapevi?",
+    "You can edit your dashboard — remove or rearrange widgets to make it yours.": "Puoi modificare la tua dashboard — rimuovi o riorganizza i widget per renderla tua.",
+    "Try it": "Provalo",
+    "Remove widget": "Rimuovi widget",
+    "Add widgets": "Aggiungi widget"
   },
   "nl": {
     "supermarket": "supermarkt",
@@ -6645,7 +6781,6 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Track a plan": "Traceer een plan",
     "Try Split Bills": "Probeer Rekening Splitsen",
     "Open Complaints": "Open Klachten",
-    // Dashboard customization + Add money — added 2026-06-19
     "Customize dashboard": "Dashboard aanpassen",
     "Show only what matters. Hide, reorder, or pin to the top.": "Toon alleen wat ertoe doet. Verberg, herschik of zet bovenaan vast.",
     "Reset layout": "Indeling herstellen",
@@ -6683,7 +6818,6 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "End-of-month income, spend, and net savings summary.": "Overzicht van inkomsten, uitgaven en netto spaargeld aan het einde van de maand.",
     "Pay-cycle cashflow forecast so you can see what's coming before it hits.": "Cashflowprognose per betaalcyclus, zodat je ziet wat eraan komt voordat het binnenkomt.",
     "Total wealth across every linked account, updated in real time.": "Totale vermogen over al je gekoppelde rekeningen, in realtime bijgewerkt.",
-    // Referral loop — invite + reward copy (growth plan #6) — added 2026-06-14.
     "Save money together on Stash AI — invite a friend to a shared goal and you both get 14 days of Pro, free. 🤝": "Spaar samen op Stash AI — nodig een vriend uit voor een gedeeld doel en jullie krijgen allebei 14 dagen Pro gratis. 🤝",
     "Invite a friend to Stash AI": "Nodig een vriend uit voor Stash AI",
     "Set a username first": "Kies eerst een gebruikersnaam",
@@ -6692,7 +6826,6 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "You and a friend each get 14 days of Pro free when they join.": "Jij en een vriend krijgen allebei 14 dagen Pro gratis wanneer hij lid wordt.",
     "You've been invited 🎉": "Je bent uitgenodigd 🎉",
     "You're all set — Pro is active.": "Je bent klaar — Pro is actief.",
-    // New-install invite-code entry (onboarding) — added 2026-06-16.
     "Have an invite code?": "Heb je een uitnodigingscode?",
     "Invite code": "Uitnodigingscode",
     "Checking…": "Controleren…",
@@ -6700,7 +6833,6 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "That code isn't valid.": "Deze code is ongeldig.",
     "Your invite code (enter it when you sign up):": "Jouw uitnodigingscode (vul deze in bij het aanmelden):",
     "Join Stash AI and you'll both get 14 days of Pro, free.": "Word lid van Stash AI en jullie krijgen allebei 14 dagen Pro gratis.",
-    // Referral loop revival — clipboard capture + celebration UI — added 2026-07-02.
     "Were you invited?": "Ben je uitgenodigd?",
     "Got an invite code? Enter it to join their goal or split bill — or claim 14 days of Pro from a friend. No code? Just skip ahead.": "Heb je een uitnodigingscode? Voer hem in om mee te doen aan hun doel of gedeelde rekening — of 14 dagen Pro van een vriend te claimen. Geen code? Sla gewoon over.",
     "Enter invite code (optional)": "Voer uitnodigingscode in (optioneel)",
@@ -6724,39 +6856,30 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Goal smashed! 🎉": "Doel behaald! 🎉",
     "Invite a friend to save towards a goal together — you'll both get 14 days of Pro, free.": "Nodig een vriend uit om samen voor een doel te sparen — jullie krijgen allebei 14 dagen Pro gratis.",
     "Not now": "Niet nu",
-    // Free Solon call + celebratory caps (growth plan #7) — added 2026-06-14.
     "1 free Solon call — try it": "1 gratis Solon-gesprek — probeer het",
     "Start voice call with Solon": "Spraakoproep met Solon starten",
     "That's all 5 free chats for today — fresh batch in {time}.": "Dat waren je 5 gratis chats voor vandaag — nieuwe over {time}.",
     "{n} of 5 free chats left today": "Nog {n} van 5 gratis chats vandaag",
-    // Onboarding aha — Atlas verdict CTA + chat seed (growth plan #2) — added 2026-06-14.
     "Ask Atlas about my plan": "Vraag Atlas over mijn plan",
     "I just set up my budget — what is the single smartest move to hit my goal faster?": "Ik heb net mijn budget ingesteld — wat is de slimste zet om mijn doel sneller te bereiken?",
     "Can I afford a £129 pair of trainers this weekend?": "Kan ik dit weekend een paar sneakers van £129 betalen?",
     "Sample": "Voorbeeld",
-    // Reworded daily push + ungated weekly check-in (growth plan #4) — added 2026-06-14.
     "🧠 Want today's money insight? Snap your bank app — Stash reads it in 30 seconds.": "🧠 Wil je je geldinzicht van vandaag? Maak een foto van je bank-app — Stash leest het in 30 seconden.",
     "📊 Your weekly money check-in is ready — see how this week went and plan the next.": "📊 Je wekelijkse geld-check-in staat klaar — bekijk hoe deze week ging en plan de volgende.",
-    // Weekly push numeric body strings — added 2026-06-19.
     "📊 This week you spent {amount}.": "📊 Deze week gaf je {amount} uit.",
     "You're {amount} under budget. 🎯": "Je zit {amount} onder je budget. 🎯",
     "You're {amount} over budget.": "Je hebt je budget met {amount} overschreden.",
     "You stashed {amount} this week. 💪": "Je hebt deze week {amount} opzijgezet. 💪",
     "Tap to see your full recap.": "Tik om je volledige samenvatting te zien.",
-    // App Store rating push (growth) — added 2026-06-16.
     "⭐ Enjoying Stash AI? Help us grow with a quick App Store rating — it takes 10 seconds.": "⭐ Vind je Stash AI leuk? Help ons groeien met een snelle App Store-beoordeling — het kost maar 10 seconden.",
-    // "Ask Atlas about this" aha CTA + seed question (growth plan #1) — added 2026-06-14.
     "Ask Atlas about this": "Vraag Atlas hierover",
     "Give me a quick read on my money — what stands out right now, and the one thing I should do about it?": "Geef me een snelle blik op mijn geld — wat valt nu op, en wat is het enige dat ik zou moeten doen?",
-    // Weekly Budgets empty-state CTA — added 2026-06-12.
     "No budgets yet": "Nog geen budgetten",
     "Set a monthly limit per category — or let Stash build one from how you actually spend.": "Stel een maandlimiet per categorie in — of laat Stash er een bouwen op basis van hoe je echt uitgeeft.",
     "Set up budget": "Budget instellen",
-    // Category filter (activity feed + PDF export) — added 2026-06-12.
     "{amount} in {category} · last 30 days": "{amount} in {category} · afgelopen 30 dagen",
     "All Categories": "Alle categorieën",
     "All": "Alles",
-    // Feature tour (welcome / what's-new deck) — added 2026-06-12.
     "Quick tour": "Snelle tour",
     "Saves you time": "Bespaart je tijd",
     "Better together": "Beter samen",
@@ -6792,7 +6915,6 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Open the Tax Helper": "Open de belastinghulp",
     "Meet Solon": "Maak kennis met Solon",
     "See your score": "Bekijk je score",
-    // What's New 2.0.8 — added 2026-07-03.
     "In your language": "In jouw taal",
     "Solon speaks your language": "Solon spreekt jouw taal",
     "Voice calls now handle money amounts, greetings and replies fully in your app language, with no dead air at the start of a call.": "Spraakgesprekken verwerken geldbedragen, begroetingen en antwoorden nu volledig in je app-taal — zonder gênante stilte aan het begin.",
@@ -7405,7 +7527,6 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Your safe-to-spend today is {amount}.": "Je veilig te besteden bedrag vandaag is {amount}.",
     "Your share:": "Jouw aandeel:",
     "Your virtual finance coach. Ask me anything.": "Jouw virtuele financieel coach. Vraag me alles.",
-    // Share profile card (story share) — added 2026-06-12.
     "Share your profile": "Deel je profiel",
     "Pick a style, then share it anywhere": "Kies een stijl en deel hem overal",
     "Share card": "Kaart delen",
@@ -7425,17 +7546,13 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "with": "met",
     "Something went wrong": "Er is iets misgegaan",
     "Couldn't create your card. Please try again.": "Je kaart kon niet worden aangemaakt. Probeer het opnieuw.",
-    // Value-moment soft paywall + Day-2 trial push (growth plan #8/#9) — added 2026-06-15.
     "Want this every day?": "Wil je dit elke dag?",
     "Keep your personal AI money team in your pocket.": "Houd je persoonlijke AI-geldteam op zak.",
     "⏰ 2 days left on your free trial. Your money health score of {score} is just the start — keep your AI money team with Stash Pro.": "⏰ Nog 2 dagen in je gratis proefperiode. Je financiële gezondheidsscore van {score} is nog maar het begin — behoud je AI-geldteam met Stash Pro.",
     "⏰ 2 days left on your free trial. Don't lose your AI money team, unlimited Atlas, and Solon calls — keep them with Stash Pro.": "⏰ Nog 2 dagen in je gratis proefperiode. Verlies je AI-geldteam, onbeperkt Atlas en Solon-gesprekken niet — behoud ze met Stash Pro.",
-    // Logging streak reminder push — added 2026-06-19.
     "🔥 You're on a {days}-day logging streak — log something today to keep it alive.": "🔥 Je bent op een {days}-daagse loginreeks — log vandaag iets om hem levend te houden.",
-    // Streak reminder settings toggle — added 2026-06-19.
     "Streak reminders": "Reeksherinneringen",
     "A nudge to keep your daily logging streak alive.": "Een duwtje om je dagelijkse loginreeks in leven te houden.",
-    // Affordability card (Feature A) — added 2026-06-21.
     "Green": "Comfortabel",
     "Amber": "Krap",
     "Red": "Te veel",
@@ -7451,12 +7568,10 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Cheaper options": "Goedkopere opties",
     "Sponsored": "Gesponsord",
     "Add as planned expense": "Toevoegen als geplande uitgave",
-    // Merchant savings nudge (Feature B) — added 2026-06-21.
     "SMART SWAP": "Slimme wissel",
     "Dismiss": "Sluiten",
     "Not helpful": "Niet nuttig",
     "Your average {category} trip is {symbol}{avgPricier} at {pricier} vs {symbol}{avgCheaper} at {cheaper}. Shopping more at {cheaper} could save about {symbol}{saving}/month — though there may be good reasons you prefer {pricier}.": "Je gemiddelde {category}-bezoek kost {symbol}{avgPricier} bij {pricier} tegenover {symbol}{avgCheaper} bij {cheaper}. Vaker winkelen bij {cheaper} kan je zo'n {symbol}{saving}/maand besparen — hoewel je wellicht goede redenen hebt om {pricier} te verkiezen.",
-    // Receipt scan → split bill (Feature C) — added 2026-06-21.
     "Scan a receipt": "Een bon scannen",
     "Take a photo or choose from your library — we'll read the items and split them for you.": "Maak een foto of kies uit je bibliotheek — wij lezen de artikelen en splitsen ze voor je.",
     "Take a photo": "Foto maken",
@@ -7509,7 +7624,6 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Assign items to at least one person before creating the bill.": "Wijs artikelen toe aan minimaal één persoon voordat je de rekening aanmaakt.",
     "Could not create bill": "Rekening kon niet worden aangemaakt",
     "unassigned — not included in the bill": "niet toegewezen — niet opgenomen in de rekening",
-    // Self-claim split-bill — scan/join/finalize UI — added 2026-06-21.
     "Accept": "Accepteren",
     "Add at least one item before you submit.": "Voeg minstens één item toe voordat je verzendt.",
     "Add me & pick items": "Mij toevoegen & items kiezen",
@@ -7568,7 +7682,6 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "left": "over",
     "of items are unclaimed — they stay on you. Finalize anyway?": "van de items is niet geclaimd — die blijven voor jou. Toch afronden?",
     "· live": "· live",
-    // Split-bill settle loop (P6) — added 2026-07-01.
     "Awaiting confirmation": "Wachten op bevestiging",
     "Add screenshot / change": "Screenshot toevoegen / wijzigen",
     "Creditor didn't receive this — try again": "Schuldeiser heeft dit niet ontvangen — probeer opnieuw",
@@ -7593,7 +7706,6 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "I've paid": "Ik heb betaald",
     "We'll mark this awaiting confirmation. The bill owner confirms when it lands.": "We markeren dit als wachtend. De maker bevestigt bij ontvangst.",
     "Mark paid in cash": "Markeer contant betaald",
-    // Money Personality (Phase 1) — added 2026-06-22
     "Your Money Personality": "Jouw geldpersoonlijkheid",
     "See how you really spend, what trips up your budget, and how it changes over time.": "Ontdek hoe je écht uitgeeft, wat je budget in de war stuurt en hoe dit verandert in de loop van de tijd.",
     "Getting to know how you spend…": "We leren je uitgavenpatroon kennen…",
@@ -7614,12 +7726,10 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Balanced Builder": "Evenwichtige opbouwer",
     "Comeback Saver": "Comeback-spaarder",
     "Getting Started": "Aan de slag",
-    // Habit change alerts (Phase 2) — added 2026-06-22
     "Your habits are shifting": "Je gewoontes veranderen",
     "What's changed this month": "Wat er deze maand veranderd is",
     "Habit change alerts": "Meldingen over gewoontewijzigingen",
     "A heads-up when your spending in a category jumps above your usual.": "Een melding wanneer je uitgaven in een categorie boven je gebruikelijke niveau stijgen.",
-    // AI Complaint Assistant (Feature D) — added 2026-06-22
     "Draft a complaint": "Klacht opstellen",
     "Draft my complaint": "Mijn klacht opstellen",
     "General guidance, not legal advice.": "Algemeen advies, geen juridisch advies.",
@@ -7652,15 +7762,12 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "You can escalate in {days} days.": "Je kunt over {days} dagen escaleren.",
     "Describe what went wrong — we'll draft a formal complaint letter with your rights and escalation options.": "Beschrijf wat er mis ging — we stellen een formele klachtenbrief op met jouw rechten en escalatiemogelijkheden.",
     "That was your free complaint draft — upgrade for unlimited": "Dat was je gratis klachtconcept — upgrade voor onbeperkt gebruik",
-    // Budget rebalance (Phase 3) — added 2026-06-22
     "Rebalance your budget": "Herbalanceer je budget",
     "Review & apply": "Bekijken & toepassen",
     "Budget rebalance": "Budgetherverdeling",
     "A proposed budget that fits your real spending while protecting your bills and goals.": "Een voorgesteld budget dat past bij je werkelijke uitgaven terwijl het je rekeningen en doelen beschermt.",
-    // Drift opt-out toggle (Phase 2) — added 2026-06-22
     "Spending habit changes": "Veranderingen in uitgavengewoonten",
     "A heads-up when your spending shifts from your usual": "Een melding wanneer je uitgavenpatroon afwijkt van het gewone",
-    // Auto-save & Round-ups (Feature E) — added 2026-06-23
     "Auto-save & Round-ups": "Auto-sparen & afronden",
     "Round up spare change into a pot and sweep money automatically on payday.": "Rond wisselgeld af naar een spaarpot en boek automatisch geld over op betaaldag.",
     "Round-ups": "Afronden",
@@ -7705,7 +7812,6 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Saved": "Opgeslagen",
     "Error": "Fout",
     "This pot is locked until {date}. Withdraw anyway?": "Deze spaarpot is vergrendeld tot {date}. Toch opnemen?",
-    // Money Profile rename + tiles (Phase 3) — added 2026-06-23
     "Money Profile": "Geldprofiel",
     "Your money profile": "Jouw geldprofiel",
     "Your Money Profile": "Jouw geldprofiel",
@@ -7714,26 +7820,20 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Income · cash · transfers": "Inkomen · contant · overboekingen",
     "Pro feature": "Pro-functie",
     "Tap to view": "Tik om te bekijken",
-    // Insight action labels (Feature F: Aggregation-to-Action) — added 2026-06-23
-    // (Ask Atlas about this + Draft a complaint already exist above from growth plan #1)
     "Review subscriptions": "Abonnementen bekijken",
     "Set up auto-save": "Automatisch sparen instellen",
     "Open goals": "Doelen openen",
     "See spending": "Uitgaven bekijken",
     "Open audit": "Audit openen",
     "See subscription audit": "Abonnementaudit bekijken",
-    // Sub-audit actions (Feature H-A) — added 2026-06-23
     "Help me cancel this": "Help me dit te annuleren",
     "Find a cheaper option": "Zoek een goedkopere optie voor mij",
-    // BNPL tracking (Feature H-B) — added 2026-06-23
     "Buy Now, Pay Later": "Nu kopen, later betalen",
     "BNPL provider (optional)": "BNPL-aanbieder (optioneel)",
     "e.g. Klarna, Clearpay…": "bijv. Klarna, Clearpay…",
-    // Debt-advice card (Feature H-C) — added 2026-06-23
     "Free support is available": "Gratis ondersteuning beschikbaar",
     "Not financial advice. These are free, independent services.": "Dit is geen financieel advies. Dit zijn gratis, onafhankelijke diensten.",
     "Free money support": "Gratis financiële ondersteuning",
-    // Compare / positioning screen (Feature G) — added 2026-06-23
     "Why STASH": "Waarom STASH",
     "How STASH compares": "Hoe STASH zich verhoudt",
     "AI voice": "AI-stem",
@@ -7748,16 +7848,13 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Your AI money team — text + voice": "Je AI-geldteam — tekst en stem",
     "STASH is read-only. We never move, hold, or have access to your money — we only help you understand it.": "STASH is alleen-lezen. We verplaatsen, bewaren of hebben geen toegang tot jouw geld — we helpen je het alleen te begrijpen.",
     "Student? Invite friends and you each get STASH Pro free — built for getting money-smart early.": "Student? Nodig vrienden uit en jullie krijgen allebei STASH Pro gratis — gemaakt om vroeg financieel slim te worden.",
-    // Complaint email/copy fallbacks — added 2026-06-23
     "Could not open Mail": "Kan Mail niet openen",
     "No email app is set up here. The complaint text has been copied — paste it into any email app.": "Er is hier geen e-mailapp ingesteld. De tekst van de klacht is gekopieerd — plak het in een e-mailapp.",
     "Copy failed": "Kopiëren mislukt",
     "Could not copy. Please try again.": "Kan niet kopiëren. Probeer het opnieuw.",
-    // Bills & Subscriptions unified screen — added 2026-06-23
     "Bills & Subscriptions": "Rekeningen & Abonnementen",
     "Committed monthly": "Maandelijkse verplichtingen",
     "See all bills & subscriptions": "Bekijk alle rekeningen & abonnementen",
-    // Solon dashboard call card + PMF survey — added 2026-06-29
     "A one-tap voice call with Solon to talk through a purchase before you buy.": "Een spraakoproep met één tik met Solon om een aankoop te bespreken voordat je koopt.",
     "Talk it through with your money coach before you buy": "Bespreek het met je geldcoach voordat je koopt",
     "Call": "Bellen",
@@ -7770,7 +7867,6 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "What's the main benefit you'd miss?": "Wat is het belangrijkste voordeel dat je zou missen?",
     "Skip": "Overslaan",
     "Submit": "Verzenden",
-    // Scan review + subscription reconcile, edit-transaction sheet, chat statuses, goals alerts, settle rails — added 2026-07-02 (P10 i18n sweep)
     "Edit transaction": "Transactie bewerken",
     "Delete transaction": "Transactie verwijderen",
     "Delete transaction?": "Transactie verwijderen?",
@@ -7850,7 +7946,6 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Pay with Wise": "Betalen met Wise",
     "Pay with Cash App": "Betalen met Cash App",
     "Bank transfer": "Bankoverschrijving",
-    // P10 gap-fill — scan errors + a11y template fragments (2026-07-02, batch 2)
     "Screenshot scanning requires Stash Pro.": "Screenshot-scannen vereist Stash Pro.",
     "The AI is a bit busy right now — try again in a minute.": "De AI is nu even druk — probeer het over een minuut opnieuw.",
     "Session expired — please sign out and back in.": "Sessie verlopen — log uit en weer in.",
@@ -7911,7 +8006,6 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Open": "Openen",
     "transactions": "transacties",
     "to goal": "naar doel",
-    // Multi-currency payment methods + bank linking — added 2026-07-08.
     "Currency (optional)": "Valuta (optioneel)",
     "Bank's country": "Land van de bank",
     "UK": "Verenigd Koninkrijk",
@@ -7940,6 +8034,11 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Select Austria": "Oostenrijk selecteren",
     "Select Finland": "Finland selecteren",
     "Select Lithuania": "Litouwen selecteren",
+    "Did you know?": "Wist je dat?",
+    "You can edit your dashboard — remove or rearrange widgets to make it yours.": "Je kunt je dashboard bewerken — verwijder of herschik widgets om het naar jouw smaak te maken.",
+    "Try it": "Probeer het",
+    "Remove widget": "Widget verwijderen",
+    "Add widgets": "Widgets toevoegen"
   },
   "tr": {
     "supermarket": "market",
@@ -7965,7 +8064,6 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Track a plan": "Plan Ekle",
     "Try Split Bills": "Bölünmüş Hesabı Dene",
     "Open Complaints": "Şikâyetleri Aç",
-    // Dashboard customization + Add money — added 2026-06-19
     "Customize dashboard": "Panoyu özelleştir",
     "Show only what matters. Hide, reorder, or pin to the top.": "Yalnızca önemli olanı gösterin. Gizleyin, yeniden sıralayın veya en üste sabitleyin.",
     "Reset layout": "Düzeni sıfırla",
@@ -8003,7 +8101,6 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "End-of-month income, spend, and net savings summary.": "Ay sonu gelir, harcama ve net birikim özeti.",
     "Pay-cycle cashflow forecast so you can see what's coming before it hits.": "Maaş döneminize göre nakit akışı tahmini; böylece neyin geleceğini gerçekleşmeden önce görebilirsiniz.",
     "Total wealth across every linked account, updated in real time.": "Bağlı tüm hesaplardaki toplam servet, gerçek zamanlı olarak güncellenir.",
-    // Referral loop — invite + reward copy (growth plan #6) — added 2026-06-14.
     "Save money together on Stash AI — invite a friend to a shared goal and you both get 14 days of Pro, free. 🤝": "Stash AI'de birlikte birikim yapın — bir arkadaşınızı ortak bir hedefe davet edin, ikiniz de 14 gün Pro'yu ücretsiz kazanın. 🤝",
     "Invite a friend to Stash AI": "Bir arkadaşını Stash AI'ye davet et",
     "Set a username first": "Önce bir kullanıcı adı belirle",
@@ -8012,7 +8109,6 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "You and a friend each get 14 days of Pro free when they join.": "Arkadaşın katıldığında sen ve arkadaşın 14'er gün Pro'yu ücretsiz kazanırsınız.",
     "You've been invited 🎉": "Davet edildin 🎉",
     "You're all set — Pro is active.": "Hazırsın — Pro aktif.",
-    // New-install invite-code entry (onboarding) — added 2026-06-16.
     "Have an invite code?": "Davet kodun var mı?",
     "Invite code": "Davet kodu",
     "Checking…": "Kontrol ediliyor…",
@@ -8020,7 +8116,6 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "That code isn't valid.": "Bu kod geçerli değil.",
     "Your invite code (enter it when you sign up):": "Davet kodun (kaydolurken gir):",
     "Join Stash AI and you'll both get 14 days of Pro, free.": "Stash AI'ye katıl, ikiniz de 14 gün Pro'yu ücretsiz kazanın.",
-    // Referral loop revival — clipboard capture + celebration UI — added 2026-07-02.
     "Were you invited?": "Davet edildin mi?",
     "Got an invite code? Enter it to join their goal or split bill — or claim 14 days of Pro from a friend. No code? Just skip ahead.": "Davet kodun var mı? Hedeflerine veya paylaşılan hesaba katılmak — ya da bir arkadaşından 14 gün Pro almak için gir. Kod yok mu? Geç.",
     "Enter invite code (optional)": "Davet kodunu gir (isteğe bağlı)",
@@ -8044,39 +8139,30 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Goal smashed! 🎉": "Hedefe ulaşıldı! 🎉",
     "Invite a friend to save towards a goal together — you'll both get 14 days of Pro, free.": "Bir arkadaşını birlikte bir hedefe birikim yapmaya davet et — ikiniz de 14 gün Pro'yu ücretsiz kazanın.",
     "Not now": "Şimdi değil",
-    // Free Solon call + celebratory caps (growth plan #7) — added 2026-06-14.
     "1 free Solon call — try it": "1 ücretsiz Solon araması — hemen dene",
     "Start voice call with Solon": "Solon ile sesli arama başlat",
     "That's all 5 free chats for today — fresh batch in {time}.": "Bugünün 5 ücretsiz sohbeti bu kadar — yenisi {time} sonra.",
     "{n} of 5 free chats left today": "Bugün 5 ücretsiz sohbetten {n} kaldı",
-    // Onboarding aha — Atlas verdict CTA + chat seed (growth plan #2) — added 2026-06-14.
     "Ask Atlas about my plan": "Planım hakkında Atlas'a sor",
     "I just set up my budget — what is the single smartest move to hit my goal faster?": "Bütçemi yeni oluşturdum — hedefime daha hızlı ulaşmak için yapabileceğim en akıllıca tek hamle nedir?",
     "Can I afford a £129 pair of trainers this weekend?": "Bu hafta sonu 129 £'lik bir spor ayakkabı almaya bütçem yeter mi?",
     "Sample": "Örnek",
-    // Reworded daily push + ungated weekly check-in (growth plan #4) — added 2026-06-14.
     "🧠 Want today's money insight? Snap your bank app — Stash reads it in 30 seconds.": "🧠 Bugünün para içgörüsünü ister misin? Banka uygulamanın ekran görüntüsünü al — Stash 30 saniyede okur.",
     "📊 Your weekly money check-in is ready — see how this week went and plan the next.": "📊 Haftalık para değerlendirmen hazır — bu haftanın nasıl geçtiğini gör ve sonrakini planla.",
-    // Weekly push numeric body strings — added 2026-06-19.
     "📊 This week you spent {amount}.": "📊 Bu hafta {amount} harcadın.",
     "You're {amount} under budget. 🎯": "Bütçenin {amount} altındasın. 🎯",
     "You're {amount} over budget.": "Bütçeni {amount} aştın.",
     "You stashed {amount} this week. 💪": "Bu hafta {amount} biriktirdin. 💪",
     "Tap to see your full recap.": "Tam özetini görmek için dokun.",
-    // App Store rating push (growth) — added 2026-06-16.
     "⭐ Enjoying Stash AI? Help us grow with a quick App Store rating — it takes 10 seconds.": "⭐ Stash AI'yı beğendin mi? Hızlı bir App Store puanı vererek büyümemize yardım et — yalnızca 10 saniye sürer.",
-    // "Ask Atlas about this" aha CTA + seed question (growth plan #1) — added 2026-06-14.
     "Ask Atlas about this": "Bunu Atlas'a sor",
     "Give me a quick read on my money — what stands out right now, and the one thing I should do about it?": "Param hakkında bana hızlı bir değerlendirme yap — şu anda ne öne çıkıyor ve yapmam gereken tek şey ne?",
-    // Weekly Budgets empty-state CTA — added 2026-06-12.
     "No budgets yet": "Henüz bütçe yok",
     "Set a monthly limit per category — or let Stash build one from how you actually spend.": "Her kategori için aylık bir limit belirle — ya da Stash gerçek harcamalarından bir bütçe oluştursun.",
     "Set up budget": "Bütçe oluştur",
-    // Category filter (activity feed + PDF export) — added 2026-06-12.
     "{amount} in {category} · last 30 days": "{amount} / {category} · son 30 gün",
     "All Categories": "Tüm kategoriler",
     "All": "Tümü",
-    // Feature tour (welcome / what's-new deck) — added 2026-06-12.
     "Quick tour": "Hızlı tur",
     "Saves you time": "Zaman kazandırır",
     "Better together": "Birlikte daha iyi",
@@ -8112,7 +8198,6 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Open the Tax Helper": "Vergi Yardımcısı'nı aç",
     "Meet Solon": "Solon ile tanış",
     "See your score": "Skorunu gör",
-    // What's New 2.0.8 — added 2026-07-03.
     "In your language": "Senin dilinde",
     "Solon speaks your language": "Solon senin dilini konuşuyor",
     "Voice calls now handle money amounts, greetings and replies fully in your app language, with no dead air at the start of a call.": "Sesli aramalar artık para tutarlarını, selamlamaları ve yanıtları uygulama dilinde tamamen işliyor — aramanın başında boş sessizlik yok.",
@@ -8731,7 +8816,6 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Your safe-to-spend today is {amount}.": "Bugün güvenle harcayabileceğin tutar {amount}.",
     "Your share:": "Senin payın:",
     "Your virtual finance coach. Ask me anything.": "Sanal finans koçun. Bana her şeyi sorabilirsin.",
-    // Share profile card (story share) — added 2026-06-12.
     "Share your profile": "Profilini paylaş",
     "Pick a style, then share it anywhere": "Bir stil seç, istediğin yerde paylaş",
     "Share card": "Kartı paylaş",
@@ -8751,17 +8835,13 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "with": "ile",
     "Something went wrong": "Bir şeyler ters gitti",
     "Couldn't create your card. Please try again.": "Kartın oluşturulamadı. Lütfen tekrar dene.",
-    // Value-moment soft paywall + Day-2 trial push (growth plan #8/#9) — added 2026-06-15.
     "Want this every day?": "Bunu her gün ister misin?",
     "Keep your personal AI money team in your pocket.": "Kişisel yapay zekâ para ekibini cebinde tut.",
     "⏰ 2 days left on your free trial. Your money health score of {score} is just the start — keep your AI money team with Stash Pro.": "⏰ Ücretsiz denemende 2 gün kaldı. {score} olan finansal sağlık puanın daha başlangıç — yapay zekâ para ekibini Stash Pro ile koru.",
     "⏰ 2 days left on your free trial. Don't lose your AI money team, unlimited Atlas, and Solon calls — keep them with Stash Pro.": "⏰ Ücretsiz denemende 2 gün kaldı. Yapay zekâ para ekibini, sınırsız Atlas'ı ve Solon aramalarını kaybetme — bunları Stash Pro ile koru.",
-    // Logging streak reminder push — added 2026-06-19.
     "🔥 You're on a {days}-day logging streak — log something today to keep it alive.": "🔥 {days} günlük kayıt serindeysin — bunu canlı tutmak için bugün bir şey kaydet.",
-    // Streak reminder settings toggle — added 2026-06-19.
     "Streak reminders": "Seri hatırlatıcıları",
     "A nudge to keep your daily logging streak alive.": "Günlük kayıt serini canlı tutmak için bir dürtü.",
-    // Affordability card (Feature A) — added 2026-06-21.
     "Green": "Rahat",
     "Amber": "Sınırda",
     "Red": "Fazla",
@@ -8777,12 +8857,10 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Cheaper options": "Daha uygun seçenekler",
     "Sponsored": "Sponsorlu",
     "Add as planned expense": "Planlı gider olarak ekle",
-    // Merchant savings nudge (Feature B) — added 2026-06-21.
     "SMART SWAP": "Akıllı değişim",
     "Dismiss": "Kapat",
     "Not helpful": "Yararlı değil",
     "Your average {category} trip is {symbol}{avgPricier} at {pricier} vs {symbol}{avgCheaper} at {cheaper}. Shopping more at {cheaper} could save about {symbol}{saving}/month — though there may be good reasons you prefer {pricier}.": "{category} alışverişinde ortalama harcaman {pricier}'de {symbol}{avgPricier} iken {cheaper}'de {symbol}{avgCheaper}. {cheaper}'den daha sık alışveriş yapman aylık yaklaşık {symbol}{saving} tasarruf ettirebilir — ancak {pricier}'i tercih etmek için iyi nedenleriniz olabilir.",
-    // Receipt scan → split bill (Feature C) — added 2026-06-21.
     "Scan a receipt": "Fiş tara",
     "Take a photo or choose from your library — we'll read the items and split them for you.": "Bir fotoğraf çek veya kütüphanenden seç — ürünleri okuyup senin için böleceğiz.",
     "Take a photo": "Fotoğraf çek",
@@ -8835,7 +8913,6 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Assign items to at least one person before creating the bill.": "Hesabı oluşturmadan önce en az bir kişiye ürün ata.",
     "Could not create bill": "Hesap oluşturulamadı",
     "unassigned — not included in the bill": "atanmamış — hesaba dahil değil",
-    // Self-claim split-bill — scan/join/finalize UI — added 2026-06-21.
     "Accept": "Kabul et",
     "Add at least one item before you submit.": "Göndermeden önce en az bir kalem ekle.",
     "Add me & pick items": "Beni ekle ve kalemleri seç",
@@ -8894,7 +8971,6 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "left": "kaldı",
     "of items are unclaimed — they stay on you. Finalize anyway?": "kalem sahiplenilmedi — bunlar sana kalır. Yine de sonlandırılsın mı?",
     "· live": "· canlı",
-    // Split-bill settle loop (P6) — added 2026-07-01.
     "Awaiting confirmation": "Onay bekleniyor",
     "Add screenshot / change": "Ekran görüntüsü ekle / değiştir",
     "Creditor didn't receive this — try again": "Alacaklı bunu almadı — tekrar dene",
@@ -8919,7 +8995,6 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "I've paid": "Ödedim",
     "We'll mark this awaiting confirmation. The bill owner confirms when it lands.": "Bunu onay bekliyor olarak işaretleyeceğiz. Fatura sahibi gelince onaylar.",
     "Mark paid in cash": "Nakit ödendi olarak işaretle",
-    // Money Personality (Phase 1) — added 2026-06-22
     "Your Money Personality": "Para Kişiliğin",
     "See how you really spend, what trips up your budget, and how it changes over time.": "Gerçekte nasıl harcadığını, bütçeni ne sekteye uğrattığını ve zamanla nasıl değiştiğini gör.",
     "Getting to know how you spend…": "Harcama alışkanlıklarını öğreniyoruz…",
@@ -8940,12 +9015,10 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Balanced Builder": "Dengeli Oluşturucu",
     "Comeback Saver": "Geri Dönen Tasarrufçu",
     "Getting Started": "Başlarken",
-    // Habit change alerts (Phase 2) — added 2026-06-22
     "Your habits are shifting": "Alışkanlıkların değişiyor",
     "What's changed this month": "Bu ay ne değişti",
     "Habit change alerts": "Alışkanlık değişikliği uyarıları",
     "A heads-up when your spending in a category jumps above your usual.": "Bir kategorideki harcaman alışılmış seviyenin üzerine çıktığında bir uyarı.",
-    // AI Complaint Assistant (Feature D) — added 2026-06-22
     "Draft a complaint": "Şikayet taslağı oluştur",
     "Draft my complaint": "Şikayetimi oluştur",
     "General guidance, not legal advice.": "Genel rehberlik, hukuki tavsiye değil.",
@@ -8978,15 +9051,12 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "You can escalate in {days} days.": "{days} gün içinde yükseltebilirsin.",
     "Describe what went wrong — we'll draft a formal complaint letter with your rights and escalation options.": "Ne yanlış gittiğini anlat — haklarınla ve yükseltme seçenekleriyle resmi bir şikayet mektubu hazırlayacağız.",
     "That was your free complaint draft — upgrade for unlimited": "Bu ücretsiz şikayet taslağındı — sınırsız kullanım için yükselt",
-    // Budget rebalance (Phase 3) — added 2026-06-22
     "Rebalance your budget": "Bütçeni yeniden dengele",
     "Review & apply": "İncele & uygula",
     "Budget rebalance": "Bütçe yeniden dengeleme",
     "A proposed budget that fits your real spending while protecting your bills and goals.": "Faturalarını ve hedeflerini korurken gerçek harcamalarına uyan önerilen bir bütçe.",
-    // Drift opt-out toggle (Phase 2) — added 2026-06-22
     "Spending habit changes": "Harcama alışkanlığı değişiklikleri",
     "A heads-up when your spending shifts from your usual": "Harcamaların alışılageldikten saptığında bir uyarı",
-    // Auto-save & Round-ups (Feature E) — added 2026-06-23
     "Auto-save & Round-ups": "Otomatik tasarruf ve yuvarlama",
     "Round up spare change into a pot and sweep money automatically on payday.": "Bozuk paraları bir bölmeye yuvarlayın ve maaş günü otomatik olarak para aktarın.",
     "Round-ups": "Yuvarlama",
@@ -9031,7 +9101,6 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Saved": "Kaydedildi",
     "Error": "Hata",
     "This pot is locked until {date}. Withdraw anyway?": "Bu bölme {date} tarihine kadar kilitli. Yine de para çekilsin mi?",
-    // Money Profile rename + tiles (Phase 3) — added 2026-06-23
     "Money Profile": "Para Profili",
     "Your money profile": "Para profilin",
     "Your Money Profile": "Para Profilin",
@@ -9040,26 +9109,20 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Income · cash · transfers": "Gelir · nakit · transferler",
     "Pro feature": "Pro özelliği",
     "Tap to view": "Görüntülemek için dokun",
-    // Insight action labels (Feature F: Aggregation-to-Action) — added 2026-06-23
-    // (Ask Atlas about this + Draft a complaint already exist above from growth plan #1)
     "Review subscriptions": "Abonelikleri incele",
     "Set up auto-save": "Otomatik tasarrufu ayarla",
     "Open goals": "Hedefleri aç",
     "See spending": "Harcamaları gör",
     "Open audit": "Denetimi aç",
     "See subscription audit": "Abonelik denetimini gör",
-    // Sub-audit actions (Feature H-A) — added 2026-06-23
     "Help me cancel this": "Bunu iptal etmeme yardım et",
     "Find a cheaper option": "Bana daha ucuz bir seçenek bul",
-    // BNPL tracking (Feature H-B) — added 2026-06-23
     "Buy Now, Pay Later": "Şimdi al, sonra öde",
     "BNPL provider (optional)": "BNPL sağlayıcısı (isteğe bağlı)",
     "e.g. Klarna, Clearpay…": "örn. Klarna, Clearpay…",
-    // Debt-advice card (Feature H-C) — added 2026-06-23
     "Free support is available": "Ücretsiz destek mevcut",
     "Not financial advice. These are free, independent services.": "Bu finansal tavsiye değildir. Bunlar ücretsiz ve bağımsız hizmetlerdir.",
     "Free money support": "Ücretsiz finansal destek",
-    // Compare / positioning screen (Feature G) — added 2026-06-23
     "Why STASH": "Neden STASH",
     "How STASH compares": "STASH nasıl öne çıkıyor",
     "AI voice": "Yapay zekâ sesi",
@@ -9074,16 +9137,13 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Your AI money team — text + voice": "Yapay zekâ para ekibin — metin ve ses",
     "STASH is read-only. We never move, hold, or have access to your money — we only help you understand it.": "STASH yalnızca okunur. Paranı asla taşımıyor, tutmuyor veya erişmiyoruz — sadece anlamanı sağlıyoruz.",
     "Student? Invite friends and you each get STASH Pro free — built for getting money-smart early.": "Öğrenci misin? Arkadaşlarını davet et ve ikiniz de STASH Pro'yu ücretsiz kazanın — erken finansal zekâ için tasarlandı.",
-    // Complaint email/copy fallbacks — added 2026-06-23
     "Could not open Mail": "Posta açılamadı",
     "No email app is set up here. The complaint text has been copied — paste it into any email app.": "Burada bir e-posta uygulaması ayarlanmamış. Şikayet metni kopyalandı — herhangi bir e-posta uygulamasına yapıştırın.",
     "Copy failed": "Kopyalama başarısız",
     "Could not copy. Please try again.": "Kopyalanamadı. Lütfen tekrar deneyin.",
-    // Bills & Subscriptions unified screen — added 2026-06-23
     "Bills & Subscriptions": "Faturalar ve Abonelikler",
     "Committed monthly": "Aylık taahhütler",
     "See all bills & subscriptions": "Tüm faturaları ve abonelikleri gör",
-    // Solon dashboard call card + PMF survey — added 2026-06-29
     "A one-tap voice call with Solon to talk through a purchase before you buy.": "Bir satın almayı yapmadan önce konuşmak için Solon ile tek dokunuşla sesli arama.",
     "Talk it through with your money coach before you buy": "Satın almadan önce para koçunla konuş",
     "Call": "Ara",
@@ -9096,7 +9156,6 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "What's the main benefit you'd miss?": "Özleyeceğin başlıca fayda nedir?",
     "Skip": "Atla",
     "Submit": "Gönder",
-    // Scan review + subscription reconcile, edit-transaction sheet, chat statuses, goals alerts, settle rails — added 2026-07-02 (P10 i18n sweep)
     "Edit transaction": "İşlemi düzenle",
     "Delete transaction": "İşlemi sil",
     "Delete transaction?": "İşlem silinsin mi?",
@@ -9176,7 +9235,6 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Pay with Wise": "Wise ile öde",
     "Pay with Cash App": "Cash App ile öde",
     "Bank transfer": "Banka havalesi",
-    // P10 gap-fill — scan errors + a11y template fragments (2026-07-02, batch 2)
     "Screenshot scanning requires Stash Pro.": "Ekran görüntüsü taraması Stash Pro gerektirir.",
     "The AI is a bit busy right now — try again in a minute.": "Yapay zeka şu an biraz meşgul — bir dakika sonra tekrar dene.",
     "Session expired — please sign out and back in.": "Oturum süresi doldu — lütfen çıkış yapıp tekrar giriş yap.",
@@ -9237,7 +9295,6 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Open": "Aç",
     "transactions": "işlem",
     "to goal": "hedefe",
-    // Multi-currency payment methods + bank linking — added 2026-07-08.
     "Currency (optional)": "Para birimi (isteğe bağlı)",
     "Bank's country": "Bankanın ülkesi",
     "UK": "Birleşik Krallık",
@@ -9266,5 +9323,10 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Select Austria": "Avusturya'yı seç",
     "Select Finland": "Finlandiya'yı seç",
     "Select Lithuania": "Litvanya'yı seç",
-  },
+    "Did you know?": "Biliyor muydunuz?",
+    "You can edit your dashboard — remove or rearrange widgets to make it yours.": "Panonuzu düzenleyebilirsiniz — kendinize göre widget'ları kaldırın veya yeniden düzenleyin.",
+    "Try it": "Dene",
+    "Remove widget": "Widget'ı kaldır",
+    "Add widgets": "Widget ekle"
+  }
 };
