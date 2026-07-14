@@ -59,6 +59,14 @@ import { SolonImpulseModal } from '../../components/SolonImpulseModal';
 import { TransactionBottomSheet } from '../../components/TransactionBottomSheet';
 import { WeeklyRecapModal } from '../../components/WeeklyRecapModal';
 import { NotificationPrePrompt } from '../../components/NotificationPrePrompt';
+import { AsyncProTileError, ProTileRefreshBanner } from '../../components/dashboard/AsyncProTileError';
+import { CardAlertsErrorBanner } from '../../components/dashboard/CardAlertsErrorBanner';
+import {
+  hasBlockingDashboardModal as checkBlockingDashboardModal,
+  shouldDeferSecondaryPrompts,
+  shouldStartDashboardWalkthrough,
+  type DashboardModalBlockingState,
+} from '../../components/dashboard/dashboardModalSequence';
 import { CATEGORY_EMOJIS } from '../../constants/Categories';
 import { currencyMinorUnitFactor, formatMoney, getReviewCurrencyCode, SUPPORTED_CURRENCIES } from '../../constants/Currencies';
 import { useAuth } from '../../context/AuthContext';
@@ -94,7 +102,8 @@ import { getLoggingStreak } from '../../lib/loggingStreak';
 import { markTourSeen, resolvePendingTour, type FeatureTourMode } from '../../lib/featureTour';
 import { isSolonFreeCallEligible } from '../../lib/solonFreeCall';
 import { currentAppVersion, isWhatsNewDue, markWhatsNewSeen } from '../../lib/whatsNew';
-import { formatBalance, syncBankConnections } from '../../lib/banking/trueLayer';
+import { formatBalance } from '../../lib/banking/trueLayer';
+import { syncAllBankProviders } from '../../lib/banking/enableBanking';
 import { clearImportHistoryOpenRequest, subscribeToImportHistoryRequests, clearBudgetModalOpenRequest, subscribeBudgetModalOpen } from '../../lib/dashboardEvents';
 import { getCachedTile, setCachedTile } from '../../lib/tileCache';
 
@@ -283,6 +292,12 @@ export default function DashboardScreen() {
   const whisperRef = useRef<View>(null);
   const fabRef = useRef<View>(null);
   const [walkthroughActive, setWalkthroughActive] = useState(false);
+  const walkthroughActiveRef = useRef(false);
+  const walkthroughAttemptedUserRef = useRef<string | null>(null);
+  // A user id is recorded only after persisted storage confirms the hero was
+  // already seen, or after FirstRunTutorial completes. Until then the hero is
+  // conservatively treated as blocking so secondary prompts cannot race it.
+  const [firstRunReadyUserId, setFirstRunReadyUserId] = useState<string | null>(null);
   const coachSteps = useMemo<CoachStep[]>(() => [
     {
       targetRef: heroRef,
@@ -340,21 +355,8 @@ export default function DashboardScreen() {
   const pmfVisibleRef = useRef(false);
   const { user, nickname } = useAuth();
   const dashboardLayout = useDashboardLayout(user?.id ?? null);
+  const firstRunHeroBlocking = !user?.id || firstRunReadyUserId !== user.id;
 
-  // Existing users (hero already seen, so it won't show) still get the
-  // walkthrough once. New users get it via the hero's onDone instead, so this
-  // only fires when the hero is NOT going to appear. CoachMarks self-checks its
-  // own seen-state, so this is safe to set even after it's been completed.
-  useEffect(() => {
-    if (!user) return;
-    let cancelled = false;
-    const timer = setTimeout(() => {
-      AsyncStorage.getItem(dashboardTutorialSeenKey(user.id))
-        .then((heroSeen) => { if (!cancelled && heroSeen === '1') setWalkthroughActive(true); })
-        .catch(() => {});
-    }, 900); // let the dashboard render so the spotlight targets can be measured
-    return () => { cancelled = true; clearTimeout(timer); };
-  }, [user]);
   const [topUpLoading, setTopUpLoading] = useState<number | null>(null);
   const [activityModalVisible, setActivityModalVisible] = useState(false);
   const [budgetModalVisible, setBudgetModalVisible] = useState(false);
@@ -390,6 +392,9 @@ export default function DashboardScreen() {
   const [netWorth, setNetWorth] = useState<NetWorthResponse | null>(null);
   const [cashflowFetchResolved, setCashflowFetchResolved] = useState(false);
   const [netWorthFetchResolved, setNetWorthFetchResolved] = useState(false);
+  const [cashflowFetchFailed, setCashflowFetchFailed] = useState(false);
+  const [netWorthFetchFailed, setNetWorthFetchFailed] = useState(false);
+  const [cardAlertsFetchFailed, setCardAlertsFetchFailed] = useState(false);
   // Dashboard customisation modal.
   const [customizeVisible, setCustomizeVisible] = useState(false);
   // Add Cash modal — surfaced from the "Your money" header and ActivityModal.
@@ -412,6 +417,23 @@ export default function DashboardScreen() {
   useEffect(() => {
     setCashflowFetchResolved(false);
     setNetWorthFetchResolved(false);
+    setCashflowFetchFailed(false);
+    setNetWorthFetchFailed(false);
+    setCardAlertsFetchFailed(false);
+  }, [user?.id]);
+
+  // Resolve the persisted first-run flag. A missing flag deliberately keeps the
+  // blocker active until FirstRunTutorial calls onDone.
+  useEffect(() => {
+    if (!user?.id) return;
+    const userId = user.id;
+    let cancelled = false;
+    AsyncStorage.getItem(dashboardTutorialSeenKey(userId))
+      .then((seen) => {
+        if (!cancelled && seen === '1') setFirstRunReadyUserId(userId);
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
   }, [user?.id]);
 
   // Cold-start hydration — render last-known cashflow/net-worth from
@@ -484,17 +506,82 @@ export default function DashboardScreen() {
     };
   }, [regionResolved, isUk]);
 
-  const hasBlockingDashboardModal = useCallback(() => (
-    tourVisibleRef.current ||
-    whatsNewVisibleRef.current ||
-    recapVisibleRef.current ||
-    pmfVisibleRef.current ||
-    paywallVisible ||
-    notifPromptVisible ||
-    subToastVisible ||
-    subModalVisible ||
-    billedModalVisible
-  ), [paywallVisible, notifPromptVisible, subToastVisible, subModalVisible, billedModalVisible]);
+  const dashboardModalState = useMemo<DashboardModalBlockingState>(() => ({
+    tourVisible: tourMode !== null,
+    whatsNewVisible: whatsNewSlides !== null,
+    recapVisible: weeklyRecapVisible,
+    pmfVisible,
+    paywallVisible,
+    notifPromptVisible,
+    subToastVisible,
+    subModalVisible,
+    billedModalVisible,
+    firstRunHeroVisible: firstRunHeroBlocking,
+    walkthroughActive,
+    shakePromptVisible,
+  }), [
+    paywallVisible,
+    notifPromptVisible,
+    subToastVisible,
+    subModalVisible,
+    billedModalVisible,
+    firstRunHeroBlocking,
+    walkthroughActive,
+    shakePromptVisible,
+    tourMode,
+    whatsNewSlides,
+    weeklyRecapVisible,
+    pmfVisible,
+  ]);
+
+  const getCurrentDashboardModalState = useCallback(
+    (): DashboardModalBlockingState => ({
+      ...dashboardModalState,
+      tourVisible: tourVisibleRef.current,
+      whatsNewVisible: whatsNewVisibleRef.current,
+      recapVisible: recapVisibleRef.current,
+      pmfVisible: pmfVisibleRef.current,
+      walkthroughActive: walkthroughActiveRef.current,
+    }),
+    [dashboardModalState],
+  );
+
+  const hasBlockingDashboardModal = useCallback(
+    () => checkBlockingDashboardModal(getCurrentDashboardModalState()),
+    [getCurrentDashboardModalState],
+  );
+
+  const deferSecondaryPrompts = useCallback(
+    () => shouldDeferSecondaryPrompts(getCurrentDashboardModalState()),
+    [getCurrentDashboardModalState],
+  );
+
+  // Existing users (hero already seen) get the walkthrough once — deferred until
+  // no other blocking surface and the essential first-run chain is complete.
+  // The attempted-user ref prevents CoachMarks.onClose from reactivating it.
+  useEffect(() => {
+    const userId = user?.id;
+    const canStart = shouldStartDashboardWalkthrough({
+      userId,
+      firstRunReady: !firstRunHeroBlocking,
+      attemptedUserId: walkthroughAttemptedUserRef.current,
+      modalState: getCurrentDashboardModalState(),
+    });
+    if (!canStart || !userId) return;
+
+    const timer = setTimeout(() => {
+      if (!shouldStartDashboardWalkthrough({
+        userId,
+        firstRunReady: !firstRunHeroBlocking,
+        attemptedUserId: walkthroughAttemptedUserRef.current,
+        modalState: getCurrentDashboardModalState(),
+      })) return;
+      walkthroughAttemptedUserRef.current = userId;
+      walkthroughActiveRef.current = true;
+      setWalkthroughActive(true);
+    }, 900);
+    return () => clearTimeout(timer);
+  }, [user?.id, firstRunHeroBlocking, getCurrentDashboardModalState]);
 
   const openWeeklyRecap = useCallback(() => {
     // Ungated (growth plan #4): the weekly "money check-in" is the Day-7 habit
@@ -572,7 +659,7 @@ export default function DashboardScreen() {
             : null;
           setTimeout(() => {
             if (cancelled) return;
-            if (hasBlockingDashboardModal()) return;
+            if (deferSecondaryPrompts()) return;
             tourVisibleRef.current = true;
             setTourSlides(slides);
             setTourMode(mode);
@@ -595,7 +682,7 @@ export default function DashboardScreen() {
         }
         setTimeout(() => {
           if (cancelled) return;
-          if (hasBlockingDashboardModal()) return;
+          if (deferSecondaryPrompts()) return;
           whatsNewVisibleRef.current = true;
           setWhatsNewSlides(slides);
           Analytics.whatsNewShown({ version });
@@ -607,7 +694,7 @@ export default function DashboardScreen() {
     return () => {
       cancelled = true;
     };
-  }, [user, hasBlockingDashboardModal]);
+  }, [user, deferSecondaryPrompts]);
 
   // One-shot read for the Solon dashboard card's "1 free call" badge. The card
   // itself is presentational; this drives only the badge. The authoritative gate
@@ -633,14 +720,14 @@ export default function DashboardScreen() {
     const timer = setTimeout(() => {
       (async () => {
         try {
-          // Defer to any other modal currently on screen.
-          if (hasBlockingDashboardModal()) {
+          // Defer to any other modal or essential first-run surface.
+          if (deferSecondaryPrompts()) {
             return;
           }
           const eligible = await shouldShowPmfSurvey(user.id);
           if (cancelled || !eligible) return;
-          // Re-check the coordination refs after the async gap.
-          if (hasBlockingDashboardModal()) return;
+          // Re-check after the async gap.
+          if (deferSecondaryPrompts()) return;
           pmfVisibleRef.current = true;
           setPmfVisible(true);
           Analytics.pmfSurveyShown();
@@ -657,7 +744,7 @@ export default function DashboardScreen() {
     // later in the same session without a remount.
   }, [
     user,
-    hasBlockingDashboardModal,
+    deferSecondaryPrompts,
     tourMode,
     whatsNewSlides,
     weeklyRecapVisible,
@@ -667,6 +754,9 @@ export default function DashboardScreen() {
     subToastVisible,
     subModalVisible,
     billedModalVisible,
+    firstRunHeroBlocking,
+    walkthroughActive,
+    shakePromptVisible,
   ]);
 
   const handlePmfSubmit = useCallback((result: PmfSurveyResult) => {
@@ -748,10 +838,8 @@ export default function DashboardScreen() {
         if (status !== 'undetermined') return;
         // Small delay so the prompt doesn't slam on top of the splash
         setTimeout(() => {
-          // If the feature tour is on screen, don't stack the permission
-          // prompt on top — notif_preprompt_seen stays unset so it simply
-          // tries again on the next launch.
-          if (!cancelled && !tourVisibleRef.current) setNotifPromptVisible(true);
+          // Defer until no blocking surface and first-run chain is complete.
+          if (!cancelled && !deferSecondaryPrompts()) setNotifPromptVisible(true);
         }, 2500);
       } catch {
         // ignore
@@ -760,7 +848,7 @@ export default function DashboardScreen() {
     return () => {
       cancelled = true;
     };
-  }, [user]);
+  }, [user, deferSecondaryPrompts, firstRunHeroBlocking, walkthroughActive, tourMode, whatsNewSlides, pmfVisible, paywallVisible, weeklyRecapVisible, shakePromptVisible]);
 
   // Remove the seeded first-run SAMPLE subscriptions once the user has real
   // activity (a real subscription or a logged expense). Best-effort; the util
@@ -867,12 +955,13 @@ export default function DashboardScreen() {
     const now = Date.now();
     if (now - lastBankSyncRef.current < 5 * 60 * 1000) return;
     lastBankSyncRef.current = now;
-    void syncBankConnections().catch(() => {});
+    void syncAllBankProviders().catch(() => {});
   }, []));
 
   const fetchCardAlerts = useCallback(async () => {
     if (!user?.id) {
       setCardAlerts([]);
+      setCardAlertsFetchFailed(false);
       return;
     }
 
@@ -889,9 +978,11 @@ export default function DashboardScreen() {
 
     if (error) {
       console.error('[dashboard] card_alerts fetch failed', error);
+      setCardAlertsFetchFailed(true);
       return;
     }
 
+    setCardAlertsFetchFailed(false);
     setCardAlerts(alerts ?? []);
   }, [user?.id]);
 
@@ -941,6 +1032,7 @@ export default function DashboardScreen() {
     if (!user?.id) {
       setCashflowSummary(null);
       setCashflowFetchResolved(true);
+      setCashflowFetchFailed(false);
       return;
     }
 
@@ -948,6 +1040,7 @@ export default function DashboardScreen() {
     if (!force && cached) {
       setCashflowSummary(cached);
       setCashflowFetchResolved(true);
+      setCashflowFetchFailed(false);
       return;
     }
 
@@ -962,14 +1055,17 @@ export default function DashboardScreen() {
         cashflowSummaryCache.delete(user.id);
         setCashflowSummary(null);
         setCashflowFetchResolved(true);
+        setCashflowFetchFailed(false);
         return;
       }
 
       console.warn('[dashboard] cashflow-summary failed', (error as { message?: string }).message ?? 'Unknown error', code);
       setCashflowFetchResolved(true);
+      setCashflowFetchFailed(true);
       return;
     }
 
+    setCashflowFetchFailed(false);
     if (summary) {
       cashflowSummaryCache.set(user.id, summary);
       setCashflowSummary(summary);
@@ -989,6 +1085,7 @@ export default function DashboardScreen() {
     if (!user?.id) {
       setNetWorth(null);
       setNetWorthFetchResolved(true);
+      setNetWorthFetchFailed(false);
       return;
     }
 
@@ -996,6 +1093,7 @@ export default function DashboardScreen() {
     if (!force && cached && Date.now() - cached.timestamp < NET_WORTH_CACHE_TTL_MS) {
       setNetWorth(cached.data);
       setNetWorthFetchResolved(true);
+      setNetWorthFetchFailed(false);
       return;
     }
 
@@ -1012,14 +1110,17 @@ export default function DashboardScreen() {
         netWorthCache.delete(user.id);
         setNetWorth(null);
         setNetWorthFetchResolved(true);
+        setNetWorthFetchFailed(false);
         return;
       }
 
       console.warn('[dashboard] net-worth failed', (error as { message?: string }).message ?? 'Unknown error', code);
       setNetWorthFetchResolved(true);
+      setNetWorthFetchFailed(true);
       return;
     }
 
+    setNetWorthFetchFailed(false);
     if (response) {
       netWorthCache.set(user.id, { data: response, timestamp: Date.now() });
       setNetWorth(response);
@@ -1033,6 +1134,10 @@ export default function DashboardScreen() {
     const task = InteractionManager.runAfterInteractions(() => { void fetchNetWorth(false); });
     return () => task.cancel();
   }, [fetchNetWorth]);
+
+  const retryCashflowTile = useCallback(() => { void fetchCashflowSummary(true); }, [fetchCashflowSummary]);
+  const retryNetWorthTile = useCallback(() => { void fetchNetWorth(true); }, [fetchNetWorth]);
+  const retryCardAlerts = useCallback(() => { void fetchCardAlerts(); }, [fetchCardAlerts]);
 
   // Overspend Notification — at most once per calendar day
   const hasWarnedOverspend = useRef(false); // in-memory guard to prevent double-alert in one session
@@ -1222,6 +1327,13 @@ export default function DashboardScreen() {
     () => (safeToSpendPages?.length ? data?.safeToSpendDisplayTotal ?? 0 : data?.safeToSpend ?? 0),
     [safeToSpendPages, data?.safeToSpendDisplayTotal, data?.safeToSpend],
   );
+
+  const dailyBudget = useMemo(() => {
+    if (!data) return 0;
+    const fallbackMonthDays = new Date(new Date().getFullYear(), new Date().getMonth() + 1, 0).getDate();
+    return data.dailyAllowance
+      ?? data.monthlyBudget / Math.max(1, data.payCycleDaysRemaining ?? fallbackMonthDays);
+  }, [data]);
 
   // Start a Solon voice call from the dashboard. Mirrors chat.tsx startCall's
   // gating EXACTLY (Pro = unlimited; a free user gets ONE call in their first 7
@@ -1414,14 +1526,6 @@ export default function DashboardScreen() {
     }
     return <HomeSkeleton />;
   }
-
-  const fallbackMonthDays = new Date(new Date().getFullYear(), new Date().getMonth() + 1, 0).getDate();
-  // Today's REAL full allowance (budget minus what's already spent this cycle,
-  // spread over the remaining days) — the ring's denominator. The naive
-  // monthlyBudget ÷ days is only a fallback for stale offline caches that
-  // predate the dailyAllowance field.
-  const dailyBudget = data.dailyAllowance
-    ?? data.monthlyBudget / Math.max(1, data.payCycleDaysRemaining ?? fallbackMonthDays);
 
   const { creditSummary } = data;
   const payCurrency = currencyCode || 'GBP';
@@ -1734,13 +1838,45 @@ export default function DashboardScreen() {
         if (!cashflowFetchResolved && user?.id && cashflowSummaryCache.has(user.id)) {
           return <AsyncProTileSkeleton title="CASHFLOW" />;
         }
-        return cashflowTileEl;
+        if (cashflowFetchFailed && !cashflowTileEl) {
+          return (
+            <AsyncProTileError
+              title="CASHFLOW"
+              onRetry={retryCashflowTile}
+            />
+          );
+        }
+        if (!cashflowTileEl) return null;
+        return (
+          <View>
+            {cashflowFetchFailed ? (
+              <ProTileRefreshBanner onRetry={retryCashflowTile} />
+            ) : null}
+            {cashflowTileEl}
+          </View>
+        );
 
       case 'netWorth':
         if (!netWorthFetchResolved && user?.id && netWorthCache.has(user.id)) {
           return <AsyncProTileSkeleton title="NET WORTH" />;
         }
-        return netWorthTileEl;
+        if (netWorthFetchFailed && !netWorthTileEl) {
+          return (
+            <AsyncProTileError
+              title="NET WORTH"
+              onRetry={retryNetWorthTile}
+            />
+          );
+        }
+        if (!netWorthTileEl) return null;
+        return (
+          <View>
+            {netWorthFetchFailed ? (
+              <ProTileRefreshBanner onRetry={retryNetWorthTile} />
+            ) : null}
+            {netWorthTileEl}
+          </View>
+        );
 
       default:
         return null;
@@ -1757,13 +1893,13 @@ export default function DashboardScreen() {
               <RefreshControl
                 refreshing={refreshing}
                 onRefresh={() => {
-                  // Trigger a TL sync FIRST so newly-cleared bank transactions
+                  // Trigger a bank sync FIRST so newly-cleared bank transactions
                   // (e.g. a Locked→Nafil App pot move that hasn't hit the
                   // hourly cron yet) actually land before the dashboard
                   // refetches. Fire-and-forget — the realtime listener on
                   // `transactions` will refetch the dashboard automatically
                   // when new rows arrive, so we don't need to await.
-                  void syncBankConnections().catch(() => {});
+                  void syncAllBankProviders().catch(() => {});
                   refetch();
                   void fetchCashflowSummary(true);
                   void fetchNetWorth(true);
@@ -1777,12 +1913,18 @@ export default function DashboardScreen() {
               />
             }
           >
+            {cardAlertsFetchFailed && cardAlerts.length === 0 ? (
+              <CardAlertsErrorBanner onRetry={retryCardAlerts} />
+            ) : null}
             {cardAlerts.length > 0 ? (
               <ActiveCardAlerts
                 alerts={cardAlerts}
                 onDismiss={dismissCardAlert}
                 onViewCard={(bankAccountId) => router.push(`/credit-card/${bankAccountId}` as Href)}
               />
+            ) : null}
+            {cardAlertsFetchFailed && cardAlerts.length > 0 ? (
+              <ProTileRefreshBanner onRetry={retryCardAlerts} />
             ) : null}
 
             {/* Hero Section — Wallet Balance + Safe-to-Spend */}
@@ -2316,7 +2458,18 @@ export default function DashboardScreen() {
               Wins checklist (above) carries guidance. Supersedes the old
               5-slide tutorial; the hero itself suppresses the legacy 9-slide
               feature tour for new users, so onDone no longer chains it. */}
-          {user && <FirstRunTutorial userId={user.id} name={nickname ?? undefined} onDone={() => setWalkthroughActive(true)} />}
+          {user && (
+            <FirstRunTutorial
+              userId={user.id}
+              name={nickname ?? undefined}
+              onDone={() => {
+                setFirstRunReadyUserId(user.id);
+                walkthroughAttemptedUserRef.current = user.id;
+                walkthroughActiveRef.current = true;
+                setWalkthroughActive(true);
+              }}
+            />
+          )}
 
           {/* Guided coach-mark walkthrough — the "show me how" tour. Runs after
               the hero (new users) or once on mount (existing users). Spotlights
@@ -2330,7 +2483,10 @@ export default function DashboardScreen() {
                   : coachSteps
               }
               active={walkthroughActive}
-              onClose={() => setWalkthroughActive(false)}
+              onClose={() => {
+                walkthroughActiveRef.current = false;
+                setWalkthroughActive(false);
+              }}
             />
           )}
 

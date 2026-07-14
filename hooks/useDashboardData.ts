@@ -8,10 +8,19 @@ import { canonicalizeBudgetCategory, isSavingsCategory, splitBudgetBySpendable }
 import { getWeekWindow, weeklyFromMonthly } from '../lib/budgetPeriod';
 import { DEMO_DASHBOARD_DATA, USE_DEMO_DATA } from '../lib/demoData';
 import { scheduleBankTransactionNotification, scheduleBudgetWarning } from '../lib/notificationService';
+import { DeviceEventEmitter } from 'react-native';
+import {
+    DASHBOARD_INVALIDATE_EVENT,
+    OFFLINE_QUEUE_CHANGED_EVENT,
+} from '../lib/offlineEvents';
+import {
+    applyOfflineQueueOverlay,
+    type OfflineOverlayServerTxn,
+} from '../lib/offlineOverlay';
 import { cacheDashboardData, getCachedDashboardData, getQueue } from '../lib/offlineQueue';
 import { getUpcomingSubscriptionTotal } from '../lib/subscriptionDetector';
 import { supabase } from '../lib/supabase';
-import { isCountableIncome, isCountableSpend } from '../lib/transactionFilters';
+import { isCountableIncome, isCountableSpend, isForeignLinkedTxn } from '../lib/transactionFilters';
 import { calculateDailySafeToSpend, daysUntilPayday, getPayCycle } from '../utils/payCycle';
 import { deriveSafeToSpend } from '../lib/safeToSpend';
 import { manualWalletFromProfile } from '../lib/wallet';
@@ -86,6 +95,18 @@ export interface SafeToSpendPagerPage {
     id: string;
     label: string;
     amount: number;
+    /** 'total' = the home-currency budget page; 'account' = a linked account. */
+    kind: 'total' | 'account';
+    /** ISO 4217 the `amount` is denominated in (home currency for the total). */
+    currency: string;
+    accountType?: 'CREDIT_CARD' | 'TRANSACTION' | 'SAVINGS';
+    /** Signed raw balance / available-credit in major units (account pages). */
+    balanceMajor?: number;
+    /** True when the account's own balance is below zero (overdrawn / over limit). */
+    isNegativeBalance?: boolean;
+    /** Days the balance is spread over for the per-day figure. */
+    spreadDays?: number;
+    /** @deprecated no longer populated — kept for back-compat. */
     sublabel?: string;
 }
 
@@ -190,6 +211,62 @@ export function useDashboardData() {
     const currencySymbolRef = useRef<string>('$');
     const lastFetchedAtRef = useRef<number | null>(null);
     const transactionListenersRef = useRef(new Set<TransactionChangeHandler>());
+    /** Last server/cache snapshot WITHOUT offline overlay — re-apply from here. */
+    const baseDataRef = useRef<DashboardData | null>(IS_DEMO ? DEMO_DASHBOARD_DATA : null);
+    const baseServerTxnsRef = useRef<OfflineOverlayServerTxn[] | undefined>(undefined);
+    const currentUserIdRef = useRef<string | null>(null);
+    /** Invalidates stale queue reads whenever a newer overlay/base wins. */
+    const overlayGenerationRef = useRef(0);
+    const overlayMountedRef = useRef(true);
+
+    const replaceBaseSnapshot = useCallback((
+        next: DashboardData,
+        serverTxns?: OfflineOverlayServerTxn[],
+    ) => {
+        baseDataRef.current = next;
+        baseServerTxnsRef.current = serverTxns;
+        overlayGenerationRef.current += 1;
+    }, []);
+
+    const updateBaseSnapshot = useCallback((next: DashboardData) => {
+        baseDataRef.current = next;
+        overlayGenerationRef.current += 1;
+    }, []);
+
+    const applyLatestBaseOverlay = useCallback(
+        async () => {
+            const generation = ++overlayGenerationRef.current;
+            const queue = await getQueue();
+            if (
+                !overlayMountedRef.current ||
+                generation !== overlayGenerationRef.current
+            ) {
+                return;
+            }
+
+            // Read refs only after the await: a newer fetch may have replaced
+            // either the base snapshot or authenticated user in the meantime.
+            const base = baseDataRef.current;
+            const userId = currentUserIdRef.current;
+            const serverTxns = baseServerTxnsRef.current;
+            if (!base || !userId) return;
+            setData(
+                applyOfflineQueueOverlay(base, queue, {
+                    userId,
+                    serverTxns,
+                }),
+            );
+        },
+        [],
+    );
+
+    useEffect(() => {
+        overlayMountedRef.current = true;
+        return () => {
+            overlayMountedRef.current = false;
+            overlayGenerationRef.current += 1;
+        };
+    }, []);
 
     const fetchData = useCallback(async (isRefreshing = false, force = false) => {
         if (IS_DEMO) return; // Demo mode — skip all network calls
@@ -201,6 +278,12 @@ export function useDashboardData() {
         ) {
             return;
         }
+
+        // A fresh network fetch supersedes any queue-overlay read already waiting
+        // on AsyncStorage.
+        overlayGenerationRef.current += 1;
+        let fetchSettled = false;
+        let fetchUserId: string | null = null;
 
         if (isRefreshing) {
             setRefreshing(true);
@@ -214,23 +297,10 @@ export function useDashboardData() {
         const timeoutId = setTimeout(async () => {
             // When the fetch times out (likely offline), try to load cached data
             const cached = await getCachedDashboardData();
-            if (cached) {
-                // Merge any offline-queued transactions into the cached view
-                const queue = await getQueue();
-                if (queue.length > 0) {
-                    const offlineTotal = queue.reduce((s, t) => s + Math.abs(t.amount), 0);
-                    cached.todaySpending = (cached.todaySpending || 0) + offlineTotal;
-                    cached.totalSpentThisMonth = (cached.totalSpentThisMonth || 0) + offlineTotal;
-                    // Add offline items to recent transactions for visibility
-                    const offlineRecent = queue.slice(0, 3).map((t) => ({
-                        id: t.localId,
-                        amount: t.amount,
-                        description: `${t.merchant} (offline)`,
-                        created_at: t.created_at,
-                    }));
-                    cached.recentTransactions = [...offlineRecent, ...(cached.recentTransactions || [])].slice(0, 5);
-                }
-                setData(cached);
+            if (fetchSettled || !overlayMountedRef.current) return;
+            if (cached && currentUserIdRef.current) {
+                replaceBaseSnapshot(cached);
+                await applyLatestBaseOverlay();
             }
             setLoading(false);
             setRefreshing(false);
@@ -245,10 +315,22 @@ export function useDashboardData() {
             const user = session?.user;
 
             if (!user) {
+                currentUserIdRef.current = null;
+                baseDataRef.current = null;
+                baseServerTxnsRef.current = undefined;
+                overlayGenerationRef.current += 1;
                 setLoading(false);
                 setRefreshing(false);
                 return;
             }
+            if (currentUserIdRef.current !== user.id) {
+                currentUserIdRef.current = user.id;
+                baseDataRef.current = null;
+                baseServerTxnsRef.current = undefined;
+                lastFetchedAtRef.current = null;
+                overlayGenerationRef.current += 1;
+            }
+            fetchUserId = user.id;
 
             const now = new Date();
             const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
@@ -319,6 +401,13 @@ export function useDashboardData() {
             currencySymbol = (profile as any)?.currency_symbol || '$';
             currencySymbolRef.current = currencySymbol;
             const currencyCode = (profile as any)?.currency_code || 'USD';
+            // RAW home currency (undefined when the profile has none) — used only
+            // as the exclusion key for foreign linked-account rows in the
+            // home-currency spend/income aggregates below. Kept separate from the
+            // 'USD'-defaulted `currencyCode` (which is for display) and passed
+            // identically to deriveSafeToSpend + every tile, so the hero, the
+            // spend tiles, and the Atlas/Solon builders never disagree.
+            const homeCurrency: string | null = (profile as any)?.currency_code || null;
             if (__DEV__) console.log(`[DashboardData] Fetched currency: ${currencyCode} (${currencySymbol})`);
             const monthlyBudget = Number((profile as any)?.monthly_budget) || 0;
             const primaryIntent = (profile as any)?.primary_intent || 'General';
@@ -333,10 +422,14 @@ export function useDashboardData() {
                     // Only mark the one-time sync done after a confirmed outcome —
                     // a failed select/update must retry on a later load.
                     let syncSettled = false;
+                    // Wallet transactions only — bank-linked rows (bank_account_id
+                    // set) track the bank's own balance and must never fold into
+                    // manual_wallet_balance.
                     const { data: allTxData, error: allTxError } = await supabase
                         .from('transactions')
                         .select('amount')
-                        .eq('user_id', user.id);
+                        .eq('user_id', user.id)
+                        .is('bank_account_id', null);
 
                     const computedBalance = allTxData?.reduce((sum, t) => sum + Number(t.amount), 0) || 0;
 
@@ -487,6 +580,9 @@ export function useDashboardData() {
                 totalLocked,
                 walletBalance,
                 now,
+                // Foreign-currency linked-account spend must not deflate the
+                // home-currency budget (a €50 card charge is not £50 of budget).
+                homeCurrency,
             });
 
             // Calculate Total Spent This Month (sum of real outflows).
@@ -494,7 +590,7 @@ export function useDashboardData() {
             // for via totalLocked / totalGoalContributions, so counting them as
             // "spend" double-deducts the same move (bug: "money moved twice").
             const totalSpentThisMonth = monthTransactions
-                .filter(isCountableSpend)
+                .filter(t => isCountableSpend(t) && !isForeignLinkedTxn(t, homeCurrency))
                 .reduce((sum, t) => sum + Math.abs(Number(t.amount)), 0);
 
             const totalSpentThisPayCycle = sts.cycleSpent;
@@ -586,25 +682,54 @@ export function useDashboardData() {
                 });
             const pagerAccountsSorted = [...cardsFirst, ...cashAccounts];
             const accountPages: SafeToSpendPagerPage[] = [];
-            const accountSublabel = `balance spread over ${daysDivSts} day${daysDivSts === 1 ? '' : 's'}`;
             for (const acc of pagerAccountsSorted) {
+                const accType = (acc.account_type as 'CREDIT_CARD' | 'TRANSACTION' | 'SAVINGS');
                 const minorBase =
-                    acc.account_type === 'CREDIT_CARD'
+                    accType === 'CREDIT_CARD'
                         ? Number(acc.available_credit_minor ?? 0)
                         : Number(acc.balance_minor ?? 0);
                 // Per-account figure — single currency, so no FX needed; just
-                // convert at THIS account's minor-unit factor (OMR /1000).
-                const accFactor = currencyMinorUnitFactor(acc.currency || currencyCode);
-                const sts = Math.max(0, minorBase / accFactor / daysDivSts);
-                const fallbackName = acc.account_type === 'CREDIT_CARD'
+                // convert at THIS account's minor-unit factor (OMR /1000). Keep
+                // the signed balance so overdrawn/over-limit accounts can show
+                // their real negative figure instead of a clamped 0.
+                const accCur = (acc.currency || currencyCode).toUpperCase();
+                const accFactor = currencyMinorUnitFactor(accCur);
+                const balanceMajor = minorBase / accFactor;
+                const perDay = Math.max(0, balanceMajor / daysDivSts);
+                const fallbackName = accType === 'CREDIT_CARD'
                     ? (acc.card_name?.trim() || 'Card')
                     : 'Account';
                 accountPages.push({
                     id: acc.id,
+                    kind: 'account',
                     label: acc.account_name?.trim() || fallbackName,
-                    amount: sts,
-                    sublabel: accountSublabel,
+                    amount: perDay,
+                    currency: accCur,
+                    accountType: accType,
+                    balanceMajor,
+                    isNegativeBalance: balanceMajor < 0,
+                    spreadDays: daysDivSts,
                 });
+            }
+            // Disambiguate identical account pages (same name + type + currency) —
+            // the S-Pankki sandbox returns three "Customer A" EUR current accounts.
+            // Append a 1-based ordinal ONLY on a full-triple collision; accounts
+            // that differ by type or currency stay unsuffixed (the chip separates
+            // them). No last4 exists in the select, so the triple is the reliable
+            // universal discriminator.
+            const dupCounts = new Map<string, number>();
+            for (const p of accountPages) {
+                const k = `${p.label}|${p.accountType}|${p.currency}`;
+                dupCounts.set(k, (dupCounts.get(k) ?? 0) + 1);
+            }
+            const dupSeen = new Map<string, number>();
+            for (const p of accountPages) {
+                const k = `${p.label}|${p.accountType}|${p.currency}`;
+                if ((dupCounts.get(k) ?? 0) > 1) {
+                    const n = (dupSeen.get(k) ?? 0) + 1;
+                    dupSeen.set(k, n);
+                    p.label = `${p.label} ${n}`;
+                }
             }
             // Total headline is ALWAYS deriveSafeToSpend's budget-based figure —
             // the same one Atlas/Solon quote (lib/safeToSpend.ts) — even when
@@ -615,7 +740,7 @@ export function useDashboardData() {
             const safeToSpendDisplayTotal = safeToSpend;
             const safeToSpendPages: SafeToSpendPagerPage[] | undefined =
                 accountPages.length > 0
-                    ? [{ id: 'total', label: 'Total · all accounts', amount: safeToSpendDisplayTotal }, ...accountPages]
+                    ? [{ id: 'total', kind: 'total', label: 'All accounts', amount: safeToSpendDisplayTotal, currency: currencyCode }, ...accountPages]
                     : undefined;
 
             // Yesterday's Safe to Spend — used to show a trend arrow on the dashboard
@@ -624,7 +749,10 @@ export function useDashboardData() {
             const yesterdaySpending = allTransactions
                 .filter(t => {
                     const d = new Date(t.created_at);
-                    return d >= yesterday && d < today && isCountableSpend(t);
+                    // Foreign linked-account rows excluded to stay coherent with
+                    // sts.cycleSpent (totalSpentThisPayCycle), which already drops
+                    // them — otherwise the yesterday delta would be mixed-basis.
+                    return d >= yesterday && d < today && isCountableSpend(t) && !isForeignLinkedTxn(t, homeCurrency);
                 })
                 .reduce((sum, t) => sum + Math.abs(Number(t.amount)), 0);
             const isYesterdayInPayCycle = yesterday >= payCycle.cycleStart;
@@ -661,7 +789,7 @@ export function useDashboardData() {
             // profile.monthly_income estimate. Falls back to the profile value
             // only when no income transactions exist (e.g. brand-new user).
             const monthlyIncomeFromAccounts = monthTransactions
-                .filter(isCountableIncome)
+                .filter(t => isCountableIncome(t) && !isForeignLinkedTxn(t, homeCurrency))
                 .reduce((sum, t) => sum + Number(t.amount), 0);
             const reviewIncome = monthlyIncomeFromAccounts > 0
                 ? monthlyIncomeFromAccounts
@@ -671,7 +799,7 @@ export function useDashboardData() {
             // Monthly Review: Category Spending Aggregation
             const categorySpending: Record<string, number> = {};
             monthTransactions
-                .filter(t => Number(t.amount) < 0)
+                .filter(t => Number(t.amount) < 0 && !isForeignLinkedTxn(t, homeCurrency))
                 .forEach(t => {
                     const category = t.category || 'Other';
                     categorySpending[category] = (categorySpending[category] || 0) + Math.abs(Number(t.amount));
@@ -689,13 +817,13 @@ export function useDashboardData() {
             };
 
             const weeklySpending = allTransactions
-                .filter(t => inThisWeek(t) && isCountableSpend(t))
+                .filter(t => inThisWeek(t) && isCountableSpend(t) && !isForeignLinkedTxn(t, homeCurrency))
                 .reduce((sum, t) => sum + Math.abs(Number(t.amount)), 0);
 
             // Calculate Weekly Spending by Category
             const weeklyCategorySpending: Record<string, number> = {};
             allTransactions
-                .filter(t => inThisWeek(t) && isCountableSpend(t))
+                .filter(t => inThisWeek(t) && isCountableSpend(t) && !isForeignLinkedTxn(t, homeCurrency))
                 .forEach(t => {
                     const category = t.category || 'Other';
                     weeklyCategorySpending[category] = (weeklyCategorySpending[category] || 0) + Math.abs(Number(t.amount));
@@ -843,7 +971,20 @@ export function useDashboardData() {
                 safeToSpendDisplayTotal,
             };
 
-            setData(dashboardPayload);
+            // Cache the server snapshot WITHOUT offline overlay so a later
+            // re-apply never double-counts pending rows.
+            if (currentUserIdRef.current !== user.id) return;
+            cacheDashboardData(dashboardPayload).catch(() => {});
+            const serverTxns: OfflineOverlayServerTxn[] = allTransactions.map((t: any) => ({
+                id: t.id,
+                amount: t.amount,
+                merchant: t.merchant,
+                description: t.description,
+                created_at: t.created_at,
+                category: t.category,
+            }));
+            replaceBaseSnapshot(dashboardPayload, serverTxns);
+            await applyLatestBaseOverlay();
             // Hand the raw bank rows to the FX-recompute effect. For
             // same-currency users this is a no-op (the effect returns early);
             // for multi-currency users it drives the async re-conversion of
@@ -859,21 +1000,21 @@ export function useDashboardData() {
             });
             lastFetchedAtRef.current = Date.now();
 
-            // Cache for offline use
-            cacheDashboardData(dashboardPayload).catch(() => {});
-
         } catch (err) {
             console.error('Error fetching dashboard data:', err);
 
+            if (fetchUserId && currentUserIdRef.current !== fetchUserId) return;
             // On network failure, try to load cached data
             const cached = await getCachedDashboardData();
-            if (cached) {
-                setData(cached);
+            if (cached && currentUserIdRef.current) {
+                replaceBaseSnapshot(cached);
+                await applyLatestBaseOverlay();
                 setError(null);
             } else {
                 setError('Unable to load your data. Please check your connection and try again.');
             }
         } finally {
+            fetchSettled = true;
             clearTimeout(timeoutId);
             if (isRefreshing) {
                 setRefreshing(false);
@@ -881,10 +1022,48 @@ export function useDashboardData() {
                 setLoading(false);
             }
         }
-    }, []);
+    }, [applyLatestBaseOverlay, replaceBaseSnapshot]);
 
     useEffect(() => {
         fetchData(false, true);
+    }, [fetchData]);
+
+    // Re-apply queue overlay in place when something is enqueued while we already
+    // have a snapshot (offline log → immediate recent/spend/wallet update).
+    useEffect(() => {
+        let cancelled = false;
+        const sub = DeviceEventEmitter.addListener(OFFLINE_QUEUE_CHANGED_EVENT, async () => {
+            const generation = ++overlayGenerationRef.current;
+            const queue = await getQueue();
+            if (
+                cancelled ||
+                !overlayMountedRef.current ||
+                generation !== overlayGenerationRef.current
+            ) {
+                return;
+            }
+
+            // Deliberately read after AsyncStorage resolves. A network fetch may
+            // have replaced this base while the queue read was pending.
+            const base = baseDataRef.current;
+            const userId = currentUserIdRef.current;
+            const serverTxns = baseServerTxnsRef.current;
+            if (!base || !userId) return;
+            setData(applyOfflineQueueOverlay(base, queue, { userId, serverTxns }));
+        });
+        return () => {
+            cancelled = true;
+            overlayGenerationRef.current += 1;
+            sub.remove();
+        };
+    }, []);
+
+    // After a successful offline flush, force a fresh server refetch.
+    useEffect(() => {
+        const sub = DeviceEventEmitter.addListener(DASHBOARD_INVALIDATE_EVENT, () => {
+            fetchData(true, true);
+        });
+        return () => sub.remove();
     }, [fetchData]);
 
     // Async FX for multi-currency net worth. useExchangeRates is memoised on a
@@ -910,12 +1089,14 @@ export function useDashboardData() {
         const bankNet = computeBankNetWorth(fxNetWorth.rows, fxNetWorth.base, fxRates);
         if (!bankNet.needsFx) return;
         const recomputed = fxNetWorth.nonBankMajor + bankNet.liquidMajor - bankNet.creditDebtMajor;
-        setData(prev => {
-            if (!prev) return prev;
-            if (Math.abs(prev.totalBalance - recomputed) < 0.005) return prev;
-            return { ...prev, totalBalance: recomputed };
-        });
-    }, [fxNetWorth, fxRates]);
+        const base = baseDataRef.current;
+        if (base && Math.abs((base.totalBalance || 0) - recomputed) < 0.005) return;
+        if (base) {
+            updateBaseSnapshot({ ...base, totalBalance: recomputed });
+        }
+        // Re-apply offline overlay from the updated base so wallet/spend deltas stay correct.
+        void applyLatestBaseOverlay();
+    }, [applyLatestBaseOverlay, fxNetWorth, fxRates, updateBaseSnapshot]);
 
     const subscribeTransactionChanges = useCallback((handler: TransactionChangeHandler) => {
         transactionListenersRef.current.add(handler);
@@ -1027,7 +1208,14 @@ export function useDashboardData() {
             // updater so this callback doesn't close over `data` — that keeps its
             // identity stable across refetches, so memoized cards that receive it
             // as a prop don't re-render on every dashboard tick.
-            setData(prev => (prev ? { ...prev, monthlyBudget: newBudget } : prev));
+            setData(prev => {
+                if (!prev) return prev;
+                const next = { ...prev, monthlyBudget: newBudget };
+                if (baseDataRef.current) {
+                    baseDataRef.current = { ...baseDataRef.current, monthlyBudget: newBudget };
+                }
+                return next;
+            });
 
             return true;
         } catch (error) {
