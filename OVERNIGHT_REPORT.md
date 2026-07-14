@@ -1,89 +1,61 @@
-# Overnight Build Report — "Beat the Competitors" Roadmap
-**Run:** 2026-06-23 overnight (autonomous `/goal`) · **Branch:** `feat/affordability-split-receipt` · **Model split:** Opus architect/reviewer + Sonnet builders.
+# Overnight Report — 2026-07-14
 
-## UPDATE — xcode UI-automation set up + live discoverability verified (2026-06-23, later)
-Per your "do the xcode setup": installed **AXe** (`brew install cameroncooke/axe/axe`, v1.7.1, `/opt/homebrew/bin/axe`) — a standalone simulator UI-automation CLI, so I can drive **real taps** via Bash (no MCP restart needed). Verified working against the booted iPhone 17 Pro sim (`axe describe-ui` returns the live tree; taps execute).
+Brief: "audit the app, decide what's next, build it — orchestrate with sonnet executors." No pushes/deploys/store actions taken (all queued below for approval).
 
-**Live-verified by real taps + reviewed screenshots (NOT deep-links):**
-- Tapped the **Profile** tab → Profile screen loaded (screenshot reviewed). ✅
-- Expanded **Money tools** → confirmed all four new entry points are present as tappable `AXButton`s with resolvable activation points (via `axe describe-ui`) AND visually in a screenshot I reviewed: **Open Complaint Assistant** (P1), **Open Auto-save & Round-ups** (P2), **Free money support** (P5), **Why STASH** (P4). ✅ → *Discoverability requirement met live: each feature is reachable by tapping through the app's own menus.*
+## Task 1 — Verify + commit the in-flight July 12 session ✅ DONE
+The working tree held ~3,100 uncommitted lines from 2026-07-12 (never verified or committed).
+Ran the full gate on it: **tsc 0 errors / lint 0 errors (65 pre-existing warnings) / jest 1741/1741 green**, then committed in 13 atomic, dependency-ordered commits (`0cdcb9c..3b597a5`):
 
-**LIVE TAP-THROUGH COMPLETE (via AXe) — and it caught 4 real bugs that tsc/lint/jest all passed.** Every destination below was reached by tapping from the app's own menus and screenshot-reviewed by Opus:
-- **P4 `/compare`** ✅ loads (comparison table, real £/$6.99 price, trust line, CTAs). **BUG FOUND+FIXED:** screen had no back button (global `headerShown:false` + no in-screen back) → navigation dead-end. Added back header (commit `aff9efd`); re-verified the back button works.
-- **P1 `/complaints` + `/complaints/new`** ✅ load (tracker empty-state, composer with 8 issue chips + form). **BUG FOUND+FIXED:** both set a `title` but inherited `headerShown:false` → no header/back → dead-ends. Added `headerShown:true` (commit `134fcef`); re-verified back buttons.
-- **P5 `/debt-help`** ✅ loads with the 4 real free UK services + non-judgmental copy + back button.
-- **P2 `/auto-save`** ✅ loads (round-ups toggle, nearest-£ chips, payday section, back button).
-- **P3 Strategic Audit insight action** ✅ now routes correctly. **BUG FOUND+FIXED:** `resolveInsightAction` matched the whole insight blob, so "Review goal funding strategy" opened the *complaint composer* (its summary mentioned a refund). Now routes by the action CTA first (commit `e011541`, 21 tests green); re-verified → opens **Goals**.
-- **P3 merchant nudge (SMART SWAP)** ✅ taps through to the Pots/Spending screen.
-- **P5 subscription value-action** ✅ "Help me cancel NETFLIX" opens Atlas pre-seeded with the cancel+refund question.
+- `0cdcb9c` fix(security): fail-closed quota/auth checks across edge functions
+- `286962f` feat(edge): dedicated per-function cron secrets via shared cronAuth
+- `c2e1f7f` feat(edge): zod request validation + tightened voice endpoint auth
+- `d8cf6d9` fix(money): exclude foreign-currency linked txns from home-currency totals
+- `5407303` feat(offline): event-driven offline queue/banner sync + probe hardening
+- `0c7d73f` feat(errors): user-facing error normalization for fail-closed responses
+- `6d8a295` feat(voice): in-call recovery panel + fail-closed voice UX
+- `b53eaa2` feat(loading): chat/friends skeletons + reduce-motion base primitive
+- `a24522c` feat(calendar): accessible header/day controls + loading skeleton
+- `2180737` fix(upgrade): paywall loading fallback state + accessibility
+- `d1553d8` feat(dashboard): offline-aware dashboard with tile retry + modal sequencing
+- `5d7b5c3` chore(secrets): strip hardcoded keys from eas.json → EAS env secrets
+- `3b597a5` chore(test): jest coverage scaffold (thresholds 0) + lockfile refresh
 
-**Not live-tapped (reason):** the **P5 BNPL toggle** — code-verified (the "Buy Now, Pay Later" toggle + provider input render; the metadata write is best-effort so it won't crash), but its full save→badge flow is gated on the unapplied `20260623000002` migration, and the add-subscription modal is triggered programmatically. Verify after applying that migration.
+**Deliberately left uncommitted:** `.claude/launch.json` (contains launch configs for unrelated side projects — batcraft, hero-rumble; decide if that belongs here), `.claude/HANDOFF.md`, `MARKETING_PLAN_ORGANIC_2026-07-06.md`, `WALLET_CUSTODY_ALTERNATIVES_2026-07-06.md`, `STASH_AI_ONE_PAGER_2026-07-06.pdf` (docs/deliverables — commit if wanted).
 
-**xcode UI-automation is now solved:** AXe (`/opt/homebrew/bin/axe`) drives the sim via Bash (`axe tap/swipe/describe-ui/screenshot`). Future autonomous runs can tap freely. (Useful: RN content rows need `--tap-style physical`; the default style under-registers.)
+## Task 2 — Audit: what's next ✅ DONE
+- Slack bug pipeline (#bugs / #proj-agents / #needs-attention): **empty, nothing queued**.
+- Settle-up push, EAS build, 14 edge-fn redeploys, TestFlight smoke: all outward-facing → approval queue below.
+- Enable Banking (committed 2026-07-14): banking/money = hands-on-only area, not touched unattended.
+- **Chosen build: i18n sweep** — the standing deferred item, mechanical, deploy-free, deterministic done-check.
 
-## TL;DR
-Built **Phases 3, 4, 5** (Phases 1 & 2 were already built) covering every actionable item in `MARKET_RESEARCH.md`. All work passes `tsc` (0 new errors) + eslint + the **full jest suite (1262 tests green)**. New code is committed in 3 atomic commits. The research-coverage audit converges: everything is **built**, **already-covered**, or **deferred-for-bank-sync** (which you scoped out).
+## Task 3 — i18n gap-fill sweep ✅ DONE (all 7 languages)
+- **Found + fixed a real bug in the repo's i18n tooling** (`6d932b5`): both gap finders silently dropped any translation table containing `//` comments (swallowed JSON.parse error), inflating the missing count ~4× (604 reported vs 149 real). This also means past "coverage" numbers were understated.
+- True gap after fix: **149 UI + 27 dialog strings**; per-language holes 175–191 across ar/de/fr/es/it/nl/tr (~1,270 translations).
+- `c546b6f` **i18n: gap-fill 321 strings (ar 157, es 164)** — merged into `supplementalStrings.ts`, gate re-run green (tsc 0 / jest 1741/1741 / lint 0 errors). Repo-wide missing now **15**, all deliberate skips (brand names, @handles, `stashai://`, route tokens).
+- First round of de/fr/it/nl/tr translators died at ~04:05 on the Claude session limit; relaunched after reset and completed.
+- `8c39587` **i18n: gap-fill 843 strings (de 167, fr 168, it 174, nl 170, tr 164)** — all 7 languages now full. Final state: **15 UI / 0 dialog missing repo-wide, all deliberate skips**; per-language residuals 12–19 are those same skips + dead raw-entity bulk keys (see below). Gate green (tsc 0 / lint 0 errors / jest 1741/1741).
+- **Second tooling finding:** JSX decodes HTML entities (`&apos;`, `&amp;`) at compile time, so translation-table keys carrying raw entities can never match at runtime — bulkStrings has 63 such legacy lines (their decoded twins are covered, so no user impact; they're dead weight + metric noise). New entries were entity-decoded on merge; 1 dead key pruned.
+- Total sweep: **1,164 translations added** across 7 languages (ar 157, es 164, de 167, fr 168, it 174, nl 170, tr 164), each translator matched the language's established register (du/tu-vous-split/sen/je) and domain terminology from the existing tables.
 
-## ⚠️ Read this first — two things that need you
-1. **Live "click-through as a user" verification could NOT run tonight — environment has no tap primitive.** I exhausted every option: (a) xcodebuild MCP has **UI-automation (tap) disabled** in this config (screenshot works, tap doesn't); (b) **computer-use** clicks need a screenshot for coordinates, but its screenshots fail with `SCContentFilter` — the helper lacks macOS **Screen-Recording permission** (grantable only by you, awake, in System Settings → Privacy & Security → Screen Recording); (c) **idb is not installed**; (d) `simctl`/`osascript` have no usable tap (osascript GUI-scripting needs Accessibility permission — also you-only); (e) deep-links are forbidden by the brief (correctly enforced). **Pivot taken (you allowed it):** verified discoverability by **code-audit of entry-point wiring** + full test gates, with exact tap-paths below for you to confirm by hand.
-   **To make autonomous click-through possible next run, pick ONE:** (i) enable XcodeBuildMCP's UI-automation workflow (https://xcodebuildmcp.com/docs/configuration) — best; or (ii) grant Screen-Recording permission to the computer-use helper so it can screenshot+click the Simulator; or (iii) `brew install idb-companion && pip install fb-idb` (gives `idb ui tap` at logical coords, which pairs perfectly with xcodebuild `snapshot_ui`).
-2. **A second Claude session was active on this machine overnight** and reset this branch's HEAD at least once earlier. To avoid clobbering its edits, I committed **only my new files** and left all shared-file wiring uncommitted in the working tree (it's live there). Please don't be surprised by uncommitted changes — see "Commit state" below.
+### Flagged for human review (translated conservatively, worth a native/compliance glance)
+- "Free, independent services if money feels tight. Not financial advice." (financial-advice disclaimer, all languages)
+- "🔒 Read-only access via Enable Banking (PSD2). We never see your bank password." (regulatory framing)
+- "APR:" → ar "الفائدة السنوية:" (finance-literate check)
+- Ordinal suffixes st/nd/rd/th → empty string in es (+ round-2 languages); ar round-1 left them null so Arabic shows "1st"-style in the rare standalone-ordinal spots — unify later if it bothers.
 
-## What shipped
+## Morning approval queue (nothing fired overnight)
+1. **Push to origin/main** — local is now well ahead (Enable Banking + tonight's 14+ commits).
+2. **Edge-fn redeploys** — tonight's commits change server code that is NOT live until deployed: `_shared/auth.ts`, `_shared/voiceUsage.ts`, `_shared/cronAuth.ts`, `_shared/validation.ts`, gemini-proxy, whisper-stt, tts-stream, invite-preview, all 7 cron fns. Plus the 14 settle-up redeploys already queued from 2026-07-08. Remember: pull live defs first (drift gotcha).
+3. **Cron secrets rollout** — new per-function secrets per `docs/CRON_SECRETS.md` (falls back to TRUELAYER_CRON_SECRET until set).
+4. **EAS secrets rollout** — `eas.json` no longer carries keys; set EAS env secrets per `docs/EAS_SECRETS.md` **before the next build or it will fail/misconfigure**.
+5. **EAS build** — client changes (offline UX, skeletons, dashboard, i18n) reach users only via a new build.
+6. **TestFlight smoke of v2.1.0/91** — still pending before App Store review submission.
 
-### Phase 3 — Aggregation-to-action (research §7 gap #4) · commit `2e20694`
-Insight advice is no longer a dead end. `lib/insightActions.ts` (pure, +21 tests) maps any insight to a typed action; `hooks/useInsightAction.ts` dispatches it via expo-router. The Strategic Audit `InsightCard` action row is now a real `Pressable` → routes into the app, with **"Ask Atlas about this"** as a universal no-dead-end fallback. Merchant nudge wired too.
+## ⚠️ Foreign WIP found in the worktree (NOT mine, NOT committed)
+`app/(tabs)/index.tsx` (+248/−45) and `lib/featureNudges.ts` (+4) were modified at ~03:58 **by something other than this session** — a coherent, half-shipped feature: live in-place dashboard edit mode (remove badges + Done pill, Customize button repurposed, reanimated transitions, reduce-motion aware) plus a one-shot "edit your dashboard" nudge (`dashboardEditHint`, U1/U2 task labels). Likely a parallel session or one of the scheduled desktop agents (which are supposed to work branch+PR only — worth checking). It typechecks and passes jest as it sits, but I left it **uncommitted**: not my work, provenance unclear, and it may be mid-flight. Decide in the morning: commit it, hand it back to its owner, or stash it.
 
-### Phase 4 — Positioning (§4 / §5 / §9) · commit `d04a83f`
-New `/compare` screen ("Why STASH"): comparison vs YNAB/Monarch/Emma/Plum/Snoop highlighting STASH's **AI voice + Complaint help + Affordability** edge (none of them have these), the **read-only trust line** (§5, trust is only 21%), and a **student-framed invite** reusing the existing referral loop (§9). `CompareCard` also renders inside the paywall. Pure `lib/compareData.ts` (+9 tests).
-
-### Phase 5 — Research gaps (§3 / §9) · commit `1517ff7`
-- **Subscription value-action:** each subscription-audit item is tappable → seeds Atlas to cancel (verdict `cut`) or find a cheaper alternative (else) — the §3 "switching inertia" gap, honestly scoped to what we can do without provider APIs.
-- **BNPL/DPC tracking (§9):** `recurring_payments.is_bnpl`/`bnpl_provider` migration (**written, NOT applied**), a BNPL toggle in the add-subscription flow, and a "BNPL · due {date}" badge in `/obligations`. `lib/bnpl.ts` (+14 tests).
-- **Debt-advice pointer (§9 advice gap):** `lib/debtAdvice.ts` (+29 tests) — region-aware, deterministic (4 real free UK services: StepChange, National Debtline, MoneyHelper, Citizens Advice; generic non-UK guidance, no invented orgs), shown contextually on the Audit screen when safe-to-spend ≤ 0 **and** always reachable via Profile → "Free money support" → `/debt-help`.
-
-## Research-coverage matrix (definition of done)
-| Research section | Verdict |
-|---|---|
-| §1 Budgeting methods (zero-based / AI-automated / aggregation) | **Covered** (category + AI budgets, pots/goals). Multi-account *aggregation* → **Deferred: needs bank-sync** |
-| §2 UK stats | Context (not a feature) — informs design |
-| §3 Cognitive load | **Covered** (Atlas/Solon/Audit/Personality) |
-| §3 Switching inertia (bill-switching) | **Built** P5 (subscription value-action) |
-| §3 Low capability | **Covered** (insights/personality) |
-| §4 App-landscape / pricing transparency | **Built** P4 (compare card) |
-| §5 FSCS / trust | **Built** P4 (trust line). Open-Banking aggregation → **Deferred: bank-sync** |
-| §6 Gamification (pots/round-ups/locking/payday) | **Built** P2 |
-| §7 Complaint friction | **Built** P1 |
-| §7 Bank-sync failure / 99.9% uptime | **Deferred: bank-sync** (you scoped out) |
-| §7 Hidden subscription costs / transparent pricing | **Built** P4 |
-| §7 Aggregation-without-action | **Built** P3 |
-| §8 Glossary | Reference (not a feature) |
-| §9 Low resilience · pay-day effect · savings gaps | **Built** P2 + P5 (debt-advice) |
-| §9 BNPL proliferation | **Built** P5 |
-| §9 Advice gap | **Built** P5 (debt-advice) |
-| §9 Gen-Z / student acquisition · "last free tool" | **Built** P4 |
-| §9 Credit-score awareness | **Deferred: needs credit-bureau data** |
-| §9 Crypto retreat · mortgage stability · demographics | Context (not features) |
-
-**Nothing actionable is unaddressed.** All deferrals require bank-sync or credit-bureau data, which you explicitly excluded.
-
-## ✅ Tap-paths for YOU to verify (the click-through I couldn't run)
-Launch the app in the simulator and tap through these. (Demo account is **Pro**, so the complaint free-draft paywall path won't trigger by tapping — that's verified by RPC + unit tests instead.)
-1. **Aggregation-to-action:** Audit tab → tap any insight card's "→ …" action row → should route (Atlas/subscriptions/complaint/etc.), never a dead end.
-2. **Compare/positioning:** Profile → Money Tools → **🏆 Why STASH** → comparison table + trust line + invite. Also: trigger the paywall → comparison card appears.
-3. **Subscription value-action:** Audit tab → Subscription audit card → tap an item's action → Atlas opens seeded to cancel / find cheaper.
-4. **BNPL:** add a recurring payment → toggle **Buy Now, Pay Later** → save → see the "BNPL" badge in `/obligations`. (Needs the migration applied first — see below.)
-5. **Debt-advice:** Profile → Money Tools → **Free money support** → `/debt-help` (always reachable). Contextual card also shows on Audit when safe-to-spend ≤ 0.
-6. **Phase 1 Complaint Assistant:** Profile → Money Tools → Complaint Assistant → New complaint → draft → review → save; AND Atlas → "I was charged twice by Netflix" → ComplaintCard → composer.
-7. **Phase 2 Auto-save:** Profile → Money Tools → Auto-save & Round-ups (verified rendering earlier); Spending tab → lock a pot → withdraw → friction confirm.
-
-## Commit state
-- New code committed: `2e20694` (P3), `d04a83f` (P4), `1517ff7` (P5), on top of `74edf51` (P2). Phase 1 content is in HEAD (folded during last night's external reset). **Not pushed** (per your instruction).
-- **Uncommitted in the working tree (intentional):** the shared-file wiring for all phases — `lib/analytics.ts`, `constants/i18n/supplementalStrings.ts`, `app/(tabs)/profile.tsx`, `app/(tabs)/audit.tsx`, `app/_layout.tsx`, `components/AIAuditCarousel.tsx`, `components/ProPaywallModal.tsx`, `components/SubscriptionAuditCard.tsx`, `components/QuickSubscriptionModal.tsx`, `app/obligations.tsx`. These are co-mingled with your other in-flight features (personality/drift/affordability) and the second session may be editing them, so I did not commit them. The app **runs with them** (Metro bundles the working tree). When you're ready, one "wire-up" commit captures all the integration.
-
-## Founder-decisions & next steps
-- **Gating:** P3 actions free; P4 compare free; P5 all free (retention). All consistent with the FREE-for-retention stance.
-- **Migrations NOT applied** (per the Opus-applies-after-review rule): `20260623000002_bnpl_tracking.sql` needs applying to prod before BNPL works live. (Phase 1 & 2 migrations were already applied in earlier sessions.)
-- **EAS build still required** to ship any of this to devices — there's no EAS Update configured and there are native deps.
-- **Deferred (bank-sync / credit data):** multi-account aggregation, bank-sync reliability, credit-score awareness. A future provider integration unlocks them.
-- **Recommended:** enable XcodeBuildMCP UI-automation so the next autonomous run can truly click through; and check what the second Claude session was doing to this repo.
+## Follow-ups discovered (not acted on)
+- `identifyUser()` in lib/analytics.ts still dead code forwarding arbitrary props (pre-existing note).
+- 65 lint warnings repo-wide (pre-existing baseline; a few in new skeleton files, e.g. unused `SURFACE` in GoalDetailSkeleton).
+- Simulator smoke test of the July-12 UI work not run (jest/tsc only) — worth a quick sim pass before the next build.
+- jest coverage thresholds are scaffolded at 0 — raise once a baseline is agreed.
