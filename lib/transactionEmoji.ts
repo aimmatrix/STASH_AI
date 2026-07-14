@@ -29,7 +29,10 @@ const MERCHANT_RULES: Array<{ pattern: RegExp; category: string }> = [
     { pattern: /tesco|sainsbury|asda|aldi|lidl|waitrose|morrisons|co-?op|whole ?foods|trader joe|m&s food|marks.*spencer.*food/i, category: 'Food' },
     { pattern: /deliveroo|uber ?eats|just ?eat|doordash|grubhub|gopuff|getir/i, category: 'Food' },
     { pattern: /uber(?!.*eats)|lyft|bolt|free now|taxi|cab/i, category: 'Transport' },
-    { pattern: /tfl|oyster|trainline|national rail|lner|gwr|amtrak|metro|bus|tram|underground|tube/i, category: 'Transport' },
+    // Short tokens are word-bounded: bare `tfl` matched "neTFLix", `bus`
+    // matches "BUSiness". Mirror any change into
+    // supabase/functions/_shared/ebTransactionImport.ts (server copy).
+    { pattern: /\btfl\b|oyster|trainline|national rail|lner|gwr|amtrak|\bmetro\b|\bbus\b|\btram\b|underground|\btube\b/i, category: 'Transport' },
     { pattern: /shell|bp|esso|texaco|petrol|gas station|chevron|exxon/i, category: 'Transport' },
     { pattern: /amazon|ebay|etsy|argos|ikea|john lewis|currys|asos|zara|h&m|next|primark|uniqlo|sport ?direct|nike|adidas/i, category: 'Shopping' },
     { pattern: /netflix|spotify|apple ?music|disney|prime video|hulu|hbo|paramount|youtube ?premium|tidal|deezer/i, category: 'Subscriptions' },

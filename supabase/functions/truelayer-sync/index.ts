@@ -507,7 +507,9 @@ Deno.serve(async (req: Request) => {
             .select('id, user_id, access_token_ciphertext, refresh_token_ciphertext, token_expires_at, consent_expires_at, status')
             .eq('user_id', ctx.user.id)
             .in('status', ['active', 'error'])
-            .neq('provider', 'manual');
+            // TrueLayer connections only — enable_banking rows have NULL token
+            // ciphertexts and their own sync fn (see truelayer-cron-sync).
+            .eq('provider', 'truelayer');
 
         if (connectionId) query = query.eq('id', connectionId);
 
