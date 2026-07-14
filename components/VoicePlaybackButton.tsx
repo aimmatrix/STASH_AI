@@ -4,6 +4,7 @@ import { Pressable } from './Pressable';
 import { Volume2, Square } from 'lucide-react-native';
 
 import { isProUser } from '@/lib/subscription';
+import { resolveVoiceUiError } from '@/lib/userFacingError';
 import { playVoiceTts, stopVoicePlayback, subscribeVoicePlaybackEnd } from '@/lib/voice/tts';
 
 export type VoicePlaybackButtonProps = {
@@ -61,7 +62,12 @@ export function VoicePlaybackButton({
       await playVoiceTts(slice);
       setPlayingSlice(slice);
     } catch (e) {
-      onError?.((e as Error).message ?? 'Playback failed');
+      const resolved = resolveVoiceUiError(e ?? 'Playback failed');
+      if (resolved.action === 'pro_required') {
+        onProRequired?.();
+      } else {
+        onError?.(resolved.message);
+      }
     } finally {
       setLoading(false);
     }

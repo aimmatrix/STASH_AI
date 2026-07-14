@@ -10,6 +10,10 @@ import { invokeAuthedFunction } from './functionAuth';
 import { monthlyAmountOf } from './subscriptionMath';
 import { getAtlasPersonalityContext, type AtlasPersonality } from './financialPersonality';
 import type { CategorySpendingHistory } from './categorySpendingHistory';
+import {
+    parseProxyErrorFields,
+    resolveProxyErrorSentinel,
+} from './userFacingError';
 
 // ── Proxy helper ─────────────────────────────────────────────────────────────
 
@@ -80,15 +84,32 @@ function sanitizeReplyText(raw: string): string {
     return clean.length > 0 ? clean : "I hit a snag — try that again?";
 }
 
-function mapProxyHttpError(status: number, serverMsg: string, fallbackMsg: string): never {
-    if (status === 401) throw new Error('AUTH_ERROR');
-    if (status === 402) throw new Error('PRO_REQUIRED');
-    if (status === 429) {
-        if (serverMsg.includes('atlas_quota_exceeded')) throw new Error('ATLAS_QUOTA');
-        throw new Error('RATE_LIMIT');
+function mapProxyHttpError(
+    status: number,
+    serverMsg: string,
+    reason: string,
+    fallbackMsg: string,
+): never {
+    const sentinel = resolveProxyErrorSentinel(status, serverMsg, reason);
+    if (sentinel) {
+        if (sentinel === 'SERVICE_UNAVAILABLE' && __DEV__) {
+            console.warn('[gemini-proxy] SERVICE_UNAVAILABLE', { status, serverMsg, reason });
+        }
+        throw new Error(sentinel);
     }
-    if (serverMsg.includes('429')) throw new Error('RATE_LIMIT');
-    if (status === 500 && serverMsg.includes('not configured')) throw new Error('SERVER_CONFIG');
+    // Avoid leaking infra machine strings when status/body didn't map cleanly.
+    if (status === 503 || /quota_check_unavailable|rate_limit_unavailable|unable to verify/i.test(
+        `${serverMsg} ${reason} ${fallbackMsg}`,
+    )) {
+        if (__DEV__) {
+            console.warn('[gemini-proxy] SERVICE_UNAVAILABLE (fallback)', {
+                status,
+                serverMsg,
+                reason,
+            });
+        }
+        throw new Error('SERVICE_UNAVAILABLE');
+    }
     throw new Error(serverMsg || fallbackMsg);
 }
 
@@ -101,31 +122,32 @@ export async function invokeGeminiProxy(action: string, payload: object): Promis
             const res = error.context as Response;
             const status = res?.status ?? 0;
             let serverMsg = '';
+            let reason = '';
             try {
-                const body = await res.clone().json() as { error?: string };
-                if (body?.error) serverMsg = String(body.error);
+                const body = await res.clone().json();
+                const fields = parseProxyErrorFields(body);
+                serverMsg = fields.error;
+                reason = fields.reason;
             } catch {
                 /* response may not be JSON */
             }
-            mapProxyHttpError(status, serverMsg, error.message);
+            mapProxyHttpError(status, serverMsg, reason, error.message);
         }
         const status = (error as { context?: { status?: number }; status?: number })?.context?.status
             ?? (error as { status?: number })?.status;
         const msg = error.message ?? '';
-        if (status === 401) throw new Error('AUTH_ERROR');
-        if (status === 402) throw new Error('PRO_REQUIRED');
-        if (status === 429) {
-            if (msg.includes('atlas_quota_exceeded')) throw new Error('ATLAS_QUOTA');
-            throw new Error('RATE_LIMIT');
+        const sentinel = resolveProxyErrorSentinel(status ?? 0, msg, '');
+        if (sentinel) throw new Error(sentinel);
+        if (status === 503 || /quota_check_unavailable|rate_limit_unavailable|unable to verify/i.test(msg)) {
+            throw new Error('SERVICE_UNAVAILABLE');
         }
-        if (msg.includes('429')) throw new Error('RATE_LIMIT');
-        if (status === 500 && msg.includes('not configured')) throw new Error('SERVER_CONFIG');
         throw error;
     }
     if (data?.error) {
-        if (data.error.includes('not configured')) throw new Error('SERVER_CONFIG');
-        if (data.error.includes('atlas_quota_exceeded')) throw new Error('ATLAS_QUOTA');
-        throw new Error(data.error);
+        const fields = parseProxyErrorFields(data);
+        const sentinel = resolveProxyErrorSentinel(0, fields.error, fields.reason);
+        if (sentinel) throw new Error(sentinel);
+        throw new Error(fields.error || String(data.error));
     }
     return data?.result ?? '';
 }
@@ -145,6 +167,9 @@ function mapGeminiClientError(error: unknown, personaLabel = 'Atlas'): string {
     }
     if (msg === 'SERVER_CONFIG') {
         return 'AI service is not configured on the server. Please contact support.';
+    }
+    if (msg === 'SERVICE_UNAVAILABLE') {
+        return "I'm temporarily unavailable. Please try again in a moment.";
     }
     return "I'm having trouble connecting right now. Please check your internet or try again later.";
 }
@@ -523,6 +548,7 @@ export type AtlasErrorCode =
     | 'PRO_REQUIRED'
     | 'AUTH_ERROR'
     | 'SERVER_CONFIG'
+    | 'SERVICE_UNAVAILABLE'
     | 'NETWORK'
     | 'UNKNOWN';
 
@@ -1187,6 +1213,13 @@ export const getAtlasResponse = async (
         }
         if (msg === 'SERVER_CONFIG') {
             return { kind: 'error', code: 'SERVER_CONFIG', text: "AI service is not configured on the server. Please contact support." };
+        }
+        if (msg === 'SERVICE_UNAVAILABLE') {
+            return {
+                kind: 'error',
+                code: 'SERVICE_UNAVAILABLE',
+                text: "I'm temporarily unavailable. Please try again in a moment.",
+            };
         }
         if (msg.includes('network') || msg.includes('fetch') || msg.includes('Network')) {
             return { kind: 'error', code: 'NETWORK', text: "Can't reach Atlas right now \u2014 check your connection and try again." };

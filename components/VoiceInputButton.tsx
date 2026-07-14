@@ -15,6 +15,7 @@ import {
   transcribeAudioWithWhisper,
 } from '@/lib/voice/whisper';
 import { checkVoiceSttBudget } from '@/lib/voice/types';
+import { normalizeUserFacingError, resolveVoiceUiError } from '@/lib/userFacingError';
 
 export type VoiceInputButtonProps = {
   onTranscriptReady: (text: string) => void;
@@ -61,16 +62,28 @@ export function VoiceInputButton({
     }
     const { data: { user } } = await supabase.auth.getUser();
     if (!user?.id) {
-      onError?.('Sign in to use voice.');
+      onError?.(normalizeUserFacingError('AUTH_ERROR', 'voice').message);
       return false;
     }
     const budget = await checkVoiceSttBudget(user.id, maxMs);
     if (!budget.allowed) {
-      onError?.(budget.reason);
+      onError?.(normalizeUserFacingError(budget.reason, 'voice').message);
       return false;
     }
     return true;
   }, [maxMs, onError, onProRequired]);
+
+  const emitVoiceError = useCallback(
+    (err: unknown) => {
+      const resolved = resolveVoiceUiError(err);
+      if (resolved.action === 'pro_required') {
+        onProRequired?.();
+        return;
+      }
+      onError?.(resolved.message);
+    },
+    [onError, onProRequired],
+  );
 
   const onPressIn = async (_e: GestureResponderEvent) => {
     if (disabled || busy) return;
@@ -84,7 +97,7 @@ export function VoiceInputButton({
       setRecording(true);
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
     } catch (err) {
-      onError?.((err as Error).message ?? 'Could not start recording');
+      emitVoiceError(err ?? 'Could not start recording');
     } finally {
       setBusy(false);
     }
@@ -112,7 +125,7 @@ export function VoiceInputButton({
         onError?.("Didn't catch that. Try speaking a bit louder.");
       }
     } catch (err) {
-      onError?.((err as Error).message ?? 'Transcription failed');
+      emitVoiceError(err ?? 'Transcription failed');
     } finally {
       setBusy(false);
     }

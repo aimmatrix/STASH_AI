@@ -14,6 +14,8 @@ import { useRouter } from 'expo-router';
 import { useCallback } from 'react';
 import { Alert } from 'react-native';
 
+import { normalizeUserFacingError } from '@/lib/userFacingError';
+
 export interface EdgeFunctionErrorLike {
     message?: string;
     code?: string;
@@ -68,15 +70,19 @@ export function useEdgeFunctionError() {
     return useCallback((err: unknown, opts: EdgeFunctionErrorHandlerOptions = {}) => {
         const { message, code, status } = extract(err);
         const title = opts.title ?? 'Something went wrong';
+        const normalized = normalizeUserFacingError(
+            { message, code, status },
+            'edge',
+        );
 
         // ── Pro paywall ─────────────────────────────────────────────────
-        if (code === 'pro_required' || status === 402) {
+        if (normalized.kind === 'pro_required' || code === 'pro_required' || status === 402) {
             // Confirm with the user that they understand it's a Pro feature
             // before yanking them to the paywall. This avoids paywall
             // pop-ups feeling like dark patterns.
             Alert.alert(
                 'Pro feature',
-                message || 'This feature requires Stash Pro. Upgrade to continue?',
+                'This feature requires Stash Pro. Upgrade to continue?',
                 [
                     { text: 'Not now', style: 'cancel' },
                     {
@@ -93,35 +99,77 @@ export function useEdgeFunctionError() {
         }
 
         // ── Auth expired ────────────────────────────────────────────────
-        if (status === 401 || /unauthor/i.test(message)) {
+        if (normalized.kind === 'auth' || status === 401 || /unauthor/i.test(message)) {
             Alert.alert(
                 'Please sign in again',
-                'Your session has expired. Sign in to continue.',
+                normalized.message,
                 [{ text: 'OK', onPress: () => router.replace('/(auth)/login' as any) }],
             );
             return;
         }
 
+        // ── Service unavailable (fail-closed infra / 503) ───────────────
+        // Never surface quota_check_unavailable, Voice usage check unavailable,
+        // Unable to verify…, or raw 503 body text.
+        if (normalized.kind === 'service_unavailable' || status === 503) {
+            const safe = normalized.message;
+            if (opts.onFallback) {
+                opts.onFallback(safe);
+            } else {
+                Alert.alert('Temporarily unavailable', safe);
+            }
+            return;
+        }
+
+        // ── Rate limit ──────────────────────────────────────────────────
+        if (normalized.kind === 'rate_limit' || status === 429) {
+            if (opts.onFallback) {
+                opts.onFallback(normalized.message);
+            } else {
+                Alert.alert('Please wait', normalized.message);
+            }
+            return;
+        }
+
         // ── Validation ──────────────────────────────────────────────────
         if (code === 'validation_failed' || status === 400) {
-            Alert.alert('Check the details', message || 'Some fields are missing or invalid.');
+            // Validation messages are written for humans server-side; still
+            // avoid leaking machine slugs if one slipped through.
+            const safe =
+                normalized.kind === 'generic' && message && !/^[a-z0-9_]+$/i.test(message.trim())
+                    ? message
+                    : normalized.message;
+            Alert.alert('Check the details', safe || 'Some fields are missing or invalid.');
             return;
         }
 
         // ── Network reachability ────────────────────────────────────────
-        if (/network|fetch|reach|timeout/i.test(message)) {
+        if (normalized.kind === 'network' || /network|fetch|reach|timeout/i.test(message)) {
             Alert.alert(
                 'Connection problem',
-                'We couldn\'t reach Stash AI servers. Check your internet and try again.',
+                normalized.kind === 'network'
+                    ? normalized.message
+                    : 'We couldn\'t reach Stash AI servers. Check your internet and try again.',
             );
             return;
         }
 
-        // ── Fallback ────────────────────────────────────────────────────
+        // ── Fallback — never pass raw infra/machine strings through ─────
+        const safeFallback =
+            normalized.kind === 'generic' &&
+            message &&
+            message !== 'Unknown error' &&
+            !/quota_check_unavailable|rate_limit_unavailable|SERVICE_UNAVAILABLE|unable to verify|voice usage check unavailable/i.test(
+                message,
+            ) &&
+            !/^[A-Z][A-Z0-9_]{2,}$/.test(message.trim())
+                ? message
+                : normalized.message;
+
         if (opts.onFallback) {
-            opts.onFallback(message);
+            opts.onFallback(safeFallback);
         } else {
-            Alert.alert(title, message);
+            Alert.alert(title, safeFallback);
         }
     }, [router]);
 }
