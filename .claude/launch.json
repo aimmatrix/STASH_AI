@@ -26,6 +26,24 @@
       "port": 8765
     },
     {
+      "name": "batcraft",
+      "runtimeExecutable": "node",
+      "runtimeArgs": ["-e", "require('http').createServer((q,r)=>{const fs=require('fs'),p=require('path');let u=decodeURIComponent(q.url.split('?')[0]);if(u==='/')u='/index.html';const f=p.join('/Users/ammad/Downloads/Projects/batcraft',u);fs.readFile(f,(e,d)=>{if(e){r.writeHead(404);return r.end('404')}const m={'.html':'text/html','.js':'text/javascript','.css':'text/css'}[p.extname(f)]||'text/plain';r.writeHead(200,{'Content-Type':m});r.end(d)})}).listen(8901,()=>console.log('batcraft up 8901'))"],
+      "port": 8901
+    },
+    {
+      "name": "hero-rumble",
+      "runtimeExecutable": "node",
+      "runtimeArgs": ["/Users/ammad/Downloads/Projects/games/hero-rumble/server.js"],
+      "port": 8902
+    },
+    {
+      "name": "hero-rumble-client",
+      "runtimeExecutable": "node",
+      "runtimeArgs": ["-e", "require('http').createServer((q,r)=>{const fs=require('fs'),p=require('path');let u=decodeURIComponent(q.url.split('?')[0]);if(u==='/')u='/index.html';const f=p.join('/Users/ammad/Downloads/Projects/games/hero-rumble/client',u);fs.readFile(f,(e,d)=>{if(e){r.writeHead(404);return r.end('404')}const m={'.html':'text/html','.js':'text/javascript','.css':'text/css'}[p.extname(f)]||'text/plain';r.writeHead(200,{'Content-Type':m});r.end(d)})}).listen(8903,()=>console.log('hero-rumble client up 8903'))"],
+      "port": 8903
+    },
+    {
       "name": "marketing-site",
       "runtimeExecutable": "node",
       "runtimeArgs": ["-e", "require('http').createServer((q,r)=>{const fs=require('fs'),p=require('path');let u=decodeURIComponent(q.url.split('?')[0]);if(/^\\/(add-friend|friend)(\\/|$)/.test(u))u='/invite-friend.html';else if(/^\\/join(\\/|$)/.test(u))u='/join.html';else if(u==='/')u='/index.html';const f=p.join(process.cwd(),'marketing-site',u);fs.readFile(f,(e,d)=>{if(e){r.writeHead(404);return r.end('404')}const m={'.html':'text/html','.js':'text/javascript','.css':'text/css','.json':'application/json'}[p.extname(f)]||'text/plain';r.writeHead(200,{'Content-Type':m});r.end(d)})}).listen(8766,()=>console.log('up 8766'))"],
