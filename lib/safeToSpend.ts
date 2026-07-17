@@ -15,6 +15,17 @@
 // All three now call `deriveSafeToSpend`, so the definition lives in exactly one
 // place and the surfaces can never diverge again. Change the rule here and every
 // caller moves together.
+//
+// 2026-07-17: two math upgrades, both applied here so every surface moves at
+// once:
+//   1. Upcoming-bill reserve — active subscriptions/BNPL plans whose billing
+//      dates fall before the next payday (or within the stretch horizon) are
+//      reserved off the top before spreading. Callers pass their fetched
+//      `subscriptions` rows; omitting the input preserves the old behaviour.
+//   2. Stretch-mode envelope — stretch users now get a start-of-day allowance
+//      that their spending drains to zero, exactly like budget mode, instead
+//      of a figure that barely moved when they spent (spend £50 → old figure
+//      dropped £50/horizon ≈ £1.67).
 
 import {
     getPayCycle,
@@ -25,6 +36,7 @@ import {
 } from '../utils/payCycle';
 import { shouldUseStretchMode } from '../utils/paydayLogic';
 import { isCountableSpend, isForeignLinkedTxn } from './transactionFilters';
+import { getNextCycleDate, type SubscriptionCycle } from './subscriptionCycle';
 
 export interface SafeToSpendProfile extends PaydayProfile {
     monthly_budget?: number | string | null;
@@ -42,6 +54,30 @@ export interface SafeToSpendTxn {
     currency_code?: string | null;
     /** Set for linked open-banking transactions; null for manual entries. */
     bank_account_id?: string | null;
+}
+
+/**
+ * The subset of a `subscriptions` row the bill reserve needs. Callers fetch
+ * active rows and pass them straight through; all filtering (sample rows,
+ * foreign-currency rows, inactive rows) happens here so every surface applies
+ * identical rules.
+ */
+export interface SafeToSpendSubscription {
+    amount: number | string | null | undefined;
+    /** 'weekly' | 'biweekly' | 'monthly' | 'yearly' — defaults to monthly. */
+    cycle?: string | null;
+    billing_day?: number | string | null;
+    next_billing_date?: string | Date | null;
+    is_active?: boolean | null;
+    /** First-run sample rows (lib/onboardingSeed.ts) — never real money. */
+    is_sample?: boolean | null;
+    /** Set only when the row is priced in its OWN currency (store-billed);
+     *  null/absent = the user's display currency. */
+    currency_code?: string | null;
+    /** Finite BNPL plans: only the REMAINING installments are ever reserved. */
+    is_bnpl?: boolean | null;
+    bnpl_installment_count?: number | null;
+    bnpl_installments_paid?: number | null;
 }
 
 export interface SafeToSpendInputs {
@@ -72,6 +108,14 @@ export interface SafeToSpendInputs {
      * Omit to preserve the legacy behaviour (count every countable row).
      */
     homeCurrency?: string | null;
+    /**
+     * Active subscription rows (subscriptions table). When provided, charges
+     * due between today and the end of the window (next payday, or the stretch
+     * horizon) are RESERVED off the top before spreading — the daily figure
+     * stops offering money that a known bill will claim later in the cycle.
+     * Omit to preserve the legacy behaviour (no reserve).
+     */
+    subscriptions?: SafeToSpendSubscription[] | null;
 }
 
 export interface SafeToSpendResult {
@@ -88,6 +132,10 @@ export interface SafeToSpendResult {
     stretchHorizonDays: number;
     monthlyBudget: number;
     payCycle: PayCycle;
+    /** Committed subscription/BNPL charges due before the window ends (next
+     *  payday, or the stretch horizon) that were reserved off the top. 0 when
+     *  no `subscriptions` input was provided. */
+    upcomingBillsReserve: number;
 }
 
 function startOfLocalDay(value: Date): Date {
@@ -98,6 +146,89 @@ function sumAbsSince(txns: SafeToSpendTxn[], since: Date): number {
     return txns
         .filter(t => new Date(t.created_at) >= since)
         .reduce((sum, t) => sum + Math.abs(Number(t.amount)), 0);
+}
+
+/** Parse next_billing_date to a local calendar day. String values take the
+ *  LEADING 'YYYY-MM-DD' (date-only columns AND toISOString()-stored
+ *  timestamps) and build from parts — the same rule utils/payCycle.ts applies
+ *  to next_payday, so a billing date and the payday boundary can never be
+ *  pushed onto different calendar days by the reader's UTC offset. */
+function parseBillingDay(value: string | Date | null | undefined): Date | null {
+    if (!value) return null;
+    if (value instanceof Date) return startOfLocalDay(value);
+    const leadingDate = value.match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (leadingDate) return new Date(Number(leadingDate[1]), Number(leadingDate[2]) - 1, Number(leadingDate[3]));
+    const parsed = new Date(value);
+    return Number.isNaN(parsed.getTime()) ? null : startOfLocalDay(parsed);
+}
+
+const KNOWN_CYCLES: ReadonlySet<string> = new Set(['weekly', 'biweekly', 'monthly', 'yearly']);
+
+/**
+ * Sum every committed subscription charge that falls in [from, untilExclusive).
+ *
+ * Rolls each subscription's billing cycle forward inside the window, so a
+ * weekly £10 sub with three billing dates left before payday reserves £30, not
+ * £10. Rules (identical for every surface):
+ *   - inactive and first-run sample rows never count;
+ *   - rows priced in a foreign currency are excluded when homeCurrency is
+ *     known (a $9.99 store charge must not subtract £9.99 of budget) — rows
+ *     without currency_code are home-currency by construction;
+ *   - finite BNPL plans reserve at most their REMAINING installments;
+ *   - a charge due TODAY still counts: when billing processes it
+ *     (lib/subscriptionBilling.ts, run on dashboard load), next_billing_date
+ *     advances out of the window and the real transaction takes over in
+ *     cycleSpent/todaySpending. The double-count window is therefore transient
+ *     (charge posted → next app open). Known residual: a linked-card charge
+ *     whose merchant never fuzzy-matches the tracked sub leaves a stale
+ *     next_billing_date, which conservatively UNDERSTATES safe-to-spend until
+ *     billing/reconcile advances the row.
+ */
+function sumUpcomingBills(
+    subscriptions: SafeToSpendSubscription[] | null | undefined,
+    from: Date,
+    untilExclusive: Date,
+    homeCurrency?: string | null,
+): number {
+    if (!subscriptions?.length || untilExclusive <= from) return 0;
+
+    let total = 0;
+    for (const sub of subscriptions) {
+        if (sub.is_active === false || sub.is_sample === true) continue;
+        if (homeCurrency && sub.currency_code
+            && sub.currency_code.toUpperCase() !== homeCurrency.toUpperCase()) continue;
+
+        const amount = Number(sub.amount);
+        if (!Number.isFinite(amount) || amount <= 0) continue;
+
+        let due = parseBillingDay(sub.next_billing_date);
+        if (!due) continue;
+
+        const rawCycle = String(sub.cycle ?? 'monthly').toLowerCase();
+        const cycle = (KNOWN_CYCLES.has(rawCycle) ? rawCycle : 'monthly') as SubscriptionCycle;
+        const billingDayNum = Number(sub.billing_day);
+        const billingDay = Number.isFinite(billingDayNum) && billingDayNum >= 1
+            ? Math.min(31, Math.floor(billingDayNum))
+            : due.getDate();
+
+        // Finite BNPL plans only ever charge their remaining installments —
+        // a weekly plan with 1 payment left must not reserve 4 weeks of it.
+        const installmentsLeft = sub.is_bnpl === true && Number.isFinite(Number(sub.bnpl_installment_count))
+            ? Math.max(0, Number(sub.bnpl_installment_count) - (Number(sub.bnpl_installments_paid) || 0))
+            : Infinity;
+
+        // Walk the billing cycle across the window. The guard bounds a stale
+        // next_billing_date far in the past (weekly sub untouched for a year).
+        let counted = 0;
+        for (let guard = 0; due < untilExclusive && counted < installmentsLeft && guard < 120; guard++) {
+            if (due >= from) {
+                total += amount;
+                counted++;
+            }
+            due = startOfLocalDay(getNextCycleDate(due, cycle, billingDay));
+        }
+    }
+    return total;
 }
 
 /**
@@ -120,23 +251,30 @@ function countsTowardHomeSpend(t: SafeToSpendTxn, homeCurrency?: string | null):
 /**
  * Compute the daily safe-to-spend figure and its supporting numbers.
  *
- * Non-stretch users: spread the remaining monthly budget across the days left
- * in the pay cycle, minus what's already spent today.
+ * Non-stretch users: reserve committed upcoming bills (when `subscriptions` is
+ * provided), spread the remaining monthly budget across the days left in the
+ * pay cycle, minus what's already spent today.
  *
  * Stretch users (irregular income WITHOUT a monthly estimate): bypass cycle
- * math — the daily figure is (wallet − locked) ÷ stretch_horizon_days.
+ * math — the day's allowance is (start-of-day wallet − locked − bills due
+ * within the horizon) ÷ stretch_horizon_days, and the headline drains by
+ * today's spending exactly like budget mode. The wallet is rebuilt to its
+ * start-of-day value by adding back today's MANUAL spend (the balance trigger
+ * already deducted it), so the allowance stays stable through the day instead
+ * of shrinking a little with every purchase.
  */
 export function deriveSafeToSpend(inputs: SafeToSpendInputs): SafeToSpendResult {
     const { profile, transactions, totalLocked, walletBalance } = inputs;
     const now = inputs.now ?? new Date();
 
     const payCycle = getPayCycle(profile ?? null, now);
+    const todayStart = startOfLocalDay(now);
 
     const realSpend = (transactions ?? []).filter(t =>
         countsTowardHomeSpend(t, inputs.homeCurrency),
     );
     const cycleSpent = sumAbsSince(realSpend, payCycle.cycleStart);
-    const todaySpending = sumAbsSince(realSpend, startOfLocalDay(now));
+    const todaySpending = sumAbsSince(realSpend, todayStart);
 
     const isStretchMode = shouldUseStretchMode({
         pay_frequency: profile?.pay_frequency ?? null,
@@ -147,13 +285,25 @@ export function deriveSafeToSpend(inputs: SafeToSpendInputs): SafeToSpendResult 
 
     let safeToSpend: number;
     let dailyAllowance: number;
+    let upcomingBillsReserve: number;
     if (isStretchMode) {
-        safeToSpend = Math.max(0, (walletBalance - totalLocked) / Math.max(1, stretchHorizonDays));
-        // In stretch mode the stretch figure IS the day's allowance.
-        dailyAllowance = safeToSpend;
+        const horizonEnd = new Date(todayStart);
+        horizonEnd.setDate(horizonEnd.getDate() + Math.max(1, stretchHorizonDays));
+        upcomingBillsReserve = sumUpcomingBills(inputs.subscriptions, todayStart, horizonEnd, inputs.homeCurrency);
+
+        // Manual spend already left the wallet via the balance trigger; linked
+        // (bank_account_id) spend never touches the manual wallet. Adding back
+        // only the manual portion reconstructs the start-of-day wallet.
+        const todayManualSpending = sumAbsSince(realSpend.filter(t => !t.bank_account_id), todayStart);
+        const startOfDayWallet = walletBalance + todayManualSpending;
+
+        dailyAllowance = Math.max(0,
+            (startOfDayWallet - totalLocked - upcomingBillsReserve) / Math.max(1, stretchHorizonDays));
+        safeToSpend = Math.max(0, dailyAllowance - todaySpending);
     } else {
-        safeToSpend = calculateDailySafeToSpend(monthlyBudget, cycleSpent, todaySpending, payCycle.daysRemaining);
-        dailyAllowance = calculateDailyAllowance(monthlyBudget, cycleSpent, todaySpending, payCycle.daysRemaining);
+        upcomingBillsReserve = sumUpcomingBills(inputs.subscriptions, todayStart, payCycle.nextPayday, inputs.homeCurrency);
+        safeToSpend = calculateDailySafeToSpend(monthlyBudget, cycleSpent, todaySpending, payCycle.daysRemaining, upcomingBillsReserve);
+        dailyAllowance = calculateDailyAllowance(monthlyBudget, cycleSpent, todaySpending, payCycle.daysRemaining, upcomingBillsReserve);
     }
 
     return {
@@ -165,5 +315,6 @@ export function deriveSafeToSpend(inputs: SafeToSpendInputs): SafeToSpendResult 
         stretchHorizonDays,
         monthlyBudget,
         payCycle,
+        upcomingBillsReserve,
     };
 }

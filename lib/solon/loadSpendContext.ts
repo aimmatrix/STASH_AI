@@ -44,7 +44,7 @@ export async function loadSolonSpendContext(userId: string): Promise<SolonSpendC
         Math.min(startOfMonth.getTime(), payCycle.cycleStart.getTime()),
     ).toISOString();
 
-    const [{ data: potsData }, { data: transactions }, walletBalance] =
+    const [{ data: potsData }, { data: transactions }, walletBalance, { data: activeSubsRows }] =
         await Promise.all([
             supabase.from('pots').select('amount_locked').eq('user_id', userId).neq('goal_type', 'debt_payoff'),
             supabase
@@ -56,6 +56,14 @@ export async function loadSolonSpendContext(userId: string): Promise<SolonSpendC
                 .gte('created_at', transactionStart)
                 .order('created_at', { ascending: false }),
             getManualWalletBalance(userId),
+            // Active subscriptions feed deriveSafeToSpend's upcoming-bill
+            // reserve — same fetch as the dashboard so Solon's rules fire on
+            // the same reserved figure the user sees.
+            supabase
+                .from('subscriptions')
+                .select('amount, cycle, billing_day, next_billing_date, is_active, is_sample, currency_code, is_bnpl, bnpl_installment_count, bnpl_installments_paid')
+                .eq('user_id', userId)
+                .eq('is_active', true),
         ]);
 
     const totalLocked =
@@ -73,6 +81,7 @@ export async function loadSolonSpendContext(userId: string): Promise<SolonSpendC
         walletBalance,
         now,
         homeCurrency: p.currency_code,
+        subscriptions: activeSubsRows ?? [],
     }).safeToSpend;
 
     const weekAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);

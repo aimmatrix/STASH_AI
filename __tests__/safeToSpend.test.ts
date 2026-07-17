@@ -8,7 +8,12 @@ jest.mock('expo-calendar', () => ({
     EntityTypes: { EVENT: 'event' },
 }));
 
-import { deriveSafeToSpend, type SafeToSpendProfile, type SafeToSpendTxn } from '../lib/safeToSpend';
+import {
+    deriveSafeToSpend,
+    type SafeToSpendProfile,
+    type SafeToSpendTxn,
+    type SafeToSpendSubscription,
+} from '../lib/safeToSpend';
 import { calculateDailySafeToSpend, calculateDailyAllowance, getPayCycle } from '../utils/payCycle';
 
 // Fixed "now" so the pay-cycle window is deterministic. June 22 2026 local.
@@ -131,16 +136,163 @@ describe('deriveSafeToSpend — stretch mode', () => {
         stretch_horizon_days: 30,
     };
 
-    it('uses (wallet − locked) ÷ horizon and ignores budget/cycle spend', () => {
+    // The allowance is the START-OF-DAY envelope: today's manual spend is
+    // added back (the balance trigger already deducted it from the wallet)
+    // before dividing by the horizon, then today's spending drains the
+    // headline — exactly like budget mode.
+    it('spreads the start-of-day wallet over the horizon and drains by today\'s spending', () => {
+        // txns include a manual −10 today, so start-of-day wallet = 689.17 + 10.
         const r = deriveSafeToSpend({ profile: stretchProfile, transactions: txns, totalLocked: 99.98, walletBalance: 689.17, now: NOW });
         expect(r.isStretchMode).toBe(true);
-        expect(r.safeToSpend).toBeCloseTo((689.17 - 99.98) / 30, 4);
-        expect(r.dailyAllowance).toBe(r.safeToSpend);
+        expect(r.dailyAllowance).toBeCloseTo((689.17 + 10 - 99.98) / 30, 4);
+        expect(r.safeToSpend).toBeCloseTo(r.dailyAllowance - 10, 4);
+    });
+
+    it('keeps the allowance stable through the day as manual spend lands', () => {
+        // Same user before vs after a £10 manual purchase today: the wallet
+        // dropped by 10 and the txn appeared. The envelope must not move; only
+        // the headline drains.
+        const before = deriveSafeToSpend({ profile: stretchProfile, transactions: [], totalLocked: 99.98, walletBalance: 699.17, now: NOW });
+        const after = deriveSafeToSpend({
+            profile: stretchProfile,
+            transactions: [{ amount: -10, category: 'Food', created_at: '2026-06-22T09:00:00Z' }],
+            totalLocked: 99.98,
+            walletBalance: 689.17,
+            now: NOW,
+        });
+        expect(after.dailyAllowance).toBeCloseTo(before.dailyAllowance, 4);
+        expect(after.safeToSpend).toBeCloseTo(before.safeToSpend - 10, 4);
+    });
+
+    it('drains for linked-card spend WITHOUT adding it back to the wallet', () => {
+        // A bank-account purchase never touches the manual wallet, so there is
+        // nothing to add back — but it still counts as spending today.
+        const r = deriveSafeToSpend({
+            profile: stretchProfile,
+            transactions: [{ amount: -10, category: 'Food', created_at: '2026-06-22T09:00:00Z', bank_account_id: 'acc-1' }],
+            totalLocked: 0,
+            walletBalance: 600,
+            now: NOW,
+        });
+        expect(r.dailyAllowance).toBeCloseTo(600 / 30, 4);
+        expect(r.safeToSpend).toBeCloseTo(600 / 30 - 10, 4);
+    });
+
+    it('reserves subscription charges due within the stretch horizon', () => {
+        const subs: SafeToSpendSubscription[] = [
+            // Due inside the 30-day horizon (22 Jun → 22 Jul window).
+            { amount: 60, cycle: 'monthly', billing_day: 1, next_billing_date: '2026-07-01' },
+            // Due after the horizon — must not reserve.
+            { amount: 500, cycle: 'monthly', billing_day: 25, next_billing_date: '2026-07-25' },
+        ];
+        const r = deriveSafeToSpend({ profile: stretchProfile, transactions: [], totalLocked: 0, walletBalance: 600, now: NOW, subscriptions: subs });
+        expect(r.upcomingBillsReserve).toBeCloseTo(60, 2);
+        expect(r.dailyAllowance).toBeCloseTo((600 - 60) / 30, 4);
     });
 
     it('floors at 0 when locked exceeds wallet', () => {
         const r = deriveSafeToSpend({ profile: stretchProfile, transactions: [], totalLocked: 1000, walletBalance: 500, now: NOW });
         expect(r.safeToSpend).toBe(0);
+    });
+});
+
+describe('deriveSafeToSpend — upcoming-bill reserve (budget mode)', () => {
+    // Cycle @ NOW: cycleStart=2026-06-21, payday=2026-07-20 (exclusive),
+    // daysRemaining=28, cycleSpent=30, todaySpending=10 (from `txns`).
+
+    it('reserves a bill due before payday off the top', () => {
+        const subs: SafeToSpendSubscription[] = [
+            { amount: 84, cycle: 'monthly', billing_day: 1, next_billing_date: '2026-07-01' },
+        ];
+        const r = deriveSafeToSpend({ profile: monthlyProfile, transactions: txns, totalLocked: 0, walletBalance: 1000, now: NOW, subscriptions: subs });
+        expect(r.upcomingBillsReserve).toBeCloseTo(84, 2);
+        // (548 − 20 spent-before-today − 84 reserved) / 28 days
+        expect(r.dailyAllowance).toBeCloseTo((548 - 20 - 84) / 28, 4);
+        expect(r.safeToSpend).toBeCloseTo(r.dailyAllowance - 10, 4);
+        // Matches the leaf formula with the reserve threaded through.
+        expect(r.safeToSpend).toBeCloseTo(calculateDailySafeToSpend(548, 30, 10, 28, 84), 4);
+        expect(r.dailyAllowance).toBeCloseTo(calculateDailyAllowance(548, 30, 10, 28, 84), 4);
+    });
+
+    it('rolls a weekly subscription across every billing date left in the cycle', () => {
+        const subs: SafeToSpendSubscription[] = [
+            // 25 Jun, 2 Jul, 9 Jul, 16 Jul all fall before the 20 Jul payday → 4 × £10.
+            { amount: 10, cycle: 'weekly', billing_day: 25, next_billing_date: '2026-06-25' },
+        ];
+        const r = deriveSafeToSpend({ profile: monthlyProfile, transactions: txns, totalLocked: 0, walletBalance: 1000, now: NOW, subscriptions: subs });
+        expect(r.upcomingBillsReserve).toBeCloseTo(40, 2);
+    });
+
+    it('counts a charge due today but not one due on payday', () => {
+        const subs: SafeToSpendSubscription[] = [
+            // Due today (22 Jun): unprocessed → reserve. Once billing runs, the
+            // date advances and the real transaction takes over — no double count.
+            { amount: 9.99, cycle: 'monthly', billing_day: 22, next_billing_date: '2026-06-22' },
+            // Due exactly on payday: paid from the NEXT cycle's income.
+            { amount: 50, cycle: 'monthly', billing_day: 20, next_billing_date: '2026-07-20' },
+        ];
+        const r = deriveSafeToSpend({ profile: monthlyProfile, transactions: txns, totalLocked: 0, walletBalance: 1000, now: NOW, subscriptions: subs });
+        expect(r.upcomingBillsReserve).toBeCloseTo(9.99, 2);
+    });
+
+    it('ignores inactive, sample, and foreign-currency rows', () => {
+        const subs: SafeToSpendSubscription[] = [
+            { amount: 10, cycle: 'monthly', billing_day: 1, next_billing_date: '2026-07-01', is_active: false },
+            { amount: 20, cycle: 'monthly', billing_day: 1, next_billing_date: '2026-07-01', is_sample: true },
+            // Store-billed row priced in USD — cannot subtract from a GBP budget.
+            { amount: 30, cycle: 'monthly', billing_day: 1, next_billing_date: '2026-07-01', currency_code: 'USD' },
+            // Home-currency row — counts.
+            { amount: 5, cycle: 'monthly', billing_day: 1, next_billing_date: '2026-07-01', currency_code: 'GBP' },
+        ];
+        const r = deriveSafeToSpend({ profile: monthlyProfile, transactions: txns, totalLocked: 0, walletBalance: 1000, now: NOW, homeCurrency: 'GBP', subscriptions: subs });
+        expect(r.upcomingBillsReserve).toBeCloseTo(5, 2);
+    });
+
+    it('floors safe-to-spend at 0 when the reserve exceeds the remaining budget', () => {
+        const subs: SafeToSpendSubscription[] = [
+            { amount: 10000, cycle: 'monthly', billing_day: 1, next_billing_date: '2026-07-01' },
+        ];
+        const r = deriveSafeToSpend({ profile: monthlyProfile, transactions: txns, totalLocked: 0, walletBalance: 1000, now: NOW, subscriptions: subs });
+        expect(r.dailyAllowance).toBe(0);
+        expect(r.safeToSpend).toBe(0);
+    });
+
+    it('caps a finite BNPL plan at its remaining installments', () => {
+        const subs: SafeToSpendSubscription[] = [
+            // Weekly £50 Klarna plan, 3 of 4 installments paid → only ONE more
+            // charge exists, even though 4 weekly billing dates fit before payday.
+            {
+                amount: 50, cycle: 'weekly', billing_day: 25, next_billing_date: '2026-06-25',
+                is_bnpl: true, bnpl_installment_count: 4, bnpl_installments_paid: 3,
+            },
+        ];
+        const r = deriveSafeToSpend({ profile: monthlyProfile, transactions: txns, totalLocked: 0, walletBalance: 1000, now: NOW, subscriptions: subs });
+        expect(r.upcomingBillsReserve).toBeCloseTo(50, 2);
+    });
+
+    it('reads toISOString-stored billing dates as their stored calendar day in any timezone', () => {
+        // Billing writers store next_billing_date via toISOString(). The LEADING
+        // date must be used (same rule as next_payday in utils/payCycle.ts) —
+        // local-day truncation in a negative-UTC-offset zone would shift a
+        // midnight-UTC timestamp onto the previous day and move the charge
+        // across the payday boundary.
+        const subs: SafeToSpendSubscription[] = [
+            // Stored day 2026-07-19 = last day before the 20 Jul payday → reserved.
+            { amount: 12, cycle: 'monthly', billing_day: 19, next_billing_date: '2026-07-19T00:00:00.000Z' },
+            // Stored day 2026-07-20 = payday itself → NOT reserved, even where
+            // local-day truncation would read it as 19 Jul.
+            { amount: 99, cycle: 'monthly', billing_day: 20, next_billing_date: '2026-07-20T00:00:00.000Z' },
+        ];
+        const r = deriveSafeToSpend({ profile: monthlyProfile, transactions: txns, totalLocked: 0, walletBalance: 1000, now: NOW, subscriptions: subs });
+        expect(r.upcomingBillsReserve).toBeCloseTo(12, 2);
+    });
+
+    it('is unchanged when no subscriptions input is provided (legacy callers)', () => {
+        const withEmpty = deriveSafeToSpend({ profile: monthlyProfile, transactions: txns, totalLocked: 0, walletBalance: 1000, now: NOW, subscriptions: [] });
+        const without = deriveSafeToSpend({ profile: monthlyProfile, transactions: txns, totalLocked: 0, walletBalance: 1000, now: NOW });
+        expect(without.upcomingBillsReserve).toBe(0);
+        expect(withEmpty.safeToSpend).toBe(without.safeToSpend);
+        expect(withEmpty.dailyAllowance).toBe(without.dailyAllowance);
     });
 });
 

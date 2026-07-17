@@ -362,14 +362,24 @@ export function useChatContext(): ChatContext {
                     Math.min(startOfMonth.getTime(), payCycle.cycleStart.getTime())
                 );
 
-                const { data: transactions } = await supabase
-                    .from('transactions')
-                    // currency_code + bank_account_id let deriveSafeToSpend drop
-                    // foreign-currency linked-account spend (see homeCurrency).
-                    .select('amount, category, created_at, currency_code, bank_account_id')
-                    .eq('user_id', user.id)
-                    .gte('created_at', fetchFrom.toISOString())
-                    .lt('amount', 0); // Only spending (negative amounts)
+                const [{ data: transactions }, { data: activeSubsRows }] = await Promise.all([
+                    supabase
+                        .from('transactions')
+                        // currency_code + bank_account_id let deriveSafeToSpend drop
+                        // foreign-currency linked-account spend (see homeCurrency).
+                        .select('amount, category, created_at, currency_code, bank_account_id')
+                        .eq('user_id', user.id)
+                        .gte('created_at', fetchFrom.toISOString())
+                        .lt('amount', 0), // Only spending (negative amounts)
+                    // Active subscriptions feed deriveSafeToSpend's upcoming-bill
+                    // reserve — same fetch as the dashboard so Atlas quotes the
+                    // same reserved figure the user sees.
+                    supabase
+                        .from('subscriptions')
+                        .select('amount, cycle, billing_day, next_billing_date, is_active, is_sample, currency_code, is_bnpl, bnpl_installment_count, bnpl_installments_paid')
+                        .eq('user_id', user.id)
+                        .eq('is_active', true),
+                ]);
 
                 // isCountableSpend excludes internal transfers (Manual Stash /
                 // Goal — already reduce safe-to-spend via totalLocked /
@@ -400,6 +410,7 @@ export function useChatContext(): ChatContext {
                     walletBalance,
                     now,
                     homeCurrency: (profile as { currency_code?: string })?.currency_code,
+                    subscriptions: activeSubsRows || [],
                 }).safeToSpend;
                 setSafeToSpend(safe);
 

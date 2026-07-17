@@ -123,19 +123,26 @@ export function getPayCycle(profile: PaydayProfile | null | undefined, now = new
 
 /**
  * Today's FULL daily allowance, before subtracting anything spent today:
- * what's left of the budget (excluding today's spending) spread across the
- * remaining days of the pay cycle. This is the denominator the safe-to-spend
- * ring drains against — NOT monthlyBudget / days, which ignores everything
- * already spent earlier in the cycle.
+ * what's left of the budget (excluding today's spending, minus any committed
+ * upcoming bills still due this cycle) spread across the remaining days of the
+ * pay cycle. This is the denominator the safe-to-spend ring drains against —
+ * NOT monthlyBudget / days, which ignores everything already spent earlier in
+ * the cycle.
+ *
+ * `upcomingBills` is the sum of known committed charges (subscriptions/BNPL)
+ * due between today and the next payday. They are reserved OFF the top before
+ * spreading, so the daily figure never offers money that a bill will claim
+ * later in the cycle. Defaults to 0 (legacy behaviour).
  */
 export function calculateDailyAllowance(
     monthlyBudget: number,
     totalSpentInCycle: number,
     todaySpending: number,
     daysRemaining: number,
+    upcomingBills = 0,
 ): number {
     const spentBeforeToday = Math.max(0, totalSpentInCycle - todaySpending);
-    const remainingBeforeToday = monthlyBudget - spentBeforeToday;
+    const remainingBeforeToday = monthlyBudget - spentBeforeToday - Math.max(0, upcomingBills);
 
     if (remainingBeforeToday <= 0) return 0;
 
@@ -147,8 +154,9 @@ export function calculateDailySafeToSpend(
     totalSpentInCycle: number,
     todaySpending: number,
     daysRemaining: number,
+    upcomingBills = 0,
 ): number {
-    const dailyAllowance = calculateDailyAllowance(monthlyBudget, totalSpentInCycle, todaySpending, daysRemaining);
+    const dailyAllowance = calculateDailyAllowance(monthlyBudget, totalSpentInCycle, todaySpending, daysRemaining, upcomingBills);
     if (dailyAllowance <= 0) return 0;
     return Math.max(0, dailyAllowance - todaySpending);
 }

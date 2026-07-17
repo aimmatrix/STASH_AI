@@ -89,6 +89,10 @@ export interface DashboardData {
     safeToSpendPages?: SafeToSpendPagerPage[];
     /** Same as first pager entry when pages exist; else daily safe-to-spend. */
     safeToSpendDisplayTotal: number;
+    /** Committed subscription/BNPL charges due before payday (stretch: within
+     *  the horizon) already reserved out of safeToSpend/dailyAllowance.
+     *  Optional: absent on pre-existing cached snapshots and demo data. */
+    upcomingBillsReserve?: number;
 }
 
 export interface SafeToSpendPagerPage {
@@ -390,6 +394,15 @@ export function useDashboardData() {
                     .eq('user_id', user.id)
                     .lt('amount', 0)
                     .gte('created_at', thirtyDaysAgoISO),
+                // Active subscriptions feed deriveSafeToSpend's upcoming-bill
+                // reserve (charges due before payday come off the top). Same
+                // fetch in useChatContext / assistant / loadSpendContext so
+                // every surface reserves identically.
+                supabase
+                    .from('subscriptions')
+                    .select('amount, cycle, billing_day, next_billing_date, is_active, is_sample, currency_code, is_bnpl, bnpl_installment_count, bnpl_installments_paid')
+                    .eq('user_id', user.id)
+                    .eq('is_active', true),
             ] as const);
 
             const [profile, independentResults] = await Promise.all([profilePromise, independentPromise]);
@@ -482,6 +495,7 @@ export function useDashboardData() {
                 { data: bankAccountsRaw },
                 { data: recentFeedRows },
                 { data: cardTx30dRaw },
+                { data: activeSubsRaw },
             ] = independentResults;
 
             const { data: transactions } = await supabase
@@ -583,6 +597,8 @@ export function useDashboardData() {
                 // Foreign-currency linked-account spend must not deflate the
                 // home-currency budget (a €50 card charge is not £50 of budget).
                 homeCurrency,
+                // Reserve committed subscription/BNPL charges due before payday.
+                subscriptions: activeSubsRaw ?? [],
             });
 
             // Calculate Total Spent This Month (sum of real outflows).
@@ -762,7 +778,10 @@ export function useDashboardData() {
             const yesterdaySafeToSpend: number | undefined = isStretchMode
                 ? undefined
                 : isYesterdayInPayCycle
-                    ? calculateDailySafeToSpend(monthlyBudget, spentBeforeYesterday + yesterdaySpending, yesterdaySpending, daysRemainingYesterday)
+                    // Today's bill reserve is the best available proxy for
+                    // yesterday's — without it the trend arrow would show a fake
+                    // drop the moment a reserve exists at all.
+                    ? calculateDailySafeToSpend(monthlyBudget, spentBeforeYesterday + yesterdaySpending, yesterdaySpending, daysRemainingYesterday, sts.upcomingBillsReserve)
                     : undefined;
 
             // Net worth = wallet + linked liquid accounts + savings pots
@@ -969,6 +988,7 @@ export function useDashboardData() {
                 creditSummary,
                 safeToSpendPages,
                 safeToSpendDisplayTotal,
+                upcomingBillsReserve: sts.upcomingBillsReserve,
             };
 
             // Cache the server snapshot WITHOUT offline overlay so a later
