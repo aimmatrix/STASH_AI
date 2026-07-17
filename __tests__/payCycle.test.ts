@@ -125,7 +125,85 @@ describe('pay cycle helpers', () => {
                 const cycle = getPayCycle({ pay_frequency: 'monthly', pay_day: 25 }, today);
                 expect(cycle.cycleStart).toEqual(expectedStart);
                 expect(cycle.nextPayday).toEqual(expectedNext);
+                expect(cycle.cadence).toBe('monthly');
             }
+        });
+    });
+
+    describe('payday-day boundary (audit F10)', () => {
+        it('starts a fresh monthly cycle ON payday instead of collapsing to daysRemaining=1', () => {
+            // June 22 2026 with pay_day=22: today IS payday → new cycle starts
+            // today and runs to July 22. The old behaviour kept nextPayday ===
+            // today, so the whole remaining budget was offered in one day.
+            const cycle = getPayCycle({ pay_frequency: 'monthly', pay_day: 22 }, new Date(2026, 5, 22));
+            expect(cycle.cycleStart).toEqual(new Date(2026, 5, 22));
+            expect(cycle.nextPayday).toEqual(new Date(2026, 6, 22));
+            expect(cycle.daysRemaining).toBe(30);
+        });
+
+        it('rolls a configured next_payday equal to today into the new cycle', () => {
+            const cycle = getPayCycle(
+                { next_payday: '2026-06-22', pay_day: 22, working_days_only: false },
+                new Date(2026, 5, 22),
+            );
+            expect(cycle.cycleStart).toEqual(new Date(2026, 5, 22));
+            expect(cycle.nextPayday).toEqual(new Date(2026, 6, 22));
+        });
+    });
+
+    describe('weekly / bi-weekly cadence', () => {
+        // June 2026: the 1st is a Monday, so the 22nd is a Monday and the
+        // 5th/12th/19th/26th are Fridays.
+        const MONDAY_22 = new Date(2026, 5, 22);
+
+        it('runs a 7-day cycle anchored on next_payday', () => {
+            const cycle = getPayCycle({ pay_frequency: 'weekly', next_payday: '2026-06-26' }, MONDAY_22);
+            expect(cycle.cadence).toBe('weekly');
+            expect(cycle.nextPayday).toEqual(new Date(2026, 5, 26));
+            expect(cycle.cycleStart).toEqual(new Date(2026, 5, 19));
+            expect(cycle.daysRemaining).toBe(4);
+        });
+
+        it('rolls a stale weekly anchor forward preserving the weekday', () => {
+            // Anchor Friday 5 June, three weeks stale → next Friday after today.
+            const cycle = getPayCycle({ pay_frequency: 'weekly', next_payday: '2026-06-05' }, MONDAY_22);
+            expect(cycle.nextPayday).toEqual(new Date(2026, 5, 26)); // still a Friday
+            expect(cycle.nextPayday.getDay()).toBe(5);
+            expect(cycle.cycleStart).toEqual(new Date(2026, 5, 19));
+        });
+
+        it('starts a fresh cycle ON payday (no daysRemaining=1 collapse)', () => {
+            const cycle = getPayCycle({ pay_frequency: 'weekly', next_payday: '2026-06-22' }, MONDAY_22);
+            expect(cycle.cycleStart).toEqual(new Date(2026, 5, 22)); // today begins the new cycle
+            expect(cycle.nextPayday).toEqual(new Date(2026, 5, 29));
+            expect(cycle.daysRemaining).toBe(7);
+        });
+
+        it('runs a 14-day cycle for bi-weekly (both DB and app spellings)', () => {
+            for (const freq of ['bi_weekly', 'biweekly']) {
+                const cycle = getPayCycle({ pay_frequency: freq, next_payday: '2026-07-03' }, MONDAY_22);
+                expect(cycle.cadence).toBe('biweekly');
+                expect(cycle.nextPayday).toEqual(new Date(2026, 6, 3));
+                expect(cycle.cycleStart).toEqual(new Date(2026, 5, 19));
+                expect(cycle.daysRemaining).toBe(11);
+            }
+        });
+
+        it('falls back to monthly math when a weekly user has no next_payday anchor', () => {
+            const cycle = getPayCycle({ pay_frequency: 'weekly', pay_day: 25 }, MONDAY_22);
+            expect(cycle.cadence).toBe('monthly');
+            expect(cycle.nextPayday).toEqual(new Date(2026, 5, 25));
+        });
+
+        it('shifts a weekend payday to Monday when working_days_only is set', () => {
+            // Anchor Saturday 27 June; displayed payday shifts to Monday 29,
+            // but the cadence keeps rolling from the Saturday anchor.
+            const cycle = getPayCycle(
+                { pay_frequency: 'weekly', next_payday: '2026-06-27', working_days_only: true },
+                MONDAY_22,
+            );
+            expect(cycle.nextPayday).toEqual(new Date(2026, 5, 29));
+            expect(cycle.cycleStart).toEqual(new Date(2026, 5, 20));
         });
     });
 });

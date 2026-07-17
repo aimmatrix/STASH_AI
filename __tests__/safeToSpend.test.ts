@@ -9,6 +9,7 @@ jest.mock('expo-calendar', () => ({
 }));
 
 import {
+    deriveLiquidCash,
     deriveSafeToSpend,
     type SafeToSpendProfile,
     type SafeToSpendTxn,
@@ -139,12 +140,14 @@ describe('deriveSafeToSpend — stretch mode', () => {
     // The allowance is the START-OF-DAY envelope: today's manual spend is
     // added back (the balance trigger already deducted it from the wallet)
     // before dividing by the horizon, then today's spending drains the
-    // headline — exactly like budget mode.
+    // headline — exactly like budget mode. totalLocked is NOT subtracted:
+    // transfer_to_pot already removed stashed money from the wallet at
+    // transfer time (audit F4 — subtracting again double-deducted the move).
     it('spreads the start-of-day wallet over the horizon and drains by today\'s spending', () => {
         // txns include a manual −10 today, so start-of-day wallet = 689.17 + 10.
         const r = deriveSafeToSpend({ profile: stretchProfile, transactions: txns, totalLocked: 99.98, walletBalance: 689.17, now: NOW });
         expect(r.isStretchMode).toBe(true);
-        expect(r.dailyAllowance).toBeCloseTo((689.17 + 10 - 99.98) / 30, 4);
+        expect(r.dailyAllowance).toBeCloseTo((689.17 + 10) / 30, 4);
         expect(r.safeToSpend).toBeCloseTo(r.dailyAllowance - 10, 4);
     });
 
@@ -190,8 +193,14 @@ describe('deriveSafeToSpend — stretch mode', () => {
         expect(r.dailyAllowance).toBeCloseTo((600 - 60) / 30, 4);
     });
 
-    it('floors at 0 when locked exceeds wallet', () => {
+    it('ignores totalLocked — the wallet is already net of pot transfers (audit F4)', () => {
         const r = deriveSafeToSpend({ profile: stretchProfile, transactions: [], totalLocked: 1000, walletBalance: 500, now: NOW });
+        expect(r.safeToSpend).toBeCloseTo(500 / 30, 4);
+    });
+
+    it('floors at 0 when the wallet is overdrawn', () => {
+        const r = deriveSafeToSpend({ profile: stretchProfile, transactions: [], totalLocked: 0, walletBalance: -120, now: NOW });
+        expect(r.dailyAllowance).toBe(0);
         expect(r.safeToSpend).toBe(0);
     });
 });
@@ -293,6 +302,161 @@ describe('deriveSafeToSpend — upcoming-bill reserve (budget mode)', () => {
         expect(without.upcomingBillsReserve).toBe(0);
         expect(withEmpty.safeToSpend).toBe(without.safeToSpend);
         expect(withEmpty.dailyAllowance).toBe(without.dailyAllowance);
+    });
+});
+
+describe('deriveSafeToSpend — weekly/bi-weekly cadence', () => {
+    // NOW = Monday 22 June 2026; anchor Friday 26 June → cycle 19–25 June,
+    // daysRemaining = 4. All three spend fixtures (20th/21st/22nd) fall inside
+    // this week-long cycle: cycleSpent = 45, todaySpending = 10.
+    const weeklyProfile: SafeToSpendProfile = {
+        pay_frequency: 'weekly',
+        monthly_income: 800,
+        monthly_budget: 548,
+        next_payday: '2026-06-26',
+    };
+
+    it('spreads a prorated weekly share of the monthly budget across the week', () => {
+        const r = deriveSafeToSpend({ profile: weeklyProfile, transactions: txns, totalLocked: 0, walletBalance: 1000, now: NOW });
+        expect(r.payCycle.cadence).toBe('weekly');
+        expect(r.payCycle.daysRemaining).toBe(4);
+        expect(r.cycleSpent).toBeCloseTo(45, 2);
+        // Same divisor getNormalizedMonthly multiplies weekly income by.
+        expect(r.cycleBudget).toBeCloseTo(548 / 4.333, 4);
+        expect(r.dailyAllowance).toBeCloseTo((548 / 4.333 - 35) / 4, 4);
+        expect(r.safeToSpend).toBeCloseTo(r.dailyAllowance - 10, 4);
+    });
+
+    it('uses the fortnight share for bi-weekly users', () => {
+        const r = deriveSafeToSpend({
+            profile: { ...weeklyProfile, pay_frequency: 'bi_weekly', next_payday: '2026-07-03' },
+            transactions: txns, totalLocked: 0, walletBalance: 1000, now: NOW,
+        });
+        expect(r.payCycle.cadence).toBe('biweekly');
+        expect(r.cycleBudget).toBeCloseTo(548 / 2.166, 4);
+    });
+
+    it('keeps the FULL monthly budget when a weekly user has no anchor (monthly fallback cycle)', () => {
+        const r = deriveSafeToSpend({
+            profile: { ...weeklyProfile, next_payday: null, pay_day: 21 },
+            transactions: txns, totalLocked: 0, walletBalance: 1000, now: NOW,
+        });
+        expect(r.payCycle.cadence).toBe('monthly');
+        expect(r.cycleBudget).toBe(548);
+    });
+
+    it('only reserves bills due inside the week-long cycle', () => {
+        const subs: SafeToSpendSubscription[] = [
+            // Due Wednesday 24 June — inside the cycle → reserved.
+            { amount: 9, cycle: 'monthly', billing_day: 24, next_billing_date: '2026-06-24' },
+            // Due 10 July — after this week's payday → NOT this cycle's problem.
+            { amount: 80, cycle: 'monthly', billing_day: 10, next_billing_date: '2026-07-10' },
+        ];
+        const r = deriveSafeToSpend({ profile: weeklyProfile, transactions: txns, totalLocked: 0, walletBalance: 1000, now: NOW, subscriptions: subs });
+        expect(r.upcomingBillsReserve).toBeCloseTo(9, 2);
+    });
+});
+
+describe('deriveSafeToSpend — liquid-cash cap (budget mode, audit F3)', () => {
+    // monthlyProfile @ NOW: cycleSpent=30, todaySpending=10 (manual),
+    // daysRemaining=28 → budget allowance = (548 − 20) / 28 ≈ 18.857/day.
+
+    it('caps the allowance when cash is the binding constraint', () => {
+        // £100 in the wallet now; today's manual −10 is added back → 110
+        // start-of-day liquid → 110/28 ≈ £3.93/day, well under budget pace.
+        const r = deriveSafeToSpend({ profile: monthlyProfile, transactions: txns, totalLocked: 0, walletBalance: 100, now: NOW, liquidCash: 100 });
+        expect(r.limitingConstraint).toBe('cash');
+        expect(r.dailyAllowance).toBeCloseTo(110 / 28, 4);
+        expect(r.safeToSpend).toBe(0); // 3.93 allowance − 10 spent → floors at 0
+    });
+
+    it('keeps budget pace when cash comfortably covers it', () => {
+        const uncapped = deriveSafeToSpend({ profile: monthlyProfile, transactions: txns, totalLocked: 0, walletBalance: 5000, now: NOW });
+        const r = deriveSafeToSpend({ profile: monthlyProfile, transactions: txns, totalLocked: 0, walletBalance: 5000, now: NOW, liquidCash: 5000 });
+        expect(r.limitingConstraint).toBe('budget');
+        expect(r.dailyAllowance).toBeCloseTo(uncapped.dailyAllowance, 4);
+        expect(r.safeToSpend).toBeCloseTo(uncapped.safeToSpend, 4);
+    });
+
+    it('applies no cap when the cash position is unknown (null)', () => {
+        const r = deriveSafeToSpend({ profile: monthlyProfile, transactions: txns, totalLocked: 0, walletBalance: 0, now: NOW, liquidCash: null });
+        expect(r.limitingConstraint).toBeNull();
+        expect(r.dailyAllowance).toBeCloseTo((548 - 20) / 28, 4);
+    });
+
+    it('reserves upcoming bills out of the cash constraint too', () => {
+        const subs: SafeToSpendSubscription[] = [
+            { amount: 56, cycle: 'monthly', billing_day: 1, next_billing_date: '2026-07-01' },
+        ];
+        // Start-of-day liquid 110 − 56 reserved = 54 → 54/28 ≈ 1.93/day.
+        const r = deriveSafeToSpend({ profile: monthlyProfile, transactions: txns, totalLocked: 0, walletBalance: 100, now: NOW, liquidCash: 100, subscriptions: subs });
+        expect(r.upcomingBillsReserve).toBeCloseTo(56, 2);
+        expect(r.dailyAllowance).toBeCloseTo((110 - 56) / 28, 4);
+        expect(r.limitingConstraint).toBe('cash');
+    });
+
+    it('floors the cash constraint at 0 when liquid is negative (overdrawn)', () => {
+        const r = deriveSafeToSpend({ profile: monthlyProfile, transactions: [], totalLocked: 0, walletBalance: -50, now: NOW, liquidCash: -50 });
+        expect(r.dailyAllowance).toBe(0);
+        expect(r.safeToSpend).toBe(0);
+        expect(r.limitingConstraint).toBe('cash');
+    });
+});
+
+describe('deriveLiquidCash', () => {
+    it('returns null when there is no cash signal at all', () => {
+        expect(deriveLiquidCash({ profile: {}, cashAccounts: [], homeCurrency: 'GBP' })).toBeNull();
+        expect(deriveLiquidCash({ profile: null, cashAccounts: null, homeCurrency: null })).toBeNull();
+    });
+
+    it('an explicit wallet of 0 IS a signal — caps to £0, not unknown', () => {
+        expect(deriveLiquidCash({ profile: { manual_wallet_balance: 0 }, cashAccounts: [], homeCurrency: 'GBP' })).toBe(0);
+    });
+
+    it('sums wallet + home-currency cash accounts at each currency\'s minor-unit factor', () => {
+        const liquid = deriveLiquidCash({
+            profile: { manual_wallet_balance: 250 },
+            cashAccounts: [
+                { account_type: 'TRANSACTION', balance_minor: 10000, currency: 'GBP' }, // £100
+                { account_type: 'SAVINGS', balance_minor: 5000, currency: 'GBP' },      // £50
+                { account_type: 'CREDIT_CARD', balance_minor: 99999, currency: 'GBP' }, // ignored
+            ],
+            homeCurrency: 'GBP',
+        });
+        expect(liquid).toBeCloseTo(400, 2);
+    });
+
+    it('uses 1000-minor-unit factors for OMR accounts (audit F9)', () => {
+        const liquid = deriveLiquidCash({
+            profile: { manual_wallet_balance: 0 },
+            cashAccounts: [{ account_type: 'TRANSACTION', balance_minor: 10000, currency: 'OMR' }],
+            homeCurrency: 'OMR',
+        });
+        expect(liquid).toBeCloseTo(10, 2); // 10.000 OMR, not 100
+    });
+
+    it('never sums foreign-currency accounts, and foreign-only users stay unknown', () => {
+        // Wallet set → foreign account simply excluded.
+        expect(deriveLiquidCash({
+            profile: { manual_wallet_balance: 100 },
+            cashAccounts: [{ account_type: 'TRANSACTION', balance_minor: 5000, currency: 'EUR' }],
+            homeCurrency: 'GBP',
+        })).toBe(100);
+        // No wallet signal + only foreign accounts → null (no cap), never a
+        // fake "you have £0" cap built from unconvertible money.
+        expect(deriveLiquidCash({
+            profile: {},
+            cashAccounts: [{ account_type: 'TRANSACTION', balance_minor: 5000, currency: 'EUR' }],
+            homeCurrency: 'GBP',
+        })).toBeNull();
+    });
+
+    it('includes overdrawn home accounts at their real negative value', () => {
+        expect(deriveLiquidCash({
+            profile: { manual_wallet_balance: 100 },
+            cashAccounts: [{ account_type: 'TRANSACTION', balance_minor: -3000, currency: 'GBP' }],
+            homeCurrency: 'GBP',
+        })).toBeCloseTo(70, 2);
     });
 });
 

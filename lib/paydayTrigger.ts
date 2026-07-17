@@ -1,4 +1,4 @@
-import { isIrregularFrequency } from '../utils/paydayLogic';
+import { isIrregularFrequency, toDateString } from '../utils/paydayLogic';
 import { schedulePaydayMidnightNotification, schedulePaydayNotification } from './notificationService';
 import { supabase } from './supabase';
 
@@ -153,7 +153,12 @@ export async function checkAndProcessPayday(): Promise<PaydayResult> {
                 manual_wallet_balance: newBalance,
                 wallet_balance: newBalance, // Sync legacy column
                 last_income_processed_at: now.toISOString(),
-                next_payday: newNextPayday.toISOString(),
+                // Local calendar date, NOT toISOString(): serializing a local-
+                // midnight Date through UTC shifts it to the previous day for
+                // every UTC+ timezone (UK BST), silently moving payday
+                // (audit F10). Readers take the leading YYYY-MM-DD as a local
+                // day (utils/payCycle.ts parseDateOnly), so store exactly that.
+                next_payday: toDateString(newNextPayday),
             })
             .eq('id', user.id);
 

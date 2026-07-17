@@ -34,7 +34,7 @@ import { redeemPendingReferral } from '../../lib/referral';
 import { PotBottomSheet } from '../../components/PotBottomSheet';
 import { supabase } from '../../lib/supabase';
 import { isCountableSpend } from '../../lib/transactionFilters';
-import { deriveSafeToSpend } from '../../lib/safeToSpend';
+import { deriveLiquidCash, deriveSafeToSpend } from '../../lib/safeToSpend';
 import { buildCategorySpendingHistory, type CategorySpendingHistory } from '../../lib/categorySpendingHistory';
 import { manualWalletFromProfile } from '../../lib/wallet';
 import { currencyMinorUnitFactor } from '../../constants/Currencies';
@@ -800,6 +800,13 @@ export default function Chat() {
                         now,
                         homeCurrency: (profile as { currency_code?: string })?.currency_code,
                         subscriptions: activeSubsRows ?? [],
+                        // Same cash cap as the dashboard (audit F3) — wallet +
+                        // home-currency linked cash; null = unknown, no cap.
+                        liquidCash: deriveLiquidCash({
+                            profile: profile as any,
+                            cashAccounts: cashAccountRows,
+                            homeCurrency: (profile as { currency_code?: string })?.currency_code,
+                        }),
                     }).safeToSpend;
 
                     // Upcoming obligations (due within 30 days)
@@ -1686,11 +1693,15 @@ export default function Chat() {
                             // spread over the days to payday) so the feature degrades
                             // gracefully instead of uselessly.
                             const daysForCalc = Math.max(1, daysUntilPayday);
+                            // Fallback: free cash after committed bills spread to
+                            // payday. The wallet is already NET of pot money
+                            // (transfer_to_pot removes it at transfer time), so
+                            // totalLocked is NOT subtracted again (audit F4).
                             const safeToSpendDaily = context!.safeToSpend > 0
                                 ? context!.safeToSpend
                                 : Math.max(
                                     0,
-                                    (context!.walletBalance - (context!.totalLocked || 0) - committedBeforePayday) / daysForCalc,
+                                    (context!.walletBalance - committedBeforePayday) / daysForCalc,
                                 );
 
                             const result = evaluateAffordability({

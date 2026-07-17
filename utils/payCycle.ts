@@ -1,4 +1,4 @@
-import { isIrregularFrequency } from './paydayLogic';
+import { isIrregularFrequency, toAppPayFrequency } from './paydayLogic';
 
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
 
@@ -9,10 +9,17 @@ export interface PaydayProfile {
     pay_frequency?: string | null;
 }
 
+/** Which cycle math produced this window. 'monthly' also covers the synthetic
+ *  calendar-month cycle used for irregular users and the legacy fallback for
+ *  weekly/biweekly users with no next_payday anchor — consumers prorating a
+ *  monthly budget must key off THIS, never off pay_frequency alone. */
+export type PayCadence = 'monthly' | 'weekly' | 'biweekly';
+
 export interface PayCycle {
     cycleStart: Date;
     nextPayday: Date;
     daysRemaining: number;
+    cadence: PayCadence;
 }
 
 function startOfLocalDay(value: Date): Date {
@@ -88,7 +95,41 @@ export function getPayCycle(profile: PaydayProfile | null | undefined, now = new
             cycleStart,
             nextPayday,
             daysRemaining: daysUntilPayday(today, nextPayday),
+            cadence: 'monthly',
         };
+    }
+
+    // Weekly / bi-weekly users cycle on a 7/14-day cadence anchored on their
+    // next_payday date (captured as a real date at onboarding). A stale anchor
+    // rolls forward in whole steps so the weekday cadence is preserved. No
+    // anchor (legacy rows saved before this existed) falls through to the
+    // monthly day-of-month math below — the pre-2026-07 behaviour.
+    const appFrequency = toAppPayFrequency(profile?.pay_frequency);
+    if (appFrequency === 'weekly' || appFrequency === 'biweekly') {
+        const anchor = parseDateOnly(profile?.next_payday);
+        if (anchor) {
+            const stepDays = appFrequency === 'weekly' ? 7 : 14;
+            let next = anchor;
+            // <= : payday IS the first day of the NEW cycle. Leaving
+            // next === today in place kept the user in the dying cycle with
+            // daysRemaining=1 all payday (the audit-F10 "payday collapse").
+            while (next <= today) {
+                next = new Date(next.getFullYear(), next.getMonth(), next.getDate() + stepDays);
+            }
+            // Shift only the DISPLAYED payday off weekends; the cadence keeps
+            // rolling from the unshifted anchor so it can never creep forward.
+            const nextPayday = profile?.working_days_only === true ? moveToNextWorkingDay(next) : next;
+            // Previous payday starts the cycle. Clamp to today so an anchor set
+            // more than one step ahead still keeps today inside the window.
+            let cycleStart = new Date(next.getFullYear(), next.getMonth(), next.getDate() - stepDays);
+            if (cycleStart > today) cycleStart = today;
+            return {
+                cycleStart,
+                nextPayday,
+                daysRemaining: daysUntilPayday(today, nextPayday),
+                cadence: appFrequency,
+            };
+        }
     }
 
     const configuredNextPayday = parseDateOnly(profile?.next_payday);
@@ -98,9 +139,14 @@ export function getPayCycle(profile: PaydayProfile | null | undefined, now = new
     const payDay = configuredPayDay ?? configuredNextPayday?.getDate() ?? DEFAULT_MONTHLY_PAY_DAY;
     let nextPayday = configuredNextPayday;
 
-    if (!nextPayday || nextPayday < today) {
+    // <= : when today IS payday, a new cycle starts today — nextPayday rolls to
+    // the following month and cycleStart resolves to today's payday below.
+    // Keeping nextPayday === today left the user in the old cycle with
+    // daysRemaining=1, so safe-to-spend collapsed to the whole remaining
+    // budget in one day every payday (audit F10).
+    if (!nextPayday || nextPayday <= today) {
         nextPayday = paydayForMonth(today.getFullYear(), today.getMonth(), payDay, workingDaysOnly);
-        while (nextPayday < today) {
+        while (nextPayday <= today) {
             const next = addMonths(nextPayday.getFullYear(), nextPayday.getMonth(), 1);
             nextPayday = paydayForMonth(next.year, next.month, payDay, workingDaysOnly);
         }
@@ -118,7 +164,23 @@ export function getPayCycle(profile: PaydayProfile | null | undefined, now = new
         cycleStart,
         nextPayday,
         daysRemaining: daysUntilPayday(today, nextPayday),
+        cadence: 'monthly',
     };
+}
+
+/**
+ * The share of a MONTHLY budget that one pay cycle of the given cadence
+ * spreads. Divisors mirror utils/paydayLogic.getNormalizedMonthly's
+ * multipliers (weekly ×4.333, biweekly ×2.166) so income normalization and
+ * budget proration can never disagree. Key off `PayCycle.cadence` — NOT
+ * pay_frequency — so a weekly user with no next_payday anchor (legacy
+ * monthly-fallback cycle) keeps the full monthly figure their month-long
+ * window needs.
+ */
+export function cycleBudgetFromMonthly(monthlyBudget: number, cadence: PayCadence): number {
+    if (cadence === 'weekly') return monthlyBudget / 4.333;
+    if (cadence === 'biweekly') return monthlyBudget / 2.166;
+    return monthlyBudget;
 }
 
 /**

@@ -68,7 +68,10 @@ export function CascadeCard({ data, currencySymbol = '£' }: Props) {
                 { borderLeftColor: envelopeColor('safe-to-spend') },
             ]}>
                 <View style={styles.blockTextWrap}>
-                    <Text style={styles.blockLabel}>Safe to spend</Text>
+                    {/* NOT "Safe to spend" — that name is reserved for the
+                        canonical daily headline (lib/safeToSpend.ts); this is
+                        the income-waterfall remainder (audit F12). */}
+                    <Text style={styles.blockLabel}>Left to spend</Text>
                     {cascade.is_sustainable ? (
                         <View style={styles.badgeOk}>
                             <CheckCircle2 size={11} color="#10B981" />

@@ -106,6 +106,10 @@ interface PayCycleResult {
     cycleStart: Date;
     nextPayday: Date;
     daysRemaining: number;
+    /** Which cycle math produced the window — 'monthly' also covers irregular
+     *  and the legacy fallback for weekly users with no next_payday anchor.
+     *  Mirrors utils/payCycle.ts PayCadence. */
+    cadence: 'monthly' | 'weekly' | 'biweekly';
 }
 
 function getCorsHeaders(req?: Request) {
@@ -185,6 +189,15 @@ function isIrregularFrequency(value: string | null | undefined): boolean {
         normalized === 'other';
 }
 
+/** Mirrors utils/payCycle.ts short-cycle detection (weekly = 7 days,
+ *  biweekly = 14). Returns null for monthly/irregular/unknown. */
+function shortCycleStepDays(value: string | null | undefined): number | null {
+    const normalized = (value ?? '').trim().toLowerCase().replace(/[\s-]+/g, '_');
+    if (normalized === 'weekly') return 7;
+    if (normalized === 'biweekly' || normalized === 'bi_weekly') return 14;
+    return null;
+}
+
 function getPayCycle(profile: ProfileRow, now = new Date()): PayCycleResult {
     const today = startOfLocalDay(now);
 
@@ -195,7 +208,33 @@ function getPayCycle(profile: ProfileRow, now = new Date()): PayCycleResult {
             cycleStart,
             nextPayday,
             daysRemaining: daysUntilPayday(today, nextPayday),
+            cadence: 'monthly',
         };
+    }
+
+    // Weekly / bi-weekly: 7/14-day cadence anchored on next_payday, rolling a
+    // stale anchor forward in whole steps. Mirrors utils/payCycle.ts exactly —
+    // no anchor falls through to the monthly math below (legacy behaviour).
+    const stepDays = shortCycleStepDays(profile.pay_frequency);
+    if (stepDays) {
+        const anchor = parseDateOnly(profile.next_payday);
+        if (anchor) {
+            let next = anchor;
+            // <= : payday IS the first day of the NEW cycle (audit F10) —
+            // matches utils/payCycle.ts exactly.
+            while (next <= today) {
+                next = new Date(next.getFullYear(), next.getMonth(), next.getDate() + stepDays);
+            }
+            const nextPayday = profile.working_days_only === true ? moveToNextWorkingDay(next) : next;
+            let cycleStart = new Date(next.getFullYear(), next.getMonth(), next.getDate() - stepDays);
+            if (cycleStart > today) cycleStart = today;
+            return {
+                cycleStart,
+                nextPayday,
+                daysRemaining: daysUntilPayday(today, nextPayday),
+                cadence: stepDays === 7 ? 'weekly' : 'biweekly',
+            };
+        }
     }
 
     const configuredNextPayday = parseDateOnly(profile.next_payday);
@@ -225,6 +264,7 @@ function getPayCycle(profile: ProfileRow, now = new Date()): PayCycleResult {
         cycleStart,
         nextPayday,
         daysRemaining: daysUntilPayday(today, nextPayday),
+        cadence: 'monthly',
     };
 }
 
@@ -596,7 +636,12 @@ Deno.serve(async (req: Request) => {
         const actualIncomeMinor = incomeTxs.reduce((sum, tx) => sum + Math.round(asNumber(tx.amount) * 100), 0);
         const totalExpenseMinor = expenseTxs.reduce((sum, tx) => sum + Math.round(Math.abs(asNumber(tx.amount)) * 100), 0);
 
-        const expectedBase = asNumber(profile.monthly_income ?? 0);
+        // Weekly/bi-weekly cycles expect one week's (fortnight's) share of the
+        // monthly income — divisors mirror the client's getNormalizedMonthly
+        // (×4.333 / ×2.166) so expected-vs-actual stays coherent per cycle.
+        const expectedBase = asNumber(profile.monthly_income ?? 0) / (
+            payCycle.cadence === 'weekly' ? 4.333 : payCycle.cadence === 'biweekly' ? 2.166 : 1
+        );
         const expectedMinor = Math.round(Math.max(0, expectedBase) * 100);
 
         const byCategory = buildCategoryBreakdown(expenseTxs, totalExpenseMinor);

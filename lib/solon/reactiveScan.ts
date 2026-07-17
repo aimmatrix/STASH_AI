@@ -1,5 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { calculateDailySafeToSpend, getPayCycle, type PaydayProfile } from '../../utils/payCycle';
+import { calculateDailySafeToSpend, cycleBudgetFromMonthly, getPayCycle, type PaydayProfile } from '../../utils/payCycle';
 import { shouldUseStretchMode } from '../../utils/paydayLogic';
 import { isCountableSpend } from '../transactionFilters';
 import { getManualWalletBalance } from '../wallet';
@@ -53,10 +53,17 @@ function safeToSpendAtReference(
     const stretchHorizonDays = Number(profile.stretch_horizon_days) || 30;
 
     if (isStretchMode) {
-        return Math.max(0, (walletBalance - totalLocked) / Math.max(1, stretchHorizonDays));
+        // Wallet is already NET of pot money (transfer_to_pot removes it at
+        // transfer time) — subtracting totalLocked again double-deducted every
+        // stash (audit F4). totalLocked stays in the signature for callers.
+        void totalLocked;
+        return Math.max(0, walletBalance / Math.max(1, stretchHorizonDays));
     }
+    // Weekly/bi-weekly cycles spread a prorated share of the monthly budget —
+    // shared rule in utils/payCycle.ts, same as lib/safeToSpend.ts.
+    const cycleBudget = cycleBudgetFromMonthly(monthlyBudget, payCycle.cadence);
     return calculateDailySafeToSpend(
-        monthlyBudget,
+        cycleBudget,
         totalSpentThisPayCycle,
         todaySpending,
         daysRemaining,

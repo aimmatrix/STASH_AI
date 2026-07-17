@@ -22,7 +22,7 @@ import { getUpcomingSubscriptionTotal } from '../lib/subscriptionDetector';
 import { supabase } from '../lib/supabase';
 import { isCountableIncome, isCountableSpend, isForeignLinkedTxn } from '../lib/transactionFilters';
 import { calculateDailySafeToSpend, daysUntilPayday, getPayCycle } from '../utils/payCycle';
-import { deriveSafeToSpend } from '../lib/safeToSpend';
+import { deriveLiquidCash, deriveSafeToSpend } from '../lib/safeToSpend';
 import { manualWalletFromProfile } from '../lib/wallet';
 
 export interface DashboardData {
@@ -489,21 +489,34 @@ export function useDashboardData() {
 
             const [
                 { data: categoryBudgetsData },
-                { data: potsData },
+                { data: potsData, error: potsError },
                 { data: goalsData },
                 upcomingSubsTotal,
-                { data: bankAccountsRaw },
+                { data: bankAccountsRaw, error: bankError },
                 { data: recentFeedRows },
                 { data: cardTx30dRaw },
-                { data: activeSubsRaw },
+                { data: activeSubsRaw, error: subsError },
             ] = independentResults;
 
-            const { data: transactions } = await supabase
+            const { data: transactions, error: txError } = await supabase
                 .from('transactions')
                 .select('*, is_one_off')
                 .eq('user_id', user.id)
                 .gte('created_at', transactionStart)
                 .order('created_at', { ascending: false });
+
+            // FAIL CLOSED on the safe-to-spend-critical inputs (audit F8): a
+            // failed read must not silently become a zero input — zero
+            // transactions reads as "nothing spent" and zero subscriptions as
+            // "no bills", both of which OVERSTATE what's safe. Throwing routes
+            // to the catch below, which serves the last complete cached
+            // snapshot instead of a fresh-but-wrong one. (profile falls back to
+            // a second, narrower fetch above; both failing lands here too.)
+            if (!profile) throw new Error('profile fetch failed');
+            if (txError) throw txError;
+            if (potsError) throw potsError;
+            if (subsError) throw subsError;
+            if (bankError) throw bankError;
 
             type BankRowLite = {
                 id: string;
@@ -599,6 +612,19 @@ export function useDashboardData() {
                 homeCurrency,
                 // Reserve committed subscription/BNPL charges due before payday.
                 subscriptions: activeSubsRaw ?? [],
+                // Cash constraint (audit F3): budget pace is capped by known
+                // liquid cash (wallet + home-currency linked cash accounts).
+                // null when there's no cash signal at all → no cap. Only
+                // override the profile's wallet when the one-time sync above
+                // actually recomputed it — injecting the derived 0 for a
+                // never-set profile would fake a "cash known: £0" signal.
+                liquidCash: deriveLiquidCash({
+                    profile: walletBalance !== manualWalletFromProfile(profile)
+                        ? { ...(profile as any), manual_wallet_balance: walletBalance }
+                        : profile,
+                    cashAccounts: bankRows,
+                    homeCurrency,
+                }),
             });
 
             // Calculate Total Spent This Month (sum of real outflows).
@@ -677,9 +703,11 @@ export function useDashboardData() {
             const dailyAllowance = sts.dailyAllowance;
 
             const daysDivSts = isStretchMode ? Math.max(1, stretchHorizonDays) : Math.max(1, daysRemaining);
-            // Show one page per credit card first, then linked cash accounts, then a final "Total"
-            // page that sums every per-account daily safe-to-spend. Credit cards lead so the user
-            // can swipe through their cards (the user-reported use case).
+            // Account pages: one per credit card first, then linked cash
+            // accounts. Cards lead so the user can swipe through their cards
+            // (the user-reported use case). The "Total" page prepended below is
+            // ALWAYS the canonical budget-based safe-to-spend — account pages
+            // are context, never summed into it.
             const cardsFirst = bankRows
                 .filter(a => a.account_type === 'CREDIT_CARD')
                 .sort((a, b) => {
@@ -700,10 +728,10 @@ export function useDashboardData() {
             const accountPages: SafeToSpendPagerPage[] = [];
             for (const acc of pagerAccountsSorted) {
                 const accType = (acc.account_type as 'CREDIT_CARD' | 'TRANSACTION' | 'SAVINGS');
-                const minorBase =
-                    accType === 'CREDIT_CARD'
-                        ? Number(acc.available_credit_minor ?? 0)
-                        : Number(acc.balance_minor ?? 0);
+                const isCard = accType === 'CREDIT_CARD';
+                const minorBase = isCard
+                    ? Number(acc.available_credit_minor ?? 0)
+                    : Number(acc.balance_minor ?? 0);
                 // Per-account figure — single currency, so no FX needed; just
                 // convert at THIS account's minor-unit factor (OMR /1000). Keep
                 // the signed balance so overdrawn/over-limit accounts can show
@@ -711,20 +739,24 @@ export function useDashboardData() {
                 const accCur = (acc.currency || currencyCode).toUpperCase();
                 const accFactor = currencyMinorUnitFactor(accCur);
                 const balanceMajor = minorBase / accFactor;
-                const perDay = Math.max(0, balanceMajor / daysDivSts);
-                const fallbackName = accType === 'CREDIT_CARD'
+                const fallbackName = isCard
                     ? (acc.card_name?.trim() || 'Card')
                     : 'Account';
                 accountPages.push({
                     id: acc.id,
                     kind: 'account',
                     label: acc.account_name?.trim() || fallbackName,
-                    amount: perDay,
+                    // Credit cards show their AVAILABLE CREDIT as-is (audit
+                    // F2): borrowing headroom is not a daily spending
+                    // allowance, so it is never divided into a per-day figure.
+                    // Cash accounts keep the balance ÷ days-remaining estimate
+                    // (spreadDays drives the footnote making that explicit).
+                    amount: isCard ? Math.max(0, balanceMajor) : Math.max(0, balanceMajor / daysDivSts),
                     currency: accCur,
                     accountType: accType,
                     balanceMajor,
                     isNegativeBalance: balanceMajor < 0,
-                    spreadDays: daysDivSts,
+                    spreadDays: isCard ? undefined : daysDivSts,
                 });
             }
             // Disambiguate identical account pages (same name + type + currency) —
@@ -781,7 +813,9 @@ export function useDashboardData() {
                     // Today's bill reserve is the best available proxy for
                     // yesterday's — without it the trend arrow would show a fake
                     // drop the moment a reserve exists at all.
-                    ? calculateDailySafeToSpend(monthlyBudget, spentBeforeYesterday + yesterdaySpending, yesterdaySpending, daysRemainingYesterday, sts.upcomingBillsReserve)
+                    // sts.cycleBudget (not monthlyBudget): weekly/bi-weekly
+                    // cycles spread a prorated share of the monthly figure.
+                    ? calculateDailySafeToSpend(sts.cycleBudget, spentBeforeYesterday + yesterdaySpending, yesterdaySpending, daysRemainingYesterday, sts.upcomingBillsReserve)
                     : undefined;
 
             // Net worth = wallet + linked liquid accounts + savings pots

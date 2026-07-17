@@ -6,7 +6,7 @@ import { isCountableSpend } from '../lib/transactionFilters';
 import type { CashflowSummary } from './useCashflowSummary';
 import type { NetWorthResponse } from './useNetWorth';
 import { getPayCycle } from '../utils/payCycle';
-import { deriveSafeToSpend } from '../lib/safeToSpend';
+import { deriveLiquidCash, deriveSafeToSpend } from '../lib/safeToSpend';
 import { manualWalletFromProfile } from '../lib/wallet';
 import { hasIncomeEstimate, isIrregularFrequency } from '../utils/paydayLogic';
 
@@ -236,22 +236,26 @@ export function useChatContext(): ChatContext {
                     setGoals(goalsData);
                 }
 
-                // Fetch credit cards (bank_accounts rows where account_type='CREDIT_CARD').
-                // balance_minor is DEBT for cards. Skip hidden cards.
-                const { data: cardsData } = await supabase
+                // Fetch ALL non-hidden bank accounts in one query: credit cards
+                // (balance_minor is DEBT) feed the card aggregates below, cash
+                // accounts (TRANSACTION/SAVINGS) feed deriveLiquidCash so this
+                // surface applies the SAME cash cap as the dashboard (audit F3/F7).
+                const { data: accountsData } = await supabase
                     .from('bank_accounts')
-                    .select('id, balance_minor, credit_limit_minor, payment_due_date, minimum_payment_minor')
+                    .select('id, account_type, currency, balance_minor, credit_limit_minor, payment_due_date, minimum_payment_minor')
                     .eq('user_id', user.id)
-                    .eq('account_type', 'CREDIT_CARD')
                     .eq('is_hidden', false);
 
-                const cards = (cardsData ?? []) as {
+                const allAccounts = (accountsData ?? []) as {
                     id: string;
+                    account_type: string | null;
+                    currency: string | null;
                     balance_minor: number | null;
                     credit_limit_minor: number | null;
                     payment_due_date: string | null;
                     minimum_payment_minor: number | null;
                 }[];
+                const cards = allAccounts.filter(a => a.account_type === 'CREDIT_CARD');
                 const creditLimit = cards.reduce((s, c) => s + (Number(c.credit_limit_minor) || 0), 0);
                 const creditUsed = cards.reduce((s, c) => s + (Number(c.balance_minor) || 0), 0);
                 setTotalCreditLimitMinor(creditLimit);
@@ -411,6 +415,13 @@ export function useChatContext(): ChatContext {
                     now,
                     homeCurrency: (profile as { currency_code?: string })?.currency_code,
                     subscriptions: activeSubsRows || [],
+                    // Same cash cap as the dashboard (audit F3) — wallet +
+                    // home-currency linked cash; null = unknown, no cap.
+                    liquidCash: deriveLiquidCash({
+                        profile: profile as any,
+                        cashAccounts: allAccounts,
+                        homeCurrency: (profile as { currency_code?: string })?.currency_code,
+                    }),
                 }).safeToSpend;
                 setSafeToSpend(safe);
 

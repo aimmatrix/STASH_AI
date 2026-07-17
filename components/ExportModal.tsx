@@ -20,7 +20,10 @@ import { isForeignCurrencyRow, monthlyAmountOf, monthlyTotalInDisplayCurrency } 
 import { getSubscriptionStatus } from '../lib/subscription';
 import { supabase } from '../lib/supabase';
 import { resolveDisplayName } from '../lib/userDisplay';
-import { calculateDailySafeToSpend, getPayCycle } from '../utils/payCycle';
+import { deriveLiquidCash, deriveSafeToSpend } from '../lib/safeToSpend';
+import { manualWalletFromProfile } from '../lib/walletMath';
+import { currencyMinorUnitFactor } from '../constants/Currencies';
+import { getPayCycle } from '../utils/payCycle';
 import { shouldUseStretchMode } from '../utils/paydayLogic';
 import { Analytics } from '../lib/analytics';
 
@@ -116,12 +119,14 @@ export function ExportModal({ visible, onClose, currencySymbol }: ExportModalPro
                 rangeQuery,
                 supabase
                     .from('transactions')
-                    .select('amount, category, created_at')
+                    // currency_code + bank_account_id let deriveSafeToSpend drop
+                    // foreign-currency linked-account spend (see homeCurrency).
+                    .select('amount, category, created_at, currency_code, bank_account_id')
                     .eq('user_id', user.id)
                     .gte('created_at', payCycle.cycleStart.toISOString()),
                 supabase
                     .from('bank_accounts')
-                    .select('id, account_type, account_name, card_name, balance_minor, available_credit_minor, account_number_last4, is_manual')
+                    .select('id, account_type, account_name, card_name, balance_minor, available_credit_minor, currency, account_number_last4, is_manual')
                     .eq('user_id', user.id)
                     .eq('is_hidden', false),
                 supabase.from('pots').select('amount_locked, goal_type').eq('user_id', user.id),
@@ -149,42 +154,27 @@ export function ExportModal({ visible, onClose, currencySymbol }: ExportModalPro
                 return;
             }
 
-            // ── Daily safe to spend — mirrors useDashboardData ────────
+            // ── Daily safe to spend — THE canonical derivation ────────
+            // (lib/safeToSpend.ts), identical inputs to the dashboard hook so
+            // the PDF can never print a different headline than the app shows
+            // (audit F12 — this modal previously summed per-account
+            // balance÷days figures, credit included, over the canonical one).
             const isStretch = shouldUseStretchMode(profile);
             const horizon = Math.max(1, Number((profile as any)?.stretch_horizon_days) || 30);
             const daysDiv = isStretch ? horizon : Math.max(1, payCycle.daysRemaining);
 
-            const rawManualWallet = (profile as any)?.manual_wallet_balance;
-            const walletBalance =
-                rawManualWallet !== null && rawManualWallet !== undefined && !isNaN(Number(rawManualWallet))
-                    ? Number(rawManualWallet)
-                    : Number((profile as any)?.wallet_balance) || 0;
+            const walletBalance = manualWalletFromProfile(profile);
             const totalLocked = (potsData ?? [])
                 .filter(p => p.goal_type !== 'debt_payoff')
                 .reduce((s, p) => s + Number(p.amount_locked || 0), 0);
-            const monthlyBudget = Number((profile as any)?.monthly_budget) || 0;
 
-            const cycleRows = cycleTx ?? [];
-            const totalSpentThisPayCycle = cycleRows
-                .filter(isCountableSpend)
-                .reduce((sum, t) => sum + Math.abs(Number(t.amount)), 0);
-            const todayStart = new Date(now);
-            todayStart.setHours(0, 0, 0, 0);
-            const todaySpending = cycleRows
-                .filter(t => new Date(t.created_at) >= todayStart && isCountableSpend(t))
-                .reduce((sum, t) => sum + Math.abs(Number(t.amount)), 0);
-
-            const baseSafeToSpend = isStretch
-                ? Math.max(0, (walletBalance - totalLocked) / horizon)
-                : calculateDailySafeToSpend(monthlyBudget, totalSpentThisPayCycle, todaySpending, payCycle.daysRemaining);
-
-            // ── Accounts ledger (credit cards first, like the dashboard pager) ──
             type BankRow = {
                 account_type: string;
                 account_name: string | null;
                 card_name: string | null;
                 balance_minor: number | null;
                 available_credit_minor: number | null;
+                currency: string | null;
                 account_number_last4: string | null;
                 is_manual: boolean | null;
             };
@@ -192,21 +182,39 @@ export function ExportModal({ visible, onClose, currencySymbol }: ExportModalPro
             const cards = bankRows.filter(a => a.account_type === 'CREDIT_CARD');
             const cash = bankRows.filter(a => a.account_type === 'TRANSACTION' || a.account_type === 'SAVINGS');
 
-            let accountsStsSum = 0;
+            const homeCurrency: string | null = (profile as any)?.currency_code || null;
+            const dailySafeToSpend = deriveSafeToSpend({
+                profile: profile as any,
+                transactions: cycleTx ?? [],
+                totalLocked,
+                walletBalance,
+                now,
+                homeCurrency,
+                subscriptions: (subsData ?? []) as any[],
+                liquidCash: deriveLiquidCash({
+                    profile: profile as any,
+                    cashAccounts: bankRows,
+                    homeCurrency,
+                }),
+            }).safeToSpend;
+
+            // ── Accounts ledger (credit cards first, like the dashboard pager) ──
             const accounts: StatementAccount[] = [...cards, ...cash].map(acc => {
                 const isCard = acc.account_type === 'CREDIT_CARD';
-                const minorBase = isCard
-                    ? Number(acc.available_credit_minor ?? 0)
-                    : Number(acc.balance_minor ?? 0);
-                const sts = Math.max(0, minorBase / 100 / daysDiv);
-                accountsStsSum += sts;
+                // Each account converts at ITS OWN currency's minor-unit factor
+                // (OMR /1000, not /100 — audit F9/F12).
+                const factor = currencyMinorUnitFactor((acc.currency || homeCurrency || 'USD').toUpperCase());
                 return {
                     name: acc.account_name?.trim() || acc.card_name?.trim() || (isCard ? 'Card' : 'Account'),
                     last4: acc.account_number_last4,
                     kind: (isCard ? 'CREDIT_CARD' : acc.account_type) as StatementAccount['kind'],
                     // balance_minor on credit rows is the amount owed — show it as negative.
-                    balance: (isCard ? -1 : 1) * Number(acc.balance_minor ?? 0) / 100,
-                    dailySafeToSpend: sts,
+                    balance: (isCard ? -1 : 1) * Number(acc.balance_minor ?? 0) / factor,
+                    // Credit cards get NO per-day figure: available credit is
+                    // borrowing headroom, not a daily allowance (audit F2).
+                    dailySafeToSpend: isCard
+                        ? null
+                        : Math.max(0, Number(acc.balance_minor ?? 0) / factor / daysDiv),
                 };
             });
             if (accounts.length === 0) {
@@ -214,12 +222,14 @@ export function ExportModal({ visible, onClose, currencySymbol }: ExportModalPro
                     name: 'Stash Wallet',
                     kind: 'WALLET',
                     balance: walletBalance,
-                    dailySafeToSpend: baseSafeToSpend,
+                    dailySafeToSpend,
                 });
             }
 
-            const dailySafeToSpend = accountsStsSum > 0 ? accountsStsSum : baseSafeToSpend;
-            const cashTotal = cash.reduce((s, a) => s + Number(a.balance_minor ?? 0) / 100, 0);
+            const cashTotal = cash.reduce(
+                (s, a) => s + Number(a.balance_minor ?? 0) / currencyMinorUnitFactor((a.currency || homeCurrency || 'USD').toUpperCase()),
+                0,
+            );
             const totalLiquidity = cash.length > 0 ? cashTotal : walletBalance;
 
             const cycleTotalMs = payCycle.nextPayday.getTime() - payCycle.cycleStart.getTime();

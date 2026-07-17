@@ -1167,18 +1167,27 @@ export default function DashboardScreen() {
   const retryNetWorthTile = useCallback(() => { void fetchNetWorth(true); }, [fetchNetWorth]);
   const retryCardAlerts = useCallback(() => { void fetchCardAlerts(); }, [fetchCardAlerts]);
 
-  // Overspend Notification — at most once per calendar day
+  // Overspend Notification — at most once per calendar day.
+  //
+  // Canonical comparison (audit F11): today's COUNTABLE spending vs the day's
+  // FULL allowance, both from the safe-to-spend snapshot the hero shows.
+  // The previous version summed the activity feed's raw negative rows
+  // (transfers/adjustments included, foreign rows included) against the
+  // REMAINING safeToSpend — which floors at 0 exactly when overspent, so the
+  // `> 0` guard suppressed the true-overspend case and transfers could fire
+  // it spuriously. The AsyncStorage key uses the LOCAL calendar day: the old
+  // UTC key rolled the "once per day" window at midnight UTC, not midnight
+  // local, double-warning (or muting) users away from UTC.
   const hasWarnedOverspend = useRef(false); // in-memory guard to prevent double-alert in one session
   useEffect(() => {
-    if (!data || !user || activities.length === 0 || hasWarnedOverspend.current) return;
+    if (!data || !user || hasWarnedOverspend.current) return;
 
-    const todayStr = new Date().toISOString().split('T')[0];
-    const todaysExpenses = activities
-      .filter((a: any) => a.created_at?.startsWith(todayStr) && a.amount < 0)
-      .reduce((sum: number, a: any) => sum + Math.abs(a.amount), 0);
+    const nowLocal = new Date();
+    const localDayKey = `${nowLocal.getFullYear()}-${String(nowLocal.getMonth() + 1).padStart(2, '0')}-${String(nowLocal.getDate()).padStart(2, '0')}`;
 
-    if (todaysExpenses > data.safeToSpend && data.safeToSpend > 0) {
-      const key = `overspend_warned_${user.id}_${todayStr}`;
+    const allowance = data.dailyAllowance ?? 0;
+    if (allowance > 0 && data.todaySpending > allowance) {
+      const key = `overspend_warned_${user.id}_${localDayKey}`;
       AsyncStorage.getItem(key).then(already => {
         if (already) return; // Already warned today
         hasWarnedOverspend.current = true;
@@ -1190,7 +1199,7 @@ export default function DashboardScreen() {
       });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [data?.safeToSpend, activities, user]);
+  }, [data?.todaySpending, data?.dailyAllowance, user]);
 
   // Realtime AI Whisper Updates — piggyback on the shared transactions channel
   useEffect(() => {

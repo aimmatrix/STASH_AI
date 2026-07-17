@@ -29,14 +29,16 @@
 
 import {
     getPayCycle,
-    calculateDailySafeToSpend,
     calculateDailyAllowance,
+    cycleBudgetFromMonthly,
     type PayCycle,
     type PaydayProfile,
 } from '../utils/payCycle';
 import { shouldUseStretchMode } from '../utils/paydayLogic';
 import { isCountableSpend, isForeignLinkedTxn } from './transactionFilters';
 import { getNextCycleDate, type SubscriptionCycle } from './subscriptionCycle';
+import { currencyMinorUnitFactor } from '../constants/Currencies';
+import { manualWalletFromProfile } from './walletMath';
 
 export interface SafeToSpendProfile extends PaydayProfile {
     monthly_budget?: number | string | null;
@@ -89,10 +91,14 @@ export interface SafeToSpendInputs {
      * superset (e.g. the whole calendar month, or all-negative rows) is fine.
      */
     transactions: SafeToSpendTxn[];
-    /** Sum of pots.amount_locked for SAVINGS pots (debt pots excluded). Only
-     *  used by the stretch-mode branch. */
+    /** Sum of pots.amount_locked for SAVINGS pots (debt pots excluded).
+     *  NO LONGER subtracted anywhere: `transfer_to_pot` already removes stashed
+     *  money from manual_wallet_balance at transfer time, so subtracting pots
+     *  again double-deducted the same move (2026-07 audit F4). Kept in the
+     *  input shape so every surface still fetches/passes it for context. */
     totalLocked: number;
-    /** manual_wallet_balance (legacy wallet_balance fallback). Only used by the
+    /** manual_wallet_balance (legacy wallet_balance fallback) — SPENDABLE cash:
+     *  pot/goal money has already left it at transfer time. Only used by the
      *  stretch-mode branch. */
     walletBalance: number;
     /** Defaults to `new Date()`. Pass explicitly in tests for determinism. */
@@ -116,6 +122,16 @@ export interface SafeToSpendInputs {
      * Omit to preserve the legacy behaviour (no reserve).
      */
     subscriptions?: SafeToSpendSubscription[] | null;
+    /**
+     * Known spendable liquid cash TODAY in the home currency: manual wallet +
+     * home-currency linked cash accounts (see deriveLiquidCash). When provided,
+     * budget mode caps the daily allowance by a cash constraint —
+     * (start-of-day liquid − upcoming bills) ÷ days remaining — so the headline
+     * can never offer budget the user doesn't hold in cash (2026-07 audit F3).
+     * null/omitted = cash position unknown → no cap (legacy behaviour). Every
+     * surface must derive this with deriveLiquidCash so they can't diverge.
+     */
+    liquidCash?: number | null;
 }
 
 export interface SafeToSpendResult {
@@ -131,11 +147,20 @@ export interface SafeToSpendResult {
     isStretchMode: boolean;
     stretchHorizonDays: number;
     monthlyBudget: number;
+    /** The budget actually spread across this pay cycle. Equals monthlyBudget
+     *  for monthly cadences; weekly/biweekly cycles get the monthly figure
+     *  prorated by the same divisors getNormalizedMonthly multiplies by
+     *  (÷4.333 / ÷2.166). Use THIS — never monthlyBudget — for any cycle math. */
+    cycleBudget: number;
     payCycle: PayCycle;
     /** Committed subscription/BNPL charges due before the window ends (next
      *  payday, or the stretch horizon) that were reserved off the top. 0 when
      *  no `subscriptions` input was provided. */
     upcomingBillsReserve: number;
+    /** Which constraint produced the headline: 'budget' = budget pace,
+     *  'cash' = the liquid-cash cap (or stretch mode, which is cash-based by
+     *  definition), null = no cash input was provided so only budget pace ran. */
+    limitingConstraint: 'budget' | 'cash' | null;
 }
 
 function startOfLocalDay(value: Date): Date {
@@ -252,16 +277,20 @@ function countsTowardHomeSpend(t: SafeToSpendTxn, homeCurrency?: string | null):
  * Compute the daily safe-to-spend figure and its supporting numbers.
  *
  * Non-stretch users: reserve committed upcoming bills (when `subscriptions` is
- * provided), spread the remaining monthly budget across the days left in the
- * pay cycle, minus what's already spent today.
+ * provided), spread the remaining cycle budget across the days left in the
+ * pay cycle, minus what's already spent today — then, when the cash position
+ * is known (`liquidCash` provided), cap that allowance by
+ * (start-of-day liquid − bills reserve) ÷ days remaining, so the headline is
+ * the LOWER of budget pace and cash-after-commitments (audit F3).
  *
  * Stretch users (irregular income WITHOUT a monthly estimate): bypass cycle
- * math — the day's allowance is (start-of-day wallet − locked − bills due
- * within the horizon) ÷ stretch_horizon_days, and the headline drains by
- * today's spending exactly like budget mode. The wallet is rebuilt to its
+ * math — the day's allowance is (start-of-day wallet − bills due within the
+ * horizon) ÷ stretch_horizon_days, and the headline drains by today's
+ * spending exactly like budget mode. The wallet is rebuilt to its
  * start-of-day value by adding back today's MANUAL spend (the balance trigger
  * already deducted it), so the allowance stays stable through the day instead
- * of shrinking a little with every purchase.
+ * of shrinking a little with every purchase. Pot money is NOT subtracted —
+ * the wallet is already net of it (audit F4).
  */
 export function deriveSafeToSpend(inputs: SafeToSpendInputs): SafeToSpendResult {
     const { profile, transactions, totalLocked, walletBalance } = inputs;
@@ -283,27 +312,52 @@ export function deriveSafeToSpend(inputs: SafeToSpendInputs): SafeToSpendResult 
     const stretchHorizonDays = Number(profile?.stretch_horizon_days) || 30;
     const monthlyBudget = Number(profile?.monthly_budget) || 0;
 
+    // A weekly/bi-weekly cycle spreads one week's (fortnight's) share of the
+    // monthly budget — shared rule in utils/payCycle.ts.
+    const cycleBudget = cycleBudgetFromMonthly(monthlyBudget, payCycle.cadence);
+
+    // Manual spend already left the wallet via the balance trigger; linked
+    // (bank_account_id) spend never touches the manual wallet. Adding back
+    // only the manual portion reconstructs a start-of-day cash figure.
+    const todayManualSpending = sumAbsSince(realSpend.filter(t => !t.bank_account_id), todayStart);
+
     let safeToSpend: number;
     let dailyAllowance: number;
     let upcomingBillsReserve: number;
+    let limitingConstraint: SafeToSpendResult['limitingConstraint'];
     if (isStretchMode) {
         const horizonEnd = new Date(todayStart);
         horizonEnd.setDate(horizonEnd.getDate() + Math.max(1, stretchHorizonDays));
         upcomingBillsReserve = sumUpcomingBills(inputs.subscriptions, todayStart, horizonEnd, inputs.homeCurrency);
 
-        // Manual spend already left the wallet via the balance trigger; linked
-        // (bank_account_id) spend never touches the manual wallet. Adding back
-        // only the manual portion reconstructs the start-of-day wallet.
-        const todayManualSpending = sumAbsSince(realSpend.filter(t => !t.bank_account_id), todayStart);
+        // The wallet is already NET of pot/goal money (transfer_to_pot removes
+        // it at transfer time), so nothing else is subtracted here — deducting
+        // totalLocked again double-counted every stash (audit F4).
         const startOfDayWallet = walletBalance + todayManualSpending;
 
         dailyAllowance = Math.max(0,
-            (startOfDayWallet - totalLocked - upcomingBillsReserve) / Math.max(1, stretchHorizonDays));
+            (startOfDayWallet - upcomingBillsReserve) / Math.max(1, stretchHorizonDays));
         safeToSpend = Math.max(0, dailyAllowance - todaySpending);
+        limitingConstraint = 'cash';
     } else {
         upcomingBillsReserve = sumUpcomingBills(inputs.subscriptions, todayStart, payCycle.nextPayday, inputs.homeCurrency);
-        safeToSpend = calculateDailySafeToSpend(monthlyBudget, cycleSpent, todaySpending, payCycle.daysRemaining, upcomingBillsReserve);
-        dailyAllowance = calculateDailyAllowance(monthlyBudget, cycleSpent, todaySpending, payCycle.daysRemaining, upcomingBillsReserve);
+        const budgetAllowance = calculateDailyAllowance(cycleBudget, cycleSpent, todaySpending, payCycle.daysRemaining, upcomingBillsReserve);
+
+        // Cash constraint (audit F3): the budget pace is only safe when the
+        // user actually holds the cash. Start-of-day liquid (minus the same
+        // bill reserve) spread across the remaining days caps the allowance.
+        // Unknown cash position (liquidCash == null) → budget pace stands.
+        if (inputs.liquidCash != null && Number.isFinite(Number(inputs.liquidCash))) {
+            const startOfDayLiquid = Number(inputs.liquidCash) + todayManualSpending;
+            const cashAllowance = Math.max(0,
+                (startOfDayLiquid - upcomingBillsReserve) / Math.max(1, payCycle.daysRemaining));
+            dailyAllowance = Math.min(budgetAllowance, cashAllowance);
+            limitingConstraint = cashAllowance < budgetAllowance ? 'cash' : 'budget';
+        } else {
+            dailyAllowance = budgetAllowance;
+            limitingConstraint = null;
+        }
+        safeToSpend = dailyAllowance <= 0 ? 0 : Math.max(0, dailyAllowance - todaySpending);
     }
 
     return {
@@ -314,7 +368,60 @@ export function deriveSafeToSpend(inputs: SafeToSpendInputs): SafeToSpendResult 
         isStretchMode,
         stretchHorizonDays,
         monthlyBudget,
+        cycleBudget,
         payCycle,
         upcomingBillsReserve,
+        limitingConstraint,
     };
+}
+
+/**
+ * THE single rule for the `liquidCash` input above — every surface derives it
+ * through here so the dashboard, Atlas (text + voice), Solon and exports can
+ * never disagree on what "cash" means.
+ *
+ * liquid = manual wallet (spendable, already net of pots/goals)
+ *        + home-currency LINKED cash accounts (TRANSACTION/SAVINGS,
+ *          balance_minor at each currency's own minor-unit factor —
+ *          negative/overdrawn balances included at their real value).
+ *
+ * Returns null ("unknown — don't cap") when there is no cash signal at all:
+ * no wallet column ever set AND no home-currency cash account. Foreign-currency
+ * accounts are never summed (a €50 balance is not £50); a user with ONLY
+ * foreign accounts and no wallet therefore stays uncapped rather than being
+ * capped to £0 by money we can't convert.
+ */
+export function deriveLiquidCash(opts: {
+    profile: {
+        manual_wallet_balance?: number | string | null;
+        wallet_balance?: number | string | null;
+    } | null | undefined;
+    /** Non-hidden bank_accounts rows; credit cards are ignored here. */
+    cashAccounts?: Array<{
+        account_type?: string | null;
+        balance_minor?: number | string | null;
+        currency?: string | null;
+    }> | null;
+    homeCurrency?: string | null;
+}): number | null {
+    const { profile, cashAccounts, homeCurrency } = opts;
+    const hasWalletSignal =
+        profile != null &&
+        (profile.manual_wallet_balance != null || profile.wallet_balance != null);
+    const wallet = manualWalletFromProfile(profile);
+
+    const home = (homeCurrency ?? '').toUpperCase();
+    let linkedCash = 0;
+    let hasHomeCashAccount = false;
+    for (const acc of cashAccounts ?? []) {
+        const type = (acc.account_type ?? '').toUpperCase();
+        if (type !== 'TRANSACTION' && type !== 'SAVINGS') continue;
+        const accCur = (acc.currency ?? home).toUpperCase();
+        if (home && accCur !== home) continue;
+        hasHomeCashAccount = true;
+        linkedCash += Number(acc.balance_minor ?? 0) / currencyMinorUnitFactor(accCur);
+    }
+
+    if (!hasWalletSignal && !hasHomeCashAccount) return null;
+    return wallet + linkedCash;
 }

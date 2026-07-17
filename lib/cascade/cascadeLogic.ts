@@ -75,7 +75,9 @@ export function envelopeLabel(env: CascadeEnvelope): string {
         case 'goals':          return 'Goals';
         case 'pots':           return 'Pots';
         case 'savings':        return 'Savings';
-        case 'safe-to-spend':  return 'Safe to spend';
+        // NOT "Safe to spend" — reserved for the canonical daily headline
+        // (lib/safeToSpend.ts); this is the income-waterfall remainder.
+        case 'safe-to-spend':  return 'Left to spend';
     }
 }
 

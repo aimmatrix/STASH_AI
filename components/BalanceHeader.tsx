@@ -1,7 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Eye, EyeOff, Minus, Pencil, TrendingDown, TrendingUp } from 'lucide-react-native';
 import React, { memo, useEffect, useRef, useState } from 'react';
-import { Animated, Easing, NativeScrollEvent, NativeSyntheticEvent, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { AccessibilityInfo, Animated, Easing, NativeScrollEvent, NativeSyntheticEvent, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import Svg, { Circle, Defs, LinearGradient as SvgLinearGradient, Stop } from 'react-native-svg';
 import { Text } from './Text';
 import { formatMoney, formatMoneyAnyCurrency, type CurrencyCode } from '../constants/Currencies';
@@ -280,10 +280,42 @@ const BalanceHeaderImpl = ({
         return totalTextColor(p.amount, dailyBudget ?? 0, !!isStretchMode);
     };
 
+    // Full spoken description of a page (audit F14): VoiceOver/TalkBack users
+    // previously heard a bare number with no metric, context or units.
+    const pageA11yLabel = (p: SafeToSpendPage, idx: number): string => {
+        const position = pages && pages.length > 1 ? `, page ${idx + 1} of ${pages.length}` : '';
+        if (isBalanceHidden) return `${p.label}, balance hidden${position}`;
+        if (p.kind === 'account') {
+            const amountSpoken = p.isNegativeBalance
+                ? formatMoneyAnyCurrency(p.balanceMajor ?? 0, p.currency)
+                : formatMoneyAnyCurrency(p.amount, p.currency);
+            if (p.accountType === 'CREDIT_CARD') {
+                return p.isNegativeBalance
+                    ? `${p.label}, over limit by ${amountSpoken}${position}`
+                    : `${p.label}, available credit ${amountSpoken} — borrowing capacity, not spending allowance${position}`;
+            }
+            return p.isNegativeBalance
+                ? `${p.label}, overdrawn by ${amountSpoken}${position}`
+                : `${p.label}, ${amountSpoken} per day, balance spread over ${p.spreadDays ?? 1} remaining day${(p.spreadDays ?? 1) === 1 ? '' : 's'}${position}`;
+        }
+        const amountSpoken = formatMoney(p.amount, currencyCode as CurrencyCode);
+        const ofAllowance = !isStretchMode && (dailyBudget ?? 0) > 0
+            ? ` of ${formatMoney(dailyBudget as number, currencyCode as CurrencyCode)} daily allowance`
+            : '';
+        return `${isStretchMode ? 'Stretch per day' : 'Daily safe to spend'}, ${amountSpoken}${ofAllowance}${position}`;
+    };
+
     const updatePageFromOffset = (offsetX: number) => {
         const lastIdx = (pages?.length ?? 1) - 1;
         const idx = Math.min(Math.max(Math.round(offsetX / Math.max(pageWidth, 1)), 0), lastIdx);
-        setPageIdx((prev) => (prev === idx ? prev : idx));
+        setPageIdx((prev) => {
+            if (prev === idx) return prev;
+            // Swipes move focus without an accessibility event — announce the
+            // newly visible page so non-sighted users know what changed.
+            const page = pages?.[idx];
+            if (page) AccessibilityInfo.announceForAccessibility(pageA11yLabel(page, idx));
+            return idx;
+        });
     };
 
     const onPagerScrollEnd = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
@@ -304,6 +336,10 @@ const BalanceHeaderImpl = ({
     const goToPage = (idx: number) => {
         const lastIdx = (pages?.length ?? 1) - 1;
         const clamped = Math.min(Math.max(idx, 0), lastIdx);
+        const page = pages?.[clamped];
+        if (clamped !== pageIdx && page) {
+            AccessibilityInfo.announceForAccessibility(pageA11yLabel(page, clamped));
+        }
         setPageIdx(clamped);
         scrollRef.current?.scrollTo({ x: clamped * pageWidth, animated: true });
     };
@@ -314,7 +350,13 @@ const BalanceHeaderImpl = ({
         <View style={styles.container}>
             <View style={styles.safeToSpendRow}>
                 <Text style={styles.safeToSpendLabel}>
-                    {isStretchMode ? 'Stretch / day' : 'Daily Safe to Spend'}
+                    {/* A credit-card page is NOT safe-to-spend: available
+                        credit is borrowing headroom, and titling it "Daily
+                        Safe to Spend" framed debt capacity as an allowance
+                        (audit F2). The header follows the active page. */}
+                    {current?.kind === 'account' && current.accountType === 'CREDIT_CARD'
+                        ? 'Available Credit'
+                        : isStretchMode ? 'Stretch / day' : 'Daily Safe to Spend'}
                 </Text>
                 {loggingStreak != null && loggingStreak >= 2 ? (
                     <Text
@@ -362,7 +404,7 @@ const BalanceHeaderImpl = ({
                             style={[styles.pageScroll, { width: pageWidth }]}
                             contentContainerStyle={styles.pageScrollInner}
                         >
-                            {pages.map((p) => {
+                            {pages.map((p, pageIndex) => {
                                 const isTot = p.kind !== 'account';
                                 // Overdrawn accounts show their REAL signed balance,
                                 // not the clamped max(0,…) per-day figure.
@@ -408,7 +450,9 @@ const BalanceHeaderImpl = ({
                                                 <Text style={styles.pageMeta} numberOfLines={1}>
                                                     {p.isNegativeBalance
                                                         ? (p.accountType === 'CREDIT_CARD' ? 'Over limit' : 'Overdrawn')
-                                                        : `${TYPE_WORD[p.accountType ?? ''] ?? 'Account'} · ${p.currency}`}
+                                                        : p.accountType === 'CREDIT_CARD'
+                                                            ? `Credit you can borrow · ${p.currency}`
+                                                            : `${TYPE_WORD[p.accountType ?? ''] ?? 'Account'} · ${p.currency}`}
                                                 </Text>
                                             </View>
                                         )}

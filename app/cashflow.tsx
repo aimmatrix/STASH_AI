@@ -426,10 +426,14 @@ export default function CashflowScreen() {
                         </View>
                     ) : null}
 
-                    {/* Safe to spend */}
+                    {/* Remaining expected income per day. Deliberately NOT
+                        called "safe to spend": that name belongs to the
+                        budget/cash-capped headline (lib/safeToSpend.ts) — this
+                        tile is (expected income − cycle expenses) ÷ days left,
+                        a different metric (audit F6). */}
                     {summary.safeToSpendPerDayMinor != null ? (
                         <View style={styles.safeTile}>
-                            <Text style={styles.safeLabel}>Safe to spend</Text>
+                            <Text style={styles.safeLabel}>Left of expected income</Text>
                             <Text style={styles.safeValue}>
                                 {formatBalance(summary.safeToSpendPerDayMinor, summaryCurrency)} / day · for {summary.daysRemaining}{' '}
                                 days

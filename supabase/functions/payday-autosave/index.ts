@@ -145,6 +145,7 @@ interface ProfileRow {
     id: string;
     next_payday: string | null;        // ISO date string, e.g. '2026-06-23' (often stale)
     pay_day: number | null;            // day-of-month 1..31 (stable config — primary gate)
+    pay_frequency: string | null;      // 'weekly' | 'bi_weekly' | 'monthly' | 'irregular' | ...
     currency_symbol: string | null;
     language: string | null;
 }
@@ -199,7 +200,7 @@ async function runPaydayJob(serviceClient: SupabaseClient): Promise<RunSummary> 
     // 2. Fetch profiles for these users.
     const { data: profiles, error: profErr } = await serviceClient
         .from('profiles')
-        .select('id, next_payday, pay_day, currency_symbol, language')
+        .select('id, next_payday, pay_day, pay_frequency, currency_symbol, language')
         .in('id', userIds);
 
     if (profErr) {
@@ -250,25 +251,50 @@ async function runPaydayJob(serviceClient: SupabaseClient): Promise<RunSummary> 
     for (const rule of ruleList) {
         const profile = profileMap.get(rule.user_id);
 
-        // Payday-today gate. Primary signal = pay_day (day-of-month), which is
-        // stable config; next_payday is often stale so it's only a secondary
-        // signal. The 25-day dedupe below prevents a double-fire. Weekly/bi-weekly
-        // and working-days-only shifts are approximated to the configured day
-        // (acceptable for v1 — covers the monthly majority).
-        const todayDom = new Date().getUTCDate();
-        const paydayDom = typeof profile?.pay_day === 'number' ? profile.pay_day : null;
-        const domIsToday = paydayDom != null && paydayDom === todayDom;
-        const nextPaydayIsToday = !!profile?.next_payday && profile.next_payday.slice(0, 10) === todayUtc;
-        if (!domIsToday && !nextPaydayIsToday) {
+        // Payday-today gate.
+        //
+        // Weekly / bi-weekly: cadence-modulo from the next_payday anchor —
+        // today is a payday when whole 7/14-day steps separate it from the
+        // anchor. This works even when the stored date is stale, because the
+        // cadence is preserved mod 7/14 (mirrors utils/payCycle.ts roll-forward).
+        //
+        // Monthly (and everything else): primary signal = pay_day
+        // (day-of-month, stable config); next_payday is often stale so it's
+        // only a secondary signal. Working-days-only shifts are approximated
+        // to the configured day.
+        const freqNorm = (profile?.pay_frequency ?? '').trim().toLowerCase().replace(/[\s-]+/g, '_');
+        const cadenceStepDays = freqNorm === 'weekly' ? 7
+            : (freqNorm === 'biweekly' || freqNorm === 'bi_weekly') ? 14
+            : null;
+
+        let isPaydayToday: boolean;
+        if (cadenceStepDays && profile?.next_payday) {
+            const anchorMs = Date.parse(`${profile.next_payday.slice(0, 10)}T00:00:00Z`);
+            const todayMs = Date.parse(`${todayUtc}T00:00:00Z`);
+            const daysFromAnchor = Math.round((todayMs - anchorMs) / 86_400_000);
+            // % is exact for negative multiples too (-7 % 7 === -0), so a
+            // future-dated anchor gates correctly as well.
+            isPaydayToday = Number.isFinite(daysFromAnchor) && daysFromAnchor % cadenceStepDays === 0;
+        } else {
+            const todayDom = new Date().getUTCDate();
+            const paydayDom = typeof profile?.pay_day === 'number' ? profile.pay_day : null;
+            const domIsToday = paydayDom != null && paydayDom === todayDom;
+            const nextPaydayIsToday = !!profile?.next_payday && profile.next_payday.slice(0, 10) === todayUtc;
+            isPaydayToday = domIsToday || nextPaydayIsToday;
+        }
+        if (!isPaydayToday) {
             summary.skipped += 1;
             continue;
         }
 
-        // Dedupe: skip if last_run_at is within 25 days.
+        // Dedupe: skip if last_run_at is within the cadence window (a weekly
+        // payer must be able to fire every 7 days — the old flat 25-day window
+        // silently suppressed three out of four weekly paydays).
+        const dedupeDays = cadenceStepDays === 7 ? 5 : cadenceStepDays === 14 ? 12 : 25;
         if (rule.last_run_at) {
             const lastMs = new Date(rule.last_run_at).getTime();
             const diffDays = (Date.now() - lastMs) / (1000 * 60 * 60 * 24);
-            if (diffDays < 25) {
+            if (diffDays < dedupeDays) {
                 summary.skipped += 1;
                 continue;
             }

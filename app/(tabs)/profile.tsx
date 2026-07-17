@@ -1,4 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import DateTimePicker from '@react-native-community/datetimepicker';
 import * as Haptics from 'expo-haptics';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useRouter } from 'expo-router';
@@ -64,7 +65,9 @@ import {
     getNormalizedMonthly,
     getOrdinalSuffix,
     isIrregularFrequency,
+    parseLocalDate,
     toAppPayFrequency,
+    toDateString,
     toDbPayFrequency,
     type PayFrequency,
 } from '../../utils/paydayLogic';
@@ -248,6 +251,11 @@ export default function Profile() {
     const [incomeAmount, setIncomeAmount] = useState('');
     const [payFrequency, setPayFrequency] = useState<PayFrequency>('monthly');
     const [payDay, setPayDay] = useState(25); // Default: 25th
+    // Weekly/bi-weekly users anchor on an actual next-payday DATE (the 7/14-day
+    // cadence rolls from it — see utils/payCycle.ts); day-of-month is meaningless
+    // for them. Monthly users keep the pay_day day-of-month picker.
+    const [anchorPayday, setAnchorPayday] = useState<Date | null>(null);
+    const [anchorPickerVisible, setAnchorPickerVisible] = useState(false);
     const [workingDaysOnly, setWorkingDaysOnly] = useState(false);
     const [stretchHorizonDays, setStretchHorizonDays] = useState(30);
     const [holidays, setHolidays] = useState<Date[]>([]);
@@ -353,7 +361,7 @@ export default function Profile() {
             if (!user) return;
             const { data } = await supabase
                 .from('profiles')
-                .select('region, currency_code, currency_symbol, income_amount, pay_frequency, pay_day, working_days_only, stretch_horizon_days')
+                .select('region, currency_code, currency_symbol, income_amount, pay_frequency, pay_day, working_days_only, stretch_horizon_days, next_payday')
                 .eq('id', user.id)
                 .single();
 
@@ -364,6 +372,11 @@ export default function Profile() {
                 if (data.income_amount) setIncomeAmount(String(data.income_amount));
                 if (data.pay_frequency) setPayFrequency(toAppPayFrequency(data.pay_frequency));
                 if (data.pay_day) setPayDay(data.pay_day);
+                if ((data as any).next_payday) {
+                    // Leading YYYY-MM-DD, parsed as a LOCAL day (stored either as
+                    // a date column value or a toISOString timestamp).
+                    setAnchorPayday(parseLocalDate(String((data as any).next_payday).slice(0, 10)));
+                }
                 if (data.working_days_only !== null) setWorkingDaysOnly(data.working_days_only);
                 if (typeof (data as any).stretch_horizon_days === 'number') {
                     setStretchHorizonDays((data as any).stretch_horizon_days);
@@ -531,10 +544,24 @@ export default function Profile() {
         Haptics.selectionAsync().catch(() => {});
     };
 
-    // Calculate next payday reactively
+    // Calculate next payday reactively. Weekly/bi-weekly users roll their
+    // anchor date forward in 7/14-day steps (same rule as utils/payCycle.ts);
+    // monthly users derive it from the day-of-month picker.
+    const isShortCycle = payFrequency === 'weekly' || payFrequency === 'biweekly';
     const nextPayday = useMemo(() => {
+        if (isShortCycle && anchorPayday) {
+            const step = payFrequency === 'weekly' ? 7 : 14;
+            const today = new Date();
+            today.setHours(0, 0, 0, 0);
+            const d = new Date(anchorPayday.getFullYear(), anchorPayday.getMonth(), anchorPayday.getDate());
+            // <= : payday day already starts the NEXT cycle (matches
+            // utils/payCycle.ts audit-F10 semantics), so the displayed/saved
+            // "next payday" can never disagree with the dashboard cycle.
+            while (d <= today) d.setDate(d.getDate() + step);
+            return d;
+        }
         return calculateNextPayday(payDay, workingDaysOnly, holidays);
-    }, [payDay, workingDaysOnly, holidays]);
+    }, [isShortCycle, anchorPayday, payFrequency, payDay, workingDaysOnly, holidays]);
 
     // Compute normalized monthly for display
     const normalizedMonthly = incomeAmount
@@ -576,8 +603,14 @@ export default function Profile() {
                 upsertPayload.next_payday = null;
                 upsertPayload.working_days_only = false;
             } else {
-                upsertPayload.pay_day = payDay;
-                upsertPayload.next_payday = nextPayday.toISOString();
+                // Weekly/bi-weekly: pay_day (day-of-month) is derived from the
+                // anchor date — kept in sync for the server-side payday gates
+                // that still approximate on it.
+                upsertPayload.pay_day = isShortCycle ? nextPayday.getDate() : payDay;
+                // Local calendar date, NOT toISOString(): a local-midnight Date
+                // serialized through UTC lands on the previous day for UTC+
+                // timezones (UK BST), silently shifting payday (audit F10).
+                upsertPayload.next_payday = toDateString(nextPayday);
                 upsertPayload.working_days_only = workingDaysOnly;
             }
 
@@ -1062,7 +1095,9 @@ export default function Profile() {
                                     <Text style={profileStyles.summaryAccent}>
                                         {formatMoney(normalizedMonthly, currencyCode as CurrencyCode)}/mo
                                     </Text>
-                                    {` · paid ${getOrdinalSuffix(payDay)}`}
+                                    {isShortCycle
+                                        ? ` · paid ${nextPayday.toLocaleDateString('en-GB', { weekday: 'long' })}s`
+                                        : ` · paid ${getOrdinalSuffix(payDay)}`}
                                 </>
                                 : 'Set how often you get paid'
                     }
@@ -1140,7 +1175,7 @@ export default function Profile() {
                                 />
                             </View>
                         </View>
-                        {!isIrregularFrequency(payFrequency) && (
+                        {!isIrregularFrequency(payFrequency) && !isShortCycle && (
                             <View style={{ flex: 1 }}>
                                 <Text style={styles.label}>Pay Day</Text>
                                 <Pressable
@@ -1155,7 +1190,55 @@ export default function Profile() {
                                 </Pressable>
                             </View>
                         )}
+                        {isShortCycle && (
+                            <View style={{ flex: 1 }}>
+                                <Text style={styles.label}>Next Payday</Text>
+                                <Pressable
+                                    style={styles.dropdown}
+                                    onPress={() => {
+                                        Keyboard.dismiss();
+                                        setAnchorPickerVisible(v => !v);
+                                    }}
+                                    accessible={true}
+                                    accessibilityRole="button"
+                                    accessibilityLabel="Select your next payday date"
+                                >
+                                    <Text style={styles.dropdownText}>
+                                        {nextPayday.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })}
+                                    </Text>
+                                    <ChevronDown size={20} color="#9CA3AF" />
+                                </Pressable>
+                            </View>
+                        )}
                     </View>
+
+                    {/* Inline date picker for the weekly/bi-weekly payday anchor */}
+                    {isShortCycle && anchorPickerVisible && (
+                        <View style={{ marginTop: 8 }}>
+                            <DateTimePicker
+                                value={nextPayday}
+                                mode="date"
+                                display={Platform.OS === 'ios' ? 'spinner' : 'default'}
+                                minimumDate={new Date()}
+                                onChange={(_event: unknown, date?: Date) => {
+                                    if (Platform.OS === 'android') setAnchorPickerVisible(false);
+                                    if (date) setAnchorPayday(date);
+                                }}
+                                themeVariant="dark"
+                            />
+                            {Platform.OS === 'ios' && (
+                                <Pressable
+                                    style={profileStyles.anchorPickerDone}
+                                    onPress={() => setAnchorPickerVisible(false)}
+                                    accessible={true}
+                                    accessibilityRole="button"
+                                    accessibilityLabel="Confirm payday date"
+                                >
+                                    <Text style={profileStyles.anchorPickerDoneText}>Confirm Date</Text>
+                                </Pressable>
+                            )}
+                        </View>
+                    )}
 
                     {/* Stretch Horizon — only when irregular AND amount blank/zero */}
                     {isIrregularFrequency(payFrequency) && (parseFloat(incomeAmount) || 0) <= 0 && (
@@ -2463,6 +2546,19 @@ const profileStyles = StyleSheet.create({
         color: '#FFFFFF',
         fontFamily: 'Inter_700Bold',
         marginTop: 2,
+    },
+    anchorPickerDone: {
+        alignSelf: 'center',
+        paddingVertical: 8,
+        paddingHorizontal: 20,
+        borderRadius: 10,
+        backgroundColor: 'rgba(16, 185, 129, 0.13)',
+    },
+    anchorPickerDoneText: {
+        fontSize: 14,
+        fontWeight: '600',
+        color: '#10B981',
+        fontFamily: 'Inter_600SemiBold',
     },
 });
 

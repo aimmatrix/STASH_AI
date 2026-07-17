@@ -22,30 +22,12 @@ export interface WalletOperationResult {
 // Helpers
 // ---------------------------------------------------------------------------
 
-/**
- * Pure: derive the wallet balance from an already-fetched profile row.
- *
- * manual_wallet_balance is the source of truth whenever it has been set
- * (including explicitly 0). Only fall back to legacy wallet_balance when
- * manual_wallet_balance is NULL (user hasn't migrated yet).
- *
- * THE single rule for wallet derivation — use this everywhere instead of
- * re-deriving inline, so the dashboard and the Atlas context builders never
- * disagree (some previously treated an explicit 0 as "fall back to legacy").
- */
-export function manualWalletFromProfile(
-    profile:
-        | { manual_wallet_balance?: number | string | null; wallet_balance?: number | string | null }
-        | null
-        | undefined,
-): number {
-    const rawManual = profile?.manual_wallet_balance;
-    if (rawManual !== null && rawManual !== undefined) {
-        const manual = Number(rawManual);
-        if (!isNaN(manual)) return manual;
-    }
-    return Number(profile?.wallet_balance) || 0;
-}
+// Pure derivation moved to lib/walletMath.ts (no supabase import) so pure
+// consumers like lib/safeToSpend.ts can use it; re-exported here so every
+// existing `from './wallet'` import keeps working. (Imported, not just
+// re-exported — this module uses it below.)
+import { manualWalletFromProfile } from './walletMath';
+export { manualWalletFromProfile };
 
 /**
  * Fetch the current manual_wallet_balance for a user.

@@ -23,10 +23,11 @@ import type { AtlasFinancialContext } from './gemini_v2';
 import { currencyMinorUnitFactor } from '../constants/Currencies';
 import { supabase } from './supabase';
 import { fetchGoalsForAiContext } from './aiGoalsFetch';
-import { isCountableSpend } from './transactionFilters';
+import { isCountableSpend, isForeignLinkedTxn } from './transactionFilters';
 import { buildCategorySpendingHistory } from './categorySpendingHistory';
-import { calculateDailySafeToSpend, getPayCycle } from '../utils/payCycle';
-import { hasIncomeEstimate, isIrregularFrequency, shouldUseStretchMode } from '../utils/paydayLogic';
+import { getPayCycle } from '../utils/payCycle';
+import { hasIncomeEstimate, isIrregularFrequency } from '../utils/paydayLogic';
+import { deriveLiquidCash, deriveSafeToSpend } from './safeToSpend';
 import type { CashflowSummary } from '../hooks/useCashflowSummary';
 import type { NetWorthResponse } from '../hooks/useNetWorth';
 import { manualWalletFromProfile } from './wallet';
@@ -194,9 +195,11 @@ export async function buildAtlasContext(userId: string): Promise<AtlasFinancialC
                 .eq('user_id', userId)
                 .eq('is_active', true)
                 .order('next_due_date', { ascending: true }),
+            // Billing-schedule columns included so deriveSafeToSpend can
+            // reserve upcoming charges exactly like the dashboard fetch does.
             supabase
                 .from('subscriptions')
-                .select('merchant, amount, cycle')
+                .select('merchant, amount, cycle, billing_day, next_billing_date, is_active, is_sample, currency_code, is_bnpl, bnpl_installment_count, bnpl_installments_paid')
                 .eq('user_id', userId)
                 .eq('is_active', true),
             // Credit cards live in bank_accounts with account_type='CREDIT_CARD'.
@@ -348,53 +351,52 @@ export async function buildAtlasContext(userId: string): Promise<AtlasFinancialC
 
         const { data: transactions } = await supabase
             .from('transactions')
-            .select('amount, category, created_at')
+            // currency_code + bank_account_id let deriveSafeToSpend drop
+            // foreign-currency linked-account spend (see homeCurrency).
+            .select('amount, category, created_at, currency_code, bank_account_id')
             .eq('user_id', userId)
             .gte('created_at', fetchFrom.toISOString())
             .lt('amount', 0);
 
-        // Internal transfers (Manual Stash / Goal) already reduce
-        // safe-to-spend via totalLocked / goalContributions — never
-        // double-count them as outbound spend.
-        const realSpend = (transactions ?? []).filter(isCountableSpend);
+        // Internal transfers (Manual Stash / Goal) and foreign-currency
+        // linked-account rows are excluded exactly like the dashboard's
+        // month total, so "spent this month" can't disagree with it.
+        const homeCurrency: string | null = (profile as any)?.currency_code || null;
+        const realSpend = (transactions ?? []).filter(
+            t => isCountableSpend(t) && !isForeignLinkedTxn(t, homeCurrency),
+        );
         const spent = realSpend
             .filter(t => new Date(t.created_at) >= startOfMonth)
             .reduce((sum, t) => sum + Math.abs(t.amount), 0);
-        const cycleSpent = realSpend
-            .filter(t => new Date(t.created_at) >= payCycle.cycleStart)
-            .reduce((sum, t) => sum + Math.abs(t.amount), 0);
         const totalLocked = pots?.reduce((sum, p) => sum + p.amount_locked, 0) ?? 0;
-
-        // Today's spend (midnight → now) — same countable-spend filter the dashboard
-        // uses, so safe-to-spend below matches the dashboard figure exactly.
-        const startOfToday = new Date(); startOfToday.setHours(0, 0, 0, 0);
-        const todaySpending = realSpend
-            .filter(t => new Date(t.created_at) >= startOfToday)
-            .reduce((sum, t) => sum + Math.abs(t.amount), 0);
-        const monthlyBudget = Number(profile?.monthly_budget) || 0;
 
         // Wallet balance (manual_wallet_balance with legacy fallback)
         const walletBalance = manualWalletFromProfile(profile);
 
-        // Income-based daily safe-to-spend, spread across the
-        // user's actual pay cycle (not the calendar month).
-        // Stretch mode (irregular-income users WITHOUT a monthly estimate)
-        // bypasses cycle math: daily figure = (wallet - locked) ÷ stretch_horizon_days.
         const income = profile?.monthly_income ?? 0;
         const isIrregularIncome = isIrregularFrequency((profile as any)?.pay_frequency);
         const hasEstimate = hasIncomeEstimate(profile);
         const stretchHorizonDays = Number((profile as any)?.stretch_horizon_days) || 30;
-        const stretch = shouldUseStretchMode(profile);
 
-        // Match the dashboard's "Daily Safe to Spend" EXACTLY (useDashboardData):
-        // budget-based via calculateDailySafeToSpend for regular income, and the
-        // wallet-stretch figure for irregular income. Previously this re-derived an
-        // income-based number that diverged from what the user sees on the dashboard
-        // (often £0 when no monthly_income estimate was set) — so voice Solon quoted
-        // the wrong safe-to-spend, i.e. "wasn't connected to the daily safe to spend".
-        const safeToSpend = stretch
-            ? Math.max(0, (walletBalance - totalLocked) / Math.max(1, stretchHorizonDays))
-            : calculateDailySafeToSpend(monthlyBudget, cycleSpent, todaySpending, payCycle.daysRemaining);
+        // THE single source of truth for daily safe-to-spend
+        // (lib/safeToSpend.ts) — the same call the dashboard
+        // (useDashboardData) and text Atlas (useChatContext /
+        // app/assistant/[id].tsx) make, with the same subscription reserve,
+        // foreign-currency exclusion and liquid-cash cap, so voice Solon can
+        // never quote a different figure than the screen shows (audit F7).
+        const safeToSpend = deriveSafeToSpend({
+            profile: profile as any,
+            transactions: transactions ?? [],
+            totalLocked,
+            walletBalance,
+            homeCurrency,
+            subscriptions: (subscriptions as any) ?? [],
+            liquidCash: deriveLiquidCash({
+                profile: profile as any,
+                cashAccounts: cashAccountRows,
+                homeCurrency,
+            }),
+        }).safeToSpend;
 
         // Upcoming obligations (due within 30 days)
         const todayMidnight = new Date(); todayMidnight.setHours(0, 0, 0, 0);
