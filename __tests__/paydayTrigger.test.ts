@@ -412,6 +412,92 @@ describe('checkAndProcessPayday', () => {
     const result = await checkAndProcessPayday();
     expect(result.status).toBe('not_payday');
   });
+
+  // ── Weekly / bi-weekly cadence (review B1) ─────────────────────────────
+
+  it('credits ONE paycheck and advances 7 days for a weekly user on payday', async () => {
+    jest.useFakeTimers();
+    jest.setSystemTime(new Date(2026, 6, 24)); // Fri Jul 24 2026 — payday
+
+    const captureUpdate = { value: null as any };
+    const captureInsert = { value: null as any };
+    supabase.auth.getUser.mockResolvedValue({ data: { user: { id: 'user-1' } } });
+    setupSuccessfulPayday({
+      profile: {
+        next_payday: '2026-07-24', // date-only, as writers now store it
+        monthly_income: 2166.5,    // normalized £500/wk × 4.333
+        income_amount: 500,        // raw per-paycheck
+        currency_symbol: '£',
+        last_income_processed_at: null,
+        pay_day: null,
+        working_days_only: false,
+        pay_frequency: 'weekly',
+      },
+      captureUpdate,
+      captureInsert,
+    });
+
+    const result = await checkAndProcessPayday();
+
+    expect(result.status).toBe('success');
+    // ONE week's pay — not the normalized monthly figure (was the B1 bug).
+    if (result.status === 'success') expect(result.amount).toBeCloseTo(500, 2);
+    // Anchor advances exactly one step, preserving the Friday cadence.
+    expect(captureUpdate.value.next_payday).toBe('2026-07-31');
+    expect(captureInsert.value).toHaveLength(1);
+    expect(captureInsert.value[0].amount).toBeCloseTo(500, 2);
+    expect(captureInsert.value[0].type).toBe('income');
+  });
+
+  it('falls back to monthly_income ÷ 2.166 for a bi-weekly user with no income_amount', async () => {
+    jest.useFakeTimers();
+    jest.setSystemTime(new Date(2026, 6, 24));
+
+    const captureUpdate = { value: null as any };
+    supabase.auth.getUser.mockResolvedValue({ data: { user: { id: 'user-1' } } });
+    setupSuccessfulPayday({
+      profile: {
+        next_payday: '2026-07-24',
+        monthly_income: 2166,
+        income_amount: null,
+        currency_symbol: '£',
+        last_income_processed_at: null,
+        pay_day: null,
+        working_days_only: false,
+        pay_frequency: 'bi_weekly',
+      },
+      captureUpdate,
+    });
+
+    const result = await checkAndProcessPayday();
+
+    expect(result.status).toBe('success');
+    if (result.status === 'success') expect(result.amount).toBeCloseTo(2166 / 2.166, 2);
+    expect(captureUpdate.value.next_payday).toBe('2026-08-07'); // +14 days
+  });
+
+  it('parses date-only next_payday as a LOCAL day (review M2 — no early fire in UTC-negative zones)', async () => {
+    jest.useFakeTimers();
+    // The day BEFORE payday: new Date('2026-07-24') in a UTC-negative zone
+    // resolves to Jul 23 local, which used to fire the trigger a day early.
+    jest.setSystemTime(new Date(2026, 6, 23));
+
+    supabase.auth.getUser.mockResolvedValue({ data: { user: { id: 'user-1' } } });
+    supabase.from.mockImplementationOnce(() =>
+      makeProfileSelectChain({
+        next_payday: '2026-07-24',
+        monthly_income: 3000,
+        currency_symbol: '£',
+        last_income_processed_at: null,
+        pay_day: 24,
+        working_days_only: false,
+        pay_frequency: 'monthly',
+      }),
+    );
+
+    const result = await checkAndProcessPayday();
+    expect(result.status).toBe('not_payday');
+  });
 });
 
 // ---------------------------------------------------------------------------

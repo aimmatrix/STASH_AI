@@ -1,5 +1,11 @@
 import { supabase } from './supabase';
 import { enqueue } from './offlineQueue';
+// Pure derivation lives in lib/walletMath.ts (no supabase import) so pure
+// consumers like lib/safeToSpend.ts can use it; re-exported here so every
+// existing `from './wallet'` import keeps working. (Imported, not just
+// re-exported — this module uses it below.)
+import { manualWalletFromProfile } from './walletMath';
+export { manualWalletFromProfile };
 
 // ---------------------------------------------------------------------------
 // Types
@@ -21,13 +27,6 @@ export interface WalletOperationResult {
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
-
-// Pure derivation moved to lib/walletMath.ts (no supabase import) so pure
-// consumers like lib/safeToSpend.ts can use it; re-exported here so every
-// existing `from './wallet'` import keeps working. (Imported, not just
-// re-exported — this module uses it below.)
-import { manualWalletFromProfile } from './walletMath';
-export { manualWalletFromProfile };
 
 /**
  * Fetch the current manual_wallet_balance for a user.

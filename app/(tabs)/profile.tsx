@@ -554,10 +554,14 @@ export default function Profile() {
             const today = new Date();
             today.setHours(0, 0, 0, 0);
             const d = new Date(anchorPayday.getFullYear(), anchorPayday.getMonth(), anchorPayday.getDate());
-            // <= : payday day already starts the NEXT cycle (matches
-            // utils/payCycle.ts audit-F10 semantics), so the displayed/saved
-            // "next payday" can never disagree with the dashboard cycle.
-            while (d <= today) d.setDate(d.getDate() + step);
+            // < (NOT <=): a payday-today anchor must stay TODAY. Saving this
+            // screen writes nextPayday back to profiles.next_payday, and the
+            // income trigger (lib/paydayTrigger.ts) credits today's paycheck
+            // off that stored value — rolling it past today here would
+            // silently skip the payday the user is standing on. getPayCycle
+            // applies its own <= roll for cycle math, so the dashboard cycle
+            // is unaffected either way.
+            while (d < today) d.setDate(d.getDate() + step);
             return d;
         }
         return calculateNextPayday(payDay, workingDaysOnly, holidays);

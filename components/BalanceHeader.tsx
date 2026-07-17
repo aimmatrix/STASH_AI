@@ -419,7 +419,12 @@ const BalanceHeaderImpl = ({
                                     ? RING_OVERDRAWN
                                     : (ACCOUNT_RING_COLORS[p.accountType ?? ''] ?? ACCOUNT_RING_FALLBACK);
                                 return (
-                                    <View key={p.id} style={[styles.pageItem, { width: pageWidth }]}>
+                                    <View
+                                        key={p.id}
+                                        style={[styles.pageItem, { width: pageWidth }]}
+                                        accessible={true}
+                                        accessibilityLabel={pageA11yLabel(p, pageIndex)}
+                                    >
                                         <Text style={styles.pageCaption} numberOfLines={1}>{p.label}</Text>
                                         {isBalanceHidden ? (
                                             <View style={styles.hiddenInRing}>
@@ -498,6 +503,10 @@ const BalanceHeaderImpl = ({
                             numberOfLines={1}
                             adjustsFontSizeToFit
                             minimumFontScale={0.4}
+                            accessibilityLabel={pageA11yLabel(
+                                { id: 'total', kind: 'total', label: 'Total', amount: displayedAmount, currency: currencyCode },
+                                0,
+                            )}
                         >
                             {formatMoney(displayedAmount, currencyCode as CurrencyCode)}
                         </Animated.Text>

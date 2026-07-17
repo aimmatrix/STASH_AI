@@ -1,4 +1,4 @@
-import { isIrregularFrequency, toDateString } from '../utils/paydayLogic';
+import { isIrregularFrequency, parseLocalDate, toAppPayFrequency, toDateString } from '../utils/paydayLogic';
 import { schedulePaydayMidnightNotification, schedulePaydayNotification } from './notificationService';
 import { supabase } from './supabase';
 
@@ -43,7 +43,15 @@ function advanceOneMonthlyCycle(fromDate: Date, payDay: number, workingDaysOnly:
 export function computeMissedPaydays(
     nextPayday: Date,
     now: Date,
-    options: { payDay: number; workingDaysOnly: boolean },
+    options: {
+        payDay: number;
+        workingDaysOnly: boolean;
+        /** 7 (weekly) or 14 (bi-weekly): advance in fixed day steps so the
+         *  weekday cadence is preserved — advancing a weekly anchor by one
+         *  MONTH both destroyed the cadence and under-counted paydays
+         *  (review B1). Omit/null = monthly day-of-month advance. */
+        stepDays?: number | null;
+    },
 ): { missed: Date[]; finalNextPayday: Date } {
     const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
     let cursor = new Date(nextPayday.getFullYear(), nextPayday.getMonth(), nextPayday.getDate());
@@ -51,7 +59,11 @@ export function computeMissedPaydays(
 
     for (let i = 0; i < MAX_CATCH_UP_CYCLES && cursor.getTime() <= today.getTime(); i++) {
         missed.push(new Date(cursor));
-        cursor = advanceOneMonthlyCycle(cursor, options.payDay || cursor.getDate(), options.workingDaysOnly);
+        cursor = options.stepDays
+            // Fixed-step cadence rolls from the unshifted anchor (same rule as
+            // utils/payCycle.ts) — working-days shifts are display-only there.
+            ? new Date(cursor.getFullYear(), cursor.getMonth(), cursor.getDate() + options.stepDays)
+            : advanceOneMonthlyCycle(cursor, options.payDay || cursor.getDate(), options.workingDaysOnly);
     }
 
     return { missed, finalNextPayday: cursor };
@@ -70,7 +82,7 @@ export async function checkAndProcessPayday(): Promise<PaydayResult> {
         // Fetch profile with payday settings
         const { data: profile, error: profileError } = await supabase
             .from('profiles')
-            .select('next_payday, monthly_income, currency_symbol, last_income_processed_at, pay_day, working_days_only, pay_frequency')
+            .select('next_payday, monthly_income, income_amount, currency_symbol, last_income_processed_at, pay_day, working_days_only, pay_frequency')
             .eq('id', user.id)
             .single();
 
@@ -91,7 +103,12 @@ export async function checkAndProcessPayday(): Promise<PaydayResult> {
 
         const now = new Date();
         const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-        const nextPayday = new Date(profile.next_payday);
+        // parseLocalDate, NOT new Date(): next_payday is stored as a date-only
+        // 'YYYY-MM-DD' string, which new Date() parses as UTC midnight — in
+        // every UTC-negative timezone that lands on the PREVIOUS local day, so
+        // the trigger would credit income a day early and drift the payday
+        // (review M2).
+        const nextPayday = parseLocalDate(String(profile.next_payday));
         const paydayDate = new Date(nextPayday.getFullYear(), nextPayday.getMonth(), nextPayday.getDate());
 
         // Check if today has reached the payday
@@ -114,15 +131,31 @@ export async function checkAndProcessPayday(): Promise<PaydayResult> {
         }
 
         // --- PROCESS PAYDAY ---
-        const amount = Number(profile.monthly_income);
+        // Weekly/bi-weekly users are paid PER CYCLE, not per month: crediting
+        // the normalized monthly_income every 7/14 days would pay them ~4.3x
+        // (review B1). Prefer the raw per-paycheck income_amount; fall back to
+        // un-normalizing monthly_income with the same divisors
+        // getNormalizedMonthly multiplies by.
+        const appFrequency = toAppPayFrequency((profile as any).pay_frequency);
+        const stepDays = appFrequency === 'weekly' ? 7 : appFrequency === 'biweekly' ? 14 : null;
+        const monthlyIncome = Number(profile.monthly_income);
+        const rawPerPaycheck = Number((profile as any).income_amount);
+        const amount = stepDays
+            ? (Number.isFinite(rawPerPaycheck) && rawPerPaycheck > 0
+                ? rawPerPaycheck
+                : monthlyIncome / (stepDays === 7 ? 4.333 : 2.166))
+            : monthlyIncome;
         const currencySymbol = profile.currency_symbol || '$';
 
         // 1. Catch up on every missed cycle (app closed across multiple
         // paydays), not just the most recent one — mirrors catchUpBnpl.
+        // Weekly/bi-weekly advance in 7/14-day steps so the weekday cadence
+        // survives (review B1); monthly keeps the day-of-month advance.
         const payDay = profile.pay_day || paydayDate.getDate();
         const { missed, finalNextPayday } = computeMissedPaydays(paydayDate, now, {
             payDay,
             workingDaysOnly: !!profile.working_days_only,
+            stepDays,
         });
 
         // Guard: should be unreachable since `today >= paydayDate` was already
@@ -171,7 +204,8 @@ export async function checkAndProcessPayday(): Promise<PaydayResult> {
         // cycle's payday, AFTER balance is committed. The realtime subscription
         // in useDashboardData will call fetchData() on INSERT, and by this
         // point the updated profile balance is already persisted.
-        const description = missed.length > 1 ? `Monthly Income - Payday (catch-up ${missed.length}x)` : 'Monthly Income - Payday';
+        const cycleWord = stepDays === 7 ? 'Weekly' : stepDays === 14 ? 'Bi-weekly' : 'Monthly';
+        const description = missed.length > 1 ? `${cycleWord} Income - Payday (catch-up ${missed.length}x)` : `${cycleWord} Income - Payday`;
         const { error: txError } = await supabase
             .from('transactions')
             .insert(

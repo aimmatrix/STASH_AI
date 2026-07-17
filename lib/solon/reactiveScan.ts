@@ -56,7 +56,6 @@ function safeToSpendAtReference(
         // Wallet is already NET of pot money (transfer_to_pot removes it at
         // transfer time) — subtracting totalLocked again double-deducted every
         // stash (audit F4). totalLocked stays in the signature for callers.
-        void totalLocked;
         return Math.max(0, walletBalance / Math.max(1, stretchHorizonDays));
     }
     // Weekly/bi-weekly cycles spread a prorated share of the monthly budget —

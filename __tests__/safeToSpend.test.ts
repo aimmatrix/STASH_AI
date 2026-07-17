@@ -409,8 +409,44 @@ describe('deriveLiquidCash', () => {
         expect(deriveLiquidCash({ profile: null, cashAccounts: null, homeCurrency: null })).toBeNull();
     });
 
-    it('an explicit wallet of 0 IS a signal — caps to £0, not unknown', () => {
-        expect(deriveLiquidCash({ profile: { manual_wallet_balance: 0 }, cashAccounts: [], homeCurrency: 'GBP' })).toBe(0);
+    it('a zero wallet ALONE is not a signal — DB DEFAULT 0 is indistinguishable from deliberate £0 (review M1)', () => {
+        // Both wallet columns are NUMERIC DEFAULT 0, so a wallet-less budget
+        // user reads 0 — capping them to £0 would zero every such headline.
+        expect(deriveLiquidCash({ profile: { manual_wallet_balance: 0 }, cashAccounts: [], homeCurrency: 'GBP' })).toBeNull();
+        // With a home cash account present, a 0 wallet is fine — the account
+        // is the signal and the wallet contributes nothing.
+        expect(deriveLiquidCash({
+            profile: { manual_wallet_balance: 0 },
+            cashAccounts: [{ account_type: 'TRANSACTION', balance_minor: 10000, currency: 'GBP' }],
+            homeCurrency: 'GBP',
+        })).toBeCloseTo(100, 2);
+    });
+
+    it('sums NO linked accounts when homeCurrency is unknown (review m1)', () => {
+        // Can't tell home from foreign without a home currency — mixed-currency
+        // sums are meaningless, so only the wallet counts.
+        expect(deriveLiquidCash({
+            profile: { manual_wallet_balance: 100 },
+            cashAccounts: [
+                { account_type: 'TRANSACTION', balance_minor: 50000, currency: 'EUR' },
+                { account_type: 'TRANSACTION', balance_minor: 30000, currency: 'GBP' },
+            ],
+            homeCurrency: null,
+        })).toBe(100);
+        // …and a zero wallet with unclassifiable accounts stays unknown.
+        expect(deriveLiquidCash({
+            profile: { manual_wallet_balance: 0 },
+            cashAccounts: [{ account_type: 'TRANSACTION', balance_minor: 50000, currency: 'EUR' }],
+            homeCurrency: null,
+        })).toBeNull();
+    });
+
+    it('foreign-only accounts with a default-0 wallet stay unknown — no false £0 cap (review M1)', () => {
+        expect(deriveLiquidCash({
+            profile: { manual_wallet_balance: 0, wallet_balance: 0 },
+            cashAccounts: [{ account_type: 'TRANSACTION', balance_minor: 50000, currency: 'EUR' }],
+            homeCurrency: 'GBP',
+        })).toBeNull();
     });
 
     it('sums wallet + home-currency cash accounts at each currency\'s minor-unit factor', () => {

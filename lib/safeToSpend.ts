@@ -293,7 +293,10 @@ function countsTowardHomeSpend(t: SafeToSpendTxn, homeCurrency?: string | null):
  * the wallet is already net of it (audit F4).
  */
 export function deriveSafeToSpend(inputs: SafeToSpendInputs): SafeToSpendResult {
-    const { profile, transactions, totalLocked, walletBalance } = inputs;
+    // NOTE: inputs.totalLocked is intentionally NOT read — the wallet is
+    // already net of pot money (audit F4); the field stays on the input shape
+    // for the context surfaces that display it.
+    const { profile, transactions, walletBalance } = inputs;
     const now = inputs.now ?? new Date();
 
     const payCycle = getPayCycle(profile ?? null, now);
@@ -385,11 +388,16 @@ export function deriveSafeToSpend(inputs: SafeToSpendInputs): SafeToSpendResult 
  *          balance_minor at each currency's own minor-unit factor —
  *          negative/overdrawn balances included at their real value).
  *
- * Returns null ("unknown — don't cap") when there is no cash signal at all:
- * no wallet column ever set AND no home-currency cash account. Foreign-currency
- * accounts are never summed (a €50 balance is not £50); a user with ONLY
- * foreign accounts and no wallet therefore stays uncapped rather than being
- * capped to £0 by money we can't convert.
+ * Returns null ("unknown — don't cap") when there is no POSITIVE cash signal:
+ * the wallet is 0 AND no home-currency cash account exists. A zero wallet
+ * cannot count as a signal on its own — both wallet columns are NUMERIC
+ * DEFAULT 0 in Postgres, so every profile that never used the manual wallet
+ * reads 0, indistinguishable from a deliberate £0; treating that as "known:
+ * £0" would zero the headline for every wallet-less budget user (review M1).
+ * Foreign-currency accounts are never summed (a €50 balance is not £50), and
+ * when homeCurrency itself is unknown NO linked account is summed (we can't
+ * tell home from foreign — review m1): a user with only unclassifiable
+ * accounts stays uncapped rather than capped by mixed-currency arithmetic.
  */
 export function deriveLiquidCash(opts: {
     profile: {
@@ -397,31 +405,30 @@ export function deriveLiquidCash(opts: {
         wallet_balance?: number | string | null;
     } | null | undefined;
     /** Non-hidden bank_accounts rows; credit cards are ignored here. */
-    cashAccounts?: Array<{
+    cashAccounts?: {
         account_type?: string | null;
         balance_minor?: number | string | null;
         currency?: string | null;
-    }> | null;
+    }[] | null;
     homeCurrency?: string | null;
 }): number | null {
     const { profile, cashAccounts, homeCurrency } = opts;
-    const hasWalletSignal =
-        profile != null &&
-        (profile.manual_wallet_balance != null || profile.wallet_balance != null);
     const wallet = manualWalletFromProfile(profile);
 
     const home = (homeCurrency ?? '').toUpperCase();
     let linkedCash = 0;
     let hasHomeCashAccount = false;
-    for (const acc of cashAccounts ?? []) {
-        const type = (acc.account_type ?? '').toUpperCase();
-        if (type !== 'TRANSACTION' && type !== 'SAVINGS') continue;
-        const accCur = (acc.currency ?? home).toUpperCase();
-        if (home && accCur !== home) continue;
-        hasHomeCashAccount = true;
-        linkedCash += Number(acc.balance_minor ?? 0) / currencyMinorUnitFactor(accCur);
+    if (home) {
+        for (const acc of cashAccounts ?? []) {
+            const type = (acc.account_type ?? '').toUpperCase();
+            if (type !== 'TRANSACTION' && type !== 'SAVINGS') continue;
+            const accCur = (acc.currency ?? home).toUpperCase();
+            if (accCur !== home) continue;
+            hasHomeCashAccount = true;
+            linkedCash += Number(acc.balance_minor ?? 0) / currencyMinorUnitFactor(accCur);
+        }
     }
 
-    if (!hasWalletSignal && !hasHomeCashAccount) return null;
+    if (wallet === 0 && !hasHomeCashAccount) return null;
     return wallet + linkedCash;
 }

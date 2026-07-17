@@ -55,7 +55,7 @@ import { stashOnboardingInvite, clearOnboardingInvite } from '../../lib/inviteRe
 import { parseFunctionInvokeError } from '../../lib/functionErrors';
 import { supabase } from '../../lib/supabase';
 import { invokeAuthedFunction } from '../../lib/functionAuth';
-import { isIrregularFrequency, toDbPayFrequency } from '../../utils/paydayLogic';
+import { isIrregularFrequency, toDateString, toDbPayFrequency } from '../../utils/paydayLogic';
 import {
     checkUsernameAvailable,
     getCachedAvailability,
@@ -1095,12 +1095,16 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
             const pay_frequency = toDbPayFrequency(formData.pay_frequency);
             const isIrregular = isIrregularFrequency(formData.pay_frequency);
 
-            // Format next_payday Date → 'YYYY-MM-DD' for Postgres DATE column.
+            // Format next_payday Date → 'YYYY-MM-DD' for Postgres DATE column,
+            // from the LOCAL calendar parts — toISOString() shifts a local-
+            // midnight date to the previous day for every UTC+ timezone (UK
+            // BST), which would bake the wrong weekday into the 7/14-day
+            // weekly cadence anchor (audit F10/M3).
             // For irregular users, next_payday is null (no scheduled payday).
             const next_payday = isIrregular
                 ? null
                 : (formData.next_payday instanceof Date
-                    ? formData.next_payday.toISOString().split('T')[0]
+                    ? toDateString(formData.next_payday)
                     : formData.next_payday);
 
             // ── Step 0: Ensure profile row exists ────────────────────────────
