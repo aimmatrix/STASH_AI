@@ -18,7 +18,8 @@
 
 import { CheckCircle2, Loader2, X } from 'lucide-react-native';
 import { useEffect, useMemo, useState } from 'react';
-import { Alert, FlatList, Modal, Pressable, StyleSheet, View } from 'react-native';
+import { Alert, FlatList, Modal, StyleSheet, View } from 'react-native';
+import { Pressable } from './Pressable';
 import { Text } from './Text';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { CATEGORY_EMOJIS } from '../constants/Categories';

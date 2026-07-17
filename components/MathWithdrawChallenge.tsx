@@ -1,5 +1,6 @@
 import { useCallback, useRef, useState } from 'react';
-import { Animated, Pressable, StyleSheet, View } from 'react-native';
+import { Animated, StyleSheet, View } from 'react-native';
+import { Pressable } from './Pressable';
 import { TextInput } from './TextInput';
 import { Text } from './Text';
 import { generateMathChallenge } from '../lib/withdrawalReasons';

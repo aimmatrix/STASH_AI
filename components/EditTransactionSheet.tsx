@@ -108,7 +108,7 @@ export function EditTransactionSheet({ visible, transaction, currencySymbol = 'Â
 
     return (
         <Modal visible={visible && !!transaction} transparent animationType="slide" onRequestClose={onClose}>
-            <Pressable style={styles.backdrop} onPress={onClose} accessibilityLabel="Close edit transaction">
+            <Pressable style={() => styles.backdrop} /* no press-dim: this is a modal backdrop/scrim, dimming it on tap looks wrong */ onPress={onClose} accessibilityLabel="Close edit transaction">
                 <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.kav}>
                     {/* Inner Pressable swallows taps so they don't close via the backdrop. */}
                     <Pressable style={styles.sheet} onPress={() => {}}>

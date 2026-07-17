@@ -1,7 +1,8 @@
 import * as Haptics from 'expo-haptics';
 import { Bell, X } from 'lucide-react-native';
 import React, { useEffect, useRef } from 'react';
-import { Animated, Pressable, StyleSheet, View } from 'react-native';
+import { Animated, StyleSheet, View } from 'react-native';
+import { Pressable } from './Pressable';
 import { Text } from './Text';
 
 interface SubscriptionToastProps {

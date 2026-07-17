@@ -11,7 +11,8 @@
 import * as Haptics from 'expo-haptics';
 import { Scale, X } from 'lucide-react-native';
 import { useState } from 'react';
-import { Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Keyboard, KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, View } from 'react-native';
+import { Pressable } from './Pressable';
 import { TextInput } from './TextInput';
 import { Text } from './Text';
 import { useRouter } from 'expo-router';

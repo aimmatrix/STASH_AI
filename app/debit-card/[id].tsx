@@ -6,9 +6,10 @@
 // standard rename/hide/delete actions.
 
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
-import { ArrowLeft, MoreVertical } from 'lucide-react-native';
+import { ArrowLeft, MoreVertical, Receipt } from 'lucide-react-native';
 import { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, Alert, Modal, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Alert, Modal, Platform, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
+import { Pressable } from '../../components/Pressable';
 import { TextInput } from '../../components/TextInput';
 import { Text } from '../../components/Text';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -372,7 +373,13 @@ export default function DebitCardDetailScreen() {
 
                 <Text style={styles.activityHeader}>Recent Activity</Text>
                 {transactions.length === 0 ? (
-                    <Text style={styles.emptyTx}>No transactions yet.</Text>
+                    <View style={styles.emptyState}>
+                        <Receipt size={40} color={COLORS.textMuted} />
+                        <Text style={styles.emptyTitle}>No transactions yet.</Text>
+                        <Text style={styles.emptyBody}>
+                            Transactions will appear here once there's activity
+                        </Text>
+                    </View>
                 ) : (
                     transactions.map(txn => {
                         const title = txn.merchant?.trim() || txn.description?.trim() || 'Transaction';
@@ -513,7 +520,9 @@ const styles = StyleSheet.create({
         fontSize: 16,
         fontWeight: '600',
     },
-    emptyTx: { marginHorizontal: 16, color: COLORS.textMuted, fontSize: 14 },
+    emptyState: { alignItems: 'center', paddingVertical: 28, gap: 10, marginHorizontal: 16 },
+    emptyTitle: { color: COLORS.text, fontSize: 15, fontWeight: '600' },
+    emptyBody: { color: COLORS.textMuted, fontSize: 13, textAlign: 'center', lineHeight: 18 },
     txnRow: {
         flexDirection: 'row',
         justifyContent: 'space-between',

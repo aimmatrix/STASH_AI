@@ -11,7 +11,8 @@
 // 10 seconds.
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AppState, AppStateStatus, Pressable, StyleSheet, View } from 'react-native';
+import { AppState, AppStateStatus, StyleSheet, View } from 'react-native';
+import { Pressable } from './Pressable';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Text } from './Text';
 import { useRouter } from 'expo-router';

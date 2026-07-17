@@ -15,16 +15,8 @@ import {
     Users,
 } from 'lucide-react-native';
 import React, { useCallback, useMemo, useRef, useState } from 'react';
-import {
-    FlatList,
-    Modal,
-    Pressable,
-    StyleSheet,
-    useWindowDimensions,
-    View,
-    type NativeScrollEvent,
-    type NativeSyntheticEvent,
-} from 'react-native';
+import { FlatList, Modal, StyleSheet, useWindowDimensions, View, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
+import { Pressable } from './Pressable';
 import type { FeatureTourMode } from '../lib/featureTour';
 import { Text } from './Text';
 

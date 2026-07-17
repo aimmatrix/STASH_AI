@@ -1,6 +1,7 @@
 import { X } from 'lucide-react-native';
 import React, { useEffect, useRef } from 'react';
-import { Animated, Dimensions, Pressable, StyleSheet, View } from 'react-native';
+import { Animated, Dimensions, StyleSheet, View } from 'react-native';
+import { Pressable } from './Pressable';
 import { Text } from './Text';
 
 export interface Conversation {
@@ -80,7 +81,7 @@ export default function ConversationDrawer({
         <View style={styles.overlay}>
             {/* Backdrop */}
             <Animated.View style={[styles.backdrop, { opacity: fadeAnim }]}>
-                <Pressable style={styles.backdropPress} onPress={onClose} />
+                <Pressable style={() => styles.backdropPress} /* no press-dim: this is a modal backdrop/scrim, dimming it on tap looks wrong */ onPress={onClose} />
             </Animated.View>
 
             {/* Drawer */}

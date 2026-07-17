@@ -21,7 +21,8 @@ import { router } from 'expo-router';
 import * as Haptics from 'expo-haptics';
 import { ChevronLeft, Mic, Play, Square, X } from 'lucide-react-native';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Alert, ScrollView, StyleSheet, View } from 'react-native';
+import { Pressable } from '../components/Pressable';
 import { Text } from '../components/Text';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 

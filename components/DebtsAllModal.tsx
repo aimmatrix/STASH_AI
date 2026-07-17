@@ -1,6 +1,7 @@
 import { Coins, Flame, Pencil, Snowflake, X } from 'lucide-react-native';
 import { useCallback, useRef, useState } from 'react';
-import { Modal, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Modal, Platform, ScrollView, StyleSheet, View } from 'react-native';
+import { Pressable } from './Pressable';
 import { Text } from './Text';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { formatMoney, type CurrencyCode } from '../constants/Currencies';

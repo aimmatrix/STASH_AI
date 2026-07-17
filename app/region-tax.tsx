@@ -164,25 +164,31 @@ export default function RegionTaxScreen() {
         <ScrollView
           style={styles.scrollView}
           contentContainerStyle={styles.content}
+          stickyHeaderIndices={[0]}
           keyboardShouldPersistTaps="handled"
         >
-          <View style={styles.header}>
-            <Pressable
-              onPress={() => router.back()}
-              style={({ pressed }) => [styles.iconButton, pressed && styles.pressed]}
-              accessibilityRole="button"
-              accessibilityLabel="Go back"
-            >
-              <ArrowLeft size={20} color="#E5E7EB" />
-            </Pressable>
-            <View style={styles.headerCopy}>
-              <Text style={styles.eyebrow}>{model.taxYearLabel}</Text>
-              <Text style={styles.title}>
-                {model.flag} {model.name} Tax
-              </Text>
-            </View>
-            <View style={styles.headerIcon}>
-              <ReceiptText size={22} color="#10B981" strokeWidth={1.8} />
+          {/* Sticky back-button header — opaque background (bled over the
+              content padding) so scrolled content doesn't show through,
+              mirroring app/credit-card/[id].tsx. */}
+          <View style={styles.stickyHeader}>
+            <View style={styles.header}>
+              <Pressable
+                onPress={() => router.back()}
+                style={({ pressed }) => [styles.iconButton, pressed && styles.pressed]}
+                accessibilityRole="button"
+                accessibilityLabel="Go back"
+              >
+                <ArrowLeft size={20} color="#E5E7EB" />
+              </Pressable>
+              <View style={styles.headerCopy}>
+                <Text style={styles.eyebrow}>{model.taxYearLabel}</Text>
+                <Text style={styles.title}>
+                  {model.flag} {model.name} Tax
+                </Text>
+              </View>
+              <View style={styles.headerIcon}>
+                <ReceiptText size={22} color="#10B981" strokeWidth={1.8} />
+              </View>
             </View>
           </View>
 
@@ -434,6 +440,19 @@ const styles = StyleSheet.create({
     padding: 20,
     paddingBottom: 40,
     gap: 18,
+  },
+  // Bleeds over the content padding (negative margins) and repaints the screen
+  // background so content scrolling beneath the stuck header is hidden —
+  // same approach as app/credit-card/[id].tsx's stickyHeader.
+  stickyHeader: {
+    backgroundColor: '#111827',
+    marginTop: -20,
+    marginHorizontal: -20,
+    paddingTop: 20,
+    paddingHorizontal: 20,
+    paddingBottom: 12,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: '#1F2937',
   },
   header: {
     flexDirection: 'row',

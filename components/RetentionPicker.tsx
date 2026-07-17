@@ -77,7 +77,7 @@ export function RetentionPickerModal({ visible, currentValue, onSelect, onClose 
             animationType="fade"
             onRequestClose={onClose}
         >
-            <Pressable style={styles.backdrop} onPress={onClose}>
+            <Pressable style={() => styles.backdrop} /* no press-dim: this is a modal backdrop/scrim, dimming it on tap looks wrong */ onPress={onClose}>
                 {/* Inner pressable swallows taps so the sheet itself doesn't dismiss. */}
                 <Pressable style={styles.sheet} onPress={() => {}}>
                     <Text style={styles.sheetTitle}>Auto-archive when complete</Text>

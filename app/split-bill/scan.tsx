@@ -52,6 +52,7 @@ import { useProStatus } from '../../context/ProStatusContext';
 import { useCurrency } from '../../context/CurrencyContext';
 import { useFriends } from '../../hooks/useFriends';
 import { useEdgeFunctionError } from '../../hooks/useEdgeFunctionError';
+import { safeGoBack } from '../../lib/navigation';
 import { invokeAuthedFunction } from '../../lib/functionAuth';
 import { Analytics, track } from '../../lib/analytics';
 import { buildInviteUrl, buildShareMessage } from '../../lib/inviteLinks';
@@ -200,8 +201,7 @@ export default function ScanReceiptScreen() {
     const goBack = useCallback(() => {
         const idx = activeSteps.indexOf(step);
         if (idx <= 0) {
-            if (router.canGoBack()) router.back();
-            else router.replace('/split-bill');
+            safeGoBack('/split-bill');
         } else {
             setStep(activeSteps[idx - 1]);
         }

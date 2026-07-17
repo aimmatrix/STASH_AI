@@ -5,13 +5,13 @@ import * as Haptics from 'expo-haptics';
 import { useRouter, type Href } from 'expo-router';
 import { AlertCircle, AlertTriangle, ChevronRight, Coins, CreditCard, FileText, Info, Lock, Minus, Pencil, Plus, ScanLine, SlidersHorizontal, Target, TrendingUp, Upload, Wallet, X, Zap } from 'lucide-react-native';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AccessibilityInfo, ActivityIndicator, Alert, Animated, InteractionManager, Modal, Pressable, RefreshControl, ScrollView, StyleSheet, View, type GestureResponderEvent } from 'react-native';
+import { AccessibilityInfo, ActivityIndicator, Alert, Animated, InteractionManager, Modal, RefreshControl, ScrollView, StyleSheet, View, type GestureResponderEvent } from 'react-native';
 // Aliased to avoid colliding with RN's own `Animated` (already imported above,
 // used for pulseAnim) — reanimated drives the edit-mode widget layout/exit
 // transitions per the idiom already used in app/solon-call.tsx.
 import ReanimatedAnimated, { FadeOut, LinearTransition } from 'react-native-reanimated';
 import { Text } from '../../components/Text';
-import { Pressable as StashPressable } from '../../components/Pressable';
+import { Pressable, Pressable as StashPressable } from '../../components/Pressable';
 import { DashboardCustomizeModal } from '../../components/DashboardCustomizeModal';
 import { NudgeBanner } from '../../components/NudgeBanner';
 import { AddCashModal } from '../../components/AddCashModal';
@@ -336,6 +336,7 @@ export default function DashboardScreen() {
       ],
       onChipPress: (chip: string, index: number) => {
         try { Analytics.coachFinaleChipTapped({ chip, position: index + 1 }); } catch { /* best-effort */ }
+        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
         router.push(`/assistant/atlas?ask=${encodeURIComponent(translateUiString(chip))}` as Href);
       },
     },
@@ -1347,8 +1348,8 @@ export default function DashboardScreen() {
 
   const handleEditWallet = useCallback(() => setWalletModalVisible(true), []);
   const handleOpenBudgetModal = useCallback(() => setBudgetModalVisible(true), []);
-  const handleOpenMoneyProfile = useCallback(() => router.push('/money-personality' as Href), [router]);
-  const handleOpenHabitDetail = useCallback(() => router.push('/money-personality' as Href), [router]);
+  const handleOpenMoneyProfile = useCallback(() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {}); router.push('/money-personality' as Href); }, [router]);
+  const handleOpenHabitDetail = useCallback(() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {}); router.push('/money-personality' as Href); }, [router]);
   const handleReviewTransactionsPress = useCallback(() => setShowSwipeQueue(true), []);
   const handleWhisperWeeklyRecap = useCallback(() => openWeeklyRecap(), [openWeeklyRecap]);
   const handleBudgetRebalanceApply = useCallback((limits: Record<string, number>, rationale: string) => {
@@ -1356,6 +1357,7 @@ export default function DashboardScreen() {
     setBudgetModalVisible(true);
   }, []);
   const handleSolonFlagPress = useCallback((payload: SolonTapPayload) => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
     router.push(`/assistant/atlas?solonFlag=${encodeURIComponent(JSON.stringify(payload))}` as Href);
   }, [router]);
 
@@ -1598,7 +1600,7 @@ export default function DashboardScreen() {
     creditTileEl = (
       <Pressable
         style={styles.creditTile}
-        onPress={() => router.push('/connected-accounts')}
+        onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {}); router.push('/connected-accounts'); }}
         accessible
         accessibilityRole="button"
         accessibilityLabel="Credit cards, view connected accounts"
@@ -1674,7 +1676,7 @@ export default function DashboardScreen() {
       <CashflowTile
         summary={cashflowSummary}
         currency={payCurrency}
-        onPress={() => router.push('/cashflow' as Href)}
+        onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {}); router.push('/cashflow' as Href); }}
       />
     ) : null;
 
@@ -1682,7 +1684,7 @@ export default function DashboardScreen() {
     (netWorth.netWorthMinor !== 0 || netWorth.breakdown.liquid.length > 0 || netWorth.breakdown.debt.length > 0) ? (
       <NetWorthTile
         response={netWorth}
-        onPress={() => router.push('/net-worth' as Href)}
+        onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {}); router.push('/net-worth' as Href); }}
       />
     ) : null;
 
@@ -1744,7 +1746,7 @@ export default function DashboardScreen() {
 
       case 'topGoal':
         return topGoal && topGoal.percentage < 100 ? (
-          <Pressable style={styles.topGoalCard} onPress={() => router.push('/goals')} accessible={true} accessibilityRole="button" accessibilityLabel={`${translateUiString('Top goal:')} ${topGoal.name}, ${topGoal.percentage.toFixed(0)}${translateUiString('% complete. Tap to view goals')}`}>
+          <Pressable style={styles.topGoalCard} onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {}); router.push('/goals'); }} accessible={true} accessibilityRole="button" accessibilityLabel={`${translateUiString('Top goal:')} ${topGoal.name}, ${topGoal.percentage.toFixed(0)}${translateUiString('% complete. Tap to view goals')}`}>
             <View style={styles.topGoalHeader}>
               <View style={styles.topGoalInfo}>
                 <Text style={styles.topGoalEmoji}>{topGoal.emoji}</Text>
@@ -1957,7 +1959,7 @@ export default function DashboardScreen() {
               <ActiveCardAlerts
                 alerts={cardAlerts}
                 onDismiss={dismissCardAlert}
-                onViewCard={(bankAccountId) => router.push(`/credit-card/${bankAccountId}` as Href)}
+                onViewCard={(bankAccountId) => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {}); router.push(`/credit-card/${bankAccountId}` as Href); }}
               />
             ) : null}
             {cardAlertsFetchFailed && cardAlerts.length > 0 ? (
@@ -2013,7 +2015,7 @@ export default function DashboardScreen() {
                   top — placing these before BalanceHeader let it swallow the taps
                   (they were visible through its transparent corners but dead). */}
               {/* Reports Button - Top Right */}
-              <Pressable style={styles.reportsButton} onPress={() => router.push('/audit')} accessible={true} accessibilityRole="button" accessibilityLabel="View reports">
+              <Pressable style={styles.reportsButton} onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {}); router.push('/audit'); }} accessible={true} accessibilityRole="button" accessibilityLabel="View reports">
                 <FileText color="#10B981" size={20} />
               </Pressable>
               {/* Customize Dashboard Button - Top Left. Now ENTERS live edit mode
@@ -2121,7 +2123,7 @@ export default function DashboardScreen() {
                   <Wallet size={13} color="#10B981" />
                   <Text style={[styles.importBtnText, { color: '#10B981' }]}>Add money</Text>
                 </Pressable>
-                <Pressable style={styles.importPillBtn} onPress={() => router.push('/scan-expenses' as Href)} accessible={true} accessibilityRole="button" accessibilityLabel="Scan transaction screenshots">
+                <Pressable style={styles.importPillBtn} onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {}); router.push('/scan-expenses' as Href); }} accessible={true} accessibilityRole="button" accessibilityLabel="Scan transaction screenshots">
                   <ScanLine size={13} color="#10B981" />
                   <Text style={[styles.importBtnText, { color: '#10B981' }]}>Scan</Text>
                 </Pressable>
@@ -2188,7 +2190,7 @@ export default function DashboardScreen() {
               </Pressable>
 
               {/* Locked in Pots Card — tappable to navigate to Pots */}
-              <Pressable style={[styles.card, styles.cardHalf]} onPress={() => router.push('/spending')} accessible={true} accessibilityRole="button" accessibilityLabel={`${translateUiString('Locked in pots:')} ${formatMoney(data.totalLocked, currencyCode)}${translateUiString('. Tap to view pots')}`}>
+              <Pressable style={[styles.card, styles.cardHalf]} onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {}); router.push('/spending'); }} accessible={true} accessibilityRole="button" accessibilityLabel={`${translateUiString('Locked in pots:')} ${formatMoney(data.totalLocked, currencyCode)}${translateUiString('. Tap to view pots')}`}>
                 <View style={styles.cardHeader}>
                   <Lock color="#10B981" size={24} strokeWidth={1.5} />
                   <Text style={styles.cardTitle}>In Pots</Text>
@@ -2200,7 +2202,7 @@ export default function DashboardScreen() {
               </Pressable>
 
               {/* Goals Card — tappable to navigate to Goals */}
-              <Pressable style={[styles.card, styles.cardHalf]} onPress={() => router.push('/goals')} accessible={true} accessibilityRole="button" accessibilityLabel={goals.length > 0 ? `Goals: ${goals[0].name} at ${goals[0].percentage.toFixed(0)}%` : 'Goals: No goals yet. Tap to create one'}>
+              <Pressable style={[styles.card, styles.cardHalf]} onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {}); router.push('/goals'); }} accessible={true} accessibilityRole="button" accessibilityLabel={goals.length > 0 ? `Goals: ${goals[0].name} at ${goals[0].percentage.toFixed(0)}%` : 'Goals: No goals yet. Tap to create one'}>
                 <View style={styles.cardHeader}>
                   <Target color="#10B981" size={24} strokeWidth={1.5} />
                   <Text style={styles.cardTitle}>Goals</Text>
@@ -2256,7 +2258,7 @@ export default function DashboardScreen() {
                   compact={true}
                 />
                 <Pressable
-                  onPress={() => router.push('/obligations' as Href)}
+                  onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {}); router.push('/obligations' as Href); }}
                   style={styles.seeAllBillsLink}
                   accessibilityRole="button"
                   accessibilityLabel={translateUiString('See all bills & subscriptions')}

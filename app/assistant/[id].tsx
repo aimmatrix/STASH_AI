@@ -7,7 +7,8 @@ import { ChevronLeft, Menu, Phone, Plus, Send, Target, X } from 'lucide-react-na
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { ActivityIndicator, Alert, FlatList, Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, Alert, FlatList, Keyboard, KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, View } from 'react-native';
+import { Pressable } from '../../components/Pressable';
 import { TextInput } from '../../components/TextInput';
 import { Text } from '../../components/Text';
 import { translateUiString } from '../../lib/i18n/translationStore';
@@ -32,6 +33,7 @@ import { markFirstReadDone } from '../../lib/firstWins';
 import { hasSeenNudge, markNudgeSeen, NUDGE_KEYS } from '../../lib/featureNudges';
 import { redeemPendingReferral } from '../../lib/referral';
 import { PotBottomSheet } from '../../components/PotBottomSheet';
+import { safeGoBack } from '../../lib/navigation';
 import { supabase } from '../../lib/supabase';
 import { isCountableSpend } from '../../lib/transactionFilters';
 import { deriveLiquidCash, deriveSafeToSpend } from '../../lib/safeToSpend';
@@ -2224,10 +2226,7 @@ export default function Chat() {
             <View style={[styles.header, { paddingTop: insets.top + 8 }]}>
                 <View style={styles.headerLeft}>
                     <Pressable
-                        onPress={() => {
-                            if (router.canGoBack()) router.back();
-                            else router.replace('/(tabs)/chat');
-                        }}
+                        onPress={() => safeGoBack('/(tabs)/chat')}
                         hitSlop={10}
                         style={styles.headerButton}
                         accessible={true}
@@ -2501,15 +2500,15 @@ export default function Chat() {
                                 ? `You have ${atlasRemaining} message${atlasRemaining === 1 ? '' : 's'} left. Resets in ${getResetCountdown(atlasResetAt)}.`
                                 : `You have all ${FREE_ATLAS_LIMIT} messages ready. The 24-hour window starts on your next message.`}
                         </Text>
-                        <TouchableOpacity style={styles.modalPrimaryBtn} onPress={dismissIntro}>
+                        <Pressable style={styles.modalPrimaryBtn} onPress={dismissIntro}>
                             <Text style={styles.modalPrimaryBtnText}>Got it</Text>
-                        </TouchableOpacity>
-                        <TouchableOpacity style={styles.modalSecondaryBtn} onPress={() => {
+                        </Pressable>
+                        <Pressable style={styles.modalSecondaryBtn} onPress={() => {
                             dismissIntro();
                             setPaywallVisible(true);
                         }}>
                             <Text style={styles.modalSecondaryBtnText}>Upgrade to Pro for unlimited</Text>
-                        </TouchableOpacity>
+                        </Pressable>
                     </View>
                 </View>
             </Modal>
@@ -2523,7 +2522,7 @@ export default function Chat() {
                         <Text style={styles.modalBody}>
                             This is your <Text style={styles.modalHighlight}>last free Atlas message</Text> in this 24-hour window.{'\n\n'}Your count resets in {getResetCountdown(atlasResetAt) === 'soon' ? 'about 24h' : getResetCountdown(atlasResetAt)} — or upgrade to Pro for unlimited chat.
                         </Text>
-                        <TouchableOpacity
+                        <Pressable
                             style={styles.modalPrimaryBtn}
                             onPress={() => {
                                 setLastMessageConfirmVisible(false);
@@ -2531,8 +2530,8 @@ export default function Chat() {
                             }}
                         >
                             <Text style={styles.modalPrimaryBtnText}>Upgrade to Pro</Text>
-                        </TouchableOpacity>
-                        <TouchableOpacity
+                        </Pressable>
+                        <Pressable
                             style={styles.modalSecondaryBtn}
                             onPress={() => {
                                 setLastMessageConfirmVisible(false);
@@ -2544,7 +2543,7 @@ export default function Chat() {
                             }}
                         >
                             <Text style={styles.modalSecondaryBtnText}>Send anyway</Text>
-                        </TouchableOpacity>
+                        </Pressable>
                     </View>
                 </View>
             </Modal>

@@ -12,7 +12,8 @@
 
 import { ChevronDown, Plus, X } from 'lucide-react-native';
 import React, { useState } from 'react';
-import { ActivityIndicator, Modal, Platform, Pressable, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Modal, Platform, StyleSheet, View } from 'react-native';
+import { Pressable } from './Pressable';
 import { TextInput } from './TextInput';
 import { Text } from './Text';
 import { supabase } from '../lib/supabase';
@@ -207,7 +208,8 @@ export function StatementAccountPicker({
                 <View style={styles.modalContainer}>
                     {/* Backdrop sits behind the card. Click here = close. */}
                     <Pressable
-                        style={StyleSheet.absoluteFill}
+                        // Function style opts out of the wrapper's default press dim (scrim, not a button).
+                        style={() => StyleSheet.absoluteFill}
                         onPress={() => setDropdownOpen(false)}
                         accessibilityLabel="Dismiss account picker"
                     />
@@ -273,7 +275,8 @@ export function StatementAccountPicker({
             >
                 <View style={styles.modalContainer}>
                     <Pressable
-                        style={StyleSheet.absoluteFill}
+                        // Function style opts out of the wrapper's default press dim (scrim, not a button).
+                        style={() => StyleSheet.absoluteFill}
                         onPress={() => setCreateOpen(false)}
                         accessibilityLabel="Dismiss new account form"
                     />

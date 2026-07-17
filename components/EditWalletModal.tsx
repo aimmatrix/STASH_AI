@@ -1,7 +1,8 @@
 import * as Haptics from 'expo-haptics';
 import { X } from 'lucide-react-native';
 import React, { useEffect, useRef, useState } from 'react';
-import { Animated, Keyboard, KeyboardAvoidingView, Modal, Pressable, StyleSheet, View } from 'react-native';
+import { Animated, Keyboard, KeyboardAvoidingView, Modal, StyleSheet, View } from 'react-native';
+import { Pressable } from './Pressable';
 import { TextInput } from './TextInput';
 import { Text } from './Text';
 import { formatMoney, type CurrencyCode } from '../constants/Currencies';
@@ -143,7 +144,7 @@ export function EditWalletModal({
                     style={styles.overlay}
                     behavior="padding"
                 >
-                    <Pressable style={styles.backdrop} onPress={onClose} />
+                    <Pressable style={() => styles.backdrop} /* no press-dim: this is a modal backdrop/scrim, dimming it on tap looks wrong */ onPress={onClose} />
 
                     <View style={styles.card}>
                         {/* Header */}

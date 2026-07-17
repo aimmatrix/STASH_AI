@@ -1,5 +1,6 @@
 import React from 'react';
-import { FlatList, StyleSheet, TouchableOpacity, View } from 'react-native';
+import { FlatList, StyleSheet, View } from 'react-native';
+import { Pressable } from './Pressable';
 import { Text } from './Text';
 
 // Dummy data for testing
@@ -15,7 +16,7 @@ export default function CompactTransactionList({ transactions = DUMMY_TRANSACTIO
         const isIncome = item.amount > 0;
 
         return (
-            <TouchableOpacity style={styles.row} activeOpacity={0.7}>
+            <Pressable style={styles.row}>
                 {/* Left Side: Date & Merchant */}
                 <View style={styles.leftCol}>
                     <Text style={styles.date}>{item.date}</Text>
@@ -35,7 +36,7 @@ export default function CompactTransactionList({ transactions = DUMMY_TRANSACTIO
                         {isIncome ? '+' : ''}£{Math.abs(item.amount).toFixed(2)}
                     </Text>
                 </View>
-            </TouchableOpacity>
+            </Pressable>
         );
     };
 
@@ -43,7 +44,7 @@ export default function CompactTransactionList({ transactions = DUMMY_TRANSACTIO
         <View style={styles.container}>
             <View style={styles.header}>
                 <Text style={styles.headerTitle}>Recent Activity</Text>
-                <TouchableOpacity><Text style={styles.seeAll}>See All</Text></TouchableOpacity>
+                <Pressable><Text style={styles.seeAll}>See All</Text></Pressable>
             </View>
 
             <FlatList

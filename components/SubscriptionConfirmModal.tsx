@@ -106,7 +106,7 @@ export function SubscriptionConfirmModal({
             animationType="fade"
             onRequestClose={onDismiss}
         >
-            <Pressable style={styles.overlay} onPress={onDismiss}>
+            <Pressable style={() => styles.overlay} /* no press-dim: this is a modal backdrop/scrim, dimming it on tap looks wrong */ onPress={onDismiss}>
                 <View style={styles.card} onStartShouldSetResponder={() => true}>
 
                     {/* ── Header ── */}

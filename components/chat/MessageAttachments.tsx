@@ -2,7 +2,8 @@
 // viewer) and file chips (tap → open). Images live in a PRIVATE bucket, so each
 // thumbnail resolves a short-lived signed URL (cached in lib/chatAttachments).
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, Image, Linking, Modal, Pressable, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Image, Linking, Modal, StyleSheet, View } from 'react-native';
+import { Pressable } from '../Pressable';
 import { FileText, X } from 'lucide-react-native';
 import { Text } from '../Text';
 import { C, RADIUS } from './chatTokens';

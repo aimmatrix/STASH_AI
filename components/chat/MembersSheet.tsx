@@ -1,7 +1,8 @@
 // Bottom sheet listing every member of a group goal — tapped from the header
 // avatar stack. Marks the creator (crown) and the caller ("You"), shows Pro
 // badges, and uses real profile photos when available (initials otherwise).
-import { Image, Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Image, Modal, ScrollView, StyleSheet, View } from 'react-native';
+import { Pressable } from '../Pressable';
 import { Crown, UserPlus, X } from 'lucide-react-native';
 import { Text } from '../Text';
 import { ProBadge } from '../ProBadge';
@@ -41,7 +42,7 @@ export function MembersSheet({
 }) {
     return (
         <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
-            <Pressable style={styles.backdrop} onPress={onClose} testID="members-sheet-backdrop">
+            <Pressable style={() => styles.backdrop} /* no press-dim: this is a modal backdrop/scrim, dimming it on tap looks wrong */ onPress={onClose} testID="members-sheet-backdrop">
                 {/* Inner press is swallowed so taps on the sheet don't dismiss it. */}
                 <Pressable style={styles.sheet} onPress={() => {}} testID="members-sheet">
                     <View style={styles.handle} />

@@ -1,11 +1,13 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useFocusEffect } from '@react-navigation/native';
 import { useLocalSearchParams } from 'expo-router';
-import { FileText, PartyPopper, RefreshCw } from 'lucide-react-native';
+import { ArrowLeft, FileText, PartyPopper, RefreshCw } from 'lucide-react-native';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { ScrollView, StyleSheet, View } from 'react-native';
+import { Pressable } from '../../components/Pressable';
 import { Text } from '../../components/Text';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { safeGoBack } from '../../lib/navigation';
 import AIAuditCarousel from '../../components/AIAuditCarousel';
 import { MerchantNudgeCard } from '../../components/MerchantNudgeCard';
 import { MonthlyAuditScan } from '../../components/animations/MonthlyAuditScan';
@@ -302,6 +304,9 @@ export default function AuditScreen() {
         <SafeAreaView style={styles.container} edges={['bottom']}>
             <ScrollView ref={scrollRef} contentContainerStyle={styles.content}>
                 <View style={styles.header}>
+                    <Pressable onPress={() => safeGoBack('/(tabs)')} hitSlop={12} accessibilityRole="button" accessibilityLabel="Go back">
+                        <ArrowLeft size={24} color="#FFFFFF" />
+                    </Pressable>
                     <FileText color="#10B981" size={24} />
                     <Text style={styles.headerTitle}>Strategic Audit</Text>
                     <Pressable

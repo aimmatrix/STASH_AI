@@ -1,12 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import {
-    AccessibilityInfo,
-    Animated,
-    DeviceEventEmitter,
-    Pressable,
-    StyleSheet,
-    View,
-} from 'react-native';
+import { AccessibilityInfo, Animated, DeviceEventEmitter, StyleSheet, View } from 'react-native';
+import { Pressable } from './Pressable';
 import {
     AlertCircle,
     CheckCircle2,

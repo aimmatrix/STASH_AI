@@ -1,7 +1,8 @@
 // Rich group-chat header: back, goal emoji, title + savings-progress subtitle,
 // and an overlapping member-avatar stack ("+N" overflow). A compact journal
 // button is preserved (it is the screen's existing secondary action).
-import { Image, Pressable, StyleSheet, View } from 'react-native';
+import { Image, StyleSheet, View } from 'react-native';
+import { Pressable } from '../Pressable';
 import { BookOpen, ChevronLeft } from 'lucide-react-native';
 import { Text } from '../Text';
 import { C } from './chatTokens';

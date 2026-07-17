@@ -20,7 +20,7 @@ import { parseMoneyInput } from '../lib/parseMoneyInput';
 import { currencyFractionDigits, formatMoneyAnyCurrency } from '../constants/Currencies';
 import { AlertTriangle, ArrowLeft, Bell, Calendar, CreditCard, Plus, Trash2, X } from 'lucide-react-native';
 import { useMemo, useState, useEffect, useCallback } from 'react';
-import { Alert, FlatList, Modal, Platform, RefreshControl, StyleSheet, Switch, View } from 'react-native';
+import { Alert, FlatList, KeyboardAvoidingView, Modal, Platform, RefreshControl, StyleSheet, Switch, View } from 'react-native';
 import { Pressable } from '../components/Pressable';
 import { formatBnplBadge } from '../lib/bnpl';
 import { supabase } from '../lib/supabase';
@@ -582,6 +582,10 @@ function ObligationEditorModal({
     return (
         <Modal visible={visible} animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
             <SafeAreaView style={styles.container} edges={['top']}>
+                <KeyboardAvoidingView
+                    behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+                    style={styles.keyboardView}
+                >
                 <View style={styles.header}>
                     <Pressable onPress={onClose} hitSlop={10} style={styles.iconBtn} accessibilityRole="button" accessibilityLabel="Close editor">
                         <X size={22} color={COLORS.text} />
@@ -730,6 +734,7 @@ function ObligationEditorModal({
                 >
                     <Text style={styles.saveBtnText}>{submitting ? 'Saving…' : (isEdit ? 'Save changes' : 'Create bill')}</Text>
                 </Pressable>
+                </KeyboardAvoidingView>
             </SafeAreaView>
         </Modal>
     );
@@ -834,6 +839,7 @@ const styles = StyleSheet.create({
         color: COLORS.textMuted, fontSize: 11, fontStyle: 'italic',
         marginTop: 4, marginBottom: 4,
     },
+    keyboardView: { flex: 1 },
     formBody: { paddingHorizontal: 16, paddingTop: 16, flex: 1 },
     label: { color: COLORS.text, fontSize: 14, fontWeight: '600', marginBottom: 6 },
     labelMt: { marginTop: 18 },

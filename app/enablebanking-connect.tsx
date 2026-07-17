@@ -7,7 +7,8 @@
 import { Stack, useRouter, type Href } from 'expo-router';
 import { ArrowLeft, Building2, Link as LinkIcon, Loader } from 'lucide-react-native';
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, Alert, FlatList, Pressable, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Alert, FlatList, StyleSheet, View } from 'react-native';
+import { Pressable } from '../components/Pressable';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Text } from '../components/Text';
 import { HOME_ROUTE, safeGoBack } from '../lib/navigation';

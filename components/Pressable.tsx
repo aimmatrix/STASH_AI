@@ -42,12 +42,22 @@ export const Pressable = forwardRef<View, PressableProps>(
         );
 
         const state: PressableStateCallbackType = { pressed, hovered: false };
-        const resolvedStyle = typeof style === 'function' ? style(state) : style;
+        // When the caller gives a plain (non-function) style, they haven't opted
+        // into their own pressed-aware styling — apply a subtle default dim so
+        // presses get visual feedback. Callers using the function form of
+        // `style` are assumed to handle `pressed` themselves; leave them alone.
+        const resolvedStyle =
+            typeof style === 'function'
+                ? style(state)
+                : pressed
+                    ? [style, { opacity: 0.7 }]
+                    : style;
         const resolvedChildren = typeof children === 'function' ? children(state) : children;
 
         return (
             <RNPressable
                 ref={ref}
+                unstable_pressDelay={65}
                 {...props}
                 accessibilityLabel={trA11y(accessibilityLabel)}
                 style={resolvedStyle}

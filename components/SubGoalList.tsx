@@ -1,6 +1,7 @@
 import { Crown, Plus } from 'lucide-react-native';
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, StyleSheet, View } from 'react-native';
+import { Pressable } from './Pressable';
 import { Text } from './Text';
 import { useProStatus } from '../context/ProStatusContext';
 import { useSubGoals } from '../hooks/useSubGoals';

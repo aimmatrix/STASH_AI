@@ -2,11 +2,12 @@
 import { Stack, useRouter } from 'expo-router';
 import { ArrowLeft, Banknote, Link2, Plus, Trash2 } from 'lucide-react-native';
 import { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, Alert, ScrollView, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Alert, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Pressable } from '../components/Pressable';
 import { Text } from '../components/Text';
 import { TextInput } from '../components/TextInput';
+import { safeGoBack } from '../lib/navigation';
 import { supabase } from '../lib/supabase';
 import { countryByValue, COUNTRIES, CURRENCY_LIST } from '../constants/Currencies';
 import { bankFieldsForCountry, validateBankFields, type SettleRail, type BankFieldKey } from '../lib/settleRails';
@@ -35,6 +36,13 @@ export default function PaymentMethodsScreen() {
     const load = useCallback(async () => {
         setLoading(true);
         try { setHandles(await listPaymentHandles()); } finally { setLoading(false); }
+    }, []);
+
+    // Pull-to-refresh reloads silently (no full-screen spinner swap mid-pull).
+    const [refreshing, setRefreshing] = useState(false);
+    const handleRefresh = useCallback(async () => {
+        setRefreshing(true);
+        try { setHandles(await listPaymentHandles()); } finally { setRefreshing(false); }
     }, []);
 
     useEffect(() => {
@@ -82,14 +90,20 @@ export default function PaymentMethodsScreen() {
         <SafeAreaView style={styles.container} edges={['top']}>
             <Stack.Screen options={{ headerShown: false }} />
             <View style={styles.header}>
-                <Pressable onPress={() => { if (router.canGoBack()) router.back(); else router.replace('/(tabs)/profile'); }}
+                <Pressable onPress={() => safeGoBack('/(tabs)/profile')}
                     hitSlop={12} accessibilityRole="button" accessibilityLabel="Back">
                     <ArrowLeft size={24} color={C.text} />
                 </Pressable>
                 <Text style={styles.headerTitle}>How people pay you</Text>
                 <View style={{ width: 24 }} />
             </View>
-            <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
+            <ScrollView
+                contentContainerStyle={styles.body}
+                keyboardShouldPersistTaps="handled"
+                refreshControl={
+                    <RefreshControl refreshing={refreshing} onRefresh={handleRefresh} tintColor={C.emerald} colors={[C.emerald]} />
+                }
+            >
                 <Text style={styles.intro}>Save the ways your friends can pay you back. We never move money — these just pre-fill the right app when someone settles a split bill.</Text>
                 {loading ? <ActivityIndicator color={C.emerald} style={{ marginTop: 24 }} /> : handles.map((h) => (
                     <View key={h.id} style={styles.savedRow}>

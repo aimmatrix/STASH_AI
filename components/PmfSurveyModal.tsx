@@ -79,7 +79,7 @@ export function PmfSurveyModal({ visible, onSubmit, onDismiss }: PmfSurveyModalP
         style={styles.flex}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       >
-        <Pressable style={styles.backdrop} onPress={handleDismiss}>
+        <Pressable style={() => styles.backdrop} /* no press-dim: this is a modal backdrop/scrim, dimming it on tap looks wrong */ onPress={handleDismiss}>
           {/* Inner pressable swallows taps so the sheet itself doesn't dismiss. */}
           <Pressable style={styles.sheet} onPress={() => {}}>
             <Text style={styles.title}>

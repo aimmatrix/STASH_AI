@@ -21,6 +21,7 @@ import { Pressable } from '../../components/Pressable';
 import { Text } from '../../components/Text';
 import * as Clipboard from 'expo-clipboard';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { safeGoBack } from '../../lib/navigation';
 import { confirmAction } from '../../lib/webConfirm';
 import { useSplitBills, useSplitBillClaims } from '../../hooks/useSplitBills';
 import {
@@ -530,10 +531,7 @@ export default function SplitBillDetailScreen() {
                     <>
                         <View style={styles.header}>
                             <Pressable
-                                onPress={() => {
-                                    if (router.canGoBack()) router.back();
-                                    else router.replace('/split-bill');
-                                }}
+                                onPress={() => safeGoBack('/split-bill')}
                                 hitSlop={12}
                                 accessibilityRole="button"
                                 accessibilityLabel="Back"
@@ -578,10 +576,7 @@ export default function SplitBillDetailScreen() {
             <Stack.Screen options={{ headerShown: false }} />
             <View style={styles.header}>
                 <Pressable
-                    onPress={() => {
-                        if (router.canGoBack()) router.back();
-                        else router.replace('/split-bill');
-                    }}
+                    onPress={() => safeGoBack('/split-bill')}
                     hitSlop={12}
                     accessibilityRole="button"
                     accessibilityLabel="Back"

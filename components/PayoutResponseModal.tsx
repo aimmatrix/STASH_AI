@@ -1,5 +1,6 @@
 import { useCallback, useState } from 'react';
-import { ActivityIndicator, Modal, Pressable, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Modal, StyleSheet, View } from 'react-native';
+import { Pressable } from './Pressable';
 import { Text } from './Text';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -49,7 +50,7 @@ export function PayoutResponseModal({
 
     return (
         <Modal visible={visible} transparent animationType="slide">
-            <Pressable style={styles.backdrop} onPress={() => !busy && onClose()}>
+            <Pressable style={() => styles.backdrop} /* no press-dim: this is a modal backdrop/scrim, dimming it on tap looks wrong */ onPress={() => !busy && onClose()}>
                 <Pressable
                     style={[styles.sheet, { paddingBottom: 24 + insets.bottom }]}
                     onPress={(e) => e.stopPropagation()}

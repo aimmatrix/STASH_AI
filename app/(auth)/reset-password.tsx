@@ -15,7 +15,8 @@
 
 import { useRouter } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Image, Keyboard, KeyboardAvoidingView, Linking, Platform, Pressable, StyleSheet, TouchableWithoutFeedback, View } from 'react-native';
+import { ActivityIndicator, Image, Keyboard, KeyboardAvoidingView, Linking, Platform, StyleSheet, TouchableWithoutFeedback, View } from 'react-native';
+import { Pressable } from '../../components/Pressable';
 import { TextInput } from '../../components/TextInput';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Text } from '../../components/Text';

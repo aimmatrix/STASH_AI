@@ -5,7 +5,8 @@
 // summary with the unlock date instead of the form.
 
 import React from 'react';
-import { Modal, Pressable, StyleSheet, View } from 'react-native';
+import { Modal, StyleSheet, View } from 'react-native';
+import { Pressable } from './Pressable';
 import { Text } from './Text';
 import { UsernameForm } from './UsernameGate';
 

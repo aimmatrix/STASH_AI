@@ -3,8 +3,8 @@ import * as Print from 'expo-print';
 import * as Sharing from 'expo-sharing';
 import { Download, X } from 'lucide-react-native';
 import { useState } from 'react';
-import { ActivityIndicator, Alert, Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
-import { Pressable as FabricPressable } from './Pressable';
+import { ActivityIndicator, Alert, Modal, ScrollView, StyleSheet, View } from 'react-native';
+import { Pressable, Pressable as FabricPressable } from './Pressable';
 import { Text } from './Text';
 import { CATEGORIES } from '../constants/Categories';
 import { useAuth } from '../context/AuthContext';
@@ -333,7 +333,7 @@ export function ExportModal({ visible, onClose, currencySymbol }: ExportModalPro
             animationType="slide"
             onRequestClose={onClose}
         >
-            <Pressable style={styles.overlay} onPress={onClose}>
+            <Pressable style={() => styles.overlay} /* no press-dim: this is a modal backdrop/scrim, dimming it on tap looks wrong */ onPress={onClose}>
                 <Pressable style={styles.sheet} onPress={() => {}}>
                     {/* Handle */}
                     <View style={styles.handle} />

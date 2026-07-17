@@ -2,7 +2,8 @@ import { router, useLocalSearchParams } from 'expo-router';
 import * as Haptics from 'expo-haptics';
 import { Check, CheckCheck, ChevronRight, MessageCircle, Phone } from 'lucide-react-native';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { FlatList, StyleSheet, TouchableOpacity, View } from 'react-native';
+import { FlatList, RefreshControl, StyleSheet, View } from 'react-native';
+import { Pressable } from '../../components/Pressable';
 import { Text } from '../../components/Text';
 import { useGoals } from '../../hooks/useGoals';
 import type { Goal } from '../../hooks/useGoals';
@@ -112,8 +113,7 @@ const CoachCard = memo(function CoachCard({
                 {hasUnread ? <View style={styles.coachUnreadDot} /> : null}
             </View>
             <View style={styles.coachActions}>
-                <TouchableOpacity
-                    activeOpacity={0.85}
+                <Pressable
                     onPress={onMessage}
                     accessibilityRole="button"
                     accessibilityLabel={translateUiString('Message your coach')}
@@ -121,9 +121,8 @@ const CoachCard = memo(function CoachCard({
                 >
                     <MessageCircle size={18} color="#0B1220" strokeWidth={2.5} />
                     <Text style={styles.coachBtnPrimaryText}>{translateUiString('Message')}</Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                    activeOpacity={0.85}
+                </Pressable>
+                <Pressable
                     onPress={onCall}
                     accessibilityRole="button"
                     accessibilityLabel={
@@ -142,7 +141,7 @@ const CoachCard = memo(function CoachCard({
                             </Text>
                         </View>
                     ) : null}
-                </TouchableOpacity>
+                </Pressable>
             </View>
         </View>
     );
@@ -154,8 +153,7 @@ const ToolsSection = memo(function ToolsSection({ onSimulator }: { onSimulator: 
     return (
         <>
             <Text style={styles.sectionLabel}>{translateUiString('TOOLS')}</Text>
-            <TouchableOpacity
-                activeOpacity={0.7}
+            <Pressable
                 onPress={onSimulator}
                 accessibilityRole="button"
                 accessibilityLabel={translateUiString('Open Time Travel Simulator')}
@@ -179,7 +177,7 @@ const ToolsSection = memo(function ToolsSection({ onSimulator }: { onSimulator: 
                     </View>
                     <ChevronRight size={18} color={COLORS.textMuted} />
                 </View>
-            </TouchableOpacity>
+            </Pressable>
         </>
     );
 });
@@ -214,8 +212,7 @@ const ChatRow = memo(function ChatRow({
                     {translateUiString('GROUP CHATS')}
                 </Text>
             )}
-            <TouchableOpacity
-                activeOpacity={0.7}
+            <Pressable
                 onPress={() => onPress(item)}
                 accessibilityRole="button"
                 accessibilityLabel={`${translateUiString('Open')} ${item.goal.name ?? translateUiString('group goal')} ${translateUiString('chat —')} ${translateUiString(STATUS_LABELS[status])}${
@@ -279,13 +276,13 @@ const ChatRow = memo(function ChatRow({
                     ) : null}
                     <ChevronRight size={18} color={COLORS.textMuted} />
                 </View>
-            </TouchableOpacity>
+            </Pressable>
         </View>
     );
 });
 
 export default function ChatList() {
-    const { goals, loading: goalsLoading } = useGoals();
+    const { goals, loading: goalsLoading, refetch: refetchGoals } = useGoals();
     const params = useLocalSearchParams<{ solonImpulse?: string; solonFlag?: string }>();
     const { user } = useAuth();
     const [paywallVisible, setPaywallVisible] = useState(false);
@@ -309,8 +306,19 @@ export default function ChatList() {
     );
 
     const sharedGoalIds = useMemo(() => sharedGoals.map((g) => g.id), [sharedGoals]);
-    const { assistants, groups, loading: previewsLoading, markOpenedLocal } = useChatPreviews(sharedGoalIds);
+    const { assistants, groups, loading: previewsLoading, refresh: refreshPreviews, markOpenedLocal } = useChatPreviews(sharedGoalIds);
     const { isTyping } = useChatListTyping(sharedGoalIds, user?.id ?? null);
+
+    // Pull-to-refresh reloads both the goal list and the chat previews.
+    const [refreshing, setRefreshing] = useState(false);
+    const handleRefresh = useCallback(async () => {
+        setRefreshing(true);
+        try {
+            await Promise.all([refetchGoals(), refreshPreviews()]);
+        } finally {
+            setRefreshing(false);
+        }
+    }, [refetchGoals, refreshPreviews]);
 
     // A proactive coach message lands as 'new_message' on either persona's
     // conversation row; surface it on the single coach card so the nudge isn't lost.
@@ -457,6 +465,9 @@ export default function ChatList() {
                 contentContainerStyle={styles.listContent}
                 ItemSeparatorComponent={() => <View style={styles.divider} />}
                 ListFooterComponent={listFooter}
+                refreshControl={
+                    <RefreshControl refreshing={refreshing} onRefresh={handleRefresh} tintColor="#10B981" colors={['#10B981']} />
+                }
             />
             <ProPaywallModal
                 visible={paywallVisible}

@@ -1,5 +1,6 @@
 import React from 'react';
-import { InputAccessoryView, Keyboard, Platform, Pressable, StyleSheet, View } from 'react-native';
+import { InputAccessoryView, Keyboard, Platform, StyleSheet, View } from 'react-native';
+import { Pressable } from './Pressable';
 import { Text } from './Text';
 
 interface KeyboardDoneBarProps {

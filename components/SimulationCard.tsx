@@ -1,5 +1,6 @@
 import React from 'react';
-import { StyleSheet, TouchableOpacity, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
+import { Pressable } from './Pressable';
 import { Text } from './Text';
 
 // These props match the JSON structure Atlas will return
@@ -25,9 +26,9 @@ export const SimulationCard = ({ is_affordable, impact_summary, suggested_action
             <Text style={styles.impactText}>{impact_summary}</Text>
 
             {/* The actionable button right inside the chat */}
-            <TouchableOpacity style={styles.actionButton} onPress={onActionPress}>
+            <Pressable style={styles.actionButton} onPress={onActionPress}>
                 <Text style={styles.actionText}>{suggested_action}</Text>
-            </TouchableOpacity>
+            </Pressable>
         </View>
     );
 };

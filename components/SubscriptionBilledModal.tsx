@@ -1,5 +1,6 @@
 import React, { useEffect, useRef } from 'react';
-import { Animated, Dimensions, Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Animated, Dimensions, Modal, ScrollView, StyleSheet, View } from 'react-native';
+import { Pressable } from './Pressable';
 import { Text } from './Text';
 import { BilledSubscription } from '../lib/subscriptionBilling';
 
@@ -63,7 +64,7 @@ export function SubscriptionBilledModal({
             onRequestClose={onDismiss}
         >
             <Animated.View style={[styles.overlay, { opacity: fadeAnim }]}>
-                <Pressable style={StyleSheet.absoluteFill} onPress={onDismiss} />
+                <Pressable style={() => StyleSheet.absoluteFill} /* no press-dim: this is a modal backdrop/scrim, dimming it on tap looks wrong */ onPress={onDismiss} />
 
                 <Animated.View
                     style={[styles.card, { transform: [{ translateY: slideAnim }] }]}

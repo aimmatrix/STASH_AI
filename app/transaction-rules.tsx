@@ -11,7 +11,8 @@ import { HOME_ROUTE, safeGoBack } from '../lib/navigation';
 import { ArrowLeft, Plus, Sparkles, Trash2, X } from 'lucide-react-native';
 import { useMemo, useState } from 'react';
 import { TidyUpSheet } from '../components/TidyUpSheet';
-import { Alert, FlatList, Modal, Pressable, RefreshControl, StyleSheet, Switch, View } from 'react-native';
+import { Alert, FlatList, KeyboardAvoidingView, Modal, Platform, RefreshControl, StyleSheet, Switch, View } from 'react-native';
+import { Pressable } from '../components/Pressable';
 import { TextInput } from '../components/TextInput';
 import { Text } from '../components/Text';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -313,6 +314,10 @@ function RuleEditorModal({ visible, form, categories, pots, submitting, onChange
     return (
         <Modal visible={visible} animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
             <SafeAreaView style={styles.container} edges={['top']}>
+                <KeyboardAvoidingView
+                    behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+                    style={styles.keyboardView}
+                >
                 <View style={styles.header}>
                     <Pressable onPress={onClose} hitSlop={10} style={styles.backBtn} accessibilityRole="button" accessibilityLabel="Close editor">
                         <X size={22} color={COLORS.text} />
@@ -434,6 +439,7 @@ function RuleEditorModal({ visible, form, categories, pots, submitting, onChange
                 >
                     <Text style={styles.saveBtnText}>{submitting ? 'Saving…' : (isEdit ? 'Save changes' : 'Create rule')}</Text>
                 </Pressable>
+                </KeyboardAvoidingView>
             </SafeAreaView>
         </Modal>
     );
@@ -485,6 +491,7 @@ const styles = StyleSheet.create({
         shadowColor: '#000', shadowOpacity: 0.3, shadowOffset: { width: 0, height: 4 }, shadowRadius: 8,
         elevation: 6,
     },
+    keyboardView: { flex: 1 },
     formBody: { paddingHorizontal: 16, paddingTop: 16, flex: 1 },
     label: { color: COLORS.text, fontSize: 14, fontWeight: '600', marginBottom: 6 },
     labelMt: { marginTop: 18 },

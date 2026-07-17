@@ -15,10 +15,12 @@
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { ArrowLeft, Plus, Trash2, Users } from 'lucide-react-native';
 import { useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Alert, Keyboard, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Switch, View } from 'react-native';
+import { ActivityIndicator, Alert, Keyboard, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Switch, View } from 'react-native';
+import { Pressable } from '../../../components/Pressable';
 import { TextInput } from '../../../components/TextInput';
 import { Text } from '../../../components/Text';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { safeGoBack } from '../../../lib/navigation';
 import { supabase } from '../../../lib/supabase';
 import { SplitBillParticipant } from '../../../lib/splitBill';
 import { parseMoneyInput } from '../../../lib/parseMoneyInput';
@@ -327,11 +329,7 @@ export default function EditSplitBillScreen() {
             <Stack.Screen options={{ headerShown: false }} />
             <View style={styles.header}>
                 <Pressable
-                    onPress={() => {
-                        if (router.canGoBack()) router.back();
-                        else if (id) router.replace(`/split-bill/${id}`);
-                        else router.replace('/split-bill');
-                    }}
+                    onPress={() => safeGoBack(id ? `/split-bill/${id}` : '/split-bill')}
                     hitSlop={12}
                     accessibilityRole="button"
                     accessibilityLabel="Back"

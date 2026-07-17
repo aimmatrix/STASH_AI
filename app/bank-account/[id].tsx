@@ -1,7 +1,8 @@
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
-import { ArrowLeft, MoreVertical } from 'lucide-react-native';
+import { ArrowLeft, MoreVertical, Receipt } from 'lucide-react-native';
 import { useCallback, useEffect, useState } from 'react';
-import { Alert, ActivityIndicator, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Alert, ActivityIndicator, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
+import { Pressable } from '../../components/Pressable';
 import { Text } from '../../components/Text';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { BankCardArt } from '../../components/BankCardArt';
@@ -95,6 +96,18 @@ export default function BankAccountDetailScreen() {
 
     useEffect(() => {
         void load();
+    }, [load]);
+
+    // Pull-to-refresh re-runs the same load (it only clears `loading`, never
+    // sets it, so the screen content stays put during the pull).
+    const [refreshing, setRefreshing] = useState(false);
+    const handleRefresh = useCallback(async () => {
+        setRefreshing(true);
+        try {
+            await load();
+        } finally {
+            setRefreshing(false);
+        }
     }, [load]);
 
     const updateColor = async (next: string | null) => {
@@ -193,7 +206,12 @@ export default function BankAccountDetailScreen() {
                 )}
             </View>
 
-            <ScrollView contentContainerStyle={styles.content}>
+            <ScrollView
+                contentContainerStyle={styles.content}
+                refreshControl={
+                    <RefreshControl refreshing={refreshing} onRefresh={handleRefresh} tintColor={COLORS.emerald} colors={[COLORS.emerald]} />
+                }
+            >
                 <BankCardArt
                     variant="debit"
                     customColor={account.card_color}
@@ -224,9 +242,15 @@ export default function BankAccountDetailScreen() {
                         ) : null}
                     </View>
                     {transactions.length === 0 ? (
-                        <Text style={styles.emptyText}>
-                            {account.is_manual ? 'No transactions yet' : 'No transactions synced yet'}
-                        </Text>
+                        <View style={styles.emptyState}>
+                            <Receipt size={40} color={COLORS.textMuted} />
+                            <Text style={styles.emptyTitle}>
+                                {account.is_manual ? 'No transactions yet' : 'No transactions synced yet'}
+                            </Text>
+                            <Text style={styles.emptyBody}>
+                                Transactions will appear here once there's activity
+                            </Text>
+                        </View>
                     ) : (
                         transactions.map((t, index) => {
                             const isNegative = t.amount < 0;
@@ -321,12 +345,9 @@ const styles = StyleSheet.create({
     },
     sectionTitle: { color: COLORS.text, fontSize: 15, fontWeight: '700', fontFamily: 'Inter_600SemiBold' },
     sectionSubtotal: { color: COLORS.textMuted, fontSize: 12, fontFamily: 'Inter_500Medium' },
-    emptyText: {
-        color: COLORS.textMuted,
-        fontSize: 13,
-        fontFamily: 'Inter_500Medium',
-        paddingVertical: 12,
-    },
+    emptyState: { alignItems: 'center', paddingVertical: 28, gap: 10, paddingHorizontal: 16 },
+    emptyTitle: { color: COLORS.text, fontSize: 15, fontWeight: '600', fontFamily: 'Inter_600SemiBold' },
+    emptyBody: { color: COLORS.textMuted, fontSize: 13, textAlign: 'center', lineHeight: 18, fontFamily: 'Inter_500Medium' },
     txnRow: {
         flexDirection: 'row',
         justifyContent: 'space-between',

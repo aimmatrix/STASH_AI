@@ -1,6 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import React, { useEffect, useRef, useState } from 'react';
-import { PanResponder, Pressable, StyleSheet, View } from 'react-native';
+import { PanResponder, StyleSheet, View } from 'react-native';
+import { Pressable } from './Pressable';
 import { Text } from './Text';
 import Animated, {
     FadeIn,
@@ -134,7 +135,7 @@ export function DashboardTutorial({ userId, onDone }: DashboardTutorialProps) {
     return (
         <Animated.View entering={FadeIn} exiting={FadeOut} style={styles.overlay}>
             {/* Backdrop tap skips */}
-            <Pressable style={StyleSheet.absoluteFill} onPress={dismiss}  accessibilityElementsHidden importantForAccessibility="no"/>
+            <Pressable style={() => StyleSheet.absoluteFill} /* no press-dim: this is a modal backdrop/scrim, dimming it on tap looks wrong */ onPress={dismiss}  accessibilityElementsHidden importantForAccessibility="no"/>
 
             <Animated.View
                 style={[styles.card, { paddingBottom: insets.bottom + 24 }]}

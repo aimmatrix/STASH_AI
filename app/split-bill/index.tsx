@@ -14,13 +14,15 @@ import {
     ScanLine,
     Users,
 } from 'lucide-react-native';
-import { ActivityIndicator, Alert, FlatList, Pressable, RefreshControl, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Alert, FlatList, RefreshControl, StyleSheet, View } from 'react-native';
+import { Pressable } from '../../components/Pressable';
 import { TextInput } from '../../components/TextInput';
 import { Text } from '../../components/Text';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useProStatus } from '../../context/ProStatusContext';
 import { useSplitBills } from '../../hooks/useSplitBills';
 import { formatSplitAmount, SplitBill } from '../../lib/splitBill';
+import { safeGoBack } from '../../lib/navigation';
 import { supabase } from '../../lib/supabase';
 import { useCallback, useEffect, useState } from 'react';
 
@@ -111,10 +113,7 @@ export default function SplitBillsListScreen() {
             <Stack.Screen options={{ headerShown: false }} />
             <View style={styles.header}>
                 <Pressable
-                    onPress={() => {
-                        if (router.canGoBack()) router.back();
-                        else router.replace('/');
-                    }}
+                    onPress={() => safeGoBack('/')}
                     hitSlop={12}
                     accessibilityRole="button"
                     accessibilityLabel="Back"

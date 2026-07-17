@@ -12,7 +12,8 @@
 import { useRouter } from 'expo-router';
 import { Calendar, ChevronRight, Plus } from 'lucide-react-native';
 import { memo, useMemo } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
+import { Pressable } from './Pressable';
 import { Text } from './Text';
 import { useObligations, daysUntil } from '../hooks/useObligations';
 

@@ -6,7 +6,8 @@
 // bills or open one to mark as paid.
 
 import React, { useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, StyleSheet, View } from 'react-native';
+import { Pressable } from './Pressable';
 import { Text } from './Text';
 import { useRouter } from 'expo-router';
 import { ChevronRight, Receipt } from 'lucide-react-native';

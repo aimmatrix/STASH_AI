@@ -12,7 +12,8 @@
 //                | 'inappropriate' | 'unauthenticated'
 
 import React, { useCallback, useState } from 'react';
-import { ActivityIndicator, Modal, Pressable, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Modal, StyleSheet, View } from 'react-native';
+import { Pressable } from './Pressable';
 import { TextInput } from './TextInput';
 import { Text } from './Text';
 import { useAuth } from '../context/AuthContext';

@@ -1,7 +1,8 @@
 import { Stack, useRouter, type Href } from 'expo-router';
 import { ArrowLeft, Check, CreditCard } from 'lucide-react-native';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Alert, Keyboard, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Alert, Keyboard, ScrollView, StyleSheet, View } from 'react-native';
+import { Pressable } from './Pressable';
 import { TextInput } from './TextInput';
 import { Text } from './Text';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -17,6 +18,7 @@ import {
     sanitizeCardColor,
     type ManualCardNetwork,
 } from '../lib/manualCreditCards';
+import { safeGoBack } from '../lib/navigation';
 import { supabase } from '../lib/supabase';
 import { BankCardArt } from './BankCardArt';
 import { CardColorPicker } from './CardColorPicker';
@@ -77,12 +79,8 @@ export function ManualCreditCardForm({ mode, cardId }: ManualCreditCardFormProps
     const isEdit = mode === 'edit';
 
     const goBack = useCallback(() => {
-        if (router.canGoBack()) {
-            router.back();
-        } else {
-            router.replace('/connected-accounts' as Href);
-        }
-    }, [router]);
+        safeGoBack('/connected-accounts' as Href);
+    }, []);
 
     const [loading, setLoading] = useState(true);
     const [saving, setSaving] = useState(false);

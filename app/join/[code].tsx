@@ -11,11 +11,14 @@
 //   /join-goal/<CODE>    (savings goal)
 
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
+import { ArrowLeft } from 'lucide-react-native';
 import { useEffect } from 'react';
 import { ActivityIndicator, StyleSheet, View } from 'react-native';
+import { Pressable } from '../../components/Pressable';
 import { Text } from '../../components/Text';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { routeForInvite } from '../../lib/inviteLinks';
+import { safeGoBack } from '../../lib/navigation';
 
 const C = {
     bg: '#111827', text: '#F9FAFB', muted: '#9CA3AF', emerald: '#10B981',
@@ -33,17 +36,37 @@ export default function UniversalJoinScreen() {
         router.replace(target as any);
     }, [code, k, router]);
 
+    // Malformed link with no code: an error + escape route, not a forever-spinner.
+    if (!code) {
+        return (
+            <SafeAreaView style={styles.container} edges={['top']}>
+                <Stack.Screen options={{ headerShown: false }} />
+                <View style={styles.body}>
+                    <Text style={styles.title}>Invite link is missing its code</Text>
+                    <Text style={styles.muted}>
+                        The link you followed doesn&apos;t include an invite code. Ask your friend to share it again.
+                    </Text>
+                    <Pressable
+                        onPress={() => safeGoBack()}
+                        style={styles.backBtn}
+                        accessibilityRole="button"
+                        accessibilityLabel="Go back"
+                    >
+                        <ArrowLeft size={18} color={C.bg} />
+                        <Text style={styles.backBtnText}>Go back</Text>
+                    </Pressable>
+                </View>
+            </SafeAreaView>
+        );
+    }
+
     return (
         <SafeAreaView style={styles.container} edges={['top']}>
             <Stack.Screen options={{ headerShown: false }} />
             <View style={styles.body}>
                 <ActivityIndicator color={C.emerald} size="large" />
                 <Text style={styles.title}>Opening invite…</Text>
-                {code ? (
-                    <Text style={styles.muted}>Code {String(code).toUpperCase()}</Text>
-                ) : (
-                    <Text style={styles.muted}>Missing invite code</Text>
-                )}
+                <Text style={styles.muted}>Code {String(code).toUpperCase()}</Text>
             </View>
         </SafeAreaView>
     );
@@ -51,7 +74,18 @@ export default function UniversalJoinScreen() {
 
 const styles = StyleSheet.create({
     container: { flex: 1, backgroundColor: C.bg },
-    body: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12 },
-    title: { color: C.text, fontSize: 17, fontWeight: '600' },
-    muted: { color: C.muted, fontSize: 13 },
+    body: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12, paddingHorizontal: 32 },
+    title: { color: C.text, fontSize: 17, fontWeight: '600', textAlign: 'center' },
+    muted: { color: C.muted, fontSize: 13, textAlign: 'center' },
+    backBtn: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 8,
+        backgroundColor: C.emerald,
+        paddingHorizontal: 20,
+        paddingVertical: 12,
+        borderRadius: 12,
+        marginTop: 8,
+    },
+    backBtnText: { color: C.bg, fontSize: 15, fontWeight: '700' },
 });

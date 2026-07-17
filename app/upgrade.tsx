@@ -1,9 +1,11 @@
 import React, { useState } from 'react';
-import { View, TouchableOpacity, StyleSheet, ActivityIndicator, Alert } from 'react-native';
+import { View, StyleSheet, ActivityIndicator, Alert } from 'react-native';
+import { Pressable } from '../components/Pressable';
 import { Text } from '../components/Text';
 import RevenueCatUI, { PAYWALL_RESULT } from 'react-native-purchases-ui';
 import Purchases, { PurchasesOffering } from 'react-native-purchases';
 import { useRouter } from 'expo-router';
+import { safeGoBack } from '@/lib/navigation';
 import { ensureStashProSync, getCurrentOffering, restorePurchases } from '@/lib/subscription';
 import { Analytics } from '@/lib/analytics';
 import { scheduleTrialEndingReminder } from '@/lib/notificationService';
@@ -37,8 +39,7 @@ export default function UpgradeScreen() {
   // the bare "Loading…" screen can never become a dead end.
   const leave = () => {
     setPaywallPending(false);
-    if (router.canGoBack()) router.back();
-    else router.replace('/(tabs)');
+    safeGoBack('/(tabs)');
   };
 
   // This is the ONLY surface that presents the RevenueCat-HOSTED paywall (the
@@ -150,7 +151,7 @@ export default function UpgradeScreen() {
       <ActivityIndicator size="large" color={ACCENT} accessibilityLabel="Loading upgrade options" />
       <Text style={styles.text}>{paywallPending ? 'Loading upgrade options…' : 'Upgrade unavailable'}</Text>
 
-      <TouchableOpacity
+      <Pressable
         onPress={handleRestore}
         disabled={restoring}
         style={styles.restore}
@@ -161,16 +162,16 @@ export default function UpgradeScreen() {
         <Text style={styles.restoreText}>
           {restoring ? 'Restoring…' : 'Restore purchases'}
         </Text>
-      </TouchableOpacity>
+      </Pressable>
 
-      <TouchableOpacity
+      <Pressable
         onPress={leave}
         style={styles.close}
         accessibilityRole="button"
         accessibilityLabel="Close upgrade screen"
       >
         <Text style={styles.closeText}>Close</Text>
-      </TouchableOpacity>
+      </Pressable>
     </View>
   );
 }

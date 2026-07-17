@@ -1,5 +1,6 @@
 import React from 'react';
-import { Animated, StyleSheet, TouchableOpacity, View } from 'react-native';
+import { Animated, StyleSheet, View } from 'react-native';
+import { Pressable } from './Pressable';
 import { Text } from './Text';
 
 interface ReviewTransactionsBtnProps {
@@ -32,12 +33,15 @@ export default function ReviewTransactionsBtn({ onPress, count }: ReviewTransact
 
     return (
         <Animated.View style={{ transform: [{ scale: scaleAnim }] }}>
-            <TouchableOpacity
-                activeOpacity={1}
+            <Pressable
                 onPress={onPress}
                 onPressIn={handlePressIn}
                 onPressOut={handlePressOut}
-                style={styles.button}
+                // Was activeOpacity={1} on TouchableOpacity: this button already has
+                // its own press feedback (the scale spring above), so it deliberately
+                // opts out of the wrapper's default opacity dim by using the
+                // function-style form, which always returns the same style.
+                style={() => styles.button}
             >
                 <View style={styles.leftContent}>
                     <Text style={styles.icon}>✨</Text>
@@ -47,7 +51,7 @@ export default function ReviewTransactionsBtn({ onPress, count }: ReviewTransact
                 <View style={styles.badge}>
                     <Text style={styles.badgeText}>{count}</Text>
                 </View>
-            </TouchableOpacity>
+            </Pressable>
         </Animated.View>
     );
 }

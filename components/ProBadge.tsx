@@ -21,7 +21,8 @@
 // inside a flexDirection:'row' container — never inside the <Text> itself.
 
 import React from 'react';
-import { Pressable, StyleProp, StyleSheet, View, ViewStyle } from 'react-native';
+import { StyleProp, StyleSheet, View, ViewStyle } from 'react-native';
+import { Pressable } from './Pressable';
 import { Text } from './Text';
 import { Crown } from 'lucide-react-native';
 import { useProStatus } from '../context/ProStatusContext';

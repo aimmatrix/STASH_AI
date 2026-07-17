@@ -1,7 +1,8 @@
 import BottomSheet, { BottomSheetScrollView, BottomSheetTextInput } from '@gorhom/bottom-sheet';
 import * as Haptics from 'expo-haptics';
 import { forwardRef, useImperativeHandle, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, Keyboard, Platform, Pressable, StyleSheet } from 'react-native';
+import { ActivityIndicator, Alert, Keyboard, Platform, StyleSheet } from 'react-native';
+import { Pressable } from './Pressable';
 import { Text } from './Text';
 import { useSubGoals } from '../hooks/useSubGoals';
 import { KeyboardDoneBar } from './KeyboardDoneBar';

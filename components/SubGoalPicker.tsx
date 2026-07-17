@@ -1,4 +1,5 @@
-import { ScrollView, StyleSheet, TouchableOpacity, View } from 'react-native';
+import { ScrollView, StyleSheet, View } from 'react-native';
+import { Pressable } from './Pressable';
 import { Text } from './Text';
 import type { SubGoal } from '../hooks/useSubGoals';
 
@@ -30,7 +31,7 @@ export function SubGoalPicker({ subGoals, value, onChange }: SubGoalPickerProps)
 
 function Chip({ label, selected, onPress }: { label: string; selected: boolean; onPress: () => void }) {
     return (
-        <TouchableOpacity
+        <Pressable
             accessibilityRole="button"
             onPress={onPress}
             style={[styles.chip, selected && styles.chipSelected]}
@@ -38,7 +39,7 @@ function Chip({ label, selected, onPress }: { label: string; selected: boolean; 
             <Text style={[styles.chipText, selected && styles.chipTextSelected]} numberOfLines={1}>
                 {label}
             </Text>
-        </TouchableOpacity>
+        </Pressable>
     );
 }
 

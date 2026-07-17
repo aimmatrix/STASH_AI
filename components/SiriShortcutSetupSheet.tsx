@@ -1,6 +1,7 @@
 import { Mic, X } from 'lucide-react-native';
 import React, { useState } from 'react';
-import { Modal, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Modal, Platform, ScrollView, StyleSheet, View } from 'react-native';
+import { Pressable } from './Pressable';
 import { Text } from './Text';
 
 type Shortcut = 'expense' | 'subscription';
@@ -36,7 +37,7 @@ export function SiriShortcutSetupSheet({ visible, onClose, initialShortcut = 'ex
     return (
         <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
             <View style={styles.backdrop}>
-                <Pressable style={styles.backdropPress} onPress={onClose} />
+                <Pressable style={() => styles.backdropPress} /* no press-dim: this is a modal backdrop/scrim, dimming it on tap looks wrong */ onPress={onClose} />
                 <View style={styles.sheet}>
                     <View style={styles.header}>
                         <View style={styles.headerIcon}>

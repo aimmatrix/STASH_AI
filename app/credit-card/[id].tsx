@@ -2,9 +2,10 @@
 
 import { LinearGradient } from 'expo-linear-gradient';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
-import { ArrowDown, ArrowLeft, ArrowUp, MoreVertical } from 'lucide-react-native';
+import { ArrowDown, ArrowLeft, ArrowUp, MoreVertical, Receipt } from 'lucide-react-native';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Alert, Dimensions, Image, Modal, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Alert, Dimensions, Image, Modal, Platform, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
+import { Pressable } from '../../components/Pressable';
 import { TextInput } from '../../components/TextInput';
 import { Text } from '../../components/Text';
 import { LineChart, PieChart } from 'react-native-chart-kit';
@@ -1016,7 +1017,13 @@ export default function CreditCardDetailScreen() {
 
                 <Text style={styles.activityHeader}>Recent Activity</Text>
                 {transactions.length === 0 ? (
-                    <Text style={styles.emptyTx}>No transactions yet.</Text>
+                    <View style={styles.emptyState}>
+                        <Receipt size={40} color={COLORS.textMuted} />
+                        <Text style={styles.emptyTitle}>No transactions yet.</Text>
+                        <Text style={styles.emptyBody}>
+                            Transactions will appear here once there's activity
+                        </Text>
+                    </View>
                 ) : (
                     transactions.map(txn => {
                         const title = txn.merchant?.trim() || txn.description?.trim() || 'Transaction';
@@ -1255,7 +1262,9 @@ const styles = StyleSheet.create({
         fontSize: 16,
         fontWeight: '600',
     },
-    emptyTx: { marginHorizontal: 16, color: COLORS.textMuted, fontSize: 14 },
+    emptyState: { alignItems: 'center', paddingVertical: 28, gap: 10, marginHorizontal: 16 },
+    emptyTitle: { color: COLORS.text, fontSize: 15, fontWeight: '600' },
+    emptyBody: { color: COLORS.textMuted, fontSize: 13, textAlign: 'center', lineHeight: 18 },
     txnRow: {
         flexDirection: 'row',
         justifyContent: 'space-between',

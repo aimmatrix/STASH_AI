@@ -24,9 +24,11 @@
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, StyleSheet, View } from 'react-native';
+import { Pressable } from '../components/Pressable';
 import { Text } from '../components/Text';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BankConnectError, syncBankConnections } from '../lib/banking/trueLayer';
+import { safeGoBack } from '../lib/navigation';
 import { supabase } from '../lib/supabase';
 
 type Phase = 'processing' | 'done';
@@ -40,7 +42,15 @@ export default function TrueLayerCallbackScreen() {
     }>();
     const insets = useSafeAreaInsets();
     const [phase, setPhase] = useState<Phase>('processing');
+    // If the async callback hangs (network stall, edge fn timeout), reveal a
+    // Cancel escape after 15s so the user isn't stuck on a spinner forever.
+    const [showCancel, setShowCancel] = useState(false);
     const ran = useRef(false);
+
+    useEffect(() => {
+        const t = setTimeout(() => setShowCancel(true), 15000);
+        return () => clearTimeout(t);
+    }, []);
 
     useEffect(() => {
         if (ran.current) return;
@@ -121,6 +131,16 @@ export default function TrueLayerCallbackScreen() {
             <Text style={styles.sub}>
                 Stay on this screen for a moment. You will be redirected automatically.
             </Text>
+            {showCancel ? (
+                <Pressable
+                    onPress={() => safeGoBack('/connected-accounts')}
+                    style={styles.cancelBtn}
+                    accessibilityRole="button"
+                    accessibilityLabel="Cancel"
+                >
+                    <Text style={styles.cancelText}>Cancel</Text>
+                </Pressable>
+            ) : null}
         </View>
     );
 }
@@ -144,5 +164,18 @@ const styles = StyleSheet.create({
         fontSize: 14,
         textAlign: 'center',
         maxWidth: 320,
+    },
+    cancelBtn: {
+        marginTop: 8,
+        paddingHorizontal: 24,
+        paddingVertical: 12,
+        borderRadius: 12,
+        borderWidth: 1,
+        borderColor: '#374151',
+    },
+    cancelText: {
+        color: '#9CA3AF',
+        fontSize: 15,
+        fontWeight: '600',
     },
 });

@@ -1,7 +1,8 @@
 import BottomSheet, { BottomSheetScrollView } from '@gorhom/bottom-sheet';
 import { Check, Square } from 'lucide-react-native';
 import { forwardRef, useCallback, useEffect, useState } from 'react';
-import { Alert, Pressable, StyleSheet, View } from 'react-native';
+import { Alert, StyleSheet, View } from 'react-native';
+import { Pressable } from './Pressable';
 import { Text } from './Text';
 import { WITHDRAWAL_REASONS } from '../lib/withdrawalReasons';
 import { MathWithdrawChallenge } from './MathWithdrawChallenge';

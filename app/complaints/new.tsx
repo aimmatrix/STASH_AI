@@ -19,6 +19,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  KeyboardAvoidingView,
   Linking,
   Platform,
   ScrollView,
@@ -265,6 +266,10 @@ export default function NewComplaintScreen() {
         }}
       />
 
+      <KeyboardAvoidingView
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        style={styles.keyboardView}
+      >
       {step === 'describe' && (
         <ScrollView
           style={styles.scroll}
@@ -522,11 +527,13 @@ export default function NewComplaintScreen() {
           </Text>
         </ScrollView>
       )}
+      </KeyboardAvoidingView>
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
+  keyboardView: { flex: 1 },
   container: {
     flex: 1,
     backgroundColor: '#0D1117',

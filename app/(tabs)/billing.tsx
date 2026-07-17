@@ -1,12 +1,14 @@
 import { useFocusEffect } from '@react-navigation/native';
-import { CalendarDays, CreditCard, Sparkles, TrendingDown, Wallet } from 'lucide-react-native';
+import { ArrowLeft, CalendarDays, CreditCard, Sparkles, TrendingDown, Wallet } from 'lucide-react-native';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, ScrollView, StyleSheet, View } from 'react-native';
+import { Pressable } from '../../components/Pressable';
 import { Text } from '../../components/Text';
 import { Calendar } from 'react-native-calendars';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { formatMoney, type CurrencyCode } from '../../constants/Currencies';
 import { useCurrency } from '../../context/CurrencyContext';
+import { safeGoBack } from '../../lib/navigation';
 import { Subscription } from '../../lib/subscriptionDetector';
 import { subscribeToSubscriptionChanges } from '../../lib/subscriptionEvents';
 import { supabase } from '../../lib/supabase';
@@ -40,6 +42,7 @@ export default function BillingCalendar() {
     const [monthlyIncome, setMonthlyIncome] = useState(0);
     const [selectedDate, setSelectedDate] = useState<string | null>(toDateString(new Date()));
     const [currentMonth, setCurrentMonth] = useState(new Date());
+    const [loading, setLoading] = useState(true);
 
     const weeklyAllowance = useMemo(() => monthlyIncome / 4.33, [monthlyIncome]);
 
@@ -98,7 +101,7 @@ export default function BillingCalendar() {
 
     useFocusEffect(
         useCallback(() => {
-            loadData();
+            loadData().finally(() => setLoading(false));
         }, [loadData])
     );
 
@@ -270,12 +273,25 @@ export default function BillingCalendar() {
     const totalSubsForDate = dayDetail?.subscriptions.reduce((sum, s) => sum + Number(s.amount), 0) || 0;
     const totalWindfallsForDate = dayDetail?.windfalls.reduce((sum, w) => sum + w.amount, 0) || 0;
 
+    if (loading) {
+        return (
+            <SafeAreaView style={styles.container} edges={['bottom']}>
+                <View style={styles.fullBleed}>
+                    <ActivityIndicator color="#10B981" size="large" />
+                </View>
+            </SafeAreaView>
+        );
+    }
+
     return (
         <SafeAreaView style={styles.container} edges={['bottom']}>
             <ScrollView style={{ flex: 1 }}>
                 <View style={styles.content}>
                     {/* Header */}
                     <View style={styles.header}>
+                        <Pressable onPress={() => safeGoBack('/(tabs)')} hitSlop={12} accessibilityRole="button" accessibilityLabel="Go back">
+                            <ArrowLeft size={24} color="#FFFFFF" />
+                        </Pressable>
                         <CalendarDays size={22} color="#10B981" />
                         <Text style={styles.headerTitle}>Billing Calendar</Text>
                     </View>
@@ -494,6 +510,11 @@ const styles = StyleSheet.create({
     container: {
         flex: 1,
         backgroundColor: '#111827',
+    },
+    fullBleed: {
+        flex: 1,
+        alignItems: 'center',
+        justifyContent: 'center',
     },
     content: {
         padding: 20,

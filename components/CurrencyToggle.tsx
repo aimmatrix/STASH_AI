@@ -1,7 +1,8 @@
 
 import * as Haptics from 'expo-haptics';
 import React from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
+import { Pressable } from './Pressable';
 import { Text } from './Text';
 import { CurrencyCode } from '../constants/Currencies';
 import { useCurrency } from '../context/CurrencyContext';

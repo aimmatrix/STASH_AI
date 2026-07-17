@@ -6,7 +6,8 @@
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { ArrowLeft, Building2, Plus, Trash2, Users } from 'lucide-react-native';
 import { useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Alert, Keyboard, KeyboardAvoidingView, Platform, Pressable, ScrollView, Share, StyleSheet, Switch, View } from 'react-native';
+import { ActivityIndicator, Alert, Keyboard, KeyboardAvoidingView, Platform, ScrollView, Share, StyleSheet, Switch, View } from 'react-native';
+import { Pressable } from '../../components/Pressable';
 import { TextInput } from '../../components/TextInput';
 import { Text } from '../../components/Text';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -16,6 +17,7 @@ import { useEdgeFunctionError } from '../../hooks/useEdgeFunctionError';
 import { buildShareMessage } from '../../lib/inviteLinks';
 import { createSplitBill, type SplitBillDirection } from '../../lib/splitBill';
 import { parseMoneyInput } from '../../lib/parseMoneyInput';
+import { safeGoBack } from '../../lib/navigation';
 import { supabase } from '../../lib/supabase';
 import { FriendPicker } from '../../components/FriendPicker';
 import { invokeAuthedFunction } from '../../lib/functionAuth';
@@ -352,10 +354,7 @@ export default function CreateSplitBillScreen() {
             <Stack.Screen options={{ headerShown: false }} />
             <View style={styles.header}>
                 <Pressable
-                    onPress={() => {
-                        if (router.canGoBack()) router.back();
-                        else router.replace('/split-bill');
-                    }}
+                    onPress={() => safeGoBack('/split-bill')}
                     hitSlop={12}
                     accessibilityRole="button"
                     accessibilityLabel="Back"

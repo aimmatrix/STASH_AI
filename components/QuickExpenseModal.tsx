@@ -245,7 +245,7 @@ export function QuickExpenseModal({ visible, onClose }: QuickExpenseModalProps) 
             statusBarTranslucent
             onRequestClose={handleClose}
         >
-            <Pressable style={styles.backdrop} onPress={handleClose} />
+            <Pressable style={() => styles.backdrop} /* no press-dim: this is a modal backdrop/scrim, dimming it on tap looks wrong */ onPress={handleClose} />
 
             <KeyboardAvoidingView
                 behavior={Platform.OS === 'ios' ? 'padding' : 'height'}

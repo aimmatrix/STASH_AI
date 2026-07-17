@@ -1,7 +1,8 @@
 import * as Haptics from 'expo-haptics';
 import { Crown, Sparkles, X } from 'lucide-react-native';
 import React, { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Animated, Modal, Pressable, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Animated, Modal, StyleSheet, View } from 'react-native';
+import { Pressable } from './Pressable';
 import { Text } from './Text';
 import { useAuth } from '../context/AuthContext';
 import { useWaitlist } from '../hooks/useWaitlist';
@@ -126,7 +127,7 @@ export function ProWaitlistModal({ visible, onClose, feature }: ProWaitlistModal
             onRequestClose={onClose}
         >
             <Animated.View style={[styles.overlay, { opacity: fadeAnim }]}>
-                <Pressable style={styles.backdrop} onPress={onClose}  accessibilityElementsHidden importantForAccessibility="no"/>
+                <Pressable style={() => styles.backdrop} /* no press-dim: this is a modal backdrop/scrim, dimming it on tap looks wrong */ onPress={onClose}  accessibilityElementsHidden importantForAccessibility="no"/>
 
                 <Animated.View style={[
                     styles.card,

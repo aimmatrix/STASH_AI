@@ -2,7 +2,8 @@ import { BlurView } from 'expo-blur';
 import * as Haptics from 'expo-haptics';
 import { Lock } from 'lucide-react-native';
 import React, { useState } from 'react';
-import { Modal, Pressable, StyleSheet, View } from 'react-native';
+import { Modal, StyleSheet, View } from 'react-native';
+import { Pressable } from '../Pressable';
 import { Text } from '../Text';
 import { Achievement } from '../../hooks/useAchievements';
 
@@ -69,7 +70,7 @@ export const BadgeGrid: React.FC<BadgeGridProps> = ({ achievements }) => {
                 animationType="fade"
                 onRequestClose={() => setSelectedBadge(null)}
             >
-                <Pressable style={styles.modalOverlay} onPress={() => setSelectedBadge(null)}>
+                <Pressable style={() => styles.modalOverlay} /* no press-dim: this is a modal backdrop/scrim, dimming it on tap looks wrong */ onPress={() => setSelectedBadge(null)}>
                     <BlurView intensity={20} tint="dark" style={StyleSheet.absoluteFill} />
                     <Pressable style={styles.modalContent} onPress={(e) => e.stopPropagation()}>
                         <View style={styles.modalHeader}>

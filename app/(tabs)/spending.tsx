@@ -1,9 +1,10 @@
 import BottomSheet, { BottomSheetModalProvider, BottomSheetScrollView, BottomSheetTextInput } from '@gorhom/bottom-sheet';
 import * as Haptics from 'expo-haptics';
 import * as LocalAuthentication from 'expo-local-authentication';
-import { Lock, Minus, Plus, Trash2 } from 'lucide-react-native';
+import { ArrowLeft, Lock, Minus, Plus, Trash2 } from 'lucide-react-native';
 import { memo, useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, FlatList, Keyboard, Platform, Pressable, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Alert, FlatList, Keyboard, Platform, RefreshControl, StyleSheet, View } from 'react-native';
+import { Pressable } from '../../components/Pressable';
 import { TextInput } from '../../components/TextInput';
 import { Text } from '../../components/Text';
 // NOTE (bug-244): no nested GestureHandlerRootView — see app/(tabs)/index.tsx.
@@ -21,6 +22,7 @@ import { confirmAction } from '../../lib/webConfirm';
 import { canCreatePot, FREE_LIMITS } from '../../lib/subscription';
 import { supabase } from '../../lib/supabase';
 import { moveMoneyToPot, returnPotFundsToWallet, withdrawFromPot } from '../../lib/wallet';
+import { safeGoBack } from '../../lib/navigation';
 
 const INPUT_ACCESSORY_ID = 'spendingInputs';
 
@@ -156,10 +158,10 @@ export default function SpendingScreen() {
 
     // ...
 
-    const fetchPots = useCallback(async () => {
+    const fetchPots = useCallback(async (opts?: { silent?: boolean }) => {
         if (!user) return;
 
-        setLoading(true);
+        if (!opts?.silent) setLoading(true);
 
         try {
             // Pots screen lists savings only. Debt pots live on the Dashboard
@@ -178,12 +180,21 @@ export default function SpendingScreen() {
         } catch (err) {
             if (__DEV__) console.error('fetchPots error:', err);
         } finally {
-            setLoading(false);
+            if (!opts?.silent) setLoading(false);
         }
     }, [user]);
 
     useEffect(() => {
         fetchPots();
+    }, [fetchPots]);
+
+    // Pull-to-refresh uses a `silent` fetch so it doesn't flip `loading` (which
+    // would swap the whole screen for <SpendingSkeleton /> mid-pull).
+    const [refreshing, setRefreshing] = useState(false);
+    const handleRefresh = useCallback(async () => {
+        setRefreshing(true);
+        await fetchPots({ silent: true });
+        setRefreshing(false);
     }, [fetchPots]);
 
     const [paywallVisible, setPaywallVisible] = useState(false);
@@ -543,13 +554,21 @@ export default function SpendingScreen() {
                     initialNumToRender={6}
                     maxToRenderPerBatch={6}
                     windowSize={11}
+                    refreshControl={
+                        <RefreshControl refreshing={refreshing} onRefresh={handleRefresh} tintColor="#10B981" colors={['#10B981']} />
+                    }
                     ListHeaderComponent={
                         <View style={styles.header}>
-                            <View>
-                                <Text style={styles.headerTitle}>Pots</Text>
-                                <Text style={styles.headerSubtitle}>
-                                    {formatMoney(totalLocked, currencyCode)} locked away
-                                </Text>
+                            <View style={styles.headerRow}>
+                                <Pressable onPress={() => safeGoBack('/(tabs)')} hitSlop={12} accessibilityRole="button" accessibilityLabel="Go back">
+                                    <ArrowLeft size={24} color="#FFFFFF" />
+                                </Pressable>
+                                <View>
+                                    <Text style={styles.headerTitle}>Pots</Text>
+                                    <Text style={styles.headerSubtitle}>
+                                        {formatMoney(totalLocked, currencyCode)} locked away
+                                    </Text>
+                                </View>
                             </View>
                         </View>
                     }
@@ -706,6 +725,11 @@ const styles = StyleSheet.create({
     },
     header: {
         marginBottom: 32,
+    },
+    headerRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 12,
     },
     headerTitle: {
         fontSize: 32,

@@ -3,7 +3,8 @@
 // Files live in the PRIVATE goal-journal-attachments bucket, so each resolves a
 // short-lived signed URL (cached in lib/journalAttachments).
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, Image, Linking, Modal, Pressable, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Image, Linking, Modal, StyleSheet, View } from 'react-native';
+import { Pressable } from '../Pressable';
 import { FileText, X } from 'lucide-react-native';
 import { Text } from '../Text';
 import { getSignedJournalUrl, type JournalAttachment } from '../../lib/journalAttachments';

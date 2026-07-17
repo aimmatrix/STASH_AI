@@ -1,5 +1,6 @@
 import { PhoneOff, Sparkles } from 'lucide-react-native';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
+import { Pressable } from '../Pressable';
 import Animated, { FadeIn } from 'react-native-reanimated';
 import { Text } from '../Text';
 import { translateUiString } from '../../lib/i18n/translationStore';
