@@ -167,43 +167,71 @@ export async function checkAndProcessPayday(): Promise<PaydayResult> {
         const totalAmount = amount * missed.length;
         const newNextPayday = finalNextPayday;
 
-        // 2. Prepare Balance Update
-        const { data: currentProfile } = await supabase
-            .from('profiles')
-            .select('manual_wallet_balance, wallet_balance')
-            .eq('id', user.id)
-            .single();
-
-        const currentWallet = Number(currentProfile?.manual_wallet_balance) || Number(currentProfile?.wallet_balance) || 0;
-        const newBalance = currentWallet + totalAmount;
-
-        // 3. ATOMIC UPDATE first: balance + timestamp + next_payday
-        // Must happen BEFORE inserting the transaction so that when the realtime
-        // subscription fires fetchData(), the profile already has the new balance.
-        const { error: updateError } = await supabase
+        // 2. CLAIM this payday with a compare-and-swap BEFORE crediting a penny.
+        // Two concurrent runs (a second device, or a fast relaunch) both read
+        // the same pre-claim next_payday / last_income_processed_at above. We
+        // advance the payday bookkeeping columns predicated on those PRIOR
+        // values, so only the first run whose predicate still matches wins the
+        // UPDATE; the loser gets zero rows back and aborts with NO credit and NO
+        // transaction inserts. This replaces the old read-newBalance-then-write
+        // absolute update, whose lost-update race let the second run's absolute
+        // write clobber the first run's credit while both inserted income rows.
+        //
+        // next_payday is stored as a local 'YYYY-MM-DD' string (audit F10): the
+        // local-calendar toDateString(), NOT toISOString(), which would shift a
+        // local-midnight Date to the previous day in every UTC+ timezone.
+        let claimQuery = supabase
             .from('profiles')
             .update({
-                manual_wallet_balance: newBalance,
-                wallet_balance: newBalance, // Sync legacy column
                 last_income_processed_at: now.toISOString(),
-                // Local calendar date, NOT toISOString(): serializing a local-
-                // midnight Date through UTC shifts it to the previous day for
-                // every UTC+ timezone (UK BST), silently moving payday
-                // (audit F10). Readers take the leading YYYY-MM-DD as a local
-                // day (utils/payCycle.ts parseDateOnly), so store exactly that.
                 next_payday: toDateString(newNextPayday),
             })
-            .eq('id', user.id);
+            .eq('id', user.id)
+            .eq('next_payday', String(profile.next_payday));
 
-        if (updateError) {
-            if (__DEV__) console.error('[PaydayTrigger] Atomic update failed:', updateError);
-            return { status: 'error', message: updateError.message };
+        // last_income_processed_at may be null (first-ever payday) — PostgREST
+        // needs .is() for null and .eq() otherwise.
+        claimQuery = profile.last_income_processed_at
+            ? claimQuery.eq('last_income_processed_at', profile.last_income_processed_at)
+            : claimQuery.is('last_income_processed_at', null);
+
+        const { data: claimedRows, error: claimError } = await claimQuery.select('id');
+
+        if (claimError) {
+            if (__DEV__) console.error('[PaydayTrigger] Claim update failed:', claimError);
+            return { status: 'error', message: claimError.message };
+        }
+
+        if (!claimedRows || claimedRows.length === 0) {
+            // Another run advanced next_payday between our read and this write —
+            // it already claimed (or is claiming) this payday. Abort cleanly.
+            return { status: 'already_processed' };
+        }
+
+        // 3. Credit the wallet with an atomic DELTA (never an absolute write) so
+        // a concurrent wallet mutation (round-up sweep, quick expense) can't be
+        // clobbered. Runs only AFTER we've won the claim, so it fires exactly
+        // once per payday.
+        const { error: creditError } = await supabase.rpc('adjust_wallet_balance', {
+            p_user_id: user.id,
+            p_delta: totalAmount,
+        });
+
+        if (creditError) {
+            if (__DEV__) console.error('[PaydayTrigger] Wallet credit failed; releasing claim:', creditError);
+            // Release the claim so a later run can retry from a clean state.
+            await supabase
+                .from('profiles')
+                .update({
+                    last_income_processed_at: profile.last_income_processed_at,
+                    next_payday: profile.next_payday,
+                })
+                .eq('id', user.id);
+            return { status: 'error', message: creditError.message };
         }
 
         // 4. Insert one income transaction PER missed cycle, dated at that
-        // cycle's payday, AFTER balance is committed. The realtime subscription
-        // in useDashboardData will call fetchData() on INSERT, and by this
-        // point the updated profile balance is already persisted.
+        // cycle's payday, AFTER the balance is credited.
         const cycleWord = stepDays === 7 ? 'Weekly' : stepDays === 14 ? 'Bi-weekly' : 'Monthly';
         const description = missed.length > 1 ? `${cycleWord} Income - Payday (catch-up ${missed.length}x)` : `${cycleWord} Income - Payday`;
         const { error: txError } = await supabase
@@ -223,12 +251,16 @@ export async function checkAndProcessPayday(): Promise<PaydayResult> {
 
         if (txError) {
             if (__DEV__) console.error('[PaydayTrigger] Transaction insert error:', txError);
-            // Rollback: revert balance since the audit record failed to persist
+            // Roll back: reverse the credit with the opposite delta AND release
+            // the claim, so the wallet and bookkeeping return to their pre-run
+            // state and a later run can retry.
+            await supabase.rpc('adjust_wallet_balance', {
+                p_user_id: user.id,
+                p_delta: -totalAmount,
+            });
             await supabase
                 .from('profiles')
                 .update({
-                    manual_wallet_balance: currentWallet,
-                    wallet_balance: currentWallet,
                     last_income_processed_at: profile.last_income_processed_at,
                     next_payday: profile.next_payday,
                 })

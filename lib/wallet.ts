@@ -255,11 +255,25 @@ export async function withdrawFromPot(
         // what's available, and updates both the pot and wallet columns
         // in a single transaction. actual_amount reflects the true
         // (clamped) amount moved, used for the audit log below.
-        const { data: rpcData, error: rpcError } = await supabase.rpc('withdraw_from_pot', {
+        // Server-side lock enforcement (migration 20260718000000): the 4-arg
+        // RPC rejects locked pots unless p_force is passed — the client-side
+        // pre-check above is UX only; this is the real gate. Until that
+        // migration is applied, prod only has the 3-arg signature and a named
+        // p_force would fail schema-cache resolution — fall back to the legacy
+        // call so withdrawals keep working either side of the migration.
+        let { data: rpcData, error: rpcError } = await supabase.rpc('withdraw_from_pot', {
             p_user_id: userId,
             p_pot_id: potId,
             p_amount: amount,
+            p_force: !!opts?.force,
         });
+        if (rpcError && (rpcError.code === 'PGRST202' || /p_force|schema cache/i.test(rpcError.message || ''))) {
+            ({ data: rpcData, error: rpcError } = await supabase.rpc('withdraw_from_pot', {
+                p_user_id: userId,
+                p_pot_id: potId,
+                p_amount: amount,
+            }));
+        }
 
         if (rpcError) {
             const msg = rpcError.message || '';
@@ -268,6 +282,9 @@ export async function withdrawFromPot(
             }
             if (msg.includes('Pot not found')) {
                 return { success: false, error: 'Pot not found' };
+            }
+            if (msg.includes('pot_locked')) {
+                return { success: false, locked: true };
             }
             return { success: false, error: `Withdrawal failed: ${msg}` };
         }

@@ -1,10 +1,13 @@
 // hooks/useGroupTyping.ts
 // Lightweight typing presence for a single goal chat.
-// Uses ONE global Supabase Realtime broadcast channel ('group-chat-typing')
-// for the whole app — every peer subscribes to the same channel and the
-// `goal_id` lives inside the payload. This avoids the per-goal channel
-// sharing collision where the chat-list hook and the in-chat hook both
-// subscribe to `goal-typing-<id>` and one unmount tears the other down.
+// Scoped to a per-goal Supabase Realtime broadcast channel
+// (`group-chat-typing:<goalId>`) so unrelated goals never receive each
+// other's typing broadcasts. `useChatListTyping` subscribes to the SAME
+// per-goal channel naming (one channel per visible goal) rather than one
+// shared global channel — that's what originally avoided the "chat-list hook
+// and in-chat hook both subscribe to the same name and one unmount tears the
+// other down" collision; scoping by goal id keeps that guarantee while also
+// stopping every open chat from broadcasting to every other goal's peers.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { supabase } from '../lib/supabase';
 
@@ -30,8 +33,12 @@ interface ActiveEntry {
 
 const TYPING_TTL_MS = 4000;
 const PING_INTERVAL_MS = 1800;
-const TYPING_CHANNEL = 'group-chat-typing';
+const TYPING_CHANNEL_PREFIX = 'group-chat-typing';
 const TYPING_EVENT = 'typing';
+
+function typingChannelName(goalId: string): string {
+    return `${TYPING_CHANNEL_PREFIX}:${goalId}`;
+}
 
 export function useGroupTyping(
     goalId: string | null | undefined,
@@ -66,13 +73,12 @@ export function useGroupTyping(
     useEffect(() => {
         if (!goalId) return;
         const channel = supabase
-            .channel(TYPING_CHANNEL, { config: { broadcast: { self: false } } })
+            .channel(typingChannelName(goalId), { config: { broadcast: { self: false } } })
             .on('broadcast', { event: TYPING_EVENT }, (payload: any) => {
                 const entry = (payload?.payload ?? null) as TypingEntry | null;
                 if (!entry || !entry.user_id) return;
-                // Filter to the goal we're rendering. Sender includes goal_id;
-                // older clients without it broadcast on the legacy per-goal
-                // channel, but we accept those too if they reach us here.
+                // Channel is already scoped to this goal — this is belt-and-braces
+                // in case a stray payload without a matching goal_id ever lands here.
                 if (entry.goal_id && entry.goal_id !== goalId) return;
                 if (myUserId && entry.user_id === myUserId) return;
                 const incomingName = entry.name && String(entry.name).trim() ? String(entry.name).trim() : null;
@@ -123,7 +129,9 @@ export function useGroupTyping(
     return { typers, ping, isAnyoneTyping: typers.length > 0 };
 }
 
-// Exported so the chat-list hook can use the SAME channel/event names.
-export const __TYPING_CHANNEL__ = TYPING_CHANNEL;
+// Exported so the chat-list hook can subscribe to the SAME per-goal channel
+// naming + event name (one channel per visible goal, not one shared global one).
+export const __TYPING_CHANNEL_PREFIX__ = TYPING_CHANNEL_PREFIX;
+export const __typingChannelName__ = typingChannelName;
 export const __TYPING_EVENT__ = TYPING_EVENT;
 export const __TYPING_TTL_MS__ = TYPING_TTL_MS;

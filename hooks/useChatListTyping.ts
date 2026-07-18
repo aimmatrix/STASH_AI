@@ -1,26 +1,21 @@
 // hooks/useChatListTyping.ts
-// Subscribes to the SAME global typing broadcast channel as `useGroupTyping`
-// and tracks which goal IDs have any non-self typers right now. Uses ONE
-// channel for the whole chat list (not one-per-goal) so we never collide with
-// the in-chat hook's subscription.
-import { useEffect, useMemo, useRef, useState } from 'react';
+// Subscribes to the SAME per-goal typing broadcast channels as `useGroupTyping`
+// (one channel per visible goal — `group-chat-typing:<goalId>`) and tracks
+// which goal IDs have any non-self typers right now. Channels are
+// added/removed as `goalIds` changes; the dependency is a stable joined key
+// (not the array reference) so an unrelated re-render doesn't tear down and
+// re-subscribe every channel.
+import { useEffect, useMemo, useState } from 'react';
 import { supabase } from '../lib/supabase';
 import {
-    __TYPING_CHANNEL__,
     __TYPING_EVENT__,
     __TYPING_TTL_MS__,
+    __typingChannelName__,
 } from './useGroupTyping';
 
 export function useChatListTyping(goalIds: string[], myUserId: string | null | undefined) {
     const [typingByGoal, setTypingByGoal] = useState<Record<string, number>>({});
-    const goalIdsRef = useRef<Set<string>>(new Set(goalIds));
-
-    // Keep the latest goalIds available to the broadcast handler without
-    // re-subscribing on every list change — re-subscribing causes the same
-    // channel-collision symptoms we're trying to avoid.
-    useEffect(() => {
-        goalIdsRef.current = new Set(goalIds);
-    }, [goalIds]);
+    const goalIdsKey = goalIds.join(',');
 
     // Prune
     useEffect(() => {
@@ -40,21 +35,25 @@ export function useChatListTyping(goalIds: string[], myUserId: string | null | u
     }, []);
 
     useEffect(() => {
-        const channel = supabase
-            .channel(__TYPING_CHANNEL__, { config: { broadcast: { self: false } } })
-            .on('broadcast', { event: __TYPING_EVENT__ }, (payload: any) => {
-                const entry = payload?.payload as { user_id?: string; goal_id?: string | null; at?: number } | null;
-                if (!entry?.user_id || !entry.goal_id) return;
-                if (myUserId && entry.user_id === myUserId) return;
-                if (!goalIdsRef.current.has(entry.goal_id)) return;
-                setTypingByGoal((prev) => ({ ...prev, [entry.goal_id as string]: Date.now() }));
-            })
-            .subscribe();
+        const ids = goalIdsKey ? goalIdsKey.split(',') : [];
+        const channels = ids.map((goalId) =>
+            supabase
+                .channel(__typingChannelName__(goalId), { config: { broadcast: { self: false } } })
+                .on('broadcast', { event: __TYPING_EVENT__ }, (payload: any) => {
+                    const entry = payload?.payload as { user_id?: string; goal_id?: string | null; at?: number } | null;
+                    if (!entry?.user_id) return;
+                    if (myUserId && entry.user_id === myUserId) return;
+                    // Belt-and-braces: channel is already scoped to `goalId`.
+                    if (entry.goal_id && entry.goal_id !== goalId) return;
+                    setTypingByGoal((prev) => ({ ...prev, [goalId]: Date.now() }));
+                })
+                .subscribe()
+        );
 
         return () => {
-            supabase.removeChannel(channel);
+            channels.forEach((ch) => supabase.removeChannel(ch));
         };
-    }, [myUserId]);
+    }, [goalIdsKey, myUserId]);
 
     const result = useMemo(() => ({
         isTyping: (goalId: string) => Boolean(typingByGoal[goalId]),

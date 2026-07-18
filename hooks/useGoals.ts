@@ -290,7 +290,11 @@ export function useGoals() {
             let goalAmount = Math.round(amount * 100) / 100;
             let exchangeRate = 1;
 
-            if (goal.is_shared && sourceCurrency !== goalCurrency) {
+            // M2: convert entry→goal currency whenever they differ, shared OR
+            // personal. Personal goals whose currency_code differs from the
+            // (later-changed) profile currency previously added the raw typed
+            // number straight onto current_amount — silently mixing currencies.
+            if (sourceCurrency !== goalCurrency) {
                 const converted = await convertAmount(amount, sourceCurrency, goalCurrency);
                 if (!converted) {
                     return alertFailure(`We couldn't fetch the ${sourceCurrency} → ${goalCurrency} exchange rate. Try again in a moment.`);
@@ -324,7 +328,10 @@ export function useGoals() {
             } else if (goal.user_id === user.id) {
                 const { data, error: rpcError } = await supabase.rpc('add_personal_goal_savings', {
                     p_goal_id: goal.id,
-                    p_amount: amount,
+                    // M2: the RPC increments current_amount by p_amount, so it
+                    // must be the GOAL-currency amount (goalAmount), not the raw
+                    // entry-currency figure.
+                    p_amount: goalAmount,
                 });
 
                 if (rpcError || !data?.success) {
@@ -335,6 +342,23 @@ export function useGoals() {
                 newTotal = Number(data?.new_total) || newTotal;
             } else {
                 return alertFailure('You do not have access to add savings to that goal.');
+            }
+
+            // M1: move the REAL spendable wallet. The mirror transactions row
+            // below is audit-only (category 'Goal' → excluded from spend), so it
+            // never moves manual_wallet_balance on its own — pot transfers debit
+            // the wallet directly and goals must too, or the money is counted in
+            // both the wallet and the goal. Debit the SOURCE amount the user
+            // typed (their profile currency), via the atomic delta RPC.
+            // NON-FATAL (bug-164): the contribution RPC is the source of truth;
+            // a failed debit logs + warns but never retries the whole action.
+            // Order: contribution RPC → wallet adjust → mirror insert.
+            const { error: walletError } = await supabase.rpc('adjust_wallet_balance', {
+                p_user_id: user.id,
+                p_delta: -Math.abs(amount),
+            });
+            if (walletError) {
+                console.error('Error debiting wallet after goal save (contribution already saved):', walletError);
             }
 
             const { error: transactionError } = await supabase
@@ -354,6 +378,9 @@ export function useGoals() {
                 // would double-count the contribution — same rule as saveToGoal
                 // (useGoalWithdrawals). The wallet mirror is best-effort.
                 console.error('Error creating goal transaction (contribution already saved):', transactionError);
+            }
+
+            if (transactionError || walletError) {
                 Alert.alert(
                     translateUiString('Saved to goal'),
                     translateUiString('The money was added to your goal, but the wallet entry could not be logged.'),
@@ -422,10 +449,15 @@ export function useGoals() {
             if (!user) return false;
 
             // First, reset all goals to not be top goal
-            await supabase
+            const { error: resetError } = await supabase
                 .from('goals')
                 .update({ is_top_goal: false })
                 .eq('user_id', user.id);
+
+            if (resetError) {
+                console.error('Error resetting top goal:', resetError);
+                return false;
+            }
 
             // Then set the selected goal as top goal
             const { error } = await supabase
@@ -436,6 +468,7 @@ export function useGoals() {
 
             if (error) {
                 console.error('Error setting top goal:', error);
+                await fetchGoals(true);
                 return false;
             }
 

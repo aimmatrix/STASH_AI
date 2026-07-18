@@ -49,6 +49,18 @@ jest.mock('expo-router', () => ({
     useRouter: () => ({ back: jest.fn() }),
 }));
 
+// The screen gates read-receipt marking on useIsFocused()/useFocusEffect;
+// rendering outside a NavigationContainer makes the real hooks throw, so stub
+// them as permanently focused.
+jest.mock('@react-navigation/native', () => ({
+    ...jest.requireActual('@react-navigation/native'),
+    useIsFocused: () => true,
+    useFocusEffect: (callback: () => void | (() => void)) => {
+        const React = jest.requireActual('react');
+        React.useEffect(() => callback(), [callback]);
+    },
+}));
+
 // ---------- lucide-react-native ----------
 // Mirror every icon the screen imports — leaving one out makes the
 // css-interop wrapper crash with "Cannot read properties of undefined

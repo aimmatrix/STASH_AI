@@ -54,8 +54,12 @@ function makeRow(over: Partial<ChatMessage> = {}): ChatMessage {
     };
 }
 
-function mockInsertOnce(impl: () => Promise<{ error: { message: string } | null }>) {
-    fromMock.mockImplementationOnce(() => ({ insert: jest.fn(impl) }));
+function mockInsertOnce(impl: () => Promise<{ data?: ChatMessage | null; error: { message: string } | null }>) {
+    // send() chains .insert().select().single() so the persisted row can be
+    // swapped in without waiting on the realtime INSERT event.
+    fromMock.mockImplementationOnce(() => ({
+        insert: jest.fn(() => ({ select: jest.fn(() => ({ single: jest.fn(impl) })) })),
+    }));
 }
 
 beforeEach(() => {
@@ -94,11 +98,12 @@ describe('useGoalChat', () => {
 
         // Hold the insert promise open so we can observe state between
         // the optimistic prepend and the network resolution.
-        let resolveInsert: (v: { error: null }) => void = () => undefined;
-        const insertPromise = new Promise<{ error: null }>((resolve) => {
+        const persisted = makeRow({ id: 'm-persisted', body: 'hello there', created_at: '2026-05-16T10:05:00.000Z' });
+        let resolveInsert: (v: { data: ChatMessage; error: null }) => void = () => undefined;
+        const insertPromise = new Promise<{ data: ChatMessage; error: null }>((resolve) => {
             resolveInsert = resolve;
         });
-        mockInsertOnce(() => insertPromise as Promise<{ error: null }>);
+        mockInsertOnce(() => insertPromise as Promise<{ data: ChatMessage; error: null }>);
 
         const { result } = renderHook(() => useGoalChat('g-1'));
         await waitFor(() => expect(result.current.loading).toBe(false));
@@ -118,14 +123,51 @@ describe('useGoalChat', () => {
 
         // Now resolve the insert and let the hook finalize.
         await act(async () => {
-            resolveInsert({ error: null });
+            resolveInsert({ data: persisted, error: null });
             await sendPromise;
         });
 
-        expect(result.current.messages).toEqual([]);   // optimistic removed; canonical row will arrive via realtime
+        // Optimistic row swapped for the persisted row returned by
+        // .select().single() — no longer waits on the realtime event.
+        expect(result.current.messages).toEqual([persisted]);
         expect(result.current.error).toBeNull();
         expect(result.current.sending).toBe(false);
         expect(fromMock).toHaveBeenCalledWith('goal_chat_messages');
+    });
+
+    it('send() dedupes when the realtime copy landed before the insert resolved', async () => {
+        rpcMock.mockResolvedValueOnce({ data: { messages: [], capped: false }, error: null });
+
+        const persisted = makeRow({ id: 'm-persisted', body: 'hi', created_at: '2026-05-16T10:05:00.000Z' });
+        let resolveInsert: (v: { data: ChatMessage; error: null }) => void = () => undefined;
+        const insertPromise = new Promise<{ data: ChatMessage; error: null }>((resolve) => {
+            resolveInsert = resolve;
+        });
+        mockInsertOnce(() => insertPromise as Promise<{ data: ChatMessage; error: null }>);
+
+        const { result } = renderHook(() => useGoalChat('g-1'));
+        await waitFor(() => expect(result.current.loading).toBe(false));
+
+        let sendPromise: Promise<void> = Promise.resolve();
+        act(() => {
+            sendPromise = result.current.send('hi');
+        });
+
+        // Simulate the realtime INSERT arriving first: grab the postgres_changes
+        // handler registered on the channel and feed it the persisted row.
+        const channel = channelFactory.mock.results[0]?.value;
+        const insertHandler = channel.on.mock.calls.find(
+            (c: unknown[]) => (c[1] as { event?: string })?.event === 'INSERT',
+        )?.[2];
+        act(() => { insertHandler?.({ new: persisted }); });
+
+        await act(async () => {
+            resolveInsert({ data: persisted, error: null });
+            await sendPromise;
+        });
+
+        // Exactly one copy — no optimistic leftover, no duplicate.
+        expect(result.current.messages).toEqual([persisted]);
     });
 
     it('send() error path removes the pending row AND surfaces error', async () => {

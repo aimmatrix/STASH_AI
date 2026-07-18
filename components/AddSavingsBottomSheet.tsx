@@ -7,6 +7,7 @@ import { Text } from './Text';
 import { formatMoney, type CurrencyCode } from '../constants/Currencies';
 import { GoalReachedCelebration } from './animations/GoalReachedCelebration';
 import { Goal } from '../hooks/useGoals';
+import { translateUiString } from '../lib/i18n/translationStore';
 import { parseMoneyInput } from '../lib/parseMoneyInput';
 import { KeyboardDoneBar } from './KeyboardDoneBar';
 
@@ -151,7 +152,7 @@ export const AddSavingsBottomSheet = forwardRef<AddSavingsBottomSheetRef, AddSav
                                         <Text style={styles.prefix}>{currencySymbol}</Text>
                                         <BottomSheetTextInput
                                             style={[styles.input, styles.inputWithPrefixField]}
-                                            placeholder="0.00"
+                                            placeholder={translateUiString("0.00")}
                                             placeholderTextColor="#666666"
                                             value={amount}
                                             onChangeText={setAmount}

@@ -8,6 +8,7 @@ import { useCallback, useEffect, useState } from 'react';
 import {
     ActivityIndicator,
     Alert,
+    Modal,
     Platform,
     SafeAreaView,
     ScrollView,
@@ -18,6 +19,7 @@ import {
 import { Pressable } from '../components/Pressable';
 import { TextInput } from '../components/TextInput';
 import { Text } from '../components/Text';
+import { MathWithdrawChallenge } from '../components/MathWithdrawChallenge';
 import { useCurrency } from '../context/CurrencyContext';
 import { useAuth } from '../context/AuthContext';
 import { Analytics } from '../lib/analytics';
@@ -198,6 +200,11 @@ export default function AutoSaveScreen() {
         }
     };
 
+    // Second gate before an early unlock: a math challenge (same friction the
+    // pot-withdraw flow already uses) between the confirm alert and actually
+    // removing the lock. `mathChallengePot` drives the modal below.
+    const [mathChallengePot, setMathChallengePot] = useState<{ id: string; name: string } | null>(null);
+
     const handleUnlock = async (potId: string, potName: string) => {
         Alert.alert(
             translateUiString('Remove lock?'),
@@ -207,18 +214,28 @@ export default function AutoSaveScreen() {
                 {
                     text: translateUiString('Remove lock'),
                     style: 'destructive',
-                    onPress: async () => {
-                        try {
-                            await unlockPot(potId);
-                            Analytics.potUnlocked();
-                            await fetchPots();
-                        } catch {
-                            Alert.alert(translateUiString('Error'), translateUiString('Failed to save. Please try again.'));
-                        }
-                    },
+                    onPress: () => setMathChallengePot({ id: potId, name: potName }),
                 },
             ],
         );
+    };
+
+    const handleUnlockMathVerified = async () => {
+        const pot = mathChallengePot;
+        setMathChallengePot(null);
+        if (!pot) return;
+        try {
+            await unlockPot(pot.id);
+            Analytics.potUnlocked();
+            await fetchPots();
+        } catch {
+            Alert.alert(translateUiString('Error'), translateUiString('Failed to save. Please try again.'));
+        }
+    };
+
+    const handleUnlockMathLockedOut = () => {
+        setMathChallengePot(null);
+        Alert.alert(translateUiString('Unlock cancelled'), translateUiString('Too many incorrect answers.'));
     };
 
     // ── Helpers ───────────────────────────────────────────────────────────────
@@ -545,11 +562,66 @@ export default function AutoSaveScreen() {
                     }}
                 />
             )}
+
+            {/* Math challenge gate before an early pot unlock */}
+            <Modal
+                visible={!!mathChallengePot}
+                transparent
+                animationType="fade"
+                onRequestClose={() => setMathChallengePot(null)}
+            >
+                <View style={styles.mathBackdrop}>
+                    <View style={styles.mathCard}>
+                        {mathChallengePot ? (
+                            <MathWithdrawChallenge
+                                onVerified={handleUnlockMathVerified}
+                                onLockedOut={handleUnlockMathLockedOut}
+                            />
+                        ) : null}
+                        <Pressable
+                            onPress={() => setMathChallengePot(null)}
+                            style={styles.mathCancelBtn}
+                            accessibilityRole="button"
+                            accessibilityLabel="Cancel unlock"
+                        >
+                            <Text style={styles.mathCancelText}>{translateUiString('Cancel')}</Text>
+                        </Pressable>
+                    </View>
+                </View>
+            </Modal>
         </SafeAreaView>
     );
 }
 
 const styles = StyleSheet.create({
+    mathBackdrop: {
+        flex: 1,
+        backgroundColor: 'rgba(0,0,0,0.7)',
+        alignItems: 'center',
+        justifyContent: 'center',
+        paddingHorizontal: 20,
+    },
+    mathCard: {
+        width: '100%',
+        backgroundColor: '#1F2937',
+        borderRadius: 16,
+        padding: 20,
+        gap: 12,
+    },
+    mathCancelBtn: {
+        paddingVertical: 14,
+        borderRadius: 10,
+        borderWidth: 1,
+        borderColor: '#333333',
+        alignItems: 'center',
+        marginTop: 4,
+    },
+    mathCancelText: {
+        fontSize: 16,
+        color: '#FFFFFF',
+        fontWeight: '600',
+        fontFamily: 'Inter_600SemiBold',
+    },
     safe: {
         flex: 1,
         backgroundColor: '#111827',

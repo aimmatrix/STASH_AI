@@ -1,6 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Haptics from 'expo-haptics';
 import { useLocalSearchParams, useRouter } from 'expo-router';
+import { ChevronLeft } from 'lucide-react-native';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, StyleSheet, View } from 'react-native';
 import { Pressable } from '../../components/Pressable';
@@ -61,6 +62,34 @@ export default function JoinGoalScreen() {
         return unsub;
     }, [subscribe]);
 
+    // Extracted so the inline Retry button (transient/network failures) can
+    // re-run the exact same fetch without duplicating the RPC + branching logic.
+    const loadPreview = useCallback(async (upperCode: string) => {
+        try {
+            const { data } = await supabase.rpc('get_goal_preview_by_code', {
+                p_invite_code: upperCode,
+            });
+            // The RPC returns 'not_found' for a code with no match; 'invalid_code'
+            // was the originally-assumed shape. Accept both so a real miss lands
+            // on the "Code Not Found" screen instead of the generic error dead-end.
+            if (!data || data.error === 'invalid_code' || data.error === 'not_found') {
+                setState('invalid_code');
+                return;
+            }
+            if (data.error) {
+                setState('error');
+                return;
+            }
+            setPreview(data as GoalPreview);
+            setGoalEmoji(data.emoji || '🎯');
+            setGoalName(data.name || '');
+            setGoalId(data.goal_id || '');
+            setState('preview');
+        } catch {
+            setState('error');
+        }
+    }, []);
+
     // FIX (BUG-26-3a): fetch the goal PREVIEW first. Do NOT auto-join. The
     // user confirms by tapping the "Join Goal" button below — this matches
     // the behaviour of every other share-invite surface (Notion, Figma,
@@ -78,31 +107,34 @@ export default function JoinGoalScreen() {
 
         if (!user) return; // redirect to login; preview loads after auth
 
-        const loadPreview = async () => {
-            try {
-                const { data } = await supabase.rpc('get_goal_preview_by_code', {
-                    p_invite_code: upperCode,
-                });
-                if (!data || data.error === 'invalid_code') {
-                    setState('invalid_code');
-                    return;
-                }
-                if (data.error) {
-                    setState('error');
-                    return;
-                }
-                setPreview(data as GoalPreview);
-                setGoalEmoji(data.emoji || '🎯');
-                setGoalName(data.name || '');
-                setGoalId(data.goal_id || '');
-                setState('preview');
-            } catch {
-                setState('error');
-            }
-        };
+        loadPreview(upperCode);
+    }, [user, code, loadPreview]);
 
-        loadPreview();
-    }, [user, code]);
+    // Inline Retry for transient/network failures (NOT a definitive rejection
+    // like invalid_code/own_goal/free_tier — those have their own dead-end screens).
+    const handleRetry = useCallback(() => {
+        if (!code) return;
+        setState('loading');
+        loadPreview(code.toUpperCase());
+    }, [code, loadPreview]);
+
+    // "Not now" / decline: clear the pending invite so the Goals tab doesn't
+    // instantly reopen the same invite on next launch.
+    const handleDecline = useCallback(() => {
+        AsyncStorage.removeItem(PENDING_INVITE_KEY).catch(() => {});
+        router.replace('/(tabs)/goals');
+    }, [router]);
+
+    // Generic "leave this screen" for states with no other exit (loading spinner,
+    // dead-end error screens). Does NOT clear the pending invite — this is not a
+    // decline, just an escape hatch so the user is never trapped.
+    const handleBack = useCallback(() => {
+        if (router.canGoBack()) {
+            router.back();
+        } else {
+            router.replace('/(tabs)/goals');
+        }
+    }, [router]);
 
     // Invoked when the user taps "Join Goal" on the preview screen.
     const handleJoin = useCallback(async () => {
@@ -189,6 +221,14 @@ export default function JoinGoalScreen() {
     if (state === 'loading') {
         return (
             <SafeAreaView style={styles.container}>
+                <Pressable
+                    style={styles.backBtn}
+                    onPress={handleBack}
+                    accessibilityRole="button"
+                    accessibilityLabel="Go back"
+                >
+                    <ChevronLeft size={22} color="#F9FAFB" />
+                </Pressable>
                 <ActivityIndicator size="large" color="#10B981" />
                 <Text style={styles.loadingText}>Opening invite…</Text>
             </SafeAreaView>
@@ -244,7 +284,7 @@ export default function JoinGoalScreen() {
                 </Pressable>
                 <Pressable
                     style={styles.secondaryBtn}
-                    onPress={() => router.replace('/(tabs)/goals')}
+                    onPress={handleDecline}
                     disabled={state === 'joining'}
                     accessible
                     accessibilityRole="button"
@@ -290,6 +330,14 @@ export default function JoinGoalScreen() {
     if (state === 'invalid_code') {
         return (
             <SafeAreaView style={styles.container}>
+                <Pressable
+                    style={styles.backBtn}
+                    onPress={handleBack}
+                    accessibilityRole="button"
+                    accessibilityLabel="Go back"
+                >
+                    <ChevronLeft size={22} color="#F9FAFB" />
+                </Pressable>
                 <Text style={styles.bigEmoji}>❓</Text>
                 <Text style={styles.title}>Code Not Found</Text>
                 <Text style={styles.subtitle}>
@@ -340,13 +388,24 @@ export default function JoinGoalScreen() {
 
     return (
         <SafeAreaView style={styles.container}>
+            <Pressable
+                style={styles.backBtn}
+                onPress={handleBack}
+                accessibilityRole="button"
+                accessibilityLabel="Go back"
+            >
+                <ChevronLeft size={22} color="#F9FAFB" />
+            </Pressable>
             <Text style={styles.bigEmoji}>😔</Text>
             <Text style={styles.title}>Something Went Wrong</Text>
             <Text style={styles.subtitle}>
                 We couldn't process this invite. Please try again or enter the code manually in the Goals screen.
             </Text>
-            <Pressable style={styles.primaryBtn} onPress={goToGoals}>
-                <Text style={styles.primaryBtnText}>Go to Goals</Text>
+            <Pressable style={styles.primaryBtn} onPress={handleRetry}>
+                <Text style={styles.primaryBtnText}>Retry</Text>
+            </Pressable>
+            <Pressable style={styles.secondaryBtn} onPress={goToGoals}>
+                <Text style={styles.secondaryBtnText}>Go to Goals</Text>
             </Pressable>
         </SafeAreaView>
     );
@@ -366,6 +425,15 @@ const styles = StyleSheet.create({
         color: '#888888',
         fontFamily: 'Inter_400Regular',
         marginTop: 16,
+    },
+    backBtn: {
+        position: 'absolute',
+        top: 16,
+        left: 16,
+        width: 40,
+        height: 40,
+        alignItems: 'center',
+        justifyContent: 'center',
     },
     bigEmoji: {
         fontSize: 80,

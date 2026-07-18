@@ -4,11 +4,13 @@
  * Unit tests for checkAndProcessPayday().
  * Supabase and notification service are fully mocked — no real DB or push calls.
  *
- * The function makes these DB calls in order:
- *  1. from('profiles').select(…).eq(…).single()   → profile settings
- *  2. from('profiles').select(…).eq(…).single()   → current wallet balance
- *  3. from('profiles').update(…).eq(…)            → atomic write of new balance + next_payday
- *  4. from('transactions').insert(…)               → income transaction audit record
+ * The function makes these DB calls in order (M3 — claim-then-credit):
+ *  1. from('profiles').select(…).eq(…).single()                    → profile settings
+ *  2. from('profiles').update({last_income_processed_at,next_payday})
+ *       .eq('id').eq('next_payday', prev)[.is/.eq('last_income_processed_at', prev)]
+ *       .select('id')                                              → CAS claim (0 rows = lost race)
+ *  3. rpc('adjust_wallet_balance', {p_user_id, p_delta:+total})     → atomic DELTA credit
+ *  4. from('transactions').insert(…)                               → income transaction audit rows
  */
 
 jest.mock('expo-calendar', () => ({
@@ -23,6 +25,7 @@ import { checkAndProcessPayday, computeMissedPaydays } from '../lib/paydayTrigge
 jest.mock('../lib/supabase', () => ({
   supabase: {
     from: jest.fn(),
+    rpc: jest.fn(),
     auth: { getUser: jest.fn() },
   },
 }));
@@ -37,6 +40,7 @@ jest.mock('../lib/notificationService', () => ({
 const { supabase } = require('../lib/supabase') as {
   supabase: {
     from: jest.MockedFunction<any>;
+    rpc: jest.MockedFunction<any>;
     auth: { getUser: jest.MockedFunction<any> };
   };
 };
@@ -60,50 +64,60 @@ function makeProfileSelectChain(data: any, error: any = null) {
   };
 }
 
-/** Chain: .update().eq() → resolves to { error } */
-function makeProfileUpdateChain(captureRef: { value: any } | null = null, error: any = null) {
+/**
+ * CAS-claim chain: .update(data).eq('id').eq('next_payday')[.is/.eq('last_income_processed_at')].select('id')
+ * `.eq`/`.is` are chainable and terminal `.select` resolves to { data, error }.
+ * `claimed=false` simulates the lost race (zero rows back).
+ */
+function makeClaimChain(captureRef: { value: any } | null = null, { claimed = true, error = null }: { claimed?: boolean; error?: any } = {}) {
+  const chain: any = {};
+  chain.eq = jest.fn(() => chain);
+  chain.is = jest.fn(() => chain);
+  chain.select = jest.fn(() => Promise.resolve({ data: claimed ? [{ id: 'user-1' }] : [], error }));
   return {
-    select: jest.fn().mockReturnValue({
-      eq: jest.fn().mockReturnValue({
-        single: jest.fn().mockResolvedValue({ data: null, error: null }),
-      }),
-    }),
-    update: jest.fn().mockImplementation((data: any) => {
+    update: jest.fn((data: any) => {
       if (captureRef) captureRef.value = data;
-      return { eq: jest.fn().mockResolvedValue({ error }) };
+      return chain;
     }),
+    // Rollback path (credit/tx failure) uses .update({...}).eq('id') with no .select.
     insert: jest.fn().mockResolvedValue({ error: null }),
   };
 }
 
-/** Wires up all four from() calls for a full successful payday run. */
+/** Wires up the from()/rpc() calls for a full successful payday run (M3). */
 function setupSuccessfulPayday({
   profile,
-  balanceData = { manual_wallet_balance: 500, wallet_balance: 500 },
   captureUpdate = null as { value: any } | null,
-  updateError = null,
+  captureCredit = null as { value: any } | null,
+  claimed = true,
+  creditError = null,
   captureInsert = null as { value: any } | null,
 }: {
   profile: any;
-  balanceData?: any;
   captureUpdate?: { value: any } | null;
-  updateError?: any;
+  captureCredit?: { value: any } | null;
+  claimed?: boolean;
+  creditError?: any;
   captureInsert?: { value: any } | null;
 }) {
   supabase.from
-    // 1st call — select profile
+    // 1st call — select profile settings
     .mockImplementationOnce(() => makeProfileSelectChain(profile))
-    // 2nd call — select balance
-    .mockImplementationOnce(() => makeProfileSelectChain(balanceData))
-    // 3rd call — update
-    .mockImplementationOnce(() => makeProfileUpdateChain(captureUpdate, updateError))
-    // 4th call — transactions insert
+    // 2nd call — CAS claim (update + predicate + select)
+    .mockImplementationOnce(() => makeClaimChain(captureUpdate, { claimed }))
+    // 3rd call — transactions insert (only reached after a won claim + credit)
     .mockImplementationOnce(() => ({
       insert: jest.fn().mockImplementation((rows: any) => {
         if (captureInsert) captureInsert.value = rows;
         return Promise.resolve({ error: null });
       }),
     }));
+
+  // Wallet credit via atomic DELTA rpc.
+  supabase.rpc.mockImplementation((fn: string, args: any) => {
+    if (fn === 'adjust_wallet_balance' && captureCredit) captureCredit.value = args;
+    return Promise.resolve({ data: null, error: creditError });
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -322,6 +336,7 @@ describe('checkAndProcessPayday', () => {
 
     supabase.auth.getUser.mockResolvedValue({ data: { user: { id: 'user-1' } } });
     const captureUpdate = { value: null as any };
+    const captureCredit = { value: null as any };
     const captureInsert = { value: null as any };
     setupSuccessfulPayday({
       profile: {
@@ -332,8 +347,8 @@ describe('checkAndProcessPayday', () => {
         pay_day: 15,
         working_days_only: false,
       },
-      balanceData: { manual_wallet_balance: 200, wallet_balance: 200 },
       captureUpdate,
+      captureCredit,
       captureInsert,
     });
 
@@ -345,9 +360,8 @@ describe('checkAndProcessPayday', () => {
       expect(result.amount).toBe(3000);
     }
 
-    // Wallet balance update reflects the FULL summed delta (200 + 3*1000).
-    expect(captureUpdate.value.manual_wallet_balance).toBe(3200);
-    expect(captureUpdate.value.wallet_balance).toBe(3200);
+    // M3: wallet moves via an atomic DELTA (+3*1000), never an absolute write.
+    expect(captureCredit.value).toEqual({ p_user_id: 'user-1', p_delta: 3000 });
 
     // next_payday advances past "today" (April 15, 2025).
     const nextPayday = new Date(captureUpdate.value.next_payday);
@@ -367,6 +381,44 @@ describe('checkAndProcessPayday', () => {
     expect(new Date(captureInsert.value[0].created_at).getMonth()).toBe(0); // Jan
     expect(new Date(captureInsert.value[1].created_at).getMonth()).toBe(1); // Feb
     expect(new Date(captureInsert.value[2].created_at).getMonth()).toBe(2); // Mar
+  });
+
+  // ── Concurrency claim (M3 lost-update fix) ─────────────────────────────
+
+  it("returns 'already_processed' and does NOT credit or insert when the CAS claim loses the race", async () => {
+    const today = new Date(2025, 1, 15);
+    jest.useFakeTimers();
+    jest.setSystemTime(today);
+
+    supabase.auth.getUser.mockResolvedValue({ data: { user: { id: 'user-1' } } });
+    const captureCredit = { value: null as any };
+    // Balanced queue: this run consumes exactly two from() calls (profile
+    // select → CAS claim) then returns early, so we must NOT queue a third
+    // (insert) impl — an unconsumed mockImplementationOnce leaks into the next
+    // test (jest.clearAllMocks does not drain the once-queue).
+    supabase.rpc.mockImplementation((fn: string, args: any) => {
+      if (fn === 'adjust_wallet_balance') captureCredit.value = args;
+      return Promise.resolve({ data: null, error: null });
+    });
+    supabase.from
+      .mockImplementationOnce(() =>
+        makeProfileSelectChain({
+          next_payday: today.toISOString(),
+          monthly_income: 3000,
+          currency_symbol: '£',
+          last_income_processed_at: null,
+          pay_day: 15,
+          working_days_only: false,
+        }),
+      )
+      // CAS claim returns 0 rows → another run won the race.
+      .mockImplementationOnce(() => makeClaimChain(null, { claimed: false }));
+
+    const result = await checkAndProcessPayday();
+
+    expect(result.status).toBe('already_processed');
+    // The losing run must neither credit the wallet nor insert income rows.
+    expect(captureCredit.value).toBeNull();
   });
 
   // ── Irregular pay frequency guard ───────────────────────────────────────

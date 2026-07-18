@@ -221,21 +221,40 @@ export function useGoalChat(goalId: string | null | undefined): UseGoalChatRetur
                 insertRow.reply_to_message_id = replyTo.messageId;
                 insertRow.reply_to_snapshot = replyTo.snapshot;
             }
-            const { error: insErr } = await supabase
+            // .select().single() returns the persisted row so we can swap it in
+            // atomically instead of waiting on the realtime INSERT event — that
+            // closes both the silent-loss window (event missed → message
+            // vanished until refetch) and the brief optimistic+realtime
+            // duplicate flash (dedupe below).
+            const { data: inserted, error: insErr } = await supabase
                 .from('goal_chat_messages')
-                .insert(insertRow);
+                .insert(insertRow)
+                .select()
+                .single();
 
             if (!mountedRef.current) return;
-            setMessages((prev) => prev.filter((m) => m.id !== optimisticId));
             setSending(false);
             if (insErr) {
                 // Propagate so the screen can surface a "Could not send" alert
                 // and keep the user's text in the composer for retry. Without
                 // this throw the optimistic row vanishes silently — which is
                 // exactly what looked like "sent then deleted" pre-migration.
+                setMessages((prev) => prev.filter((m) => m.id !== optimisticId));
                 setError(insErr.message);
                 throw insErr;
             }
+            const persisted = inserted as ChatMessage;
+            setMessages((prev) => {
+                const withoutOptimistic = prev.filter((m) => m.id !== optimisticId);
+                // A realtime copy may have already landed while we awaited the
+                // insert response — dedupe by id rather than adding a second copy.
+                if (withoutOptimistic.some((m) => m.id === persisted.id)) {
+                    return withoutOptimistic;
+                }
+                const next = [persisted, ...withoutOptimistic];
+                next.sort((a, b) => b.created_at.localeCompare(a.created_at));
+                return next;
+            });
             setError(null);
         },
         [goalId, userId],

@@ -71,6 +71,7 @@ export function SubGoalList({ parentGoalId, currencySymbol = '£', onAddPress }:
             {canCreate && onAddPress ? (
                 <Pressable
                     accessibilityRole="button"
+                    accessibilityLabel="Add a sub-goal"
                     onPress={onAddPress}
                     style={styles.addBtn}
                 >
@@ -80,6 +81,7 @@ export function SubGoalList({ parentGoalId, currencySymbol = '£', onAddPress }:
             ) : (
                 <Pressable
                     accessibilityRole="button"
+                    accessibilityLabel="Add a sub-goal — Pro feature, locked"
                     onPress={() => openPaywall('subGoals')}
                     style={[styles.addBtn, styles.addBtnLocked]}
                 >

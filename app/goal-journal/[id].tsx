@@ -6,12 +6,13 @@
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { ChevronLeft, List, ListOrdered, Paperclip, Plus, Trash2, Type as TypeIcon } from 'lucide-react-native';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Alert, AppState, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, View } from 'react-native';
 import { Pressable } from '../../components/Pressable';
 import { TextInput } from '../../components/TextInput';
 import { Text } from '../../components/Text';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useAuth } from '../../context/AuthContext';
+import JournalSkeleton from '../../components/skeletons/JournalSkeleton';
 import { supabase } from '../../lib/supabase';
 import {
     deleteJournalAttachment,
@@ -51,6 +52,63 @@ const normalizeAttachment = (raw: unknown): JournalAttachment | null => {
 
 const DEFAULT_BLOCKS: Block[] = [{ id: newId(), type: 'text', content: '' }];
 
+// Normalize a persisted `blocks` jsonb (from a load, realtime payload, or a
+// conflict re-fetch) into a clean Block[]. Trusts nothing — the array travels
+// through jsonb + realtime.
+function normalizeBlocksFromRow(row: { blocks?: unknown } | null): Block[] {
+    if (!row?.blocks) return DEFAULT_BLOCKS;
+    const raw = (row.blocks ?? []) as { id?: string; type?: string; content?: string; attachment?: unknown }[];
+    const normalized: Block[] = raw.map((b) => {
+        const att = normalizeAttachment(b?.attachment);
+        const type: BlockType =
+            b?.type === 'file' && att
+                ? 'file'
+                : b?.type === 'bullet' || b?.type === 'numbered'
+                  ? b.type
+                  : 'text';
+        return {
+            id: typeof b?.id === 'string' && b.id ? b.id : newId(),
+            type,
+            content: typeof b?.content === 'string' ? b.content : '',
+            ...(type === 'file' && att ? { attachment: att } : {}),
+        };
+    });
+    return normalized.length > 0 ? normalized : DEFAULT_BLOCKS;
+}
+
+// M5 conflict merge: another member wrote between our read and our save. Rebase
+// our still-pending local changes onto the current server array so nobody's
+// edits are lost. Rules:
+//  • Server array is the base — this keeps blocks OTHER members added/edited.
+//  • Blocks we edited/added this session (dirtyIds) override / are appended.
+//  • Blocks we deleted this session (deletedIds) are NOT resurrected.
+function mergeJournalBlocks(
+    serverBlocks: Block[],
+    localBlocks: Block[],
+    dirtyIds: Set<string>,
+    deletedIds: Set<string>,
+): Block[] {
+    const localById = new Map(localBlocks.map((b) => [b.id, b]));
+    const serverIds = new Set(serverBlocks.map((b) => b.id));
+    const result: Block[] = [];
+
+    for (const sb of serverBlocks) {
+        if (deletedIds.has(sb.id)) continue; // we deleted it locally — keep it gone
+        if (dirtyIds.has(sb.id) && localById.has(sb.id)) {
+            result.push(localById.get(sb.id)!); // our local edit wins
+        } else {
+            result.push(sb); // keep the server version (incl. other members' work)
+        }
+    }
+    // Append blocks we added this session that the server hasn't seen yet.
+    for (const lb of localBlocks) {
+        if (dirtyIds.has(lb.id) && !serverIds.has(lb.id)) {
+            result.push(lb);
+        }
+    }
+    return result.length > 0 ? result : DEFAULT_BLOCKS;
+}
+
 export default function GoalJournalScreen() {
     const { id } = useLocalSearchParams<{ id: string }>();
     const goalId = (id as string) || '';
@@ -63,6 +121,24 @@ export default function GoalJournalScreen() {
     const [saving, setSaving] = useState(false);
     const [uploading, setUploading] = useState(false);
     const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+    // M5 optimistic-concurrency state.
+    //  • lastSeenUpdatedAtRef — the server `updated_at` we last observed (load,
+    //    realtime, or a successful save). null = no server row known yet, so the
+    //    first save takes the insert/upsert path. Used as the compare-and-swap
+    //    token so a save only lands if the row hasn't changed under us.
+    //  • dirty/deleted block-id sets — track this session's pending changes so a
+    //    conflict can rebase them onto the current server array without losing
+    //    a concurrent member's edits.
+    const lastSeenUpdatedAtRef = useRef<string | null>(null);
+    const dirtyBlockIdsRef = useRef<Set<string>>(new Set());
+    const deletedBlockIdsRef = useRef<Set<string>>(new Set());
+    // Always-current blocks snapshot so unmount / background flush can persist
+    // the latest state without waiting on the debounce timer.
+    const blocksRef = useRef<Block[]>(blocks);
+    useEffect(() => {
+        blocksRef.current = blocks;
+    }, [blocks]);
 
     useEffect(() => {
         if (!goalId) return;
@@ -82,27 +158,7 @@ export default function GoalJournalScreen() {
     const lastWriteAtRef = useRef<number>(0);
 
     const applyRowToState = useCallback((row: { blocks?: unknown } | null) => {
-        if (!row?.blocks) {
-            setBlocks(DEFAULT_BLOCKS);
-            return;
-        }
-        const raw = (row.blocks ?? []) as { id?: string; type?: string; content?: string; attachment?: unknown }[];
-        const normalized: Block[] = raw.map((b) => {
-            const att = normalizeAttachment(b?.attachment);
-            const type: BlockType =
-                b?.type === 'file' && att
-                    ? 'file'
-                    : b?.type === 'bullet' || b?.type === 'numbered'
-                      ? b.type
-                      : 'text';
-            return {
-                id: typeof b?.id === 'string' && b.id ? b.id : newId(),
-                type,
-                content: typeof b?.content === 'string' ? b.content : '',
-                ...(type === 'file' && att ? { attachment: att } : {}),
-            };
-        });
-        setBlocks(normalized.length > 0 ? normalized : DEFAULT_BLOCKS);
+        setBlocks(normalizeBlocksFromRow(row));
     }, []);
 
     // Load existing journal row (one per goal, shared across members).
@@ -121,6 +177,13 @@ export default function GoalJournalScreen() {
                 Alert.alert('Could not load journal', error.message);
             } else {
                 applyRowToState(data as { blocks?: unknown } | null);
+                // Seed the CAS token. null when no row exists yet → first save
+                // takes the insert path.
+                lastSeenUpdatedAtRef.current =
+                    (data as { updated_at?: string } | null)?.updated_at ?? null;
+                // Fresh load = no pending local changes to rebase.
+                dirtyBlockIdsRef.current.clear();
+                deletedBlockIdsRef.current.clear();
             }
             setLoading(false);
         })();
@@ -142,9 +205,17 @@ export default function GoalJournalScreen() {
                 (payload: any) => {
                     const row = (payload?.new ?? null) as { blocks?: unknown; user_id?: string; updated_at?: string } | null;
                     if (!row) return;
-                    // Suppress our own echo for ~1.5s after we wrote.
+                    // Suppress our own echo for ~1.5s after we wrote. (Our own
+                    // successful save already advanced lastSeenUpdatedAtRef to the
+                    // returned value, so there's nothing to reconcile here.)
                     if (row.user_id && user?.id && row.user_id === user.id) {
                         if (Date.now() - lastWriteAtRef.current < 1500) return;
+                    }
+                    // A peer's write is now the server truth — adopt its
+                    // updated_at as our CAS token so our next save rebases onto it
+                    // instead of failing the compare-and-swap.
+                    if (row.updated_at) {
+                        lastSeenUpdatedAtRef.current = row.updated_at;
                     }
                     applyRowToState(row);
                 },
@@ -155,30 +226,159 @@ export default function GoalJournalScreen() {
         };
     }, [goalId, user?.id, applyRowToState]);
 
-    // Debounced auto-save. Uses `goal_id` as the ON CONFLICT target (the
-    // table now has UNIQUE (goal_id) — one shared journal per goal).
+    // Debounced auto-save with optimistic concurrency (M5). A blind upsert on
+    // goal_id was last-write-wins: two members editing at once silently lost
+    // each other's changes. Now every save is a compare-and-swap on the row's
+    // updated_at; a conflict rebases the pending local changes onto the current
+    // server array and retries once. Returns success so callers (attachment
+    // upload) can react to a failed save.
     const persist = useCallback(
-        async (next: Block[]) => {
-            if (!goalId || !user) return;
+        async (next: Block[], opts: { silent?: boolean } = {}): Promise<boolean> => {
+            if (!goalId || !user) return false;
+            const alertFail = (message: string) => {
+                if (!opts.silent) Alert.alert('Could not save journal', message);
+            };
             setSaving(true);
             lastWriteAtRef.current = Date.now();
-            const { error } = await supabase
-                .from('goal_journals')
-                .upsert(
-                    {
-                        user_id: user.id,    // last-editor pointer
-                        goal_id: goalId,
-                        blocks: next as unknown as object,
-                    },
-                    { onConflict: 'goal_id' },
-                );
-            setSaving(false);
-            if (error) {
-                Alert.alert('Could not save journal', error.message);
+            // Snapshot the pending-change sets for THIS save. Edits the user
+            // makes while the save is in flight keep their flags for the next.
+            const dirtySnapshot = new Set(dirtyBlockIdsRef.current);
+            const deletedSnapshot = new Set(deletedBlockIdsRef.current);
+            const clearSaved = () => {
+                for (const id of dirtySnapshot) dirtyBlockIdsRef.current.delete(id);
+                for (const id of deletedSnapshot) deletedBlockIdsRef.current.delete(id);
+            };
+            // The trg_goal_journals_updated_at BEFORE trigger sets updated_at =
+            // now() on every write, so we never send it — we read the
+            // server-assigned value back and use it as the next CAS token.
+            try {
+                // ── First-create path — no server row known yet. ──
+                if (lastSeenUpdatedAtRef.current == null) {
+                    const { data, error } = await supabase
+                        .from('goal_journals')
+                        .upsert(
+                            { user_id: user.id, goal_id: goalId, blocks: next as unknown as object },
+                            { onConflict: 'goal_id' },
+                        )
+                        .select('updated_at')
+                        .maybeSingle();
+                    if (error) {
+                        alertFail(error.message);
+                        return false;
+                    }
+                    if (data?.updated_at) lastSeenUpdatedAtRef.current = data.updated_at;
+                    clearSaved();
+                    return true;
+                }
+
+                // ── Compare-and-swap update predicated on the last-seen row. ──
+                const { data, error } = await supabase
+                    .from('goal_journals')
+                    .update({ user_id: user.id, blocks: next as unknown as object })
+                    .eq('goal_id', goalId)
+                    .eq('updated_at', lastSeenUpdatedAtRef.current)
+                    .select('updated_at');
+                if (error) {
+                    alertFail(error.message);
+                    return false;
+                }
+                if (data && data.length > 0) {
+                    lastSeenUpdatedAtRef.current = data[0].updated_at;
+                    clearSaved();
+                    return true;
+                }
+
+                // ── Conflict: another member wrote. Rebase + retry ONCE. ──
+                const { data: currentRow, error: fetchErr } = await supabase
+                    .from('goal_journals')
+                    .select('blocks, updated_at')
+                    .eq('goal_id', goalId)
+                    .maybeSingle();
+                if (fetchErr) {
+                    alertFail(fetchErr.message);
+                    return false;
+                }
+                if (!currentRow) {
+                    // Row vanished (deleted). Fall back to recreating it.
+                    lastSeenUpdatedAtRef.current = null;
+                    const { data: reData, error: reErr } = await supabase
+                        .from('goal_journals')
+                        .upsert(
+                            { user_id: user.id, goal_id: goalId, blocks: next as unknown as object },
+                            { onConflict: 'goal_id' },
+                        )
+                        .select('updated_at')
+                        .maybeSingle();
+                    if (reErr) {
+                        alertFail(reErr.message);
+                        return false;
+                    }
+                    if (reData?.updated_at) lastSeenUpdatedAtRef.current = reData.updated_at;
+                    clearSaved();
+                    return true;
+                }
+
+                const serverBlocks = normalizeBlocksFromRow(currentRow as { blocks?: unknown });
+                const merged = mergeJournalBlocks(serverBlocks, next, dirtySnapshot, deletedSnapshot);
+                // Show the reconciled result so the user sees the merge.
+                setBlocks(merged);
+                blocksRef.current = merged;
+                lastWriteAtRef.current = Date.now();
+
+                const { data: retryData, error: retryErr } = await supabase
+                    .from('goal_journals')
+                    .update({ user_id: user.id, blocks: merged as unknown as object })
+                    .eq('goal_id', goalId)
+                    .eq('updated_at', (currentRow as { updated_at: string }).updated_at)
+                    .select('updated_at');
+                if (retryErr) {
+                    alertFail(retryErr.message);
+                    return false;
+                }
+                if (retryData && retryData.length > 0) {
+                    lastSeenUpdatedAtRef.current = retryData[0].updated_at;
+                    clearSaved();
+                    return true;
+                }
+
+                // Still conflicting after one rebase — keep local (merged) state
+                // and surface the failure. The next edit/save will retry from the
+                // now-current token.
+                lastSeenUpdatedAtRef.current = (currentRow as { updated_at: string }).updated_at;
+                alertFail('Someone else edited this journal at the same time. Your changes are kept here — try saving again.');
+                return false;
+            } finally {
+                setSaving(false);
             }
         },
         [goalId, user],
     );
+
+    // Flush a pending debounced save immediately (unmount / app backgrounding).
+    const flushPendingSave = useCallback(() => {
+        if (saveTimer.current) {
+            clearTimeout(saveTimer.current);
+            saveTimer.current = null;
+            void persist(blocksRef.current);
+        }
+    }, [persist]);
+
+    // Persist on unmount and when the app goes to the background, so an
+    // in-flight 600ms debounce isn't lost if the user leaves the screen.
+    const flushRef = useRef(flushPendingSave);
+    useEffect(() => {
+        flushRef.current = flushPendingSave;
+    }, [flushPendingSave]);
+    useEffect(() => {
+        const sub = AppState.addEventListener('change', (state) => {
+            if (state !== 'active') flushRef.current();
+        });
+        return () => {
+            sub.remove();
+            // Component unmounting — flush any pending save.
+            flushRef.current();
+        };
+    }, []);
 
     const scheduleSave = useCallback(
         (next: Block[]) => {
@@ -192,6 +392,8 @@ export default function GoalJournalScreen() {
 
     const updateBlock = (idx: number, patch: Partial<Block>) => {
         setBlocks((prev) => {
+            const target = prev[idx];
+            if (target) dirtyBlockIdsRef.current.add(target.id); // M5: edited this session
             const next = prev.map((b, i) => (i === idx ? { ...b, ...patch } : b));
             scheduleSave(next);
             return next;
@@ -206,6 +408,12 @@ export default function GoalJournalScreen() {
             if (removed?.type === 'file' && removed.attachment?.path) {
                 void deleteJournalAttachment(removed.attachment.path);
             }
+            // M5: mark deleted (and un-dirty) so a conflict merge doesn't
+            // resurrect a block the user removed this session.
+            if (removed) {
+                dirtyBlockIdsRef.current.delete(removed.id);
+                deletedBlockIdsRef.current.add(removed.id);
+            }
             const next = prev.filter((_, i) => i !== idx);
             const safe = next.length === 0 ? DEFAULT_BLOCKS : next;
             scheduleSave(safe);
@@ -213,9 +421,26 @@ export default function GoalJournalScreen() {
         });
     };
 
+    // Destructive confirm before actually removing an attachment/block —
+    // deletion is irreversible (the storage object is scrubbed too).
+    const confirmRemoveBlock = (idx: number, kind: 'attachment' | 'block') => {
+        Alert.alert(
+            kind === 'attachment' ? 'Delete attachment?' : 'Delete this block?',
+            kind === 'attachment'
+                ? 'This removes the attachment from your journal. This cannot be undone.'
+                : 'This removes this entry from your journal. This cannot be undone.',
+            [
+                { text: 'Cancel', style: 'cancel' },
+                { text: 'Delete', style: 'destructive', onPress: () => removeBlock(idx) },
+            ],
+        );
+    };
+
     const addBlock = (type: 'text' | 'bullet' | 'numbered') => {
         setBlocks((prev) => {
-            const next = [...prev, { id: newId(), type, content: '' }];
+            const id = newId();
+            dirtyBlockIdsRef.current.add(id); // M5: added this session
+            const next = [...prev, { id, type, content: '' }];
             scheduleSave(next);
             return next;
         });
@@ -231,9 +456,11 @@ export default function GoalJournalScreen() {
             if (!file) return;
             setUploading(true);
             const attachment = await uploadJournalAttachment(goalId, file);
+            const blockId = newId();
+            dirtyBlockIdsRef.current.add(blockId); // M5: added this session
             let nextBlocks: Block[] = [];
             setBlocks((prev) => {
-                const next: Block[] = [...prev, { id: newId(), type: 'file', content: '', attachment }];
+                const next: Block[] = [...prev, { id: blockId, type: 'file', content: '', attachment }];
                 nextBlocks = next;
                 return next;
             });
@@ -243,8 +470,24 @@ export default function GoalJournalScreen() {
             // Cancel any pending debounced save and persist immediately so the
             // attachment reaches the DB before any echo can clobber it.
             // (persist sets lastWriteAtRef itself, which suppresses our echo.)
-            if (saveTimer.current) clearTimeout(saveTimer.current);
-            await persist(nextBlocks);
+            if (saveTimer.current) {
+                clearTimeout(saveTimer.current);
+                saveTimer.current = null;
+            }
+            // M5: the storage object is ALREADY uploaded. If the DB save fails,
+            // the object is orphaned (uploaded but referenced by no saved block).
+            // Persist silently (we show a more specific alert below), and on
+            // failure delete the object + drop the block so nothing is stranded.
+            const saved = await persist(nextBlocks, { silent: true });
+            if (!saved) {
+                await deleteJournalAttachment(attachment.path);
+                dirtyBlockIdsRef.current.delete(blockId);
+                setBlocks((prev) => {
+                    const next = prev.filter((b) => b.id !== blockId);
+                    return next.length === 0 ? DEFAULT_BLOCKS : next;
+                });
+                Alert.alert("Couldn't attach", 'Your attachment could not be saved. Please try again.');
+            }
         } catch (e) {
             Alert.alert("Couldn't attach", e instanceof Error ? e.message : 'Please try again.');
         } finally {
@@ -313,9 +556,7 @@ export default function GoalJournalScreen() {
                 style={{ flex: 1 }}
             >
                 {loading ? (
-                    <View style={styles.loading}>
-                        <ActivityIndicator color="#9CA3AF" />
-                    </View>
+                    <JournalSkeleton />
                 ) : (
                     <ScrollView
                         contentContainerStyle={styles.scroll}
@@ -338,7 +579,7 @@ export default function GoalJournalScreen() {
                                     <Pressable
                                         accessibilityRole="button"
                                         accessibilityLabel="Delete attachment"
-                                        onPress={() => removeBlock(idx)}
+                                        onPress={() => confirmRemoveBlock(idx, 'attachment')}
                                         style={styles.removeBtn}
                                         testID={`journal-remove-${idx}`}
                                     >
@@ -373,7 +614,7 @@ export default function GoalJournalScreen() {
                                     <Pressable
                                         accessibilityRole="button"
                                         accessibilityLabel="Delete block"
-                                        onPress={() => removeBlock(idx)}
+                                        onPress={() => confirmRemoveBlock(idx, 'block')}
                                         style={styles.removeBtn}
                                         testID={`journal-remove-${idx}`}
                                     >
@@ -433,7 +674,13 @@ export default function GoalJournalScreen() {
                     </Pressable>
                     <Pressable
                         style={[styles.toolBtn, styles.toolPrimary]}
-                        onPress={() => persist(blocks)}
+                        onPress={() => {
+                            if (saveTimer.current) {
+                                clearTimeout(saveTimer.current);
+                                saveTimer.current = null;
+                            }
+                            void persist(blocks);
+                        }}
                         accessibilityLabel="Save now"
                         testID="journal-save-now"
                     >

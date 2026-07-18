@@ -188,17 +188,21 @@ export default function GoalsScreen() {
         useCallback(() => {
             refetch();
             if (user?.id) {
-                getManualWalletBalance(user.id).then(setWalletBalance);
+                getManualWalletBalance(user.id).then(setWalletBalance).catch((e) => {
+                    console.error('[goals] Failed to load wallet balance:', e);
+                });
             }
 
             // Pick up any pending invite code stored by the deep link handler
             // (set when a stashai://join-goal/CODE link was opened before login)
             AsyncStorage.getItem(PENDING_INVITE_KEY).then((pendingCode) => {
                 if (pendingCode) {
-                    AsyncStorage.removeItem(PENDING_INVITE_KEY);
+                    AsyncStorage.removeItem(PENDING_INVITE_KEY).catch(() => {});
                     // Pre-fill and open the JoinGoalSheet with the code
                     joinGoalSheetRef.current?.open(pendingCode);
                 }
+            }).catch((e) => {
+                console.error('[goals] Failed to read pending invite code:', e);
             });
 
             // Open the Join Goal sheet automatically when navigated here from the
@@ -451,7 +455,7 @@ export default function GoalsScreen() {
                         onPress={handleFabPress}
                         accessible={true}
                         accessibilityRole="button"
-                        accessibilityLabel="Create or join a goal"
+                        accessibilityLabel="Create a goal"
                     >
                         <Plus color="#000000" size={28} strokeWidth={2.5} />
                     </Pressable>

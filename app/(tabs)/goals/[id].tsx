@@ -2,9 +2,10 @@ import BottomSheet, { BottomSheetScrollView, BottomSheetTextInput } from '@gorho
 import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
 import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useFocusEffect } from '@react-navigation/native';
 import { ArrowDownToLine, Check, ChevronLeft, ChevronRight, Coins, Copy, Crown, History, LogOut, MessageSquare, NotebookPen, Share2, Trash2, UserMinus, Users } from 'lucide-react-native';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, Keyboard, Platform, RefreshControl, ScrollView, Share, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Alert, DeviceEventEmitter, Keyboard, Platform, RefreshControl, ScrollView, Share, StyleSheet, View } from 'react-native';
 import { Pressable } from '../../../components/Pressable';
 import { Text } from '../../../components/Text';
 import { GoalReachedCelebration } from '../../../components/animations/GoalReachedCelebration';
@@ -29,6 +30,7 @@ import { invokeAuthedFunction } from '../../../lib/functionAuth';
 import {
     daysUntilArchive,
     emitGoalsChanged,
+    GOALS_CHANGED_EVENT,
     setGoalRetention,
     type RetentionDays,
 } from '../../../lib/goals';
@@ -131,7 +133,7 @@ function timeAgo(dateStr: string): string {
     if (hours < 24) return `${hours}h ago`;
     if (days === 1) return 'Yesterday';
     if (days < 7) return `${days} days ago`;
-    return new Date(dateStr).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+    return new Date(dateStr).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
 }
 
 // ── Retention reminder banner ────────────────────────────────────────────────
@@ -384,10 +386,15 @@ function SharedGoalDetailScreen() {
 
     // ── Data fetching ──────────────────────────────────────────────────────
 
-    const loadDetail = useCallback(async (isRefreshing = false) => {
+    // `silent` = background refresh (focus regain, realtime event, cross-screen
+    // change notification) — never flashes the loading skeleton or the
+    // pull-to-refresh spinner.
+    const loadDetail = useCallback(async (isRefreshing = false, silent = false) => {
         if (!id) return;
-        if (isRefreshing) setRefreshing(true);
-        else setLoading(true);
+        if (!silent) {
+            if (isRefreshing) setRefreshing(true);
+            else setLoading(true);
+        }
 
         try {
             const { data, error } = await supabase.rpc('get_shared_goal_detail', {
@@ -395,6 +402,7 @@ function SharedGoalDetailScreen() {
             });
 
             if (error || !data || data.error) {
+                if (silent) return;
                 if (data?.error === 'not_a_member') {
                     Alert.alert('Access Denied', 'You are not a member of this goal.');
                     router.replace('/(tabs)/goals');
@@ -410,15 +418,70 @@ function SharedGoalDetailScreen() {
             setContributions(data.contributions || []);
             setCallerIsCreator(data.caller_is_creator);
         } catch {
+            if (silent) return;
             Alert.alert('Error', 'Could not load goal details.');
             router.replace('/(tabs)/goals');
         } finally {
-            setLoading(false);
-            setRefreshing(false);
+            if (!silent) {
+                setLoading(false);
+                setRefreshing(false);
+            }
         }
     }, [id, router]);
 
     useEffect(() => { loadDetail(); }, [loadDetail]);
+
+    // U1(a): cross-screen change notifications (chat/journal contribution,
+    // membership change elsewhere) — silent refresh, no spinner flash.
+    useEffect(() => {
+        const sub = DeviceEventEmitter.addListener(GOALS_CHANGED_EVENT, () => {
+            loadDetail(false, true);
+        });
+        return () => sub.remove();
+    }, [loadDetail]);
+
+    // U1(b): silent refetch on focus regain (e.g. returning from chat/journal).
+    useFocusEffect(
+        useCallback(() => {
+            loadDetail(false, true);
+        }, [loadDetail])
+    );
+
+    // U1(c): realtime backstop for contributions/goal-row updates made by
+    // OTHER members, debounced so a burst of writes coalesces into one refetch.
+    const detailRefetchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const scheduleSilentDetailRefetch = useCallback(() => {
+        if (detailRefetchTimerRef.current) clearTimeout(detailRefetchTimerRef.current);
+        detailRefetchTimerRef.current = setTimeout(() => {
+            detailRefetchTimerRef.current = null;
+            loadDetail(false, true);
+        }, 500);
+    }, [loadDetail]);
+
+    useEffect(() => {
+        if (!id) return;
+        const channel = supabase
+            .channel(`goal-detail-${id}`)
+            .on(
+                'postgres_changes',
+                { event: '*', schema: 'public', table: 'goal_contributions', filter: `goal_id=eq.${id}` },
+                scheduleSilentDetailRefetch,
+            )
+            .on(
+                'postgres_changes',
+                { event: 'UPDATE', schema: 'public', table: 'goals', filter: `id=eq.${id}` },
+                scheduleSilentDetailRefetch,
+            )
+            .subscribe();
+
+        return () => {
+            if (detailRefetchTimerRef.current) {
+                clearTimeout(detailRefetchTimerRef.current);
+                detailRefetchTimerRef.current = null;
+            }
+            supabase.removeChannel(channel);
+        };
+    }, [id, scheduleSilentDetailRefetch]);
 
     // Retention metadata sidecar fetch — kept separate from the RPC so the
     // banner updates without server changes. Refetched whenever the goal id
@@ -659,13 +722,29 @@ function SharedGoalDetailScreen() {
                 }
             }
 
-            // 2. Insert personal transaction in the contributor's WALLET currency
-            //    so the balance trigger debits the right amount on their profile.
+            // 2a. M1: debit the REAL spendable wallet (manual_wallet_balance) by
+            //     the contributor's WALLET-currency amount, via the atomic delta
+            //     RPC. The mirror transactions row below is audit-only (category
+            //     'Goal' → excluded from spend) and never moves the balance on
+            //     its own — pot transfers debit the wallet directly and shared
+            //     contributions must too, or the money is counted in both the
+            //     wallet and the goal. NON-FATAL: log on failure, never retry
+            //     (double-count risk). Order: contribution RPC → wallet adjust →
+            //     mirror insert.
+            const { error: walletError } = await supabase.rpc('adjust_wallet_balance', {
+                p_user_id: user.id,
+                p_delta: -Math.abs(walletDebitAmount),
+            });
+            if (walletError) {
+                console.error('[goal] wallet debit after shared contribution failed (contribution already saved):', walletError);
+            }
+
+            // 2b. Insert personal transaction in the contributor's WALLET currency
+            //     as an audit row for the wallet history.
             await supabase.from('transactions').insert({
                 user_id: user.id,
                 amount: -Math.abs(walletDebitAmount),
-                // type drives update_balance_on_transaction — without it the
-                // contribution never debits current_account_balance.
+                // type kept for history semantics / symmetry with other spend rows.
                 type: 'expense',
                 merchant: `Contributed to ${goal.name}`,
                 category: 'Goal',
@@ -691,12 +770,15 @@ function SharedGoalDetailScreen() {
                 }).catch(() => {}); // non-blocking — notification failure shouldn't block UX
             }
 
-            // Check if goal is now reached (using the goal-currency amount)
+            // Check if goal is now reached (using the goal-currency amount).
+            // M2: guard target_amount > 0 (mirrors the personal branch) so a
+            // zero/unset target never spuriously "completes" the goal.
             const newTotal = (goal.current_amount ?? 0) + goalAmt;
-            const goalJustReached = newTotal >= goal.target_amount && goal.current_amount < goal.target_amount;
+            const goalJustReached = goal.target_amount > 0 && newTotal >= goal.target_amount && goal.current_amount < goal.target_amount;
 
             setAmount('');
             setNote('');
+            setSelectedSubGoalId(null);
             addSheetRef.current?.close();
 
             if (goalJustReached) {
@@ -766,8 +848,10 @@ function SharedGoalDetailScreen() {
 
     // ── Progress helpers ───────────────────────────────────────────────────
 
+    // M2: guard the divisor (mirrors the personal branch) — an unset/zero
+    // target_amount previously produced NaN% here.
     const percentage = goal
-        ? Math.min(100, Math.round((goal.current_amount / goal.target_amount) * 100))
+        ? Math.min(100, Math.round((goal.current_amount / Math.max(goal.target_amount, 1)) * 100))
         : 0;
 
     // Goal-currency formatter — used everywhere in the goal detail UI.
@@ -913,7 +997,7 @@ function SharedGoalDetailScreen() {
                                 </View>
                                 {goal.target_date && (
                                     <Text style={styles.targetDateText}>
-                                        🗓 {new Date(goal.target_date).toLocaleDateString('en-GB', {
+                                        🗓 {new Date(goal.target_date).toLocaleDateString(undefined, {
                                             day: 'numeric', month: 'short', year: 'numeric'
                                         })}
                                     </Text>
@@ -1223,7 +1307,7 @@ function SharedGoalDetailScreen() {
                                 <Text style={styles.inputPrefix}>{entryCurrencyMeta?.symbol ?? entryCurrency}</Text>
                                 <BottomSheetTextInput
                                     style={[styles.input, styles.inputPrefixed]}
-                                    placeholder="0.00"
+                                    placeholder={translateUiString("0.00")}
                                     placeholderTextColor="#666666"
                                     value={amount}
                                     onChangeText={setAmount}
@@ -1312,7 +1396,7 @@ function SharedGoalDetailScreen() {
                             <Text style={styles.inputLabel}>Note (optional)</Text>
                             <BottomSheetTextInput
                                 style={styles.input}
-                                placeholder="e.g. Monthly savings"
+                                placeholder={translateUiString("e.g. Monthly savings")}
                                 placeholderTextColor="#666666"
                                 value={note}
                                 onChangeText={setNote}
@@ -1451,10 +1535,14 @@ function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: 
         return () => clearTimeout(t);
     }, [withdrawParam, goalRow?.id]);
 
-    const loadGoal = useCallback(async (isRefreshing = false) => {
+    // `silent` = background refresh (focus regain, cross-screen change
+    // notification) — never flashes the loading skeleton or refresh spinner.
+    const loadGoal = useCallback(async (isRefreshing = false, silent = false) => {
         if (!goalId || !user?.id) return;
-        if (isRefreshing) setRefreshing(true);
-        else setLoading(true);
+        if (!silent) {
+            if (isRefreshing) setRefreshing(true);
+            else setLoading(true);
+        }
 
         try {
             const { data, error } = await supabase
@@ -1465,6 +1553,7 @@ function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: 
                 .maybeSingle();
 
             if (error || !data) {
+                if (silent) return;
                 console.error('[goal-withdraw-failed] load personal goal', error);
                 Alert.alert('Error', 'Could not load this goal.');
                 onBack();
@@ -1488,12 +1577,29 @@ function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: 
                     (data as { completed_at?: string | null }).completed_at ?? null,
             });
         } finally {
-            setLoading(false);
-            setRefreshing(false);
+            if (!silent) {
+                setLoading(false);
+                setRefreshing(false);
+            }
         }
     }, [goalId, user?.id, onBack, viewerCurrency]);
 
     useEffect(() => { loadGoal(); }, [loadGoal]);
+
+    // U1(a): cross-screen change notifications — silent refresh, no spinner flash.
+    useEffect(() => {
+        const sub = DeviceEventEmitter.addListener(GOALS_CHANGED_EVENT, () => {
+            loadGoal(false, true);
+        });
+        return () => sub.remove();
+    }, [loadGoal]);
+
+    // U1(b): silent refetch on focus regain (e.g. returning from chat/journal).
+    useFocusEffect(
+        useCallback(() => {
+            loadGoal(false, true);
+        }, [loadGoal])
+    );
 
     const handlePersonalRetentionSelect = useCallback(async (value: RetentionDays) => {
         if (!goalRow?.id) return;
@@ -1546,6 +1652,7 @@ function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: 
                 && newTotal >= goalRow.target_amount;
 
             setSaveAmount('');
+            setSelectedSubGoalId(null);
             addSheetRef.current?.close();
 
             if (justReached) {
@@ -1740,7 +1847,7 @@ function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: 
                                 </View>
                                 {goalRow.target_date && (
                                     <Text style={styles.targetDateText}>
-                                        🗓 {new Date(goalRow.target_date).toLocaleDateString('en-GB', {
+                                        🗓 {new Date(goalRow.target_date).toLocaleDateString(undefined, {
                                             day: 'numeric', month: 'short', year: 'numeric',
                                         })}
                                     </Text>
@@ -1978,7 +2085,7 @@ function PersonalGoalDetailScreen({ goalId, onBack }: { goalId: string; onBack: 
                                 </Text>
                                 <BottomSheetTextInput
                                     style={[styles.input, styles.inputPrefixed]}
-                                    placeholder="0.00"
+                                    placeholder={translateUiString("0.00")}
                                     placeholderTextColor="#666666"
                                     value={saveAmount}
                                     onChangeText={setSaveAmount}

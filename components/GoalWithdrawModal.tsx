@@ -5,6 +5,7 @@ import { ActivityIndicator, Alert, Keyboard, StyleSheet, View } from 'react-nati
 import { Pressable } from './Pressable';
 import { Text } from './Text';
 import { formatMoney, type CurrencyCode } from '../constants/Currencies';
+import { translateUiString } from '../lib/i18n/translationStore';
 import { parseMoneyInput } from '../lib/parseMoneyInput';
 import type { PersonalGoalContribution } from '../hooks/useGoalWithdrawals';
 import { KeyboardDoneBar } from './KeyboardDoneBar';
@@ -339,7 +340,7 @@ export const GoalWithdrawModal = forwardRef<GoalWithdrawModalRef, GoalWithdrawMo
                                 <Text style={styles.prefix}>{currencySymbol}</Text>
                                 <BottomSheetTextInput
                                     style={[styles.input, styles.inputWithPrefixField]}
-                                    placeholder="0.00"
+                                    placeholder={translateUiString("0.00")}
                                     placeholderTextColor="#666666"
                                     value={amount}
                                     onChangeText={setAmount}

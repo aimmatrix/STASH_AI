@@ -55,6 +55,32 @@ async function markSplitInvitesSeen(userId: string, billIds: string[]): Promise<
     }
 }
 
+// Same mechanism for goal invites — dismissing (X) or simply seeing the
+// banner once silences that invite across app restarts. Accepting/declining
+// via the Join Goal sheet already removes it from `list_goal_invites`, so
+// this only matters for the "I saw it, I'll deal with it later" path.
+const SEEN_GOAL_INVITES_KEY = (userId: string) => `@stashai:seen_goal_invites:${userId}`;
+
+async function readSeenGoalInvites(userId: string): Promise<Set<string>> {
+    try {
+        const raw = await AsyncStorage.getItem(SEEN_GOAL_INVITES_KEY(userId));
+        return new Set(raw ? (JSON.parse(raw) as string[]) : []);
+    } catch {
+        return new Set();
+    }
+}
+
+async function markGoalInvitesSeen(userId: string, inviteIds: string[]): Promise<void> {
+    try {
+        const seen = await readSeenGoalInvites(userId);
+        inviteIds.forEach((id) => seen.add(id));
+        const arr = Array.from(seen).slice(-100);
+        await AsyncStorage.setItem(SEEN_GOAL_INVITES_KEY(userId), JSON.stringify(arr));
+    } catch {
+        // best-effort; a failed write just means the banner may show again.
+    }
+}
+
 type BannerContent =
     | { kind: 'goal'; count: number; firstSenderLabel: string; firstGoalName: string }
     | { kind: 'split'; count: number; firstSenderLabel: string; firstBillTitle: string; firstBillId: string };
@@ -81,29 +107,38 @@ export function InvitesBanner() {
             const { data: goalData, error: goalErr } = await supabase.rpc('list_goal_invites');
             if (__DEV__) console.log('[InvitesBanner] list_goal_invites raw:', JSON.stringify(goalData), 'err:', goalErr?.message ?? null);
             const incoming = (goalData as { incoming?: {
+                invite_id: string;
                 goal_name: string;
                 sender_username: string | null;
                 sender_full_name: string | null;
                 sender_nickname?: string | null;
             }[] })?.incoming ?? [];
             if (incoming.length > 0) {
-                const first = incoming[0];
-                // Prefer nickname (if RPC ever surfaces it) → @username →
-                // full_name. resolveDisplayName already handles missing
-                // nickname via fall-through.
-                const resolved = resolveDisplayName(
-                    {
-                        nickname: first.sender_nickname ?? null,
-                        username: first.sender_username,
-                        full_name: first.sender_full_name,
-                    },
-                    '',
-                ).trim();
-                const senderLabel = resolved
-                    ? (resolved === first.sender_username ? `@${resolved}` : resolved)
-                    : 'A friend';
-                setBanner({ kind: 'goal', count: incoming.length, firstSenderLabel: senderLabel, firstGoalName: first.goal_name });
-                return;
+                const seenGoalInvites = await readSeenGoalInvites(user.id);
+                const unseenIncoming = incoming.filter((inv) => !seenGoalInvites.has(inv.invite_id));
+
+                if (unseenIncoming.length > 0) {
+                    const first = unseenIncoming[0];
+                    // Prefer nickname (if RPC ever surfaces it) → @username →
+                    // full_name. resolveDisplayName already handles missing
+                    // nickname via fall-through.
+                    const resolved = resolveDisplayName(
+                        {
+                            nickname: first.sender_nickname ?? null,
+                            username: first.sender_username,
+                            full_name: first.sender_full_name,
+                        },
+                        '',
+                    ).trim();
+                    const senderLabel = resolved
+                        ? (resolved === first.sender_username ? `@${resolved}` : resolved)
+                        : 'A friend';
+                    setBanner({ kind: 'goal', count: unseenIncoming.length, firstSenderLabel: senderLabel, firstGoalName: first.goal_name });
+                    // Mark surfaced so the banner (and the X) truly silences this
+                    // invite across app restarts — same mechanism as split invites.
+                    await markGoalInvitesSeen(user.id, unseenIncoming.map((inv) => inv.invite_id));
+                    return;
+                }
             }
 
             // Pending split-bill invites — bills where I'm a participant who

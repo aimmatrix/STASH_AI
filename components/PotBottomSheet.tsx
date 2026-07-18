@@ -5,6 +5,7 @@ import { ActivityIndicator, Alert, Keyboard, StyleSheet, View } from 'react-nati
 import { Pressable } from './Pressable';
 import { Text } from './Text';
 import { useAuth } from '../context/AuthContext';
+import { translateUiString } from '../lib/i18n/translationStore';
 import { canCreatePot } from '../lib/subscription';
 import { supabase } from '../lib/supabase';
 import { getManualWalletBalance, moveMoneyToPot } from '../lib/wallet';
@@ -151,7 +152,7 @@ export const PotBottomSheet = forwardRef<BottomSheet, PotBottomSheetProps>(
                         <Text style={styles.label}>Pot Name</Text>
                         <BottomSheetTextInput
                             style={styles.input}
-                            placeholder="e.g., Rent, Emergency Fund"
+                            placeholder={translateUiString("e.g., Rent, Emergency Fund")}
                             placeholderTextColor="#666666"
                             value={name}
                             onChangeText={setName}
@@ -168,7 +169,7 @@ export const PotBottomSheet = forwardRef<BottomSheet, PotBottomSheetProps>(
                             <Text style={styles.prefix}>{currencySymbol}</Text>
                             <BottomSheetTextInput
                                 style={[styles.input, styles.inputWithPrefixField]}
-                                placeholder="0.00"
+                                placeholder={translateUiString("0.00")}
                                 placeholderTextColor="#666666"
                                 value={amount}
                                 onChangeText={setAmount}

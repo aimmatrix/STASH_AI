@@ -2,7 +2,7 @@ import BottomSheet, { BottomSheetScrollView, BottomSheetTextInput } from '@gorho
 import * as Haptics from 'expo-haptics';
 import { Check, Users, X } from 'lucide-react-native';
 import { forwardRef, useImperativeHandle, useRef, useState } from 'react';
-import { ActivityIndicator, Keyboard, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Alert, Keyboard, StyleSheet, View } from 'react-native';
 import { Pressable } from './Pressable';
 import { Text } from './Text';
 import { useRouter } from 'expo-router';
@@ -191,7 +191,16 @@ export const JoinGoalSheet = forwardRef<JoinGoalSheetRef, JoinGoalSheetProps>(
             setRespondingInviteId(inviteId);
             const res = await respondToGoalInvite(inviteId, accept);
             setRespondingInviteId(null);
-            if (!res.ok) return;
+            if (!res.ok) {
+                if (res.code === 'free_tier_limit') {
+                    // Server sends the limit message; this pairs with a
+                    // server-side change shipping separately.
+                    Alert.alert('Pro Required', res.message || 'Free accounts can join 1 shared goal. Upgrade to Pro for unlimited shared goals.');
+                } else {
+                    Alert.alert('Could not respond to invite', res.message || 'Something went wrong. Please try again.');
+                }
+                return;
+            }
             await refreshInvites();
             if (accept) {
                 await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);

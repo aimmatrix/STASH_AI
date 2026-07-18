@@ -102,6 +102,41 @@ async function resolveSharedRefundCredit(
 }
 
 /**
+ * Resolves the GOAL-currency amount for a personal-goal save when the user
+ * types in their profile currency (M2). The `add_personal_goal_savings` RPC
+ * increments current_amount by whatever it's handed, so we must convert
+ * profile → goal currency BEFORE calling it, or a goal denominated in a
+ * different currency than the (later-changed) profile currency accumulates a
+ * raw, unconverted mix of numbers.
+ *
+ * Returns `null` on a rate-lookup failure so the caller can abort the save
+ * (mirrors useGoals.addSavings, which refuses the contribution rather than
+ * guessing a rate). When the currencies match this is a no-op passthrough and
+ * never touches the network.
+ */
+async function resolvePersonalSaveGoalAmount(
+    userId: string,
+    goalId: string,
+    typedProfileAmount: number,
+): Promise<{ goalAmount: number; goalCurrency: string; profileCurrency: string } | null> {
+    const [{ data: goalRow }, { data: profileRow }] = await Promise.all([
+        supabase.from('goals').select('currency_code').eq('id', goalId).maybeSingle(),
+        supabase.from('profiles').select('currency_code').eq('id', userId).maybeSingle(),
+    ]);
+
+    const profileCurrency = profileRow?.currency_code || goalRow?.currency_code || 'GBP';
+    const goalCurrency = goalRow?.currency_code || profileCurrency;
+
+    if (goalCurrency === profileCurrency) {
+        return { goalAmount: typedProfileAmount, goalCurrency, profileCurrency };
+    }
+
+    const converted = await convertAmount(typedProfileAmount, profileCurrency, goalCurrency);
+    if (!converted) return null;
+    return { goalAmount: converted.converted, goalCurrency, profileCurrency };
+}
+
+/**
  * Personal-goal withdrawals + per-contribution undo.
  *
  * Implements spec sections 1.1 / 1.2 on the client side:
@@ -249,9 +284,29 @@ export function useGoalWithdrawals(goalId: string | null | undefined) {
             const { data: { user } } = await supabase.auth.getUser();
             if (!user) return { success: false, error: 'not_authenticated' };
 
+            // M2: convert the typed profile-currency amount into the goal's
+            // currency before the RPC (add_personal_goal_savings increments
+            // current_amount by p_amount verbatim). No-op — and no network —
+            // when goal currency == profile currency, which is the common case.
+            const conv = await resolvePersonalSaveGoalAmount(user.id, goalIdArg, amount);
+            if (!conv) {
+                return {
+                    success: false,
+                    error: 'conversion_failed',
+                    message: 'We could not fetch the exchange rate. Please try again in a moment.',
+                };
+            }
+            if (conv.goalAmount <= 0) {
+                return {
+                    success: false,
+                    error: 'invalid_amount',
+                    message: 'After conversion the amount rounded to zero. Try a larger amount.',
+                };
+            }
+
             const { data, error } = await supabase.rpc('add_personal_goal_savings', {
                 p_goal_id: goalIdArg,
-                p_amount: amount,
+                p_amount: conv.goalAmount,
             });
 
             if (error || !data?.success) {
@@ -261,6 +316,22 @@ export function useGoalWithdrawals(goalId: string | null | undefined) {
                     error: data?.error || error?.message || 'rpc_failed',
                     message: data?.message,
                 };
+            }
+
+            // M1: debit the REAL spendable wallet by the SOURCE amount the user
+            // typed (profile currency), via the atomic delta RPC. The mirror
+            // transactions row below is audit-only (category 'Goal' → excluded
+            // from spend) and never moves manual_wallet_balance by itself, so
+            // without this the goal grows while the wallet never drops.
+            // NON-FATAL (bug-164): the contribution RPC is the source of truth;
+            // a failed debit logs but never retries the whole action.
+            // Order: contribution RPC → wallet adjust → mirror insert.
+            const { error: walletError } = await supabase.rpc('adjust_wallet_balance', {
+                p_user_id: user.id,
+                p_delta: -Math.abs(amount),
+            });
+            if (walletError) {
+                console.warn('[goal-withdraw] wallet debit after save failed (contribution already saved)', walletError);
             }
 
             // bug-164: destructure { error } on every Supabase write and log.
@@ -301,10 +372,10 @@ export function useGoalWithdrawals(goalId: string | null | undefined) {
                         created_at: txPayload.created_at,
                         queued_at: new Date().toISOString(),
                         type: txPayload.type,
-                        // Replay must mirror the online path exactly: the online
-                        // path only inserts the transactions row (the goal RPC and
-                        // its ledger are the balance source of truth), so the
-                        // flush must not also fire adjust_wallet_balance.
+                        // Replay only re-inserts the audit transactions row: the
+                        // online path already fired adjust_wallet_balance above
+                        // (independent of this mirror row), so the flush must NOT
+                        // adjust the wallet again or the save would debit twice.
                         skipWalletAdjust: true,
                     });
                 } catch (enqueueErr) {
@@ -364,11 +435,28 @@ export function useGoalWithdrawals(goalId: string | null | undefined) {
 
             const refunded = Number(data.refunded_amount) || amount;
 
+            // M2: refunded_amount is in the GOAL's currency. The wallet credit
+            // must be in the viewer's profile currency — convert goal → profile
+            // (same helper the shared path uses; no-op when they match).
+            const walletCredit = await resolveSharedRefundCredit(user.id, goalIdArg, refunded);
+
+            // M1: credit the REAL spendable wallet via the atomic delta RPC. The
+            // positive transactions row below is audit-only and never moves the
+            // balance by itself. NON-FATAL: log on failure, never retry.
+            // Order: withdraw RPC → wallet adjust → mirror insert.
+            const { error: walletError } = await supabase.rpc('adjust_wallet_balance', {
+                p_user_id: user.id,
+                p_delta: Math.abs(walletCredit),
+            });
+            if (walletError) {
+                console.error('[goal-withdraw-failed] wallet credit after withdraw', walletError);
+            }
+
             // Positive transaction — returns funds to safe-to-spend (tracking
             // only; no real bank transfer per spec Q1).
             const { error: txError } = await supabase.from('transactions').insert({
                 user_id: user.id,
-                amount: Math.abs(refunded),
+                amount: Math.abs(walletCredit),
                 type: 'income', // money returning to the wallet → credit balance
                 merchant: `Refunded from ${meta.name || 'Goal'}`,
                 category: 'Goal',
@@ -426,9 +514,23 @@ export function useGoalWithdrawals(goalId: string | null | undefined) {
             const refunded = Number(data.refunded_amount) || 0;
 
             if (refunded > 0) {
+                // M2: refunded_amount is goal-currency; convert to the viewer's
+                // profile currency for the wallet credit (no-op when they match).
+                const walletCredit = await resolveSharedRefundCredit(user.id, goalIdArg, refunded);
+
+                // M1: credit the REAL spendable wallet via the atomic delta RPC.
+                // The transactions row is audit-only. NON-FATAL: log, never retry.
+                const { error: walletError } = await supabase.rpc('adjust_wallet_balance', {
+                    p_user_id: user.id,
+                    p_delta: Math.abs(walletCredit),
+                });
+                if (walletError) {
+                    console.error('[goal-withdraw-failed] wallet credit after undo', walletError);
+                }
+
                 const { error: txError } = await supabase.from('transactions').insert({
                     user_id: user.id,
-                    amount: Math.abs(refunded),
+                    amount: Math.abs(walletCredit),
                     type: 'income', // money returning to the wallet → credit balance
                     merchant: `Refunded from ${meta.name || 'Goal'}`,
                     category: 'Goal',
@@ -486,6 +588,19 @@ export function useGoalWithdrawals(goalId: string | null | undefined) {
             // is in the contribution's own source currency, neither of which
             // matches the viewer's wallet denomination for cross-currency saves.
             const walletCredit = await resolveSharedRefundCredit(user.id, goalIdArg, withdrawnGoalAmount);
+
+            // M1: credit the REAL spendable wallet via the atomic delta RPC. The
+            // mirror transactions row is audit-only and never moves the balance
+            // itself, so without this the shared withdrawal never returned the
+            // money to safe-to-spend. NON-FATAL: log, never retry.
+            // Order: withdraw RPC → wallet adjust → mirror insert.
+            const { error: walletError } = await supabase.rpc('adjust_wallet_balance', {
+                p_user_id: user.id,
+                p_delta: Math.abs(walletCredit),
+            });
+            if (walletError) {
+                console.error('[goal-withdraw-failed] wallet credit after shared withdraw', walletError);
+            }
 
             const { error: txError } = await supabase.from('transactions').insert({
                 user_id: user.id,
@@ -551,6 +666,17 @@ export function useGoalWithdrawals(goalId: string | null | undefined) {
                 // full rationale on why `withdrawn`/`refunded_source_amount`
                 // alone aren't safe to credit directly.
                 const walletCredit = await resolveSharedRefundCredit(user.id, goalIdArg, withdrawnGoalAmount);
+
+                // M1: credit the REAL spendable wallet via the atomic delta RPC.
+                // The mirror transactions row is audit-only. NON-FATAL: log,
+                // never retry. Order: withdraw RPC → wallet adjust → mirror insert.
+                const { error: walletError } = await supabase.rpc('adjust_wallet_balance', {
+                    p_user_id: user.id,
+                    p_delta: Math.abs(walletCredit),
+                });
+                if (walletError) {
+                    console.error('[goal-withdraw-failed] wallet credit after shared undo', walletError);
+                }
 
                 const { error: txError } = await supabase.from('transactions').insert({
                     user_id: user.id,

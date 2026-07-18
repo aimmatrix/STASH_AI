@@ -1,7 +1,8 @@
 import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useFocusEffect, useIsFocused } from '@react-navigation/native';
 import { CornerUpLeft, Crown, Plus, Send, Sparkles, X } from 'lucide-react-native';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, FlatList, KeyboardAvoidingView, NativeSyntheticEvent, Platform, StyleSheet, TextInputSelectionChangeEventData, View } from 'react-native';
+import { ActivityIndicator, Alert, AppState, FlatList, KeyboardAvoidingView, NativeScrollEvent, NativeSyntheticEvent, Platform, StyleSheet, TextInputSelectionChangeEventData, View } from 'react-native';
 import { Pressable } from '../../components/Pressable';
 import { TextInput } from '../../components/TextInput';
 import { Text } from '../../components/Text';
@@ -264,13 +265,29 @@ export default function GoalChatScreen() {
             });
     }, [goalId, user]);
 
-    // When messages change (e.g. realtime INSERT), refresh last_viewed_at if
-    // the newest message is fresher than what we already acked.
-    useEffect(() => {
+    // When messages change (e.g. realtime INSERT), refresh last_viewed_at —
+    // but ONLY if the user is actually looking at the newest message right
+    // now: screen focused, app foregrounded, AND scrolled to (near) the
+    // bottom of the (inverted) list. Otherwise a message that arrives while
+    // the screen is backgrounded/unfocused/scrolled-up-in-history would get
+    // marked "read" before it was seen. `markViewedIfActive` re-runs from
+    // focus/AppState/scroll events too, so the moment all three conditions
+    // become true (e.g. user scrolls back down) the pending read fires.
+    const isFocused = useIsFocused();
+    const isFocusedRef = useRef(isFocused);
+    useEffect(() => { isFocusedRef.current = isFocused; }, [isFocused]);
+
+    // Inverted list: contentOffset.y near 0 = viewing the newest message.
+    const nearBottomRef = useRef(true);
+
+    const markViewedIfActive = useCallback(() => {
         if (!goalId || !user || messages.length === 0) return;
         const latest = messages[0]; // sorted DESC
         if (!latest?.created_at) return;
         if (latestSeenRef.current === latest.created_at) return;
+        if (!isFocusedRef.current) return;
+        if (AppState.currentState !== 'active') return;
+        if (!nearBottomRef.current) return;
         latestSeenRef.current = latest.created_at;
         void supabase
             .from('goal_chat_views')
@@ -278,7 +295,31 @@ export default function GoalChatScreen() {
                 { user_id: user.id, goal_id: goalId, last_viewed_at: new Date().toISOString() },
                 { onConflict: 'user_id,goal_id' },
             );
-    }, [messages, goalId, user]);
+    }, [goalId, user, messages]);
+
+    useEffect(() => { markViewedIfActive(); }, [markViewedIfActive]);
+
+    useFocusEffect(
+        useCallback(() => {
+            markViewedIfActive();
+        }, [markViewedIfActive])
+    );
+
+    useEffect(() => {
+        const sub = AppState.addEventListener('change', (next) => {
+            if (next === 'active') markViewedIfActive();
+        });
+        return () => sub.remove();
+    }, [markViewedIfActive]);
+
+    const handleListScroll = useCallback((e: NativeSyntheticEvent<NativeScrollEvent>) => {
+        const y = e.nativeEvent.contentOffset.y;
+        const wasNearBottom = nearBottomRef.current;
+        nearBottomRef.current = y < 80;
+        if (!wasNearBottom && nearBottomRef.current) {
+            markViewedIfActive();
+        }
+    }, [markViewedIfActive]);
 
     useEffect(() => {
         let alive = true;
@@ -366,7 +407,11 @@ export default function GoalChatScreen() {
             user
                 ? supabase
                     .from('profiles')
-                    .select('full_name, nickname, currency_symbol, currency_code, region, monthly_income, wallet_balance')
+                    // M4: wallet_balance / monthly_income deliberately NOT fetched —
+                    // this context feeds a reply posted to the whole group chat,
+                    // so the asker's private finances must never enter it. Only
+                    // currency + display fields are used.
+                    .select('full_name, nickname, currency_symbol, currency_code, region')
                     .eq('id', user.id)
                     .maybeSingle()
                 : Promise.resolve({ data: null }),
@@ -378,7 +423,7 @@ export default function GoalChatScreen() {
             contributions: (contribsRes.data ?? []) as { amount: number; created_at: string; contributor_id: string }[],
             subGoals: (subGoalsRes.data ?? []) as { name: string; target_amount: number | null; current_amount: number | null }[],
             profile: (profileRes?.data ?? null) as
-                | { full_name: string | null; nickname: string | null; currency_symbol: string | null; currency_code: string | null; region: string | null; monthly_income: number | null; wallet_balance: number | null }
+                | { full_name: string | null; nickname: string | null; currency_symbol: string | null; currency_code: string | null; region: string | null }
                 | null,
         };
     }, [goalId, user]);
@@ -1048,19 +1093,31 @@ export default function GoalChatScreen() {
                         }
                         onEndReached={hasMore ? loadOlder : undefined}
                         onEndReachedThreshold={0.4}
+                        onScroll={handleListScroll}
+                        scrollEventThrottle={100}
                         // scrollToIndex on inverted lists can throw if the target
                         // row hasn't been measured yet — swallow + fall back to
                         // an offset-based scroll so the user still moves toward
                         // the target.
                         onScrollToIndexFailed={(info) => {
                             const offset = info.averageItemLength * info.index;
-                            listRef.current?.scrollToOffset({ offset, animated: true });
+                            try {
+                                listRef.current?.scrollToOffset({ offset, animated: true });
+                            } catch {
+                                // best-effort — list may already be unmounting.
+                            }
                             setTimeout(() => {
-                                listRef.current?.scrollToIndex({
-                                    index: info.index,
-                                    viewPosition: 0.5,
-                                    animated: true,
-                                });
+                                if (!listRef.current) return;
+                                if (info.index < 0 || info.index >= messages.length) return;
+                                try {
+                                    listRef.current.scrollToIndex({
+                                        index: info.index,
+                                        viewPosition: 0.5,
+                                        animated: true,
+                                    });
+                                } catch {
+                                    // row still unmeasured — give up silently rather than crash.
+                                }
                             }, 200);
                         }}
                         ListEmptyComponent={empty}

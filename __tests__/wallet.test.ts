@@ -277,7 +277,43 @@ describe('withdrawFromPot', () => {
       p_user_id: 'user-1',
       p_pot_id: 'pot-1',
       p_amount: 100,
+      p_force: false,
     });
+  });
+
+  it('falls back to the legacy 3-arg RPC when the server lacks p_force', async () => {
+    // Pre-migration prod rejects the named p_force param with a schema-cache
+    // resolution error; the client must retry the legacy signature.
+    supabase.rpc
+      .mockResolvedValueOnce({
+        data: null,
+        error: { code: 'PGRST202', message: 'Could not find the function public.withdraw_from_pot(p_amount, p_force, p_pot_id, p_user_id) in the schema cache' },
+      })
+      .mockResolvedValueOnce({
+        data: { new_wallet_balance: 150, new_pot_amount: 50, actual_amount: 100 },
+        error: null,
+      });
+
+    const result = await withdrawFromPot('user-1', 100, 'pot-1', 'Savings');
+
+    expect(result.success).toBe(true);
+    expect(supabase.rpc).toHaveBeenNthCalledWith(2, 'withdraw_from_pot', {
+      p_user_id: 'user-1',
+      p_pot_id: 'pot-1',
+      p_amount: 100,
+    });
+  });
+
+  it('returns locked (no withdrawal) when the server rejects with pot_locked', async () => {
+    supabase.rpc.mockResolvedValue({
+      data: null,
+      error: { code: 'P0001', message: 'pot_locked' },
+    });
+
+    const result = await withdrawFromPot('user-1', 100, 'pot-1', 'Savings');
+
+    expect(result.success).toBe(false);
+    expect(result.locked).toBe(true);
   });
 
   it('clamps withdrawal to available pot amount — never over-withdraws', async () => {

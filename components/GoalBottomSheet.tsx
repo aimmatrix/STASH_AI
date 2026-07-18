@@ -10,6 +10,7 @@ import { useAuth } from '../context/AuthContext';
 import { useCurrency } from '../context/CurrencyContext';
 import { emitGoalsChanged, generateInviteCodeFallback } from '../lib/goals';
 import { buildInviteUrl } from '../lib/inviteLinks';
+import { translateUiString } from '../lib/i18n/translationStore';
 import { parseMoneyInput } from '../lib/parseMoneyInput';
 import { getSubscriptionStatus } from '../lib/subscription';
 import { supabase } from '../lib/supabase';
@@ -243,7 +244,7 @@ export const GoalBottomSheet = forwardRef<BottomSheet, GoalBottomSheetProps>(
                         <Text style={styles.label}>Goal Name</Text>
                         <BottomSheetTextInput
                             style={styles.input}
-                            placeholder="e.g., Holiday Fund, New Laptop"
+                            placeholder={translateUiString("e.g., Holiday Fund, New Laptop")}
                             placeholderTextColor="#666666"
                             value={name}
                             onChangeText={setName}
@@ -259,7 +260,7 @@ export const GoalBottomSheet = forwardRef<BottomSheet, GoalBottomSheetProps>(
                             <Text style={styles.prefix}>{currencySymbol}</Text>
                             <BottomSheetTextInput
                                 style={[styles.input, styles.inputWithPrefixField]}
-                                placeholder="0.00"
+                                placeholder={translateUiString("0.00")}
                                 placeholderTextColor="#666666"
                                 value={targetAmount}
                                 onChangeText={setTargetAmount}
@@ -280,13 +281,15 @@ export const GoalBottomSheet = forwardRef<BottomSheet, GoalBottomSheetProps>(
                         >
                             <Text style={styles.dateButtonText}>
                                 {targetDate
-                                    ? targetDate.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })
+                                    ? targetDate.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })
                                     : 'Select a date'}
                             </Text>
                             {targetDate && (
                                 <Pressable
                                     onPress={() => { setTargetDate(null); setShowDatePicker(false); }}
                                     hitSlop={8}
+                                    accessibilityRole="button"
+                                    accessibilityLabel="Clear date"
                                 >
                                     <Text style={styles.dateClear}>✕</Text>
                                 </Pressable>

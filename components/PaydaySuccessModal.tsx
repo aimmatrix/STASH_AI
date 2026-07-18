@@ -25,16 +25,28 @@ export function PaydaySuccessModal({
     const fadeAnim = useRef(new Animated.Value(0)).current;
     const slideAnim = useRef(new Animated.Value(50)).current;
     const [, setShowContent] = useState(false);
+    const dismissTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
     // Wrap onDismiss so we can ask for an App Store review on the way out.
     // maybeRequestReview gates internally (first_payday only fires once,
     // 90-day cooldown, no recent error, etc.) — safe to call every time.
     const handleDismiss = () => {
         onDismiss();
-        setTimeout(() => {
+        dismissTimerRef.current = setTimeout(() => {
+            dismissTimerRef.current = null;
             maybeRequestReview('first_payday').catch(() => {});
         }, 600);
     };
+
+    // Clear the pending review-prompt timer if the modal unmounts before it fires.
+    useEffect(() => {
+        return () => {
+            if (dismissTimerRef.current) {
+                clearTimeout(dismissTimerRef.current);
+                dismissTimerRef.current = null;
+            }
+        };
+    }, []);
 
     useEffect(() => {
         if (visible) {

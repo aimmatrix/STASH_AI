@@ -6,6 +6,7 @@ import { Pressable } from './Pressable';
 import { Text } from './Text';
 import { useSubGoals } from '../hooks/useSubGoals';
 import { KeyboardDoneBar } from './KeyboardDoneBar';
+import { translateUiString } from '../lib/i18n/translationStore';
 import { parseMoneyInput } from '../lib/parseMoneyInput';
 
 const SUB_GOAL_INPUT_ACCESSORY_ID = 'subGoalBottomSheetInputs';
@@ -106,7 +107,7 @@ export const SubGoalBottomSheet = forwardRef<SubGoalBottomSheetRef, SubGoalBotto
                     <BottomSheetTextInput
                         value={name}
                         onChangeText={setName}
-                        placeholder="e.g. Activities"
+                        placeholder={translateUiString("e.g. Activities")}
                         placeholderTextColor="#6B7280"
                         style={styles.input}
                         maxLength={80}
@@ -118,7 +119,7 @@ export const SubGoalBottomSheet = forwardRef<SubGoalBottomSheetRef, SubGoalBotto
                     <BottomSheetTextInput
                         value={targetAmount}
                         onChangeText={setTargetAmount}
-                        placeholder="0.00"
+                        placeholder={translateUiString("0.00")}
                         placeholderTextColor="#6B7280"
                         keyboardType="decimal-pad"
                         style={styles.input}

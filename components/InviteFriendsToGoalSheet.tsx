@@ -18,6 +18,7 @@ import React, { forwardRef, useCallback, useImperativeHandle, useMemo, useRef, u
 import { ActivityIndicator, StyleSheet, View } from 'react-native';
 import { Pressable } from './Pressable';
 import { Text } from './Text';
+import { translateUiString } from '../lib/i18n/translationStore';
 import { supabase } from '../lib/supabase';
 import { FriendPicker } from './FriendPicker';
 
@@ -123,6 +124,13 @@ export const InviteFriendsToGoalSheet = forwardRef<InviteFriendsToGoalSheetRef, 
             }
         }, [selected, sending, goalId, onInvitesSent]);
 
+        // Two full translated strings rather than English string-concatenation
+        // pluralization — matches how other counted strings in the codebase
+        // interpolate (see ReferralStatusCard's `{count}` template).
+        const sendInvitesLabel = selected.length === 1
+            ? translateUiString('Send 1 invite')
+            : translateUiString('Send {n} invites').replace('{n}', String(selected.length));
+
         return (
             <BottomSheet
                 ref={sheetRef}
@@ -153,7 +161,7 @@ export const InviteFriendsToGoalSheet = forwardRef<InviteFriendsToGoalSheetRef, 
                         <BottomSheetTextInput
                             value={searchQuery}
                             onChangeText={setSearchQuery}
-                            placeholder="Search friends..."
+                            placeholder={translateUiString("Search friends...")}
                             placeholderTextColor="#6B7280"
                             style={styles.searchInput}
                             autoCorrect={false}
@@ -193,8 +201,8 @@ export const InviteFriendsToGoalSheet = forwardRef<InviteFriendsToGoalSheetRef, 
                         accessibilityRole="button"
                         accessibilityLabel={
                             selected.length === 0
-                                ? 'Pick at least one friend'
-                                : `Send ${selected.length} invite${selected.length === 1 ? '' : 's'}`
+                                ? translateUiString('Pick at least one friend')
+                                : sendInvitesLabel
                         }
                     >
                         <View style={[styles.cta, (selected.length === 0 || sending) && styles.ctaDisabled]}>
@@ -211,7 +219,7 @@ export const InviteFriendsToGoalSheet = forwardRef<InviteFriendsToGoalSheetRef, 
                                 <>
                                     <Send size={16} color="#051310" strokeWidth={2.5} />
                                     <Text style={styles.ctaText}>
-                                        Send {selected.length} invite{selected.length === 1 ? '' : 's'}
+                                        {sendInvitesLabel}
                                     </Text>
                                 </>
                             )}

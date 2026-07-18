@@ -186,11 +186,18 @@ export async function deleteChatAttachment(path: string): Promise<void> {
 const SIGN_TTL_SECONDS = 3600;
 const signedCache = new Map<string, { url: string; expiresAt: number }>();
 
-export async function getSignedChatUrl(path: string): Promise<string | null> {
+export async function getSignedChatUrl(path: string, opts?: { forceRefresh?: boolean }): Promise<string | null> {
     if (!path) return null;
     const now = Date.now();
-    const hit = signedCache.get(path);
-    if (hit && hit.expiresAt > now) return hit.url;
+    if (opts?.forceRefresh) {
+        // Bypass + replace the cache entry — used when the cached URL 404s
+        // (e.g. it was minted, then went stale/rotated) so the retry doesn't
+        // just hand back the same broken URL.
+        signedCache.delete(path);
+    } else {
+        const hit = signedCache.get(path);
+        if (hit && hit.expiresAt > now) return hit.url;
+    }
 
     const { data, error } = await supabase.storage.from(BUCKET).createSignedUrl(path, SIGN_TTL_SECONDS);
     if (error || !data?.signedUrl) return null;

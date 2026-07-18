@@ -179,7 +179,17 @@ export default function NewGoalScreen() {
         return (
             <SafeAreaView style={styles.container} edges={['top']}>
                 <View style={styles.header}>
-                    <View style={styles.headerSpacer} />
+                    <Pressable
+                        style={styles.backButton}
+                        onPress={() => {
+                            emitGoalsChanged({ reason: 'created', goalId: createdGoalId ?? undefined });
+                            router.back();
+                        }}
+                        accessibilityRole="button"
+                        accessibilityLabel="Go back"
+                    >
+                        <ChevronLeft color="#FFFFFF" size={28} />
+                    </Pressable>
                     <Text style={styles.headerTitle}>Goal Created</Text>
                     <View style={styles.headerSpacer} />
                 </View>
@@ -318,7 +328,7 @@ export default function NewGoalScreen() {
                         >
                             <Text style={targetDate ? styles.dateText : styles.datePlaceholder}>
                                 {targetDate
-                                    ? new Date(targetDate).toLocaleDateString('en-US', {
+                                    ? new Date(targetDate).toLocaleDateString(undefined, {
                                         year: 'numeric',
                                         month: 'long',
                                         day: 'numeric',
@@ -402,7 +412,7 @@ export default function NewGoalScreen() {
                             </Text>
                             {targetDate ? (
                                 <Text style={styles.previewDate}>
-                                    🗓️ Target: {new Date(targetDate).toLocaleDateString('en-US', { month: 'short', year: 'numeric' })}
+                                    🗓️ Target: {new Date(targetDate).toLocaleDateString(undefined, { month: 'short', year: 'numeric' })}
                                 </Text>
                             ) : null}
                         </View>

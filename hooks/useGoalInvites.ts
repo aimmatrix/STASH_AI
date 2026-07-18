@@ -104,14 +104,14 @@ export async function sendGoalInvite(goalId: string, recipientUserId: string): P
 export async function respondToGoalInvite(
     inviteId: string,
     accept: boolean,
-): Promise<{ ok: boolean; code?: string; goal_id?: string }> {
+): Promise<{ ok: boolean; code?: string; goal_id?: string; message?: string }> {
     try {
         const { data, error } = await supabase.rpc('respond_to_goal_invite', {
             p_invite_id: inviteId,
             p_accept: accept,
         });
         if (error || !data) return { ok: false, code: 'network_error' };
-        return data as { ok: boolean; code?: string; goal_id?: string };
+        return data as { ok: boolean; code?: string; goal_id?: string; message?: string };
     } catch {
         return { ok: false, code: 'network_error' };
     }

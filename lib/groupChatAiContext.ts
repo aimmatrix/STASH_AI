@@ -13,8 +13,11 @@ export interface GroupChatGoalRow {
 export interface GroupChatProfileRow {
     currency_code?: string | null;
     currency_symbol?: string | null;
-    wallet_balance?: number | null;
-    monthly_income?: number | null;
+    // NOTE: the asker's wallet_balance / monthly_income are deliberately NOT
+    // part of this context. The AI reply is posted to the WHOLE goal chat, so
+    // injecting one member's private finances would leak them to every member
+    // (privacy fix M4). Only the asker's CURRENCY is used, to render goal
+    // figures in the currency they read.
 }
 
 function resolveCurrencyCode(code: string | null | undefined, fallback: CurrencyCode = 'GBP'): CurrencyCode {
@@ -51,13 +54,11 @@ export async function buildGroupChatAiContextLines(opts: {
 
     const lines: string[] = [];
 
-    if (opts.profile) {
-        const wallet = Number(opts.profile.wallet_balance ?? 0);
-        const income = Number(opts.profile.monthly_income ?? 0);
-        lines.push(
-            `ASKER (who summoned you): wallet ${fmt(wallet, viewerCurrency)}, monthly income ${fmt(income, viewerCurrency)} (${viewerCurrency} account).`,
-        );
-    }
+    // M4: the asker's wallet balance and monthly income are intentionally NOT
+    // injected here — this context feeds a reply posted to the entire goal
+    // chat, so exposing one member's private finances would leak them to all
+    // members. Goal-level data (target, progress, contributions) below is
+    // shared by construction and stays.
 
     if (opts.goal) {
         const target = Number(opts.goal.target_amount ?? 0);

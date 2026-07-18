@@ -17,7 +17,7 @@ describe('group chat AI context', () => {
                 currency_code: 'GBP',
             },
             goalNameFallback: 'Goal',
-            profile: { currency_code: 'GBP', wallet_balance: 1000, monthly_income: 3000 },
+            profile: { currency_code: 'GBP' },
             contributions: [],
             subGoals: [],
             memberNames: ['Alice'],
@@ -26,6 +26,9 @@ describe('group chat AI context', () => {
         expect(goalLine).toContain('GBP');
         expect(goalLine).toContain('£2,500.00');
         expect(lines.some((l) => l.startsWith('CURRENCY RULE'))).toBe(false);
+        // M4 privacy: the asker's private finances must never enter the group
+        // persona context (the reply is posted to the whole chat).
+        expect(lines.some((l) => l.startsWith('ASKER'))).toBe(false);
     });
 
     it('converts goal amounts when asker currency differs from goal currency', async () => {
@@ -37,14 +40,18 @@ describe('group chat AI context', () => {
                 currency_code: 'GBP',
             },
             goalNameFallback: 'Goal',
-            profile: { currency_code: 'NGN', wallet_balance: 100000, monthly_income: 500000 },
+            profile: { currency_code: 'NGN' },
             contributions: [],
             subGoals: [],
             memberNames: ['Alice'],
         });
         expect(lines.some((l) => l.startsWith('CURRENCY RULE'))).toBe(true);
+        // "SAME GOAL IN ASKER'S NGN" — goal converted into the asker's currency
+        // (this is goal data, not the asker's private wallet/income).
         expect(lines.some((l) => l.includes("ASKER'S NGN"))).toBe(true);
         expect(lines.some((l) => l.includes('£2,500.00'))).toBe(true);
         expect(lines.some((l) => l.includes('₦5,000,000.00'))).toBe(true);
+        // M4 privacy: still no ASKER wallet/income line.
+        expect(lines.some((l) => l.startsWith('ASKER (who summoned you)'))).toBe(false);
     });
 });
