@@ -9,6 +9,7 @@ import type { LanguageCode } from './languages';
 
 export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<string, string>>> = {
   "ar": {
+    "Swipe or tap to approve or edit.": "اسحب أو انقر للموافقة أو التعديل.",
     "supermarket": "سوبر ماركت",
     "coffee": "قهوة",
     "takeaway": "طلبات الطعام",
@@ -1458,6 +1459,7 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "🔒 Read-only access via Enable Banking (PSD2). We never see your bank password.": "🔒 وصول للقراءة فقط عبر Enable Banking (PSD2). نحن لا نرى كلمة مرور حسابك البنكي أبدًا."
   },
   "de": {
+    "Swipe or tap to approve or edit.": "Wischen oder tippen zum Genehmigen oder Bearbeiten.",
     "supermarket": "Supermarkt",
     "coffee": "Kaffee",
     "takeaway": "Lieferdienst",
@@ -2912,6 +2914,7 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "🔒 Read-only access via Enable Banking (PSD2). We never see your bank password.": "🔒 Nur Lesezugriff über Enable Banking (PSD2). Wir sehen niemals dein Bankpasswort."
   },
   "fr": {
+    "Swipe or tap to approve or edit.": "Glissez ou touchez pour approuver ou modifier.",
     "supermarket": "supermarché",
     "coffee": "café",
     "takeaway": "livraison de repas",
@@ -4367,6 +4370,7 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "🔒 Read-only access via Enable Banking (PSD2). We never see your bank password.": "🔒 Accès en lecture seule via Enable Banking (DSP2). Nous ne voyons jamais votre mot de passe bancaire."
   },
   "es": {
+    "Swipe or tap to approve or edit.": "Desliza o toca para aprobar o editar.",
     "supermarket": "supermercado",
     "coffee": "café",
     "takeaway": "comida a domicilio",
@@ -5822,6 +5826,7 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "🔒 Read-only access via Enable Banking (PSD2). We never see your bank password.": "🔒 Acceso de solo lectura mediante Enable Banking (PSD2). Nunca vemos la contraseña de tu banco."
   },
   "it": {
+    "Swipe or tap to approve or edit.": "Scorri o tocca per approvare o modificare.",
     "supermarket": "supermercato",
     "coffee": "caffè",
     "takeaway": "consegna cibo",
@@ -7276,6 +7281,7 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "🔒 Read-only access via Enable Banking (PSD2). We never see your bank password.": "🔒 Accesso in sola lettura tramite Enable Banking (PSD2). Non vediamo mai la password della tua banca."
   },
   "nl": {
+    "Swipe or tap to approve or edit.": "Veeg of tik om goed te keuren of te bewerken.",
     "supermarket": "supermarkt",
     "coffee": "koffie",
     "takeaway": "maaltijdbezorging",
@@ -8731,6 +8737,7 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "🔒 Read-only access via Enable Banking (PSD2). We never see your bank password.": "🔒 Alleen-lezen toegang via Enable Banking (PSD2). We zien nooit je bankwachtwoord."
   },
   "tr": {
+    "Swipe or tap to approve or edit.": "Onaylamak veya düzenlemek için kaydır ya da dokun.",
     "supermarket": "market",
     "coffee": "kahve",
     "takeaway": "yemek siparişi",

@@ -95,35 +95,47 @@ export default function SwipeQueue({ onClose, onAddTransaction, currencySymbol =
         return true;
     }, []);
 
+    // Runs the approve (right) or edit (left) action after animating the card
+    // off-screen. Shared by BOTH the swipe gesture and the tappable Approve /
+    // Edit buttons, so a tap behaves identically to a swipe. `isSwipingRef`
+    // blocks re-entry: buttons are far easier to double-fire than swipes, and
+    // without the guard a fast double-tap could approve twice or skip a card.
+    const isSwipingRef = useRef(false);
+
     const swipeCard = useCallback((direction: 'left' | 'right') => {
+        if (isSwipingRef.current) return;
+        const card = cards[cardIndex];
+        if (!card) return;
+        isSwipingRef.current = true;
+
         const toX = direction === 'right' ? SCREEN_WIDTH + 100 : -SCREEN_WIDTH - 100;
         Animated.timing(position, {
             toValue: { x: toX, y: 0 },
             duration: 250,
             useNativeDriver: true,
         }).start(async () => {
-            const card = cards[cardIndex];
-            if (!card) return;
-
             if (direction === 'right') {
                 const ok = await onSwipeRight(card);
                 if (!ok) {
                     // Restore the card — the animation already ran, so snap it
                     // back into place instead of advancing past a failed write.
                     position.setValue({ x: 0, y: 0 });
+                    isSwipingRef.current = false;
                     Alert.alert('Could not approve', 'Please try again in a moment.');
                     return;
                 }
                 position.setValue({ x: 0, y: 0 });
                 advanceQueue(cardIndex + 1);
+                isSwipingRef.current = false;
             } else {
                 position.setValue({ x: 0, y: 0 });
-                // Left swipe → open inline edit, don't advance yet
+                // Left → open inline edit, don't advance yet
                 Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
                 setEditMerchant(card.merchant || card.name || card.description || '');
                 setEditCategory(card.category || 'Other');
                 setEditAmount(Math.abs(card.amount).toFixed(2));
                 setEditingTransaction(card);
+                isSwipingRef.current = false;
             }
         });
     }, [cardIndex, cards, position, onSwipeRight, advanceQueue]);
@@ -497,7 +509,7 @@ export default function SwipeQueue({ onClose, onAddTransaction, currencySymbol =
             <View style={styles.container}>
                 {renderHeader(true)}
                 <Text style={styles.swipeHelp}>
-                    Swipe right to approve. Swipe left to edit.
+                    Swipe or tap to approve or edit.
                 </Text>
 
                 <View style={styles.cardWrapper}>
@@ -549,6 +561,29 @@ export default function SwipeQueue({ onClose, onAddTransaction, currencySymbol =
                             <Text style={styles.instructionRight}>Approve ➔</Text>
                         </View>
                     </Animated.View>
+                </View>
+
+                {/* Tap targets for the current card — same actions as swiping,
+                    for users who don't realise the card is swipeable. */}
+                <View style={styles.cardActions}>
+                    <Pressable
+                        style={styles.editCardBtn}
+                        onPress={() => swipeCard('left')}
+                        accessible={true}
+                        accessibilityRole="button"
+                        accessibilityLabel="Edit"
+                    >
+                        <Text style={styles.editCardBtnText}>Edit</Text>
+                    </Pressable>
+                    <Pressable
+                        style={styles.approveCardBtn}
+                        onPress={() => swipeCard('right')}
+                        accessible={true}
+                        accessibilityRole="button"
+                        accessibilityLabel="Approve"
+                    >
+                        <Text style={styles.approveCardBtnText}>Approve</Text>
+                    </Pressable>
                 </View>
 
                 {renderBulkActions()}
@@ -613,13 +648,13 @@ const styles = StyleSheet.create({
     cardWrapper: {
         flex: 1,
         position: 'relative',
-        maxHeight: 350,
+        maxHeight: 300,
     },
     card: {
         position: 'absolute',
         left: 0,
         right: 0,
-        height: 320,
+        height: 288,
         backgroundColor: '#1F2937',
         borderRadius: 20,
         padding: 24,
@@ -632,7 +667,7 @@ const styles = StyleSheet.create({
         left: 10,
         right: 10,
         opacity: 0.5,
-        height: 310,
+        height: 278,
     },
     cardContent: {
         alignItems: 'center',
@@ -678,6 +713,48 @@ const styles = StyleSheet.create({
         fontWeight: '600',
         fontSize: 14,
         fontFamily: 'Inter_600SemiBold',
+    },
+    cardActions: {
+        flexDirection: 'row',
+        gap: 12,
+        marginTop: 20,
+    },
+    editCardBtn: {
+        flex: 1,
+        paddingVertical: 16,
+        borderRadius: 12,
+        backgroundColor: '#111827',
+        alignItems: 'center',
+        justifyContent: 'center',
+        borderWidth: 1,
+        borderColor: '#333333',
+        minHeight: 52,
+    },
+    editCardBtnText: {
+        fontSize: 16,
+        fontWeight: '700',
+        color: '#EF4444',
+        fontFamily: 'Inter_700Bold',
+    },
+    approveCardBtn: {
+        flex: 1.4,
+        paddingVertical: 16,
+        borderRadius: 12,
+        backgroundColor: '#10B981',
+        alignItems: 'center',
+        justifyContent: 'center',
+        minHeight: 52,
+        shadowColor: '#10B981',
+        shadowOffset: { width: 0, height: 4 },
+        shadowOpacity: 0.25,
+        shadowRadius: 8,
+        elevation: 4,
+    },
+    approveCardBtnText: {
+        fontSize: 16,
+        fontWeight: '700',
+        color: '#000000',
+        fontFamily: 'Inter_700Bold',
     },
     overlayLabel: {
         position: 'absolute',
