@@ -32,6 +32,14 @@ export interface UseDashboardLayout {
   move: (id: DashboardWidgetId, direction: 'up' | 'down') => void;
   /** Move a widget to the top of the order ("pin"). */
   moveToTop: (id: DashboardWidgetId) => void;
+  /**
+   * Replace the entire order with a new permutation, persisting once. Used by
+   * the live drag-to-reorder gesture, which computes the final order locally
+   * (many intermediate swaps in one drag) and commits a single time on drop —
+   * so we don't fire a network write per swap the way repeated move() would.
+   * No-ops unless `next` is a permutation of the current order (same set/length).
+   */
+  setOrderList: (next: DashboardWidgetId[]) => void;
   /** Restore the default layout. */
   reset: () => void;
   /** Re-load from AsyncStorage (e.g. after another tab/session saves). */
@@ -189,6 +197,24 @@ export function useDashboardLayout(userId: string | null): UseDashboardLayout {
     [hiddenArr, persist],
   );
 
+  const setOrderList = useCallback(
+    (next: DashboardWidgetId[]) => {
+      setOrder((prev) => {
+        // Only accept a true permutation — guards against a stale/corrupt drag
+        // order dropping or duplicating widgets. Same length AND same set.
+        if (next.length !== prev.length) return prev;
+        const prevSet = new Set(prev);
+        if (!next.every((id) => prevSet.has(id))) return prev;
+        // No-op if unchanged (avoids a needless persist + analytics event).
+        if (next.every((id, i) => id === prev[i])) return prev;
+        Analytics.dashboardLayoutChanged({ action: 'reorder' });
+        persist(next, hiddenArr);
+        return next;
+      });
+    },
+    [hiddenArr, persist],
+  );
+
   const reset = useCallback(() => {
     const d = defaultLayout();
     const nextOrder = resolveOrder(d.order);
@@ -213,6 +239,7 @@ export function useDashboardLayout(userId: string | null): UseDashboardLayout {
     toggle,
     move,
     moveToTop,
+    setOrderList,
     reset,
     reload,
   };

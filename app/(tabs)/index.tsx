@@ -3,13 +3,13 @@ import BottomSheet, { BottomSheetModalProvider } from '@gorhom/bottom-sheet';
 import { useFocusEffect } from '@react-navigation/native';
 import * as Haptics from 'expo-haptics';
 import { useRouter, type Href } from 'expo-router';
-import { AlertCircle, AlertTriangle, ChevronRight, Coins, CreditCard, FileText, Info, Lock, Minus, Pencil, Plus, ScanLine, SlidersHorizontal, Target, TrendingUp, Upload, Wallet, X, Zap } from 'lucide-react-native';
+import { AlertCircle, AlertTriangle, ChevronRight, Coins, CreditCard, FileText, Info, Lock, Pencil, Plus, ScanLine, SlidersHorizontal, Target, TrendingUp, Upload, Wallet, X, Zap } from 'lucide-react-native';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AccessibilityInfo, ActivityIndicator, Alert, Animated, InteractionManager, Modal, RefreshControl, ScrollView, StyleSheet, View, type GestureResponderEvent } from 'react-native';
 // Aliased to avoid colliding with RN's own `Animated` (already imported above,
 // used for pulseAnim) — reanimated drives the edit-mode widget layout/exit
 // transitions per the idiom already used in app/solon-call.tsx.
-import ReanimatedAnimated, { LinearTransition } from 'react-native-reanimated';
+import ReanimatedAnimated, { useSharedValue } from 'react-native-reanimated';
 import { Text } from '../../components/Text';
 import { Pressable, Pressable as StashPressable } from '../../components/Pressable';
 import { DashboardCustomizeModal } from '../../components/DashboardCustomizeModal';
@@ -20,6 +20,7 @@ import { useFeatureNudge } from '../../hooks/useFeatureNudge';
 import { NUDGE_KEYS } from '../../lib/featureNudges';
 import { getWidgetMeta } from '../../lib/dashboardWidgets';
 import type { DashboardWidgetId } from '../../lib/dashboardWidgets';
+import { DashboardEditRow } from '../../components/DashboardEditRow';
 // NOTE (bug-244): a single GestureHandlerRootView already wraps the whole app
 // in app/_layout.tsx. Nesting another one inside a tab screen on RN new arch
 // (0.81 + gesture-handler 2.28 + reanimated 4) silently swallows ScrollView
@@ -416,6 +417,19 @@ export default function DashboardScreen() {
   // pill are the exit. DashboardCustomizeModal stays the add-back/reorder
   // surface, opened from the "Add widgets" pill while editing.
   const [editMode, setEditMode] = useState(false);
+  // ── Live drag-to-reorder (edit mode) ──
+  // While a drag is in flight the list renders from `dragOrder` (a local
+  // permutation) so we can reorder on every finger crossing without a network
+  // write per swap — the final order is committed once on drop via setOrderList.
+  // `draggingIdJS` mirrors the `draggingId` shared value onto the JS thread so
+  // the ScrollView can suspend scrolling and the active row can turn its
+  // LinearTransition off (transform + layout animation must not both run on it).
+  const [dragOrder, setDragOrder] = useState<DashboardWidgetId[] | null>(null);
+  const [draggingIdJS, setDraggingIdJS] = useState<string | null>(null);
+  const dragOrderRef = useRef<DashboardWidgetId[] | null>(null);
+  const rowLayoutsRef = useRef<Map<string, { y: number; height: number }>>(new Map());
+  const draggingId = useSharedValue<string | null>(null);
+  const dragY = useSharedValue(0);
   // Mirrors the reduceMotion idiom in app/solon-call.tsx — reanimated's
   // layout/exiting transitions are skipped for users with the OS setting on.
   const [reduceMotion, setReduceMotion] = useState(false);
@@ -427,6 +441,88 @@ export default function DashboardScreen() {
     const sub = AccessibilityInfo.addEventListener('reduceMotionChanged', (v: boolean) => setReduceMotion(v));
     return () => { cancelled = true; sub.remove(); };
   }, []);
+  // Latest full widget order for the drag callbacks (avoids stale closures
+  // without re-creating the callbacks — which would re-create each row's
+  // memoized gesture mid-drag).
+  const orderRef = useRef<DashboardWidgetId[]>(dashboardLayout.order);
+  orderRef.current = dashboardLayout.order;
+  // Ref to the layout hook so the drag callbacks can stay dep-free (the hook
+  // returns a fresh object each render; depending on it would rebuild each
+  // row's memoized gesture every frame of a drag).
+  const dashboardLayoutRef = useRef(dashboardLayout);
+  dashboardLayoutRef.current = dashboardLayout;
+
+  const handleRowMeasure = useCallback((id: string, y: number, height: number) => {
+    rowLayoutsRef.current.set(id, { y, height });
+  }, []);
+
+  const handleDragBegin = useCallback((id: string) => {
+    const snapshot = [...orderRef.current];
+    dragOrderRef.current = snapshot;
+    setDragOrder(snapshot);
+    setDraggingIdJS(id);
+    try { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {}); } catch {}
+  }, []);
+
+  // Finger moved: recompute where the dragged row belongs among the currently
+  // RENDERED rows (variable heights → compare its centre against each measured
+  // midpoint), then weave that permutation back into the full order so any
+  // widgets that render null (not measured) keep their absolute slots.
+  const handleDragMove = useCallback((id: string, centerY: number) => {
+    const cur = dragOrderRef.current;
+    if (!cur) return;
+    const activeId = id as DashboardWidgetId;
+    const layouts = rowLayoutsRef.current;
+    const rendered = cur.filter((wid) => layouts.has(wid));
+    const curIdx = rendered.indexOf(activeId);
+    if (curIdx === -1) return;
+    let target = 0;
+    for (const rid of rendered) {
+      if (rid === activeId) continue;
+      const l = layouts.get(rid)!;
+      if (centerY > l.y + l.height / 2) target += 1;
+    }
+    if (target === curIdx) return;
+    const withoutActive = rendered.filter((wid) => wid !== activeId);
+    withoutActive.splice(target, 0, activeId);
+    // Refill the rendered SLOTS (fixed positions) with the new rendered order,
+    // leaving unrendered ids exactly where they were.
+    const queue = [...withoutActive];
+    const next = cur.map((wid) => (layouts.has(wid) ? queue.shift()! : wid));
+    dragOrderRef.current = next;
+    setDragOrder(next);
+    try { Haptics.selectionAsync().catch(() => {}); } catch {}
+  }, []);
+
+  const handleDragEnd = useCallback(() => {
+    const final = dragOrderRef.current;
+    if (final) dashboardLayoutRef.current.setOrderList(final);
+    dragOrderRef.current = null;
+    setDragOrder(null);
+    try { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {}); } catch {}
+    // draggingIdJS stays set through the drop-settle animation; cleared in
+    // handleSettleDone so the row's LinearTransition doesn't re-enable mid-settle.
+  }, []);
+
+  const handleSettleDone = useCallback(() => {
+    setDraggingIdJS(null);
+    // NB: do NOT clear rowLayoutsRef here — nothing re-fires onLayout on a
+    // settled/stable list, so wiping it would leave the NEXT drag with an empty
+    // map and no reorder. Stale entries are harmless (handleDragMove filters by
+    // the current order); the map self-updates as rows move during a drag.
+  }, []);
+
+  // Safety net: if edit mode exits while a drag/settle is mid-flight (e.g. the
+  // GestureDetector unmounts before onFinalize fires), reset all drag state so
+  // the main ScrollView's scrollEnabled can't get stuck false.
+  useEffect(() => {
+    if (!editMode) {
+      setDraggingIdJS(null);
+      setDragOrder(null);
+      dragOrderRef.current = null;
+      draggingId.value = null;
+    }
+  }, [editMode, draggingId]);
   // "Did you know you can edit your dashboard?" one-shot hint (U1). CTA
   // enters editMode directly; dismiss retires it for good.
   const dashboardEditNudge = useFeatureNudge(NUDGE_KEYS.dashboardEditHint, {
@@ -1934,6 +2030,9 @@ export default function DashboardScreen() {
         <ScrollView
           style={styles.scrollView}
           contentContainerStyle={styles.content}
+            // Suspend scrolling while a widget is being dragged so the pan owns
+            // the vertical axis (belt to activateAfterLongPress's suspenders).
+            scrollEnabled={draggingIdJS === null}
             refreshControl={
               <RefreshControl
                 refreshing={refreshing}
@@ -2068,103 +2167,77 @@ export default function DashboardScreen() {
                 via the per-widget remove badge below. The old "Show more/less"
                 toggle is replaced by per-widget visibility (categoryBudgets,
                 monthlyReview, cashflow, netWorth are defaultHidden=true). */}
-            {/* In edit mode the map covers the FULL order — hidden widgets
-                render in place as low-opacity "ghosts" with a "+" add badge,
-                so the user sees exactly what the dashboard looks like with the
-                widget added back. Removing a widget just fades it to ghost
-                state IN PLACE (no unmount), which also kills the old bug where
-                the FadeOut-exiting snapshot floated over siblings while
-                LinearTransition slid them up underneath. */}
-            {(editMode ? dashboardLayout.order : dashboardLayout.visibleOrder).map((id) => {
-              const isGhost = editMode && dashboardLayout.isHidden(id);
-              // Some widgets render null when there's no data to show (e.g.
-              // cashflow/netWorth tiles) — skip the edit-mode wrapper entirely
-              // so we never float a remove badge over nothing. Ghosts fall
-              // back to a registry-meta placeholder card instead — and ghosts
-              // of widgets whose mount runs side effects (monthlyReview fires
-              // a calendar-permission prompt + Gemini audit call) NEVER mount
-              // the live body; the placeholder is mandatory for those.
-              const meta = isGhost ? getWidgetMeta(id) : undefined;
-              const widgetEl =
-                isGhost && meta?.mountSideEffects ? null : renderDashboardWidget(id);
-              if (!widgetEl && !meta) return null;
-              // Transitions run ONLY during edit mode — outside it the stack
-              // must behave exactly like the old React.Fragment render (no
-              // slide/fade when widgets appear or vanish on data churn), and
-              // edit-only animation also sidesteps Fabric's fragile
-              // exiting-inside-plain-ScrollView path on background refetches.
-              const animateEdits = editMode && !reduceMotion;
-              const ghostLocked = isGhost && Boolean(meta?.proFeature) && !viewerIsPro;
-              const GhostIcon = meta?.icon;
-              return (
-                <ReanimatedAnimated.View
-                  key={id}
-                  layout={animateEdits ? LinearTransition.duration(200) : undefined}
-                  style={editMode ? styles.editModeWidgetWrap : undefined}
-                >
-                  {/* Widget bodies are inert while editing (iOS jiggle-mode
-                      convention) — a tap must never navigate away mid-edit.
-                      No wrapper at all in normal mode. */}
-                  {editMode ? (
-                    <View pointerEvents="none" style={isGhost ? styles.ghostWidgetBody : undefined}>
-                      {widgetEl ?? (meta && GhostIcon ? (
-                        <View style={styles.ghostPlaceholderCard}>
-                          <View style={styles.ghostPlaceholderIconWrap}>
-                            <GhostIcon size={20} color="#9CA3AF" strokeWidth={1.8} />
-                          </View>
-                          <View style={styles.ghostPlaceholderText}>
-                            <Text style={styles.ghostPlaceholderTitle}>{translateUiString(meta.title)}</Text>
-                            <Text style={styles.ghostPlaceholderDesc} numberOfLines={2}>
-                              {translateUiString(meta.description)}
-                            </Text>
-                          </View>
+            {/* NON-EDIT: plain stack, byte-identical to before — no wrapper
+                chrome, no layout animation on data churn. */}
+            {!editMode &&
+              dashboardLayout.visibleOrder.map((id) => {
+                const widgetEl = renderDashboardWidget(id);
+                if (!widgetEl) return null;
+                return (
+                  <ReanimatedAnimated.View key={id}>{widgetEl}</ReanimatedAnimated.View>
+                );
+              })}
+
+            {/* EDIT MODE: the map covers the FULL order — hidden widgets render
+                in place as low-opacity "ghosts" with a "+" add badge, so the
+                user sees what the dashboard looks like with the widget added
+                back. Each row has a grip handle (long-press to drag-reorder)
+                and its badge lives in a flex header — no absolute corner badge
+                that could overlap a neighbour. Rendering from `dragOrder` while
+                a drag is active lets siblings slide via LinearTransition. */}
+            {editMode && (
+              <View style={styles.editStack}>
+                {(dragOrder ?? dashboardLayout.order).map((id) => {
+                  const isGhost = dashboardLayout.isHidden(id);
+                  // Ghosts of widgets whose mount runs side effects
+                  // (monthlyReview fires a calendar-permission prompt + Gemini
+                  // audit) NEVER mount the live body — the placeholder is
+                  // mandatory. Visible widgets that render null are skipped.
+                  const meta = isGhost ? getWidgetMeta(id) : undefined;
+                  const widgetEl =
+                    isGhost && meta?.mountSideEffects ? null : renderDashboardWidget(id);
+                  if (!widgetEl && !meta) return null;
+                  const ghostLocked = isGhost && Boolean(meta?.proFeature) && !viewerIsPro;
+                  const GhostIcon = meta?.icon;
+                  const content =
+                    widgetEl ??
+                    (meta && GhostIcon ? (
+                      <View style={styles.ghostPlaceholderCard}>
+                        <View style={styles.ghostPlaceholderIconWrap}>
+                          <GhostIcon size={20} color="#9CA3AF" strokeWidth={1.8} />
                         </View>
-                      ) : null)}
-                    </View>
-                  ) : widgetEl}
-                  {editMode && !isGhost && (
-                    <StashPressable
-                      onPress={() => {
-                        try { Haptics.selectionAsync().catch(() => {}); } catch {}
-                        dashboardLayout.setHidden(id, true);
-                      }}
-                      style={styles.removeWidgetBadge}
-                      hitSlop={8}
-                      accessibilityRole="button"
-                      accessibilityLabel={translateUiString('Remove widget')}
-                    >
-                      <Minus size={16} color="#EF4444" strokeWidth={2.5} />
-                    </StashPressable>
-                  )}
-                  {isGhost && (
-                    <StashPressable
-                      onPress={() => {
-                        if (ghostLocked) {
-                          openPaywall(meta?.proFeature);
-                          return;
-                        }
-                        try { Haptics.selectionAsync().catch(() => {}); } catch {}
-                        dashboardLayout.setHidden(id, false);
-                      }}
-                      style={styles.removeWidgetBadge}
-                      hitSlop={8}
-                      accessibilityRole="button"
-                      accessibilityLabel={
-                        ghostLocked
-                          ? translateUiString('Unlock with Pro')
-                          : translateUiString('Add widget')
-                      }
-                    >
-                      {ghostLocked ? (
-                        <Lock size={14} color="#FBBF24" strokeWidth={2.5} />
-                      ) : (
-                        <Plus size={16} color="#10B981" strokeWidth={2.5} />
-                      )}
-                    </StashPressable>
-                  )}
-                </ReanimatedAnimated.View>
-              );
-            })}
+                        <View style={styles.ghostPlaceholderText}>
+                          <Text style={styles.ghostPlaceholderTitle}>{translateUiString(meta.title)}</Text>
+                          <Text style={styles.ghostPlaceholderDesc} numberOfLines={2}>
+                            {translateUiString(meta.description)}
+                          </Text>
+                        </View>
+                      </View>
+                    ) : null);
+                  return (
+                    <DashboardEditRow
+                      key={id}
+                      id={id}
+                      content={content}
+                      isGhost={isGhost}
+                      ghostLocked={ghostLocked}
+                      widgetName={translateUiString(getWidgetMeta(id)?.title ?? id)}
+                      animate={!reduceMotion}
+                      isActive={draggingIdJS === id}
+                      draggingId={draggingId}
+                      dragY={dragY}
+                      onMeasure={handleRowMeasure}
+                      onDragBegin={handleDragBegin}
+                      onDragMove={handleDragMove}
+                      onDragEnd={handleDragEnd}
+                      onSettleDone={handleSettleDone}
+                      onToggleHidden={(wid, hidden) => dashboardLayout.setHidden(wid as DashboardWidgetId, hidden)}
+                      onLockedPress={() => openPaywall(meta?.proFeature)}
+                    />
+                  );
+                })}
+              </View>
+            )}
 
             {/* Section header — cashflow/debt/bills/grid follow, so the label
                 is "Your money", not "Recent Activity" (transactions live in
@@ -3103,39 +3176,10 @@ const styles = StyleSheet.create({
   dashboardEditHintWrap: {
     marginBottom: 16,
   },
-  // Live in-place edit-mode wrapper (U2) — a subtle dashed outline is the
-  // only visual cue while editing; no style at all outside of edit mode so
-  // normal dashboard appearance is untouched.
-  editModeWidgetWrap: {
+  // Relative container for the edit-mode draggable widget stack — anchors the
+  // onLayout coordinate space the drag hit-testing measures against.
+  editStack: {
     position: 'relative',
-    borderWidth: 1,
-    borderStyle: 'dashed',
-    borderColor: '#374151',
-    borderRadius: 16,
-    padding: 6,
-  },
-  removeWidgetBadge: {
-    position: 'absolute',
-    top: 6,
-    right: 6,
-    width: 28,
-    height: 28,
-    borderRadius: 14,
-    backgroundColor: '#1F2937',
-    borderWidth: 1,
-    borderColor: '#374151',
-    alignItems: 'center',
-    justifyContent: 'center',
-    zIndex: 10,
-    // Android routes touches by elevation — must beat every wrapped card
-    // (cards in this file go up to elevation 8) or taps land on the widget.
-    elevation: 12,
-  },
-  // Edit-mode ghost preview of a hidden widget — the real widget body (or the
-  // registry placeholder) dimmed so the user can see what adding it back looks
-  // like. The add badge sits OUTSIDE this wrapper so it stays full-opacity.
-  ghostWidgetBody: {
-    opacity: 0.35,
   },
   // Fallback ghost card for hidden widgets whose real body renders null
   // (no data yet, or a Pro tile a free user can't fetch).
