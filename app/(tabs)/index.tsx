@@ -9,7 +9,7 @@ import { AccessibilityInfo, ActivityIndicator, Alert, Animated, InteractionManag
 // Aliased to avoid colliding with RN's own `Animated` (already imported above,
 // used for pulseAnim) — reanimated drives the edit-mode widget layout/exit
 // transitions per the idiom already used in app/solon-call.tsx.
-import ReanimatedAnimated, { FadeOut, LinearTransition } from 'react-native-reanimated';
+import ReanimatedAnimated, { LinearTransition } from 'react-native-reanimated';
 import { Text } from '../../components/Text';
 import { Pressable, Pressable as StashPressable } from '../../components/Pressable';
 import { DashboardCustomizeModal } from '../../components/DashboardCustomizeModal';
@@ -18,6 +18,7 @@ import { AddCashModal } from '../../components/AddCashModal';
 import { useDashboardLayout } from '../../hooks/useDashboardLayout';
 import { useFeatureNudge } from '../../hooks/useFeatureNudge';
 import { NUDGE_KEYS } from '../../lib/featureNudges';
+import { getWidgetMeta } from '../../lib/dashboardWidgets';
 import type { DashboardWidgetId } from '../../lib/dashboardWidgets';
 // NOTE (bug-244): a single GestureHandlerRootView already wraps the whole app
 // in app/_layout.tsx. Nesting another one inside a tab screen on RN new arch
@@ -100,6 +101,7 @@ import { shouldShowPmfSurvey, recordPmfResponse, dismissPmfSurvey } from '../../
 import { clearSampleSubscriptionsIfReal } from '../../lib/onboardingSeed';
 import { getShakeEnabled, setShakeEnabled, hasShownShakePrompt, markShakePromptShown } from '../../lib/shakePrefs';
 import { useNetwork } from '../../context/NetworkContext';
+import { useProStatus } from '../../context/ProStatusContext';
 import { posthog } from '../../lib/posthog';
 import { supabase } from '../../lib/supabase';
 import { fetchReviewQueueCount } from '../../lib/reviewQueue';
@@ -363,6 +365,10 @@ export default function DashboardScreen() {
   const pmfVisibleRef = useRef(false);
   const { user, nickname } = useAuth();
   const dashboardLayout = useDashboardLayout(user?.id ?? null);
+  // Pro state for edit-mode ghost widgets: a hidden Pro-gated widget shows a
+  // lock badge (→ paywall) instead of a "+" add badge for free users, mirroring
+  // DashboardCustomizeModal's gating.
+  const { viewerIsPro, openPaywall } = useProStatus();
   const firstRunHeroBlocking = !user?.id || firstRunReadyUserId !== user.id;
 
   const [topUpLoading, setTopUpLoading] = useState<number | null>(null);
@@ -2062,30 +2068,61 @@ export default function DashboardScreen() {
                 via the per-widget remove badge below. The old "Show more/less"
                 toggle is replaced by per-widget visibility (categoryBudgets,
                 monthlyReview, cashflow, netWorth are defaultHidden=true). */}
-            {dashboardLayout.visibleOrder.map((id) => {
-              const widgetEl = renderDashboardWidget(id);
+            {/* In edit mode the map covers the FULL order — hidden widgets
+                render in place as low-opacity "ghosts" with a "+" add badge,
+                so the user sees exactly what the dashboard looks like with the
+                widget added back. Removing a widget just fades it to ghost
+                state IN PLACE (no unmount), which also kills the old bug where
+                the FadeOut-exiting snapshot floated over siblings while
+                LinearTransition slid them up underneath. */}
+            {(editMode ? dashboardLayout.order : dashboardLayout.visibleOrder).map((id) => {
+              const isGhost = editMode && dashboardLayout.isHidden(id);
               // Some widgets render null when there's no data to show (e.g.
               // cashflow/netWorth tiles) — skip the edit-mode wrapper entirely
-              // so we never float a remove badge over nothing.
-              if (!widgetEl) return null;
+              // so we never float a remove badge over nothing. Ghosts fall
+              // back to a registry-meta placeholder card instead — and ghosts
+              // of widgets whose mount runs side effects (monthlyReview fires
+              // a calendar-permission prompt + Gemini audit call) NEVER mount
+              // the live body; the placeholder is mandatory for those.
+              const meta = isGhost ? getWidgetMeta(id) : undefined;
+              const widgetEl =
+                isGhost && meta?.mountSideEffects ? null : renderDashboardWidget(id);
+              if (!widgetEl && !meta) return null;
               // Transitions run ONLY during edit mode — outside it the stack
               // must behave exactly like the old React.Fragment render (no
               // slide/fade when widgets appear or vanish on data churn), and
               // edit-only animation also sidesteps Fabric's fragile
               // exiting-inside-plain-ScrollView path on background refetches.
               const animateEdits = editMode && !reduceMotion;
+              const ghostLocked = isGhost && Boolean(meta?.proFeature) && !viewerIsPro;
+              const GhostIcon = meta?.icon;
               return (
                 <ReanimatedAnimated.View
                   key={id}
                   layout={animateEdits ? LinearTransition.duration(200) : undefined}
-                  exiting={animateEdits ? FadeOut.duration(180) : undefined}
                   style={editMode ? styles.editModeWidgetWrap : undefined}
                 >
                   {/* Widget bodies are inert while editing (iOS jiggle-mode
                       convention) — a tap must never navigate away mid-edit.
                       No wrapper at all in normal mode. */}
-                  {editMode ? <View pointerEvents="none">{widgetEl}</View> : widgetEl}
-                  {editMode && (
+                  {editMode ? (
+                    <View pointerEvents="none" style={isGhost ? styles.ghostWidgetBody : undefined}>
+                      {widgetEl ?? (meta && GhostIcon ? (
+                        <View style={styles.ghostPlaceholderCard}>
+                          <View style={styles.ghostPlaceholderIconWrap}>
+                            <GhostIcon size={20} color="#9CA3AF" strokeWidth={1.8} />
+                          </View>
+                          <View style={styles.ghostPlaceholderText}>
+                            <Text style={styles.ghostPlaceholderTitle}>{translateUiString(meta.title)}</Text>
+                            <Text style={styles.ghostPlaceholderDesc} numberOfLines={2}>
+                              {translateUiString(meta.description)}
+                            </Text>
+                          </View>
+                        </View>
+                      ) : null)}
+                    </View>
+                  ) : widgetEl}
+                  {editMode && !isGhost && (
                     <StashPressable
                       onPress={() => {
                         try { Haptics.selectionAsync().catch(() => {}); } catch {}
@@ -2097,6 +2134,32 @@ export default function DashboardScreen() {
                       accessibilityLabel={translateUiString('Remove widget')}
                     >
                       <Minus size={16} color="#EF4444" strokeWidth={2.5} />
+                    </StashPressable>
+                  )}
+                  {isGhost && (
+                    <StashPressable
+                      onPress={() => {
+                        if (ghostLocked) {
+                          openPaywall(meta?.proFeature);
+                          return;
+                        }
+                        try { Haptics.selectionAsync().catch(() => {}); } catch {}
+                        dashboardLayout.setHidden(id, false);
+                      }}
+                      style={styles.removeWidgetBadge}
+                      hitSlop={8}
+                      accessibilityRole="button"
+                      accessibilityLabel={
+                        ghostLocked
+                          ? translateUiString('Unlock with Pro')
+                          : translateUiString('Add widget')
+                      }
+                    >
+                      {ghostLocked ? (
+                        <Lock size={14} color="#FBBF24" strokeWidth={2.5} />
+                      ) : (
+                        <Plus size={16} color="#10B981" strokeWidth={2.5} />
+                      )}
                     </StashPressable>
                   )}
                 </ReanimatedAnimated.View>
@@ -3067,6 +3130,47 @@ const styles = StyleSheet.create({
     // Android routes touches by elevation — must beat every wrapped card
     // (cards in this file go up to elevation 8) or taps land on the widget.
     elevation: 12,
+  },
+  // Edit-mode ghost preview of a hidden widget — the real widget body (or the
+  // registry placeholder) dimmed so the user can see what adding it back looks
+  // like. The add badge sits OUTSIDE this wrapper so it stays full-opacity.
+  ghostWidgetBody: {
+    opacity: 0.35,
+  },
+  // Fallback ghost card for hidden widgets whose real body renders null
+  // (no data yet, or a Pro tile a free user can't fetch).
+  ghostPlaceholderCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#1F2937',
+    borderRadius: 16,
+    padding: 16,
+    gap: 12,
+  },
+  ghostPlaceholderIconWrap: {
+    width: 36,
+    height: 36,
+    borderRadius: 10,
+    backgroundColor: '#111827',
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+  },
+  ghostPlaceholderText: {
+    flex: 1,
+  },
+  ghostPlaceholderTitle: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: '#FFFFFF',
+    fontFamily: 'Inter_600SemiBold',
+    marginBottom: 2,
+  },
+  ghostPlaceholderDesc: {
+    fontSize: 12,
+    color: '#9CA3AF',
+    fontFamily: 'Inter_400Regular',
+    lineHeight: 16,
   },
   heroSubtext: {
     fontSize: 14,

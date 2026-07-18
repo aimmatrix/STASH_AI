@@ -48,6 +48,14 @@ export interface DashboardWidgetMeta {
   proFeature?: string;
   /** true => hidden in the default layout. */
   defaultHidden?: boolean;
+  /**
+   * true => mounting the widget body runs side effects (permission prompts,
+   * billable AI calls, mutations). Edit-mode ghost previews of HIDDEN widgets
+   * must render the registry placeholder card instead of the live body for
+   * these — a dimmed preview must never cost the user anything. Set this on
+   * any new widget whose mount isn't read-only.
+   */
+  mountSideEffects?: boolean;
 }
 
 /**
@@ -144,6 +152,9 @@ export const DASHBOARD_WIDGETS: DashboardWidgetMeta[] = [
     description: 'End-of-month income, spend, and net savings summary.',
     icon: CalendarDays,
     defaultHidden: true,
+    // MonthlyReviewCardNew's mount effect requests calendar permission and
+    // fires a Gemini monthly-audit call — never mount it as a ghost preview.
+    mountSideEffects: true,
   },
   {
     id: 'cashflow',
