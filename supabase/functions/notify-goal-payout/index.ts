@@ -58,11 +58,19 @@ async function mergeClaimStamp(
     const prev = (row.notifications_sent ?? {}) as Record<string, unknown>;
     if (prev[key]) return false;
 
+    // Compare-and-swap: predicate on the key still being absent, so two
+    // concurrent invocations can't both win (the old read-then-write let both
+    // pass the prev[key] check and, since the 'completed' stamp now gates a
+    // real wallet credit, double-refund every recipient). Losing writer gets
+    // zero rows. Residual: concurrent DIFFERENT-key stamps can clobber each
+    // other's merged object — that only risks a duplicate push, never a
+    // duplicate credit.
     const next = { ...prev, [key]: new Date().toISOString() };
     const { data: updated, error: updErr } = await client
         .from('goal_payout_requests')
         .update({ notifications_sent: next })
         .eq('id', requestId)
+        .is(`notifications_sent->>${key}`, null)
         .select('id')
         .maybeSingle();
 
@@ -326,73 +334,173 @@ Deno.serve(async (req: Request) => {
             }
 
             if (body.resolution === 'completed') {
+                // 1. Resolve EVERY recipient's credit (profiles + FX) BEFORE
+                // claiming the once-only 'completed' stamp. If any input is
+                // unavailable we must bail WITHOUT burning the claim — a burned
+                // claim with unpaid credits is a permanent, silent money loss
+                // (retries would see the stamp and no-op).
+                const { data: wdRows, error: wdErr } = await serviceClient
+                    .from('goal_withdrawals')
+                    .select('withdrawer_id, source_amount, source_currency')
+                    .eq('payout_request_id', requestId);
+                if (wdErr) {
+                    console.error('[notify-goal-payout] withdrawal fetch failed, claim NOT burned', wdErr);
+                    return json({ error: 'withdrawals_unavailable' }, 503, req);
+                }
+
+                const byUser = new Map<string, { amount: number; currency: string }>();
+                for (const w of (wdRows ?? []) as Array<{
+                    withdrawer_id: string;
+                    source_amount: number | string;
+                    source_currency: string;
+                }>) {
+                    const uid = w.withdrawer_id;
+                    const amt = Number(w.source_amount) || 0;
+                    const cur = w.source_currency || 'GBP';
+                    const ex = byUser.get(uid);
+                    if (!ex) byUser.set(uid, { amount: amt, currency: cur });
+                    else ex.amount += amt;
+                }
+
+                const allIds = [...byUser.keys()];
+
+                const { data: profRows, error: profErr } = await serviceClient
+                    .from('profiles')
+                    .select('id, currency_code')
+                    .in('id', allIds);
+                if (profErr) {
+                    console.error('[notify-goal-payout] profiles fetch failed, claim NOT burned', profErr);
+                    return json({ error: 'profiles_unavailable' }, 503, req);
+                }
+                const currencyByUser = new Map<string, string>(
+                    (profRows ?? []).map((p: { id: string; currency_code: string | null }) =>
+                        [p.id, p.currency_code || 'GBP'] as [string, string]),
+                );
+                const rateCache = new Map<string, number>();
+                const fetchRate = async (from: string, to: string): Promise<number | null> => {
+                    if (from === to) return 1;
+                    const key = `${from}->${to}`;
+                    const hit = rateCache.get(key);
+                    if (hit !== undefined) return hit;
+                    try {
+                        const res = await fetch(`https://open.er-api.com/v6/latest/${encodeURIComponent(from)}`);
+                        if (!res.ok) return null;
+                        const body = await res.json() as { result?: string; rates?: Record<string, number> };
+                        const rate = body.result === 'success' ? body.rates?.[to] : undefined;
+                        if (typeof rate !== 'number' || !Number.isFinite(rate)) return null;
+                        rateCache.set(key, rate);
+                        return rate;
+                    } catch {
+                        return null;
+                    }
+                };
+
+                // Full credit plan up front; any missing rate aborts pre-claim.
+                const creditPlan: Array<{ uid: string; credit: number; currency: string }> = [];
+                for (const [uid, pack] of byUser) {
+                    const homeCurrency = currencyByUser.get(uid) ?? 'GBP';
+                    const rate = await fetchRate(pack.currency, homeCurrency);
+                    if (rate === null) {
+                        console.error(
+                            '[notify-goal-payout] FX unavailable, aborting BEFORE claim',
+                            uid, pack.currency, '->', homeCurrency, pack.amount,
+                        );
+                        return json({ error: 'fx_unavailable' }, 503, req);
+                    }
+                    const credit = Math.round(Math.abs(pack.amount) * rate * 100) / 100;
+                    if (credit > 0) creditPlan.push({ uid, credit, currency: homeCurrency });
+                }
+
+                // 2. Claim atomically (CAS inside mergeClaimStamp) — exactly one
+                // invocation proceeds to move money.
                 const completedClaim = await mergeClaimStamp(serviceClient, requestId, 'completed');
                 if (completedClaim) {
-                    const { data: wdRows } = await serviceClient
-                        .from('goal_withdrawals')
-                        .select('withdrawer_id, source_amount, source_currency')
-                        .eq('payout_request_id', requestId);
+                    // 3. Credit each recipient's real wallet. The transactions
+                    // trigger only maintains the dead current_account_balance
+                    // column, so the balance move must go through the atomic
+                    // adjust_wallet_balance RPC; the transactions row is the
+                    // best-effort history mirror, inserted after the credit.
+                    const creditedByUser = new Map<string, { amount: number; currency: string }>();
+                    const failedCreditUids: string[] = [];
 
-                    const byUser = new Map<string, { amount: number; currency: string }>();
-                    for (const w of (wdRows ?? []) as Array<{
-                        withdrawer_id: string;
-                        source_amount: number | string;
-                        source_currency: string;
-                    }>) {
-                        const uid = w.withdrawer_id;
-                        const amt = Number(w.source_amount) || 0;
-                        const cur = w.source_currency || 'GBP';
-                        const ex = byUser.get(uid);
-                        if (!ex) byUser.set(uid, { amount: amt, currency: cur });
-                        else ex.amount += amt;
-                    }
-
-                    const allIds = [...byUser.keys()];
-                    const { data: tok } = await serviceClient.from('push_tokens').select('token, user_id').in(
-                        'user_id',
-                        allIds,
-                    );
-
-                    if (tok?.length) {
-                        const successMsgs = tok.map((t: { token: string; user_id: string }) => {
-                            const pack = byUser.get(t.user_id);
-                            const amt = pack?.amount ?? 0;
-                            const cur = pack?.currency ?? 'GBP';
-                            return {
-                                to: t.token,
-                                sound: 'default',
-                                title: `💸 Your share of ${bundle.goal.name} was refunded`,
-                                body: `${amt.toFixed(2)} ${cur} added to your spending balance.`,
-                                data: {
-                                    type: 'goal_payout_completed',
-                                    request_id: requestId,
-                                    goal_id: bundle.goal.id,
-                                },
-                            };
+                    for (const { uid, credit, currency } of creditPlan) {
+                        const { error: creditErr } = await serviceClient.rpc('adjust_wallet_balance', {
+                            p_user_id: uid,
+                            p_delta: credit,
                         });
+                        if (creditErr) {
+                            console.error('[notify-goal-payout] wallet credit failed', uid, creditErr);
+                            failedCreditUids.push(uid);
+                            continue;
+                        }
 
-                        await fetch('https://exp.host/--/api/v2/push/send', {
-                            method: 'POST',
-                            headers: {
-                                'Content-Type': 'application/json',
-                                Accept: 'application/json',
-                                'Accept-Encoding': 'gzip, deflate',
-                            },
-                            body: JSON.stringify(successMsgs),
-                        });
-                    }
-
-                    for (const [uid, pack] of byUser) {
                         const { error: txErr } = await serviceClient.from('transactions').insert({
                             user_id: uid,
-                            amount: Math.abs(pack.amount),
+                            amount: credit,
+                            type: 'income',
                             merchant: `Refunded from ${bundle.goal.name}`,
                             category: 'Goal',
                             created_at: new Date().toISOString(),
                         });
 
                         if (txErr) {
-                            console.error('[notify-goal-payout] wallet insert failed', uid, txErr);
+                            console.error('[notify-goal-payout] history insert failed', uid, txErr);
+                        }
+
+                        creditedByUser.set(uid, { amount: credit, currency });
+                    }
+
+                    if (failedCreditUids.length) {
+                        // Post-claim RPC failures can't be auto-retried (the
+                        // stamp is burned) — record them on the request row so
+                        // reconciliation has a durable trail beyond logs.
+                        await serviceClient
+                            .from('goal_payout_requests')
+                            .update({
+                                notifications_sent: {
+                                    completed: new Date().toISOString(),
+                                    completed_credit_failures: failedCreditUids,
+                                },
+                            })
+                            .eq('id', requestId)
+                            .then(({ error }) => {
+                                if (error) console.error('[notify-goal-payout] failure-trail write failed', error);
+                            });
+                    }
+
+                    const { data: tok } = await serviceClient.from('push_tokens').select('token, user_id').in(
+                        'user_id',
+                        [...creditedByUser.keys()],
+                    );
+
+                    if (tok?.length) {
+                        const successMsgs = tok
+                            .filter((t: { user_id: string }) => creditedByUser.has(t.user_id))
+                            .map((t: { token: string; user_id: string }) => {
+                                const pack = creditedByUser.get(t.user_id)!;
+                                return {
+                                    to: t.token,
+                                    sound: 'default',
+                                    title: `💸 Your share of ${bundle.goal.name} was refunded`,
+                                    body: `${pack.amount.toFixed(2)} ${pack.currency} added to your spending balance.`,
+                                    data: {
+                                        type: 'goal_payout_completed',
+                                        request_id: requestId,
+                                        goal_id: bundle.goal.id,
+                                    },
+                                };
+                            });
+
+                        if (successMsgs.length) {
+                            await fetch('https://exp.host/--/api/v2/push/send', {
+                                method: 'POST',
+                                headers: {
+                                    'Content-Type': 'application/json',
+                                    Accept: 'application/json',
+                                    'Accept-Encoding': 'gzip, deflate',
+                                },
+                                body: JSON.stringify(successMsgs),
+                            });
                         }
                     }
                 }

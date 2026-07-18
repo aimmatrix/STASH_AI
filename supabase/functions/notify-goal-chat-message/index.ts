@@ -229,7 +229,7 @@ Deno.serve(async (req: Request) => {
 
         const { data: message, error: msgErr } = await serviceClient
             .from('goal_chat_messages')
-            .select('id, goal_id, sender_id, body, created_at')
+            .select('id, goal_id, sender_id, body, created_at, attachments')
             .eq('id', messageId)
             .maybeSingle();
         if (msgErr) {
@@ -302,7 +302,26 @@ Deno.serve(async (req: Request) => {
 
         const senderName = await deriveSenderFirstName(serviceClient, senderId);
         const goalTitle = `${goalRow.emoji ?? ''} ${goalRow.name}`.trim();
-        const bodyText = `${senderName}: ${truncate(message.body, 120)}`;
+        // Attachment-only messages have an empty body (allowed iff ≥1
+        // attachment) — describe the attachment instead of "Alex: ".
+        const trimmedBody = (message.body ?? '').trim();
+        const attachments = Array.isArray((message as { attachments?: unknown }).attachments)
+            ? (message as { attachments: Array<{ type?: string; mime?: string }> }).attachments
+            : [];
+        let bodyText: string;
+        if (trimmedBody) {
+            bodyText = `${senderName}: ${truncate(trimmedBody, 120)}`;
+        } else if (attachments.length > 0) {
+            const isImage = (a: { type?: string; mime?: string }) =>
+                a.type === 'image' || (a.mime ?? '').startsWith('image/');
+            const allImages = attachments.every(isImage);
+            const noun = allImages
+                ? (attachments.length === 1 ? 'a photo' : `${attachments.length} photos`)
+                : (attachments.length === 1 ? 'a file' : `${attachments.length} files`);
+            bodyText = `${senderName} sent ${noun}`;
+        } else {
+            bodyText = `${senderName} sent a message`;
+        }
 
         const result = await fanoutPush(serviceClient, userIds, {
             title: goalTitle,

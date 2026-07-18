@@ -276,8 +276,17 @@ async function runPaydayJob(serviceClient: SupabaseClient): Promise<RunSummary> 
             // future-dated anchor gates correctly as well.
             isPaydayToday = Number.isFinite(daysFromAnchor) && daysFromAnchor % cadenceStepDays === 0;
         } else {
-            const todayDom = new Date().getUTCDate();
-            const paydayDom = typeof profile?.pay_day === 'number' ? profile.pay_day : null;
+            const todayDate = new Date(`${todayUtc}T00:00:00Z`);
+            const todayDom = todayDate.getUTCDate();
+            // Clamp pay_day to the month's length so pay_day 29/30/31 still
+            // fires on the last day of short months (Feb, 30-day months)
+            // instead of silently skipping that cycle.
+            const daysInMonth = new Date(Date.UTC(
+                todayDate.getUTCFullYear(), todayDate.getUTCMonth() + 1, 0,
+            )).getUTCDate();
+            const paydayDom = typeof profile?.pay_day === 'number'
+                ? Math.min(profile.pay_day, daysInMonth)
+                : null;
             const domIsToday = paydayDom != null && paydayDom === todayDom;
             const nextPaydayIsToday = !!profile?.next_payday && profile.next_payday.slice(0, 10) === todayUtc;
             isPaydayToday = domIsToday || nextPaydayIsToday;
@@ -322,14 +331,26 @@ async function runPaydayJob(serviceClient: SupabaseClient): Promise<RunSummary> 
         }
 
         // Claim-first: update last_run_at BEFORE the stash so concurrent runs skip.
+        // Compare-and-swap on the previous value — without the predicate, two
+        // overlapping invocations (manual re-trigger over the scheduled run)
+        // both read the rule pre-claim, both "succeed" here, and both stash.
         const prevLastRunAt = rule.last_run_at;
-        const { error: claimErr } = await serviceClient
+        let claimQuery = serviceClient
             .from('auto_save_rules')
             .update({ last_run_at: new Date().toISOString() })
             .eq('id', rule.id);
+        claimQuery = prevLastRunAt == null
+            ? claimQuery.is('last_run_at', null)
+            : claimQuery.eq('last_run_at', prevLastRunAt);
+        const { data: claimedRows, error: claimErr } = await claimQuery.select('id');
 
         if (claimErr) {
             summary.errors.push(`claim rule ${rule.id}: ${claimErr.message}`);
+            continue;
+        }
+        if (!claimedRows || claimedRows.length === 0) {
+            // Another invocation claimed this rule between our read and update.
+            summary.skipped += 1;
             continue;
         }
 
