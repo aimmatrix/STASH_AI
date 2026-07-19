@@ -230,24 +230,31 @@ export default function SplitBillDetailScreen() {
                             (s, t: any) => s + Number(t.amount),
                             0,
                         );
+                        // Delete the split transactions FIRST and confirm they went;
+                        // only then reverse the viewer's wallet, atomically. This
+                        // ordering + the delete-error check close the old
+                        // repeatable-inflation bug: previously the wallet was
+                        // credited via a stale read-then-write BEFORE an unchecked
+                        // delete, so a failed delete left the rows in place while
+                        // the wallet kept the credit, and re-running recomputed
+                        // myDelta from the surviving rows and credited again.
+                        const { error: delErr } = await supabase
+                            .from('transactions')
+                            .delete()
+                            .in('external_id', externalIdsToKill);
+                        if (delErr) {
+                            setActingId(null);
+                            Alert.alert('Could not delete', delErr.message);
+                            return;
+                        }
                         if (myDelta !== 0) {
-                            const { data: profile } = await supabase
-                                .from('profiles')
-                                .select('manual_wallet_balance, wallet_balance')
-                                .eq('id', viewer.id)
-                                .maybeSingle();
-                            const cur = Number(profile?.manual_wallet_balance ?? profile?.wallet_balance ?? 0);
-                            const next = cur - myDelta;
-                            await supabase
-                                .from('profiles')
-                                .update({ manual_wallet_balance: next, wallet_balance: next })
-                                .eq('id', viewer.id);
+                            const { error: walletErr } = await supabase.rpc('adjust_wallet_balance', {
+                                p_user_id: viewer.id,
+                                p_delta: -myDelta,
+                            });
+                            if (walletErr) console.warn('[split-bill] wallet reversal failed:', walletErr.message);
                         }
                     }
-                    await supabase
-                        .from('transactions')
-                        .delete()
-                        .in('external_id', externalIdsToKill);
                     const { error } = await supabase.from('split_bills').delete().eq('id', bill.id);
                     setActingId(null);
                     if (error) {
@@ -345,24 +352,23 @@ export default function SplitBillDetailScreen() {
                                     (s, t: any) => s + Number(t.amount),
                                     0,
                                 );
-                                if (myDelta !== 0) {
-                                    const { data: profile } = await supabase
-                                        .from('profiles')
-                                        .select('manual_wallet_balance, wallet_balance')
-                                        .eq('id', viewer.id)
-                                        .maybeSingle();
-                                    const cur = Number(profile?.manual_wallet_balance ?? profile?.wallet_balance ?? 0);
-                                    const next = cur - myDelta;
-                                    await supabase
-                                        .from('profiles')
-                                        .update({ manual_wallet_balance: next, wallet_balance: next })
-                                        .eq('id', viewer.id);
+                                // Delete the split activity rows FIRST, then reverse
+                                // the viewer's wallet atomically — same ordering fix
+                                // as handleDelete so a repeated undo can't re-credit
+                                // from surviving rows, and a lost update from a
+                                // concurrent wallet write can't clobber the reversal.
+                                const { error: delErr } = await supabase
+                                    .from('transactions')
+                                    .delete()
+                                    .in('external_id', exts);
+                                if (!delErr && myDelta !== 0) {
+                                    const { error: walletErr } = await supabase.rpc('adjust_wallet_balance', {
+                                        p_user_id: viewer.id,
+                                        p_delta: -myDelta,
+                                    });
+                                    if (walletErr) console.warn('[split-bill] wallet reversal failed:', walletErr.message);
                                 }
                             }
-                            await supabase
-                                .from('transactions')
-                                .delete()
-                                .in('external_id', exts);
                         }
                         setActingId(null);
                         if (error) {

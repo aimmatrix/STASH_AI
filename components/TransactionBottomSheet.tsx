@@ -285,18 +285,28 @@ export const TransactionBottomSheet = forwardRef<BottomSheet, TransactionBottomS
                         return;
                     }
                 } else {
-                    // Auto-deduct from manual_wallet_balance (and legacy wallet_balance).
-                    // Dashboard has a realtime subscription on transactions, so the
-                    // insert above already triggers a refetch — this keeps the
-                    // persisted balance in sync for screens that read it directly.
-                    const newBalance = currentBalance - amountValue;
-                    await supabase
-                        .from('profiles')
-                        .update({
-                            manual_wallet_balance: newBalance,
-                            wallet_balance: newBalance,
-                        })
-                        .eq('id', user.id);
+                    // Auto-deduct from manual_wallet_balance (and legacy wallet_balance)
+                    // via the row-locked adjust_wallet_balance RPC (single atomic
+                    // UPDATE) rather than a stale read-then-write — a concurrent
+                    // round-up sweep, second device, or goal contribution between
+                    // the read and write would otherwise be lost. Roll the insert
+                    // back on failure so activity and balance never disagree.
+                    const { error: walletError } = await supabase.rpc('adjust_wallet_balance', {
+                        p_user_id: user.id,
+                        p_delta: -amountValue,
+                    });
+                    if (walletError) {
+                        if (insertResult?.data?.id) {
+                            await supabase
+                                .from('transactions')
+                                .delete()
+                                .eq('id', insertResult.data.id)
+                                .eq('user_id', user.id);
+                        }
+                        Alert.alert('Could not update balance', walletError.message);
+                        setLoading(false);
+                        return;
+                    }
                 }
 
                 Analytics.transactionLogged({ category: selectedCategory, amount: amountValue, currency: currencySymbol });

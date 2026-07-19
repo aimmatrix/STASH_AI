@@ -46,13 +46,13 @@ export function accountDeltaRpcForSignedDelta(signedDeltaMajor: number):
         : { rpc: 'apply_transaction_to_account', amountMinor };
 }
 
-async function applyManualAccountDelta(accountId: string, signedDeltaMajor: number): Promise<void> {
+async function applyManualAccountDelta(accountId: string, signedDeltaMajor: number): Promise<{ error?: unknown }> {
     const route = accountDeltaRpcForSignedDelta(signedDeltaMajor);
-    if (!route) return;
+    if (!route) return {};
 
-    // Best-effort like the wallet path (a failure leaves the prior balance),
-    // but never silent — a swallowed RPC error here is exactly how the
-    // original card-drift bug hid.
+    // A failure leaves the prior balance — and is surfaced to the caller, never
+    // swallowed. Silently discarding this RPC error is exactly how the original
+    // card-drift bug hid: the row edit reported success while the balance drifted.
     const { error } = await supabase.rpc(route.rpc, {
         p_account_id: accountId,
         p_amount_minor: route.amountMinor,
@@ -60,6 +60,7 @@ async function applyManualAccountDelta(accountId: string, signedDeltaMajor: numb
     if (error && __DEV__) {
         console.warn(`[transactionEdit] ${route.rpc} failed — manual-card balance not adjusted:`, error.message);
     }
+    return { error: error ?? undefined };
 }
 
 /**
@@ -120,7 +121,7 @@ export async function editTransactionAmount(opts: {
 }): Promise<{ error?: unknown }> {
     const { data: row, error: fetchErr } = await supabase
         .from('transactions')
-        .select('amount, bank_account_id')
+        .select('amount, bank_account_id, type')
         .eq('id', opts.id)
         .eq('user_id', opts.userId)
         .single();
@@ -129,6 +130,17 @@ export async function editTransactionAmount(opts: {
     const patch: Record<string, unknown> = { amount: opts.newSignedAmount };
     if (opts.merchant !== undefined) patch.merchant = opts.merchant;
     if (opts.category !== undefined) patch.category = opts.category;
+
+    // Keep `type` consistent with the amount's sign. Consumers (spend analytics,
+    // budgets, safe-to-spend) categorise off `type`, so editing an expense to a
+    // positive amount (or vice-versa) while leaving type stale misclassifies the
+    // row. Only realign income/expense rows — never touch transfers.
+    const existingType = (row as { type?: string | null }).type;
+    if ((existingType === 'income' || existingType === 'expense')
+        && Number.isFinite(opts.newSignedAmount) && opts.newSignedAmount !== 0) {
+        const signedType = opts.newSignedAmount > 0 ? 'income' : 'expense';
+        if (signedType !== existingType) patch.type = signedType;
+    }
 
     const { error: updateErr } = await supabase
         .from('transactions')
@@ -139,16 +151,18 @@ export async function editTransactionAmount(opts: {
 
     const bankAccountId = (row as { bank_account_id?: string | null }).bank_account_id;
     if (!bankAccountId) {
-        await applyWalletAmountEdit({
+        const { error: walletErr } = await applyWalletAmountEdit({
             userId: opts.userId,
             oldSignedAmount: Number((row as { amount: number }).amount),
             newSignedAmount: opts.newSignedAmount,
         });
+        if (walletErr) return { error: walletErr };
     } else if (await isManualAccount(bankAccountId)) {
-        await applyManualAccountDelta(
+        const { error: acctErr } = await applyManualAccountDelta(
             bankAccountId,
             walletDeltaForAmountEdit(Number((row as { amount: number }).amount), opts.newSignedAmount),
         );
+        if (acctErr) return { error: acctErr };
     }
     return {};
 }
@@ -181,17 +195,21 @@ export async function deleteTransaction(opts: {
     if (!bankAccountId) {
         const delta = walletDeltaForDelete(Number((row as { amount: number }).amount));
         if (delta !== 0) {
-            // Atomic delta — same race protection as the amount-edit path.
-            await supabase.rpc('adjust_wallet_balance', {
+            // Atomic delta — same race protection as the amount-edit path. Surface
+            // the error rather than swallowing it: the row is already deleted, so a
+            // silent failure here would leave the wallet permanently drifted.
+            const { error: walletErr } = await supabase.rpc('adjust_wallet_balance', {
                 p_user_id: opts.userId,
                 p_delta: delta,
             });
+            if (walletErr) return { error: walletErr };
         }
     } else if (await isManualAccount(bankAccountId)) {
-        await applyManualAccountDelta(
+        const { error: acctErr } = await applyManualAccountDelta(
             bankAccountId,
             walletDeltaForDelete(Number((row as { amount: number }).amount)),
         );
+        if (acctErr) return { error: acctErr };
     }
     return {};
 }

@@ -173,14 +173,6 @@ export function AddCashModal({ visible, onClose, currencySymbol, onSuccess }: Ad
                 }
             } else {
                 // Wallet path (and optional straight-to-pot move).
-                const { data: profile } = await supabase
-                    .from('profiles')
-                    .select('manual_wallet_balance, wallet_balance')
-                    .eq('id', user.id)
-                    .single();
-
-                const currentWallet = Number(profile?.manual_wallet_balance) || Number(profile?.wallet_balance) || 0;
-
                 if (moveToPot && selectedPot) {
                     // Money goes straight to the pot — wallet net effect is 0.
                     const newPotAmount = (Number(selectedPot.amount_locked) || 0) + value;
@@ -192,14 +184,16 @@ export function AddCashModal({ visible, onClose, currencySymbol, onSuccess }: Ad
 
                     if (potError) throw potError;
                 } else {
-                    const newBalance = currentWallet + value;
-                    await supabase
-                        .from('profiles')
-                        .update({
-                            manual_wallet_balance: newBalance,
-                            wallet_balance: newBalance,
-                        })
-                        .eq('id', user.id);
+                    // Credit the wallet via the row-locked adjust_wallet_balance
+                    // RPC (single atomic UPDATE) instead of a read-then-write, so
+                    // a concurrent sweep/edit/second device can't clobber it via a
+                    // lost update. Throw on error to hit the outer catch (which
+                    // shows the failure alert) rather than silently drifting.
+                    const { error: walletError } = await supabase.rpc('adjust_wallet_balance', {
+                        p_user_id: user.id,
+                        p_delta: value,
+                    });
+                    if (walletError) throw walletError;
                 }
             }
 

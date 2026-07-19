@@ -174,14 +174,20 @@ export async function processSubscriptionBilling(): Promise<BillingResult | null
 
         if (billed.length === 0) return null;
 
-        // --- Update wallet balance ---
-        await supabase
-            .from('profiles')
-            .update({
-                manual_wallet_balance: currentBalance,
-                wallet_balance: currentBalance,
-            })
-            .eq('id', user.id);
+        // --- Update wallet balance (atomic delta) ---
+        // Use the row-locked adjust_wallet_balance RPC with the TOTAL deducted
+        // rather than a blind absolute write of a balance read taken before the
+        // await-heavy billing loop. A blind write would clobber any concurrent
+        // wallet mutation (round-up sweep, a manually-logged expense, a second
+        // device) that landed while the loop ran. `currentBalance` is now only a
+        // display estimate for the returned newBalance.
+        const { error: walletErr } = await supabase.rpc('adjust_wallet_balance', {
+            p_user_id: user.id,
+            p_delta: -totalDeducted,
+        });
+        if (walletErr) {
+            console.error('[SubBilling] wallet adjust failed — balance not deducted:', walletErr.message);
+        }
 
         if (__DEV__) console.log(`[SubBilling] ✅ Billed ${billed.length} subscription(s), total: ${currencySymbol}${totalDeducted.toFixed(2)}`);
 
