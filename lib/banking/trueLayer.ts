@@ -194,8 +194,10 @@ export async function connectTrueLayer(opts?: {
     const code = params.code;
     const callbackState = params.state;
     if (typeof code !== 'string' || typeof callbackState !== 'string') {
+        // Do NOT embed the callback URL — it can carry a partial code/state that
+        // would then propagate to alerts and crash reporting.
         throw new BankConnectError(
-            `Callback missing code/state. URL: ${result.url.slice(0, 200)}`,
+            'Callback missing code or state. Please try connecting your bank again.',
             'invalid_callback',
         );
     }

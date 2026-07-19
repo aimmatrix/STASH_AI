@@ -90,7 +90,7 @@ export default function ResetPasswordScreen() {
                 });
                 if (!sessErr) return true;
                 endPasswordRecovery();
-                console.warn('[reset-password] setSession failed:', sessErr.message);
+                if (__DEV__) console.warn('[reset-password] setSession failed:', sessErr.message);
             }
 
             if (params.code) {
@@ -98,11 +98,11 @@ export default function ResetPasswordScreen() {
                 const { error: codeErr } = await supabase.auth.exchangeCodeForSession(params.code);
                 if (!codeErr) return true;
                 endPasswordRecovery();
-                console.warn('[reset-password] exchangeCodeForSession failed:', codeErr.message);
+                if (__DEV__) console.warn('[reset-password] exchangeCodeForSession failed:', codeErr.message);
             }
 
             if (params.error_description || params.error) {
-                console.warn('[reset-password] link error:', params.error_description || params.error);
+                if (__DEV__) console.warn('[reset-password] link error:', params.error_description || params.error);
             }
             return false;
         };
