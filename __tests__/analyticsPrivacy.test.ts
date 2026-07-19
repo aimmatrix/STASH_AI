@@ -128,4 +128,14 @@ describe('Analytics event builders never leak amount/merchant/price/email', () =
         expect(props).toEqual({ even: true });
         expect(props).not.toHaveProperty('item');
     });
+
+    test('moneyFormAtlasDeepDive only carries the section slug — no seeded question text', () => {
+        Analytics.moneyFormAtlasDeepDive({ section: 'today' });
+
+        const [event, props] = mockCapture.mock.calls[0];
+        expect(event).toBe('money_form_atlas_deep_dive');
+        expect(props).toEqual({ section: 'today' });
+        expect(props).not.toHaveProperty('seed');
+        expect(props).not.toHaveProperty('amount');
+    });
 });

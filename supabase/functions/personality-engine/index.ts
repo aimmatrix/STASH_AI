@@ -243,6 +243,8 @@ async function refreshForUser(
         user_id: userId,
         archetype: result.archetype,
         archetype_confidence: result.archetype_confidence,
+        money_form_score: result.money_form_score,
+        money_form_components: result.money_form_components,
         summary: result.summary,
         top_category: result.top_category,
         top_category_monthly: result.top_category_monthly,

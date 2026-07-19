@@ -46,10 +46,29 @@ export interface SpendingBaseline {
     trend_pct: number;
 }
 
+export interface MoneyFormComponents {
+    savings: number | null;
+    stability: number | null;
+    control: number | null;
+}
+
+export type MoneyFormBand = 'peak' | 'solid' | 'building' | 'strained' | 'reset' | 'learning';
+
+export const MONEY_FORM_BAND_META: Record<MoneyFormBand, { label: string; color: string }> = {
+    peak: { label: 'Peak', color: '#10B981' },
+    solid: { label: 'Solid', color: '#10B981' },
+    building: { label: 'Building', color: '#F59E0B' },
+    strained: { label: 'Strained', color: '#F97316' },
+    reset: { label: 'Reset', color: '#EF4444' },
+    learning: { label: 'Learning', color: '#64748B' },
+};
+
 export interface FinancialPersonality {
     user_id?: string;
     archetype: Archetype;
     archetype_confidence: number;
+    money_form_score: number | null;
+    money_form_components: MoneyFormComponents;
     summary: string | null;
     top_category: string | null;
     top_category_monthly: number;
@@ -91,14 +110,54 @@ export function archetypeMeta(a: Archetype | string | null | undefined) {
     return ARCHETYPE_META.getting_started;
 }
 
-function coercePersonality(raw: unknown): FinancialPersonality | null {
+export function moneyFormBand(score: number | null | undefined): MoneyFormBand {
+    if (score == null || !Number.isFinite(score)) return 'learning';
+    if (score >= 85) return 'peak';
+    if (score >= 70) return 'solid';
+    if (score >= 50) return 'building';
+    if (score >= 30) return 'strained';
+    return 'reset';
+}
+
+export function moneyFormConfidenceLabel(
+    personality: Pick<FinancialPersonality, 'archetype_confidence' | 'months_observed' | 'data_points'>,
+): 'Early read' | 'Settling in' | 'Solid read' {
+    if (
+        personality.archetype_confidence >= 0.75
+        && personality.months_observed >= 3
+        && personality.data_points >= 20
+    ) return 'Solid read';
+    if (personality.archetype_confidence >= 0.55 && personality.months_observed >= 2) return 'Settling in';
+    return 'Early read';
+}
+
+function coerceMoneyFormComponents(raw: unknown): MoneyFormComponents {
+    const r = raw && typeof raw === 'object' ? raw as Record<string, unknown> : {};
+    const scoreOrNull = (value: unknown): number | null => {
+        const n = Number(value);
+        return value != null && Number.isFinite(n) ? Math.max(0, Math.min(100, n)) : null;
+    };
+    return {
+        savings: scoreOrNull(r.savings),
+        stability: scoreOrNull(r.stability),
+        control: scoreOrNull(r.control),
+    };
+}
+
+export function coerceFinancialPersonality(raw: unknown): FinancialPersonality | null {
     if (!raw || typeof raw !== 'object') return null;
     const r = raw as Record<string, unknown>;
     if (!r.archetype) return null;
+    const rawScore = r.money_form_score;
+    const parsedScore = Number(rawScore);
     return {
         user_id: typeof r.user_id === 'string' ? r.user_id : undefined,
         archetype: r.archetype as Archetype,
         archetype_confidence: Number(r.archetype_confidence ?? 0),
+        money_form_score: rawScore != null && Number.isFinite(parsedScore)
+            ? Math.round(Math.max(0, Math.min(100, parsedScore)))
+            : null,
+        money_form_components: coerceMoneyFormComponents(r.money_form_components),
         summary: typeof r.summary === 'string' ? r.summary : null,
         top_category: typeof r.top_category === 'string' ? r.top_category : null,
         top_category_monthly: Number(r.top_category_monthly ?? 0),
@@ -139,7 +198,7 @@ function parseBundle(data: unknown): PersonalityBundle | null {
     if (data == null) return null;
     const obj = typeof data === 'object' ? (data as Record<string, unknown>) : {};
     return {
-        personality: coercePersonality(obj.personality),
+        personality: coerceFinancialPersonality(obj.personality),
         baselines: coerceBaselines(obj.baselines),
     };
 }

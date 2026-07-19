@@ -10,17 +10,11 @@
 // surfaces (#1F2937 on #111827), severity expressed by a thin rail + dot label
 // only, metric kept white so the accent colors never shout.
 
-import React, { memo, useCallback, useEffect, useRef, useState } from 'react';
+import React, { memo, useCallback, useRef, useState } from 'react';
 import { Dimensions, FlatList, StyleSheet, View } from 'react-native';
-import Animated, {
-    Easing,
-    useAnimatedProps,
-    useSharedValue,
-    withTiming,
-} from 'react-native-reanimated';
-import Svg, { Circle, Defs, RadialGradient, Stop } from 'react-native-svg';
 import { Text } from './Text';
 import { Pressable } from './Pressable';
+import { defaultScoreColor, ScoreRing } from './ScoreRing';
 import { resolveInsightAction } from '../lib/insightActions';
 import { useInsightAction } from '../hooks/useInsightAction';
 import { translateUiString } from '../lib/i18n/translationStore';
@@ -29,8 +23,6 @@ import type { AIAudit, AIInsight, InsightSeverity } from '../lib/gemini_v2';
 const { width } = Dimensions.get('window');
 const CARD_WIDTH = Math.min(width * 0.8, 340);
 const CARD_GAP = 12;
-
-const AnimatedCircle = Animated.createAnimatedComponent(Circle);
 
 // ── Severity palette ─────────────────────────────────────────────────────────
 const SEV: Record<InsightSeverity, { color: string; label: string }> = {
@@ -42,9 +34,7 @@ const sevOf = (s?: InsightSeverity) => (s ? SEV[s] : SEV.watch);
 
 // Score → emerald/amber/red ramp + word grade fallback.
 function scoreColor(score: number): string {
-    if (score >= 75) return '#10B981';
-    if (score >= 50) return '#F59E0B';
-    return '#EF4444';
+    return defaultScoreColor(score);
 }
 function scoreGrade(score: number): string {
     if (score >= 85) return 'Excellent';
@@ -55,12 +45,7 @@ function scoreGrade(score: number): string {
 }
 
 // ── Score ring hero ──────────────────────────────────────────────────────────
-const RING_SIZE = 124;
-const STROKE = 10;
-const R = (RING_SIZE - STROKE) / 2;
-const CIRC = 2 * Math.PI * R;
-
-const ScoreRing = memo(function ScoreRing({
+const AuditScoreHero = memo(function AuditScoreHero({
     score,
     grade,
     headline,
@@ -69,70 +54,17 @@ const ScoreRing = memo(function ScoreRing({
     grade: string | null;
     headline: string | null;
 }) {
-    const progress = useSharedValue(0);
-    const [display, setDisplay] = useState(0);
     const color = scoreColor(score);
-
-    useEffect(() => {
-        progress.value = withTiming(score / 100, { duration: 1100, easing: Easing.out(Easing.cubic) });
-        // Count the number up on the JS side in step with the sweep.
-        const start = Date.now();
-        const id = setInterval(() => {
-            const t = Math.min(1, (Date.now() - start) / 1100);
-            const eased = 1 - Math.pow(1 - t, 3);
-            setDisplay(Math.round(eased * score));
-            if (t >= 1) clearInterval(id);
-        }, 32);
-        return () => clearInterval(id);
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [score]);
-
-    const animatedProps = useAnimatedProps(() => ({
-        strokeDashoffset: CIRC * (1 - progress.value),
-    }));
 
     return (
         <View style={styles.hero}>
             <Text style={styles.eyebrow}>FINANCIAL HEALTH · LAST 30 DAYS</Text>
             <View style={styles.heroRow}>
-                <View style={styles.ringWrap}>
-                    <Svg width={RING_SIZE} height={RING_SIZE}>
-                        <Defs>
-                            <RadialGradient id="auditGlow" cx="50%" cy="50%" r="50%">
-                                <Stop offset="0%" stopColor={color} stopOpacity={0.22} />
-                                <Stop offset="70%" stopColor={color} stopOpacity={0.06} />
-                                <Stop offset="100%" stopColor={color} stopOpacity={0} />
-                            </RadialGradient>
-                        </Defs>
-                        {/* Soft glow plate behind the ring */}
-                        <Circle cx={RING_SIZE / 2} cy={RING_SIZE / 2} r={RING_SIZE / 2} fill="url(#auditGlow)" />
-                        <Circle
-                            cx={RING_SIZE / 2}
-                            cy={RING_SIZE / 2}
-                            r={R}
-                            stroke="rgba(255,255,255,0.07)"
-                            strokeWidth={STROKE}
-                            fill="none"
-                        />
-                        <AnimatedCircle
-                            cx={RING_SIZE / 2}
-                            cy={RING_SIZE / 2}
-                            r={R}
-                            stroke={color}
-                            strokeWidth={STROKE}
-                            strokeLinecap="round"
-                            fill="none"
-                            strokeDasharray={CIRC}
-                            animatedProps={animatedProps}
-                            // Start the sweep at 12 o'clock.
-                            transform={`rotate(-90 ${RING_SIZE / 2} ${RING_SIZE / 2})`}
-                        />
-                    </Svg>
-                    <View style={styles.ringCenter} pointerEvents="none">
-                        <Text style={styles.scoreNum}>{display}</Text>
-                        <Text style={styles.scoreOutOf}>of 100</Text>
-                    </View>
-                </View>
+                <ScoreRing
+                    score={score}
+                    color={color}
+                    accessibilityLabel={translateUiString('Financial health score')}
+                />
 
                 <View style={styles.heroText}>
                     <Text style={[styles.gradeWord, { color }]}>{grade || scoreGrade(score)}</Text>
@@ -231,7 +163,7 @@ function AIAuditCarousel({ audit, audits }: AIAuditCarouselProps) {
     return (
         <View style={styles.container}>
             {score !== null && (
-                <ScoreRing score={score} grade={audit?.grade ?? null} headline={audit?.headline ?? null} />
+                <AuditScoreHero score={score} grade={audit?.grade ?? null} headline={audit?.headline ?? null} />
             )}
 
             {insights.length > 0 && (
@@ -285,17 +217,6 @@ const styles = StyleSheet.create({
         fontWeight: '600',
     },
     heroRow: { flexDirection: 'row', alignItems: 'center', gap: 20 },
-    ringWrap: { width: RING_SIZE, height: RING_SIZE, alignItems: 'center', justifyContent: 'center' },
-    ringCenter: { ...StyleSheet.absoluteFillObject, alignItems: 'center', justifyContent: 'center' },
-    scoreNum: {
-        fontSize: 36,
-        fontWeight: '700',
-        color: '#FFFFFF',
-        fontFamily: 'Inter_700Bold',
-        letterSpacing: -1,
-        lineHeight: 40,
-    },
-    scoreOutOf: { fontSize: 11, color: '#6B7280', fontFamily: 'Inter_500Medium', fontWeight: '500', marginTop: -1 },
     heroText: { flex: 1, gap: 6 },
     gradeWord: { fontSize: 22, fontWeight: '700', fontFamily: 'Inter_700Bold', letterSpacing: -0.4 },
     heroHeadline: { fontSize: 14, color: '#9CA3AF', fontFamily: 'Inter_400Regular', lineHeight: 20 },

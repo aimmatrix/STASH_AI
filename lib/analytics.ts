@@ -298,6 +298,15 @@ export const Analytics = {
   dashboardLayoutChanged: (props: { action: string }) =>
     track('dashboard_layout_changed', props),
   moneyPersonalityViewed: () => track('money_personality_viewed'),
+  moneyFormScoreViewed: (props: { band: string; confidence: string }) =>
+    track('money_form_score_viewed', props),
+  moneyFormRecomputed: (props: { band: string; has_score: boolean }) =>
+    track('money_form_recomputed', props),
+  // "Ask Atlas" deep-dive pills on the Money Profile screen — each card seeds
+  // a personalised Atlas question about that section. `section` is a stable
+  // slug (hero, today, identity, pillars, drift, triggers, goals, baselines).
+  moneyFormAtlasDeepDive: (props: { section: string }) =>
+    track('money_form_atlas_deep_dive', props),
 
   // Smart Import
   smartImportStarted: (props?: { source?: string }) =>

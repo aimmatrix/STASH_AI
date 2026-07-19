@@ -2,6 +2,7 @@ import {
     buildPersonality,
     computeBaselines,
     computeIncome,
+    computeMoneyForm,
     deriveArchetype,
     detectTriggers,
     isCountableIncomeTxn,
@@ -199,6 +200,8 @@ describe('buildPersonality (end to end)', () => {
         expect(result.top_category).toBe('Food');
         expect(result.savings_discipline).toBe('strong');
         expect(result.savings_rate).toBeCloseTo(0.5, 1);
+        expect(result.money_form_score).toBeGreaterThanOrEqual(80);
+        expect(result.money_form_components.savings).toBe(100);
         expect(result.baselines.length).toBeGreaterThan(0);
         expect(result.summary.length).toBeGreaterThan(20);
         expect(result.summary).toContain('£');
@@ -212,6 +215,88 @@ describe('buildPersonality (end to end)', () => {
             now: NOW,
         });
         expect(result.archetype).toBe('getting_started');
+        expect(result.money_form_score).toBeNull();
         expect(result.summary.toLowerCase()).toContain('getting to know');
+    });
+});
+
+describe('computeMoneyForm', () => {
+    const base = {
+        archetype: 'balanced_builder' as const,
+        savingsRate: 0.1,
+        savingsKnown: true,
+        incomeVolatility: 'steady' as const,
+        spendVariability: 0.2,
+        impulseFlagCount30d: 0,
+        triggers: [],
+        monthsObserved: 3,
+    };
+
+    it('returns bounded component scores and a weighted aggregate', () => {
+        const result = computeMoneyForm(base);
+        expect(result.score).toBeGreaterThanOrEqual(0);
+        expect(result.score).toBeLessThanOrEqual(100);
+        expect(result.components).toEqual({
+            savings: 50,
+            stability: 83,
+            control: 100,
+        });
+        expect(result.score).toBe(75);
+    });
+
+    it('improves monotonically with savings and stability', () => {
+        const struggling = computeMoneyForm({
+            ...base,
+            savingsRate: 0,
+            spendVariability: 0.8,
+            incomeVolatility: 'irregular',
+        });
+        const strong = computeMoneyForm({
+            ...base,
+            savingsRate: 0.2,
+            spendVariability: 0.05,
+            incomeVolatility: 'steady',
+        });
+        expect(strong.score!).toBeGreaterThan(struggling.score!);
+    });
+
+    it('penalizes repeated impulse flags and strong overspend triggers', () => {
+        const controlled = computeMoneyForm(base);
+        const pressured = computeMoneyForm({
+            ...base,
+            impulseFlagCount30d: 5,
+            triggers: [{ type: 'weekend', label: 'Weekends', detail: 'High weekend spend.', score: 1 }],
+        });
+        expect(pressured.components.control).toBe(24);
+        expect(pressured.score!).toBeLessThan(controlled.score!);
+    });
+
+    it('renormalizes the score when savings data is unavailable', () => {
+        const result = computeMoneyForm({
+            ...base,
+            savingsKnown: false,
+            savingsRate: 0,
+        });
+        expect(result.components.savings).toBeNull();
+        expect(result.score).toBe(92);
+    });
+
+    it('uses a neutral stability read until two complete months exist', () => {
+        const result = computeMoneyForm({
+            ...base,
+            monthsObserved: 0,
+            incomeVolatility: 'unknown',
+            spendVariability: 0,
+        });
+        expect(result.components.stability).toBe(50);
+    });
+
+    it('returns a learning state instead of a false-precision score', () => {
+        const result = computeMoneyForm({
+            ...base,
+            archetype: 'getting_started',
+        });
+        expect(result.score).toBeNull();
+        expect(result.components).toEqual({ savings: null, stability: null, control: null });
     });
 });

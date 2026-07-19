@@ -86,6 +86,8 @@ export interface PersonalityInput {
 export interface PersonalityResult {
     archetype: Archetype;
     archetype_confidence: number; // 0..1
+    money_form_score: number | null; // 0..100; null while still learning
+    money_form_components: MoneyFormComponents;
     summary: string;
     top_category: string | null;
     top_category_monthly: number;
@@ -97,6 +99,28 @@ export interface PersonalityResult {
     baselines: CategoryBaseline[];
     data_points: number; // countable spend txns analysed
     months_observed: number; // complete months with spend
+}
+
+export interface MoneyFormComponents {
+    savings: number | null;
+    stability: number | null;
+    control: number | null;
+}
+
+export interface MoneyFormInput {
+    archetype: Archetype;
+    savingsRate: number;
+    savingsKnown: boolean;
+    incomeVolatility: IncomeVolatility;
+    spendVariability: number;
+    impulseFlagCount30d: number;
+    triggers: OverspendTrigger[];
+    monthsObserved: number;
+}
+
+export interface MoneyFormResult {
+    score: number | null;
+    components: MoneyFormComponents;
 }
 
 /* ------------------------------------------------------------------ *
@@ -580,6 +604,74 @@ export function buildSummary(
 }
 
 /* ------------------------------------------------------------------ *
+ * Money Form — a deterministic 0..100 read of the habits already learned
+ * by this engine. Confidence/data coverage stays separate from the score.
+ * ------------------------------------------------------------------ */
+
+export function computeMoneyForm(input: MoneyFormInput): MoneyFormResult {
+    if (input.archetype === 'getting_started') {
+        return {
+            score: null,
+            components: { savings: null, stability: null, control: null },
+        };
+    }
+
+    // 20% of income retained earns the full savings score. Unknown income is
+    // omitted from the aggregate rather than treating missing data as failure.
+    const savings = input.savingsKnown
+        ? Math.round(clamp(input.savingsRate / 0.2, 0, 1) * 100)
+        : null;
+
+    // A single/provisional month cannot establish variability, so it starts at
+    // a neutral 50. With history, category variation reaches zero at CV >= .8.
+    const spendStability = input.monthsObserved < 2
+        ? 50
+        : clamp(1 - Math.max(0, input.spendVariability) / 0.8, 0, 1) * 100;
+    const incomeStability = input.incomeVolatility === 'steady'
+        ? 100
+        : input.incomeVolatility === 'variable'
+            ? 60
+            : input.incomeVolatility === 'irregular'
+                ? 20
+                : null;
+    const stability = Math.round(
+        incomeStability == null
+            ? spendStability
+            : spendStability * 0.7 + incomeStability * 0.3,
+    );
+
+    // Strong learned triggers and repeated Solon impulse flags lower control.
+    // Neither signal alone can erase the whole pillar.
+    const strongestTrigger = input.triggers.reduce(
+        (strongest, trigger) => Math.max(strongest, clamp(Number(trigger.score) || 0, 0, 1)),
+        0,
+    );
+    const triggerControl = 100 - strongestTrigger * 60;
+    const impulseControl = 100 - clamp(Math.max(0, input.impulseFlagCount30d) / 5, 0, 1) * 100;
+    const control = Math.round(clamp(triggerControl * 0.6 + impulseControl * 0.4, 0, 100));
+
+    const weighted: { value: number | null; weight: number }[] = [
+        { value: savings, weight: 40 },
+        { value: stability, weight: 30 },
+        { value: control, weight: 30 },
+    ];
+    const available = weighted.filter((part): part is { value: number; weight: number } => part.value != null);
+    const totalWeight = available.reduce((sum, part) => sum + part.weight, 0);
+    const score = totalWeight > 0
+        ? Math.round(clamp(
+            available.reduce((sum, part) => sum + part.value * part.weight, 0) / totalWeight,
+            0,
+            100,
+        ))
+        : null;
+
+    return {
+        score,
+        components: { savings, stability, control },
+    };
+}
+
+/* ------------------------------------------------------------------ *
  * Orchestrator
  * ------------------------------------------------------------------ */
 
@@ -656,10 +748,22 @@ export function buildPersonality(input: PersonalityInput): PersonalityResult {
         triggers,
         cs,
     );
+    const moneyForm = computeMoneyForm({
+        archetype,
+        savingsRate,
+        savingsKnown,
+        incomeVolatility: income.volatility,
+        spendVariability,
+        impulseFlagCount30d: impulse,
+        triggers,
+        monthsObserved: base.monthsObserved,
+    });
 
     return {
         archetype,
         archetype_confidence: confidence,
+        money_form_score: moneyForm.score,
+        money_form_components: moneyForm.components,
         summary,
         top_category: topCategory,
         top_category_monthly: topCategoryMonthly,
