@@ -219,9 +219,11 @@ export const CurrencyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
     /**
      * Run the heavy conversion across every money-bearing table the user owns.
-     * Updates are issued in parallel within each table; tables run sequentially
-     * so a failure mid-way doesn't leave the wallet converted but pots untouched
-     * relative to each other.
+     * Updates fan out in parallel within each table and the tables themselves run
+     * concurrently. Every per-row update checks its {error} result and throws on
+     * failure, so a partial conversion rejects up to setCurrency's catch and shows
+     * the "Conversion incomplete" alert instead of silently leaving mixed
+     * currencies (supabase-js returns DB errors as values, not exceptions).
      *
      * What's intentionally NOT converted:
      *  - Linked bank_accounts (is_manual=false): re-synced from the provider in their own currency.
@@ -264,7 +266,8 @@ export const CurrencyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             profileUpdate.budget_limits = bl;
         }
         if (Object.keys(profileUpdate).length > 0) {
-            await supabase.from('profiles').update(profileUpdate).eq('id', userId);
+            const { error } = await supabase.from('profiles').update(profileUpdate).eq('id', userId);
+            if (error) throw error;
         }
 
         // Helper to fan out updates for a simple `id + numeric column` table.
@@ -283,13 +286,14 @@ export const CurrencyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             const { data } = await q;
             if (!data || data.length === 0) return;
             await Promise.all(
-                data.map((row: any) => {
+                data.map(async (row: any) => {
                     const raw = Number(row[column]);
-                    if (!Number.isFinite(raw)) return Promise.resolve();
-                    return supabase
+                    if (!Number.isFinite(raw)) return;
+                    const { error } = await supabase
                         .from(table)
                         .update({ [column]: roundTo(raw * rate, newCode) })
                         .eq('id', row.id);
+                    if (error) throw error;
                 }),
             );
         };
@@ -316,16 +320,17 @@ export const CurrencyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
                         const gc = String(g.currency_code || '').trim().toUpperCase();
                         return !gc || gc === oldCode;
                     })
-                    .map((g: any) =>
-                        supabase
+                    .map(async (g: any) => {
+                        const { error } = await supabase
                             .from('goals')
                             .update({
                                 target_amount: roundTo(Number(g.target_amount || 0) * rate, newCode),
                                 current_amount: roundTo(Number(g.current_amount || 0) * rate, newCode),
                                 currency_code: newCode,
                             })
-                            .eq('id', g.id),
-                    ),
+                            .eq('id', g.id);
+                        if (error) throw error;
+                    }),
             );
         };
 
@@ -338,12 +343,13 @@ export const CurrencyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
                 .eq('user_id', userId);
             if (!txs || txs.length === 0) return;
             await Promise.all(
-                txs.map((t: any) =>
-                    supabase
+                txs.map(async (t: any) => {
+                    const { error } = await supabase
                         .from('transactions')
                         .update({ amount: roundTo(Number(t.amount || 0) * rate, newCode) })
-                        .eq('id', t.id),
-                ),
+                        .eq('id', t.id);
+                    if (error) throw error;
+                }),
             );
         };
 
@@ -357,14 +363,15 @@ export const CurrencyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
                 .eq('is_manual', true);
             if (!accts || accts.length === 0) return;
             await Promise.all(
-                accts.map((a: any) => {
+                accts.map(async (a: any) => {
                     const update: Record<string, any> = {};
                     if (a.balance_minor != null) update.balance_minor = roundMinor(Number(a.balance_minor) * rate);
                     if (a.available_balance_minor != null) update.available_balance_minor = roundMinor(Number(a.available_balance_minor) * rate);
                     if (a.overdraft_minor != null) update.overdraft_minor = roundMinor(Number(a.overdraft_minor) * rate);
                     // Keep the account's tracked currency consistent with its now-converted balance.
                     update.currency = newCode;
-                    return supabase.from('bank_accounts').update(update).eq('id', a.id);
+                    const { error } = await supabase.from('bank_accounts').update(update).eq('id', a.id);
+                    if (error) throw error;
                 }),
             );
         };
