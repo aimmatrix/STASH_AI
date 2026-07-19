@@ -50,10 +50,12 @@ export interface DashboardWidgetMeta {
   defaultHidden?: boolean;
   /**
    * true => mounting the widget body runs side effects (permission prompts,
-   * billable AI calls, mutations). Edit-mode ghost previews of HIDDEN widgets
-   * must render the registry placeholder card instead of the live body for
-   * these — a dimmed preview must never cost the user anything. Set this on
-   * any new widget whose mount isn't read-only.
+   * billable AI calls, mutations). Documentation only as of the edit-mode
+   * ghost fix: hidden widgets now ALWAYS render the registry placeholder
+   * card rather than the live body, so no ghost can cost the user anything
+   * regardless of this flag. Keep setting it on any new widget whose mount
+   * isn't read-only — it records the constraint for future surfaces that may
+   * want to preview a widget live.
    */
   mountSideEffects?: boolean;
 }

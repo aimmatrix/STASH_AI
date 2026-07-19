@@ -2179,23 +2179,28 @@ export default function DashboardScreen() {
               })}
 
             {/* EDIT MODE: the map covers the FULL order — hidden widgets render
-                in place as low-opacity "ghosts" with a "+" add badge, so the
-                user sees what the dashboard looks like with the widget added
-                back. Each row has a grip handle (long-press to drag-reorder)
-                and its badge lives in a flex header — no absolute corner badge
-                that could overlap a neighbour. Rendering from `dragOrder` while
-                a drag is active lets siblings slide via LinearTransition. */}
+                in place as low-opacity "ghosts" with a "+" add badge, showing
+                the registry placeholder (icon + title + description) so the
+                user sees what they'd be adding back. Each row has a grip handle
+                (long-press to drag-reorder) and its badge lives in a flex
+                header — no absolute corner badge that could overlap a
+                neighbour. Rendering from `dragOrder` while a drag is active
+                lets siblings slide via LinearTransition. */}
             {editMode && (
               <View style={styles.editStack}>
                 {(dragOrder ?? dashboardLayout.order).map((id) => {
                   const isGhost = dashboardLayout.isHidden(id);
-                  // Ghosts of widgets whose mount runs side effects
-                  // (monthlyReview fires a calendar-permission prompt + Gemini
-                  // audit) NEVER mount the live body — the placeholder is
-                  // mandatory. Visible widgets that render null are skipped.
+                  // A ghost NEVER mounts the live widget body — it always
+                  // renders the registry placeholder below. This is not just a
+                  // side-effect guard (monthlyReview's mount fires a calendar
+                  // prompt + Gemini audit): `renderDashboardWidget` returns a
+                  // mounted ELEMENT, which is truthy even when the component's
+                  // own render returns null (Pro gates, zero-count empty
+                  // states). So `widgetEl ?? placeholder` could never fall
+                  // through, and every self-hiding hidden widget became an
+                  // empty dashed box with a "+" badge and nothing inside.
                   const meta = isGhost ? getWidgetMeta(id) : undefined;
-                  const widgetEl =
-                    isGhost && meta?.mountSideEffects ? null : renderDashboardWidget(id);
+                  const widgetEl = isGhost ? null : renderDashboardWidget(id);
                   if (!widgetEl && !meta) return null;
                   const ghostLocked = isGhost && Boolean(meta?.proFeature) && !viewerIsPro;
                   const GhostIcon = meta?.icon;
