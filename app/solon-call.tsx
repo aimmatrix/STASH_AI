@@ -1055,7 +1055,13 @@ export default function SolonCall() {
                     </Text>
                     {!!lastTurn && (
                         <Text style={styles.transcriptMeta}>
-                            {turnCount === 1 ? '1 turn' : `${turnCount} turns`}
+                            {turnCount === 1
+                                ? translateUiString('1 turn')
+                                // F2 — "{n} turns" is a template key (mirrors the
+                                // "Send {n} invites" fillTemplate pattern); a plain
+                                // `${turnCount} turns` string never matches a table
+                                // key, so previously the plural case never translated.
+                                : translateUiString('{n} turns').split('{n}').join(String(turnCount))}
                         </Text>
                     )}
                 </Animated.View>

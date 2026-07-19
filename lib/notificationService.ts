@@ -270,15 +270,27 @@ export async function scheduleSolonFlagNotification(params: {
     merchant: string;
     amount: number;
     reason: string;
+    /** Profile currency code — falls back to GBP only when unknown. */
+    currencyCode?: string | null;
 }): Promise<void> {
     try {
         if (!(await hasPermission())) return;
 
-        const formatted = new Intl.NumberFormat('en-GB', {
-            style: 'currency',
-            currency: 'GBP',
-            maximumFractionDigits: 2,
-        }).format(params.amount);
+        let formatted: string;
+        try {
+            formatted = new Intl.NumberFormat('en-GB', {
+                style: 'currency',
+                currency: params.currencyCode || 'GBP',
+                maximumFractionDigits: 2,
+            }).format(params.amount);
+        } catch {
+            // Bad/unknown ISO code from the profile must not kill the push.
+            formatted = new Intl.NumberFormat('en-GB', {
+                style: 'currency',
+                currency: 'GBP',
+                maximumFractionDigits: 2,
+            }).format(params.amount);
+        }
 
         await Notifications.scheduleNotificationAsync({
             identifier: ID.solonFlag(params.transactionId),

@@ -480,7 +480,9 @@ const styles = StyleSheet.create({
         overflow: 'hidden',
         backgroundColor: '#1F2937',
     },
-    barSegment: { height: '100%' },
+    // F5 — a zero-flex segment (0% share) can otherwise mis-paint / vanish
+    // entirely on some renderers; a 1px floor keeps every segment visible.
+    barSegment: { height: '100%', minWidth: 1 },
     barStt: { backgroundColor: '#3B82F6' },
     barLlm: { backgroundColor: '#10B981' },
     barTts: { backgroundColor: '#F59E0B' },

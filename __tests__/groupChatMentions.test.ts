@@ -1,5 +1,6 @@
 import {
     applyMention,
+    detectMentionInText,
     detectMentionQuery,
     filterMentionOptions,
 } from '../lib/groupChatMentions';
@@ -65,6 +66,40 @@ describe('filterMentionOptions', () => {
 
     it('matches case-insensitively', () => {
         expect(filterMentionOptions('AT').map((o) => o.persona)).toEqual(['atlas']);
+    });
+});
+
+describe('detectMentionInText', () => {
+    it('detects a mention at the start of the message', () => {
+        expect(detectMentionInText('@atlas hi')).toBe('atlas');
+    });
+
+    it('detects a mention after other words', () => {
+        expect(detectMentionInText('hey @solon')).toBe('solon');
+    });
+
+    it('does not match "@atlassian" as a mention', () => {
+        expect(detectMentionInText('@atlassian')).toBeNull();
+    });
+
+    it('does not match an email-style "bob@atlas.io"', () => {
+        expect(detectMentionInText('bob@atlas.io')).toBeNull();
+    });
+
+    it('matches case-insensitively', () => {
+        expect(detectMentionInText('@ATLAS')).toBe('atlas');
+    });
+
+    it('matches when the mention is followed by punctuation', () => {
+        expect(detectMentionInText('@atlas.')).toBe('atlas');
+    });
+
+    it('returns the last mentioned persona when multiple are present', () => {
+        expect(detectMentionInText('@atlas or maybe @solon?')).toBe('solon');
+    });
+
+    it('returns null for an empty body', () => {
+        expect(detectMentionInText('')).toBeNull();
     });
 });
 

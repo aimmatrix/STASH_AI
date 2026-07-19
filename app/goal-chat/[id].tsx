@@ -2,11 +2,11 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useFocusEffect, useIsFocused } from '@react-navigation/native';
 import { CornerUpLeft, Crown, Plus, Send, Sparkles, X } from 'lucide-react-native';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, AppState, FlatList, KeyboardAvoidingView, NativeScrollEvent, NativeSyntheticEvent, Platform, StyleSheet, TextInputSelectionChangeEventData, View } from 'react-native';
+import { ActivityIndicator, Alert, AppState, FlatList, Keyboard, KeyboardAvoidingView, NativeScrollEvent, NativeSyntheticEvent, Platform, StyleSheet, TextInputSelectionChangeEventData, View } from 'react-native';
 import { Pressable } from '../../components/Pressable';
 import { TextInput } from '../../components/TextInput';
 import { Text } from '../../components/Text';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAuth } from '../../context/AuthContext';
 import { useProStatus } from '../../context/ProStatusContext';
 import type { ChatAttachment, ChatMessage, SendReplyContext } from '../../hooks/useGoalChat';
@@ -21,6 +21,7 @@ import { buildGroupChatAiContextLines } from '../../lib/groupChatAiContext';
 import { buildGroupChatTranscript } from '../../lib/groupChatTranscript';
 import {
     applyMention,
+    detectMentionInText,
     detectMentionQuery,
     filterMentionOptions,
     type MentionPersona,
@@ -104,14 +105,11 @@ export function deriveInitials(name: string): string {
     return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
 }
 
-// Detect @atlas / @solon mentions in a freshly-sent message.
-// Returns the LAST persona mentioned (if multiple) so user intent is the most
-// recent one. Case-insensitive.
+// D1 — boundary-correct mention detection now lives in lib/groupChatMentions
+// (detectMentionInText), shared/testable, and fixes false positives like
+// "@atlassian" or "bob@atlas.io" matching a real @atlas mention.
 function detectMention(body: string): AssistantPersona | null {
-    const matches = body.match(/@(atlas|solon|simulator)/gi);
-    if (!matches || matches.length === 0) return null;
-    const last = matches[matches.length - 1].slice(1).toLowerCase();
-    return last === 'atlas' || last === 'solon' || last === 'simulator' ? (last as AssistantPersona) : null;
+    return detectMentionInText(body);
 }
 
 // Small purple/amber badge prefixing an AI sender label ("Atlas • AI").
@@ -148,6 +146,24 @@ export default function GoalChatScreen() {
         loadOlder,
     } = useGoalChat(goalId);
 
+    const insets = useSafeAreaInsets();
+    // E4 — the screen's SafeAreaView only applies the `top` edge, so the
+    // composer must add its own bottom safe-area padding to clear the home
+    // indicator. But only when the keyboard is closed — once it's open, the
+    // keyboard itself provides that clearance, and adding insets.bottom on
+    // top of it would leave a dead gap between the keyboard and composer.
+    const [keyboardVisible, setKeyboardVisible] = useState(false);
+    useEffect(() => {
+        const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
+        const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
+        const showSub = Keyboard.addListener(showEvent, () => setKeyboardVisible(true));
+        const hideSub = Keyboard.addListener(hideEvent, () => setKeyboardVisible(false));
+        return () => {
+            showSub.remove();
+            hideSub.remove();
+        };
+    }, []);
+
     const [input, setInput] = useState('');
     const [selection, setSelection] = useState<{ start: number; end: number }>({ start: 0, end: 0 });
     const [goalName, setGoalName] = useState<string>('');
@@ -161,7 +177,21 @@ export default function GoalChatScreen() {
     const [requestedFriendIds, setRequestedFriendIds] = useState<Set<string>>(new Set());
     const [canScrollFull, setCanScrollFull] = useState<boolean>(true);
     const [profiles, setProfiles] = useState<Record<string, ProfileLite>>({});
-    const [aiThinking, setAiThinking] = useState<null | AssistantPersona>(null);
+    // D3 — a Set of personas currently in flight (not a single scalar), so two
+    // rapid mentions of different personas (e.g. @atlas then @solon) don't
+    // race: the first reply's `finally` must only clear ITS OWN persona, not
+    // wipe out the still-pending second one's indicator.
+    const [aiThinkingPersonas, setAiThinkingPersonas] = useState<Set<AssistantPersona>>(() => new Set());
+    // Drives which persona's icon/copy the single thinking-indicator row shows
+    // — the most recently summoned persona, updated whenever a new mention
+    // starts (not cleared on finally, since the Set membership already
+    // controls visibility).
+    const [aiThinkingDisplayPersona, setAiThinkingDisplayPersona] = useState<AssistantPersona | null>(null);
+    // Guards a second mention of the SAME persona landing while the first is
+    // still pending (would otherwise double-run the canUseAtlas
+    // check-then-increment quota pass). Different personas may run
+    // concurrently — this only blocks a duplicate for the same one.
+    const aiInFlightRef = useRef<Set<AssistantPersona>>(new Set());
     /** Ephemeral banner shown only to the summoner on AI quota/errors — never posted to the group. */
     const [aiSummonerBanner, setAiSummonerBanner] = useState<string | null>(null);
     // Attachments staged in the composer but not yet sent. Uploaded eagerly on
@@ -434,16 +464,23 @@ export default function GoalChatScreen() {
             userMessage: string,
             replyTarget?: SendReplyContext | null,
         ) => {
+            // D3 — ignore a duplicate mention of the SAME persona while one is
+            // already pending; a different persona is allowed to run alongside it.
+            if (aiInFlightRef.current.has(persona)) return;
+            aiInFlightRef.current.add(persona);
+
             // Quota check (mirror of /assistant/[id].tsx)
             const quota = await canUseAtlas();
             if (!quota.allowed) {
                 setAiSummonerBanner(
                     translateUiString('Daily coach message limit reached. Upgrade to Pro for unlimited replies.'),
                 );
+                aiInFlightRef.current.delete(persona);
                 return;
             }
 
-            setAiThinking(persona);
+            setAiThinkingPersonas(prev => new Set(prev).add(persona));
+            setAiThinkingDisplayPersona(persona);
             try {
                 const groupCtx = await fetchGroupContext();
                 const memberNames = senderIds
@@ -523,7 +560,14 @@ export default function GoalChatScreen() {
                     );
                 }
             } finally {
-                setAiThinking(null);
+                // D3 — remove only this persona; a still-pending different
+                // persona's entry (and indicator) is untouched.
+                aiInFlightRef.current.delete(persona);
+                setAiThinkingPersonas(prev => {
+                    const next = new Set(prev);
+                    next.delete(persona);
+                    return next;
+                });
             }
         },
         [fetchGroupContext, goalName, messages, profiles, sendAiReply, senderIds, user?.id],
@@ -691,17 +735,30 @@ export default function GoalChatScreen() {
         }
     }, [input, pendingAttachments, send, sending, handleAiMention, replyTo, profiles, user?.id]);
 
+    // D5 — remembers a jump target that wasn't in the loaded page yet, so the
+    // effect below can retry once loadOlder() brings more history in. Capped
+    // at a few attempts so a message that was deleted (or belongs to a chat
+    // the user can no longer scroll back far enough into) doesn't loop forever.
+    const pendingJumpIdRef = useRef<string | null>(null);
+    const pendingJumpAttemptsRef = useRef(0);
+    const MAX_JUMP_RETRY_ATTEMPTS = 3;
+
     // Tap on a reply quote → scroll the FlatList to the original bubble. If
     // the original isn't in the currently-loaded page we trigger a load-older
-    // and bail (user can tap again once it arrives). The list is inverted, so
-    // a lower index is more recent.
+    // and remember the target; the effect below retries once new messages
+    // land instead of silently doing nothing until the user taps again. The
+    // list is inverted, so a lower index is more recent.
     const handleJumpToReply = useCallback(
         (messageId: string) => {
             const idx = messages.findIndex((m) => m.id === messageId);
             if (idx === -1) {
                 // Original not in page. If there's more history available,
-                // fetch the next page so the user can find it.
-                if (hasMore) void loadOlder();
+                // fetch the next page and keep trying via the effect below.
+                if (hasMore) {
+                    pendingJumpIdRef.current = messageId;
+                    pendingJumpAttemptsRef.current = 0;
+                    void loadOlder();
+                }
                 return;
             }
             listRef.current?.scrollToIndex({
@@ -714,6 +771,30 @@ export default function GoalChatScreen() {
         },
         [messages, hasMore, loadOlder],
     );
+
+    // D5 — retries a pending jump target once `messages` changes (typically
+    // because loadOlder() resolved). Clears itself once found, or after a few
+    // failed attempts / when there's no more history to fetch.
+    useEffect(() => {
+        const targetId = pendingJumpIdRef.current;
+        if (!targetId) return;
+        const idx = messages.findIndex((m) => m.id === targetId);
+        if (idx !== -1) {
+            pendingJumpIdRef.current = null;
+            pendingJumpAttemptsRef.current = 0;
+            listRef.current?.scrollToIndex({ index: idx, viewPosition: 0.5, animated: true });
+            setFlashMessageId(targetId);
+            setTimeout(() => setFlashMessageId((cur) => (cur === targetId ? null : cur)), 1400);
+            return;
+        }
+        pendingJumpAttemptsRef.current += 1;
+        if (!hasMore || pendingJumpAttemptsRef.current >= MAX_JUMP_RETRY_ATTEMPTS) {
+            pendingJumpIdRef.current = null;
+            pendingJumpAttemptsRef.current = 0;
+            return;
+        }
+        void loadOlder();
+    }, [messages, hasMore, loadOlder]);
 
     const handleSelectionChange = useCallback(
         (e: NativeSyntheticEvent<TextInputSelectionChangeEventData>) => {
@@ -858,8 +939,14 @@ export default function GoalChatScreen() {
             // Date divider above the OLDEST message of each day. The list is
             // inverted + sorted DESC, so messages[index+1] is the next-older
             // message; a day change there means this cell tops the day block.
+            // E3 — when this is the very last loaded row AND there's still
+            // more history to fetch, we don't actually know its real
+            // previous-day neighbor yet; showing a divider here would just
+            // flicker away once loadOlder() reveals it was the same day.
             const older = messages[index + 1];
-            const showDateDivider = !older || !sameDayLocal(item.created_at, older.created_at);
+            const showDateDivider = older
+                ? !sameDayLocal(item.created_at, older.created_at)
+                : !hasMore;
 
             return (
                 <View>
@@ -890,7 +977,7 @@ export default function GoalChatScreen() {
                                 ) : null}
                                 <Pressable
                                     onLongPress={() => handleStartReply(item)}
-                                    accessibilityLabel={`Reply to ${displayName}`}
+                                    accessibilityLabel={`${translateUiString('Reply to')} ${displayName}`}
                                     accessibilityHint="Long-press or swipe to reply"
                                     style={[
                                         styles.bubble,
@@ -909,7 +996,7 @@ export default function GoalChatScreen() {
                                                     : undefined
                                             }
                                             accessibilityRole="button"
-                                            accessibilityLabel={`Jump to message from ${item.reply_to_snapshot.sender_label}`}
+                                            accessibilityLabel={`${translateUiString('Jump to message from')} ${item.reply_to_snapshot.sender_label}`}
                                             style={({ pressed }) => [styles.inlineQuote, pressed && { opacity: 0.7 }]}
                                             testID="inline-reply-quote"
                                         >
@@ -995,6 +1082,7 @@ export default function GoalChatScreen() {
             receiptLabel,
             currencySymbol,
             messages,
+            hasMore,
             handleStartReply,
             handleJumpToReply,
             flashMessageId,
@@ -1032,6 +1120,14 @@ export default function GoalChatScreen() {
             </View>
         ) : null;
 
+    // Display persona must still be pending — if the most recent persona's
+    // reply resolved first, fall back to one that's actually in flight.
+    const aiThinking = aiThinkingPersonas.size > 0
+        ? (aiThinkingDisplayPersona && aiThinkingPersonas.has(aiThinkingDisplayPersona)
+            ? aiThinkingDisplayPersona
+            : [...aiThinkingPersonas][0])
+        : null;
+
     const typingLine = useMemo(() => {
         if (aiThinking) {
             return aiThinking === 'simulator'
@@ -1067,7 +1163,7 @@ export default function GoalChatScreen() {
             />
 
             <KeyboardAvoidingView
-                behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+                behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
                 keyboardVerticalOffset={Platform.OS === 'ios' ? 0 : 0}
                 style={{ flex: 1 }}
             >
@@ -1180,30 +1276,36 @@ export default function GoalChatScreen() {
                 ) : null}
 
                 {replyTo ? (
-                    <View
-                        style={[styles.replyChip, !replyTo.persona && styles.replyChipUser]}
-                        testID="reply-chip"
-                    >
-                        <CornerUpLeft size={16} color={replyTo.persona ? C.aiAccent : C.mint} />
-                        <View style={{ flex: 1 }}>
-                            <Text
-                                style={[styles.replyChipLabel, !replyTo.persona && styles.replyChipLabelUser]}
+                    // E1 — same two-layer background technique as inlineQuote
+                    // above: borderLeftWidth + borderRadius doesn't draw on iOS
+                    // Fabric (RN 0.81), so the 3px accent bar is two absolutely
+                    // positioned, equal-radius rounded rects offset 3px instead
+                    // of a real left border.
+                    <View style={styles.replyChip} testID="reply-chip">
+                        <View style={[styles.replyChipAccent, !replyTo.persona && styles.replyChipAccentUser]} />
+                        <View style={styles.replyChipInner} />
+                        <View style={styles.replyChipContent}>
+                            <CornerUpLeft size={16} color={replyTo.persona ? C.aiAccent : C.mint} />
+                            <View style={{ flex: 1 }}>
+                                <Text
+                                    style={[styles.replyChipLabel, !replyTo.persona && styles.replyChipLabelUser]}
+                                >
+                                    {translateUiString('Replying to')} {replyTo.senderLabel}
+                                </Text>
+                                <Text style={styles.replyChipPreview} numberOfLines={1}>
+                                    {replyTo.preview}
+                                </Text>
+                            </View>
+                            <Pressable
+                                onPress={handleCancelReply}
+                                accessibilityRole="button"
+                                accessibilityLabel="Cancel reply"
+                                hitSlop={8}
+                                testID="reply-chip-cancel"
                             >
-                                Replying to {replyTo.senderLabel}
-                            </Text>
-                            <Text style={styles.replyChipPreview} numberOfLines={1}>
-                                {replyTo.preview}
-                            </Text>
+                                <X size={16} color={C.muted} />
+                            </Pressable>
                         </View>
-                        <Pressable
-                            onPress={handleCancelReply}
-                            accessibilityRole="button"
-                            accessibilityLabel="Cancel reply"
-                            hitSlop={8}
-                            testID="reply-chip-cancel"
-                        >
-                            <X size={16} color={C.muted} />
-                        </Pressable>
                     </View>
                 ) : null}
 
@@ -1233,7 +1335,14 @@ export default function GoalChatScreen() {
                     </View>
                 ) : null}
 
-                <View style={styles.composer}>
+                <View
+                    style={[
+                        styles.composer,
+                        // E4 — clear the home indicator when the keyboard is
+                        // closed; don't double-pad on top of the keyboard.
+                        !keyboardVisible && { paddingBottom: Math.max(insets.bottom, Platform.OS === 'ios' ? 12 : 8) },
+                    ]}
+                >
                     <Pressable
                         onPress={handleAttachPress}
                         style={styles.attachBtn}
@@ -1254,7 +1363,7 @@ export default function GoalChatScreen() {
                         }}
                         placeholder={
                             replyTo
-                                ? `Reply to ${replyTo.senderLabel}…`
+                                ? `${translateUiString('Reply to')} ${replyTo.senderLabel}…`
                                 : pendingAttachments.length > 0
                                   ? 'Add a caption…'
                                   : 'Message Atlas or Solon…'
@@ -1561,20 +1670,39 @@ const styles = StyleSheet.create({
         fontWeight: '600',
     },
 
+    // E1 — sizing wrapper only; the accent bar + card fill are the two
+    // absolute layers below, same technique as inlineQuote* above.
     replyChip: {
+        marginHorizontal: 10,
+        marginBottom: 6,
+    },
+    replyChipAccent: {
+        position: 'absolute',
+        left: 0,
+        top: 0,
+        right: 0,
+        bottom: 0,
+        borderRadius: 10,
+        backgroundColor: C.aiAccent, // default accent (AI reply target)
+    },
+    replyChipAccentUser: { backgroundColor: C.mint },
+    replyChipInner: {
+        position: 'absolute',
+        left: 3,
+        top: 0,
+        right: 0,
+        bottom: 0,
+        borderRadius: 10,
+        backgroundColor: C.surface1,
+    },
+    replyChipContent: {
         flexDirection: 'row',
         alignItems: 'center',
         gap: 8,
-        marginHorizontal: 10,
-        marginBottom: 6,
-        paddingHorizontal: 12,
+        paddingLeft: 15, // 3px accent strip + original 12px inset
+        paddingRight: 12,
         paddingVertical: 8,
-        backgroundColor: C.surface1,
-        borderRadius: 10,
-        borderLeftWidth: 3,
-        borderLeftColor: C.aiAccent,
     },
-    replyChipUser: { borderLeftColor: C.mint },
     replyChipLabel: { color: C.aiAccent, fontSize: 11, fontWeight: '700', letterSpacing: 0.4, textTransform: 'uppercase' },
     replyChipLabelUser: { color: C.mint },
     replyChipPreview: { color: C.muted, fontSize: 13, marginTop: 1 },

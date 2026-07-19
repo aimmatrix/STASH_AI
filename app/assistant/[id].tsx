@@ -35,7 +35,8 @@ import { redeemPendingReferral } from '../../lib/referral';
 import { PotBottomSheet } from '../../components/PotBottomSheet';
 import { safeGoBack } from '../../lib/navigation';
 import { supabase } from '../../lib/supabase';
-import { isCountableSpend } from '../../lib/transactionFilters';
+import { isCountableSpend, isForeignLinkedTxn } from '../../lib/transactionFilters';
+import { fetchGoalsForAiContext } from '../../lib/aiGoalsFetch';
 import { deriveLiquidCash, deriveSafeToSpend } from '../../lib/safeToSpend';
 import { buildCategorySpendingHistory, type CategorySpendingHistory } from '../../lib/categorySpendingHistory';
 import { manualWalletFromProfile } from '../../lib/wallet';
@@ -61,6 +62,10 @@ const FREE_ATLAS_LIMIT = 5;
 // shared nudge key then ensures the warm paywall is seen at most once, ever.
 const SOFT_PAYWALL_ATLAS_THRESHOLD = 3;
 const ATLAS_ANSWER_COUNT_KEY = '@stashai:atlas_answer_count_v1';
+// B3 — shared colors for the failed-send retry bubble (no shared error-color
+// constants exist elsewhere in the app to reuse).
+const ERROR_BORDER = '#EF4444';
+const ERROR_TEXT = '#FCA5A5';
 
 type Persona = 'atlas' | 'solon';
 
@@ -487,6 +492,15 @@ export default function Chat() {
     const [loading, setLoading] = useState(true);
     const [sending, setSending] = useState(false);
     const [context, setContext] = useState<FinancialContext | null>(null);
+    // A4 — state (not just a ref) so the empty-state ListEmptyComponent
+    // re-renders once the synthesized opener message has landed, instead of
+    // flashing the persona intro card for one frame before the opener appears.
+    const [openerResolved, setOpenerResolved] = useState(false);
+    // B1 — pagination. `hasMoreOlder` starts true (unknown) and flips false once
+    // a fetch returns fewer than a full page. `loadingOlder` guards re-entry.
+    const [hasMoreOlder, setHasMoreOlder] = useState(true);
+    const [loadingOlder, setLoadingOlder] = useState(false);
+    const loadingOlderRef = useRef(false);
 
     // Conversation management
     const [currentConversationId, setCurrentConversationId] = useState<string | null>(null);
@@ -530,6 +544,19 @@ export default function Chat() {
     const [lastMessageConfirmVisible, setLastMessageConfirmVisible] = useState(false);
     const pendingLastMessage = useRef('');
     const bypassLastMsgCheck = useRef(false);
+    // Unit A1 — synchronous double-send guard. `sending` state doesn't flip true
+    // until after two awaits inside executeSend, leaving a window where a fast
+    // double-tap (or the auto-ask effect racing a manual tap) fires two sends.
+    // This ref flips synchronously on the very first line of sendMessage.
+    const isSendingRef = useRef(false);
+    // Unit A2 — bumped every time loadMessages runs (which happens on every
+    // currentConversationId change). Also used by A3/executeSend as a cheap
+    // "has the visible thread changed since I started" generation check.
+    const loadGenRef = useRef(0);
+    // Unit A3 — mirrors currentConversationId so executeSend (a plain async
+    // function, not itself reactive) can read the *latest* value instead of
+    // whatever was captured in its closure at call time.
+    const currentConversationIdRef = useRef<string | null>(null);
 
     // Planner state
     const potSheetRef = useRef<BottomSheet>(null);
@@ -597,10 +624,15 @@ export default function Chat() {
                             .select('name, amount_locked')
                             .eq('user_id', user.id)
                             .neq('goal_type', 'debt_payoff'),
-                        supabase
-                            .from('goals')
-                            .select('name, target_amount, current_amount, target_date')
-                            .eq('user_id', user.id),
+                        // Owned + joined-shared goals (see lib/aiGoalsFetch) — same
+                        // fetch as the voice-call context (lib/atlasContext.ts) so
+                        // text-Atlas and voice-Solon never disagree on the goal list.
+                        // .eq('user_id') alone would drop shared goals the user
+                        // contributes to but doesn't own.
+                        fetchGoalsForAiContext<{ user_id: string; name: string; target_amount: number; current_amount: number; target_date: string | null }>(
+                            user.id,
+                            'user_id, name, target_amount, current_amount, target_date',
+                        ),
                         supabase
                             .from('obligations')
                             .select('name, total_amount, next_due_date, frequency')
@@ -662,7 +694,7 @@ export default function Chat() {
 
                     const profile = profileRes.data;
                     const pots = potsRes.data;
-                    const goals = goalsRes.data;
+                    const goals = goalsRes; // fetchGoalsForAiContext returns rows directly
                     const obligations = obligationsRes.data;
                     const subscriptions = subsRes.data ?? [];
                     const cards = (cardsRes.data ?? []) as Array<{
@@ -774,12 +806,24 @@ export default function Chat() {
                     // Internal transfers (Manual Stash / Goal) already reduce
                     // safe-to-spend via totalLocked / goalContributions — never
                     // double-count them as outbound spend.
-                    const realSpend = (transactions ?? []).filter(isCountableSpend);
+                    // Foreign-currency linked-account rows can't be summed into a
+                    // home-currency total (a €50 charge is NOT £50) — same exclusion
+                    // as the dashboard and lib/atlasContext.ts so "spent this month"
+                    // can never disagree between text-Atlas, voice-Solon, and the hero.
+                    const homeCurrencyCode = (profile as { currency_code?: string })?.currency_code;
+                    const realSpend = (transactions ?? []).filter(
+                        t => isCountableSpend(t) && !isForeignLinkedTxn(t, homeCurrencyCode),
+                    );
                     const spent = realSpend
                         .filter(t => new Date(t.created_at) >= startOfMonth)
                         .reduce((sum, t) => sum + Math.abs(t.amount), 0);
                     const totalLocked = pots?.reduce((sum, p) => sum + p.amount_locked, 0) ?? 0;
-                    const goalContributions = goals?.reduce((sum, g) => sum + g.current_amount, 0) ?? 0;
+                    // Owned goals only: a shared goal's current_amount includes
+                    // co-members' money — counting it would overstate what THIS
+                    // user has put away.
+                    const goalContributions = goals
+                        ?.filter(g => g.user_id === user.id)
+                        .reduce((sum, g) => sum + g.current_amount, 0) ?? 0;
 
                     // Wallet balance — shared rule (see lib/wallet.ts).
                     const walletBalance = manualWalletFromProfile(profile);
@@ -1045,7 +1089,12 @@ export default function Chat() {
                         totalGoalContributions: goalContributions,
                         upcomingObligationsTotal: upcomingObsTotal,
                         pots: pots ?? [],
-                        goals: goals ?? [],
+                        // Strip user_id — it exists only to split owned vs shared
+                        // above; no reason to leak row UUID-keyed fields into the
+                        // AI prompt payload.
+                        goals: (goals ?? []).map(({ name, target_amount, current_amount, target_date }) => ({
+                            name, target_amount, current_amount, target_date,
+                        })),
                         obligations: obligationsList,
                         upcomingObligations: upcomingObs,
                         subscriptions: subscriptions.map(s => ({
@@ -1246,6 +1295,12 @@ export default function Chat() {
     const loadMessages = useCallback(async () => {
         if (!user) return;
 
+        // A2 — generation guard. If another loadMessages call starts (a fast
+        // conversation switch) before this one's fetch resolves, `gen` goes
+        // stale and this call must bail without touching state — otherwise a
+        // slow older fetch can land its DB rows on top of a newer conversation.
+        const gen = ++loadGenRef.current;
+
         setLoading(true);
 
         if (currentConversationId) {
@@ -1258,7 +1313,10 @@ export default function Chat() {
                 .order('created_at', { ascending: false })
                 .limit(40);
 
+            if (gen !== loadGenRef.current) return; // stale — a newer load has started
+
             if (!error && data) {
+                setHasMoreOlder(data.length === 40);
                 // Use DB as authoritative source; dedup by ID in case local state
                 // already has some of these messages from optimistic updates.
                 setMessages(prev => {
@@ -1273,10 +1331,57 @@ export default function Chat() {
         } else {
             // No conversation selected - show empty state
             setMessages([]);
+            setHasMoreOlder(true);
         }
 
+        if (gen !== loadGenRef.current) return;
         setLoading(false);
     }, [user, currentConversationId]);
+
+    // B1 — fetch the next 40 older messages once the user scrolls to the top
+    // of the (inverted) thread. Appends to the END of `messages` — index 0 is
+    // newest (renders at the visual bottom in an inverted list), so older rows
+    // belong at higher indices, which render further up the screen.
+    const loadOlderMessages = useCallback(async () => {
+        if (!user || !currentConversationId) return;
+        if (loadingOlderRef.current || !hasMoreOlder) return;
+        if (messages.length === 0) return;
+        const oldest = messages[messages.length - 1];
+        if (!oldest?.created_at) return;
+
+        loadingOlderRef.current = true;
+        setLoadingOlder(true);
+        // Respect the A2 generation guard — bail silently if the conversation
+        // changes while this older-page fetch is in flight.
+        const gen = loadGenRef.current;
+
+        try {
+            const { data, error } = await supabase
+                .from('chat_history')
+                .select('*')
+                .eq('user_id', user.id)
+                .eq('conversation_id', currentConversationId)
+                .lt('created_at', oldest.created_at)
+                .order('created_at', { ascending: false })
+                .limit(40);
+
+            if (gen !== loadGenRef.current) return;
+
+            if (!error && data) {
+                setHasMoreOlder(data.length === 40);
+                if (data.length > 0) {
+                    setMessages(prev => {
+                        const existingIds = new Set(prev.map(m => m.id));
+                        const olderOnly = data.filter((m: Message) => !existingIds.has(m.id));
+                        return [...prev, ...olderOnly];
+                    });
+                }
+            }
+        } finally {
+            if (gen === loadGenRef.current) setLoadingOlder(false);
+            loadingOlderRef.current = false;
+        }
+    }, [user, currentConversationId, messages, hasMoreOlder]);
 
     // Reset conversation state when switching personas (Atlas <-> Solon)
     useEffect(() => {
@@ -1284,10 +1389,46 @@ export default function Chat() {
         setMessages([]);
         setConversations([]);
         hasFetchedOpener.current = false;
+        setOpenerResolved(false);
         // New persona → re-evaluate staleness fresh for that persona's chat.
         explicitConversationRef.current = false;
     }, [persona]);
 
+    // A2 — clear stale messages the instant the visible conversation changes
+    // (drawer pick, new chat, or the auto-resume in loadConversations), before
+    // loadMessages's fetch has a chance to resolve. Without this, a different
+    // conversation's ids never collide with the old ones in the localOnly
+    // dedup above, so the old bubbles quietly "bleed" into the new thread.
+    const prevConversationIdRef = useRef<string | null>(null);
+    useEffect(() => {
+        if (prevConversationIdRef.current !== currentConversationId) {
+            setMessages([]);
+            setOpenerResolved(false);
+            prevConversationIdRef.current = currentConversationId;
+        }
+    }, [currentConversationId]);
+
+    // A4 — flips true once we know whether the empty state can safely render:
+    // either the thread already has content, or the opener-injection effect
+    // below has had its chance to run (it flips hasFetchedOpener.current
+    // synchronously the moment it fires, before any state update lands).
+    // Keeps the persona-intro ListEmptyComponent from flashing for one frame
+    // before a fresh conversation's synthesized opener message appears.
+    useEffect(() => {
+        if (messages.length > 0) {
+            setOpenerResolved(true);
+            return;
+        }
+        if (!loading && (!currentConversationId || hasFetchedOpener.current)) {
+            setOpenerResolved(true);
+        }
+    }, [loading, messages.length, currentConversationId]);
+
+    // A3 — keep a ref mirror of currentConversationId so the plain-async
+    // executeSend can always read the latest value instead of a stale closure.
+    useEffect(() => {
+        currentConversationIdRef.current = currentConversationId;
+    }, [currentConversationId]);
 
     // Initial load
     useEffect(() => {
@@ -1457,9 +1598,18 @@ export default function Chat() {
 
     // Core send logic — called both by sendMessage and the last-message confirm modal
     const executeSend = async (userMessage: string) => {
-        if (!context) return; // Guard against null context
+        if (!context) { isSendingRef.current = false; return; } // Guard against null context
         setSending(true);
         setInputText('');
+
+        // A3 — snapshot the "generation" at send time. loadGenRef bumps on
+        // every conversation switch (persona change, drawer pick, new chat),
+        // so comparing against it later tells us whether the user has since
+        // navigated away from the thread this send belongs to. DB writes
+        // always happen regardless (history stays correct); only the
+        // on-screen appends below are conditional on this.
+        const sendGen = loadGenRef.current;
+        const stillCurrent = () => loadGenRef.current === sendGen;
 
         await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
 
@@ -1468,7 +1618,7 @@ export default function Chat() {
 
         if (!convId) {
             const newConv = await createNewConversation(userMessage);
-            if (!newConv) { setSending(false); return; }
+            if (!newConv) { setSending(false); isSendingRef.current = false; return; }
             convId = newConv.id;
             newlyCreatedConvId = convId;
         } else {
@@ -1487,19 +1637,22 @@ export default function Chat() {
             created_at: new Date().toISOString(),
             conversation_id: convId ?? undefined,
         };
-        setMessages(prev => [optimisticMsg, ...prev]);
+        if (stillCurrent()) setMessages(prev => [optimisticMsg, ...prev]);
 
         const savedUserMsg = await saveMessage('user', userMessage, convId!);
         if (!savedUserMsg) {
-            setMessages(prev => prev.map(m =>
-                m.id === optimisticId ? { ...m, sendFailed: true } : m,
-            ));
-            setInputText(userMessage);
+            if (stillCurrent()) {
+                setMessages(prev => prev.map(m =>
+                    m.id === optimisticId ? { ...m, sendFailed: true } : m,
+                ));
+                setInputText(userMessage);
+            }
             setSending(false);
-            if (newlyCreatedConvId) setCurrentConversationId(newlyCreatedConvId);
+            isSendingRef.current = false;
+            if (newlyCreatedConvId && stillCurrent()) setCurrentConversationId(newlyCreatedConvId);
             return;
         }
-        setMessages(prev => prev.map(m => (m.id === optimisticId ? savedUserMsg : m)));
+        if (stillCurrent()) setMessages(prev => prev.map(m => (m.id === optimisticId ? savedUserMsg : m)));
 
         const reconcileAtlasCounter = async () => {
             if (isPro === true) return;
@@ -1599,10 +1752,10 @@ export default function Chat() {
                     conversation_id: convId ?? undefined,
                     localOnly: true,
                 };
-                setMessages(prev => [localErrMsg, ...prev]);
+                if (stillCurrent()) setMessages(prev => [localErrMsg, ...prev]);
                 await reconcileAtlasCounter();
                 setSending(false);
-                if (newlyCreatedConvId) setCurrentConversationId(newlyCreatedConvId);
+                if (newlyCreatedConvId && stillCurrent()) setCurrentConversationId(newlyCreatedConvId);
                 return;
             }
 
@@ -1625,10 +1778,12 @@ export default function Chat() {
                     intent = detectPlannerIntent(userMessage);
                 }
 
-                setMessages(prev => {
-                    if (prev.some(m => m.id === savedAssistantMsg.id)) return prev;
-                    return [{ ...savedAssistantMsg, plannerIntent: intent }, ...prev];
-                });
+                if (stillCurrent()) {
+                    setMessages(prev => {
+                        if (prev.some(m => m.id === savedAssistantMsg.id)) return prev;
+                        return [{ ...savedAssistantMsg, plannerIntent: intent }, ...prev];
+                    });
+                }
 
                 // ── Affordability engine (A5) ──────────────────────────────
                 // Fire asynchronously so it never delays the message render.
@@ -1812,11 +1967,11 @@ export default function Chat() {
             const isNetworkError = error?.message?.includes('network') || error?.message?.includes('fetch') || error?.message?.includes('Failed to fetch');
             let errContent: string;
             if (isTimeout) {
-                errContent = 'Atlas is taking too long to respond. Please check your connection and try again.';
+                errContent = translateUiString('Atlas is taking too long to respond. Please check your connection and try again.');
             } else if (isNetworkError) {
-                errContent = 'No internet connection. Please check your network and try again.';
+                errContent = translateUiString('No internet connection. Please check your network and try again.');
             } else {
-                errContent = 'Atlas couldn\'t process that right now. Please try again in a moment.';
+                errContent = translateUiString('Atlas couldn\'t process that right now. Please try again in a moment.');
             }
             const localErrMsg: Message = {
                 id: `err-${Date.now()}`,
@@ -1826,17 +1981,25 @@ export default function Chat() {
                 conversation_id: convId ?? undefined,
                 localOnly: true,
             };
-            setMessages(prev => [localErrMsg, ...prev]);
+            if (stillCurrent()) setMessages(prev => [localErrMsg, ...prev]);
             await reconcileAtlasCounter();
         } finally {
             setSending(false);
-            if (newlyCreatedConvId) setCurrentConversationId(newlyCreatedConvId);
+            isSendingRef.current = false;
+            if (newlyCreatedConvId && stillCurrent()) setCurrentConversationId(newlyCreatedConvId);
         }
     };
 
     const sendMessage = useCallback(async () => {
         if (!inputText.trim() || sending || !context) return;
+        // A1 — synchronous guard against a fast double-tap. `sending` state
+        // hasn't flipped yet at this point (executeSend sets it after two
+        // awaits below), so a second tap landing in that window would
+        // otherwise slip past the check above.
+        if (isSendingRef.current) return;
+        isSendingRef.current = true;
 
+        try {
         const userMessage = inputText.trim();
 
         // Live Pro check — always re-check RevenueCat on every send
@@ -1854,6 +2017,7 @@ export default function Chat() {
             setPaywallTrigger('atlas_limit');
             setPaywallVisible(true);
             setAtlasRemaining(0);
+            isSendingRef.current = false;
             return;
         }
 
@@ -1864,6 +2028,7 @@ export default function Chat() {
             if (remaining === 1 && !bypassLastMsgCheck.current) {
                 pendingLastMessage.current = userMessage;
                 setLastMessageConfirmVisible(true);
+                isSendingRef.current = false;
                 return;
             }
             bypassLastMsgCheck.current = false;
@@ -1876,6 +2041,13 @@ export default function Chat() {
         }
 
         await executeSend(userMessage);
+        } finally {
+            // A rejected RevenueCat sync / quota check above must never leave
+            // the double-tap guard latched — that would silently block every
+            // future send until remount. Redundant with executeSend's own
+            // reset on the happy path; setting false twice is harmless.
+            isSendingRef.current = false;
+        }
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [inputText, sending, context, user, messages, currentConversationId, createNewConversation, saveMessage]);
 
@@ -1937,9 +2109,9 @@ export default function Chat() {
                             setInputText(item.content);
                         }}
                     >
-                        <View style={[styles.bubble, styles.userBubble, { borderColor: '#EF4444', borderWidth: 1 }]}>
+                        <View style={[styles.bubble, styles.userBubble, { borderColor: ERROR_BORDER, borderWidth: 1 }]}>
                             <Text style={styles.userText}>{item.content}</Text>
-                            <Text style={{ color: '#FCA5A5', fontSize: 11, marginTop: 4 }}>
+                            <Text style={{ color: ERROR_TEXT, fontSize: 11, marginTop: 4 }}>
                                 {translateUiString('Tap to retry')}
                             </Text>
                         </View>
@@ -2140,9 +2312,9 @@ export default function Chat() {
                             }
                             <View style={{ flex: 1, marginLeft: 10 }}>
                                 <Text style={styles.plannerCardTitle}>
-                                    {item.plannerIntent === 'pot' ? 'Create a Pot' : 'Set a Goal'}
+                                    {item.plannerIntent === 'pot' ? translateUiString('Create a Pot') : translateUiString('Set a Goal')}
                                 </Text>
-                                <Text style={styles.plannerCardSub}>Tap to set it up in seconds</Text>
+                                <Text style={styles.plannerCardSub}>{translateUiString('Tap to set it up in seconds')}</Text>
                             </View>
                         </View>
                         <Pressable
@@ -2194,7 +2366,7 @@ export default function Chat() {
                             }}
                         >
                             <Text style={styles.plannerCardBtnText}>
-                                {item.plannerIntent === 'pot' ? 'Create Pot' : 'Set Goal'}
+                                {item.plannerIntent === 'pot' ? translateUiString('Create Pot') : translateUiString('Set Goal')}
                             </Text>
                         </Pressable>
                     </View>
@@ -2231,7 +2403,7 @@ export default function Chat() {
                         style={styles.headerButton}
                         accessible={true}
                         accessibilityRole="button"
-                        accessibilityLabel="Back to chats"
+                        accessibilityLabel={translateUiString('Back to chats')}
                     >
                         <ChevronLeft size={24} color="#10B981" />
                     </Pressable>
@@ -2241,7 +2413,7 @@ export default function Chat() {
                         style={styles.headerButton}
                         accessible={true}
                         accessibilityRole="button"
-                        accessibilityLabel="Open conversations menu"
+                        accessibilityLabel={translateUiString('Open conversations menu')}
                     >
                         <Menu size={24} color="#10B981" />
                     </Pressable>
@@ -2268,7 +2440,7 @@ export default function Chat() {
                         style={styles.headerButton}
                         accessible={true}
                         accessibilityRole="button"
-                        accessibilityLabel="Start new chat"
+                        accessibilityLabel={translateUiString('Start new chat')}
                     >
                         <Plus size={24} color="#10B981" />
                     </Pressable>
@@ -2280,7 +2452,7 @@ export default function Chat() {
             {persona === 'solon' && solonFreeCallAvailable && (
                 <Pressable style={styles.solonFreeCallBanner} onPress={startSolonCall}>
                     <Phone size={15} color="#10B981" strokeWidth={2.5} />
-                    <Text style={styles.solonFreeCallText}>1 free Solon call — try it</Text>
+                    <Text style={styles.solonFreeCallText}>{translateUiString('1 free Solon call — try it')}</Text>
                 </Pressable>
             )}
 
@@ -2300,8 +2472,20 @@ export default function Chat() {
                 initialNumToRender={12}
                 maxToRenderPerBatch={8}
                 windowSize={11}
+                onEndReached={loadOlderMessages}
+                onEndReachedThreshold={0.2}
+                ListFooterComponent={
+                    loadingOlder ? (
+                        <View style={styles.olderLoadingRow}>
+                            <ActivityIndicator size="small" color="#10B981" />
+                        </View>
+                    ) : null
+                }
                 ListEmptyComponent={
-                    !sending ? (
+                    // A4 — hold off on the persona-intro card until we know a
+                    // fresh conversation's opener message isn't about to land;
+                    // otherwise the intro flashes for one frame first.
+                    !sending && openerResolved ? (
                         <View style={styles.emptyState}>
                             <Text style={styles.emptyEmoji}>{personaMeta.introEmoji}</Text>
                             <Text style={styles.emptyTitle}>{personaMeta.introTitle}</Text>
@@ -2330,7 +2514,7 @@ export default function Chat() {
                 <Pressable style={styles.usageBlockedBanner} onPress={() => setPaywallVisible(true)}>
                     <Text style={styles.usageBlockedText}>
                         {fillTemplate("That's all 5 free chats for today — fresh batch in {time}.", { '{time}': getResetCountdown(atlasResetAt) })}{' '}
-                        <Text style={{ color: '#10B981', fontFamily: 'Inter_600SemiBold' }}>Upgrade to Pro →</Text>
+                        <Text style={{ color: '#10B981', fontFamily: 'Inter_600SemiBold' }}>{translateUiString('Upgrade to Pro →')}</Text>
                     </Text>
                 </Pressable>
             )}
@@ -2497,17 +2681,25 @@ export default function Chat() {
                         </Text>
                         <Text style={styles.modalSubtext}>
                             {atlasRemaining < FREE_ATLAS_LIMIT
-                                ? `You have ${atlasRemaining} message${atlasRemaining === 1 ? '' : 's'} left. Resets in ${getResetCountdown(atlasResetAt)}.`
-                                : `You have all ${FREE_ATLAS_LIMIT} messages ready. The 24-hour window starts on your next message.`}
+                                ? fillTemplate(
+                                    atlasRemaining === 1
+                                        ? 'You have {n} message left. Resets in {time}.'
+                                        : 'You have {n} messages left. Resets in {time}.',
+                                    { '{n}': String(atlasRemaining), '{time}': getResetCountdown(atlasResetAt) },
+                                )
+                                : fillTemplate(
+                                    'You have all {n} messages ready. The 24-hour window starts on your next message.',
+                                    { '{n}': String(FREE_ATLAS_LIMIT) },
+                                )}
                         </Text>
                         <Pressable style={styles.modalPrimaryBtn} onPress={dismissIntro}>
-                            <Text style={styles.modalPrimaryBtnText}>Got it</Text>
+                            <Text style={styles.modalPrimaryBtnText}>{translateUiString('Got it')}</Text>
                         </Pressable>
                         <Pressable style={styles.modalSecondaryBtn} onPress={() => {
                             dismissIntro();
                             setPaywallVisible(true);
                         }}>
-                            <Text style={styles.modalSecondaryBtnText}>Upgrade to Pro for unlimited</Text>
+                            <Text style={styles.modalSecondaryBtnText}>{translateUiString('Upgrade to Pro for unlimited')}</Text>
                         </Pressable>
                     </View>
                 </View>
@@ -2518,7 +2710,7 @@ export default function Chat() {
                 <View style={styles.modalOverlay}>
                     <View style={styles.modalCard}>
                         <Text style={styles.modalEmoji}>⚠️</Text>
-                        <Text style={styles.modalTitle}>Last Free Message</Text>
+                        <Text style={styles.modalTitle}>{translateUiString('Last Free Message')}</Text>
                         <Text style={styles.modalBody}>
                             This is your <Text style={styles.modalHighlight}>last free Atlas message</Text> in this 24-hour window.{'\n\n'}Your count resets in {getResetCountdown(atlasResetAt) === 'soon' ? 'about 24h' : getResetCountdown(atlasResetAt)} — or upgrade to Pro for unlimited chat.
                         </Text>
@@ -2542,7 +2734,7 @@ export default function Chat() {
                                 executeSend(pendingLastMessage.current);
                             }}
                         >
-                            <Text style={styles.modalSecondaryBtnText}>Send anyway</Text>
+                            <Text style={styles.modalSecondaryBtnText}>{translateUiString('Send anyway')}</Text>
                         </Pressable>
                     </View>
                 </View>
@@ -2637,6 +2829,10 @@ const styles = StyleSheet.create({
         paddingBottom: 20,
         flexGrow: 1,
         justifyContent: 'flex-end',
+    },
+    olderLoadingRow: {
+        paddingVertical: 12,
+        alignItems: 'center',
     },
     bubbleWrapper: {
         width: '100%',

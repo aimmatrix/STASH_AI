@@ -14,6 +14,5 @@ export {
     type ReactiveRuleHit,
 } from './impulseRules';
 export { loadSolonSpendContext, type SolonSpendContext } from './loadSpendContext';
-export { runSolonReactiveScan } from './reactiveScan';
 export { useSolonPreCheck } from './useSolonPreCheck';
 export type { SolonVerdict, SolonVerdictData } from './verdictTypes';

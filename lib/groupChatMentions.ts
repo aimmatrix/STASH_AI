@@ -64,6 +64,27 @@ export function detectMentionQuery(text: string, caret?: number): MentionQuery |
     return { at, end: cursor, query };
 }
 
+// Matches a `@persona` token anywhere in a message body: the `@` must be at
+// the very start of the string or preceded by whitespace, and the persona
+// name must be followed by end-of-string or a non-word character. This is
+// the same boundary rule as detectMentionQuery above, just applied to a full
+// sent message instead of the live caret position — it keeps "@atlassian" and
+// "bob@atlas.io" from being misread as a mention of Atlas.
+const MENTION_IN_TEXT_RE = /(?<=^|\s)@(atlas|solon|simulator)(?=$|[^A-Za-z0-9_])/gi;
+
+/**
+ * Detect @atlas / @solon / @simulator mentions anywhere in a freshly-sent
+ * message body. Returns the LAST persona mentioned (if multiple), matching
+ * user intent being the most recent one. Case-insensitive.
+ */
+export function detectMentionInText(body: string): MentionPersona | null {
+    if (!body) return null;
+    const matches = [...body.matchAll(MENTION_IN_TEXT_RE)];
+    if (matches.length === 0) return null;
+    const last = matches[matches.length - 1][1].toLowerCase();
+    return last === 'atlas' || last === 'solon' || last === 'simulator' ? (last as MentionPersona) : null;
+}
+
 /** Filter the persona options against the typed query. */
 export function filterMentionOptions(query: string): typeof MENTION_OPTIONS {
     const q = query.trim().toLowerCase();

@@ -124,6 +124,7 @@ type NotificationData =
   | { type: 'friend_accepted'; request_id: string }
   | { type: 'goal_chat_message'; goal_id: string }
   | { type: 'obligation_due'; obligationId: string; leadDays: number }
+  | { type: 'solon_flag'; transactionId: string }
   | { type: 'lifecycle'; touch: string; target: string }
   | { type: 'personality_drift'; drift_id: string; aspect: string };
 
@@ -252,6 +253,16 @@ function handleTypedNotificationTap(data: unknown): void {
       router.push(`/goal-chat/${goalId}` as Href);
     } catch {
       try { Linking.openURL(`stashai:///goal-chat/${goalId}`).catch(() => {}); } catch {}
+    }
+    return;
+  }
+  if (data.type === 'solon_flag') {
+    // Solon impulse flag → dashboard, where SolonFlagsCard surfaces the flag
+    // (tapping the card row deep-links into Atlas chat with the txn payload).
+    try {
+      router.push('/(tabs)' as Href);
+    } catch {
+      try { Linking.openURL('stashai:///(tabs)').catch(() => {}); } catch {}
     }
     return;
   }

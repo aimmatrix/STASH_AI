@@ -7,6 +7,56 @@ import {
     RULE_VELOCITY_24H_COUNT,
 } from '../lib/solon/impulseRules';
 
+describe('F6 — over-budget always trips the amount rule', () => {
+    const now = new Date('2026-05-10T14:00:00.000Z');
+
+    it('isSinglePurchaseOverSafeFraction returns true when safeToSpendToday is exactly 0', () => {
+        expect(isSinglePurchaseOverSafeFraction(10, 0)).toBe(true);
+    });
+
+    it('isSinglePurchaseOverSafeFraction returns true when safeToSpendToday is negative', () => {
+        expect(isSinglePurchaseOverSafeFraction(10, -5)).toBe(true);
+    });
+
+    it('evaluatePreSpendRules flags critical with an "already past" reason when safeToSpendToday <= 0', () => {
+        const r = evaluatePreSpendRules(10, 'Shopping', {
+            safeToSpendToday: 0,
+            recentOutflows: [],
+            now,
+        });
+        expect(r.shouldFlag).toBe(true);
+        expect(r.severity).toBe('critical');
+        expect(r.reason.toLowerCase()).toContain('already past');
+    });
+
+    it('evaluatePreSpendRules stays critical when safeToSpendToday is negative', () => {
+        const r = evaluatePreSpendRules(10, 'Shopping', {
+            safeToSpendToday: -5,
+            recentOutflows: [],
+            now,
+        });
+        expect(r.shouldFlag).toBe(true);
+        expect(r.severity).toBe('critical');
+        expect(r.reason.toLowerCase()).toContain('already past');
+    });
+
+    it('evaluateReactiveTxn hits amount_vs_safe with a critical, finite-free reason when safeToSpendThatDay <= 0', () => {
+        const hits = evaluateReactiveTxn({
+            transactionId: 't-over',
+            absAmount: 10,
+            category: 'Shopping',
+            createdAt: now,
+            safeToSpendThatDay: 0,
+            windowOutflows: [],
+        });
+        const hit = hits.find((h) => h.ruleCode === 'amount_vs_safe');
+        expect(hit).toBeDefined();
+        expect(hit?.severity).toBe('critical');
+        expect(hit?.reason).not.toMatch(/Infinity|NaN/);
+        expect(hit?.reason.toLowerCase()).toContain('already gone');
+    });
+});
+
 describe('Solon impulse rules', () => {
     const now = new Date('2026-05-10T14:00:00.000Z');
 

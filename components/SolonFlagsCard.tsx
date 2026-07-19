@@ -201,7 +201,7 @@ export const SolonFlagsCard = React.memo(function SolonFlagsCard({ currencySymbo
                             </View>
                             <View style={styles.flagRight}>
                                 <Pressable
-                                    hitSlop={8}
+                                    hitSlop={12}
                                     onPress={(ev) => dismissFlag(flag.id, flag.transaction_id, ev)}
                                     accessibilityRole="button"
                                     accessibilityLabel="Dismiss Solon flag"

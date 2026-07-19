@@ -318,7 +318,16 @@ export function useGoalChat(goalId: string | null | undefined): UseGoalChatRetur
                     if (!row) return;
                     setMessages((prev) => {
                         if (prev.some((m) => m.id === row.id)) return prev;
-                        const next = [row, ...prev];
+                        // D4 — a realtime INSERT for our OWN message can land
+                        // before send()'s own insert response resolves and
+                        // clears the optimistic row. Drop any matching pending
+                        // optimistic bubble in this same update so the two
+                        // never render together, even for one frame.
+                        let base = prev;
+                        if (row.sender_id === userId) {
+                            base = prev.filter((m) => !(m.pending && m.body === row.body));
+                        }
+                        const next = [row, ...base];
                         next.sort((a, b) => b.created_at.localeCompare(a.created_at));
                         return next;
                     });
@@ -337,7 +346,8 @@ export function useGoalChat(goalId: string | null | undefined): UseGoalChatRetur
         return () => {
             supabase.removeChannel(channel);
         };
-    }, [goalId]);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [goalId, userId]);
 
     return useMemo(
         () => ({

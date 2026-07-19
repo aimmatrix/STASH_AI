@@ -5,6 +5,7 @@ import {
     extractUniqueMemberIdsFromGoalDetail,
     formatReceipt,
     normalizeUserId,
+    resolveRecipientIds,
     resolveTotalOthers,
 } from '../lib/goalChatReceipts';
 
@@ -158,6 +159,39 @@ describe('goal chat read receipts', () => {
         expect(receipt.totalOthers).toBe(1);
         expect(receipt.readByCount).toBe(1);
         expect(formatReceipt(receipt)).toBe('Read');
+    });
+
+    it('D2 regression — a departed member\'s stale view row cannot fake "Read"', () => {
+        // `fourth` has since left the goal (no longer in dbMemberIds), but their
+        // old view row is still present in `views` with a last_viewed_at AFTER
+        // the message time. The real current recipient (`other`) has typed
+        // before but has NOT viewed this particular message. Before the D2 fix,
+        // readByUserIds counted every row in `views` regardless of current
+        // membership, so `fourth`'s stale row alone satisfied
+        // readByCount >= totalOthers and the bubble showed "Read" even though
+        // the real other member never saw it.
+        const fourth = 'dddddddd-dddd-dddd-dddd-dddddddddddd';
+        const receipt = computeMessageReceipt(
+            { id: 'm1', created_at: '2026-05-23T12:00:00.000Z', sender_id: sender },
+            [sender, other], // current DB roster — fourth has left
+            [sender, other], // other has typed before → counted in the denominator
+            [
+                { user_id: fourth, last_viewed_at: '2026-05-23T12:00:05.000Z' }, // departed member's stale row
+            ],
+            sender,
+        );
+        expect(receipt.totalOthers).toBe(1);
+        expect(receipt.readByCount).toBe(0);
+        expect(receipt.state).toBe('delivered');
+        expect(formatReceipt(receipt)).toBe('Delivered');
+    });
+
+    it('resolveRecipientIds excludes a departed member from the recipient set', () => {
+        const fourth = 'dddddddd-dddd-dddd-dddd-dddddddddddd';
+        // fourth typed in the past but has since left the goal (not in dbMemberIds).
+        expect(resolveRecipientIds([sender, other], [sender, other, fourth], [], sender)).toEqual([
+            normalizeUserId(other),
+        ]);
     });
 
     it('shows Read when every other member has read in a larger group', () => {

@@ -1,5 +1,5 @@
 import { supabase } from '../supabase';
-import { isCountableSpend } from '../transactionFilters';
+import { isCountableSpend, isForeignLinkedTxn } from '../transactionFilters';
 import { getManualWalletBalance } from '../wallet';
 import { deriveSafeToSpend } from '../safeToSpend';
 import { getPayCycle, type PaydayProfile } from '../../utils/payCycle';
@@ -8,6 +8,8 @@ import type { OutflowTxnLike } from './impulseRules';
 export interface SolonSpendContext {
     safeToSpendToday: number;
     recentOutflows: OutflowTxnLike[];
+    /** Profile currency — lets callers exclude foreign-currency rows and format pushes. */
+    homeCurrency: string | null;
 }
 
 type ProfileRow = PaydayProfile & {
@@ -87,9 +89,13 @@ export async function loadSolonSpendContext(userId: string): Promise<SolonSpendC
     const weekAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
     // isCountableSpend excludes internal transfers AND manual balance
     // Adjustment rows, so a reconciliation never shows up as an "outflow".
+    // Foreign-currency linked rows are excluded for the same reason
+    // deriveSafeToSpend drops them: a €50 charge is NOT £50, and velocity/
+    // amount rules compare these against a home-currency safe-to-spend.
     const recentOutflows: OutflowTxnLike[] = all
         .filter(t =>
             isCountableSpend({ amount: t.amount, category: t.category })
+            && !isForeignLinkedTxn(t, p.currency_code)
             && new Date(t.created_at as string) >= weekAgo,
         )
         .map(t => ({
@@ -98,5 +104,5 @@ export async function loadSolonSpendContext(userId: string): Promise<SolonSpendC
             amount: Number(t.amount),
         }));
 
-    return { safeToSpendToday, recentOutflows };
+    return { safeToSpendToday, recentOutflows, homeCurrency: p.currency_code ?? null };
 }

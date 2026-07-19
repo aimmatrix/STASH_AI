@@ -11,6 +11,7 @@
 import React, { useEffect } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { Text } from './Text';
+import { C } from './chat/chatTokens';
 import Animated, {
     Easing,
     FadeIn,
@@ -113,12 +114,14 @@ const styles = StyleSheet.create({
         width: 24,
         height: 24,
         borderRadius: 12,
-        backgroundColor: '#334155',
+        // E5 — hand-rolled near-miss greys replaced with the closest existing
+        // chatTokens palette entries (no new tokens added).
+        backgroundColor: C.surfaceBright,
         alignItems: 'center',
         justifyContent: 'center',
     },
     avatarText: {
-        color: '#E2E8F0',
+        color: C.onSurface,
         fontSize: 10,
         fontWeight: '700',
     },
@@ -126,7 +129,7 @@ const styles = StyleSheet.create({
         flexDirection: 'row',
         alignItems: 'center',
         gap: 5,
-        backgroundColor: '#243044',
+        backgroundColor: C.surfaceHighest,
         borderRadius: 16,
         borderBottomLeftRadius: 5, // subtle iMessage-style tail on the incoming side
         paddingHorizontal: 13,
@@ -136,10 +139,10 @@ const styles = StyleSheet.create({
         width: 7,
         height: 7,
         borderRadius: 3.5,
-        backgroundColor: '#9CA3AF',
+        backgroundColor: C.muted,
     },
     caption: {
-        color: '#9CA3AF',
+        color: C.muted,
         fontSize: 12,
         flexShrink: 1,
     },

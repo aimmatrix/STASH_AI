@@ -92,15 +92,24 @@ export function countEngagedOthers(
  * Fallback: if nobody else has typed yet (brand-new chat, first message), use
  * the full DB roster so the denominator is right from the first send.
  */
-export function resolveTotalOthers(
+/**
+ * Same recipient-resolution logic as resolveTotalOthers, but returns the
+ * actual set of recipient ids (not just the count) — D2 needs this so the
+ * numerator (readByUserIds) and denominator (totalOthers) are always
+ * filtered against the exact same current-member set. Without this, a
+ * departed member's stale `last_viewed_at` row in `views` could still count
+ * toward readByCount (built from ALL view rows) even though they're no
+ * longer part of the totalOthers denominator — quietly faking a "Read".
+ */
+export function resolveRecipientIds(
     dbMemberIds: string[],
     chatParticipantIds: string[],
     viewUserIds: string[],
     senderId: string | null | undefined,
-): number {
+): string[] {
     const senderNorm = normalizeUserId(senderId);
     const dbRecipients = uniqueNormalizedIds(dbMemberIds).filter((id) => id !== senderNorm);
-    if (dbRecipients.length === 0) return 0;
+    if (dbRecipients.length === 0) return [];
 
     const dbSet = new Set(dbRecipients);
     // 1) Typers — members who have sent a message in this chat (excl. sender).
@@ -109,18 +118,27 @@ export function resolveTotalOthers(
     const typers = uniqueNormalizedIds(chatParticipantIds).filter(
         (id) => id !== senderNorm && dbSet.has(id),
     );
-    if (typers.length > 0) return typers.length;
+    if (typers.length > 0) return typers;
 
     // 2) Viewers — nobody else has typed, but some members have at least
     //    opened the chat. Use them as the recipient set.
     const viewers = uniqueNormalizedIds(viewUserIds).filter(
         (id) => id !== senderNorm && dbSet.has(id),
     );
-    if (viewers.length > 0) return viewers.length;
+    if (viewers.length > 0) return viewers;
 
     // 3) Brand-new chat — no engagement at all. Fall back to the full roster
     //    so the first message shows a real denominator.
-    return dbRecipients.length;
+    return dbRecipients;
+}
+
+export function resolveTotalOthers(
+    dbMemberIds: string[],
+    chatParticipantIds: string[],
+    viewUserIds: string[],
+    senderId: string | null | undefined,
+): number {
+    return resolveRecipientIds(dbMemberIds, chatParticipantIds, viewUserIds, senderId).length;
 }
 
 export function computeMessageReceipt(
@@ -132,18 +150,23 @@ export function computeMessageReceipt(
 ): MessageReceipt {
     const senderNorm = normalizeUserId(viewerId ?? latestOwnMessage.sender_id);
     const viewUserIds = views.map((v) => v.user_id);
-    const totalOthers = resolveTotalOthers(
+    const recipientIds = resolveRecipientIds(
         dbMemberIds,
         chatParticipantIds,
         viewUserIds,
         senderNorm,
     );
+    const recipientSet = new Set(recipientIds);
+    const totalOthers = recipientIds.length;
 
     const messageTime = new Date(latestOwnMessage.created_at).getTime();
     const readByUserIds = new Set<string>();
     views.forEach((v) => {
         const viewUser = normalizeUserId(v.user_id);
         if (!viewUser || viewUser === senderNorm) return;
+        // D2 — a view row for someone outside the resolved recipient set
+        // (e.g. a member who has since left the goal) can't count as a read.
+        if (!recipientSet.has(viewUser)) return;
         if (new Date(v.last_viewed_at).getTime() >= messageTime) {
             readByUserIds.add(viewUser);
         }

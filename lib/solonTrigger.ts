@@ -23,9 +23,15 @@ import { supabase } from './supabase';
 import { scheduleSolonFlagNotification } from './notificationService';
 import {
     countSameCategoryOutflowsIn24hWindow,
+    isSinglePurchaseOverSafeFraction,
+    purchaseFractionOfSafe,
+    severityForAmountRatio,
+    severityForVelocity,
     RULE_VELOCITY_24H_COUNT,
+    type SolonSeverity,
 } from './solon/impulseRules';
 import { loadSolonSpendContext } from './solon/loadSpendContext';
+import { isForeignLinkedTxn } from './transactionFilters';
 
 // ── Constants ───────────────────────────────────────────────────────────────
 
@@ -69,6 +75,10 @@ export interface SolonRuleResult {
     reasons: string[];
     /** Single human-readable summary picked for `solon_reason` storage. */
     summaryReason: string;
+    /** Highest-priority rule that tripped — becomes solon_flags.rule_code. */
+    topRule: SolonRule;
+    /** Severity of the top rule — becomes solon_flags.severity. */
+    severity: SolonSeverity;
 }
 
 // ── Pure rule evaluation (testable, no I/O) ─────────────────────────────────
@@ -81,11 +91,17 @@ export function evaluateRules(ctx: SolonEvalContext): SolonRuleResult | null {
     const tripped: SolonRule[] = [];
     const reasons: string[] = [];
 
-    // R1 — Amount
-    if (ctx.safeToSpendToday > 0 && ctx.amount > ctx.safeToSpendToday * RULE_AMOUNT_FRACTION) {
-        const pct = Math.round((ctx.amount / ctx.safeToSpendToday) * 100);
+    // R1 — Amount. Shared predicate with the pre-check engine (impulseRules):
+    // safe-to-spend <= 0 means ANY further spend trips — being over budget is
+    // the highest-risk moment, not a reason to disable the rule.
+    if (isSinglePurchaseOverSafeFraction(ctx.amount, ctx.safeToSpendToday, RULE_AMOUNT_FRACTION)) {
+        const ratio = purchaseFractionOfSafe(ctx.amount, ctx.safeToSpendToday);
         tripped.push('amount');
-        reasons.push(`That's ${pct}% of what you can spend today.`);
+        reasons.push(
+            Number.isFinite(ratio)
+                ? `That's ${Math.round(ratio * 100)}% of what you can spend today.`
+                : `You're already past what you can safely spend today — this digs the hole deeper.`,
+        );
     }
 
     // R2 — Velocity (rolling 24h, includes the just-inserted txn once spend context loaded it)
@@ -122,7 +138,15 @@ export function evaluateRules(ctx: SolonEvalContext): SolonRuleResult | null {
     const top = priority.find(r => tripped.includes(r))!;
     const summaryReason = reasons[tripped.indexOf(top)];
 
-    return { tripped, reasons, summaryReason };
+    // Severity of the top rule, using the same scales as the pre-check engine
+    // so the dashboard flag card colors agree with the pre-purchase modal.
+    const severity: SolonSeverity =
+        top === 'amount' ? severityForAmountRatio(purchaseFractionOfSafe(ctx.amount, ctx.safeToSpendToday))
+        : top === 'velocity' ? severityForVelocity(ctx.weekCategoryTxnCount)
+        : top === 'category_overrun' ? 'warn'
+        : 'caution'; // late_night
+
+    return { tripped, reasons, summaryReason, topRule: top, severity };
 }
 
 // ── Live evaluator (DB-backed, the entrypoint trigger sites call) ───────────
@@ -140,7 +164,7 @@ export async function evaluateTransactionForSolon(transactionId: string): Promis
         // 1. Fetch the txn. Bail if already flagged or non-outflow.
         const { data: txn, error: txnErr } = await supabase
             .from('transactions')
-            .select('id, user_id, amount, merchant, category, created_at, solon_status')
+            .select('id, user_id, amount, merchant, category, created_at, solon_status, currency_code, bank_account_id')
             .eq('id', transactionId)
             .single();
         if (txnErr || !txn) return;
@@ -155,15 +179,24 @@ export async function evaluateTransactionForSolon(transactionId: string): Promis
         const spendCtx = await loadSolonSpendContext(userId);
         if (!spendCtx) return;
 
+        // A foreign-currency linked-account txn can't be compared against a
+        // home-currency safe-to-spend or category totals (a €50 charge is NOT
+        // £50) — skip evaluation entirely rather than flag on garbage math.
+        if (isForeignLinkedTxn(txn, spendCtx.homeCurrency)) return;
+
         const { data: recentTxnsRaw } = await supabase
             .from('transactions')
-            .select('amount, category, created_at')
+            .select('amount, category, created_at, currency_code, bank_account_id')
             .eq('user_id', userId)
             .lt('amount', 0)
             .gte('created_at', new Date(Date.now() - RULE_OVERRUN_HISTORY_MONTHS * 31 * 24 * 60 * 60 * 1000).toISOString())
             .order('created_at', { ascending: false });
 
-        const recentTxns = recentTxnsRaw ?? [];
+        // Same exclusion for the R3 aggregates — month totals and historical
+        // averages must be single-currency to be comparable.
+        const recentTxns = (recentTxnsRaw ?? []).filter(
+            t => !isForeignLinkedTxn(t, spendCtx.homeCurrency),
+        );
 
         const safeToSpendToday = spendCtx.safeToSpendToday;
         const weekCategoryTxnCount = countSameCategoryOutflowsIn24hWindow(
@@ -229,12 +262,38 @@ export async function evaluateTransactionForSolon(transactionId: string): Promis
             return;
         }
 
-        // 5. Fire the push notification (best-effort — caller does not block).
+        // 5. Mirror the flag into solon_flags — the ONLY table the dashboard
+        // SolonFlagsCard reads. RLS: solon_flags_insert_own (auth.uid() =
+        // user_id) allows this client-side. One row per txn (top rule only) so
+        // a single purchase can't spam the card. The partial unique index
+        // (user_id, transaction_id, rule_code WHERE active) makes a re-run a
+        // 23505, which we swallow — the transactions.solon_status guard above
+        // already makes re-entry unlikely.
+        const { error: flagInsErr } = await supabase.from('solon_flags').insert({
+            user_id: userId,
+            transaction_id: transactionId,
+            rule_code: result.topRule,
+            severity: result.severity,
+            reason: result.summaryReason,
+            status: 'active',
+            metadata: {
+                tripped: result.tripped,
+                safe_to_spend_ref: safeToSpendToday,
+                amount: absAmount,
+                category,
+            },
+        });
+        if (flagInsErr && flagInsErr.code !== '23505') {
+            console.warn('[solon-write-failed] solon_flags insert', flagInsErr.message);
+        }
+
+        // 6. Fire the push notification (best-effort — caller does not block).
         await scheduleSolonFlagNotification({
             transactionId,
             merchant: ctx.merchant,
             amount: absAmount,
             reason: result.summaryReason,
+            currencyCode: spendCtx.homeCurrency,
         });
     } catch (err: unknown) {
         // Solon must never break the underlying transaction flow.

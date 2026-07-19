@@ -52,7 +52,10 @@ export function isSinglePurchaseOverSafeFraction(
     safeToSpendToday: number,
     fraction: number = RULE_AMOUNT_FRACTION,
 ): boolean {
-    if (safeToSpendToday <= 0 || purchaseAmount <= 0) return false;
+    if (purchaseAmount <= 0) return false;
+    // Already at/past today's budget: ANY further spend is >100% of what's
+    // left — the highest-risk moment, not a reason to disable the rule.
+    if (safeToSpendToday <= 0) return true;
     return purchaseAmount > safeToSpendToday * fraction;
 }
 
@@ -64,13 +67,13 @@ export function purchaseFractionOfSafe(
     return purchaseAmount / safeToSpendToday;
 }
 
-function severityForAmountRatio(ratio: number): SolonSeverity {
+export function severityForAmountRatio(ratio: number): SolonSeverity {
     if (ratio >= 0.6) return 'critical';
     if (ratio >= 0.45) return 'warn';
     return 'caution';
 }
 
-function severityForVelocity(countWithPending: number): SolonSeverity {
+export function severityForVelocity(countWithPending: number): SolonSeverity {
     if (countWithPending >= 5) return 'critical';
     if (countWithPending >= 4) return 'warn';
     return 'caution';
@@ -123,7 +126,9 @@ export function evaluatePreSpendRules(
     }
 
     const amountReason = amountTrips
-        ? `That is ${Math.round(amountRatio * 100)}% of what you can safely spend today — big for one tap.`
+        ? (Number.isFinite(amountRatio)
+            ? `That is ${Math.round(amountRatio * 100)}% of what you can safely spend today — big for one tap.`
+            : `You're already past what you can safely spend today — this digs the hole deeper.`)
         : '';
     const velocityReason = velocityTrips
         ? `This would be your ${ordinal(velocityCountWithPending)} ${cat.toLowerCase()} spend in 24 hours.`
@@ -185,7 +190,9 @@ export function evaluateReactiveTxn(input: ReactiveTxnInput): ReactiveRuleHit[] 
         hits.push({
             ruleCode: 'amount_vs_safe',
             severity: severityForAmountRatio(r),
-            reason: `This one purchase is ${Math.round(r * 100)}% of your safe-to-spend for that day — worth naming why it matters before you move on.`,
+            reason: Number.isFinite(r)
+                ? `This one purchase is ${Math.round(r * 100)}% of your safe-to-spend for that day — worth naming why it matters before you move on.`
+                : `This landed after your safe-to-spend for that day was already gone — worth naming why it mattered.`,
         });
     }
 
