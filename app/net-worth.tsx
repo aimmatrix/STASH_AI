@@ -61,6 +61,9 @@ interface NetWorthResponse {
     };
     breakdown: { liquid: NetWorthBreakdownLiquid[]; debt: NetWorthBreakdownDebt[] };
     historyAvailable: boolean;
+    /** See hooks/useNetWorth.ts — false means the totals are an unconverted
+     *  cross-currency sum. Undefined on the pre-FX deployment. */
+    fx_converted?: boolean;
 }
 
 type NetWorthWindow = '30d' | '90d' | '365d';
@@ -214,6 +217,9 @@ export default function NetWorthScreen() {
     }, [fetchNetWorth, viewerIsPro]);
 
     const currency = data?.currency ?? 'GBP';
+    // Explicit `false` only: `undefined` means the deployed function predates
+    // the FX build and carries no such claim, so we must not cry wolf.
+    const fxUnconverted = data?.fx_converted === false;
 
     const historyPoints = useMemo(() => data?.history ?? [], [data?.history]);
     const netSeries = useMemo(() => historyPoints.map(h => h.netWorthMinor), [historyPoints]);
@@ -339,6 +345,7 @@ export default function NetWorthScreen() {
                     <View style={styles.card}>
                         <Text style={styles.heroEyebrow}>Net Worth</Text>
                         <Text style={[styles.heroBig, { color: heroTone }]}>
+                            {fxUnconverted ? '≈ ' : ''}
                             {formatBalance(data.netWorthMinor, currency)}
                         </Text>
                         <Text style={styles.heroSub}>
@@ -347,6 +354,17 @@ export default function NetWorthScreen() {
                             <Text style={styles.heroSubDebt}>{formatBalance(data.debtMinor, currency)}</Text>
                             <Text style={styles.heroSubMuted}> debt</Text>
                         </Text>
+                        {/* Only an explicit `false` is a warning — the pre-FX
+                            deployment omits the field entirely and its totals
+                            are fine for the single-currency majority. */}
+                        {fxUnconverted ? (
+                            <Text style={styles.fxWarn}>
+                                Exchange rates are unavailable right now, so accounts held in
+                                different currencies have been added together without converting.
+                                Treat this total as approximate — the per-account amounts below
+                                are exact.
+                            </Text>
+                        ) : null}
                     </View>
 
                     {/* Change chips */}
@@ -546,6 +564,12 @@ const styles = StyleSheet.create({
     heroSub: { fontSize: 15, fontWeight: '600', color: COLORS.text },
     heroSubMuted: { color: COLORS.textMuted, fontWeight: '500' },
     heroSubDebt: { color: COLORS.textMuted, fontWeight: '600' },
+    fxWarn: {
+        color: COLORS.amber,
+        fontSize: 12,
+        lineHeight: 17,
+        marginTop: 10,
+    },
     chipScroll: { flexDirection: 'row', gap: 10, paddingBottom: 12, paddingHorizontal: 2 },
     changeChip: {
         borderRadius: 12,

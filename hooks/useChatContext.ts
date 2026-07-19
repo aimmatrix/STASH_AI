@@ -8,6 +8,7 @@ import type { NetWorthResponse } from './useNetWorth';
 import { getPayCycle } from '../utils/payCycle';
 import { deriveLiquidCash, deriveSafeToSpend } from '../lib/safeToSpend';
 import { manualWalletFromProfile } from '../lib/wallet';
+import { formatBalance } from '../lib/banking/trueLayer';
 import { hasIncomeEstimate, isIrregularFrequency } from '../utils/paydayLogic';
 
 /**
@@ -147,6 +148,17 @@ interface ChatContext {
     netWorthDebtMinor: number | null;
     netWorthChange30dMinor: number | null;
     netWorthChange30dPct: number | null;
+    /**
+     * The currency the net-worth minor amounts are actually denominated in,
+     * straight off the edge function. This is NOT necessarily the profile
+     * currency: the function labels the total with the profile currency only
+     * when it managed to FX-convert, and otherwise falls back to the most
+     * common bank-account currency. Formatting these amounts with the profile
+     * symbol (as this block used to) prints a GBP sign on a EUR number.
+     */
+    netWorthCurrency: string | null;
+    /** false => totals are an unconverted cross-currency sum; see NetWorthResponse. */
+    netWorthFxConverted: boolean | null;
 }
 
 export function useChatContext(): ChatContext {
@@ -181,6 +193,8 @@ export function useChatContext(): ChatContext {
     const [netWorthDebtMinor, setNetWorthDebtMinor] = useState<number | null>(null);
     const [netWorthChange30dMinor, setNetWorthChange30dMinor] = useState<number | null>(null);
     const [netWorthChange30dPct, setNetWorthChange30dPct] = useState<number | null>(null);
+    const [netWorthCurrency, setNetWorthCurrency] = useState<string | null>(null);
+    const [netWorthFxConverted, setNetWorthFxConverted] = useState<boolean | null>(null);
 
     useEffect(() => {
         async function fetchContext() {
@@ -448,6 +462,8 @@ export function useChatContext(): ChatContext {
                     setNetWorthDebtMinor(netWorth.debtMinor);
                     setNetWorthChange30dMinor(netWorth.change.change30d?.deltaMinor ?? null);
                     setNetWorthChange30dPct(netWorth.change.change30d?.deltaPct ?? null);
+                    setNetWorthCurrency(netWorth.currency ?? null);
+                    setNetWorthFxConverted(netWorth.fx_converted ?? null);
                 }
 
             } catch (error) {
@@ -491,6 +507,8 @@ export function useChatContext(): ChatContext {
         netWorthDebtMinor,
         netWorthChange30dMinor,
         netWorthChange30dPct,
+        netWorthCurrency,
+        netWorthFxConverted,
     };
 }
 
@@ -501,6 +519,7 @@ export function buildSystemPrompt(context: ChatContext): string {
         goals,
         region,
         currencySymbol,
+        currencyCode,
         monthlyIncome,
         totalSpentThisMonth,
         isIrregularIncome,
@@ -524,6 +543,8 @@ export function buildSystemPrompt(context: ChatContext): string {
         netWorthDebtMinor,
         netWorthChange30dMinor,
         netWorthChange30dPct,
+        netWorthCurrency,
+        netWorthFxConverted,
     } = context;
 
     const potsString = pots.length > 0
@@ -613,14 +634,33 @@ CASHFLOW:
     // net worth" framing here. Direction-of-travel (change_30d) is the
     // emotional hook: positive = reinforce, negative = diagnose with the
     // CREDIT CARDS block above.
-    const netWorthSummary = netWorthMinor != null
-        ? `Net Worth: ${currencySymbol}${(netWorthMinor / 100).toFixed(2)} (liquid ${currencySymbol}${((netWorthLiquidMinor ?? 0) / 100).toFixed(2)} − debt ${currencySymbol}${((netWorthDebtMinor ?? 0) / 100).toFixed(2)})${netWorthChange30dMinor != null ? `, 30d change ${netWorthChange30dMinor >= 0 ? '+' : ''}${currencySymbol}${(netWorthChange30dMinor / 100).toFixed(2)}${netWorthChange30dPct != null ? ` (${netWorthChange30dPct >= 0 ? '+' : ''}${netWorthChange30dPct.toFixed(1)}%)` : ''}` : ''}`
-        : 'Net Worth: not available yet';
+    // Format with the currency the SERVER denominated these amounts in, not
+    // the profile symbol, and via formatBalance so the minor-unit divisor
+    // follows ISO 4217 (a hardcoded /100 is wrong for OMR's 3dp baisa).
+    const netWorthCcy = netWorthCurrency || currencyCode;
+    const nw = (minor: number) => formatBalance(minor, netWorthCcy);
+    // Flag a server/profile currency disagreement so Atlas names the currency
+    // out loud instead of letting the user assume it's their usual one.
+    const netWorthCcyNote = netWorthCurrency && netWorthCurrency !== currencyCode
+        ? ` [denominated in ${netWorthCurrency}, NOT the user's display currency ${currencyCode}]`
+        : '';
+
+    const netWorthSummary = netWorthMinor == null
+        ? 'Net Worth: not available yet'
+        // An explicit false means the server added balances across DIFFERENT
+        // currencies with no conversion. The figure is a meaningless mixed-unit
+        // sum, so we withhold it entirely rather than hand Atlas a number it is
+        // instructed below to state as fact.
+        : netWorthFxConverted === false
+            ? 'Net Worth: not reliably available — this user holds accounts in more than one currency and live exchange rates could not be fetched, so no single net-worth figure can be computed right now.'
+            : `Net Worth: ${nw(netWorthMinor)} (liquid ${nw(netWorthLiquidMinor ?? 0)} − debt ${nw(netWorthDebtMinor ?? 0)})${netWorthCcyNote}${netWorthChange30dMinor != null ? `, 30d change ${netWorthChange30dMinor >= 0 ? '+' : ''}${nw(netWorthChange30dMinor)}${netWorthChange30dPct != null ? ` (${netWorthChange30dPct >= 0 ? '+' : ''}${netWorthChange30dPct.toFixed(1)}%)` : ''}` : ''}`;
 
     const netWorthRules = `
 NET WORTH:
 - When the user asks "how am I doing financially" / "how rich am I" / "what's my net worth" / "what am I worth", GROUND the answer in net_worth above. Do not guess and do not invent a number.
 - If net_worth is "not available yet", say so honestly — explain we need linked accounts (or a fresh sync) before we can compute it. Never fabricate a value.
+- If net_worth says it is "not reliably available" because of multiple currencies and missing exchange rates, say exactly that and offer to break it down per account instead. NEVER add the balances together yourself and NEVER quote a combined figure — amounts in different currencies are not addable.
+- If the net worth line carries a "[denominated in X, NOT the user's display currency Y]" note, always state the currency explicitly when quoting the figure, and do not silently re-label it as Y.
 - When change_30d is positive, positively reinforce the progress — name the delta and the % so the user feels the win. Keep it brief; don't lecture.
 - When change_30d is negative, surface the most likely drivers by combining this block with the CREDIT CARDS context above. If credit-card debt has grown, call that out as the probable cause. If liquid is shrinking faster than debt, the issue is spending — pair with the CASHFLOW top_growing_category for a sharper diagnosis.
 - Treat net worth as a long-horizon signal; do NOT alarm the user on a single bad 7-day delta. A 30-day decline >10% is significant enough to surface proactively (urgent_action_needed will already flag it).`;

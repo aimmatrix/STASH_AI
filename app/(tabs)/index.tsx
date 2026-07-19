@@ -214,6 +214,9 @@ interface NetWorthResponse {
     debt: NetWorthBreakdownDebt[];
   };
   historyAvailable: boolean;
+  /** See hooks/useNetWorth.ts — false means the totals are an unconverted
+   *  cross-currency sum. Undefined on the pre-FX deployment. */
+  fx_converted?: boolean;
 }
 
 interface NetWorthCacheEntry {
@@ -2788,6 +2791,9 @@ function NetWorthTile(props: {
 }) {
   const { response, onPress } = props;
   const change30d = response.change.change30d;
+  // Explicit `false` only — `undefined` means the deployed function predates
+  // the FX build and makes no claim either way.
+  const fxUnconverted = response.fx_converted === false;
   const isPositiveNetWorth = response.netWorthMinor >= 0;
   const isPositiveChange = (change30d?.deltaMinor ?? 0) >= 0;
   const netWorthColor = isPositiveNetWorth ? '#10B981' : '#EF4444';
@@ -2811,11 +2817,16 @@ function NetWorthTile(props: {
       </View>
 
       <Text style={[styles.netWorthAmount, { color: netWorthColor }]}>
+        {fxUnconverted ? '≈ ' : ''}
         {formatBalance(response.netWorthMinor, response.currency)}
       </Text>
       <Text style={styles.netWorthSubtitle}>
         {formatBalance(response.liquidMinor, response.currency)} cash  -  {formatBalance(response.debtMinor, response.currency)} debt
       </Text>
+
+      {fxUnconverted ? (
+        <Text style={styles.netWorthFxWarn}>Approximate — rates unavailable</Text>
+      ) : null}
 
       {change30d ? (
         <Text style={[styles.netWorthChange, { color: changeColor }]}>
@@ -3141,6 +3152,15 @@ const styles = StyleSheet.create({
     lineHeight: 20,
     fontFamily: 'Inter_400Regular',
     marginBottom: 18,
+  },
+  netWorthFxWarn: {
+    color: '#F59E0B',
+    fontSize: 12,
+    fontFamily: 'Inter_400Regular',
+    // Pulls up under netWorthSubtitle's 18px gap so the caption reads as part
+    // of the amount block rather than floating above the 30d change line.
+    marginTop: -8,
+    marginBottom: 10,
   },
   netWorthChange: {
     fontSize: 14,

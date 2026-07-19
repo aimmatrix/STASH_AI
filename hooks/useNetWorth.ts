@@ -90,6 +90,20 @@ export interface NetWorthResponse {
         debt: NetWorthBreakdownDebt[];
     };
     historyAvailable: boolean;
+    /**
+     * false => the server could NOT fetch live FX rates, so netWorthMinor /
+     * liquidMinor / debtMinor / history are a raw sum across accounts held in
+     * DIFFERENT currencies, labelled with whichever currency is most common.
+     * The number is meaningless as a single figure. true => everything is
+     * converted into the profile currency and safe to display.
+     *
+     * Undefined on responses from the pre-FX deployment of the `net-worth`
+     * function (live v9 at time of writing), so consumers must treat
+     * `undefined` as "unknown, assume fine" and only special-case an explicit
+     * `false`. Once the FX build is deployed everywhere this can become
+     * required.
+     */
+    fx_converted?: boolean;
 }
 
 export interface UseNetWorthResult {
