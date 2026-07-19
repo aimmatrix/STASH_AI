@@ -77,3 +77,13 @@ entrypoint = "./functions/revenuecat-webhook/index.ts"
 enabled = true
 verify_jwt = false
 entrypoint = "./functions/sync-entitlement/index.ts"
+
+# Self-authenticates via requireProUser (_shared/auth.ts) and handles its own
+# OPTIONS/CORS, so verify_jwt is off at the gateway — as the comment above
+# already claimed. It was deployed that way but never declared here, so a plain
+# `supabase functions deploy net-worth` would have silently flipped it to the
+# default `true`. Declared 2026-07-19 alongside the FX redeploy.
+[functions.net-worth]
+enabled = true
+verify_jwt = false
+entrypoint = "./functions/net-worth/index.ts"
