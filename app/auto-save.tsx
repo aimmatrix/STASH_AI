@@ -4,10 +4,11 @@
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { Stack } from 'expo-router';
 import { ArrowLeft, Lock } from 'lucide-react-native';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
     ActivityIndicator,
     Alert,
+    KeyboardAvoidingView,
     Modal,
     Platform,
     SafeAreaView,
@@ -36,7 +37,7 @@ import {
     type PaydaySweepRule,
 } from '../lib/autoSaveRules';
 import { lockPot, unlockPot, isPotLocked } from '../lib/potLock';
-import { ROUND_TO_OPTIONS, DEFAULT_ROUND_TO } from '../lib/roundup';
+import { DEFAULT_ROUND_TO, getDefaultRoundTo, getRoundToOptions, sanitizeRoundTo } from '../lib/roundup';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -51,7 +52,7 @@ interface Pot {
 
 export default function AutoSaveScreen() {
     const { user } = useAuth();
-    const { currencySymbol } = useCurrency();
+    const { currencySymbol, currencyCode } = useCurrency();
 
     // ── Pots (reuse the pattern from spending.tsx) ────────────────────────────
     const [pots, setPots] = useState<Pot[]>([]);
@@ -84,9 +85,23 @@ export default function AutoSaveScreen() {
     const [roundupPotId, setRoundupPotId] = useState<string | null>(null);
     const [roundupLoading, setRoundupLoading] = useState(true);
 
+    // roundToOptions is currency-aware (e.g. NGN → [100, 200, 500, 1000] instead
+    // of the GBP-tier [0.5, 1, 2, 5]) so an NGN user isn't offered a meaningless
+    // "round up to nearest ₦1" chip.
+    const roundToOptions = getRoundToOptions(currencyCode);
+
+    // hasExistingRuleRef: true once getRoundupRule() resolves with a persisted
+    // rule — the currency-aware default effect below must never clobber a
+    // user's saved value. roundTouchedRef: true once the user has explicitly
+    // picked a preset or custom step this session — same guard for the case
+    // where there's no persisted rule yet but the user has already chosen.
+    const hasExistingRuleRef = useRef(false);
+    const roundTouchedRef = useRef(false);
+
     useEffect(() => {
         getRoundupRule().then((r) => {
             if (r) {
+                hasExistingRuleRef.current = true;
                 setRoundupEnabled(r.enabled);
                 setRoundTo(r.roundTo);
                 setMinExpense(r.minExpense > 0 ? String(r.minExpense) : '0');
@@ -94,6 +109,44 @@ export default function AutoSaveScreen() {
             }
         }).catch(() => {}).finally(() => setRoundupLoading(false));
     }, []);
+
+    // Apply the currency-aware default once the rule fetch has settled, but
+    // only while there's no persisted rule and the user hasn't touched the
+    // selector yet. currencyCode is a dependency because CurrencyContext
+    // resolves it asynchronously after mount (it starts at the 'GBP'
+    // placeholder while its own profile fetch is in flight), so this must
+    // re-run when the real currency arrives, not just once on load.
+    useEffect(() => {
+        if (roundupLoading) return;
+        if (hasExistingRuleRef.current) return;
+        if (roundTouchedRef.current) return;
+        setRoundTo(getDefaultRoundTo(currencyCode));
+    }, [currencyCode, roundupLoading]);
+
+    // ── Custom round-up amount modal ─────────────────────────────────────────
+    const [customModalVisible, setCustomModalVisible] = useState(false);
+    const [customAmountInput, setCustomAmountInput] = useState('');
+
+    const openCustomRoundToModal = () => {
+        const isCustom = !roundToOptions.includes(roundTo);
+        setCustomAmountInput(isCustom ? String(roundTo) : '');
+        setCustomModalVisible(true);
+    };
+
+    const handleConfirmCustomRoundTo = () => {
+        const parsed = parseMoneyInput(customAmountInput);
+        const step = sanitizeRoundTo(parsed, currencyCode);
+        if (step == null) {
+            Alert.alert(
+                translateUiString('Invalid amount'),
+                translateUiString('Please enter a valid amount.'),
+            );
+            return;
+        }
+        roundTouchedRef.current = true;
+        setRoundTo(step);
+        setCustomModalVisible(false);
+    };
 
     // ── Payday sweep rule ─────────────────────────────────────────────────────
     const [sweepEnabled, setSweepEnabled] = useState(false);
@@ -343,11 +396,11 @@ export default function AutoSaveScreen() {
                                     {translateUiString('Round up to nearest')}
                                 </Text>
                                 <View style={styles.chipRow}>
-                                    {ROUND_TO_OPTIONS.map((opt) => (
+                                    {roundToOptions.map((opt) => (
                                         <Pressable
                                             key={opt}
                                             style={[styles.chip, roundTo === opt && styles.chipActive]}
-                                            onPress={() => setRoundTo(opt)}
+                                            onPress={() => { roundTouchedRef.current = true; setRoundTo(opt); }}
                                             accessibilityRole="button"
                                             accessibilityState={{ selected: roundTo === opt }}
                                         >
@@ -356,6 +409,22 @@ export default function AutoSaveScreen() {
                                             </Text>
                                         </Pressable>
                                     ))}
+                                    {(() => {
+                                        const isCustomActive = !roundToOptions.includes(roundTo);
+                                        return (
+                                            <Pressable
+                                                key="custom"
+                                                style={[styles.chip, isCustomActive && styles.chipActive]}
+                                                onPress={openCustomRoundToModal}
+                                                accessibilityRole="button"
+                                                accessibilityState={{ selected: isCustomActive }}
+                                            >
+                                                <Text style={[styles.chipText, isCustomActive && styles.chipTextActive]}>
+                                                    {isCustomActive ? `${currencySymbol}${roundTo}` : translateUiString('Custom')}
+                                                </Text>
+                                            </Pressable>
+                                        );
+                                    })()}
                                 </View>
 
                                 {/* Min expense */}
@@ -589,6 +658,54 @@ export default function AutoSaveScreen() {
                     </View>
                 </View>
             </Modal>
+
+            {/* Custom round-up amount */}
+            <Modal
+                visible={customModalVisible}
+                transparent
+                animationType="fade"
+                onRequestClose={() => setCustomModalVisible(false)}
+            >
+                <KeyboardAvoidingView
+                    style={styles.mathBackdrop}
+                    behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+                >
+                    <View style={styles.mathCard}>
+                        <Text style={styles.customModalTitle}>{translateUiString('Custom round-up amount')}</Text>
+                        <View style={styles.inputWrapper}>
+                            <Text style={styles.currencyPrefix}>{currencySymbol}</Text>
+                            <TextInput
+                                style={styles.amountInput}
+                                value={customAmountInput}
+                                onChangeText={setCustomAmountInput}
+                                placeholder="500"
+                                placeholderTextColor="#555555"
+                                keyboardType="decimal-pad"
+                                autoFocus
+                            />
+                        </View>
+                        <Text style={styles.hint}>
+                            {translateUiString('Round each expense up to the nearest multiple you choose.')}
+                        </Text>
+                        <View style={styles.customModalActions}>
+                            <Pressable
+                                onPress={() => setCustomModalVisible(false)}
+                                style={styles.customModalCancelBtn}
+                                accessibilityRole="button"
+                            >
+                                <Text style={styles.mathCancelText}>{translateUiString('Cancel')}</Text>
+                            </Pressable>
+                            <Pressable
+                                onPress={handleConfirmCustomRoundTo}
+                                style={styles.customModalSetBtn}
+                                accessibilityRole="button"
+                            >
+                                <Text style={styles.customModalSetText}>{translateUiString('Set')}</Text>
+                            </Pressable>
+                        </View>
+                    </View>
+                </KeyboardAvoidingView>
+            </Modal>
         </SafeAreaView>
     );
 }
@@ -621,6 +738,60 @@ const styles = StyleSheet.create({
         color: '#FFFFFF',
         fontWeight: '600',
         fontFamily: 'Inter_600SemiBold',
+    },
+    customModalTitle: {
+        fontSize: 17,
+        fontWeight: '700',
+        color: '#FFFFFF',
+        fontFamily: 'Inter_700Bold',
+    },
+    inputWrapper: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        backgroundColor: '#111827',
+        borderRadius: 10,
+        borderWidth: 1,
+        borderColor: '#374151',
+        paddingHorizontal: 14,
+    },
+    currencyPrefix: {
+        fontSize: 15,
+        color: '#9CA3AF',
+        fontFamily: 'Inter_600SemiBold',
+        marginRight: 4,
+    },
+    amountInput: {
+        flex: 1,
+        paddingVertical: 12,
+        fontSize: 15,
+        color: '#FFFFFF',
+    },
+    customModalActions: {
+        flexDirection: 'row',
+        gap: 10,
+    },
+    customModalCancelBtn: {
+        flex: 1,
+        paddingVertical: 14,
+        borderRadius: 10,
+        borderWidth: 1,
+        borderColor: '#333333',
+        alignItems: 'center',
+        marginTop: 4,
+    },
+    customModalSetBtn: {
+        flex: 1,
+        paddingVertical: 14,
+        borderRadius: 10,
+        backgroundColor: '#10B981',
+        alignItems: 'center',
+        marginTop: 4,
+    },
+    customModalSetText: {
+        fontSize: 16,
+        color: '#000000',
+        fontWeight: '700',
+        fontFamily: 'Inter_700Bold',
     },
     safe: {
         flex: 1,

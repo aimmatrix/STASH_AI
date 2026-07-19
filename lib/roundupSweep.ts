@@ -10,6 +10,7 @@
 // is called from all surfaces, so behaviour is identical everywhere.
 
 import { DeviceEventEmitter } from 'react-native';
+import { roundMoney } from '../constants/Currencies';
 import { FEATURE_FLAGS } from '../constants/featureFlags';
 import { Analytics } from './analytics';
 import { getRoundupRule } from './autoSaveRules';
@@ -32,6 +33,23 @@ export interface SweepOutcome {
     swept: number;
     potId: string;
     potName: string;
+}
+
+// The user's home currency drives the minor-unit precision of the roundup
+// remainder (only OMR's 3dp differs from the 2dp default today). Best-effort:
+// any failure falls back to GBP's 2dp, which was the previous hardcoded
+// behavior for every currency.
+async function fetchCurrencyCode(userId: string): Promise<string> {
+    try {
+        const { data } = await supabase
+            .from('profiles')
+            .select('currency_code')
+            .eq('id', userId)
+            .maybeSingle();
+        return (data?.currency_code as string | undefined) || 'GBP';
+    } catch {
+        return 'GBP';
+    }
 }
 
 async function fetchPotName(potId: string): Promise<string> {
@@ -82,7 +100,8 @@ export async function maybeSweepRoundup(
         const rule = await getRoundupRule();
         if (!rule?.enabled || !rule.destinationPotId) return null;
 
-        const { roundup } = computeRoundup(expenseAmount, rule.roundTo, rule.minExpense);
+        const currency = await fetchCurrencyCode(userId);
+        const { roundup } = computeRoundup(expenseAmount, rule.roundTo, rule.minExpense, currency);
         if (roundup <= 0) return null;
 
         return await sweep(userId, roundup, rule.destinationPotId);
@@ -107,14 +126,15 @@ export async function maybeSweepRoundupBatch(
         const rule = await getRoundupRule();
         if (!rule?.enabled || !rule.destinationPotId) return null;
 
+        const currency = await fetchCurrencyCode(userId);
         let total = 0;
         for (const e of expenses) {
             if (!(e.amount > 0)) continue;
             if (INTERNAL_TRANSFER_CATEGORIES.has(e.category)) continue;
-            const { roundup } = computeRoundup(e.amount, rule.roundTo, rule.minExpense);
+            const { roundup } = computeRoundup(e.amount, rule.roundTo, rule.minExpense, currency);
             if (roundup > 0) total += roundup;
         }
-        total = Math.round(total * 100) / 100;
+        total = roundMoney(total, currency);
         if (total <= 0) return null;
 
         return await sweep(userId, total, rule.destinationPotId);

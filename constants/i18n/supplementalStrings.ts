@@ -1618,6 +1618,10 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Daily coach message limit reached. Upgrade to Pro for unlimited replies.": "تم الوصول إلى الحد اليومي لرسائل المدرب. قم بالترقية إلى Pro للحصول على ردود غير محدودة.",
     "Your coach did not have a reply. Try rephrasing.": "لم يكن لدى مدربك رد. حاول إعادة الصياغة.",
     "Your coach could not reply right now. Try again in a moment.": "تعذّر على مدربك الرد الآن. حاول مرة أخرى بعد قليل.",
+    // Auto-save & Round-ups — Custom round-up amount modal (app/auto-save.tsx)
+    "Custom round-up amount": "مبلغ تقريب مخصص",
+    "Round each expense up to the nearest multiple you choose.": "قرّب كل مصروف إلى أقرب مضاعف تختاره.",
+    "Set": "تعيين",
   },
   "de": {
     // Money Profile ring explainer sheet (lib/moneyMetricInsight.ts)
@@ -3234,6 +3238,10 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Daily coach message limit reached. Upgrade to Pro for unlimited replies.": "Tägliches Nachrichtenlimit für den Coach erreicht. Upgrade auf Pro für unbegrenzte Antworten.",
     "Your coach did not have a reply. Try rephrasing.": "Dein Coach hatte keine Antwort. Versuche es mit anderen Worten.",
     "Your coach could not reply right now. Try again in a moment.": "Dein Coach konnte gerade nicht antworten. Versuche es gleich noch einmal.",
+    // Auto-save & Round-ups — Custom round-up amount modal (app/auto-save.tsx)
+    "Custom round-up amount": "Individueller Rundungsbetrag",
+    "Round each expense up to the nearest multiple you choose.": "Rundet jede Ausgabe auf das von dir gewählte Vielfache auf.",
+    "Set": "Festlegen",
   },
   "fr": {
     // Money Profile ring explainer sheet (lib/moneyMetricInsight.ts)
@@ -4851,6 +4859,10 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Daily coach message limit reached. Upgrade to Pro for unlimited replies.": "Limite quotidienne de messages du coach atteinte. Passez à Pro pour des réponses illimitées.",
     "Your coach did not have a reply. Try rephrasing.": "Votre coach n'a pas eu de réponse. Essayez de reformuler.",
     "Your coach could not reply right now. Try again in a moment.": "Votre coach n'a pas pu répondre pour le moment. Réessayez dans un instant.",
+    // Auto-save & Round-ups — Custom round-up amount modal (app/auto-save.tsx)
+    "Custom round-up amount": "Montant d'arrondi personnalisé",
+    "Round each expense up to the nearest multiple you choose.": "Arrondit chaque dépense au multiple de votre choix.",
+    "Set": "Définir",
   },
   "es": {
     // Money Profile ring explainer sheet (lib/moneyMetricInsight.ts)
@@ -6468,6 +6480,10 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Daily coach message limit reached. Upgrade to Pro for unlimited replies.": "Se alcanzó el límite diario de mensajes del coach. Mejora a Pro para respuestas ilimitadas.",
     "Your coach did not have a reply. Try rephrasing.": "Tu coach no tuvo respuesta. Intenta reformularlo.",
     "Your coach could not reply right now. Try again in a moment.": "Tu coach no pudo responder ahora mismo. Inténtalo de nuevo en un momento.",
+    // Auto-save & Round-ups — Custom round-up amount modal (app/auto-save.tsx)
+    "Custom round-up amount": "Importe de redondeo personalizado",
+    "Round each expense up to the nearest multiple you choose.": "Redondea cada gasto al múltiplo que elijas.",
+    "Set": "Establecer",
   },
   "it": {
     // Money Profile ring explainer sheet (lib/moneyMetricInsight.ts)
@@ -8084,6 +8100,10 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Daily coach message limit reached. Upgrade to Pro for unlimited replies.": "Limite giornaliero di messaggi del coach raggiunto. Passa a Pro per risposte illimitate.",
     "Your coach did not have a reply. Try rephrasing.": "Il tuo coach non ha avuto una risposta. Prova a riformulare.",
     "Your coach could not reply right now. Try again in a moment.": "Il tuo coach non è riuscito a rispondere in questo momento. Riprova tra poco.",
+    // Auto-save & Round-ups — Custom round-up amount modal (app/auto-save.tsx)
+    "Custom round-up amount": "Importo di arrotondamento personalizzato",
+    "Round each expense up to the nearest multiple you choose.": "Arrotonda ogni spesa al multiplo che scegli.",
+    "Set": "Imposta",
   },
   "nl": {
     // Money Profile ring explainer sheet (lib/moneyMetricInsight.ts)
@@ -9701,6 +9721,10 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Daily coach message limit reached. Upgrade to Pro for unlimited replies.": "Dagelijkse berichtenlimiet van de coach bereikt. Upgrade naar Pro voor onbeperkte antwoorden.",
     "Your coach did not have a reply. Try rephrasing.": "Je coach had geen antwoord. Probeer het anders te formuleren.",
     "Your coach could not reply right now. Try again in a moment.": "Je coach kon nu niet antwoorden. Probeer het straks opnieuw.",
+    // Auto-save & Round-ups — Custom round-up amount modal (app/auto-save.tsx)
+    "Custom round-up amount": "Aangepast afrondingsbedrag",
+    "Round each expense up to the nearest multiple you choose.": "Rondt elke uitgave af naar het veelvoud dat jij kiest.",
+    "Set": "Instellen",
   },
   "tr": {
     // Money Profile ring explainer sheet (lib/moneyMetricInsight.ts)
@@ -11318,5 +11342,9 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Daily coach message limit reached. Upgrade to Pro for unlimited replies.": "Günlük koç mesaj limitine ulaşıldı. Sınırsız yanıt için Pro'ya yükselt.",
     "Your coach did not have a reply. Try rephrasing.": "Koçunun bir yanıtı olmadı. Farklı ifade etmeyi dene.",
     "Your coach could not reply right now. Try again in a moment.": "Koçun şu anda yanıt veremedi. Birazdan tekrar dene.",
+    // Auto-save & Round-ups — Custom round-up amount modal (app/auto-save.tsx)
+    "Custom round-up amount": "Özel yuvarlama tutarı",
+    "Round each expense up to the nearest multiple you choose.": "Her harcamayı seçtiğiniz katına yuvarlar.",
+    "Set": "Ayarla",
   }
 };
