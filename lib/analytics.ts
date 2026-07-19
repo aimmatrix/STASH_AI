@@ -307,6 +307,10 @@ export const Analytics = {
   // slug (hero, today, identity, pillars, drift, triggers, goals, baselines).
   moneyFormAtlasDeepDive: (props: { section: string }) =>
     track('money_form_atlas_deep_dive', props),
+  // Hero-ring explainer sheet on the Money Profile screen. `metric` is one of
+  // form | today | goals; has_score is false when the ring is still empty.
+  moneyFormMetricExplained: (props: { metric: string; has_score: boolean }) =>
+    track('money_form_metric_explained', props),
 
   // Smart Import
   smartImportStarted: (props?: { source?: string }) =>

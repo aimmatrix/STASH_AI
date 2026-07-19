@@ -1,13 +1,15 @@
 /**
  * __tests__/moneyPersonalityAtlasSeeds.test.ts
  *
- * app/money-personality.tsx's 8 "Ask Atlas" deep-dive cards each build a
+ * app/money-personality.tsx's "Ask Atlas" deep-dive cards each build a
  * seed question via fill(ATLAS_SEED[section], vars) before router.push-ing it
  * to /assistant/atlas — a leftover `{token}` would leak straight into the
  * user's first Atlas message. This suite exercises fill() + every ATLAS_SEED
- * template (including the hero/pillars ones, which are gated on a non-null
- * money_form_score and so are NOT reachable in the demo-account simulator
+ * template (including the pillars one, which is gated on a non-null
+ * money_form_score and so is NOT reachable in the demo-account simulator
  * verification for this feature) and asserts no `{...}` token survives.
+ * The hero rings' own seeds live in lib/moneyMetricInsight.ts and are covered
+ * by __tests__/moneyMetricInsight.test.ts.
  *
  * The screen pulls in expo-router, ProGate/ScoreRing, ProStatusContext,
  * financialPersonality, analytics (→ lib/posthog, which constructs a real
@@ -69,12 +71,8 @@ import { ATLAS_SEED, fill, pillarSeedToken } from '../app/money-personality';
 const TOKEN_RE = /\{[a-zA-Z]+\}/;
 
 describe('Ask Atlas seed templates fill to token-free strings', () => {
-    test('hero', () => {
-        const seed = fill(ATLAS_SEED.hero, { '{score}': '72', '{band}': 'Solid' });
-        expect(seed).not.toMatch(TOKEN_RE);
-        expect(seed).toContain('72');
-        expect(seed).toContain('Solid');
-    });
+    // (The hero ring's seed moved to lib/moneyMetricInsight.ts — covered by
+    // __tests__/moneyMetricInsight.test.ts.)
 
     test('today — allowance reference', () => {
         const seed = fill(ATLAS_SEED.todayAllowance, { '{spent}': '£12', '{allowance}': '£40' });

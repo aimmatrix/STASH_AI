@@ -19,6 +19,7 @@ import {
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { MoneyMetricSheet } from '../components/MoneyMetricSheet';
 import { Pressable } from '../components/Pressable';
 import { Text } from '../components/Text';
 import { ProGate } from '../components/ProGate';
@@ -53,6 +54,14 @@ import {
     type DayPulseStatus,
     type GoalsMomentum,
 } from '../lib/moneyFormPulse';
+import {
+    buildFormInsight,
+    buildGoalsInsight,
+    buildTodayInsight,
+    fillTemplate,
+    type MetricInsight,
+    type MoneyMetricKey,
+} from '../lib/moneyMetricInsight';
 
 const COLORS = {
     bg: '#111827',
@@ -113,8 +122,9 @@ const GOALS_SUMMARY_OTHER_CURRENCY_TEMPLATE = ' · +{n} in other currencies';
 // "Ask Atlas" deep-dive seed templates — English source, filled with real
 // numbers/labels via fill() before being sent to Atlas. Every template here
 // has a matching entry in constants/i18n/supplementalStrings.ts.
+// (The hero-ring seed moved to lib/moneyMetricInsight.ts when the rings gained
+// their explainer sheet — its "Analyse with Atlas" CTA seeds it from there.)
 export const ATLAS_SEED = {
-    hero: "My Money Form score is {score} out of 100 ({band}). Walk me through why it's there and the one habit change that would raise it fastest.",
     todayAllowance: "I've spent {spent} so far today against a daily allowance of {allowance}. How is my day going, and what should I watch for the rest of it?",
     todayGeneric: "I've spent {spent} so far today. Give me a quick read on my day and what to watch this evening.",
     identity: 'My money personality is {archetype}. What does that mean for how I should budget, save and spend?',
@@ -130,16 +140,12 @@ function money(cs: string, n: number): string {
 }
 
 // Fill a translateUiString template with live JS values — same token pattern
-// as components/AffordabilityCard.tsx's fill().
-// Exported (alongside ATLAS_SEED/pillarSeedToken below) purely so
+// as components/AffordabilityCard.tsx's fill(). Implementation lives in
+// lib/moneyMetricInsight.ts so the ring-explainer sheet shares one copy.
+// Re-exported (alongside ATLAS_SEED/pillarSeedToken below) purely so
 // __tests__/moneyPersonalityAtlasSeeds.test.ts can verify every seed template
 // fills to a token-free string without mounting the full screen.
-export function fill(template: string, vars: Record<string, string>): string {
-    return Object.entries(vars).reduce(
-        (acc, [k, v]) => acc.split(k).join(v),
-        translateUiString(template),
-    );
-}
+export const fill = fillTemplate;
 
 function driftMessageText(d: DriftEvent): string {
     return d.message ?? `Your ${d.category} is ${d.direction === 'up' ? 'above' : 'below'} your usual this month.`;
@@ -178,35 +184,28 @@ function AskAtlas({ section, seed }: { section: string; seed: string }) {
 }
 
 // One WHOOP-style hero stat: a ring sitting directly on the screen background
-// with an uppercase label + chevron underneath. Tapping it opens the same
-// Ask-Atlas deep dive as the matching section card; no seed → decorative only.
-function RingStat({ label, score, color, caption, seed, section }: {
+// with an uppercase label + chevron underneath. Tapping it opens the metric
+// explainer sheet (what it measures, what your number means, Ask Atlas) —
+// always tappable, since an empty ring is exactly when the explainer helps most.
+function RingStat({ label, score, color, caption, onPress }: {
     label: string;
     score: number | null;
     color?: string;
     caption?: string;
-    seed: string | null;
-    section: string;
+    onPress: () => void;
 }) {
-    const router = useRouter();
     return (
         <Pressable
-            style={({ pressed }) => [styles.ringStat, pressed && seed != null && { opacity: 0.85 }]}
-            disabled={seed == null}
-            onPress={() => {
-                if (seed == null) return;
-                Analytics.moneyFormAtlasDeepDive({ section });
-                router.push(`/assistant/atlas?ask=${encodeURIComponent(seed)}`);
-            }}
+            style={({ pressed }) => [styles.ringStat, pressed && { opacity: 0.85 }]}
+            onPress={onPress}
             accessibilityRole="button"
             // The accessible Pressable absorbs the inner ring's progressbar
             // value, so the score must live in this label for VoiceOver.
             accessibilityLabel={
                 score != null
-                    ? `${translateUiString(label)}, ${Math.round(score)} ${translateUiString(caption ?? 'of 100')}. ${translateUiString('Ask Atlas about this')}`
-                    : `${translateUiString(label)}. ${translateUiString('Ask Atlas about this')}`
+                    ? `${translateUiString(label)}, ${Math.round(score)} ${translateUiString(caption ?? 'of 100')}. ${translateUiString('See what this means')}`
+                    : `${translateUiString(label)}. ${translateUiString('See what this means')}`
             }
-            accessibilityState={{ disabled: seed == null }}
         >
             <ScoreRing
                 score={score}
@@ -245,6 +244,8 @@ export default function MoneyPersonalityScreen() {
     const [pulse, setPulse] = useState<DayPulse | null>(null);
     const [pulseAllowance, setPulseAllowance] = useState(0);
     const [goalsMomentum, setGoalsMomentum] = useState<GoalsMomentum | null>(null);
+    // Which hero ring's explainer sheet is open (null = closed).
+    const [openMetric, setOpenMetric] = useState<MoneyMetricKey | null>(null);
     const mounted = useRef(true);
     const viewedTracked = useRef(false);
     const scoreViewedTracked = useRef(false);
@@ -437,13 +438,8 @@ export default function MoneyPersonalityScreen() {
         formatMoney: (n: number) => money(cs, n),
     });
 
-    // Ask-Atlas seeds shared by the hero rings and the matching section cards.
-    const heroSeed = formScore != null
-        ? fill(ATLAS_SEED.hero, {
-            '{score}': String(Math.round(formScore)),
-            '{band}': formBand.label,
-        })
-        : null;
+    // Ask-Atlas seeds for the section cards' pills. (The hero rings seed their
+    // own question from the explainer sheet — see lib/moneyMetricInsight.ts.)
     const todaySeed = pulse
         ? (pulse.reference === 'allowance'
             ? fill(ATLAS_SEED.todayAllowance, {
@@ -459,6 +455,32 @@ export default function MoneyPersonalityScreen() {
             '{count}': String(goalsMomentum.activeCount),
         })
         : null;
+
+    // Explainer content for whichever hero ring is open. Built on demand so the
+    // copy always reflects the freshest pulse/momentum in state.
+    const metricInsights: Record<MoneyMetricKey, MetricInsight> = {
+        form: buildFormInsight({
+            score: formScore,
+            components: personality?.money_form_components ?? { savings: null, stability: null, control: null },
+            confidenceLabel,
+        }),
+        today: buildTodayInsight({
+            pulse,
+            currencySymbol: cs,
+            dailyAllowance: pulseAllowance,
+            typicalDaily: typicalDailyFromBaselines(baselines),
+        }),
+        goals: buildGoalsInsight({ momentum: goalsMomentum, currencySymbol: cs }),
+    };
+    const openInsight = openMetric ? metricInsights[openMetric] : null;
+
+    const openMetricSheet = (key: MoneyMetricKey) => {
+        setOpenMetric(key);
+        Analytics.moneyFormMetricExplained({
+            metric: key,
+            has_score: metricInsights[key].score != null,
+        });
+    };
 
     return (
         <SafeAreaView style={styles.container} edges={['top']}>
@@ -491,24 +513,21 @@ export default function MoneyPersonalityScreen() {
                                 label="Form"
                                 score={formScore}
                                 color={formScore != null ? formBand.color : undefined}
-                                seed={heroSeed}
-                                section="hero"
+                                onPress={() => openMetricSheet('form')}
                             />
                             <RingStat
                                 label="Today"
                                 score={pulse?.score ?? null}
                                 color={pulse && pulse.score != null ? TODAY_STATUS_META[pulse.status].color : undefined}
                                 caption="day score"
-                                seed={todaySeed}
-                                section="today"
+                                onPress={() => openMetricSheet('today')}
                             />
                             <RingStat
                                 label="Goals"
                                 score={goalsMomentum ? Math.round(goalsMomentum.pct * 100) : null}
                                 color={COLORS.emerald}
                                 caption="saved"
-                                seed={goalsSeed}
-                                section="goals"
+                                onPress={() => openMetricSheet('goals')}
                             />
                         </View>
 
@@ -844,6 +863,16 @@ export default function MoneyPersonalityScreen() {
 
                 <View style={{ height: 28 }} />
             </ScrollView>
+
+            <MoneyMetricSheet
+                insight={openInsight}
+                onClose={() => setOpenMetric(null)}
+                onAnalyse={(insight) => {
+                    setOpenMetric(null);
+                    Analytics.moneyFormAtlasDeepDive({ section: insight.key });
+                    router.push(`/assistant/atlas?ask=${encodeURIComponent(insight.atlasSeed)}`);
+                }}
+            />
         </SafeAreaView>
     );
 }
