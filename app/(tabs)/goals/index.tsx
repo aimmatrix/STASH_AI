@@ -4,11 +4,10 @@ import { useFocusEffect } from '@react-navigation/native';
 import { PENDING_INVITE_KEY } from '../../join-goal/[code]';
 import * as Haptics from 'expo-haptics';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { Plus, Share2, Star, Zap } from 'lucide-react-native';
-import { memo, useCallback, useEffect, useRef, useState } from 'react';
-import { SUPPORTED_CURRENCIES, type CurrencyCode } from '../../../constants/Currencies';
+import { Plus } from 'lucide-react-native';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { supabase } from '../../../lib/supabase';
-import { ActivityIndicator, Alert, FlatList, RefreshControl, StyleSheet, View } from 'react-native';
+import { Alert, FlatList, RefreshControl, StyleSheet, View } from 'react-native';
 import { Pressable } from '../../../components/Pressable';
 import { Text } from '../../../components/Text';
 // NOTE (bug-244): no nested GestureHandlerRootView — see app/(tabs)/index.tsx.
@@ -42,12 +41,17 @@ type GoalRowProps = {
     onCustomAdd: (goal: Goal) => void;
     onSetTopGoal: (goal: Goal) => void;
     onConvertToShared: (goal: Goal) => void;
+    onWithdraw: (goal: Goal) => void;
+    onStartNewGoal: () => void;
 };
 
 // Memoized goal card. Extracted so the goals FlatList virtualizes off-screen
 // cards and only re-renders the row whose data changed — previously this was a
 // .map() inside a ScrollView, so every card mounted up-front and all of them
 // re-rendered on each quickAddLoading / refetch tick.
+//
+// Everything the card shows now lives inside GoalProgressCard (design doc
+// "Goals Screen"); this row only binds handlers to the goal it owns.
 const GoalRow = memo(function GoalRow({
     goal,
     currencySymbol,
@@ -61,99 +65,31 @@ const GoalRow = memo(function GoalRow({
     onCustomAdd,
     onSetTopGoal,
     onConvertToShared,
+    onWithdraw,
+    onStartNewGoal,
 }: GoalRowProps) {
     return (
-        <View style={styles.goalItem}>
-            {goal.is_shared && (
-                <View style={styles.sharedBadge}>
-                    <Text style={styles.sharedBadgeText}>👥 Shared Goal</Text>
-                </View>
-            )}
-            <GoalProgressCard
-                goal={goal}
-                currencySymbol={currencySymbol}
-                currencyCode={currencyCode}
-                onPress={() => onPress(goal)}
-                accessibilityLabel={`${goal.name}. ${goal.is_shared ? translateUiString('Tap to view group') : translateUiString('Tap to view goal details')}`}
-            />
-
-            {subGoalCount > 0 ? (
-                <View style={styles.subGoalBadge}>
-                    <Text style={styles.subGoalBadgeText}>
-                        {subGoalCount} sub-goal{subGoalCount === 1 ? '' : 's'}
-                    </Text>
-                </View>
-            ) : null}
-
-            <View style={styles.quickAddRow}>
-                <Zap color="#10B981" size={14} />
-                <Text style={styles.quickAddLabel}>Quick Add:</Text>
-                {[10, 25, 50].map((amount) => {
-                    const goalSymbol = SUPPORTED_CURRENCIES[(goal.currency_code as CurrencyCode)]?.symbol ?? currencySymbol;
-                    return (
-                        <Pressable
-                            key={amount}
-                            style={[styles.quickAddBtn, loadingAmount === amount && styles.quickAddBtnLoading]}
-                            onPress={() => onQuickAdd(goal, amount)}
-                            disabled={anyLoading}
-                            accessible={true}
-                            accessibilityRole="button"
-                            accessibilityLabel={`${translateUiString('Quick add')} ${goalSymbol}${amount} ${translateUiString('to')} ${goal.name}`}
-                        >
-                            {loadingAmount === amount ? (
-                                <ActivityIndicator size="small" color="#000" />
-                            ) : (
-                                <Text style={styles.quickAddBtnText}>+{goalSymbol}{amount}</Text>
-                            )}
-                        </Pressable>
-                    );
-                })}
-                <Pressable
-                    style={styles.customAddBtn}
-                    onPress={() => onCustomAdd(goal)}
-                    accessible={true}
-                    accessibilityRole="button"
-                    accessibilityLabel={`${translateUiString('Add custom amount to')} ${goal.name}`}
-                >
-                    <Text style={styles.customAddBtnText}>Custom</Text>
-                </Pressable>
-            </View>
-
-            {isOwner && <View style={styles.goalActions}>
-                <Pressable
-                    style={[styles.actionBtn, goal.is_top_goal && styles.actionBtnActive]}
-                    onPress={() => onSetTopGoal(goal)}
-                    accessible={true}
-                    accessibilityRole="button"
-                    accessibilityLabel={goal.is_top_goal ? `${goal.name} is your top goal` : `Set ${goal.name} as top goal`}
-                >
-                    <Star
-                        color={goal.is_top_goal ? '#000' : '#10B981'}
-                        size={16}
-                        fill={goal.is_top_goal ? '#000' : 'transparent'}
-                    />
-                    <Text style={[styles.actionBtnText, goal.is_top_goal && styles.actionBtnTextActive]}>
-                        {goal.is_top_goal ? 'Top Goal' : 'Set as Top'}
-                    </Text>
-                </Pressable>
-                {!goal.is_shared && (
-                    <Pressable
-                        style={styles.actionBtn}
-                        onPress={() => onConvertToShared(goal)}
-                        accessible={true}
-                        accessibilityRole="button"
-                        accessibilityLabel={`${translateUiString('Convert')} ${goal.name} ${translateUiString('to a shared goal')}`}
-                    >
-                        <Share2 color="#10B981" size={16} />
-                        <Text style={styles.actionBtnText}>Make Shared</Text>
-                    </Pressable>
-                )}
-            </View>}
-        </View>
+        <GoalProgressCard
+            goal={goal}
+            currencySymbol={currencySymbol}
+            currencyCode={currencyCode}
+            subGoalCount={subGoalCount}
+            isOwner={isOwner}
+            loadingAmount={loadingAmount}
+            anyLoading={anyLoading}
+            onPress={() => onPress(goal)}
+            onQuickAdd={(amount) => onQuickAdd(goal, amount)}
+            onCustomAdd={() => onCustomAdd(goal)}
+            onSetTopGoal={() => onSetTopGoal(goal)}
+            onConvertToShared={() => onConvertToShared(goal)}
+            onWithdraw={() => onWithdraw(goal)}
+            onStartNewGoal={onStartNewGoal}
+            accessibilityLabel={`${goal.name}. ${goal.is_shared ? translateUiString('Tap to view group') : translateUiString('Tap to view goal details')}`}
+        />
     );
 });
 
-const GoalSeparator = () => <View style={{ height: 16 }} />;
+const GoalSeparator = () => <View style={{ height: 14 }} />;
 
 export default function GoalsScreen() {
     const { goals, loading, refreshing, currencySymbol, currencyCode, refetch, addSavings, setTopGoal, subGoalCounts } = useGoals();
@@ -251,7 +187,7 @@ export default function GoalsScreen() {
         return await addSavings(goalId, amount);
     };
 
-    const handleCreateGoal = async () => {
+    const handleCreateGoal = useCallback(async () => {
         if (!user?.id) return;
         const allowed = await canCreateGoal(user.id);
         if (!allowed) {
@@ -266,15 +202,19 @@ export default function GoalsScreen() {
             return;
         }
         router.push('/goals/new');
-    };
-
-    const handleFabPress = () => {
-        handleCreateGoal();
-    };
+    }, [user?.id, router]);
 
     const handleSetTopGoal = useCallback(async (goal: Goal) => {
         await setTopGoal(goal.id);
     }, [setTopGoal]);
+
+    // Withdrawing needs the goal's full contribution ledger, which only the
+    // detail screen loads — so the completed card's Withdraw button routes
+    // there with `withdraw=1` (the detail screen auto-opens its withdraw sheet
+    // on that param) rather than duplicating the fetch and money RPCs here.
+    const handleWithdraw = useCallback((goal: Goal) => {
+        router.push({ pathname: '/(tabs)/goals/[id]', params: { id: goal.id, withdraw: '1' } });
+    }, [router]);
 
     const handleConvertToShared = useCallback((goal: Goal) => {
         Alert.alert(
@@ -313,6 +253,20 @@ export default function GoalsScreen() {
 
     const soloGoals = goals.filter((g) => !g.is_shared);
     const sharedGoals = goals.filter((g) => g.is_shared);
+
+    // Design: the top goal always leads the list; everything else keeps the
+    // order useGoals returned (Array#sort is stable, so this is a pure hoist).
+    const orderedGoals = useMemo(
+        () => [...goals].sort((a, b) => Number(!!b.is_top_goal) - Number(!!a.is_top_goal)),
+        [goals]
+    );
+
+    // Drives the celebratory banner above the list. Uses the same
+    // saved >= target rule the completed card variant uses.
+    const fundedGoal = useMemo(
+        () => orderedGoals.find((g) => g.target_amount > 0 && g.current_amount >= g.target_amount) ?? null,
+        [orderedGoals]
+    );
     const shareNudge = useFeatureNudge(NUDGE_KEYS.shareGoalsWithFriends, {
         enabled: !loading && soloGoals.length > 0 && sharedGoals.length === 0,
         surface: 'goals_tab',
@@ -354,9 +308,11 @@ export default function GoalsScreen() {
                 onCustomAdd={handleCustomAdd}
                 onSetTopGoal={handleSetTopGoal}
                 onConvertToShared={handleConvertToShared}
+                onWithdraw={handleWithdraw}
+                onStartNewGoal={handleCreateGoal}
             />
         );
-    }, [currencySymbol, currencyCode, subGoalCounts, user?.id, quickAddLoading, handleGoalPress, handleCustomAdd, handleQuickAdd, handleSetTopGoal, handleConvertToShared]);
+    }, [currencySymbol, currencyCode, subGoalCounts, user?.id, quickAddLoading, handleGoalPress, handleCustomAdd, handleQuickAdd, handleSetTopGoal, handleConvertToShared, handleWithdraw, handleCreateGoal]);
 
     if (loading) {
         return <GoalsListSkeleton />;
@@ -366,7 +322,7 @@ export default function GoalsScreen() {
         <BottomSheetModalProvider>
             <View style={styles.container}>
                     <FlatList
-                        data={goals}
+                        data={orderedGoals}
                         keyExtractor={(g) => g.id}
                         renderItem={renderGoal}
                         style={styles.scrollView}
@@ -389,26 +345,40 @@ export default function GoalsScreen() {
                                 {/* Header */}
                                 <View style={styles.header}>
                                     <View style={styles.headerTop}>
-                                        <Text
-                                            style={styles.title}
-                                            numberOfLines={1}
-                                            adjustsFontSizeToFit
-                                            minimumFontScale={0.75}
-                                        >
-                                            {firstName ? `${firstName}'s Goals` : 'Your Goals'}
-                                        </Text>
+                                        <View style={styles.headerTitleBlock}>
+                                            <Text
+                                                style={styles.title}
+                                                numberOfLines={1}
+                                                adjustsFontSizeToFit
+                                                minimumFontScale={0.75}
+                                                translate={false}
+                                            >
+                                                {firstName ? `${firstName}'s goals` : translateUiString('Your goals')}
+                                            </Text>
+                                            <Text style={styles.subtitle}>Tap a goal to track or top up</Text>
+                                        </View>
                                         <Pressable
                                             onPress={() => joinGoalSheetRef.current?.open()}
-                                            style={styles.joinLink}
+                                            style={({ pressed }) => [styles.joinLink, pressed && styles.joinLinkPressed]}
                                             accessible={true}
                                             accessibilityRole="button"
                                             accessibilityLabel="Join a shared goal"
                                         >
-                                            <Text style={styles.joinLinkText}>Join a Goal</Text>
+                                            <Plus color="#34D399" size={15} strokeWidth={2.2} />
+                                            <Text style={styles.joinLinkText}>Join a goal</Text>
                                         </Pressable>
                                     </View>
-                                    <Text style={styles.subtitle}>Tap a goal to view details</Text>
                                 </View>
+
+                                {/* Celebratory banner — a goal has hit its target. */}
+                                {fundedGoal && (
+                                    <View style={styles.fundedBanner}>
+                                        <Text style={styles.fundedEmoji} translate={false}>🎉</Text>
+                                        <Text style={styles.fundedText} translate={false}>
+                                            {fundedGoal.name} {translateUiString('is fully funded!')}
+                                        </Text>
+                                    </View>
+                                )}
 
                                 {/* Save-with-friends nudge — shown once per user when they have a
                                     solo goal but no shared goals yet. */}
@@ -431,19 +401,31 @@ export default function GoalsScreen() {
                         }
                         ListEmptyComponent={
                             <View style={styles.emptyState}>
-                                <Text style={styles.emptyEmoji}>🎯</Text>
-                                <Text style={styles.emptyTitle}>No Goals Yet</Text>
+                                <View style={styles.emptyOrb}>
+                                    <Text style={styles.emptyEmoji} translate={false}>🎯</Text>
+                                </View>
+                                <Text style={styles.emptyTitle}>No goals yet</Text>
                                 <Text style={styles.emptySubtitle}>
-                                    Create your first savings goal to get started
+                                    Set your first savings goal and watch every top-up move the needle.
                                 </Text>
                                 <Pressable
-                                    style={styles.createButton}
+                                    style={({ pressed }) => [styles.createButton, pressed && styles.createButtonPressed]}
                                     onPress={handleCreateGoal}
                                     accessible={true}
                                     accessibilityRole="button"
                                     accessibilityLabel="Create a goal"
                                 >
-                                    <Text style={styles.createButtonText}>Create a Goal</Text>
+                                    <Plus color="#04140D" size={18} strokeWidth={2.4} />
+                                    <Text style={styles.createButtonText}>Create a goal</Text>
+                                </Pressable>
+                                <Pressable
+                                    style={({ pressed }) => [styles.emptyJoinButton, pressed && styles.emptyJoinButtonPressed]}
+                                    onPress={() => joinGoalSheetRef.current?.open()}
+                                    accessible={true}
+                                    accessibilityRole="button"
+                                    accessibilityLabel="Join a shared goal"
+                                >
+                                    <Text style={styles.emptyJoinButtonText}>Join a shared goal</Text>
                                 </Pressable>
                             </View>
                         }
@@ -451,13 +433,13 @@ export default function GoalsScreen() {
 
                     {/* FAB to add/join goal */}
                     <Pressable
-                        style={styles.fab}
-                        onPress={handleFabPress}
+                        style={({ pressed }) => [styles.fab, pressed && styles.fabPressed]}
+                        onPress={handleCreateGoal}
                         accessible={true}
                         accessibilityRole="button"
                         accessibilityLabel="Create a goal"
                     >
-                        <Plus color="#000000" size={28} strokeWidth={2.5} />
+                        <Plus color="#04140D" size={26} strokeWidth={2.6} />
                     </Pressable>
 
                     {/* Add Savings Bottom Sheet */}
@@ -491,214 +473,178 @@ export default function GoalsScreen() {
 const styles = StyleSheet.create({
     container: {
         flex: 1,
-        backgroundColor: '#111827',
+        backgroundColor: '#0B1219',
     },
     scrollView: {
         flex: 1,
     },
-    loadingContainer: {
-        flex: 1,
-        backgroundColor: '#111827',
-        alignItems: 'center',
-        justifyContent: 'center',
-    },
     content: {
-        padding: 20,
-        paddingBottom: 100,
+        paddingHorizontal: 18,
+        paddingTop: 20,
+        paddingBottom: 132,
     },
     header: {
-        marginBottom: 24,
+        marginBottom: 20,
     },
     headerTop: {
         flexDirection: 'row',
         justifyContent: 'space-between',
-        alignItems: 'center',
+        alignItems: 'flex-start',
+        gap: 12,
+    },
+    headerTitleBlock: {
+        flex: 1,
+        minWidth: 0,
+    },
+    title: {
+        fontSize: 27,
+        letterSpacing: -0.4,
+        color: '#F3F8FB',
+        fontFamily: 'Inter_800ExtraBold',
+    },
+    subtitle: {
+        fontSize: 13.5,
+        color: '#7C8D9A',
+        marginTop: 5,
+        fontFamily: 'Inter_400Regular',
     },
     joinLink: {
-        paddingVertical: 6,
-        paddingHorizontal: 12,
-        borderRadius: 8,
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 6,
+        paddingVertical: 10,
+        paddingHorizontal: 14,
+        borderRadius: 12,
         borderWidth: 1,
-        borderColor: '#10B981',
+        borderColor: 'rgba(16,185,129,0.4)',
+        backgroundColor: 'rgba(16,185,129,0.06)',
+    },
+    joinLinkPressed: {
+        backgroundColor: 'rgba(16,185,129,0.16)',
     },
     joinLinkText: {
         fontSize: 13,
-        color: '#10B981',
+        color: '#34D399',
         fontFamily: 'Inter_600SemiBold',
     },
-    title: {
-        fontSize: 28,
-        fontWeight: '700',
-        color: '#FFFFFF',
+
+    fundedBanner: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 10,
+        paddingHorizontal: 14,
+        paddingVertical: 12,
+        borderRadius: 14,
+        backgroundColor: 'rgba(16,185,129,0.1)',
+        borderWidth: 1,
+        borderColor: 'rgba(16,185,129,0.3)',
+        marginBottom: 14,
+    },
+    fundedEmoji: {
+        fontSize: 20,
+        lineHeight: 24,
+    },
+    fundedText: {
+        flex: 1,
+        fontSize: 13.5,
+        color: '#6EE7B7',
         fontFamily: 'Inter_700Bold',
     },
-    subtitle: {
-        fontSize: 16,
-        color: '#666666',
-        marginTop: 4,
-        fontFamily: 'Inter_400Regular',
-    },
-    goalsList: {
-        gap: 16,
-    },
+
     emptyState: {
         alignItems: 'center',
         justifyContent: 'center',
+        paddingHorizontal: 22,
         paddingVertical: 60,
     },
+    emptyOrb: {
+        width: 96,
+        height: 96,
+        borderRadius: 48,
+        backgroundColor: 'rgba(16,185,129,0.08)',
+        borderWidth: 1,
+        borderColor: 'rgba(16,185,129,0.25)',
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
     emptyEmoji: {
-        fontSize: 64,
-        marginBottom: 16,
+        fontSize: 42,
+        lineHeight: 50,
     },
     emptyTitle: {
-        fontSize: 20,
-        fontWeight: '600',
-        color: '#FFFFFF',
-        marginBottom: 8,
-        fontFamily: 'Inter_600SemiBold',
+        fontSize: 21,
+        color: '#F3F8FB',
+        marginTop: 22,
+        fontFamily: 'Inter_800ExtraBold',
     },
     emptySubtitle: {
-        fontSize: 16,
-        color: '#666666',
+        fontSize: 14,
+        lineHeight: 21,
+        color: '#7C8D9A',
         textAlign: 'center',
+        maxWidth: 250,
+        marginTop: 8,
         fontFamily: 'Inter_400Regular',
-        marginBottom: 24,
     },
     createButton: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 8,
+        width: '100%',
+        maxWidth: 240,
+        height: 50,
+        borderRadius: 14,
         backgroundColor: '#10B981',
-        borderRadius: 12,
-        paddingVertical: 14,
-        paddingHorizontal: 32,
+        marginTop: 24,
+    },
+    createButtonPressed: {
+        backgroundColor: '#0E9E70',
     },
     createButtonText: {
-        color: '#000000',
-        fontSize: 16,
-        fontWeight: '600',
+        color: '#04140D',
+        fontSize: 15,
+        fontFamily: 'Inter_700Bold',
+    },
+    emptyJoinButton: {
+        alignItems: 'center',
+        justifyContent: 'center',
+        width: '100%',
+        maxWidth: 240,
+        height: 46,
+        borderRadius: 14,
+        borderWidth: 1,
+        borderColor: 'rgba(255,255,255,0.14)',
+        backgroundColor: 'transparent',
+        marginTop: 10,
+    },
+    emptyJoinButtonPressed: {
+        backgroundColor: 'rgba(255,255,255,0.06)',
+    },
+    emptyJoinButtonText: {
+        color: '#C6D2DC',
+        fontSize: 14,
         fontFamily: 'Inter_600SemiBold',
     },
+
     fab: {
         position: 'absolute',
         bottom: 30,
-        right: 20,
-        width: 60,
-        height: 60,
-        borderRadius: 30,
+        right: 18,
+        width: 56,
+        height: 56,
+        borderRadius: 28,
         backgroundColor: '#10B981',
         alignItems: 'center',
         justifyContent: 'center',
         elevation: 8,
         shadowColor: '#10B981',
-        shadowOffset: { width: 0, height: 4 },
-        shadowOpacity: 0.3,
-        shadowRadius: 8,
+        shadowOffset: { width: 0, height: 10 },
+        shadowOpacity: 0.5,
+        shadowRadius: 14,
     },
-    goalItem: {
-        gap: 8,
-    },
-    quickAddRow: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        flexWrap: 'wrap',
-        gap: 6,
-        paddingHorizontal: 4,
-        paddingVertical: 4,
-    },
-    quickAddLabel: {
-        fontSize: 12,
-        color: '#9CA3AF',
-        fontFamily: 'Inter_500Medium',
-        marginRight: 2,
-    },
-    quickAddBtn: {
-        paddingVertical: 6,
-        paddingHorizontal: 10,
-        borderRadius: 8,
-        backgroundColor: '#10B981',
-        minWidth: 44,
-        alignItems: 'center',
-    },
-    quickAddBtnLoading: {
-        opacity: 0.6,
-    },
-    quickAddBtnText: {
-        fontSize: 12,
-        fontWeight: '700',
-        color: '#000',
-        fontFamily: 'Inter_700Bold',
-    },
-    customAddBtn: {
-        paddingVertical: 6,
-        paddingHorizontal: 10,
-        borderRadius: 8,
-        borderWidth: 1,
-        borderColor: '#374151',
-        backgroundColor: 'transparent',
-        alignItems: 'center',
-    },
-    customAddBtnText: {
-        fontSize: 12,
-        fontWeight: '500',
-        color: '#9CA3AF',
-        fontFamily: 'Inter_500Medium',
-    },
-    goalActions: {
-        flexDirection: 'row',
-        gap: 8,
-    },
-    actionBtn: {
-        flex: 1,
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'center',
-        gap: 6,
-        paddingVertical: 10,
-        paddingHorizontal: 12,
-        borderRadius: 8,
-        borderWidth: 1,
-        borderColor: '#10B981',
-        backgroundColor: 'transparent',
-    },
-    actionBtnActive: {
-        backgroundColor: '#10B981',
-        borderColor: '#10B981',
-    },
-    actionBtnText: {
-        fontSize: 13,
-        fontWeight: '500',
-        color: '#10B981',
-        fontFamily: 'Inter_500Medium',
-    },
-    actionBtnTextActive: {
-        color: '#000000',
-    },
-    sharedBadge: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        backgroundColor: '#10B98115',
-        borderRadius: 8,
-        paddingHorizontal: 10,
-        paddingVertical: 5,
-        alignSelf: 'flex-start',
-        borderWidth: 1,
-        borderColor: '#10B98130',
-    },
-    sharedBadgeText: {
-        fontSize: 12,
-        color: '#10B981',
-        fontFamily: 'Inter_600SemiBold',
-    },
-    subGoalBadge: {
-        alignSelf: 'flex-start',
-        paddingHorizontal: 8,
-        paddingVertical: 2,
-        borderRadius: 6,
-        backgroundColor: 'rgba(16, 185, 129, 0.15)',
-        marginTop: 4,
-    },
-    subGoalBadgeText: {
-        color: '#10B981',
-        fontSize: 11,
-        fontWeight: '600',
-        fontFamily: 'Inter_600SemiBold',
+    fabPressed: {
+        backgroundColor: '#0E9E70',
+        transform: [{ scale: 0.93 }],
     },
 });
