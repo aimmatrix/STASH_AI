@@ -64,6 +64,32 @@ async function applyManualAccountDelta(accountId: string, signedDeltaMajor: numb
 }
 
 /**
+ * Resolve the signed amount for an edit made through a MAGNITUDE-ONLY field.
+ * The review queue seeds its amount input from Math.abs(amount), so the UI
+ * cannot express direction — it has to come from the row itself: `type` when
+ * set, otherwise the sign of the current amount.
+ *
+ * Getting this wrong is expensive. Forcing the result negative (the old review-
+ * queue behaviour) turned a +£2,000 salary into a −£2,000 expense AND moved the
+ * wallet by (new − old) = −£4,000.
+ *
+ * A non-positive or non-finite magnitude returns the current amount unchanged,
+ * so a blank or garbage field is a no-op rather than a sign flip.
+ */
+export function signedAmountForMagnitudeEdit(opts: {
+    parsedMagnitude: number;
+    currentSignedAmount: number;
+    type?: string | null;
+}): number {
+    const { parsedMagnitude, currentSignedAmount, type } = opts;
+    if (!Number.isFinite(parsedMagnitude) || parsedMagnitude <= 0) return currentSignedAmount;
+    const isIncome = type === 'income'
+        || (type !== 'expense' && currentSignedAmount > 0);
+    const magnitude = Math.abs(parsedMagnitude);
+    return isIncome ? magnitude : -magnitude;
+}
+
+/**
  * Signed wallet delta for an amount edit. Amounts are signed the same way as the
  * `transactions.amount` column (expense negative, income positive). A positive
  * result raises the wallet (smaller expense / refund); negative lowers it
@@ -150,19 +176,41 @@ export async function editTransactionAmount(opts: {
     if (updateErr) return { error: updateErr };
 
     const bankAccountId = (row as { bank_account_id?: string | null }).bank_account_id;
+    const oldSignedAmount = Number((row as { amount: number }).amount);
+
+    // If the balance move fails, restore the row's amount/type to the original so
+    // a retry re-derives the FULL delta. Without this, the row already holds the
+    // new amount, so a retry computes walletDelta(new, new) = 0, does no balance
+    // op, and falsely reports success while the balance stays drifted.
+    const rollbackRow = async () => {
+        const undo: Record<string, unknown> = { amount: oldSignedAmount };
+        if (patch.type !== undefined) undo.type = existingType;
+        await supabase
+            .from('transactions')
+            .update(undo)
+            .eq('id', opts.id)
+            .eq('user_id', opts.userId);
+    };
+
     if (!bankAccountId) {
         const { error: walletErr } = await applyWalletAmountEdit({
             userId: opts.userId,
-            oldSignedAmount: Number((row as { amount: number }).amount),
+            oldSignedAmount,
             newSignedAmount: opts.newSignedAmount,
         });
-        if (walletErr) return { error: walletErr };
+        if (walletErr) {
+            await rollbackRow();
+            return { error: walletErr };
+        }
     } else if (await isManualAccount(bankAccountId)) {
         const { error: acctErr } = await applyManualAccountDelta(
             bankAccountId,
-            walletDeltaForAmountEdit(Number((row as { amount: number }).amount), opts.newSignedAmount),
+            walletDeltaForAmountEdit(oldSignedAmount, opts.newSignedAmount),
         );
-        if (acctErr) return { error: acctErr };
+        if (acctErr) {
+            await rollbackRow();
+            return { error: acctErr };
+        }
     }
     return {};
 }
@@ -184,32 +232,47 @@ export async function deleteTransaction(opts: {
         .single();
     if (fetchErr || !row) return { error: fetchErr ?? new Error('Transaction not found') };
 
+    const bankAccountId = (row as { bank_account_id?: string | null }).bank_account_id;
+    const isManual = bankAccountId ? await isManualAccount(bankAccountId) : false;
+    const reverseDelta = walletDeltaForDelete(Number((row as { amount: number }).amount));
+
+    // Reverse the balance BEFORE deleting the row. If the reversal fails the row
+    // is left intact, so a retry is idempotent (re-fetches the same row and
+    // re-attempts the same reversal). The old order deleted first, then stranded
+    // the balance and dead-ended every retry with "Transaction not found".
+    if (!bankAccountId) {
+        if (reverseDelta !== 0) {
+            const { error: walletErr } = await supabase.rpc('adjust_wallet_balance', {
+                p_user_id: opts.userId,
+                p_delta: reverseDelta,
+            });
+            if (walletErr) return { error: walletErr };
+        }
+    } else if (isManual) {
+        const { error: acctErr } = await applyManualAccountDelta(bankAccountId, reverseDelta);
+        if (acctErr) return { error: acctErr };
+    }
+
+    // Now delete the row. If the delete fails, COMPENSATE by re-applying the
+    // balance we just reversed — otherwise the row would survive with an already-
+    // reversed balance and a retry would reverse it a second time (double credit).
     const { error: deleteErr } = await supabase
         .from('transactions')
         .delete()
         .eq('id', opts.id)
         .eq('user_id', opts.userId);
-    if (deleteErr) return { error: deleteErr };
-
-    const bankAccountId = (row as { bank_account_id?: string | null }).bank_account_id;
-    if (!bankAccountId) {
-        const delta = walletDeltaForDelete(Number((row as { amount: number }).amount));
-        if (delta !== 0) {
-            // Atomic delta — same race protection as the amount-edit path. Surface
-            // the error rather than swallowing it: the row is already deleted, so a
-            // silent failure here would leave the wallet permanently drifted.
-            const { error: walletErr } = await supabase.rpc('adjust_wallet_balance', {
-                p_user_id: opts.userId,
-                p_delta: delta,
-            });
-            if (walletErr) return { error: walletErr };
+    if (deleteErr) {
+        if (!bankAccountId) {
+            if (reverseDelta !== 0) {
+                await supabase.rpc('adjust_wallet_balance', {
+                    p_user_id: opts.userId,
+                    p_delta: -reverseDelta,
+                });
+            }
+        } else if (isManual) {
+            await applyManualAccountDelta(bankAccountId, -reverseDelta);
         }
-    } else if (await isManualAccount(bankAccountId)) {
-        const { error: acctErr } = await applyManualAccountDelta(
-            bankAccountId,
-            walletDeltaForDelete(Number((row as { amount: number }).amount)),
-        );
-        if (acctErr) return { error: acctErr };
+        return { error: deleteErr };
     }
     return {};
 }

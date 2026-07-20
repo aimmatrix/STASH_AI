@@ -252,7 +252,16 @@ export default function SplitBillDetailScreen() {
                                 p_user_id: viewer.id,
                                 p_delta: -myDelta,
                             });
-                            if (walletErr) console.warn('[split-bill] wallet reversal failed:', walletErr.message);
+                            // The transactions are already deleted, so this can't be
+                            // rolled back — surface it so the user knows their wallet
+                            // may be over-credited rather than leaving a silent drift.
+                            if (walletErr) {
+                                console.warn('[split-bill] wallet reversal failed:', walletErr.message);
+                                Alert.alert(
+                                    'Balance may need a check',
+                                    'The bill was removed but your wallet balance could not be updated automatically. Please review your wallet and adjust it if needed.',
+                                );
+                            }
                         }
                     }
                     const { error } = await supabase.from('split_bills').delete().eq('id', bill.id);
@@ -366,7 +375,15 @@ export default function SplitBillDetailScreen() {
                                         p_user_id: viewer.id,
                                         p_delta: -myDelta,
                                     });
-                                    if (walletErr) console.warn('[split-bill] wallet reversal failed:', walletErr.message);
+                                    // Rows already deleted — can't roll back, so surface
+                                    // it rather than leaving a silent wallet drift.
+                                    if (walletErr) {
+                                        console.warn('[split-bill] wallet reversal failed:', walletErr.message);
+                                        Alert.alert(
+                                            'Balance may need a check',
+                                            'This was marked unpaid but your wallet balance could not be updated automatically. Please review your wallet and adjust it if needed.',
+                                        );
+                                    }
                                 }
                             }
                         }

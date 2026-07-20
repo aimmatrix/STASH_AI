@@ -169,8 +169,17 @@ export const CurrencyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
                             console.error('Currency conversion failed:', e);
                             Alert.alert(
                                 'Conversion incomplete',
-                                'Some balances could not be converted. Please check your data and try again from Profile → Region.',
+                                'Some balances could not be converted, so your currency was left unchanged. Please try again from Profile → Region.',
                             );
+                            // Do NOT commit the currency switch when conversion failed.
+                            // Falling through would write profiles.currency_code = new
+                            // while some tables stayed in the old currency — the app
+                            // would then render un-converted amounts as the new currency,
+                            // and because the retry gate reads oldCode from
+                            // currency_code, re-selecting the same currency would no
+                            // longer re-offer conversion. Returning keeps oldCode intact
+                            // so the retry the alert promises actually works.
+                            return;
                         }
                     }
                 }
@@ -283,7 +292,8 @@ export const CurrencyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             let q = supabase.from(table).select(`id, ${column}`).eq('user_id', userId);
             if (extraEq) q = q.eq(extraEq.col, extraEq.val);
             if (skipCurrencyTagged) q = q.is('currency_code', null);
-            const { data } = await q;
+            const { data, error: selErr } = await q;
+            if (selErr) throw selErr; // surface a failed read (recurring_payments' absent-table codes are caught by its .catch)
             if (!data || data.length === 0) return;
             await Promise.all(
                 data.map(async (row: any) => {
@@ -309,10 +319,11 @@ export const CurrencyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         // goals in another currency carry their own snapshot). Legacy goals with
         // null/empty currency_code tracked the profile currency.
         const convertGoals = async () => {
-            const { data: goals } = await supabase
+            const { data: goals, error: selErr } = await supabase
                 .from('goals')
                 .select('id, target_amount, current_amount, currency_code')
                 .eq('user_id', userId);
+            if (selErr) throw selErr;
             if (!goals || goals.length === 0) return;
             await Promise.all(
                 goals
@@ -337,10 +348,11 @@ export const CurrencyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         // transactions — historic txns re-denominated so dashboard totals
         // (spending, cashflow) stay consistent with the new currency.
         const convertTransactions = async () => {
-            const { data: txs } = await supabase
+            const { data: txs, error: selErr } = await supabase
                 .from('transactions')
                 .select('id, amount')
                 .eq('user_id', userId);
+            if (selErr) throw selErr;
             if (!txs || txs.length === 0) return;
             await Promise.all(
                 txs.map(async (t: any) => {
@@ -356,11 +368,12 @@ export const CurrencyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         // manual bank_accounts (cards + manual current accounts). Linked accounts
         // (is_manual=false) are skipped — the provider re-syncs their own balances.
         const convertManualAccounts = async () => {
-            const { data: accts } = await supabase
+            const { data: accts, error: selErr } = await supabase
                 .from('bank_accounts')
                 .select('id, balance_minor, available_balance_minor, overdraft_minor, currency')
                 .eq('user_id', userId)
                 .eq('is_manual', true);
+            if (selErr) throw selErr;
             if (!accts || accts.length === 0) return;
             await Promise.all(
                 accts.map(async (a: any) => {
@@ -382,8 +395,13 @@ export const CurrencyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             convertSimple('category_budgets', 'monthly_limit'),
             convertSimple('obligations', 'total_amount'),
             convertSimple('subscriptions', 'amount', undefined, true),
-            // recurring_payments may not exist on older deployments — tolerate it.
-            convertSimple('recurring_payments', 'amount', undefined, true).catch(() => { /* table may be absent */ }),
+            // recurring_payments may not exist on older deployments — tolerate ONLY
+            // a truly-absent table (Postgres 42P01 / PostgREST PGRST205). A genuine
+            // per-row update failure must still propagate to the "Conversion
+            // incomplete" alert rather than being silently swallowed.
+            convertSimple('recurring_payments', 'amount', undefined, true).catch((err: any) => {
+                if (err?.code !== '42P01' && err?.code !== 'PGRST205') throw err;
+            }),
             convertTransactions(),
             convertManualAccounts(),
         ]);
