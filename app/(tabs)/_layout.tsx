@@ -1,3 +1,4 @@
+import * as Haptics from 'expo-haptics';
 import { Tabs } from 'expo-router';
 import { LayoutDashboard, MessageSquare, Target, User, Users } from 'lucide-react-native';
 import React from 'react';
@@ -8,12 +9,22 @@ import { useUnreadChatGroupCount } from '../../hooks/useUnreadChatGroupCount';
 
 const renderHeader = () => <Header />;
 
+// A tab tap has to acknowledge itself immediately. Even when the destination
+// screen takes a moment to settle, the tick of feedback on press is what makes
+// the switch feel responsive rather than dropped.
+const screenListeners = {
+  tabPress: () => {
+    Haptics.selectionAsync().catch(() => {});
+  },
+};
+
 export default function TabLayout() {
   const { count: pendingFriendRequests } = usePendingFriendRequestCount();
   const { count: unreadChatGroups } = useUnreadChatGroupCount();
   const { t } = useTranslation();
   return (
     <Tabs
+      screenListeners={screenListeners}
       screenOptions={{
         header: renderHeader,
         headerShown: true,

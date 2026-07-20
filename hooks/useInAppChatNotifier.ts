@@ -8,7 +8,7 @@
 //   - Foreground app sessions where the OS already delivered a remote push
 //     (the foreground handler still needs a notification object to display)
 
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import * as Notifications from 'expo-notifications';
 import { usePathname } from 'expo-router';
 import { useAuth } from '../context/AuthContext';
@@ -27,6 +27,13 @@ export function useInAppChatNotifier() {
     const { user } = useAuth();
     const pathname = usePathname();
 
+    // `pathname` is only read inside the realtime callback, to suppress a banner
+    // for the chat you are already looking at. Keeping it in a ref (rather than
+    // in the effect deps) stops the subscription being torn down and re-created
+    // on EVERY navigation — that was a websocket round trip per tab tap.
+    const pathnameRef = useRef(pathname);
+    pathnameRef.current = pathname;
+
     useEffect(() => {
         if (!user || !supportsLocalNotifications()) return;
 
@@ -41,7 +48,8 @@ export function useInAppChatNotifier() {
                     if (row.sender_id === user.id) return; // ignore my own messages
 
                     // Suppress if user is already viewing this goal chat.
-                    if (pathname && pathname.includes(`/goal-chat/${row.goal_id}`)) return;
+                    const currentPath = pathnameRef.current;
+                    if (currentPath && currentPath.includes(`/goal-chat/${row.goal_id}`)) return;
 
                     // Pull goal name + sender display name. Use get_member_profiles
                     // (not profiles SELECT) — RLS only exposes your own profile row.
@@ -84,5 +92,5 @@ export function useInAppChatNotifier() {
             .subscribe();
 
         return () => { supabase.removeChannel(channel); };
-    }, [user, pathname]);
+    }, [user]);
 }

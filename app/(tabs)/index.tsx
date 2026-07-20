@@ -1345,18 +1345,20 @@ export default function DashboardScreen() {
       if (isDashboardStale()) {
         refetchIfStale();
       }
-      // Feed and goals have no shared staleness clock with useDashboardData —
-      // the realtime dashboard refetch bumps lastFetchedAt without touching
-      // them, so gating these on isDashboardStale() leaves the recent-activity
-      // list stale after off-screen transactions. Keep them per-focus (cheap).
-      refetchGoals();
-      refetchFeed();
-
       // Defer the heavy once-per-session work (billing scan, recurring-payment
       // detection, reminder scheduling, daily check-in) until AFTER the tab /
       // navigation transition finishes, so returning to Home animates at 60fps
       // first instead of competing with this work on the JS thread.
       const task = InteractionManager.runAfterInteractions(() => {
+        // Feed and goals have no shared staleness clock with useDashboardData —
+        // the realtime dashboard refetch bumps lastFetchedAt without touching
+        // them, so gating these on isDashboardStale() leaves the recent-activity
+        // list stale after off-screen transactions. Keep them per-focus, but run
+        // them AFTER the transition: they are three serialized round trips plus
+        // a feed query, which is far too much to race the tab animation.
+        refetchGoals();
+        refetchFeed();
+
         // Process any subscriptions due today (once per session)
         if (!subBillingChecked.current) {
           subBillingChecked.current = true;

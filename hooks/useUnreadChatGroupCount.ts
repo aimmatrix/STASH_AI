@@ -7,11 +7,18 @@
 // Atlas / Solon assistants are deliberately excluded: their unread state is
 // already visible on the Chat list itself; the bottom-nav badge is reserved
 // for true social activity (group chats).
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useFocusEffect } from '@react-navigation/native';
 import { useAuth } from '../context/AuthContext';
 import { useGoals } from './useGoals';
 import { supabase } from '../lib/supabase';
+
+/**
+ * How long a computed badge count stays "fresh enough" to skip a refocus
+ * recompute. The realtime channel below pushes changes as they happen, so this
+ * only bounds the belt-and-braces refocus path.
+ */
+const UNREAD_FRESHNESS_MS = 60_000;
 
 interface GoalChatMessageRow {
     goal_id: string;
@@ -28,8 +35,12 @@ export function useUnreadChatGroupCount(): { count: number; refresh: () => void 
     const { user } = useAuth();
     const { goals } = useGoals();
     const [count, setCount] = useState(0);
+    /** When the count was last recomputed — gates the refocus recompute below. */
+    const lastComputedAtRef = useRef(0);
 
     const compute = useCallback(async () => {
+        lastComputedAtRef.current = Date.now();
+
         if (!user) {
             setCount(0);
             return;
@@ -80,15 +91,37 @@ export function useUnreadChatGroupCount(): { count: number; refresh: () => void 
         setCount(unreadGroups);
     }, [user, goals]);
 
-    useEffect(() => {
-        void compute();
-    }, [compute]);
+    // `compute` changes identity on every goals refetch (the `goals` array is a
+    // fresh reference each time). Reading it through a ref keeps the effects
+    // below stable, so they are driven by what actually changed rather than by
+    // callback identity.
+    const computeRef = useRef(compute);
+    computeRef.current = compute;
 
+    // Recompute only when the SET of shared goals actually changes — not on
+    // every useGoals refetch that returns an equivalent list.
+    const sharedGoalIdsKey = (goals ?? [])
+        .filter((g) => g.is_shared)
+        .map((g) => g.id)
+        .sort()
+        .join(',');
+
+    useEffect(() => {
+        void computeRef.current();
+    }, [user, sharedGoalIdsKey]);
+
+    // This hook is mounted by the tab layout, so this fires whenever the tab
+    // group regains focus (e.g. popping back from a pushed screen). The badge
+    // is already kept live by the realtime channel below, so recompute only
+    // when the cached count is old enough to be worth a round trip.
     useFocusEffect(useCallback(() => {
-        void compute();
-    }, [compute]));
+        if (Date.now() - lastComputedAtRef.current < UNREAD_FRESHNESS_MS) return;
+        void computeRef.current();
+    }, []));
 
     // Live updates: refetch whenever a relevant table changes.
+    // Depends on `user` only — using `compute` here tore down and re-subscribed
+    // the websocket on every goals refetch.
     useEffect(() => {
         if (!user) return;
         const channel = supabase
@@ -96,16 +129,16 @@ export function useUnreadChatGroupCount(): { count: number; refresh: () => void 
             .on(
                 'postgres_changes',
                 { event: 'INSERT', schema: 'public', table: 'goal_chat_messages' },
-                () => { void compute(); },
+                () => { void computeRef.current(); },
             )
             .on(
                 'postgres_changes',
                 { event: '*', schema: 'public', table: 'goal_chat_views', filter: `user_id=eq.${user.id}` },
-                () => { void compute(); },
+                () => { void computeRef.current(); },
             )
             .subscribe();
         return () => { supabase.removeChannel(channel); };
-    }, [user, compute]);
+    }, [user]);
 
     return { count, refresh: compute };
 }

@@ -1,6 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Calendar from 'expo-calendar';
 import { Calendar as CalendarIcon, Sparkles, TrendingDown, TrendingUp } from 'lucide-react-native';
+import { useIsFocused } from '@react-navigation/native';
 import React, { useCallback, useEffect, useRef } from 'react';
 import { ScrollView, StyleSheet, View } from 'react-native';
 import { Text } from './Text';
@@ -78,6 +79,7 @@ export const MonthlyReviewCardNew = React.memo(function MonthlyReviewCardNew({
     goals,
     conversionVersion = 0,
 }: MonthlyReviewCardProps) {
+    const isFocused = useIsFocused();
     const [auditContext, setAuditContext] = React.useState<string | null>(null);
     const [loadingAudit, setLoadingAudit] = React.useState(false);
     const [currentSlide, setCurrentSlide] = React.useState(0);
@@ -121,12 +123,17 @@ export const MonthlyReviewCardNew = React.memo(function MonthlyReviewCardNew({
         }, 5000);
     }, [stopAutoScroll]);
 
+    // The dashboard stays mounted once visited, so without a focus check this
+    // carousel kept ticking every 5s behind whatever tab the user was on —
+    // firing a setState and an animated scrollTo on an off-screen view.
     useEffect(() => {
-        if (auditPoints.length > 1 && slideWidth > 0) {
+        if (isFocused && auditPoints.length > 1 && slideWidth > 0) {
             startAutoScroll();
+        } else {
+            stopAutoScroll();
         }
         return stopAutoScroll;
-    }, [auditPoints.length, slideWidth, startAutoScroll, stopAutoScroll]);
+    }, [isFocused, auditPoints.length, slideWidth, startAutoScroll, stopAutoScroll]);
 
     React.useEffect(() => {
         const fetchAudit = async () => {

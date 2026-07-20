@@ -7,7 +7,7 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Plus } from 'lucide-react-native';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { supabase } from '../../../lib/supabase';
-import { Alert, FlatList, RefreshControl, StyleSheet, View } from 'react-native';
+import { Alert, FlatList, InteractionManager, RefreshControl, StyleSheet, View } from 'react-native';
 import { Pressable } from '../../../components/Pressable';
 import { Text } from '../../../components/Text';
 // NOTE (bug-244): no nested GestureHandlerRootView — see app/(tabs)/index.tsx.
@@ -91,11 +91,20 @@ const GoalRow = memo(function GoalRow({
 
 const GoalSeparator = () => <View style={{ height: 14 }} />;
 
+/**
+ * How long the goals list stays "fresh enough" to skip the on-focus refetch.
+ * Realtime subscriptions and GOALS_CHANGED_EVENT still push updates inside this
+ * window; pull-to-refresh always forces a fetch.
+ */
+const GOALS_FRESHNESS_MS = 60_000;
+
 export default function GoalsScreen() {
     const { goals, loading, refreshing, currencySymbol, currencyCode, refetch, addSavings, setTopGoal, subGoalCounts } = useGoals();
     const { user } = useAuth();
     const addSavingsRef = useRef<AddSavingsBottomSheetRef>(null);
     const joinGoalSheetRef = useRef<JoinGoalSheetRef>(null);
+    /** When the goals list was last refreshed from focus — see the gate below. */
+    const lastGoalsRefreshRef = useRef(0);
     const router = useRouter();
     const { openInvites: openInvitesParam } = useLocalSearchParams<{ openInvites?: string }>();
     const [walletBalance, setWalletBalance] = useState<number | undefined>(undefined);
@@ -122,10 +131,23 @@ export default function GoalsScreen() {
     // Refresh data and handle pending invite codes when screen comes into focus
     useFocusEffect(
         useCallback(() => {
-            refetch();
-            if (user?.id) {
-                getManualWalletBalance(user.id).then(setWalletBalance).catch((e) => {
-                    console.error('[goals] Failed to load wallet balance:', e);
+            // Refetching on EVERY focus meant three serialized Supabase round
+            // trips plus a wallet-balance query each time the user tapped this
+            // tab. useGoals already has a realtime backstop (postgres_changes on
+            // `goals` / `goal_contributors`) and a GOALS_CHANGED_EVENT listener,
+            // and every mutation refetches explicitly — so a short freshness
+            // window here costs no correctness and makes repeat taps instant.
+            if (Date.now() - lastGoalsRefreshRef.current > GOALS_FRESHNESS_MS) {
+                lastGoalsRefreshRef.current = Date.now();
+                // Run after the tab transition so the fetch never competes with
+                // the animation on the JS thread.
+                InteractionManager.runAfterInteractions(() => {
+                    refetch();
+                    if (user?.id) {
+                        getManualWalletBalance(user.id).then(setWalletBalance).catch((e) => {
+                            console.error('[goals] Failed to load wallet balance:', e);
+                        });
+                    }
                 });
             }
 
