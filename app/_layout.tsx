@@ -50,6 +50,7 @@ import { LanguageProvider } from '../context/LanguageContext';
 import { NetworkProvider } from '../context/NetworkContext';
 import { openGlobalPaywall, ProStatusProvider } from '../context/ProStatusContext';
 import { RegionProvider } from '../context/RegionProvider';
+import { GoalsProvider } from '../hooks/useGoals';
 import { startShakeDetector, stopShakeDetector, onShake } from '../lib/shakeDetector';
 import { getShakeEnabled, onShakeEnabledChange } from '../lib/shakePrefs';
 import { startAutoSync } from '../lib/offlineQueue';
@@ -966,8 +967,14 @@ export default function RootLayout() {
                   <CurrencyProvider>
                   <LanguageProvider>
                   <ProStatusProvider>
+                    <GoalsProvider>
                     <RootLayoutNav splashFinished={!showSplash} />
                     <NewBadgeModal />
+                    {/* Full-screen Pro welcome. Mounted at the root (not on the
+                        dashboard) because purchases complete on /solon-call,
+                        /assistant/[id] and /cashflow too. Gated on the splash so
+                        the celebration never fires underneath it. */}
+                    <ProWelcomeHost enabled={!showSplash} />
                     <OfflineBanner />
                     <AuthTimeoutBanner />
                     {/* Re-mounted 2026-05-19: ~102 of 107 onboarded users have
@@ -977,8 +984,10 @@ export default function RootLayout() {
                         going through the new onboarding flow are unaffected. */}
                     <UsernameGateMount />
                     <InvitesBanner />
+                    <GoalInviteCard />
                     <StatusBar style="light" />
                     {splashVisible && <AnimatedSplashScreen onFinish={handleSplashFinish} />}
+                    </GoalsProvider>
                   </ProStatusProvider>
                   </LanguageProvider>
                   </CurrencyProvider>

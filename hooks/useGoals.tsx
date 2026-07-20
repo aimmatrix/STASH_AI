@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, DeviceEventEmitter } from 'react-native';
 import { type CurrencyCode } from '../constants/Currencies';
 import { DEMO_GOALS, USE_DEMO_DATA } from '../lib/demoData';
@@ -61,7 +61,20 @@ interface GoalMembershipRow {
     joined_at: string;
 }
 
-export function useGoals() {
+/**
+ * The full goals data layer: fetch, mutations, and realtime backstops.
+ *
+ * This used to be `useGoals()` itself, which meant every call site got its own
+ * copy — five of them concurrently (tab bar, dashboard, goals, chat, audit),
+ * each running the same three serialized round trips and opening its own set of
+ * realtime channels. It is now instantiated exactly once by `GoalsProvider` and
+ * shared through context.
+ *
+ * `enabled` exists so the fallback instance inside `useGoals()` can sit inert
+ * when a provider is present. Hooks cannot be called conditionally, so the
+ * fallback is always constructed; this flag stops it doing any work.
+ */
+function useGoalsStore(enabled: boolean) {
     const [goals, setGoals] = useState<Goal[]>(IS_DEMO ? DEMO_GOALS : []);
     const [loading, setLoading] = useState(!IS_DEMO);
     const [refreshing, setRefreshing] = useState(false);
@@ -69,6 +82,13 @@ export function useGoals() {
     const [currencyCode, setCurrencyCode] = useState(IS_DEMO ? 'GBP' : 'USD');
     const [viewerUserId, setViewerUserId] = useState<string | null>(null);
     const [subGoalCounts, setSubGoalCounts] = useState<Record<string, number>>({});
+
+    /**
+     * The account this store's data belongs to. `undefined` means "not resolved
+     * yet" — distinct from `null`, which means "signed out". Used to detect a
+     * genuine account change in the auth listener below.
+     */
+    const authUserIdRef = useRef<string | null | undefined>(undefined);
 
     const calculatePercentage = (current: number | null | undefined, target: number | null | undefined): number => {
         const t = Number(target) || 0;
@@ -80,6 +100,7 @@ export function useGoals() {
     // ... (rest of the code)
 
     const fetchGoals = useCallback(async (isRefreshing = false) => {
+        if (!enabled) return; // Inert fallback instance — a provider is supplying the real one.
         if (IS_DEMO) return; // Demo mode — skip all network calls
 
         if (isRefreshing) {
@@ -95,6 +116,7 @@ export function useGoals() {
 
             if (!user) {
                 setViewerUserId(null);
+                authUserIdRef.current = null;
                 setGoals([]);
                 setLoading(false);
                 setRefreshing(false);
@@ -102,6 +124,7 @@ export function useGoals() {
             }
 
             setViewerUserId(user.id);
+            authUserIdRef.current = user.id;
 
             // STEP 1: profile + owned goals + contributor memberships (in parallel).
             // Owned-goals query filters out sub-goals via .is('parent_goal_id', null).
@@ -245,7 +268,7 @@ export function useGoals() {
             setLoading(false);
             setRefreshing(false);
         }
-    }, []);
+    }, [enabled]);
 
     const addSavings = useCallback(async (goalId: string, amount: number): Promise<boolean> => {
         const alertFailure = (message = 'Please try again.'): false => {
@@ -484,15 +507,46 @@ export function useGoals() {
         fetchGoals();
     }, [fetchGoals]);
 
+    // This store is provided from the root and therefore does NOT unmount on
+    // sign-out — unlike the old per-screen instances, whose state died with the
+    // screen. Without this listener the next account would be shown (and could
+    // contribute to) the previous account's goals, and a launch that started
+    // logged out would never load goals at all once the user signed in.
+    useEffect(() => {
+        if (!enabled || IS_DEMO) return;
+
+        const { data } = supabase.auth.onAuthStateChange((_event, session) => {
+            const nextUserId = session?.user?.id ?? null;
+            const prevUserId = authUserIdRef.current;
+            authUserIdRef.current = nextUserId;
+
+            // Not resolved yet — the mount fetch above is already handling it.
+            if (prevUserId === undefined) return;
+            if (prevUserId === nextUserId) return;
+
+            // Account actually changed (or signed out): drop the previous
+            // account's data immediately rather than leaving it on screen until
+            // some incidental refetch replaces it. Clearing viewerUserId also
+            // tears down that account's realtime channels.
+            setGoals(IS_DEMO ? DEMO_GOALS : []);
+            setSubGoalCounts({});
+            setViewerUserId(null);
+
+            if (nextUserId) void fetchGoals();
+        });
+
+        return () => { data.subscription.unsubscribe(); };
+    }, [enabled, fetchGoals]);
+
     // Listen for goal-change events (e.g. created from the modal "new goal" screen,
     // where useFocusEffect on the parent may not re-fire on dismiss).
     useEffect(() => {
-        if (IS_DEMO) return;
+        if (IS_DEMO || !enabled) return;
         const sub = DeviceEventEmitter.addListener(GOALS_CHANGED_EVENT, () => {
             fetchGoals(true);
         });
         return () => sub.remove();
-    }, [fetchGoals]);
+    }, [fetchGoals, enabled]);
 
     // Realtime backstop: refetch whenever owned goals or shared-goal memberships change.
     // Debounced so a single user action that touches multiple tables (e.g. a
@@ -569,5 +623,37 @@ export function useGoals() {
 
     const refetch = useCallback(() => fetchGoals(true), [fetchGoals]);
 
-    return { goals, loading, refreshing, currencySymbol, currencyCode, refetch, addSavings, deleteGoal, setTopGoal, subGoalCounts };
+    return useMemo(
+        () => ({ goals, loading, refreshing, currencySymbol, currencyCode, refetch, addSavings, deleteGoal, setTopGoal, subGoalCounts }),
+        [goals, loading, refreshing, currencySymbol, currencyCode, refetch, addSavings, deleteGoal, setTopGoal, subGoalCounts],
+    );
+}
+
+export type GoalsApi = ReturnType<typeof useGoalsStore>;
+
+const GoalsContext = createContext<GoalsApi | null>(null);
+
+/**
+ * Owns the single shared goals instance. Mount once, above anything that reads
+ * goals — the tab bar's unread-chat badge reads them at app start, so by the
+ * time the user taps the Goals tab the list is already loaded and the tap
+ * paints immediately instead of starting a fresh three-round-trip chain.
+ */
+export function GoalsProvider({ children }: { children: React.ReactNode }) {
+    const value = useGoalsStore(true);
+    return <GoalsContext.Provider value={value}>{children}</GoalsContext.Provider>;
+}
+
+/**
+ * Reads the shared goals instance.
+ *
+ * Falls back to a private instance when no provider is mounted, so components
+ * rendered in isolation (unit tests, storybook-style harnesses) keep working
+ * exactly as they did before. In the app the provider is always present, so the
+ * fallback stays inert and costs nothing.
+ */
+export function useGoals(): GoalsApi {
+    const shared = useContext(GoalsContext);
+    const fallback = useGoalsStore(shared === null);
+    return shared ?? fallback;
 }
