@@ -31,7 +31,7 @@ CREATE OR REPLACE FUNCTION public.add_shared_goal_contribution(
 RETURNS jsonb
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path TO 'public'
+SET search_path = 'public', 'pg_temp'
 AS $function$
 DECLARE
     v_caller            UUID    := auth.uid();
@@ -42,6 +42,7 @@ DECLARE
     v_source_amount     NUMERIC;
     v_source_currency   TEXT;
     v_exchange_rate     NUMERIC;
+    v_wallet            NUMERIC;
 BEGIN
     SELECT * INTO v_goal FROM goals WHERE id = p_goal_id AND is_shared = true;
     IF NOT FOUND THEN
@@ -85,6 +86,25 @@ BEGIN
     IF ABS(p_amount - (v_source_amount * v_exchange_rate)) > 0.01 THEN
         RETURN jsonb_build_object('error', 'amount_mismatch',
             'message', 'Contribution amount does not match the paid amount at the given rate.');
+    END IF;
+
+    -- Funds guard: adjust_wallet_balance has NO non-negative floor, so without this
+    -- the debit is only cosmetic — a member could still credit an arbitrarily large
+    -- p_amount (driving their tracked wallet negative) and inflate the shared goal,
+    -- distorting every member's displayed share. Require the tracked wallet to cover
+    -- the contribution. Lock the row so this serializes with the debit below.
+    --
+    -- UX TRADEOFF (decide before applying): the tracked wallet is a self-reported
+    -- manual balance, so this blocks a contribution larger than that tracked figure
+    -- even if the user really paid from a bank card. If that is too strict for your
+    -- flow, drop this block and instead add a non-negative floor inside
+    -- adjust_wallet_balance — but do NOT ship 06 with neither, or the debit does not
+    -- constrain the credit.
+    SELECT COALESCE(manual_wallet_balance, wallet_balance, 0) INTO v_wallet
+      FROM profiles WHERE id = v_caller FOR UPDATE;
+    IF v_wallet IS NULL OR v_wallet < v_source_amount THEN
+        RETURN jsonb_build_object('error', 'insufficient_funds',
+            'message', 'Not enough in your wallet to contribute this amount.');
     END IF;
 
     -- Debit the caller's wallet atomically (row-locked). This is what makes the
