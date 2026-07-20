@@ -156,16 +156,36 @@ export interface UserSearchHit {
     request_id: string | null;
 }
 
-export async function searchUsersByPrefix(prefix: string, limit = 8): Promise<UserSearchHit[]> {
-    if (!prefix.trim()) return [];
+export interface UserSearchResult {
+    /** False when the lookup itself failed, as opposed to succeeding with no matches. */
+    ok: boolean;
+    hits: UserSearchHit[];
+}
+
+/**
+ * Prefix search over usernames and nicknames. Distinguishes "the search failed"
+ * from "the search found nobody" so the UI can offer a retry instead of
+ * claiming the person doesn't exist.
+ */
+export async function searchUsers(prefix: string, limit = 8): Promise<UserSearchResult> {
+    if (!prefix.trim()) return { ok: true, hits: [] };
     try {
         const { data, error } = await supabase.rpc('search_users_by_prefix', { p_prefix: prefix, p_limit: limit });
-        if (error || !data) return [];
+        if (error || !data) return { ok: false, hits: [] };
         const rows = (data as { results?: UserSearchHit[] }).results;
-        return Array.isArray(rows) ? rows : [];
+        return { ok: true, hits: Array.isArray(rows) ? rows : [] };
     } catch {
-        return [];
+        return { ok: false, hits: [] };
     }
+}
+
+/**
+ * Back-compat wrapper that collapses a failed search into an empty list.
+ * Prefer `searchUsers` in new code.
+ */
+export async function searchUsersByPrefix(prefix: string, limit = 8): Promise<UserSearchHit[]> {
+    const { hits } = await searchUsers(prefix, limit);
+    return hits;
 }
 
 export type SendFriendRequestCode =
