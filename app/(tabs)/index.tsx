@@ -236,6 +236,61 @@ const cashflowSummaryCache = new Map<string, CashflowSummary>();
 // below, which still refetch in the background every time.
 const TILE_HYDRATE_TTL_MS = 24 * 60 * 60 * 1000;
 
+// ─── Notification pre-prompt snooze state (push-notif-batch U3a) ───────────
+// Replaces the old permanent 'notif_preprompt_seen'='1' latch, which meant
+// most users who dismissed the one-time pre-prompt never saw the OS
+// permission prompt again for the lifetime of the install. Up to
+// PREPROMPT_MAX_COUNT shows total, each ≥PREPROMPT_SNOOZE_MS apart, as long
+// as OS permission status stays 'undetermined'.
+const PREPROMPT_STATE_KEY = 'notif_preprompt_state';
+const PREPROMPT_LEGACY_KEY = 'notif_preprompt_seen';
+const PREPROMPT_MAX_COUNT = 3;
+const PREPROMPT_SNOOZE_MS = 14 * 24 * 60 * 60 * 1000;
+
+interface PrepromptState { count: number; last: number; }
+
+/**
+ * Reads the current snooze state. Migrates the legacy permanent latch: if the
+ * old key is '1' and the new key has never been written, treat that as one
+ * prior show at time 0 — i.e. eligible to re-show immediately (count=1 < max,
+ * and `last`=0 is always further than the snooze window in the past) — so
+ * users stuck behind the old permanent latch get their remaining chances
+ * instead of staying silenced forever.
+ */
+async function getPrepromptState(): Promise<PrepromptState> {
+  try {
+    const raw = await AsyncStorage.getItem(PREPROMPT_STATE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (typeof parsed?.count === 'number' && typeof parsed?.last === 'number') {
+        return { count: parsed.count, last: parsed.last };
+      }
+    }
+    const legacy = await AsyncStorage.getItem(PREPROMPT_LEGACY_KEY);
+    if (legacy === '1') return { count: 1, last: 0 };
+  } catch {
+    // fall through to default
+  }
+  return { count: 0, last: 0 };
+}
+
+/**
+ * Records that the pre-prompt was just shown (called from BOTH the Enable and
+ * Dismiss handlers — not just Enable). If only one handler wrote the new key,
+ * a user who always dismisses would never get a new-format record, so the
+ * legacy-migration branch above would keep re-triggering "eligible now" every
+ * session forever instead of respecting the snooze window.
+ */
+async function recordPrepromptShown(): Promise<void> {
+  try {
+    const state = await getPrepromptState();
+    const next: PrepromptState = { count: state.count + 1, last: Date.now() };
+    await AsyncStorage.setItem(PREPROMPT_STATE_KEY, JSON.stringify(next));
+  } catch {
+    // best-effort — never block dismiss/enable on storage failure
+  }
+}
+
 /** Calendar-day delta from today (local midnight) to due date ISO (date portion). */
 function daysUntilDue(iso: string): number {
   const part = iso.slice(0, 10);
@@ -301,10 +356,12 @@ export default function DashboardScreen() {
   const router = useRouter();
 
   // Guided coach-mark walkthrough — spotlights the real Safe-to-Spend ring,
-  // AI Whisper, and + button after the hero. Refs are measured live by CoachMarks.
+  // AI Whisper, + button, and (push-notif-batch U4c) the dashboard customize
+  // button after the hero. Refs are measured live by CoachMarks.
   const heroRef = useRef<View>(null);
   const whisperRef = useRef<View>(null);
   const fabRef = useRef<View>(null);
+  const customizeRef = useRef<View>(null);
   const [walkthroughActive, setWalkthroughActive] = useState(false);
   const walkthroughActiveRef = useRef(false);
   const walkthroughAttemptedUserRef = useRef<string | null>(null);
@@ -330,6 +387,18 @@ export default function DashboardScreen() {
       radius: 32,
       title: translateUiString('Log what you spend'),
       body: translateUiString('Tap + whenever you spend. The more you log, the sharper your coach and your Safe to Spend get.'),
+    },
+    {
+      // FIX (push-notif-batch U4c): spotlights the SlidersHorizontal customize
+      // button. New step appended to the array only — CoachMarks' seen-state
+      // (SEEN_KEY in components/CoachMarks.tsx) is a single per-user boolean
+      // gating the WHOLE walkthrough, not versioned by step count/content, so
+      // this cannot replay the tour for users who already completed it; it
+      // only appears for users still going through a fresh run.
+      targetRef: customizeRef,
+      radius: 24,
+      title: translateUiString('Make it yours'),
+      body: translateUiString('Hide, reorder and pin dashboard cards — and find hidden widgets like Category Budgets.'),
     },
     {
       // Finale — no spotlight (centered card). Tapping a chip drops the user
@@ -959,16 +1028,26 @@ export default function DashboardScreen() {
     });
   }, []);
 
-  // Show the notification permission pre-prompt once, a few seconds after
-  // the user first lands on the dashboard — only if permissions are still
-  // "undetermined" (never asked) and the user hasn't dismissed it before.
+  // Show the notification permission pre-prompt while permissions are still
+  // "undetermined" (never asked), a few seconds after the user lands on the
+  // dashboard.
+  //
+  // FIX (push-notif-batch U3a): this used to be a PERMANENT latch —
+  // 'notif_preprompt_seen'='1' set on first dismiss/enable, never re-read
+  // after that — so most users who dismissed the one-time pre-prompt never
+  // saw the OS permission prompt again for the lifetime of the install, even
+  // though the profile toggles make them think notifications are on
+  // (verified in prod: 10 of 19 recently-active users had no push token).
+  // Replaced with a SNOOZE: up to 3 shows total, spaced ≥14 days apart, as
+  // long as status stays 'undetermined'.
   useEffect(() => {
     if (!user) return;
     let cancelled = false;
     (async () => {
       try {
-        const seen = await AsyncStorage.getItem('notif_preprompt_seen');
-        if (seen === '1') return;
+        const state = await getPrepromptState();
+        if (state.count >= PREPROMPT_MAX_COUNT) return;
+        if (state.last !== 0 && Date.now() - state.last < PREPROMPT_SNOOZE_MS) return;
         const status = await getNotificationStatus();
         if (status !== 'undetermined') return;
         // Small delay so the prompt doesn't slam on top of the splash
@@ -994,7 +1073,7 @@ export default function DashboardScreen() {
 
   const handleNotifEnable = useCallback(async () => {
     setNotifPromptVisible(false);
-    await AsyncStorage.setItem('notif_preprompt_seen', '1').catch(() => {});
+    await recordPrepromptShown();
     const status = await requestPermissionsInteractively();
     // Register the Expo push token immediately on grant so the server-side
     // lifecycle drip can reach this user this session — not just after the next
@@ -1006,7 +1085,7 @@ export default function DashboardScreen() {
 
   const handleNotifDismiss = useCallback(() => {
     setNotifPromptVisible(false);
-    AsyncStorage.setItem('notif_preprompt_seen', '1').catch(() => {});
+    void recordPrepromptShown();
   }, []);
 
   // Auto-show the Weekly Recap popup once per week on Sun/Mon
@@ -2096,6 +2175,8 @@ export default function DashboardScreen() {
                 leftAction={
                   !editMode ? (
                     <StashPressable
+                      ref={customizeRef}
+                      collapsable={false}
                       style={styles.heroSideButton}
                       onPress={() => {
                         try { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {}); } catch {}

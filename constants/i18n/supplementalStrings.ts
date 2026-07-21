@@ -9,6 +9,13 @@ import type { LanguageCode } from './languages';
 
 export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<string, string>>> = {
   "ar": {
+    // Push notif self-heal + edit affordances (2026-07-21)
+    "Push notifications aren't enabled on this device": "الإشعارات الفورية غير مفعّلة على هذا الجهاز",
+    "Unlocking…": "جارٍ إلغاء القفل…",
+    "Enable": "تفعيل",
+    "Open Settings": "فتح الإعدادات",
+    "Make it yours": "اجعله خاصًا بك",
+    "Hide, reorder and pin dashboard cards — and find hidden widgets like Category Budgets.": "أخفِ بطاقات لوحة التحكم أو أعد ترتيبها أو ثبّتها — واكتشف أدوات مخفية مثل ميزانيات الفئات.",
     // Atlas Nearby
     "Nearby picks": "أماكن قريبة",
     "Price unavailable": "السعر غير متاح",
@@ -1701,6 +1708,13 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Decline invite": "رفض الدعوة",
   },
   "de": {
+    // Push notif self-heal + edit affordances (2026-07-21)
+    "Push notifications aren't enabled on this device": "Push-Benachrichtigungen sind auf diesem Gerät nicht aktiviert",
+    "Unlocking…": "Wird entsperrt…",
+    "Enable": "Aktivieren",
+    "Open Settings": "Einstellungen öffnen",
+    "Make it yours": "Mach es zu deinem",
+    "Hide, reorder and pin dashboard cards — and find hidden widgets like Category Budgets.": "Blende Dashboard-Karten aus, ordne sie neu an oder pinne sie an — und entdecke versteckte Widgets wie Kategorie-Budgets.",
     // Atlas Nearby
     "Nearby picks": "In der Nähe",
     "Price unavailable": "Preis nicht verfügbar",
@@ -3398,6 +3412,13 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Decline invite": "Einladung ablehnen",
   },
   "fr": {
+    // Push notif self-heal + edit affordances (2026-07-21)
+    "Push notifications aren't enabled on this device": "Les notifications push ne sont pas activées sur cet appareil",
+    "Unlocking…": "Déverrouillage…",
+    "Enable": "Activer",
+    "Open Settings": "Ouvrir les réglages",
+    "Make it yours": "Personnalisez-le",
+    "Hide, reorder and pin dashboard cards — and find hidden widgets like Category Budgets.": "Masquez, réorganisez et épinglez les cartes du tableau de bord — et découvrez des widgets cachés comme les budgets par catégorie.",
     // Atlas Nearby
     "Nearby picks": "À proximité",
     "Price unavailable": "Prix non disponible",
@@ -5096,6 +5117,13 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Decline invite": "Refuser l'invitation",
   },
   "es": {
+    // Push notif self-heal + edit affordances (2026-07-21)
+    "Push notifications aren't enabled on this device": "Las notificaciones push no están activadas en este dispositivo",
+    "Unlocking…": "Desbloqueando…",
+    "Enable": "Activar",
+    "Open Settings": "Abrir configuración",
+    "Make it yours": "Hazlo tuyo",
+    "Hide, reorder and pin dashboard cards — and find hidden widgets like Category Budgets.": "Oculta, reordena y fija las tarjetas del panel — y descubre widgets ocultos como los presupuestos por categoría.",
     // Atlas Nearby
     "Nearby picks": "Cerca de ti",
     "Price unavailable": "Precio no disponible",
@@ -6794,6 +6822,13 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Decline invite": "Rechazar invitación",
   },
   "it": {
+    // Push notif self-heal + edit affordances (2026-07-21)
+    "Push notifications aren't enabled on this device": "Le notifiche push non sono attivate su questo dispositivo",
+    "Unlocking…": "Sblocco in corso…",
+    "Enable": "Attiva",
+    "Open Settings": "Apri impostazioni",
+    "Make it yours": "Rendilo tuo",
+    "Hide, reorder and pin dashboard cards — and find hidden widgets like Category Budgets.": "Nascondi, riordina e fissa le schede della dashboard — e scopri widget nascosti come i budget per categoria.",
     // Atlas Nearby
     "Nearby picks": "Nelle vicinanze",
     "Price unavailable": "Prezzo non disponibile",
@@ -8491,6 +8526,13 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Decline invite": "Rifiuta invito",
   },
   "nl": {
+    // Push notif self-heal + edit affordances (2026-07-21)
+    "Push notifications aren't enabled on this device": "Pushmeldingen zijn niet ingeschakeld op dit apparaat",
+    "Unlocking…": "Ontgrendelen…",
+    "Enable": "Inschakelen",
+    "Open Settings": "Instellingen openen",
+    "Make it yours": "Maak het van jou",
+    "Hide, reorder and pin dashboard cards — and find hidden widgets like Category Budgets.": "Verberg, herschik en zet dashboardkaarten vast — en ontdek verborgen widgets zoals categoriebudgetten.",
     // Atlas Nearby
     "Nearby picks": "In de buurt",
     "Price unavailable": "Prijs niet beschikbaar",
@@ -10189,6 +10231,13 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Decline invite": "Uitnodiging weigeren",
   },
   "tr": {
+    // Push notif self-heal + edit affordances (2026-07-21)
+    "Push notifications aren't enabled on this device": "Bu cihazda anlık bildirimler etkin değil",
+    "Unlocking…": "Kilit açılıyor…",
+    "Enable": "Etkinleştir",
+    "Open Settings": "Ayarları Aç",
+    "Make it yours": "Kendine göre yap",
+    "Hide, reorder and pin dashboard cards — and find hidden widgets like Category Budgets.": "Panel kartlarını gizle, yeniden sırala ve sabitle — Kategori Bütçeleri gibi gizli widget'ları keşfet.",
     // Atlas Nearby
     "Nearby picks": "Yakındakiler",
     "Price unavailable": "Fiyat mevcut değil",

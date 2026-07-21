@@ -7,6 +7,7 @@ import { ACTIVATED_FLAG_KEY } from './activationFlag';
 import { translateUiString } from './i18n/translationStore';
 import { shouldScheduleRatingPush } from './reviewPrompt';
 import { WeeklyPushSummary, computeWeeklyPushSummary } from './weeklyRecap';
+import { track } from './analytics';
 
 // Expo project ID (from app.json extra.eas.projectId)
 const EXPO_PROJECT_ID = '5c01fc7b-8dd4-4ca5-8a23-75d5762ec940';
@@ -90,18 +91,27 @@ export async function requestPermissionsOnStartup(): Promise<void> {
 /**
  * Get the device's Expo push token and upsert it into the push_tokens table.
  * Call this once after the user is authenticated.
+ *
+ * Returns true when the upsert succeeded, false otherwise — callers remain
+ * fire-and-forget (`.catch(() => {})`), this never rejects. Silent (no
+ * analytics) when permission simply isn't granted yet, since that's an
+ * expected, common state, not a failure. On an actual failure (token fetch or
+ * upsert throwing) it retries once after a short delay; if both attempts fail
+ * it fires a 'push_token_register_failed' analytics event so silent
+ * self-heal failures are visible instead of invisibly leaving users with no
+ * token (verified in prod: 10 of 19 recently-active users had none).
  */
-export async function registerPushToken(userId: string): Promise<void> {
-    try {
-        const { status } = await Notifications.getPermissionsAsync();
-        if (status !== 'granted') return;
+export async function registerPushToken(userId: string): Promise<boolean> {
+    const { status } = await Notifications.getPermissionsAsync();
+    if (status !== 'granted') return false;
 
+    const attempt = async (): Promise<void> => {
         const tokenData = await Notifications.getExpoPushTokenAsync({
             projectId: EXPO_PROJECT_ID,
         });
         const token = tokenData.data;
 
-        await supabase.from('push_tokens').upsert(
+        const { error } = await supabase.from('push_tokens').upsert(
             {
                 user_id: userId,
                 token,
@@ -110,9 +120,24 @@ export async function registerPushToken(userId: string): Promise<void> {
             },
             { onConflict: 'user_id,token' }
         );
+        if (error) throw error;
+    };
 
-    } catch (err) {
-        console.warn('[Notifications] Push token registration failed:', err);
+    try {
+        await attempt();
+        return true;
+    } catch (firstErr) {
+        await new Promise((resolve) => setTimeout(resolve, 2000));
+        try {
+            await attempt();
+            return true;
+        } catch (secondErr) {
+            console.warn('[Notifications] Push token registration failed twice:', secondErr);
+            track('push_token_register_failed', {
+                reason: secondErr instanceof Error ? secondErr.message : String(secondErr),
+            });
+            return false;
+        }
     }
 }
 

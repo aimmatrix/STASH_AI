@@ -26,7 +26,8 @@ import {
     TrendingUp,
     UserPlus,
 } from 'lucide-react-native';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useFocusEffect } from '@react-navigation/native';
 import { ActivityIndicator, Alert, FlatList, Keyboard, KeyboardAvoidingView, Linking, Modal, Platform, ScrollView, StyleSheet, Switch, View } from 'react-native';
 import { Pressable } from '../../components/Pressable';
 import { TextInput } from '../../components/TextInput';
@@ -72,7 +73,7 @@ import {
     type PayFrequency,
 } from '../../utils/paydayLogic';
 import { getSubscriptionStatus, resetProSyncState } from '../../lib/subscription';
-import { cancelPaydayMidnightNotification, cancelStreakReminder, schedulePaydayMidnightNotification } from '../../lib/notificationService';
+import { cancelPaydayMidnightNotification, cancelStreakReminder, schedulePaydayMidnightNotification, getNotificationStatus, requestPermissionsInteractively, registerPushToken } from '../../lib/notificationService';
 import { getShakeEnabled, setShakeEnabled } from '../../lib/shakePrefs';
 import { shareInvite } from '../../lib/referral';
 import { ReferralStatusCard } from '../../components/referral/ReferralStatusCard';
@@ -312,6 +313,15 @@ export default function Profile() {
     const cardPrefsHydratedRef = useRef(false);
     const skipNextCardPrefsPersistRef = useRef(false);
 
+    // FIX (push-notif-batch U3b): OS-level permission status, surfaced as a
+    // banner at the top of the Notifications card. The notify_* toggles above
+    // only control WHICH pushes are sent — they say nothing about whether the
+    // OS is actually delivering them, so a user could have every toggle on
+    // and still receive nothing if permission was never granted. `null` =
+    // not yet checked (banner stays hidden until we know).
+    const [osNotifStatus, setOsNotifStatus] = useState<'granted' | 'denied' | 'undetermined' | null>(null);
+    const lastTokenRegisterAtRef = useRef(0);
+
     useEffect(() => {
         getShakeEnabled().then(setShakeToLogEnabled);
         getBiometricLockEnabled().then(setBiometricLockEnabledState);
@@ -482,6 +492,50 @@ export default function Profile() {
             cancelled = true;
         };
     }, [user?.id]);
+
+    // FIX (push-notif-batch U3b): re-check OS permission status every time this
+    // screen regains focus, so returning from iOS Settings (after tapping "Open
+    // Settings" on a 'denied' banner) updates the banner without needing a
+    // relaunch. On 'granted' we also (re-)register the push token — a user who
+    // enabled permission from Settings directly (bypassing our in-app flows)
+    // would otherwise never get a token written.
+    useFocusEffect(
+        useCallback(() => {
+            let cancelled = false;
+            (async () => {
+                const status = await getNotificationStatus();
+                if (cancelled) return;
+                setOsNotifStatus(status);
+                // Throttled: getExpoPushTokenAsync is a network round-trip and
+                // the upsert is idempotent — once an hour per session is plenty
+                // for the self-heal (the banner's Enable path stays unthrottled).
+                if (
+                    status === 'granted' && user?.id &&
+                    Date.now() - lastTokenRegisterAtRef.current > 60 * 60 * 1000
+                ) {
+                    lastTokenRegisterAtRef.current = Date.now();
+                    registerPushToken(user.id).catch(() => {});
+                }
+            })();
+            return () => {
+                cancelled = true;
+            };
+        }, [user?.id]),
+    );
+
+    const handleNotifStatusBannerPress = useCallback(() => {
+        if (osNotifStatus === 'denied') {
+            Linking.openSettings();
+            return;
+        }
+        (async () => {
+            const status = await requestPermissionsInteractively();
+            setOsNotifStatus(status);
+            if (status === 'granted' && user?.id) {
+                registerPushToken(user.id).catch(() => {});
+            }
+        })();
+    }, [osNotifStatus, user?.id]);
 
     useEffect(() => {
         if (!user?.id || !cardPrefsHydratedRef.current) return;
@@ -1458,6 +1512,31 @@ export default function Profile() {
                     expanded={expandedCard === 'notifications'}
                     onToggle={() => toggleCard('notifications')}
                 >
+                    {osNotifStatus && osNotifStatus !== 'granted' && (
+                        <View style={styles.notifStatusBanner}>
+                            <View style={styles.notifStatusBannerTextWrap}>
+                                <AlertTriangle size={16} color="#F59E0B" accessible={false} />
+                                <Text style={styles.notifStatusBannerText}>
+                                    Push notifications aren't enabled on this device
+                                </Text>
+                            </View>
+                            <Pressable
+                                onPress={handleNotifStatusBannerPress}
+                                style={styles.notifStatusBannerButton}
+                                accessible={true}
+                                accessibilityRole="button"
+                                accessibilityLabel={
+                                    osNotifStatus === 'denied'
+                                        ? translateUiString('Open Settings')
+                                        : translateUiString('Enable')
+                                }
+                            >
+                                <Text style={styles.notifStatusBannerButtonText}>
+                                    {osNotifStatus === 'denied' ? 'Open Settings' : 'Enable'}
+                                </Text>
+                            </Pressable>
+                        </View>
+                    )}
                     <View style={[styles.toggleRow, { marginBottom: 20 }]}>
                         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, flex: 1 }}>
                             <Bell size={18} color="#10B981" accessible={false} />
@@ -2892,6 +2971,44 @@ const styles = StyleSheet.create({
         fontSize: 11,
         color: '#9CA3AF',
         fontFamily: 'Inter_400Regular',
+    },
+    // ── OS notification-permission banner (push-notif-batch U3b) ──────────
+    // One compact row — only rendered when permission isn't granted, so it
+    // adds no chrome for the common case.
+    notifStatusBanner: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        gap: 12,
+        backgroundColor: 'rgba(245, 158, 11, 0.1)',
+        borderRadius: 12,
+        padding: 14,
+        marginBottom: 16,
+        borderWidth: 1,
+        borderColor: 'rgba(245, 158, 11, 0.3)',
+    },
+    notifStatusBannerTextWrap: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 8,
+        flex: 1,
+    },
+    notifStatusBannerText: {
+        fontSize: 12,
+        color: '#F59E0B',
+        fontFamily: 'Inter_500Medium',
+        flexShrink: 1,
+    },
+    notifStatusBannerButton: {
+        backgroundColor: '#F59E0B',
+        borderRadius: 10,
+        paddingVertical: 8,
+        paddingHorizontal: 14,
+    },
+    notifStatusBannerButtonText: {
+        fontSize: 12,
+        color: '#111827',
+        fontFamily: 'Inter_700Bold',
     },
     nextPaydayCard: {
         flexDirection: 'row',

@@ -42,6 +42,14 @@ jest.mock('../lib/reviewPrompt', () => ({
     shouldScheduleRatingPush: () => mockShouldSchedule(),
 }));
 
+// registerPushToken (push-notif-batch U3c) now imports `track` from
+// lib/analytics, which transitively pulls in lib/posthog → posthog-react-native
+// → react-native-svg — a real native module that crashes under Jest. Mock it
+// out at the source so this suite doesn't need the real analytics stack.
+jest.mock('../lib/analytics', () => ({
+    track: jest.fn(),
+}));
+
 import {
     scheduleAppRatingNotification,
     cancelAppRatingNotification,
