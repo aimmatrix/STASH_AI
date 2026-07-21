@@ -12,6 +12,7 @@ import { EN_STRINGS, STRINGS } from './strings';
 import { BULK_TRANSLATIONS } from './bulkStrings';
 import { SUPPLEMENTAL_TRANSLATIONS } from './supplementalStrings';
 import { DIALOG_TRANSLATIONS } from './dialogStrings';
+import { NET_WORTH_INSIGHT_STRINGS } from './netWorthInsightStrings';
 
 function buildAutoTranslations(): Record<LanguageCode, Record<string, string>> {
     const out = {} as Record<LanguageCode, Record<string, string>>;
@@ -42,7 +43,11 @@ function buildAutoTranslations(): Record<LanguageCode, Record<string, string>> {
         const supp = SUPPLEMENTAL_TRANSLATIONS[code];
         if (supp) Object.assign(table, supp);
 
-        // 4. Dialog & placeholder translations (Alert titles/messages/buttons +
+        // 4. Hand-maintained Net Worth hub copy.
+        const netWorth = NET_WORTH_INSIGHT_STRINGS[code];
+        if (netWorth) Object.assign(table, netWorth);
+
+        // 5. Dialog & placeholder translations (Alert titles/messages/buttons +
         // TextInput placeholders) — same exact-match lookup, translated at the
         // Alert call site / placeholder prop instead of <Text>.
         const dialog = DIALOG_TRANSLATIONS[code];

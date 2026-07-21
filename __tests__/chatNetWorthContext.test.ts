@@ -173,4 +173,23 @@ describe('Atlas net-worth system context', () => {
         const line = netWorthLine(buildSystemPrompt(makeContext({ netWorthMinor: null })));
         expect(line).toBe('Net Worth: not available yet');
     });
+
+    it('treats a withheld zero-account figure as unavailable (not factual £0)', () => {
+        // useChatContext clears netWorthMinor when coverage.accountCount === 0.
+        // buildSystemPrompt must never be handed a literal 0 for that case —
+        // if it is null, Atlas must not invent a value.
+        const line = netWorthLine(
+            buildSystemPrompt(
+                makeContext({
+                    netWorthMinor: null,
+                    netWorthLiquidMinor: null,
+                    netWorthDebtMinor: null,
+                    netWorthCurrency: null,
+                    netWorthFxConverted: null,
+                }),
+            ),
+        );
+        expect(line).toBe('Net Worth: not available yet');
+        expect(line).not.toContain('0.00');
+    });
 });

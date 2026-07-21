@@ -737,6 +737,18 @@ export interface AtlasFinancialContext {
     net_worth_debt_minor?: number;
     net_worth_change_30d_minor?: number | null;
     net_worth_change_30d_pct?: number | null;
+    /**
+     * Currency the net-worth minor amounts are denominated in (server total
+     * line). May differ from currency_code when FX fell back to the most
+     * common account currency. Mirror of useChatContext.netWorthCurrency.
+     */
+    net_worth_currency?: string | null;
+    /**
+     * false => totals are an unconverted cross-currency sum and must NOT be
+     * quoted. undefined/null on legacy responses — treat as unknown/OK.
+     * Mirror of useChatContext.netWorthFxConverted.
+     */
+    net_worth_fx_converted?: boolean | null;
     // Trailing multi-month per-category spend history (default last 3 calendar
     // months). Built by lib/categorySpendingHistory.ts from the `transactions`
     // table using the SAME countable-spend filter as the dashboard, so it
@@ -809,6 +821,82 @@ function detectCurrencyQueryWithFallback(
     }
 
     return null;
+}
+
+export interface AtlasNetWorthContextPayload {
+    net_worth: string | null;
+    liquid: string | null;
+    debt: string | null;
+    change_30d: string | null;
+    change_30d_pct: number | null;
+    currency: string;
+    fx_converted: boolean | null;
+    available: boolean;
+    unavailable_reason: 'not_available' | 'fx_unconverted' | null;
+}
+
+/**
+ * Pure formatter for the Atlas/Gemini net_worth context block.
+ * Matches text-chat useChatContext: denominate in the SERVER currency and
+ * withhold the figure when fx_converted === false or amounts are absent.
+ * Exported for regression tests (currency + FX withholding).
+ */
+export function buildAtlasNetWorthContextPayload(input: {
+    currency_code: string;
+    net_worth_minor?: number | null;
+    net_worth_liquid_minor?: number | null;
+    net_worth_debt_minor?: number | null;
+    net_worth_change_30d_minor?: number | null;
+    net_worth_change_30d_pct?: number | null;
+    net_worth_currency?: string | null;
+    net_worth_fx_converted?: boolean | null;
+}): AtlasNetWorthContextPayload {
+    const nwCcy = (input.net_worth_currency || input.currency_code || 'GBP').toUpperCase();
+    const fxConverted = input.net_worth_fx_converted ?? null;
+    const hasAmount = input.net_worth_minor != null;
+
+    if (!hasAmount) {
+        return {
+            net_worth: null,
+            liquid: null,
+            debt: null,
+            change_30d: null,
+            change_30d_pct: null,
+            currency: nwCcy,
+            fx_converted: fxConverted,
+            available: false,
+            unavailable_reason: 'not_available',
+        };
+    }
+
+    if (fxConverted === false) {
+        return {
+            net_worth: null,
+            liquid: null,
+            debt: null,
+            change_30d: null,
+            change_30d_pct: null,
+            currency: nwCcy,
+            fx_converted: false,
+            available: false,
+            unavailable_reason: 'fx_unconverted',
+        };
+    }
+
+    const fmt = (minor: number) => formatBalance(minor, nwCcy);
+    return {
+        net_worth: fmt(input.net_worth_minor!),
+        liquid: input.net_worth_liquid_minor != null ? fmt(input.net_worth_liquid_minor) : null,
+        debt: input.net_worth_debt_minor != null ? fmt(input.net_worth_debt_minor) : null,
+        change_30d: input.net_worth_change_30d_minor != null
+            ? fmt(input.net_worth_change_30d_minor)
+            : null,
+        change_30d_pct: input.net_worth_change_30d_pct ?? null,
+        currency: nwCcy,
+        fx_converted: fxConverted,
+        available: true,
+        unavailable_reason: null,
+    };
 }
 
 export const getAtlasResponse = async (
@@ -1033,23 +1121,19 @@ export const getAtlasResponse = async (
         // / "what's my net worth" answers in net_worth. When change_30d is
         // positive, reinforce progress. When negative, surface drivers by
         // pairing with the credit_cards block (e.g. card debt grew). If
-        // net_worth is null, the data is not yet available — say so honestly
-        // and never invent a number.
-        net_worth: {
-            net_worth: context.net_worth_minor != null
-                ? `${cs}${(context.net_worth_minor / currencyMinorUnitFactor(context.currency_code)).toFixed(currencyFractionDigits(context.currency_code))}`
-                : null,
-            liquid: context.net_worth_liquid_minor != null
-                ? `${cs}${(context.net_worth_liquid_minor / currencyMinorUnitFactor(context.currency_code)).toFixed(currencyFractionDigits(context.currency_code))}`
-                : null,
-            debt: context.net_worth_debt_minor != null
-                ? `${cs}${(context.net_worth_debt_minor / currencyMinorUnitFactor(context.currency_code)).toFixed(currencyFractionDigits(context.currency_code))}`
-                : null,
-            change_30d: context.net_worth_change_30d_minor != null
-                ? `${cs}${(context.net_worth_change_30d_minor / currencyMinorUnitFactor(context.currency_code)).toFixed(currencyFractionDigits(context.currency_code))}`
-                : null,
-            change_30d_pct: context.net_worth_change_30d_pct ?? null,
-        },
+        // net_worth is null / unavailable, say so honestly and never invent
+        // a number. Matches text-chat useChatContext: format in the SERVER
+        // currency and withhold when fx_converted === false.
+        net_worth: buildAtlasNetWorthContextPayload({
+            currency_code: context.currency_code,
+            net_worth_minor: context.net_worth_minor,
+            net_worth_liquid_minor: context.net_worth_liquid_minor,
+            net_worth_debt_minor: context.net_worth_debt_minor,
+            net_worth_change_30d_minor: context.net_worth_change_30d_minor,
+            net_worth_change_30d_pct: context.net_worth_change_30d_pct,
+            net_worth_currency: context.net_worth_currency,
+            net_worth_fx_converted: context.net_worth_fx_converted,
+        }),
         // Trailing multi-month per-category spend history (default last 3
         // calendar months). THE source of truth for any "over the last N
         // months", "where am I overspending", "what's my trend", or "give me

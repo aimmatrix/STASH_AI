@@ -4,6 +4,15 @@ import {
     requireProUser,
 } from '../_shared/auth.ts';
 import { convertMinor } from '../_shared/minorUnits.ts';
+import {
+    classifyAccountType,
+    liabilityOwedMinor,
+    normalizeAccountType,
+} from './classify.ts';
+import {
+    buildComparisonMeta,
+    type DriverAccountSnapshot,
+} from './comparison.ts';
 
 interface ErApiResponse {
     result?: string;
@@ -59,6 +68,8 @@ interface RequestBody {
 
 interface BankConnectionEmbed {
     institution_name: string | null;
+    status?: string | null;
+    last_synced_at?: string | null;
 }
 
 interface AccountRow {
@@ -127,15 +138,15 @@ function normaliseWindow(value: unknown): NetWorthWindow {
     return '30d';
 }
 
-function institutionName(account: AccountRow): string {
+function connectionEmbed(account: AccountRow): BankConnectionEmbed | null {
     const embed = Array.isArray(account.bank_connections)
         ? account.bank_connections[0]
         : account.bank_connections;
-    return embed?.institution_name?.trim() || 'Unknown institution';
+    return embed ?? null;
 }
 
-function isCard(account: AccountRow): boolean {
-    return account.account_type === 'CREDIT_CARD';
+function institutionName(account: AccountRow): string {
+    return connectionEmbed(account)?.institution_name?.trim() || 'Unknown institution';
 }
 
 function sortDescByBalance<T extends { balanceMinor: number }>(rows: T[]): T[] {
@@ -163,6 +174,27 @@ function pickClosestHistory(
     }
 
     return best;
+}
+
+/** Max last_synced_at across active connections backing the account set. */
+function latestSyncedAtFromAccounts(accounts: AccountRow[]): string | null {
+    let latest: string | null = null;
+    for (const account of accounts) {
+        const synced = connectionEmbed(account)?.last_synced_at ?? null;
+        if (!synced) continue;
+        if (latest == null || synced > latest) latest = synced;
+    }
+    return latest;
+}
+
+function emptyCoverage(accountCount = 0) {
+    return {
+        accountCount,
+        includedAccountCount: 0,
+        excludedAccountCount: accountCount,
+        latestSyncedAt: null as string | null,
+        historyComplete: false,
+    };
 }
 
 Deno.serve(async (req: Request) => {
@@ -194,7 +226,7 @@ Deno.serve(async (req: Request) => {
         const { data: accountsData, error: accountsErr } = await ctx.serviceClient
             .from('bank_accounts')
             .select(
-                'id, account_type, account_name, currency, balance_minor, credit_limit_minor, bank_connections!inner(institution_name, status)',
+                'id, account_type, account_name, currency, balance_minor, credit_limit_minor, bank_connections!inner(institution_name, status, last_synced_at)',
             )
             .eq('user_id', ctx.user.id)
             .eq('is_hidden', false)
@@ -205,6 +237,11 @@ Deno.serve(async (req: Request) => {
         }
 
         const accounts = (accountsData ?? []) as AccountRow[];
+        const latestSyncedAt = latestSyncedAtFromAccounts(accounts);
+
+        // Zero eligible accounts: keep numeric zeros for wire compatibility, but
+        // surface coverage.accountCount === 0 so consumers/Atlas treat the figure
+        // as unavailable rather than a factual £0 net worth.
         if (accounts.length === 0) {
             return json({
                 window,
@@ -222,12 +259,52 @@ Deno.serve(async (req: Request) => {
                 breakdown: { liquid: [], debt: [] },
                 historyAvailable: false,
                 fx_converted: true,
+                coverage: emptyCoverage(0),
             }, 200, req);
         }
 
-        const accountIds = accounts.map((a) => a.id);
+        const classified = accounts.map((a) => ({
+            account: a,
+            class: classifyAccountType(a.account_type),
+            accountType: normalizeAccountType(a.account_type) || 'UNKNOWN',
+        }));
+        const included = classified.filter(
+            (c): c is typeof c & { class: 'liquid' | 'liability' } => c.class !== 'excluded',
+        );
+        const excludedCount = classified.length - included.length;
+        const includedAccounts = included.map((c) => c.account);
+        const includedIds = includedAccounts.map((a) => a.id);
+
+        // All accounts unknown — still unavailable for a meaningful total.
+        if (includedAccounts.length === 0) {
+            return json({
+                window,
+                asOfDate,
+                netWorthMinor: 0,
+                liquidMinor: 0,
+                debtMinor: 0,
+                currency: 'GBP',
+                history: [],
+                change: {
+                    change7d: null,
+                    change30d: null,
+                    change90d: null,
+                },
+                breakdown: { liquid: [], debt: [] },
+                historyAvailable: false,
+                fx_converted: true,
+                coverage: {
+                    accountCount: accounts.length,
+                    includedAccountCount: 0,
+                    excludedAccountCount: excludedCount,
+                    latestSyncedAt,
+                    historyComplete: false,
+                },
+            }, 200, req);
+        }
+
         const currencyCounts = new Map<string, number>();
-        for (const account of accounts) {
+        for (const account of includedAccounts) {
             const key = (account.currency ?? '').trim().toUpperCase();
             if (!key) continue;
             currencyCounts.set(key, (currencyCounts.get(key) ?? 0) + 1);
@@ -252,8 +329,9 @@ Deno.serve(async (req: Request) => {
         // currency as base, 8s timeout); if it fails or any needed rate is
         // missing, fall back to the legacy raw sum labelled with primaryCurrency
         // and flag fx_converted:false so the client can distinguish the two.
+        // Current FX applied to history is acceptable but is NOT exact historical FX.
         const sourceCurrencies = new Set<string>();
-        for (const a of accounts) {
+        for (const a of includedAccounts) {
             const c = (a.currency ?? '').trim().toUpperCase();
             if (c) sourceCurrencies.add(c);
         }
@@ -295,15 +373,18 @@ Deno.serve(async (req: Request) => {
         let liquidMinor = 0;
         let debtMinor = 0;
 
-        const liquidBreakdown = accounts
-            .filter((a) => !isCard(a))
-            .map((a) => {
+        const liquidBreakdown = included
+            .filter((c) => c.class === 'liquid')
+            .map((c) => {
+                const a = c.account;
                 const balanceMinor = Math.round(asNumber(a.balance_minor));
                 // Breakdown rows stay in each account's NATIVE currency (the client
                 // renders row.balanceMinor with row.currency); only the total-line
                 // liquidMinor is converted into the profile currency.
                 liquidMinor += toTotal(balanceMinor, a.currency);
                 return {
+                    accountId: a.id,
+                    accountType: c.accountType,
                     institutionName: institutionName(a),
                     accountName: a.account_name?.trim() || 'Account',
                     balanceMinor,
@@ -311,18 +392,25 @@ Deno.serve(async (req: Request) => {
                 };
             });
 
-        const debtBreakdown = accounts
-            .filter((a) => isCard(a))
-            .map((a) => {
-                const balanceMinor = Math.max(0, Math.round(asNumber(a.balance_minor)));
+        const debtBreakdown = included
+            .filter((c) => c.class === 'liability')
+            .map((c) => {
+                const a = c.account;
+                const balanceMinor = liabilityOwedMinor(asNumber(a.balance_minor));
                 debtMinor += toTotal(balanceMinor, a.currency);
-                const limitMinor = a.credit_limit_minor == null ? null : Math.round(asNumber(a.credit_limit_minor));
+                // Credit-only fields stay nullable for LOAN (and cards without a limit).
+                const isCard = c.accountType === 'CREDIT_CARD';
+                const limitMinor = isCard && a.credit_limit_minor != null
+                    ? Math.round(asNumber(a.credit_limit_minor))
+                    : null;
                 const utilization = limitMinor != null && limitMinor > 0
                     ? Number(Math.max(0, Math.min(1, balanceMinor / limitMinor)).toFixed(4))
                     : null;
                 return {
+                    accountId: a.id,
+                    accountType: c.accountType,
                     institutionName: institutionName(a),
-                    accountName: a.account_name?.trim() || 'Credit Card',
+                    accountName: a.account_name?.trim() || (isCard ? 'Credit Card' : 'Loan'),
                     balanceMinor,
                     currency: (a.currency ?? primaryCurrency).toUpperCase(),
                     limitMinor,
@@ -336,7 +424,7 @@ Deno.serve(async (req: Request) => {
             .from('bank_account_balance_snapshots')
             .select('snapshot_date, bank_account_id, balance_minor')
             .eq('user_id', ctx.user.id)
-            .in('bank_account_id', accountIds)
+            .in('bank_account_id', includedIds)
             .lte('snapshot_date', asOfDate)
             .order('snapshot_date', { ascending: true });
 
@@ -354,38 +442,62 @@ Deno.serve(async (req: Request) => {
 
         const sortedDates = Array.from(rowsByDate.keys()).sort();
         const lastByAccount = new Map<string, number>();
-        const accountIdSet = new Set(accountIds);
-        const cardAccountIds = new Set(accounts.filter(isCard).map((a) => a.id));
+        const includedIdSet = new Set(includedIds);
+        const liabilityAccountIds = new Set(
+            included.filter((c) => c.class === 'liability').map((c) => c.account.id),
+        );
+        const classByAccount = new Map(included.map((c) => [c.account.id, c.class] as const));
+        const metaByAccount = new Map(included.map((c) => [c.account.id, {
+            institutionName: institutionName(c.account),
+            accountName: c.account.account_name?.trim()
+                || (c.class === 'liability'
+                    ? (c.accountType === 'CREDIT_CARD' ? 'Credit Card' : 'Loan')
+                    : 'Account'),
+        }] as const));
         // account id -> native currency, so history snapshots (which store only
         // bank_account_id + balance_minor) convert on the same FX basis as the
         // total line above.
         const currencyByAccount = new Map<string, string>();
-        for (const a of accounts) {
+        for (const a of includedAccounts) {
             currencyByAccount.set(a.id, (a.currency ?? '').trim().toUpperCase());
         }
         const history: HistoryPoint[] = [];
 
+        // Track whether every included account had a balance by window start
+        // (required before claiming comparison drivers).
+        let balancesAtWindowStart: Map<string, number> | null = null;
+
         for (const day of sortedDates) {
             const dayRows = rowsByDate.get(day) ?? [];
             for (const row of dayRows) {
-                if (!accountIdSet.has(row.bank_account_id)) continue;
-                lastByAccount.set(row.bank_account_id, Math.round(asNumber(row.balance_minor)));
+                if (!includedIdSet.has(row.bank_account_id)) continue;
+                const raw = Math.round(asNumber(row.balance_minor));
+                const kind = classByAccount.get(row.bank_account_id);
+                const nativeBalance = kind === 'liability' ? liabilityOwedMinor(raw) : raw;
+                lastByAccount.set(row.bank_account_id, nativeBalance);
+            }
+
+            if (day <= windowStartIso && lastByAccount.size >= includedIds.length) {
+                balancesAtWindowStart = new Map(lastByAccount);
             }
 
             if (day < windowStartIso) continue;
 
-            if (lastByAccount.size < accountIds.length) {
+            if (lastByAccount.size < includedIds.length) {
                 continue;
             }
 
             let dayLiquid = 0;
             let dayDebt = 0;
 
-            for (const accountId of accountIds) {
+            for (const accountId of includedIds) {
                 const nativeBalance = lastByAccount.get(accountId) ?? 0;
                 const cur = currencyByAccount.get(accountId);
-                if (cardAccountIds.has(accountId)) dayDebt += toTotal(Math.max(0, nativeBalance), cur);
-                else dayLiquid += toTotal(nativeBalance, cur);
+                if (liabilityAccountIds.has(accountId)) {
+                    dayDebt += toTotal(nativeBalance, cur);
+                } else {
+                    dayLiquid += toTotal(nativeBalance, cur);
+                }
             }
 
             history.push({
@@ -395,6 +507,12 @@ Deno.serve(async (req: Request) => {
                 debtMinor: dayDebt,
             });
         }
+
+        // If we never hit an exact window-start day with full coverage, accept
+        // the carried-forward map once every included account has a prior snapshot
+        // and the earliest history day is within 3 days of the window start.
+        const historyComplete = balancesAtWindowStart != null
+            && balancesAtWindowStart.size >= includedIds.length;
 
         function changeFor(days: 7 | 30 | 90) {
             const target = new Date(Date.UTC(
@@ -410,6 +528,45 @@ Deno.serve(async (req: Request) => {
             const deltaMinor = toMinor - fromMinor;
             const deltaPct = fromMinor === 0 ? null : Number((((deltaMinor / Math.abs(fromMinor)) * 100).toFixed(1)));
             return { fromMinor, toMinor, deltaMinor, deltaPct };
+        }
+
+        // Selected-window comparison + top drivers. Only when start coverage is
+        // complete — never invent drivers from a partial account set.
+        let comparison = null as ReturnType<typeof buildComparisonMeta>;
+        if (fxConverted && historyComplete && balancesAtWindowStart) {
+            const fromPoint = pickClosestHistory(history, windowStartIso);
+            if (fromPoint) {
+                const driverAccounts: DriverAccountSnapshot[] = included.map((c) => {
+                    const fromNative = balancesAtWindowStart!.get(c.account.id) ?? 0;
+                    const toNative = c.class === 'liability'
+                        ? liabilityOwedMinor(asNumber(c.account.balance_minor))
+                        : Math.round(asNumber(c.account.balance_minor));
+                    const cur = c.account.currency;
+                    return {
+                        accountId: c.account.id,
+                        accountType: c.accountType,
+                        institutionName: metaByAccount.get(c.account.id)!.institutionName,
+                        accountName: metaByAccount.get(c.account.id)!.accountName,
+                        kind: c.class,
+                        fromMinor: toTotal(fromNative, cur),
+                        toMinor: toTotal(toNative, cur),
+                    };
+                });
+
+                comparison = buildComparisonMeta({
+                    days: windowDays,
+                    fromDate: fromPoint.date,
+                    toDate: asOfDate,
+                    netWorthFromMinor: fromPoint.netWorthMinor,
+                    netWorthToMinor: netWorthMinor,
+                    liquidFromMinor: fromPoint.liquidMinor,
+                    liquidToMinor: liquidMinor,
+                    debtFromMinor: fromPoint.debtMinor,
+                    debtToMinor: debtMinor,
+                    accounts: driverAccounts,
+                    startCoverageComplete: true,
+                });
+            }
         }
 
         return json({
@@ -433,7 +590,16 @@ Deno.serve(async (req: Request) => {
             // true = netWorthMinor/liquidMinor/debtMinor + history are in `currency`
             // (profile currency). false = FX lookup failed; values are the legacy
             // raw cross-currency sum labelled with the most-frequent currency.
+            // History uses current FX rates — not exact historical FX.
             fx_converted: fxConverted,
+            coverage: {
+                accountCount: accounts.length,
+                includedAccountCount: includedAccounts.length,
+                excludedAccountCount: excludedCount,
+                latestSyncedAt,
+                historyComplete,
+            },
+            ...(comparison ? { comparison } : {}),
         }, 200, req);
     } catch (err) {
         console.error('[net-worth] error:', err instanceof Error ? err.message : err);

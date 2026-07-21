@@ -29,7 +29,7 @@ import { getPayCycle } from '../utils/payCycle';
 import { hasIncomeEstimate, isIrregularFrequency } from '../utils/paydayLogic';
 import { deriveLiquidCash, deriveSafeToSpend } from './safeToSpend';
 import type { CashflowSummary } from '../hooks/useCashflowSummary';
-import type { NetWorthResponse } from '../hooks/useNetWorth';
+import { isNetWorthAvailable, type NetWorthResponse } from '../hooks/useNetWorth';
 import { manualWalletFromProfile } from './wallet';
 
 /* ------------------------------------------------------------------ *
@@ -131,6 +131,8 @@ function minimalContext(
         net_worth_debt_minor: undefined,
         net_worth_change_30d_minor: null,
         net_worth_change_30d_pct: null,
+        net_worth_currency: null,
+        net_worth_fx_converted: null,
         cards: [],
         cash_accounts: [],
         debit_cards: [],
@@ -594,12 +596,34 @@ export async function buildAtlasContext(userId: string): Promise<AtlasFinancialC
         // Net Worth Hub rollup — 60s cache. Atlas grounds
         // "how am I doing financially" / "what's my net worth"
         // answers and reinforces / diagnoses 30d direction.
+        // Withhold amounts when coverage is empty or FX failed — matching
+        // the text-chat useChatContext path so voice never quotes a false £0.
         const netWorth = await fetchNetWorthForChatContext(userId);
-        const netWorthMinor = netWorth?.netWorthMinor ?? null;
-        const netWorthLiquidMinor = netWorth?.liquidMinor ?? null;
-        const netWorthDebtMinor = netWorth?.debtMinor ?? null;
-        const netWorthChange30dMinor = netWorth?.change.change30d?.deltaMinor ?? null;
-        const netWorthChange30dPct = netWorth?.change.change30d?.deltaPct ?? null;
+        const netWorthAvailable = isNetWorthAvailable(netWorth);
+        const netWorthFxFailed = netWorth?.fx_converted === false;
+        const netWorthMinor = netWorthAvailable
+            ? (netWorth?.netWorthMinor ?? null)
+            : netWorthFxFailed
+                ? (netWorth?.netWorthMinor ?? null)
+                : null;
+        const netWorthLiquidMinor = netWorthAvailable
+            ? (netWorth?.liquidMinor ?? null)
+            : netWorthFxFailed
+                ? (netWorth?.liquidMinor ?? null)
+                : null;
+        const netWorthDebtMinor = netWorthAvailable
+            ? (netWorth?.debtMinor ?? null)
+            : netWorthFxFailed
+                ? (netWorth?.debtMinor ?? null)
+                : null;
+        const netWorthChange30dMinor = netWorthAvailable
+            ? (netWorth?.change.change30d?.deltaMinor ?? null)
+            : null;
+        const netWorthChange30dPct = netWorthAvailable
+            ? (netWorth?.change.change30d?.deltaPct ?? null)
+            : null;
+        const netWorthCurrency = netWorth?.currency ?? null;
+        const netWorthFxConverted = netWorth?.fx_converted ?? null;
 
         // Trailing 3-calendar-month per-category spend history — same dedicated
         // lightweight query the text chat uses, kept separate from the
@@ -663,6 +687,8 @@ export async function buildAtlasContext(userId: string): Promise<AtlasFinancialC
             net_worth_debt_minor: netWorthDebtMinor ?? undefined,
             net_worth_change_30d_minor: netWorthChange30dMinor,
             net_worth_change_30d_pct: netWorthChange30dPct,
+            net_worth_currency: netWorthCurrency,
+            net_worth_fx_converted: netWorthFxConverted,
             cards: cardsForAtlas,
             cash_accounts: cashAccountsForAtlas,
             debit_cards: debitCardsForAtlas,

@@ -56,6 +56,8 @@ export interface NetWorthHistoryPoint {
 }
 
 export interface NetWorthBreakdownLiquid {
+    accountId?: string;
+    accountType?: string;
     institutionName: string;
     accountName: string;
     balanceMinor: number;
@@ -63,12 +65,54 @@ export interface NetWorthBreakdownLiquid {
 }
 
 export interface NetWorthBreakdownDebt {
+    accountId?: string;
+    accountType?: string;
     institutionName: string;
     accountName: string;
     balanceMinor: number;
     currency: string;
+    /** Present for CREDIT_CARD when the provider supplied a limit; null for LOAN. */
     limitMinor: number | null;
+    /** Present for CREDIT_CARD with a positive limit; null for LOAN / unlimited cards. */
     utilization: number | null;
+}
+
+/** Coverage / freshness metadata — optional for legacy (pre-overhaul) responses. */
+export interface NetWorthCoverage {
+    accountCount: number;
+    includedAccountCount: number;
+    excludedAccountCount: number;
+    /** Max `bank_connections.last_synced_at` across active connections, or null. */
+    latestSyncedAt: string | null;
+    /**
+     * True when every included account had a balance snapshot by the selected
+     * window start — required before comparison drivers are trustworthy.
+     */
+    historyComplete: boolean;
+}
+
+export interface NetWorthTopDriver {
+    accountId: string;
+    accountType: string;
+    institutionName: string;
+    accountName: string;
+    /** Raw balance change in total currency (to − from). */
+    deltaMinor: number;
+    /**
+     * Net-worth impact: liquid ↑ / debt ↓ → positive; liquid ↓ / debt ↑ → negative.
+     */
+    effectMinor: number;
+}
+
+/** Selected-window comparison — omitted when start-of-period coverage is incomplete. */
+export interface NetWorthComparison {
+    days: number;
+    fromDate: string;
+    toDate: string;
+    netWorthDeltaMinor: number;
+    liquidDeltaMinor: number;
+    debtDeltaMinor: number;
+    topDrivers: NetWorthTopDriver[];
 }
 
 /** Canonical response shape returned by the `net-worth` edge function. */
@@ -104,6 +148,30 @@ export interface NetWorthResponse {
      * required.
      */
     fx_converted?: boolean;
+    /**
+     * Optional coverage metadata (overhaul). Absent on legacy responses —
+     * consumers must not require it. When present, `accountCount === 0` (or
+     * `includedAccountCount === 0`) means the numeric zeros are NOT a factual
+     * net worth and must not be quoted by Atlas / shown as £0 wealth.
+     */
+    coverage?: NetWorthCoverage;
+    /** Optional selected-window comparison; omitted when unreliable. */
+    comparison?: NetWorthComparison;
+}
+
+/**
+ * Whether a NetWorthResponse is safe to display / quote as the user's linked
+ * net worth. Legacy responses without `coverage` remain supported (only an
+ * explicit fx_converted:false or a post-overhaul empty coverage blocks them).
+ */
+export function isNetWorthAvailable(data: NetWorthResponse | null | undefined): boolean {
+    if (!data) return false;
+    if (data.fx_converted === false) return false;
+    if (data.coverage) {
+        if (data.coverage.accountCount === 0) return false;
+        if (data.coverage.includedAccountCount === 0) return false;
+    }
+    return true;
 }
 
 export interface UseNetWorthResult {

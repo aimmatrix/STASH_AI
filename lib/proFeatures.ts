@@ -34,7 +34,7 @@ export const PRO_FEATURES: ProFeature[] = [
   { key: 'solonCall', title: 'Solon voice calls', blurb: 'Call Solon, your proactive AI money advisor.', icon: 'PhoneCall', category: 'ai' },
   { key: 'banking', title: 'Bank sync & multiple accounts', blurb: 'Auto-import transactions and link multiple bank accounts.', icon: 'Landmark', category: 'banking' },
   { key: 'tax', title: 'AI tax assistant', blurb: 'Multi-region + UK tax chat, follow-ups and scenarios (the calculator stays free).', icon: 'Receipt', category: 'planning' },
-  { key: 'netWorth', title: 'Net worth dashboard', blurb: 'Track your total wealth across every account.', icon: 'TrendingUp', category: 'planning' },
+  { key: 'netWorth', title: 'Linked net worth', blurb: 'See linked cash, card, and loan balances with trend and change.', icon: 'TrendingUp', category: 'planning' },
   { key: 'cashflow', title: 'Cashflow forecast', blurb: 'See your pay-cycle future before it happens.', icon: 'Activity', category: 'planning' },
   { key: 'simulator', title: 'Time-travel simulator', blurb: 'Model any "what if?" on your money.', icon: 'Wand2', category: 'planning' },
   { key: 'debtPlanner', title: 'AI debt planner', blurb: 'Snowball / avalanche payoff strategy and projected debt-free date.', icon: 'TrendingDown', category: 'planning' },
@@ -73,7 +73,7 @@ export const FREE_VS_PRO: { label: string; free: string; pro: string }[] = [
 
 /** Per-feature copy for ProGate lock screens. */
 export const GATE_COPY: Record<string, { title: string; description: string }> = {
-  netWorth: { title: 'Net Worth', description: 'Track your total wealth across every account and watch it grow — with Stash Pro.' },
+  netWorth: { title: 'Linked net worth', description: 'See linked cash, card, and loan balances with trend and change — with Stash Pro.' },
   cashflow: { title: 'Cashflow Forecast', description: 'See your pay-cycle future before it happens — with Stash Pro.' },
   simulator: { title: 'Time-Travel Simulator', description: 'Model any "what if?" on your money — with Stash Pro.' },
   splitBills: { title: 'Pro splits the receipt for you', description: 'Splitting and settling bills is free. Go Pro to snap a receipt and let the AI itemise it — who had what, with tax and service shared fairly.' },

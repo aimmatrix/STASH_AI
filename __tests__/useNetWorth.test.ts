@@ -33,6 +33,7 @@ import {
     NetWorthResponse,
     NetWorthWindow,
     __resetNetWorthCacheForTests,
+    isNetWorthAvailable,
     useNetWorth,
 } from '../hooks/useNetWorth';
 import { supabase } from '../lib/supabase';
@@ -239,5 +240,22 @@ describe('useNetWorth', () => {
         expect(result.current.error).toBeNull();
         expect(result.current.loading).toBe(false);
         expect(result.current.data).toBeNull();
+    });
+
+    it('exports isNetWorthAvailable that treats zero-account coverage as unavailable', () => {
+        const payload = buildPayload({
+            netWorthMinor: 0,
+            liquidMinor: 0,
+            debtMinor: 0,
+            coverage: {
+                accountCount: 0,
+                includedAccountCount: 0,
+                excludedAccountCount: 0,
+                latestSyncedAt: null,
+                historyComplete: false,
+            },
+        });
+        expect(isNetWorthAvailable(payload)).toBe(false);
+        expect(isNetWorthAvailable(buildPayload())).toBe(true);
     });
 });

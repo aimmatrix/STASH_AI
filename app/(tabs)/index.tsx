@@ -84,6 +84,8 @@ import { useActivityFeed } from '../../hooks/useActivityFeed';
 import { useDashboardData, DASHBOARD_FRESHNESS_MS } from '../../hooks/useDashboardData';
 import { useGoals } from '../../hooks/useGoals';
 import { useUserRegion } from '../../hooks/useUserRegion';
+import type { NetWorthResponse } from '../../hooks/useNetWorth';
+import { isNetWorthTileVisible } from '../../components/net-worth/insightSelectors';
 import { BillingResult, processSubscriptionBilling } from '../../lib/subscriptionBilling';
 import { DetectedSubscription, detectRecurringPayments } from '../../lib/subscriptionDetector';
 import {
@@ -163,60 +165,6 @@ interface CashflowSummary {
     topGrowingCategory: { category: string; deltaPct: number } | null;
   } | null;
   safeToSpendPerDayMinor: number | null;
-}
-
-type NetWorthWindow = '30d' | '90d' | '365d';
-
-interface NetWorthChangeEntry {
-  fromMinor: number;
-  toMinor: number;
-  deltaMinor: number;
-  deltaPct: number | null;
-}
-
-interface NetWorthHistoryPoint {
-  date: string;
-  netWorthMinor: number;
-  liquidMinor: number;
-  debtMinor: number;
-}
-
-interface NetWorthBreakdownLiquid {
-  institutionName: string;
-  accountName: string;
-  balanceMinor: number;
-  currency: string;
-}
-
-interface NetWorthBreakdownDebt {
-  institutionName: string;
-  accountName: string;
-  balanceMinor: number;
-  creditLimitMinor: number | null;
-  utilization: number | null;
-}
-
-interface NetWorthResponse {
-  window: NetWorthWindow;
-  asOfDate: string;
-  netWorthMinor: number;
-  liquidMinor: number;
-  debtMinor: number;
-  currency: string;
-  history: NetWorthHistoryPoint[];
-  change: {
-    change7d: NetWorthChangeEntry | null;
-    change30d: NetWorthChangeEntry | null;
-    change90d: NetWorthChangeEntry | null;
-  };
-  breakdown: {
-    liquid: NetWorthBreakdownLiquid[];
-    debt: NetWorthBreakdownDebt[];
-  };
-  historyAvailable: boolean;
-  /** See hooks/useNetWorth.ts — false means the totals are an unconverted
-   *  cross-currency sum. Undefined on the pre-FX deployment. */
-  fx_converted?: boolean;
 }
 
 interface NetWorthCacheEntry {
@@ -1785,8 +1733,7 @@ export default function DashboardScreen() {
       />
     ) : null;
 
-  const netWorthTileEl = netWorth &&
-    (netWorth.netWorthMinor !== 0 || netWorth.breakdown.liquid.length > 0 || netWorth.breakdown.debt.length > 0) ? (
+  const netWorthTileEl = netWorth && isNetWorthTileVisible(netWorth) ? (
       <NetWorthTile
         response={netWorth}
         onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {}); router.push('/net-worth' as Href); }}
@@ -2002,12 +1949,12 @@ export default function DashboardScreen() {
 
       case 'netWorth':
         if (!netWorthFetchResolved && user?.id && netWorthCache.has(user.id)) {
-          return <AsyncProTileSkeleton title="NET WORTH" />;
+          return <AsyncProTileSkeleton title="LINKED NET WORTH" />;
         }
         if (netWorthFetchFailed && !netWorthTileEl) {
           return (
             <AsyncProTileError
-              title="NET WORTH"
+              title="LINKED NET WORTH"
               onRetry={retryNetWorthTile}
             />
           );
@@ -2791,8 +2738,6 @@ function NetWorthTile(props: {
 }) {
   const { response, onPress } = props;
   const change30d = response.change.change30d;
-  // Explicit `false` only — `undefined` means the deployed function predates
-  // the FX build and makes no claim either way.
   const fxUnconverted = response.fx_converted === false;
   const isPositiveNetWorth = response.netWorthMinor >= 0;
   const isPositiveChange = (change30d?.deltaMinor ?? 0) >= 0;
@@ -2802,6 +2747,10 @@ function NetWorthTile(props: {
   const changePct = change30d?.deltaPct != null
     ? ` (${Math.abs(change30d.deltaPct).toFixed(1)}%)`
     : '';
+  const amountLabel = `${fxUnconverted ? 'approximately ' : ''}${formatBalance(response.netWorthMinor, response.currency)}`;
+  const changeLabel = change30d
+    ? `${isPositiveChange ? 'up' : 'down'} ${formatBalance(Math.abs(change30d.deltaMinor), response.currency)} over 30 days`
+    : 'history building';
 
   return (
     <Pressable
@@ -2809,10 +2758,12 @@ function NetWorthTile(props: {
       onPress={onPress}
       accessible
       accessibilityRole="button"
-      accessibilityLabel="Net worth, view full hub"
+      accessibilityLabel={translateUiString('Linked net worth {amount}, {change}, view full hub')
+        .replace('{amount}', amountLabel)
+        .replace('{change}', changeLabel)}
     >
       <View style={styles.netWorthHeader}>
-        <Text style={styles.netWorthTitle}>NET WORTH</Text>
+        <Text style={styles.netWorthTitle}>LINKED NET WORTH</Text>
         <ChevronRight color="#6B7280" size={20} strokeWidth={2} />
       </View>
 
@@ -2821,7 +2772,7 @@ function NetWorthTile(props: {
         {formatBalance(response.netWorthMinor, response.currency)}
       </Text>
       <Text style={styles.netWorthSubtitle}>
-        {formatBalance(response.liquidMinor, response.currency)} cash  -  {formatBalance(response.debtMinor, response.currency)} debt
+        {formatBalance(response.liquidMinor, response.currency)} cash  -  {formatBalance(response.debtMinor, response.currency)} cards & loans
       </Text>
 
       {fxUnconverted ? (
@@ -2830,10 +2781,10 @@ function NetWorthTile(props: {
 
       {change30d ? (
         <Text style={[styles.netWorthChange, { color: changeColor }]}>
-          {changePrefix} {formatBalance(Math.abs(change30d.deltaMinor), response.currency)} this month{changePct}
+          {changePrefix} {formatBalance(Math.abs(change30d.deltaMinor), response.currency)} last 30 days{changePct}
         </Text>
       ) : (
-        <Text style={styles.netWorthHistoryText}>History begins today</Text>
+        <Text style={styles.netWorthHistoryText}>History is still building</Text>
       )}
     </Pressable>
   );

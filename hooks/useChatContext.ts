@@ -4,7 +4,7 @@ import { supabase } from '../lib/supabase';
 import { fetchGoalsForAiContext } from '../lib/aiGoalsFetch';
 import { isCountableSpend } from '../lib/transactionFilters';
 import type { CashflowSummary } from './useCashflowSummary';
-import type { NetWorthResponse } from './useNetWorth';
+import { isNetWorthAvailable, type NetWorthResponse } from './useNetWorth';
 import { getPayCycle } from '../utils/payCycle';
 import { deriveLiquidCash, deriveSafeToSpend } from '../lib/safeToSpend';
 import { manualWalletFromProfile } from '../lib/wallet';
@@ -453,10 +453,11 @@ export function useChatContext(): ChatContext {
 
                 // Net Worth Hub rollup — 60s cache. Atlas grounds "how am I
                 // doing financially" / "what's my net worth" answers here.
-                // Fields stay null when the user has no linked accounts so
-                // Atlas can honestly say data isn't available yet.
+                // Fields stay null when the figure is unavailable (no linked
+                // accounts, zero included accounts, or explicit FX failure) so
+                // Atlas never quotes a factual £0 / mixed-currency sum.
                 const netWorth = await fetchNetWorthForChat(user.id);
-                if (netWorth) {
+                if (netWorth && isNetWorthAvailable(netWorth)) {
                     setNetWorthMinor(netWorth.netWorthMinor);
                     setNetWorthLiquidMinor(netWorth.liquidMinor);
                     setNetWorthDebtMinor(netWorth.debtMinor);
@@ -464,6 +465,26 @@ export function useChatContext(): ChatContext {
                     setNetWorthChange30dPct(netWorth.change.change30d?.deltaPct ?? null);
                     setNetWorthCurrency(netWorth.currency ?? null);
                     setNetWorthFxConverted(netWorth.fx_converted ?? null);
+                } else if (netWorth && netWorth.fx_converted === false) {
+                    // Propagate the FX failure so the prompt can withhold with
+                    // the multi-currency explanation (not "not available yet").
+                    setNetWorthMinor(netWorth.netWorthMinor);
+                    setNetWorthLiquidMinor(netWorth.liquidMinor);
+                    setNetWorthDebtMinor(netWorth.debtMinor);
+                    setNetWorthChange30dMinor(null);
+                    setNetWorthChange30dPct(null);
+                    setNetWorthCurrency(netWorth.currency ?? null);
+                    setNetWorthFxConverted(false);
+                } else {
+                    // Clear any prior quoteable figure (e.g. zero-account
+                    // coverage after a previous successful load).
+                    setNetWorthMinor(null);
+                    setNetWorthLiquidMinor(null);
+                    setNetWorthDebtMinor(null);
+                    setNetWorthChange30dMinor(null);
+                    setNetWorthChange30dPct(null);
+                    setNetWorthCurrency(null);
+                    setNetWorthFxConverted(null);
                 }
 
             } catch (error) {
@@ -658,7 +679,7 @@ CASHFLOW:
     const netWorthRules = `
 NET WORTH:
 - When the user asks "how am I doing financially" / "how rich am I" / "what's my net worth" / "what am I worth", GROUND the answer in net_worth above. Do not guess and do not invent a number.
-- If net_worth is "not available yet", say so honestly — explain we need linked accounts (or a fresh sync) before we can compute it. Never fabricate a value.
+- If net_worth is "not available yet", say so honestly — explain we need linked accounts (or a fresh sync) before we can compute it. Never fabricate a value. A successful zero from the server with no linked accounts is NOT a factual £0 — treat it as unavailable.
 - If net_worth says it is "not reliably available" because of multiple currencies and missing exchange rates, say exactly that and offer to break it down per account instead. NEVER add the balances together yourself and NEVER quote a combined figure — amounts in different currencies are not addable.
 - If the net worth line carries a "[denominated in X, NOT the user's display currency Y]" note, always state the currency explicitly when quoting the figure, and do not silently re-label it as Y.
 - When change_30d is positive, positively reinforce the progress — name the delta and the % so the user feels the win. Keep it brief; don't lecture.

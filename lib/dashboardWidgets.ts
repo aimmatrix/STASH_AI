@@ -168,8 +168,8 @@ export const DASHBOARD_WIDGETS: DashboardWidgetMeta[] = [
   },
   {
     id: 'netWorth',
-    title: 'Net worth',
-    description: 'Total wealth across every linked account, updated in real time.',
+    title: 'Linked net worth',
+    description: 'Linked cash, card, and loan balances with recent change — not wallets, pots, or investments.',
     icon: Gem,
     defaultHidden: true,
     proFeature: 'netWorth',
