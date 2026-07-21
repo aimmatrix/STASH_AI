@@ -14,6 +14,12 @@
       "port": 8081
     },
     {
+      "name": "Friends Redesign Preview",
+      "runtimeExecutable": "sh",
+      "runtimeArgs": ["-c", "cd /Users/ammad/Downloads/Projects/STASH_AI-main/.claude/worktrees/friends-redesign && npx expo start --port 8090"],
+      "port": 8090
+    },
+    {
       "name": "Supabase (Local)",
       "runtimeExecutable": "supabase",
       "runtimeArgs": ["start"],

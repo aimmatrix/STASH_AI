@@ -24,6 +24,24 @@ export function isInternalTransfer(category: string | null | undefined): boolean
     return INTERNAL_TRANSFER_CATEGORIES.has(category);
 }
 
+type TransferAwareTransaction = {
+    amount: number | string | null | undefined;
+    category?: string | null;
+    bank_account_id?: string | null;
+    merchant?: string | null;
+    description?: string | null;
+};
+
+/**
+ * A payment between linked accounts and a credit card settles previously
+ * counted card purchases; it is not fresh spending or income.
+ */
+export function isLinkedCreditCardRepayment(tx: TransferAwareTransaction): boolean {
+    if (!tx.bank_account_id) return false;
+    const text = `${tx.category ?? ''} ${tx.merchant ?? ''} ${tx.description ?? ''}`;
+    return /\bcredit[\s-]*card\s+(payment|repayment)\b|\bcard\s+repayment\b|\bpayment\s+to\s+(my\s+)?credit[\s-]*card\b/i.test(text);
+}
+
 /** True when the row represents a real outflow (negative amount, not a transfer).
  *
  * 'Adjustment' rows are manual balance reconciliations (EditWalletModal), not
@@ -33,12 +51,12 @@ export function isInternalTransfer(category: string | null | undefined): boolean
  * Excluded here to stay symmetric with isCountableIncome, which already skips
  * 'Adjustment'. */
 export function isCountableSpend(
-    tx: { amount: number | string | null | undefined; category?: string | null },
+    tx: TransferAwareTransaction,
 ): boolean {
     const amt = Number(tx.amount);
     if (!Number.isFinite(amt) || amt >= 0) return false;
     if (tx.category === 'Adjustment') return false;
-    return !isInternalTransfer(tx.category ?? null);
+    return !isInternalTransfer(tx.category ?? null) && !isLinkedCreditCardRepayment(tx);
 }
 
 /**
@@ -48,11 +66,12 @@ export function isCountableSpend(
  * income from `transactions` without double-counting internal moves.
  */
 export function isCountableIncome(
-    tx: { amount: number | string | null | undefined; category?: string | null },
+    tx: TransferAwareTransaction,
 ): boolean {
     const amt = Number(tx.amount);
     if (!Number.isFinite(amt) || amt <= 0) return false;
     if (isInternalTransfer(tx.category ?? null)) return false;
+    if (isLinkedCreditCardRepayment(tx)) return false;
     if (tx.category === 'Adjustment') return false;
     return true;
 }

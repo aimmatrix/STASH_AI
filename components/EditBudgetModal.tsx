@@ -5,12 +5,15 @@ import { Pressable } from './Pressable';
 import { TextInput } from './TextInput';
 import { Text } from './Text';
 import { CATEGORIES } from '../constants/Categories';
-import { formatMoney, type CurrencyCode } from '../constants/Currencies';
+import { formatMoney, roundMoney, type CurrencyCode } from '../constants/Currencies';
 import { useAuth } from '../context/AuthContext';
 import { supabase } from '../lib/supabase';
 import { auditSpending, buildBudgetFromAudit, budgetToCategoryLimits, type AuditTransaction } from '../lib/spendingAudit';
 import { canonicalizeBudgetCategory, isCanonicalBudgetCategory, splitBudgetBySpendable } from '../lib/budgetCategories';
 import { weeklyFromMonthly } from '../lib/budgetPeriod';
+import { computeMonthlyGoalContribution, type GoalLite } from '../lib/budgetRestructure';
+import { convertMajorDebt } from '../lib/splitBillConversion';
+import { isForeignLinkedTxn } from '../lib/transactionFilters';
 import { KeyboardDoneBar } from './KeyboardDoneBar';
 import { parseMoneyInput } from '../lib/parseMoneyInput';
 import { translateUiString } from '../lib/i18n/translationStore';
@@ -30,11 +33,12 @@ interface EditBudgetModalProps {
     /** Called after a successful save so the dashboard can refetch the new
      *  category budgets (otherwise the saved limits look like they "didn't apply"). */
     onSaved?: () => void;
+    goals?: (GoalLite & { is_shared?: boolean; currency_code?: string | null })[];
 }
 
 // Categories imported from constants/Categories.ts
 
-export function EditBudgetModal({ visible, onClose, monthlyBudget, currencySymbol, currencyCode, onUpdateBudget, proposedCategoryLimits, proposalRationale, onSaved }: EditBudgetModalProps) {
+export function EditBudgetModal({ visible, onClose, monthlyBudget, currencySymbol, currencyCode, onUpdateBudget, proposedCategoryLimits, proposalRationale, onSaved, goals = [] }: EditBudgetModalProps) {
     const { user } = useAuth();
     const [categoryLimits, setCategoryLimits] = useState<Record<string, number>>({});
     // Legacy freeform rows (pre-canonicalizer AI budgets, e.g. "Rent/Mortgage")
@@ -152,28 +156,87 @@ export function EditBudgetModal({ visible, onClose, monthlyBudget, currencySymbo
     };
 
     // ── Build a budget from the user's REAL spending ──────────────────────────
-    // Pulls the last ~90 days of tracked transactions (manual + imported),
-    // audits how they actually spend, and pre-fills category limits with a plan
-    // that keeps essentials, trims excess discretionary, and sets a savings floor.
+    // Uses up to twelve complete calendar months plus the current partial month,
+    // then pre-fills a confidence-aware plan. Fixed existing costs, obligations
+    // and deadline goals are protected; the user still approves every change.
     const handleBuildFromSpending = async () => {
         if (!user || building) return;
         Keyboard.dismiss();
         setBuilding(true);
         setAuditNote(null);
         try {
-            const since = new Date(Date.now() - 90 * 24 * 60 * 60 * 1000).toISOString();
-            const { data: txns, error } = await supabase
-                .from('transactions')
-                .select('amount, category, created_at, type, is_one_off')
-                .eq('user_id', user.id)
-                .gte('created_at', since)
-                .limit(2000);
+            const now = new Date();
+            const oldestAllowed = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 12, 1));
+            const accountCreated = user.created_at ? new Date(user.created_at) : oldestAllowed;
+            const windowStart = Number.isFinite(accountCreated.getTime()) && accountCreated > oldestAllowed
+                ? accountCreated
+                : oldestAllowed;
+            const pageSize = 1000;
+            const txns: AuditTransaction[] = [];
 
-            if (error) throw error;
+            // Paginate in a deterministic order. A bare limit(2000) returned an
+            // arbitrary subset for transaction-heavy accounts.
+            for (let from = 0; ; from += pageSize) {
+                const { data, error } = await supabase
+                    .from('transactions')
+                    .select('id, amount, category, merchant, description, created_at, type, is_one_off, is_verified, bank_account_id, currency_code')
+                    .eq('user_id', user.id)
+                    .gte('created_at', windowStart.toISOString())
+                    .lte('created_at', now.toISOString())
+                    .order('created_at', { ascending: true })
+                    .order('id', { ascending: true })
+                    .range(from, from + pageSize - 1);
+                if (error) throw error;
+                txns.push(...((data ?? []) as AuditTransaction[]));
+                if (!data || data.length < pageSize) break;
+            }
 
-            const audit = auditSpending((txns ?? []) as AuditTransaction[], {
+            // Match dashboard semantics: raw foreign major-unit values cannot be
+            // added to home-currency spending, and unverified linked categories
+            // should not train a budget before the review queue confirms them.
+            const normalizedRows = txns.filter((t) =>
+                !isForeignLinkedTxn(t, currencyCode) &&
+                !(t.bank_account_id && t.is_verified === false),
+            );
+
+            const { data: obligationData, error: obligationError } = await supabase
+                .rpc('calculate_monthly_obligation_need', { p_user_id: user.id });
+            if (obligationError) throw obligationError;
+            const obligation = obligationData as {
+                total_monthly_needed?: number;
+                currency_code?: string | null;
+                obligations?: {
+                    monthly_needed?: number;
+                    currency_code?: string | null;
+                }[];
+            } | null;
+            let monthlyBillsNeed = 0;
+            if (Array.isArray(obligation?.obligations)) {
+                const convertedBills = await Promise.all(obligation.obligations.map(async (row) => {
+                    const amount = Math.max(0, Number(row.monthly_needed) || 0);
+                    const from = String(row.currency_code ?? currencyCode).toUpperCase();
+                    if (amount <= 0 || from === currencyCode.toUpperCase()) return amount;
+                    const converted = await convertMajorDebt(amount, from, currencyCode);
+                    if (!converted) throw new Error(`Could not convert obligation from ${from}`);
+                    return converted.converted;
+                }));
+                monthlyBillsNeed = convertedBills.reduce((sum, amount) => sum + amount, 0);
+            } else {
+                monthlyBillsNeed = Number(obligation?.total_monthly_needed ?? 0) || 0;
+                const from = String(obligation?.currency_code ?? currencyCode).toUpperCase();
+                if (monthlyBillsNeed > 0 && from !== currencyCode.toUpperCase()) {
+                    const converted = await convertMajorDebt(monthlyBillsNeed, from, currencyCode);
+                    if (!converted) throw new Error(`Could not convert obligations from ${from}`);
+                    monthlyBillsNeed = converted.converted;
+                }
+            }
+
+            const audit = auditSpending(normalizedRows, {
                 monthlyIncome,
                 currencySymbol,
+                currencyCode,
+                analysisStart: windowStart.toISOString(),
+                analysisEnd: now.toISOString(),
             });
 
             if (!audit.hasData) {
@@ -181,11 +244,44 @@ export function EditBudgetModal({ visible, onClose, monthlyBudget, currencySymbo
                 return;
             }
 
-            const budget = buildBudgetFromAudit(audit, { currencySymbol });
+            const hasExistingPlan = Object.values(categoryLimits).some((amount) => Number(amount) > 0);
+            if (!audit.hasSufficientData && !hasExistingPlan) {
+                setAuditNote(`I need a little more history before replacing your budget safely. You have ${audit.transactionCount} tracked purchase${audit.transactionCount === 1 ? '' : 's'}; keep logging and try again after a few weeks.`);
+                return;
+            }
+
+            const personalGoals = goals.filter((goal) => !goal.is_shared);
+            const convertedGoalNeeds = await Promise.all(personalGoals.map(async (goal) => {
+                const amount = computeMonthlyGoalContribution(goal, now.toISOString());
+                const from = String(goal.currency_code ?? currencyCode).toUpperCase();
+                if (amount <= 0 || from === currencyCode.toUpperCase()) return amount;
+                const converted = await convertMajorDebt(amount, from, currencyCode);
+                if (!converted) throw new Error(`Could not convert goal from ${from}`);
+                return converted.converted;
+            }));
+
+            const budget = buildBudgetFromAudit(audit, {
+                currencySymbol,
+                currencyCode,
+                currentBudgets: categoryLimits,
+                monthlyBillsNeed,
+                // Shared goals expose the group's full target but not this
+                // member's promised share, so only personal requirements can be
+                // protected without inventing an allocation.
+                monthlyGoalsNeed: convertedGoalNeeds.reduce((sum, amount) => sum + amount, 0),
+            });
+
+            // Never pre-fill an impossible plan by pretending fixed essentials
+            // cost less than they do. Keep the existing form and explain the gap.
+            if (audit.income > 0 && budget.needs.amount > audit.income) {
+                setAuditNote(budget.advice);
+                return;
+            }
+
             const limits = budgetToCategoryLimits(budget);
 
             const next: Record<string, number> = {};
-            CATEGORIES.forEach(c => { next[c.name] = Math.round(limits[c.name] ?? 0); });
+            CATEGORIES.forEach(c => { next[c.name] = roundMoney(limits[c.name] ?? 0, currencyCode); });
             setCategoryLimits(next);
             setAuditNote(budget.advice);
         } catch (e) {
@@ -312,7 +408,7 @@ export function EditBudgetModal({ visible, onClose, monthlyBudget, currencySymbo
                                     disabled={building}
                                     accessibilityRole="button"
                                     accessibilityLabel="Build budget from my recent spending"
-                                    accessibilityHint="Audits your last 90 days of transactions and fills in realistic category limits with a savings target"
+                                    accessibilityHint="Audits up to 12 months of transactions and fills in realistic category limits with a savings target"
                                 >
                                     {building ? (
                                         <ActivityIndicator color="#10B981" />

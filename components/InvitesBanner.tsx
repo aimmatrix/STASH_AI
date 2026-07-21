@@ -1,25 +1,36 @@
 // components/InvitesBanner.tsx
 //
-// Lightweight in-app toast that surfaces pending invites when the user opens
-// the app or returns from background. Two sources today:
-//   1. Goal invites (goal_invites table, status=pending, recipient=me)
+// Lightweight in-app toast for split-bill invites, PLUS the trigger for the
+// goal-invite CARD (components/GoalInviteCard.tsx — a modal, not a toast).
+//   1. Goal invites (goal_invites table, status=pending, recipient=me): this
+//      component only DETECTS unseen ones and asks GoalInviteCard to present
+//      via presentGoalInviteCard() — it never marks them seen itself (that's
+//      the card's job, once it has actually shown/responded to them; see
+//      lib/goalInviteStore.ts's header comment for why the ordering matters).
 //   2. Split bills where I'm a participant and the row is < 60 s old (taken
 //      as a proxy for "just invited"; the push notification covers the
 //      real-time case, this banner covers users who missed the push).
 //
-// Tapping the banner navigates to the relevant screen. Auto-dismisses after
-// 10 seconds.
+// Tapping the toast navigates to the relevant screen. Auto-dismisses after
+// 10 seconds. Split-bill checks run in parallel with the goal-invite fetch.
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AppState, AppStateStatus, StyleSheet, View } from 'react-native';
+import { AppState, AppStateStatus, InteractionManager, StyleSheet, View } from 'react-native';
 import { Pressable } from './Pressable';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Text } from './Text';
 import { useRouter } from 'expo-router';
-import { Target, Receipt, X } from 'lucide-react-native';
+import { Receipt, X } from 'lucide-react-native';
 import { useAuth } from '../context/AuthContext';
 import { supabase } from '../lib/supabase';
-import { resolveDisplayName, resolveFirstName } from '../lib/userDisplay';
+import { resolveFirstName } from '../lib/userDisplay';
+import {
+    clearGoalInvitesCache,
+    fetchGoalInvites,
+    presentGoalInviteCard,
+    readSeenGoalInvites,
+    shouldCheckOnForeground,
+} from '../lib/goalInviteStore';
 
 const ACCENT = '#10B981';
 const SURFACE = '#1F2937';
@@ -27,6 +38,8 @@ const TEXT_PRIMARY = '#FFFFFF';
 const TEXT_MUTED = '#9CA3AF';
 
 const AUTO_DISMISS_MS = 10_000;
+// Cold-start check is deferred so it never competes with initial network/render.
+const INITIAL_CHECK_DELAY_MS = 1500;
 
 // Each split-bill invite's transient banner is shown ONCE (tracked here);
 // the persistent reminder thereafter is the badge + highlight on the dashboard
@@ -55,34 +68,7 @@ async function markSplitInvitesSeen(userId: string, billIds: string[]): Promise<
     }
 }
 
-// Same mechanism for goal invites — dismissing (X) or simply seeing the
-// banner once silences that invite across app restarts. Accepting/declining
-// via the Join Goal sheet already removes it from `list_goal_invites`, so
-// this only matters for the "I saw it, I'll deal with it later" path.
-const SEEN_GOAL_INVITES_KEY = (userId: string) => `@stashai:seen_goal_invites:${userId}`;
-
-async function readSeenGoalInvites(userId: string): Promise<Set<string>> {
-    try {
-        const raw = await AsyncStorage.getItem(SEEN_GOAL_INVITES_KEY(userId));
-        return new Set(raw ? (JSON.parse(raw) as string[]) : []);
-    } catch {
-        return new Set();
-    }
-}
-
-async function markGoalInvitesSeen(userId: string, inviteIds: string[]): Promise<void> {
-    try {
-        const seen = await readSeenGoalInvites(userId);
-        inviteIds.forEach((id) => seen.add(id));
-        const arr = Array.from(seen).slice(-100);
-        await AsyncStorage.setItem(SEEN_GOAL_INVITES_KEY(userId), JSON.stringify(arr));
-    } catch {
-        // best-effort; a failed write just means the banner may show again.
-    }
-}
-
 type BannerContent =
-    | { kind: 'goal'; count: number; firstSenderLabel: string; firstGoalName: string }
     | { kind: 'split'; count: number; firstSenderLabel: string; firstBillTitle: string; firstBillId: string };
 
 export function InvitesBanner() {
@@ -96,47 +82,39 @@ export function InvitesBanner() {
         if (dismissTimerRef.current) clearTimeout(dismissTimerRef.current);
     }, []);
 
-    const checkAndShow = useCallback(async () => {
-        if (!user?.id) {
-            if (__DEV__) console.log('[InvitesBanner] no user, skipping check');
-            return;
+    // Different user signed in on this device (or signed out) — the shared
+    // goal-invite cache is a plain module var, so it must not leak across
+    // that boundary. This component is root-mounted for the app's lifetime,
+    // so it's a reliable place to catch every transition.
+    const previousUserIdRef = useRef<string | undefined>(undefined);
+    useEffect(() => {
+        if (previousUserIdRef.current !== undefined && previousUserIdRef.current !== user?.id) {
+            clearGoalInvitesCache();
         }
-        if (__DEV__) console.log('[InvitesBanner] checking invites for', user.id);
-        try {
-            // Goal invites
-            const { data: goalData, error: goalErr } = await supabase.rpc('list_goal_invites');
-            if (__DEV__) console.log('[InvitesBanner] list_goal_invites raw:', JSON.stringify(goalData), 'err:', goalErr?.message ?? null);
-            const incoming = (goalData as { incoming?: {
-                invite_id: string;
-                goal_name: string;
-                sender_username: string | null;
-                sender_full_name: string | null;
-                sender_nickname?: string | null;
-            }[] })?.incoming ?? [];
-            if (incoming.length > 0) {
-                const seenGoalInvites = await readSeenGoalInvites(user.id);
-                const unseenIncoming = incoming.filter((inv) => !seenGoalInvites.has(inv.invite_id));
+        previousUserIdRef.current = user?.id;
+    }, [user?.id]);
 
-                if (unseenIncoming.length > 0) {
-                    const first = unseenIncoming[0];
-                    // Prefer nickname (if RPC ever surfaces it) → @username →
-                    // full_name. resolveDisplayName already handles missing
-                    // nickname via fall-through.
-                    const resolved = resolveDisplayName(
-                        {
-                            nickname: first.sender_nickname ?? null,
-                            username: first.sender_username,
-                            full_name: first.sender_full_name,
-                        },
-                        '',
-                    ).trim();
-                    const senderLabel = resolved
-                        ? (resolved === first.sender_username ? `@${resolved}` : resolved)
-                        : 'A friend';
-                    setBanner({ kind: 'goal', count: unseenIncoming.length, firstSenderLabel: senderLabel, firstGoalName: first.goal_name });
-                    // Mark surfaced so the banner (and the X) truly silences this
-                    // invite across app restarts — same mechanism as split invites.
-                    await markGoalInvitesSeen(user.id, unseenIncoming.map((inv) => inv.invite_id));
+    const checkAndShow = useCallback(async () => {
+        if (!user?.id) return;
+        try {
+            const [goalOverview, splitPartsResult] = await Promise.all([
+                fetchGoalInvites(),
+                supabase
+                    .from('split_bill_participants')
+                    .select('split_bill_id, status, split_bills:split_bill_id(id, title, creator_id, status)')
+                    .eq('user_id', user.id)
+                    .eq('status', 'pending')
+                    .order('created_at', { ascending: false })
+                    .limit(10),
+            ]);
+
+            // Goal invites — only DETECT unseen ones and ask the modal card
+            // to present. Do not mark seen here; see file header.
+            if (goalOverview.incoming.length > 0) {
+                const seenGoalInvites = await readSeenGoalInvites(user.id);
+                const hasUnseen = goalOverview.incoming.some((inv) => !seenGoalInvites.has(inv.invite_id));
+                if (hasUnseen) {
+                    presentGoalInviteCard();
                     return;
                 }
             }
@@ -147,13 +125,7 @@ export function InvitesBanner() {
             // SplitBillCard badge is the persistent reminder thereafter. This is
             // why it no longer re-pops after you join — joining flips the
             // participant status to 'accepted', dropping it from this query.
-            const { data: parts } = await supabase
-                .from('split_bill_participants')
-                .select('split_bill_id, status, split_bills:split_bill_id(id, title, creator_id, status)')
-                .eq('user_id', user.id)
-                .eq('status', 'pending')
-                .order('created_at', { ascending: false })
-                .limit(10);
+            const { data: parts } = splitPartsResult;
 
             if (parts && parts.length > 0) {
                 // PostgREST returns the related row as either an object or an
@@ -217,13 +189,20 @@ export function InvitesBanner() {
         }
     }, [user?.id]);
 
-    // Show banner on mount + every time the app comes back to the foreground.
+    // Cold start: defer the first check so it never competes with initial
+    // network/render — matches the same "don't slow down the first paint"
+    // rule the rest of the dashboard follows.
     useEffect(() => {
-        void checkAndShow();
-        const sub = AppState.addEventListener('change', (next: AppStateStatus) => {
-            if (next === 'active') void checkAndShow();
+        const handle = InteractionManager.runAfterInteractions(() => {
+            setTimeout(() => { void checkAndShow(); }, INITIAL_CHECK_DELAY_MS);
         });
-        return () => sub.remove();
+        const sub = AppState.addEventListener('change', (next: AppStateStatus) => {
+            if (next === 'active' && shouldCheckOnForeground()) void checkAndShow();
+        });
+        return () => {
+            handle.cancel();
+            sub.remove();
+        };
     }, [checkAndShow]);
 
     // Auto-dismiss after 10 s when a banner appears.
@@ -240,39 +219,22 @@ export function InvitesBanner() {
 
     const handleTap = () => {
         dismiss();
-        if (banner.kind === 'goal') {
-            // openInvites=1 is read by app/(tabs)/goals/index.tsx and auto-opens
-            // the Join Goal sheet, which renders the pending-invite list at the
-            // top with Accept / Decline actions.
-            router.push('/(tabs)/goals?openInvites=1' as never);
-        } else {
-            router.push(`/split-bill/${banner.firstBillId}` as never);
-        }
+        router.push(`/split-bill/${banner.firstBillId}` as never);
     };
 
-    const title = banner.kind === 'goal'
-        ? (banner.count > 1
-            ? `${banner.count} goal invites`
-            : `${banner.firstSenderLabel} invited you`)
-        : (banner.count > 1
-            ? `${banner.count} new split bills`
-            : `${banner.firstSenderLabel} wants to split a bill`);
+    const title = banner.count > 1
+        ? `${banner.count} new split bills`
+        : `${banner.firstSenderLabel} wants to split a bill`;
 
-    const body = banner.kind === 'goal'
-        ? (banner.count > 1
-            ? `Open Goals to see all of them.`
-            : `Join the goal "${banner.firstGoalName}"?`)
-        : (banner.count > 1
-            ? `Open the Split Bill list to review.`
-            : `"${banner.firstBillTitle}" — tap to view.`);
-
-    const Icon = banner.kind === 'goal' ? Target : Receipt;
+    const body = banner.count > 1
+        ? `Open the Split Bill list to review.`
+        : `"${banner.firstBillTitle}" — tap to view.`;
 
     return (
         <View pointerEvents="box-none" style={styles.wrap}>
             <Pressable onPress={handleTap} style={styles.card} accessibilityRole="button" accessibilityLabel={`${title}. ${body}`}>
                 <View style={styles.iconBubble}>
-                    <Icon size={18} color="#000000" />
+                    <Receipt size={18} color="#000000" />
                 </View>
                 <View style={{ flex: 1 }}>
                     <Text style={styles.title} numberOfLines={1}>{title}</Text>

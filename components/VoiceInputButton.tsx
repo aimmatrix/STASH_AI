@@ -135,7 +135,11 @@ export function VoiceInputButton({
 
   return (
     <View style={styles.wrap}>
-      {recording ? <VoiceWaveform active /> : <View style={styles.waveSpacer} />}
+      {recording ? (
+        <View style={styles.waveOverlay} pointerEvents="none">
+          <VoiceWaveform active />
+        </View>
+      ) : null}
       <Pressable
         accessibilityRole="button"
         accessibilityLabel="Hold to speak to Atlas"
@@ -152,27 +156,34 @@ export function VoiceInputButton({
         {showBusy ? (
           <ActivityIndicator color="#10B981" />
         ) : (
-          <Mic color={recording ? '#020617' : '#10B981'} size={24} strokeWidth={2} />
+          <Mic color={recording ? '#020617' : '#10B981'} size={22} strokeWidth={2} />
         )}
       </Pressable>
-      <Text style={styles.hint}>{recording ? 'Release to send' : 'Hold to talk'}</Text>
+      <Text style={styles.hint} numberOfLines={1}>
+        {recording ? 'Release to send' : 'Hold to talk'}
+      </Text>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   wrap: {
+    width: 48,
+    height: 48,
     alignItems: 'center',
-    gap: 6,
+    justifyContent: 'center',
   },
-  waveSpacer: {
-    height: 22,
+  waveOverlay: {
+    position: 'absolute',
+    bottom: '100%',
+    marginBottom: 6,
+    alignItems: 'center',
   },
   button: {
-    width: 56,
-    height: 56,
-    borderRadius: 28,
-    backgroundColor: '#1E1E1E',
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    backgroundColor: '#111827',
     borderWidth: 1,
     borderColor: '#374151',
     alignItems: 'center',
@@ -190,7 +201,14 @@ const styles = StyleSheet.create({
     borderColor: '#059669',
   },
   hint: {
+    position: 'absolute',
+    top: '100%',
+    marginTop: 4,
     color: '#9CA3AF',
-    fontSize: 11,
+    fontSize: 10,
+    lineHeight: 12,
+    fontFamily: 'Inter_400Regular',
+    textAlign: 'center',
+    width: 72,
   },
 });

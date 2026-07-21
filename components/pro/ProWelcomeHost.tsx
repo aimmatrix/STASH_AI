@@ -1,0 +1,175 @@
+// components/pro/ProWelcomeHost.tsx
+//
+// Headless host for the Pro welcome celebration. Mounted ONCE at the app root
+// (app/_layout.tsx) so it survives the route a purchase completed on — people
+// subscribe from /solon-call, /assistant/[id], /cashflow and the tabs, and a
+// dashboard-only host would miss most of them.
+//
+// It decides *whether* the celebration is due; ProWelcomeModal owns the motion.
+//
+// Three ways it fires:
+//   · live       — onProWelcomeDue, emitted from the purchase-success branches
+//   · deferred   — consumeUnseenProWelcome, for a purchase that landed while no
+//                  host was mounted
+//   · backfill   — the user was already Pro before this screen shipped
+//
+// Deliberately gated on splash + onboarding: a celebration that fires over the
+// splash screen or mid-signup reads as a bug, not a reward.
+
+import React from 'react';
+
+import { useAuth } from '../../context/AuthContext';
+import { useProStatus } from '../../context/ProStatusContext';
+import { Analytics } from '../../lib/analytics';
+import { supabase } from '../../lib/supabase';
+import {
+    consumeUnseenProWelcome,
+    markProWelcomeSeen,
+    onProWelcomeDue,
+    shouldBackfillProWelcome,
+    type ProWelcomePayload,
+} from '../../lib/proWelcome';
+import { ProWelcomeModal } from './ProWelcomeModal';
+
+/**
+ * First word of a name, title-cased, or null when it isn't usable as a
+ * headline. Long single names are rejected rather than truncated — the h1 is
+ * 27px and a 20-character name pushes it to four lines on a small screen, so
+ * the un-personalised copy looks better than a mangled one.
+ */
+function firstNameFrom(raw: string | null | undefined): string | null {
+    const word = (raw ?? '').trim().split(/\s+/)[0] ?? '';
+    if (!word || word.length > 14) return null;
+    return word.charAt(0).toUpperCase() + word.slice(1);
+}
+
+export function ProWelcomeHost({ enabled }: { enabled: boolean }) {
+    const { user, avatarUrl, username, nickname, hasCompletedOnboarding } = useAuth();
+    const { viewerIsPro } = useProStatus();
+
+    const [pending, setPending] = React.useState<ProWelcomePayload | null>(null);
+    const [visible, setVisible] = React.useState(false);
+    const [firstName, setFirstName] = React.useState<string | null>(null);
+
+    const userId = user?.id ?? null;
+    // One celebration per app session, whatever combination of triggers fires.
+    const shownRef = React.useRef(false);
+    const backfillCheckedRef = React.useRef(false);
+
+    /* --- live + deferred triggers -------------------------------------- */
+
+    React.useEffect(() => {
+        let alive = true;
+
+        void consumeUnseenProWelcome().then((p) => {
+            if (alive && p) setPending(p);
+        });
+
+        const unsub = onProWelcomeDue((p) => {
+            if (alive) setPending(p);
+        });
+
+        return () => {
+            alive = false;
+            unsub();
+        };
+    }, []);
+
+    /* --- backfill for users who were already Pro ------------------------ */
+
+    React.useEffect(() => {
+        if (!enabled || !userId || !viewerIsPro) return;
+        if (backfillCheckedRef.current || shownRef.current) return;
+        backfillCheckedRef.current = true;
+
+        let alive = true;
+        void shouldBackfillProWelcome(userId).then((due) => {
+            // Never let the backfill overwrite a live purchase payload — the
+            // purchase trigger carries the offering arm for the funnel.
+            if (alive && due) setPending((prev) => prev ?? { trigger: 'backfill' });
+        });
+        return () => { alive = false; };
+    }, [enabled, userId, viewerIsPro]);
+
+    /* --- promote a pending celebration to visible ----------------------- */
+
+    // Name resolution is deliberately SEPARATE from the visibility decision.
+    // Folding them together (await the profile query, then setVisible) meant the
+    // effect had to depend on nickname/username, which hydrate a beat after auth
+    // bootstrap — the dependency change tore down the in-flight async via its
+    // cleanup while shownRef was already latched, and the celebration was
+    // swallowed for good. A slow or failed profile read must never cost someone
+    // the moment they paid for, so the modal shows on its own schedule and the
+    // name simply lands when it lands (well before the headline reveals at
+    // 1840ms).
+    React.useEffect(() => {
+        if (!pending || !userId) return;
+        let alive = true;
+
+        // The real first name lives in profiles.full_name, which AuthContext
+        // does not select. Same targeted query as the goals greeting
+        // (app/(tabs)/goals/index.tsx:111). nickname/username are the fallback
+        // because resolveFirstName() would rank username above a real name.
+        void (async () => {
+            let fullName: string | null = null;
+            try {
+                const { data, error } = await supabase
+                    .from('profiles')
+                    .select('full_name')
+                    .eq('id', userId)
+                    .maybeSingle();
+                if (!error) fullName = (data?.full_name as string | null) ?? null;
+            } catch {
+                // non-fatal — fall through to nickname/username
+            }
+            if (!alive) return;
+            setFirstName(
+                firstNameFrom(fullName) ?? firstNameFrom(nickname) ?? firstNameFrom(username),
+            );
+        })();
+
+        return () => { alive = false; };
+    }, [pending, userId, nickname, username]);
+
+    React.useEffect(() => {
+        if (!pending || !enabled || shownRef.current) return;
+        // hasCompletedOnboarding is boolean | null; null means "still loading".
+        if (hasCompletedOnboarding !== true) return;
+        if (!userId) return;
+
+        shownRef.current = true;
+        setVisible(true);
+        Analytics.proWelcomeShown({ trigger: pending.trigger, arm: pending.arm ?? undefined });
+    }, [pending, enabled, hasCompletedOnboarding, userId]);
+
+    /* --- dismiss -------------------------------------------------------- */
+
+    const handleDismiss = React.useCallback(
+        (action: 'explored' | 'continued') => {
+            const trigger = pending?.trigger ?? 'backfill';
+            setVisible(false);
+            setPending(null);
+            Analytics.proWelcomeDismissed({ trigger, action });
+            if (userId) {
+                void markProWelcomeSeen(userId, action === 'explored' ? 'acted' : 'dismissed');
+            }
+        },
+        [pending, userId],
+    );
+
+    if (!visible) return null;
+
+    // Coin fallback seed: whatever name we have. Null → the modal renders the
+    // "S" brand mark rather than avatarInitial()'s "?".
+    const seed = (firstName ?? nickname ?? username ?? '').trim();
+
+    return (
+        <ProWelcomeModal
+            visible
+            firstName={firstName}
+            avatarUrl={avatarUrl}
+            initial={seed ? seed.charAt(0).toUpperCase() : null}
+            onDismiss={handleDismiss}
+        />
+    );
+}

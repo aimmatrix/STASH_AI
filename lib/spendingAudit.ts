@@ -12,7 +12,9 @@
 // truth (see lib/aiService.ts + the gemini-proxy 'budget' action).
 
 import type { StashBudgetResponse } from './aiService';
-import { isInternalTransfer } from './transactionFilters';
+import { currencyMinorUnitFactor, roundMoney } from '../constants/Currencies';
+import { canonicalizeBudgetCategory, canonicalizeTransactionCategory } from './budgetCategories';
+import { isCountableIncome, isCountableSpend, isInternalTransfer } from './transactionFilters';
 
 // ─── Category buckets ─────────────────────────────────────────────────────────
 // Maps the canonical categories (constants/Categories.ts) into 50/30/20 buckets.
@@ -34,14 +36,22 @@ const SAVINGS_FLOOR_PCT = 0.15; // aim to save at least ~15% of income
 const SINGLE_CATEGORY_FLAG_PCT = 0.12; // one discretionary category >12% of income = worth a look
 
 export interface AuditTransaction {
+  id?: string;
   /** Signed amount — negative is an expense, positive is income. */
-  amount: number;
+  amount: number | string;
   category?: string | null;
+  merchant?: string | null;
+  description?: string | null;
   created_at: string;
   /** 'income' | 'expense' | 'transfer' — when present, authoritative. */
   type?: string | null;
   is_one_off?: boolean | null;
+  is_verified?: boolean | null;
+  bank_account_id?: string | null;
+  currency_code?: string | null;
 }
+
+export type SpendingConfidence = 'low' | 'medium' | 'high';
 
 export interface CategorySpend {
   category: string;
@@ -50,6 +60,8 @@ export interface CategorySpend {
   monthlyAvg: number;
   /** Share of monthly income (0–1), or 0 when income is unknown. */
   pctOfIncome: number;
+  /** Complete/provisional monthly samples used for this category. */
+  sampleMonths: number;
 }
 
 export interface SpendingFlag {
@@ -59,8 +71,12 @@ export interface SpendingFlag {
 }
 
 export interface SpendingAudit {
-  /** The date span of expense rows, in months (min 1) — see auditSpending. */
+  /** Complete/provisional months that contributed to the baseline (min 1). */
   monthsCovered: number;
+  transactionCount: number;
+  confidence: SpendingConfidence;
+  hasSufficientData: boolean;
+  usedPartialMonth: boolean;
   /** Monthly income used for ratios (provided, else estimated from credits). */
   income: number;
   incomeWasEstimated: boolean;
@@ -71,32 +87,77 @@ export interface SpendingAudit {
   buckets: { needs: number; wants: number; savings: number };
   recurringMonthly: number; // subscriptions + flagged-recurring
   discretionaryMonthly: number; // the wants bucket
+  oneOffMonthlyReserve: number;
   flags: SpendingFlag[];
   insights: string[];
   hasData: boolean;
 }
 
-// Manual balance Adjustment rows (reconciliations) and internal transfers
-// (Manual Stash / Goal — moves to savings, not spending) must not pollute the
-// audit's spend/income totals. Mirrors isCountableSpend / isCountableIncome.
-const isReconciliationOrTransfer = (category: string | null | undefined): boolean =>
-  category === 'Adjustment' || isInternalTransfer(category);
+export interface SpendingAuditOptions {
+  monthlyIncome?: number;
+  currencySymbol?: string;
+  currencyCode?: string;
+  /** Exact observation window. When provided, complete calendar months are
+   * used and the current partial month is handled separately. */
+  analysisStart?: string;
+  analysisEnd?: string;
+}
 
-const isExpense = (t: AuditTransaction): boolean => {
-  if (t.type === 'transfer') return false;
-  if (isReconciliationOrTransfer(t.category)) return false;
-  if (t.type === 'expense') return true;
-  if (t.type === 'income') return false;
-  return Number(t.amount) < 0; // untyped: infer from sign
+export interface BudgetBuildOptions {
+  currencySymbol?: string;
+  currencyCode?: string;
+  /** Existing limits protect fixed costs that may be paid outside tracked accounts. */
+  currentBudgets?: Record<string, number>;
+  /** Known recurring obligations, floored into Bills. */
+  monthlyBillsNeed?: number;
+  /** Monthly contribution needed for deadline goals. */
+  monthlyGoalsNeed?: number;
+}
+
+const ESSENTIAL_FIXED_CATEGORIES = new Set(['Housing', 'Bills', 'Health']);
+const INCOME_CATEGORY_RE = /\b(income|salary|wage|payroll|pay cheque|paycheck|benefit|pension income)\b/i;
+
+const isExpense = (t: AuditTransaction): boolean =>
+  t.type !== 'transfer' && t.type !== 'income' &&
+  isCountableSpend(t);
+
+/**
+ * A positive credit categorised back to a real spend category is most likely a
+ * refund/reversal, not earnings. Net it against that category instead of
+ * inflating both spend and income.
+ */
+const merchantKey = (t: AuditTransaction): string =>
+  String(t.merchant ?? t.description ?? '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+
+const matchingExpenseCategory = (
+  t: AuditTransaction,
+  expenseMerchantKeys: Set<string>,
+): string | null => {
+  const key = merchantKey(t);
+  if (!key) return null;
+  const matches = new Set(
+    [...expenseMerchantKeys]
+      .filter((candidate) => candidate.endsWith(`:${key}`))
+      .map((candidate) => candidate.slice(0, candidate.indexOf(':'))),
+  );
+  return matches.size === 1 ? [...matches][0] : null;
 };
 
-const isIncome = (t: AuditTransaction): boolean => {
-  if (t.type === 'transfer') return false;
-  if (isReconciliationOrTransfer(t.category)) return false;
-  if (t.type === 'income') return true;
-  if (t.type === 'expense') return false;
-  return Number(t.amount) > 0;
+const isLikelyRefund = (t: AuditTransaction, expenseMerchantKeys: Set<string>): boolean => {
+  if (t.type === 'transfer' || t.type === 'expense' || Number(t.amount) <= 0) return false;
+  const raw = String(t.category ?? '').trim();
+  const text = `${t.merchant ?? ''} ${t.description ?? ''}`;
+  if (/\b(refund|reversal|chargeback|returned)\b/i.test(text)) return true;
+  if (!raw || INCOME_CATEGORY_RE.test(raw) || raw === 'Adjustment' || isInternalTransfer(raw)) return false;
+  const canonical = canonicalizeTransactionCategory(raw);
+  if (canonical === 'Other' || canonical === 'Savings') return false;
+  const key = merchantKey(t);
+  return !!key && expenseMerchantKeys.has(`${canonical}:${key}`);
 };
+
+const isIncome = (t: AuditTransaction): boolean =>
+  t.type !== 'transfer' && t.type !== 'expense' &&
+  isCountableIncome(t);
 
 const monthKey = (iso: string): string => {
   // YYYY-MM without constructing a Date for "now" (kept pure/deterministic).
@@ -104,91 +165,258 @@ const monthKey = (iso: string): string => {
   return m ? `${m[1]}-${m[2]}` : 'unknown';
 };
 
-const round = (n: number) => Math.max(0, Math.round(n));
 const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n));
+
+const median = (values: number[]): number => {
+  if (values.length === 0) return 0;
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 0 ? (sorted[mid - 1] + sorted[mid]) / 2 : sorted[mid];
+};
+
+const robustMonthly = (values: number[]): number => {
+  if (values.length === 0) return 0;
+  if (values.length < 3) return values.reduce((s, n) => s + n, 0) / values.length;
+  return median(values);
+};
+
+const daysInUtcMonth = (d: Date): number =>
+  new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).getUTCDate();
 
 /**
  * Audit a set of transactions into a structured view of how someone spends.
  */
 export function auditSpending(
   transactions: AuditTransaction[],
-  opts: { monthlyIncome?: number; currencySymbol?: string } = {},
+  opts: SpendingAuditOptions = {},
 ): SpendingAudit {
-  const txns = Array.isArray(transactions) ? transactions : [];
+  const txns = (Array.isArray(transactions) ? transactions : []).filter((t) => {
+    const when = new Date(t.created_at).getTime();
+    if (!Number.isFinite(when)) return false;
+    const start = opts.analysisStart ? new Date(opts.analysisStart).getTime() : null;
+    const end = opts.analysisEnd ? new Date(opts.analysisEnd).getTime() : null;
+    return (start === null || when >= start) && (end === null || when <= end);
+  });
   const expenses = txns.filter(isExpense);
+  const expenseMerchantKeys = new Set<string>();
+  const oneOffMerchantKeys = new Set<string>();
+  for (const t of expenses) {
+    const key = merchantKey(t);
+    if (!key) continue;
+    const category = canonicalizeTransactionCategory(t.category || 'Other');
+    expenseMerchantKeys.add(`${category}:${key}`);
+    if (t.is_one_off === true) oneOffMerchantKeys.add(`${category}:${key}`);
+  }
+  const refunds = txns.filter((t) => isLikelyRefund(t, expenseMerchantKeys));
+  const refundRows = new Set(refunds);
+  const transactionCount = expenses.length;
 
-  const months = new Set<string>();
-  for (const t of txns) {
-    const k = monthKey(t.created_at);
-    if (k !== 'unknown') months.add(k);
+  // Canonical category → calendar month → gross regular spend. Refunds are kept
+  // separately so a refund posted in a later month still reduces the category's
+  // full-window baseline instead of being lost in a clamped negative month.
+  const byCategoryMonth = new Map<string, Map<string, number>>();
+  const refundsByCategoryMonth = new Map<string, Map<string, number>>();
+  const oneOffTotals = new Map<string, number>();
+  const spendMonthKeys = new Set<string>();
+
+  const addMonthly = (
+    target: Map<string, Map<string, number>>,
+    category: string,
+    key: string,
+    delta: number,
+  ) => {
+    let months = target.get(category);
+    if (!months) {
+      months = new Map();
+      target.set(category, months);
+    }
+    months.set(key, (months.get(key) ?? 0) + delta);
+  };
+
+  for (const t of expenses) {
+    const category = canonicalizeTransactionCategory(t.category || 'Other');
+    const amount = Math.abs(Number(t.amount) || 0);
+    if (amount <= 0) continue;
+    if (t.is_one_off === true) {
+      oneOffTotals.set(category, (oneOffTotals.get(category) ?? 0) + amount);
+      continue;
+    }
+    const key = monthKey(t.created_at);
+    if (key === 'unknown') continue;
+    addMonthly(byCategoryMonth, category, key, amount);
+    spendMonthKeys.add(key);
+  }
+  for (const t of refunds) {
+    const canonical = canonicalizeTransactionCategory(t.category || 'Other');
+    const category = canonical === 'Other'
+      ? matchingExpenseCategory(t, expenseMerchantKeys) ?? canonical
+      : canonical;
+    const amount = Math.abs(Number(t.amount) || 0);
+    const key = merchantKey(t);
+    if (key && oneOffMerchantKeys.has(`${category}:${key}`)) {
+      oneOffTotals.set(category, Math.max(0, (oneOffTotals.get(category) ?? 0) - amount));
+    } else {
+      const refundMonth = monthKey(t.created_at);
+      if (refundMonth !== 'unknown') {
+        addMonthly(refundsByCategoryMonth, category, refundMonth, amount);
+      }
+    }
   }
 
-  // monthsCovered drives every monthly-average calculation below. Derived
-  // from the actual date SPAN of expense rows, not the count of distinct
-  // YYYY-MM keys touched — a 90-day window straddles 4 partial calendar
-  // months (e.g. 3 days of month 1, full months 2-3, a few days of month 4),
-  // so counting keys inflated the divisor and deflated every monthly average
-  // by ~25%. Expense rows only (not `txns`/income) so a lone stray credit at
-  // the edge of the window can't stretch the span with zero matching spend.
+  const analysisEnd = opts.analysisEnd ? new Date(opts.analysisEnd) : null;
+  const currentMonthKey = analysisEnd && Number.isFinite(analysisEnd.getTime())
+    ? monthKey(analysisEnd.toISOString())
+    : null;
+  const useCalendarBaselines = !!analysisEnd && Number.isFinite(analysisEnd.getTime());
+  const completeMonthKeys: string[] = [];
+  if (useCalendarBaselines && analysisEnd) {
+    const configuredStart = opts.analysisStart ? new Date(opts.analysisStart) : null;
+    const observedTimes = txns
+      .map((t) => new Date(t.created_at).getTime())
+      .filter((n) => Number.isFinite(n));
+    const firstObserved = observedTimes.length > 0 ? new Date(Math.min(...observedTimes)) : analysisEnd;
+    const start = configuredStart && Number.isFinite(configuredStart.getTime())
+      ? configuredStart
+      : firstObserved;
+    const cursor = new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth(), 1));
+    if (start.getTime() > cursor.getTime()) cursor.setUTCMonth(cursor.getUTCMonth() + 1);
+    const endMonth = new Date(Date.UTC(analysisEnd.getUTCFullYear(), analysisEnd.getUTCMonth(), 1));
+    while (cursor < endMonth) {
+      completeMonthKeys.push(monthKey(cursor.toISOString()));
+      cursor.setUTCMonth(cursor.getUTCMonth() + 1);
+    }
+  }
+  const completeMonthSet = new Set(completeMonthKeys);
+  const currentRegularCount = currentMonthKey
+    ? expenses.filter((t) => t.is_one_off !== true && monthKey(t.created_at) === currentMonthKey).length
+    : 0;
+  const canProjectCurrent = !!analysisEnd && currentRegularCount >= 12 && analysisEnd.getUTCDate() >= 7;
+  const usedPartialMonth = useCalendarBaselines && canProjectCurrent;
+
+  // Legacy callers without an explicit observation range retain duration-based
+  // averaging. The dashboard builder passes a range and therefore uses stable,
+  // complete calendar-month samples.
   const expenseDates = expenses
     .map((t) => new Date(t.created_at).getTime())
     .filter((n) => Number.isFinite(n));
   const spanDays = expenseDates.length > 0
-    ? (Math.max(...expenseDates) - Math.min(...expenseDates)) / (1000 * 60 * 60 * 24)
+    ? (Math.max(...expenseDates) - Math.min(...expenseDates)) / 86_400_000
     : 0;
-  const monthsCovered = Math.max(1, Math.round(spanDays / 30.44));
+  const durationMonths = Math.max(1, Math.round(spanDays / 30.44));
+  const monthsCovered = useCalendarBaselines
+    ? Math.max(1, completeMonthKeys.length + (usedPartialMonth ? 1 : 0))
+    : durationMonths;
 
-  // Income: prefer the figure the app already knows; otherwise estimate from credits.
+  // Income: profile estimate wins. Otherwise use the median of complete
+  // income-month totals, never the unrelated expense span.
   let income = Math.max(0, Number(opts.monthlyIncome) || 0);
   let incomeWasEstimated = false;
   if (income <= 0) {
-    const credits = txns.filter(isIncome).reduce((s, t) => s + Math.abs(Number(t.amount) || 0), 0);
-    // Only estimate from credits when we have ≥2 distinct months — averaging a
-    // single month (or corrupted dates) would treat a one-off deposit as a
-    // recurring monthly income and inflate every downstream ratio.
-    if (credits > 0 && months.size >= 2) {
-      income = credits / monthsCovered;
+    const incomeByMonth = new Map<string, number>();
+    for (const t of txns.filter((row) => isIncome(row) && !refundRows.has(row))) {
+      const key = monthKey(t.created_at);
+      if (key === 'unknown') continue;
+      if (useCalendarBaselines && !completeMonthSet.has(key)) continue;
+      if (!useCalendarBaselines && currentMonthKey && key === currentMonthKey) continue;
+      incomeByMonth.set(key, (incomeByMonth.get(key) ?? 0) + Math.abs(Number(t.amount) || 0));
+    }
+    const incomeMonths = [...incomeByMonth.values()].filter((n) => n > 0);
+    if (incomeMonths.length >= 2) {
+      income = median(incomeMonths);
       incomeWasEstimated = true;
     }
   }
 
-  // Per-category totals → monthly averages.
-  const totals: Record<string, number> = {};
-  for (const t of expenses) {
-    const cat = (t.category && t.category.trim()) || 'Other';
-    totals[cat] = (totals[cat] || 0) + Math.abs(Number(t.amount) || 0);
-  }
+  const oneOffWindowMonths = useCalendarBaselines
+    ? Math.max(1, completeMonthKeys.length + (currentMonthKey ? 1 : 0))
+    : monthsCovered;
+  let oneOffMonthlyReserve = 0;
+  const categories = new Set([
+    ...byCategoryMonth.keys(),
+    ...oneOffTotals.keys(),
+    ...refundsByCategoryMonth.keys(),
+  ]);
+  const byCategory: CategorySpend[] = [];
 
-  const byCategory: CategorySpend[] = Object.entries(totals)
-    .map(([category, total]) => {
-      const monthlyAvg = total / monthsCovered;
-      return {
-        category,
-        bucket: bucketForCategory(category),
-        monthlyAvg,
-        pctOfIncome: income > 0 ? monthlyAvg / income : 0,
-      };
-    })
-    .sort((a, b) => b.monthlyAvg - a.monthlyAvg);
+  for (const category of categories) {
+    const monthMap = byCategoryMonth.get(category) ?? new Map<string, number>();
+    const refundMonthMap = refundsByCategoryMonth.get(category) ?? new Map<string, number>();
+    let regularAverage = 0;
+    let sampleMonths = 0;
+
+    if (useCalendarBaselines && completeMonthKeys.length > 0) {
+      const samples = completeMonthKeys.map((key) =>
+        (monthMap.get(key) ?? 0) - (refundMonthMap.get(key) ?? 0));
+      if (usedPartialMonth && currentMonthKey && analysisEnd) {
+        const currentNet = (monthMap.get(currentMonthKey) ?? 0) - (refundMonthMap.get(currentMonthKey) ?? 0);
+        const scale = clamp(daysInUtcMonth(analysisEnd) / analysisEnd.getUTCDate(), 1, 2.5);
+        samples.push(currentNet * scale);
+      }
+      regularAverage = robustMonthly(samples);
+      sampleMonths = samples.length;
+    } else if (usedPartialMonth && currentMonthKey && analysisEnd) {
+      const current = (monthMap.get(currentMonthKey) ?? 0) - (refundMonthMap.get(currentMonthKey) ?? 0);
+      const scale = clamp(daysInUtcMonth(analysisEnd) / analysisEnd.getUTCDate(), 1, 2.5);
+      regularAverage = current * scale;
+      sampleMonths = 1;
+    } else {
+      const gross = [...monthMap.values()].reduce((s, n) => s + n, 0);
+      const refunded = [...refundMonthMap.values()].reduce((s, n) => s + n, 0);
+      regularAverage = (gross - refunded) / monthsCovered;
+      sampleMonths = monthsCovered;
+    }
+    regularAverage = Math.max(0, regularAverage);
+
+    // One-off essentials become a modest sinking-fund reserve. Discretionary
+    // one-offs are deliberately excluded from the recurring budget baseline.
+    const oneOffTotal = oneOffTotals.get(category) ?? 0;
+    const oneOffReserve = bucketForCategory(category) === 'needs'
+      ? oneOffTotal / Math.max(12, oneOffWindowMonths)
+      : 0;
+    oneOffMonthlyReserve += oneOffReserve;
+
+    const monthlyAvg = regularAverage + oneOffReserve;
+    if (monthlyAvg <= 0) continue;
+    byCategory.push({
+      category,
+      bucket: bucketForCategory(category),
+      monthlyAvg,
+      pctOfIncome: income > 0 ? monthlyAvg / income : 0,
+      sampleMonths,
+    });
+  }
+  byCategory.sort((a, b) => b.monthlyAvg - a.monthlyAvg);
+
+  const completeSpendMonths = useCalendarBaselines
+    ? [...spendMonthKeys].filter((key) => completeMonthSet.has(key)).length
+    : spendMonthKeys.size;
+  const confidenceTransactions = useCalendarBaselines
+    ? expenses.filter((t) => {
+      const key = monthKey(t.created_at);
+      return completeMonthSet.has(key) || (usedPartialMonth && key === currentMonthKey);
+    }).length
+    : transactionCount;
+  const confidenceMonths = useCalendarBaselines
+    ? completeSpendMonths + (usedPartialMonth ? 1 : 0)
+    : durationMonths;
+  const confidence: SpendingConfidence =
+    confidenceMonths >= 3 && confidenceTransactions >= 24
+      ? 'high'
+      : (confidenceMonths >= 2 && confidenceTransactions >= 12) || usedPartialMonth
+        ? 'medium'
+        : 'low';
+  const hasSufficientData = confidence !== 'low';
 
   const buckets = { needs: 0, wants: 0, savings: 0 };
   for (const c of byCategory) buckets[c.bucket] += c.monthlyAvg;
-
-  // "Spending" is needs + wants only. Money the user moves to Savings is saved,
-  // not spent — counting it here would double-count it and deflate the savings
-  // rate (since savingsRate already credits everything not spent on needs/wants).
   const totalMonthlySpend = buckets.needs + buckets.wants;
   const savingsRate = income > 0 ? clamp((income - totalMonthlySpend) / income, -1, 1) : 0;
 
   const subscriptionsMonthly = byCategory.find((c) => c.category === 'Subscriptions')?.monthlyAvg ?? 0;
-  const recurringMonthly =
-    subscriptionsMonthly +
-    expenses
-      .filter((t) => t.is_one_off === false && (t.category || 'Other') !== 'Subscriptions')
-      .reduce((s, t) => s + Math.abs(Number(t.amount) || 0), 0) /
-      monthsCovered;
+  const recurringMonthly = byCategory
+    .filter((c) => c.category === 'Subscriptions' || c.bucket === 'needs')
+    .reduce((sum, c) => sum + c.monthlyAvg, 0);
 
-  // ── Waste / responsibility flags ──
   const flags: SpendingFlag[] = [];
   if (income > 0) {
     for (const c of byCategory) {
@@ -209,9 +437,9 @@ export function auditSpending(
     }
   }
 
-  // ── Plain-language insights ──
   const sym = opts.currencySymbol ?? '';
-  const fmt = (n: number) => `${sym}${round(n).toLocaleString()}`;
+  const ccy = opts.currencyCode ?? 'GBP';
+  const fmt = (n: number) => `${sym}${roundMoney(Math.max(0, n), ccy).toLocaleString()}`;
   const insights: string[] = [];
   if (byCategory.length > 0) {
     const top = byCategory[0];
@@ -237,6 +465,10 @@ export function auditSpending(
 
   return {
     monthsCovered,
+    transactionCount,
+    confidence,
+    hasSufficientData,
+    usedPartialMonth,
     income,
     incomeWasEstimated,
     totalMonthlySpend,
@@ -245,6 +477,7 @@ export function auditSpending(
     buckets,
     recurringMonthly,
     discretionaryMonthly: buckets.wants,
+    oneOffMonthlyReserve,
     flags,
     insights,
     hasData: expenses.length > 0,
@@ -259,71 +492,141 @@ export function auditSpending(
  */
 export function buildBudgetFromAudit(
   audit: SpendingAudit,
-  opts: { currencySymbol?: string } = {},
+  opts: BudgetBuildOptions = {},
 ): StashBudgetResponse {
   const sym = opts.currencySymbol ?? '';
+  const ccy = opts.currencyCode ?? 'GBP';
+  const minorFactor = currencyMinorUnitFactor(ccy);
+  const money = (n: number) => Math.max(0, roundMoney(n, ccy));
   const income = audit.income;
+  const current: Record<string, number> = {};
+  for (const [category, amount] of Object.entries(opts.currentBudgets ?? {})) {
+    const canonical = canonicalizeBudgetCategory(category);
+    current[canonical] = (current[canonical] ?? 0) + Math.max(0, Number(amount) || 0);
+  }
 
-  const needsCats = audit.byCategory.filter((c) => c.bucket === 'needs');
-  const wantsCats = audit.byCategory.filter((c) => c.bucket === 'wants');
+  const proposed = new Map<string, number>();
+  for (const c of audit.byCategory) proposed.set(c.category, Math.max(0, c.monthlyAvg));
 
-  let needsTotal = audit.buckets.needs;
-  let wantsTotal = audit.buckets.wants;
-  let savingsTotal = Math.max(0, audit.buckets.savings);
+  // Protect fixed categories that may be paid from cash or an unlinked account.
+  for (const category of ESSENTIAL_FIXED_CATEGORIES) {
+    const saved = current[category] ?? 0;
+    if (saved > 0) proposed.set(category, Math.max(saved, proposed.get(category) ?? 0));
+  }
+
+  // Sparse data is allowed to refine an existing plan, but never erase it.
+  if (audit.confidence === 'low') {
+    for (const [category, saved] of Object.entries(current)) {
+      if (category === 'Savings') continue;
+      const observed = proposed.get(category);
+      proposed.set(category, observed == null ? saved : saved * 0.75 + observed * 0.25);
+    }
+  }
+
+  const billsFloor = Math.max(0, Number(opts.monthlyBillsNeed) || 0);
+  if (billsFloor > 0) proposed.set('Bills', Math.max(billsFloor, proposed.get('Bills') ?? 0));
+
+  const needsCats: CategorySpend[] = [];
+  const wantsCats: CategorySpend[] = [];
+  for (const [category, monthlyAvg] of proposed) {
+    if (category === 'Savings' || monthlyAvg <= 0) continue;
+    const item: CategorySpend = {
+      category,
+      monthlyAvg,
+      bucket: bucketForCategory(category),
+      pctOfIncome: income > 0 ? monthlyAvg / income : 0,
+      sampleMonths: audit.monthsCovered,
+    };
+    (item.bucket === 'needs' ? needsCats : wantsCats).push(item);
+  }
+
+  let needsTotal = needsCats.reduce((s, c) => s + c.monthlyAvg, 0);
+  const observedWants = wantsCats.reduce((s, c) => s + c.monthlyAvg, 0);
+  const observedSavings = Math.max(audit.buckets.savings, current.Savings ?? 0);
+  let wantsTotal = observedWants;
+  let savingsTotal = observedSavings;
   let trimmed = 0;
 
   if (income > 0) {
-    // If essentials alone blow the budget, scale every bucket down proportionally
-    // so the plan is at least internally feasible.
-    if (needsTotal > income) {
-      const scale = income / needsTotal;
-      needsTotal *= scale;
-      wantsTotal *= scale;
-    }
-    const leftover = Math.max(0, income - needsTotal);
-    const savingsFloor = Math.min(leftover, income * SAVINGS_FLOOR_PCT);
-    // Trim discretionary so there's room for the savings floor; savings absorbs the trim.
-    const wantsBudget = Math.max(0, Math.min(wantsTotal, leftover - savingsFloor));
-    trimmed = Math.max(0, wantsTotal - wantsBudget);
-    wantsTotal = wantsBudget;
-    savingsTotal = Math.max(savingsTotal, leftover - wantsTotal);
-  } else if (savingsTotal <= 0) {
-    // No income signal: keep actuals, seed a light 10% savings target off spend.
-    savingsTotal = Math.round((needsTotal + wantsTotal) * 0.1);
+    const remainingAfterNeeds = Math.max(0, income - needsTotal);
+    const goalNeed = Math.max(0, Number(opts.monthlyGoalsNeed) || 0);
+    const desiredSavings = Math.max(income * SAVINGS_FLOOR_PCT, goalNeed, observedSavings);
+    // Savings is goal-aware but can never exceed the cash left after essentials.
+    savingsTotal = Math.min(desiredSavings, remainingAfterNeeds);
+
+    const remainingForWants = Math.max(0, remainingAfterNeeds - savingsTotal);
+    const wantsCap = income * WANTS_CAP_PCT;
+    wantsTotal = Math.min(observedWants, wantsCap, remainingForWants);
+    trimmed = Math.max(0, observedWants - wantsTotal);
+  } else {
+    // Without any trustworthy income signal, never invent extra savings.
+    savingsTotal = observedSavings;
   }
 
-  // Proportionally scale each category's actual spend into its bucket budget.
+  // Proportionally scale each category and reconcile currency rounding so the
+  // breakdown always sums exactly to its section total.
   const scaleBucket = (cats: CategorySpend[], target: number) => {
     const actual = cats.reduce((s, c) => s + c.monthlyAvg, 0);
-    if (actual <= 0) return cats.map((c) => ({ category: c.category, amount: 0 }));
-    const k = target / actual;
-    return cats.map((c) => ({ category: c.category, amount: round(c.monthlyAvg * k) }));
+    if (actual <= 0 || target <= 0) return [];
+    const targetMinor = Math.round(money(target) * minorFactor);
+    const allocations = cats.map((c) => {
+      const raw = targetMinor * (c.monthlyAvg / actual);
+      const base = Math.floor(raw);
+      return { category: c.category, minor: base, fraction: raw - base };
+    });
+    let remainder = targetMinor - allocations.reduce((s, line) => s + line.minor, 0);
+    allocations.sort((a, b) => b.fraction - a.fraction);
+    for (let i = 0; remainder > 0 && allocations.length > 0; i = (i + 1) % allocations.length) {
+      allocations[i].minor += 1;
+      remainder -= 1;
+    }
+    return allocations
+      .filter((line) => line.minor > 0)
+      .map((line) => ({ category: line.category, amount: line.minor / minorFactor }));
   };
 
-  const needsBreakdown = needsCats.length
-    ? scaleBucket(needsCats, needsTotal)
-    : [{ category: 'Housing', amount: round(needsTotal) }];
-  const wantsBreakdown = wantsCats.length
-    ? scaleBucket(wantsCats, wantsTotal)
-    : [{ category: 'Shopping', amount: round(wantsTotal) }];
-  const savingsBreakdown = [{ category: 'Savings', amount: round(savingsTotal) }];
+  needsTotal = money(needsTotal);
+  wantsTotal = money(wantsTotal);
+  savingsTotal = money(savingsTotal);
+  if (income > 0 && needsTotal <= income) {
+    const roundedIncome = money(income);
+    let overflow = money(needsTotal + wantsTotal + savingsTotal - roundedIncome);
+    if (overflow > 0) {
+      const wantsCut = Math.min(wantsTotal, overflow);
+      wantsTotal = money(wantsTotal - wantsCut);
+      overflow = money(overflow - wantsCut);
+      if (overflow > 0) savingsTotal = money(Math.max(0, savingsTotal - overflow));
+    }
+  }
+  const needsBreakdown = scaleBucket(needsCats, needsTotal);
+  const wantsBreakdown = scaleBucket(wantsCats, wantsTotal);
+  const savingsBreakdown = savingsTotal > 0 ? [{ category: 'Savings', amount: savingsTotal }] : [];
 
   const denom = income > 0 ? income : needsTotal + wantsTotal + savingsTotal || 1;
   const pct = (n: number) => Math.round((n / denom) * 100);
 
-  const fmt = (n: number) => `${sym}${round(n).toLocaleString()}`;
-  let advice = `Built from your last ${audit.monthsCovered} month${audit.monthsCovered === 1 ? '' : 's'} of spending`;
+  const fmt = (n: number) => `${sym}${money(n).toLocaleString()}`;
+  const confidenceLabel = audit.confidence === 'high'
+    ? 'high confidence'
+    : audit.confidence === 'medium'
+      ? 'growing confidence'
+      : 'early estimate';
+  let advice = `Built from ${audit.monthsCovered} month${audit.monthsCovered === 1 ? '' : 's'} and ${audit.transactionCount} purchases (${confidenceLabel})`;
   advice += income > 0 ? ` (~${fmt(audit.totalMonthlySpend)}/mo). ` : '. ';
-  if (trimmed > 50) {
+  if (income > 0 && needsTotal > income) {
+    advice += `Your tracked essentials are about ${fmt(needsTotal - income)} above income, so this needs a manual review before saving.`;
+  } else if (trimmed > 50) {
     advice += `We kept your essentials, trimmed about ${fmt(trimmed)} of discretionary spend and routed it to savings (${pct(savingsTotal)}%) — realistic for how you live, but building a cushion.`;
+  } else if (income <= 0) {
+    advice += 'Add a monthly income estimate to get a safe savings target; for now this keeps the spending pattern only.';
   } else {
     advice += `Your essentials and lifestyle are reflected here, with ${pct(savingsTotal)}% set aside for savings. Adjust any category to fit.`;
   }
 
   return {
-    needs: { amount: round(needsTotal), percentage: pct(needsTotal), breakdown: needsBreakdown },
-    wants: { amount: round(wantsTotal), percentage: pct(wantsTotal), breakdown: wantsBreakdown },
-    savings: { amount: round(savingsTotal), percentage: pct(savingsTotal), breakdown: savingsBreakdown },
+    needs: { amount: needsTotal, percentage: pct(needsTotal), breakdown: needsBreakdown },
+    wants: { amount: wantsTotal, percentage: pct(wantsTotal), breakdown: wantsBreakdown },
+    savings: { amount: savingsTotal, percentage: pct(savingsTotal), breakdown: savingsBreakdown },
     advice,
   };
 }
@@ -336,7 +639,8 @@ export function budgetToCategoryLimits(budget: StashBudgetResponse): Record<stri
   const limits: Record<string, number> = {};
   for (const section of [budget.needs, budget.wants, budget.savings]) {
     for (const line of section.breakdown ?? []) {
-      limits[line.category] = (limits[line.category] || 0) + (Number(line.amount) || 0);
+      const category = canonicalizeBudgetCategory(line.category);
+      limits[category] = (limits[category] || 0) + (Number(line.amount) || 0);
     }
   }
   return limits;
@@ -346,7 +650,7 @@ export function budgetToCategoryLimits(budget: StashBudgetResponse): Record<stri
 export function recentSpendingFromAudit(
   audit: SpendingAudit,
 ): { category: string; monthly_average: number }[] {
-  return audit.byCategory.map((c) => ({ category: c.category, monthly_average: round(c.monthlyAvg) }));
+  return audit.byCategory.map((c) => ({ category: c.category, monthly_average: Math.round(c.monthlyAvg) }));
 }
 
 /**
@@ -365,5 +669,11 @@ export function auditFromCategoryAverages(
     .filter((a) => Number(a.monthly_average) > 0)
     .map((a) => ({ amount: -Math.abs(Number(a.monthly_average)), category: a.category, created_at: '2026-01-15' }));
   const audit = auditSpending(txns, { monthlyIncome: opts.income, currencySymbol: opts.currencySymbol });
-  return { ...audit, monthsCovered: Math.max(1, opts.monthsCovered ?? audit.monthsCovered) };
+  const monthsCovered = Math.max(1, opts.monthsCovered ?? audit.monthsCovered);
+  return {
+    ...audit,
+    monthsCovered,
+    confidence: monthsCovered >= 3 ? 'high' : 'medium',
+    hasSufficientData: true,
+  };
 }

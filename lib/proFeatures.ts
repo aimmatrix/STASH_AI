@@ -10,6 +10,16 @@
 // - FREE_VS_PRO         → the side-by-side comparison rows
 // - GATE_COPY / getGateCopy → per-feature copy for ProGate lock screens
 
+/**
+ * Merchant/name written to the `subscriptions` table for the user's own Stash
+ * Pro plan (see ensureStashProSync in lib/subscription.ts).
+ *
+ * Lives here rather than in lib/subscription.ts so surfaces that merely *list*
+ * subscriptions can tell the app's own store-billed row apart from ones the
+ * user tracks themselves, without importing RevenueCat and AsyncStorage.
+ */
+export const STASH_PRO_NAME = 'Stash AI Pro';
+
 export type ProCategory = 'ai' | 'banking' | 'planning' | 'social' | 'core';
 
 export interface ProFeature {

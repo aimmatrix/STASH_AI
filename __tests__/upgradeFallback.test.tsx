@@ -47,6 +47,12 @@ jest.mock('@/lib/notificationService', () => ({
     scheduleTrialEndingReminder: jest.fn(),
 }));
 
+// Without this the real module pulls lib/featureNudges → lib/supabase →
+// expo-secure-store, which blows up under the expo-modules-core jest shim.
+jest.mock('@/lib/proWelcome', () => ({
+    emitProWelcome: jest.fn(),
+}));
+
 import UpgradeScreen from '../app/upgrade';
 import RevenueCatUI from 'react-native-purchases-ui';
 

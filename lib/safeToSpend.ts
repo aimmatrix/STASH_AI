@@ -56,6 +56,8 @@ export interface SafeToSpendTxn {
     currency_code?: string | null;
     /** Set for linked open-banking transactions; null for manual entries. */
     bank_account_id?: string | null;
+    merchant?: string | null;
+    description?: string | null;
 }
 
 /**
@@ -266,7 +268,7 @@ function sumUpcomingBills(
  * construction even though their currency_code column carries a default.
  */
 function countsTowardHomeSpend(t: SafeToSpendTxn, homeCurrency?: string | null): boolean {
-    if (!isCountableSpend({ amount: t.amount, category: t.category })) return false;
+    if (!isCountableSpend(t)) return false;
     // Shared with the dashboard's spend/income tiles so the hero and the tiles
     // can never disagree about which foreign rows are excluded.
     if (isForeignLinkedTxn(t, homeCurrency)) return false;

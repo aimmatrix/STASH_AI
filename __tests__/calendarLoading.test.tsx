@@ -1,3 +1,16 @@
+/**
+ * __tests__/calendarLoading.test.tsx
+ *
+ * Screen-level coverage for app/(tabs)/calendar.tsx: the loading handoff and
+ * month navigation.
+ *
+ * The screen used to render react-native-calendars and this file drove that
+ * library's `dayComponent` / `customHeader` injection points. The grid is now
+ * our own component, so month navigation is asserted through real behaviour
+ * (press a chevron, the heading changes) instead of through a library callback.
+ * Per-cell rendering lives in monthGrid.test.tsx, where props can be fixed.
+ */
+
 import React from 'react';
 import { AccessibilityInfo, StyleSheet } from 'react-native';
 import { fireEvent, render, waitFor } from '@testing-library/react-native';
@@ -6,7 +19,6 @@ jest.spyOn(AccessibilityInfo, 'isReduceMotionEnabled').mockResolvedValue(true);
 
 const mockGetUser = jest.fn();
 const mockFrom = jest.fn();
-let mockCalendarProps: Record<string, any> = {};
 
 jest.mock('@react-navigation/native', () => ({
     useFocusEffect: (cb: () => void) => {
@@ -19,15 +31,12 @@ jest.mock('expo-router', () => ({
     useRouter: () => ({ push: jest.fn() }),
 }));
 
-jest.mock('react-native-calendars', () => {
+// The payday panel's progress bar is a gradient; the real module reaches for
+// native code and fails to load under jest.
+jest.mock('expo-linear-gradient', () => {
     const React = require('react');
     const { View } = require('react-native');
-    return {
-        Calendar: (props: Record<string, any>) => {
-            mockCalendarProps = props;
-            return <View testID="calendar-loaded" />;
-        },
-    };
+    return { LinearGradient: (props: Record<string, any>) => <View {...props} /> };
 });
 
 jest.mock('../lib/supabase', () => ({
@@ -72,6 +81,15 @@ jest.mock('lucide-react-native', () => ({
 
 import PaydayCalendar from '../app/(tabs)/calendar';
 
+/** The grid opens on the current month, so expectations are derived from it. */
+function monthLabel(offset: number): string {
+    const now = new Date();
+    return new Date(now.getFullYear(), now.getMonth() + offset, 1).toLocaleDateString('en-GB', {
+        month: 'long',
+        year: 'numeric',
+    });
+}
+
 function buildFromMock() {
     const terminal = {
         single: () => Promise.resolve({
@@ -97,7 +115,6 @@ function buildFromMock() {
 
 describe('PaydayCalendar initial loading', () => {
     beforeEach(() => {
-        mockCalendarProps = {};
         mockFrom.mockImplementation(() => buildFromMock());
     });
 
@@ -108,7 +125,7 @@ describe('PaydayCalendar initial loading', () => {
         expect(queryByTestId('calendar-loaded')).toBeNull();
     });
 
-    it('renders the calendar after profile data loads', async () => {
+    it('renders the month grid after profile data loads', async () => {
         mockGetUser.mockResolvedValue({ data: { user: { id: 'user-1' } } });
         const { getByTestId, queryByTestId } = render(<PaydayCalendar />);
         await waitFor(() => {
@@ -117,70 +134,53 @@ describe('PaydayCalendar initial loading', () => {
         expect(queryByTestId('calendar-loading-skeleton')).toBeNull();
     });
 
-    it('uses 44-point day targets and selects only today', async () => {
+    it('opens on the current month', async () => {
         mockGetUser.mockResolvedValue({ data: { user: { id: 'user-1' } } });
-        render(<PaydayCalendar />);
-        await waitFor(() => expect(mockCalendarProps.dayComponent).toBeTruthy());
+        const { getByText, getByTestId } = render(<PaydayCalendar />);
+        await waitFor(() => expect(getByTestId('calendar-loaded')).toBeTruthy());
 
-        const DayComponent = mockCalendarProps.dayComponent as React.ComponentType<any>;
-        const markedDay = render(
-            <DayComponent
-                date={{ dateString: '2026-07-15', day: 15, month: 7, year: 2026, timestamp: 0 }}
-                state=""
-                marking={{ _markKinds: ['payday'], customStyles: { container: { backgroundColor: '#10B981' } } }}
-                onPress={jest.fn()}
-            />,
-        );
-        const markedButton = markedDay.getByRole('button');
-        const markedStyle = StyleSheet.flatten(markedButton.props.style);
-        expect(markedStyle.width).toBeGreaterThanOrEqual(44);
-        expect(markedStyle.height).toBeGreaterThanOrEqual(44);
-        expect(markedButton.props.accessibilityState.selected).toBeUndefined();
-
-        markedDay.unmount();
-        const today = render(
-            <DayComponent
-                date={{ dateString: '2026-07-11', day: 11, month: 7, year: 2026, timestamp: 0 }}
-                state="today"
-                marking={{ _markKinds: ['goal'] }}
-                onPress={jest.fn()}
-            />,
-        );
-        const todayButton = today.getByRole('button');
-        expect(todayButton.props.accessibilityState.selected).toBe(true);
-        expect(todayButton.props.accessibilityLabel).toContain('today');
+        expect(getByText(monthLabel(0))).toBeTruthy();
     });
 
-    it('renders labeled 44-point chevron buttons in the custom header', async () => {
+    it('gives the month chevrons labels and 44-point touch targets', async () => {
         mockGetUser.mockResolvedValue({ data: { user: { id: 'user-1' } } });
-        render(<PaydayCalendar />);
-        await waitFor(() => expect(mockCalendarProps.customHeader).toBeTruthy());
+        const { getByLabelText, getByTestId } = render(<PaydayCalendar />);
+        await waitFor(() => expect(getByTestId('calendar-loaded')).toBeTruthy());
 
-        const HeaderComponent = mockCalendarProps.customHeader as React.ComponentType<any>;
-        const addMonth = jest.fn();
-        const header = render(
-            <HeaderComponent
-                month={{ toString: () => 'July 2026' }}
-                addMonth={addMonth}
-                firstDay={0}
-            />,
-        );
+        for (const label of ['Previous month', 'Next month']) {
+            const button = getByLabelText(label);
+            const style = StyleSheet.flatten(button.props.style);
+            expect(button.props.accessibilityRole).toBe('button');
+            // The chevron is drawn at 34pt but must be tappable at 44pt.
+            expect(style.width).toBeGreaterThanOrEqual(44);
+            expect(style.height).toBeGreaterThanOrEqual(44);
+        }
+    });
 
-        const previous = header.getByLabelText('Previous month');
-        const next = header.getByLabelText('Next month');
-        const previousStyle = StyleSheet.flatten(previous.props.style);
-        const nextStyle = StyleSheet.flatten(next.props.style);
+    it('steps forward and back a month when the chevrons are pressed', async () => {
+        mockGetUser.mockResolvedValue({ data: { user: { id: 'user-1' } } });
+        const { getByLabelText, getByText, getByTestId } = render(<PaydayCalendar />);
+        await waitFor(() => expect(getByTestId('calendar-loaded')).toBeTruthy());
 
-        expect(previous.props.accessibilityRole).toBe('button');
-        expect(previousStyle.width).toBeGreaterThanOrEqual(44);
-        expect(previousStyle.height).toBeGreaterThanOrEqual(44);
-        expect(next.props.accessibilityRole).toBe('button');
-        expect(nextStyle.width).toBeGreaterThanOrEqual(44);
-        expect(nextStyle.height).toBeGreaterThanOrEqual(44);
+        fireEvent.press(getByLabelText('Next month'));
+        expect(getByText(monthLabel(1))).toBeTruthy();
 
-        fireEvent.press(previous);
-        fireEvent.press(next);
-        expect(addMonth).toHaveBeenNthCalledWith(1, -1);
-        expect(addMonth).toHaveBeenNthCalledWith(2, 1);
+        fireEvent.press(getByLabelText('Previous month'));
+        expect(getByText(monthLabel(0))).toBeTruthy();
+
+        fireEvent.press(getByLabelText('Previous month'));
+        expect(getByText(monthLabel(-1))).toBeTruthy();
+    });
+
+    it('crosses a year boundary correctly', async () => {
+        mockGetUser.mockResolvedValue({ data: { user: { id: 'user-1' } } });
+        const { getByLabelText, getByText, getByTestId } = render(<PaydayCalendar />);
+        await waitFor(() => expect(getByTestId('calendar-loaded')).toBeTruthy());
+
+        // Walk forward a full year; December -> January must roll the year.
+        for (let i = 0; i < 12; i++) {
+            fireEvent.press(getByLabelText('Next month'));
+        }
+        expect(getByText(monthLabel(12))).toBeTruthy();
     });
 });

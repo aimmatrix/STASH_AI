@@ -237,6 +237,17 @@ export const Analytics = {
   subscriptionCancelled: () => track('subscription_cancelled'),
   freeTrialStarted: (props?: { arm?: string; trigger?: string; trial_length?: number }) =>
     track('free_trial_started', props),
+  // Full-screen Pro welcome celebration. `trigger` is 'purchase' (fired from the
+  // paywall success branches) or 'backfill' (the one-time catch-up for users who
+  // were already Pro before it shipped) — keeping them separable stops the
+  // back-fill spike from being read as a conversion spike. `arm` carries the
+  // RevenueCat offering through from the conversion so the celebration slices by
+  // the same paywall A/B. `action` distinguishes tapping into the features sheet
+  // from dismissing straight to the dashboard. Added 2026-07-20.
+  proWelcomeShown: (props: { trigger: 'purchase' | 'backfill'; arm?: string }) =>
+    track('pro_welcome_shown', { trigger: props.trigger, arm: props.arm ?? null }),
+  proWelcomeDismissed: (props: { trigger: 'purchase' | 'backfill'; action: 'explored' | 'continued' }) =>
+    track('pro_welcome_dismissed', props),
   // Exit surveys — churn reasons. `reason` is a stable id from
   // lib/exitSurveyReasons (or 'skipped'); `detail` is free-text for "Other".
   subscriptionCancelledSurvey: (props: { reason: string; detail?: string; was_pro: boolean }) =>

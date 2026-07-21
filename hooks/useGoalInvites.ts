@@ -3,10 +3,11 @@
 // Pending goal invites for the signed-in user (incoming + outgoing) plus
 // the mutation helpers used by the Goals screens.
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { supabase } from '../lib/supabase';
 import { invokeAuthedFunction } from '../lib/functionAuth';
+import { clearGoalInvitesCache, fetchGoalInvites } from '../lib/goalInviteStore';
 
 export interface IncomingGoalInvite {
     invite_id: string;
@@ -42,7 +43,13 @@ export function useGoalInvites() {
     const [data, setData] = useState<GoalInvitesOverview>(EMPTY);
     const [loading, setLoading] = useState(true);
 
-    const refresh = useCallback(async () => {
+    // `load` is the shared implementation; `refresh` (the public API) always
+    // forces a fresh RPC call, preserving the exact always-fresh behaviour
+    // every existing caller (e.g. JoinGoalSheet after accept/decline) relies
+    // on. The mount effect below calls `load()` with no opts instead, so it
+    // shares the store's 30s cache — this is what kills the duplicate RPC
+    // when InvitesBanner already populated the cache moments earlier.
+    const load = useCallback(async (opts?: { force?: boolean }) => {
         if (!user?.id) {
             setData(EMPTY);
             setLoading(false);
@@ -50,21 +57,26 @@ export function useGoalInvites() {
         }
         setLoading(true);
         try {
-            const { data: res, error } = await supabase.rpc('list_goal_invites');
-            if (error || !res || (res as { error?: string }).error) {
-                setData(EMPTY);
-            } else {
-                setData({
-                    incoming: ((res as { incoming?: IncomingGoalInvite[] }).incoming) ?? [],
-                    outgoing: ((res as { outgoing?: OutgoingGoalInvite[] }).outgoing) ?? [],
-                });
-            }
+            const result = await fetchGoalInvites(opts);
+            setData(result);
         } finally {
             setLoading(false);
         }
     }, [user?.id]);
 
-    useEffect(() => { void refresh(); }, [refresh]);
+    const refresh = useCallback(() => load({ force: true }), [load]);
+
+    // Clear the shared cache on sign-out / account switch so a different
+    // user on this device never sees a stale previous user's invites.
+    const previousUserIdRef = useRef<string | undefined>(undefined);
+    useEffect(() => {
+        if (previousUserIdRef.current !== undefined && previousUserIdRef.current !== user?.id) {
+            clearGoalInvitesCache();
+        }
+        previousUserIdRef.current = user?.id;
+    }, [user?.id]);
+
+    useEffect(() => { void load(); }, [load]);
 
     return { data, loading, refresh };
 }

@@ -13,6 +13,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Image, Linking, Modal, Platform, View } from 'react-native';
 import { UsernameForm } from '../components/UsernameGate';
 import { InvitesBanner } from '../components/InvitesBanner';
+import { GoalInviteCard } from '../components/GoalInviteCard';
+import { presentGoalInviteCard } from '../lib/goalInviteStore';
 import { PENDING_INVITE_KEY } from './join-goal/[code]';
 import { parseInviteUrl } from '../lib/inviteLinks';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
@@ -32,6 +34,7 @@ import {
 } from '../lib/quickSubscriptionEvents';
 
 import { NewBadgeModal } from '../components/achievements/NewBadgeModal';
+import { ProWelcomeHost } from '../components/pro/ProWelcomeHost';
 import { AnimatedSplashScreen, SPLASH_TOTAL_MS } from '../components/AnimatedSplashScreen';
 import { BiometricVault } from '../components/BiometricVault';
 import { QuickExpenseModal } from '../components/QuickExpenseModal';
@@ -121,6 +124,7 @@ type NotificationData =
   | { type: 'large_transaction'; transaction_id: string }
   | { type: 'goal_payout'; request_id: string; goal_id: string }
   | { type: 'goal_payout_cancelled'; request_id: string; goal_id: string }
+  | { type: 'goal_invite'; invite_id: string; goal_id: string }
   | { type: 'friend_request'; request_id: string }
   | { type: 'friend_accepted'; request_id: string }
   | { type: 'goal_chat_message'; goal_id: string }
@@ -246,6 +250,15 @@ function handleTypedNotificationTap(data: unknown): void {
     } catch {
       try { Linking.openURL('stashai:///(tabs)/friends').catch(() => {}); } catch {}
     }
+    return;
+  }
+  if (data.type === 'goal_invite' && typeof (data as { invite_id?: unknown }).invite_id === 'string') {
+    // Present the root-mounted GoalInviteCard rather than routing directly —
+    // by the time the user taps this push the invite may have already been
+    // accepted/declined elsewhere (JoinGoalSheet, another device), and the
+    // card's own fetch-then-filter logic silently no-ops when the invite is
+    // no longer pending instead of navigating to a broken state.
+    presentGoalInviteCard((data as { invite_id: string }).invite_id);
     return;
   }
   if (data.type === 'goal_chat_message' && typeof (data as { goal_id?: unknown }).goal_id === 'string') {

@@ -4,7 +4,8 @@ import { CATEGORY_EMOJIS } from '../constants/Categories';
 import { currencyMinorUnitFactor } from '../constants/Currencies';
 import { useExchangeRates } from '../lib/currencyAggregation';
 import { computeBankNetWorth, type BankNetWorthRow } from '../lib/bankNetWorth';
-import { canonicalizeBudgetCategory, isSavingsCategory, splitBudgetBySpendable } from '../lib/budgetCategories';
+import { hydrateRateCache, peekRates } from '../lib/exchangeRates';
+import { canonicalizeBudgetCategory, canonicalizeTransactionCategory, isSavingsCategory, splitBudgetBySpendable } from '../lib/budgetCategories';
 import { getWeekWindow, weeklyFromMonthly } from '../lib/budgetPeriod';
 import { DEMO_DASHBOARD_DATA, USE_DEMO_DATA } from '../lib/demoData';
 import { scheduleBankTransactionNotification, scheduleBudgetWarning } from '../lib/notificationService';
@@ -222,6 +223,14 @@ export function useDashboardData() {
     /** Invalidates stale queue reads whenever a newer overlay/base wins. */
     const overlayGenerationRef = useRef(0);
     const overlayMountedRef = useRef(true);
+    /**
+     * Last bank net (liquid − credit debt, base MAJOR) computed with REAL FX
+     * rates for every foreign bucket. Held so a refetch that lands before rates
+     * resolve can reuse it instead of republishing the par-blended approximation
+     * — that republish was the visible "Total Balance" flash: an accurate figure
+     * was overwritten by a 1:1 blend and corrected a render later.
+     */
+    const lastExactBankNetRef = useRef<number | null>(null);
 
     const replaceBaseSnapshot = useCallback((
         next: DashboardData,
@@ -323,6 +332,7 @@ export function useDashboardData() {
                 baseDataRef.current = null;
                 baseServerTxnsRef.current = undefined;
                 overlayGenerationRef.current += 1;
+                lastExactBankNetRef.current = null;
                 setLoading(false);
                 setRefreshing(false);
                 return;
@@ -333,6 +343,8 @@ export function useDashboardData() {
                 baseServerTxnsRef.current = undefined;
                 lastFetchedAtRef.current = null;
                 overlayGenerationRef.current += 1;
+                // Another user's bank net must never leak into this total.
+                lastExactBankNetRef.current = null;
             }
             fetchUserId = user.id;
 
@@ -833,8 +845,33 @@ export function useDashboardData() {
             // never resolve, the blended fallback stands rather than showing
             // nothing (see computeBankNetWorth.fullyConverted).
             const nonBankMajor = walletBalance + totalLocked - totalDebt;
-            const bankNet = computeBankNetWorth(bankRows, currencyCode, null);
-            const totalBalance = nonBankMajor + bankNet.liquidMajor - bankNet.creditDebtMajor;
+            // Convert with whatever rates we ALREADY hold (in-memory this
+            // session, or persisted from the last one) rather than passing null
+            // and blending foreign balances at par. For the overwhelmingly
+            // common case — rates cached within the last 15 minutes — this makes
+            // the very first render exact, so there is nothing to correct later.
+            await hydrateRateCache();
+            const bankNet = computeBankNetWorth(
+                bankRows,
+                currencyCode,
+                peekRates(bankRows.map(b => b.currency || 'GBP'), currencyCode),
+            );
+            const bankNetMajor = bankNet.liquidMajor - bankNet.creditDebtMajor;
+            // Only an EXACT bank net is worth remembering; an approximation must
+            // never become the baseline a later refetch is compared against.
+            if (!bankNet.needsFx || bankNet.fullyConverted) {
+                lastExactBankNetRef.current = bankNetMajor;
+            }
+            // Rates still missing for some bucket. Prefer the last exact bank net
+            // over the par blend: nonBankMajor is always current, so this stays
+            // responsive to wallet/pot/debt edits while the async FX effect below
+            // resolves the bank side. Falls back to the blend on a first-ever
+            // load, where there is no prior figure to flash away from anyway.
+            const totalBalance = nonBankMajor + (
+                (bankNet.needsFx && !bankNet.fullyConverted && lastExactBankNetRef.current != null)
+                    ? lastExactBankNetRef.current
+                    : bankNetMajor
+            );
 
             // Monthly Review: actual income aggregated across ALL accounts
             // (bank-imported deposits + manual income entries), so the report
@@ -852,9 +889,9 @@ export function useDashboardData() {
             // Monthly Review: Category Spending Aggregation
             const categorySpending: Record<string, number> = {};
             monthTransactions
-                .filter(t => Number(t.amount) < 0 && !isForeignLinkedTxn(t, homeCurrency))
+                .filter(t => isCountableSpend(t) && !isForeignLinkedTxn(t, homeCurrency))
                 .forEach(t => {
-                    const category = t.category || 'Other';
+                    const category = canonicalizeTransactionCategory(t.category || 'Other');
                     categorySpending[category] = (categorySpending[category] || 0) + Math.abs(Number(t.amount));
                 });
 
@@ -878,7 +915,7 @@ export function useDashboardData() {
             allTransactions
                 .filter(t => inThisWeek(t) && isCountableSpend(t) && !isForeignLinkedTxn(t, homeCurrency))
                 .forEach(t => {
-                    const category = t.category || 'Other';
+                    const category = canonicalizeTransactionCategory(t.category || 'Other');
                     weeklyCategorySpending[category] = (weeklyCategorySpending[category] || 0) + Math.abs(Number(t.amount));
                 });
 
@@ -1142,7 +1179,17 @@ export function useDashboardData() {
         if (!fxNetWorth) return;
         const bankNet = computeBankNetWorth(fxNetWorth.rows, fxNetWorth.base, fxRates);
         if (!bankNet.needsFx) return;
-        const recomputed = fxNetWorth.nonBankMajor + bankNet.liquidMajor - bankNet.creditDebtMajor;
+        const bankNetMajor = bankNet.liquidMajor - bankNet.creditDebtMajor;
+        if (bankNet.fullyConverted) {
+            // Remember the exact figure so the NEXT refetch can publish it
+            // immediately instead of republishing a par blend.
+            lastExactBankNetRef.current = bankNetMajor;
+        } else if (lastExactBankNetRef.current != null) {
+            // Rates failed outright. Keep the last exact bank net on screen
+            // rather than downgrading a correct total to the par blend.
+            return;
+        }
+        const recomputed = fxNetWorth.nonBankMajor + bankNetMajor;
         const base = baseDataRef.current;
         if (base && Math.abs((base.totalBalance || 0) - recomputed) < 0.005) return;
         if (base) {

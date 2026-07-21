@@ -8,12 +8,13 @@ import React, { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Platform, ScrollView, StyleSheet, Switch, View } from 'react-native';
 import { Pressable } from './Pressable';
 import { Text } from './Text';
-import { formatMoney } from '../constants/Currencies';
+import { formatMoney, roundMoney } from '../constants/Currencies';
 import { useAuth } from '../context/AuthContext';
 import { useCurrency } from '../context/CurrencyContext';
 import { parseFunctionInvokeError } from '../lib/functionErrors';
 import { maybeRequestReview } from '../lib/reviewPrompt';
 import { getCurrentOffering, getSubscriptionStatus, purchasePackage } from '../lib/subscription';
+import { emitProWelcome } from '../lib/proWelcome';
 import { notifySubscriptionsChanged } from '../lib/subscriptionEvents';
 import { supabase } from '../lib/supabase';
 import { invokeAuthedFunction } from '../lib/functionAuth';
@@ -85,13 +86,13 @@ const MAX_FILES = 3;
  * Convert a grounded StashBudgetResponse (lib/spendingAudit) into the
  * {total, categories} bucket shape the import preview and persistence use.
  */
-function stashBudgetToBuckets(b: StashBudgetResponse): BudgetLimits {
+function stashBudgetToBuckets(b: StashBudgetResponse, currencyCode: string): BudgetLimits {
     const section = (s: { amount: number; breakdown: { category: string; amount: number }[] }) => ({
-        total: Math.round(Number(s?.amount) || 0),
+        total: roundMoney(Number(s?.amount) || 0, currencyCode),
         categories: Object.fromEntries(
             (s?.breakdown || [])
                 .filter((x) => (Number(x.amount) || 0) > 0)
-                .map((x) => [x.category, Math.round(Number(x.amount) || 0)]),
+                .map((x) => [x.category, roundMoney(Number(x.amount) || 0, currencyCode)]),
         ),
     });
     return { needs: section(b.needs), wants: section(b.wants), savings: section(b.savings) };
@@ -418,11 +419,14 @@ export function BankImportScreen() {
                     const averages = (['needs', 'wants', 'savings'] as const).flatMap((bucket) =>
                         Object.entries(rawBudget[bucket]?.categories || {}).map(([category, amount]) => ({
                             category,
-                            monthly_average: Math.round(Number(amount) || 0),
+                            monthly_average: roundMoney(Number(amount) || 0, currencyCode),
                         })),
                     );
                     const audit = auditFromCategoryAverages(averages, { income: effectiveIncome });
-                    budget = stashBudgetToBuckets(buildBudgetFromAudit(audit, { currencySymbol }));
+                    budget = stashBudgetToBuckets(
+                        buildBudgetFromAudit(audit, { currencySymbol, currencyCode }),
+                        currencyCode,
+                    );
                 }
 
                 setSuggestedBudget(budget);
@@ -759,7 +763,7 @@ export function BankImportScreen() {
                     (['needs', 'wants'] as const).flatMap((bucket) =>
                         Object.entries(suggestedBudget[bucket]?.categories || {})
                             .map(([category, amount]) => ({ category, amount: Number(amount) }))),
-                    { excludeSavings: true },
+                    { excludeSavings: true, currencyCode },
                 );
 
                 const categoryRows = Object.entries(folded)
@@ -1076,7 +1080,11 @@ export function BankImportScreen() {
                                     if (result.success && result.isPro) {
                                         const { isPro: refreshedIsPro } = await getSubscriptionStatus({ forceSync: true });
                                         setIsPro(refreshedIsPro);
-                                        Alert.alert('Welcome to Stash Pro! 🎉', 'Your premium features are now unlocked.');
+                                        // Full-screen celebration replaces the old alert. This
+                                        // upsell is inline (no modal to dismiss), so it can fire
+                                        // straight away. No `arm` — this path never reads an
+                                        // offering variant.
+                                        void emitProWelcome({ trigger: 'purchase' });
                                     } else if (result.error) {
                                         Alert.alert('Purchase failed', result.error);
                                     }

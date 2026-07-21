@@ -178,7 +178,7 @@ export function parseLocalDate(value: string): Date {
     return new Date(value);
 }
 
-/** Format a date as YYYY-MM-DD for react-native-calendars */
+/** Format a date as YYYY-MM-DD — the key format for calendar day marks. */
 export function toDateString(date: Date): string {
     const y = date.getFullYear();
     const m = String(date.getMonth() + 1).padStart(2, '0');

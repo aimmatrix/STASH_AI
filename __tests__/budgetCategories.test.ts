@@ -17,6 +17,7 @@
 
 import {
     canonicalizeBudgetCategory,
+    canonicalizeTransactionCategory,
     foldBudgetLinesToCanonical,
     isCanonicalBudgetCategory,
     isSavingsCategory,
@@ -118,6 +119,18 @@ describe('canonicalizeBudgetCategory', () => {
         expect(canonicalizeBudgetCategory('Clothing for social events')).toBe('Shopping');
         // Utilities is the classic AI needs-line.
         expect(canonicalizeBudgetCategory('Utilities')).toBe('Bills');
+        // Debt service is a fixed outgoing in the current category model.
+        expect(canonicalizeBudgetCategory('Debt Payment')).toBe('Bills');
+        expect(canonicalizeBudgetCategory('Credit card minimum payment')).toBe('Bills');
+    });
+});
+
+describe('canonicalizeTransactionCategory', () => {
+    it('uses conservative transaction rules instead of AI-budget fund rules', () => {
+        expect(canonicalizeTransactionCategory('Food & Drink')).toBe('Food');
+        expect(canonicalizeTransactionCategory('Debt Payment')).toBe('Bills');
+        expect(canonicalizeTransactionCategory('Security Deposit')).toBe('Housing');
+        expect(canonicalizeTransactionCategory('Holiday Fund')).toBe('Entertainment');
     });
 });
 
@@ -140,6 +153,13 @@ describe('foldBudgetLinesToCanonical', () => {
             { category: 'Shopping', amount: 99.6 },
         ]);
         expect(folded).toEqual({ Shopping: 100 });
+    });
+
+    it('preserves the configured currency minor unit when supplied', () => {
+        expect(foldBudgetLinesToCanonical(
+            [{ category: 'Food', amount: 1.2346 }],
+            { currencyCode: 'OMR' },
+        )).toEqual({ Food: 1.235 });
     });
 
     it('excludeSavings drops everything savings-like (the onboarding writer path)', () => {

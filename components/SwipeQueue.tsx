@@ -1,10 +1,10 @@
 import * as Haptics from 'expo-haptics';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, Animated, Dimensions, PanResponder, ScrollView, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Alert, Animated, Dimensions, KeyboardAvoidingView, PanResponder, Platform, ScrollView, StatusBar, StyleSheet, View } from 'react-native';
 import { Pressable } from './Pressable';
 import { TextInput } from './TextInput';
 import { Text } from './Text';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { CATEGORIES } from '../constants/Categories';
 import {
     bulkApproveReviewQueueTransactions,
@@ -12,11 +12,16 @@ import {
     fetchReviewQueueTransactions,
 } from '../lib/reviewQueue';
 import { parseMoneyInput } from '../lib/parseMoneyInput';
-import { applyWalletAmountEdit } from '../lib/transactionEdit';
+import { editTransactionAmount, signedAmountForMagnitudeEdit } from '../lib/transactionEdit';
 import { supabase } from '../lib/supabase';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const SWIPE_THRESHOLD = SCREEN_WIDTH * 0.25;
+
+// The queue fetches at most this many rows, but the dashboard badge counts them
+// all. Kept here so the UI can say so instead of claiming "Inbox Zero" while
+// older unreviewed rows are still waiting.
+const QUEUE_PAGE_SIZE = 50;
 
 interface Transaction {
     id: string;
@@ -38,10 +43,25 @@ interface SwipeQueueProps {
 }
 
 export default function SwipeQueue({ onClose, onAddTransaction, currencySymbol = '£' }: SwipeQueueProps) {
+    const insets = useSafeAreaInsets();
     const [cards, setCards] = useState<Transaction[]>([]);
     const [cardIndex, setCardIndex] = useState(0);
     const [isLoading, setIsLoading] = useState(true);
     const position = useRef(new Animated.ValueXY()).current;
+
+    // Modals can report 0 insets even with SafeAreaView — pad as a fallback so
+    // the header never sits under the status bar / Dynamic Island.
+    const topInset = insets.top > 0
+        ? insets.top
+        : Platform.OS === 'android'
+            ? (StatusBar.currentHeight ?? 24)
+            : 54;
+    const bottomInset = insets.bottom > 0 ? insets.bottom : Platform.OS === 'ios' ? 20 : 10;
+    // When SafeAreaView already applied insets, avoid double-padding.
+    const screenPad = {
+        paddingTop: insets.top > 0 ? 8 : topInset + 8,
+        paddingBottom: insets.bottom > 0 ? 4 : bottomInset + 4,
+    };
 
     // Edit mode state
     const [editingTransaction, setEditingTransaction] = useState<Transaction | null>(null);
@@ -49,7 +69,9 @@ export default function SwipeQueue({ onClose, onAddTransaction, currencySymbol =
     const [editCategory, setEditCategory] = useState('');
     const [editAmount, setEditAmount] = useState('');
     const [isSaving, setIsSaving] = useState(false);
+    const isSavingRef = useRef(false);
     const [isBulkProcessing, setIsBulkProcessing] = useState(false);
+    const [loadFailed, setLoadFailed] = useState(false);
 
     useEffect(() => {
         fetchUnreviewedTransactions();
@@ -57,26 +79,52 @@ export default function SwipeQueue({ onClose, onAddTransaction, currencySymbol =
 
     const fetchUnreviewedTransactions = async () => {
         try {
+            setLoadFailed(false);
             const { data: { user } } = await supabase.auth.getUser();
-            if (!user) return;
+            if (!user) throw new Error('No signed-in user');
 
-            const { data, error } = await fetchReviewQueueTransactions(user.id);
+            const { data, error } = await fetchReviewQueueTransactions(user.id, QUEUE_PAGE_SIZE);
 
             if (error) throw error;
             setCards(data || []);
         } catch (error) {
+            // Without this flag an empty `cards` from a FAILED fetch renders the
+            // "Inbox Zero! All your transactions are sorted." success screen —
+            // telling the user their queue is clear when it was never loaded.
             console.error('[SwipeQueue] Error fetching transactions:', error);
+            setLoadFailed(true);
         } finally {
             setIsLoading(false);
         }
     };
 
+    // Auto-close timer must be cancellable: without a handle, closing the queue
+    // manually and reopening it within 1.5s let the stale timer close the fresh one.
+    const autoCloseTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+    useEffect(() => () => {
+        if (autoCloseTimer.current) clearTimeout(autoCloseTimer.current);
+    }, []);
+
+    // Called when the last card in the loaded batch is cleared.
+    const handleQueueEmptied = useCallback(() => {
+        // A full batch means the fetch hit its cap and older unreviewed rows may
+        // still be waiting. Pulling the next batch keeps the queue honest — it
+        // used to announce "Inbox Zero" with the dashboard badge still showing
+        // the untouched remainder.
+        if (cards.length >= QUEUE_PAGE_SIZE) {
+            setIsLoading(true);
+            setCardIndex(0);
+            fetchUnreviewedTransactions();
+            return;
+        }
+        if (autoCloseTimer.current) clearTimeout(autoCloseTimer.current);
+        autoCloseTimer.current = setTimeout(() => { if (onClose) onClose(); }, 1500);
+    }, [cards.length, onClose]);
+
     const advanceQueue = useCallback((nextIndex: number) => {
         setCardIndex(nextIndex);
-        if (nextIndex >= cards.length) {
-            setTimeout(() => { if (onClose) onClose(); }, 1500);
-        }
-    }, [cards.length, onClose]);
+        if (nextIndex >= cards.length) handleQueueEmptied();
+    }, [cards.length, handleQueueEmptied]);
 
     // Swipe Right — Approve & mark reviewed. Returns true only if the write
     // succeeded, so the caller can decide whether to advance the queue.
@@ -187,47 +235,58 @@ export default function SwipeQueue({ onClose, onAddTransaction, currencySymbol =
     // on success — on failure the user stays on the edit card and can retry.
     const handleSaveEdit = async () => {
         if (!editingTransaction) return;
+        // setIsSaving only disables the button on the NEXT render, which is far
+        // too slow to stop a double-tap from applying the balance delta twice.
+        if (isSavingRef.current) return;
+        isSavingRef.current = true;
         setIsSaving(true);
-        const parsedAmount = parseMoneyInput(editAmount);
-        const newAmount = !isNaN(parsedAmount) && parsedAmount > 0
-            ? -Math.abs(parsedAmount)
-            : editingTransaction.amount;
-        try {
-            const { error } = await supabase
-                .from('transactions')
-                .update({
-                    merchant: editMerchant.trim() || editingTransaction.merchant,
-                    category: editCategory,
-                    amount: newAmount,
-                    is_verified: true,
-                })
-                .eq('id', editingTransaction.id);
 
-            if (error) {
-                console.error('[SwipeQueue] Save edit error:', error.message);
+        // The amount field is magnitude-only (seeded from Math.abs), so direction
+        // comes from the row — see signedAmountForMagnitudeEdit.
+        const newAmount = signedAmountForMagnitudeEdit({
+            parsedMagnitude: parseMoneyInput(editAmount),
+            currentSignedAmount: editingTransaction.amount,
+            type: editingTransaction.type,
+        });
+
+        try {
+            const { data: { user } } = await supabase.auth.getUser();
+            if (!user) {
+                Alert.alert('Could not save', 'Please sign in and try again.');
+                return;
+            }
+
+            // editTransactionAmount re-reads the authoritative old amount (so a
+            // retry can't re-apply a stale delta), keeps `type` aligned with the
+            // new sign, routes the delta to the wallet OR the manual-card account,
+            // and surfaces RPC failures instead of letting the balance drift.
+            const { error: editErr } = await editTransactionAmount({
+                userId: user.id,
+                id: editingTransaction.id,
+                newSignedAmount: newAmount,
+                merchant: editMerchant.trim() || editingTransaction.merchant,
+                category: editCategory,
+            });
+            if (editErr) {
+                console.error('[SwipeQueue] Save edit error:', editErr);
                 Alert.alert('Could not save', 'Please try again in a moment.');
                 return;
             }
 
-            // The DB only adjusts the balance on INSERT, so an amount edit must
-            // adjust the wallet by the DELTA here — otherwise the balance stays
-            // stuck on the original amount. Wallet-only: account-linked rows keep
-            // their balance on the bank account. (Safe-to-Spend re-sums on
-            // refresh, so it corrects itself separately.)
-            if (!editingTransaction.bank_account_id && newAmount !== editingTransaction.amount) {
-                try {
-                    const { data: { user } } = await supabase.auth.getUser();
-                    if (user) {
-                        await applyWalletAmountEdit({
-                            userId: user.id,
-                            oldSignedAmount: editingTransaction.amount,
-                            newSignedAmount: newAmount,
-                        });
-                    }
-                } catch (balErr) {
-                    if (__DEV__) console.warn('[SwipeQueue] wallet delta on edit failed', balErr);
-                }
+            // Approve as a separate write: if this fails the edit is already
+            // durable, and a retry re-runs the edit with a zero delta, so the
+            // balance can never be applied twice.
+            const { error: verifyErr } = await supabase
+                .from('transactions')
+                .update({ is_verified: true })
+                .eq('id', editingTransaction.id)
+                .eq('user_id', user.id);
+            if (verifyErr) {
+                console.error('[SwipeQueue] Approve after edit failed:', verifyErr.message);
+                Alert.alert('Saved, but not approved', 'Your changes were saved. Please try approving again.');
+                return;
             }
+
             Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
             setEditingTransaction(null);
             advanceQueue(cardIndex + 1);
@@ -235,6 +294,7 @@ export default function SwipeQueue({ onClose, onAddTransaction, currencySymbol =
             console.error('[SwipeQueue] Save edit error:', e);
             Alert.alert('Could not save', 'Please try again in a moment.');
         } finally {
+            isSavingRef.current = false;
             setIsSaving(false);
         }
     };
@@ -251,8 +311,8 @@ export default function SwipeQueue({ onClose, onAddTransaction, currencySymbol =
     const finishBulkAction = useCallback(() => {
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
         setCardIndex(cards.length);
-        setTimeout(() => { if (onClose) onClose(); }, 1500);
-    }, [cards.length, onClose]);
+        handleQueueEmptied();
+    }, [cards.length, handleQueueEmptied]);
 
     const handleApproveAll = useCallback(() => {
         if (remainingCards.length === 0 || isBulkProcessing) return;
@@ -363,7 +423,14 @@ export default function SwipeQueue({ onClose, onAddTransaction, currencySymbol =
         <View style={styles.header}>
             <View>
                 <Text style={styles.title}>Review Queue</Text>
-                {showCount && <Text style={styles.subtitle}>{remaining} left to approve</Text>}
+                {showCount && (
+                    <Text style={styles.subtitle}>
+                        {/* A full batch is capped, not complete — don't imply it's the total. */}
+                        {cards.length >= QUEUE_PAGE_SIZE
+                            ? `${remaining} left in this batch`
+                            : `${remaining} left to approve`}
+                    </Text>
+                )}
             </View>
             {onClose && (
                 <Pressable
@@ -382,7 +449,7 @@ export default function SwipeQueue({ onClose, onAddTransaction, currencySymbol =
     // --- Loading ---
     if (isLoading) {
         return (
-            <SafeAreaView style={styles.safeArea}>
+            <SafeAreaView style={[styles.safeArea, screenPad]} edges={['top', 'bottom']}>
                 <View style={styles.container}>
                     {renderHeader()}
                     <View style={styles.emptyState}>
@@ -397,14 +464,30 @@ export default function SwipeQueue({ onClose, onAddTransaction, currencySymbol =
     // --- Inbox Zero ---
     if (remaining <= 0) {
         return (
-            <SafeAreaView style={styles.safeArea}>
+            <SafeAreaView style={[styles.safeArea, screenPad]} edges={['top', 'bottom']}>
                 <View style={styles.container}>
                     {renderHeader()}
                     <View style={styles.emptyState}>
-                        <Text style={styles.emoji}>🎉</Text>
-                        <Text style={styles.emptyTitle}>Inbox Zero!</Text>
-                        <Text style={styles.emptySubtitle}>All your transactions are sorted.</Text>
-                        {onAddTransaction && (
+                        <Text style={styles.emoji}>{loadFailed ? '⚠️' : '🎉'}</Text>
+                        <Text style={styles.emptyTitle}>
+                            {loadFailed ? "Couldn't load your queue" : 'Inbox Zero!'}
+                        </Text>
+                        <Text style={styles.emptySubtitle}>
+                            {loadFailed
+                                ? 'Check your connection and try again — your transactions are still waiting.'
+                                : 'All your transactions are sorted.'}
+                        </Text>
+                        {loadFailed ? (
+                            <Pressable
+                                style={styles.logTransactionBtn}
+                                onPress={() => { setIsLoading(true); fetchUnreviewedTransactions(); }}
+                                accessible={true}
+                                accessibilityRole="button"
+                                accessibilityLabel="Retry loading the review queue"
+                            >
+                                <Text style={styles.logTransactionBtnText}>Try Again</Text>
+                            </Pressable>
+                        ) : onAddTransaction && (
                             <Pressable
                                 style={styles.logTransactionBtn}
                                 onPress={onAddTransaction}
@@ -425,9 +508,20 @@ export default function SwipeQueue({ onClose, onAddTransaction, currencySymbol =
     if (editingTransaction) {
         const displayName = editingTransaction.merchant || editingTransaction.name || editingTransaction.description || 'Unknown';
         return (
-            <SafeAreaView style={styles.safeArea}>
-                <View style={styles.container}>
+            <SafeAreaView style={[styles.safeArea, screenPad]} edges={['top', 'bottom']}>
+                {/* The decimal-pad keyboard is tall enough to sit over "Save &
+                    Approve" with no way to dismiss it, which stranded the user
+                    mid-edit. Lift the form instead. */}
+                <KeyboardAvoidingView
+                    style={styles.container}
+                    behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+                >
                     {renderHeader(true)}
+                    <ScrollView
+                        keyboardShouldPersistTaps="handled"
+                        showsVerticalScrollIndicator={false}
+                        contentContainerStyle={styles.editScrollContent}
+                    >
                     <View style={styles.editCard}>
                         <Text style={styles.editHeading}>Edit Transaction</Text>
                         <Text style={styles.editSubheading}>{displayName}</Text>
@@ -460,6 +554,10 @@ export default function SwipeQueue({ onClose, onAddTransaction, currencySymbol =
                         <ScrollView
                             horizontal
                             showsHorizontalScrollIndicator={false}
+                            directionalLockEnabled
+                            // Without this the first chip tap after typing is
+                            // swallowed by the keyboard dismissal.
+                            keyboardShouldPersistTaps="handled"
                             contentContainerStyle={styles.categoryRow}
                         >
                             {CATEGORIES.map((cat) => (
@@ -483,7 +581,14 @@ export default function SwipeQueue({ onClose, onAddTransaction, currencySymbol =
                         </ScrollView>
 
                         <View style={styles.editActions}>
-                            <Pressable style={styles.skipEditBtn} onPress={handleSkipEdit}>
+                            {/* Skip must be disabled too: skipping mid-save advanced
+                                the queue, and the resolving save then called
+                                advanceQueue with a stale cardIndex, rewinding it. */}
+                            <Pressable
+                                style={[styles.skipEditBtn, isSaving && { opacity: 0.6 }]}
+                                onPress={handleSkipEdit}
+                                disabled={isSaving}
+                            >
                                 <Text style={styles.skipEditText}>Skip</Text>
                             </Pressable>
                             <Pressable
@@ -495,7 +600,8 @@ export default function SwipeQueue({ onClose, onAddTransaction, currencySymbol =
                             </Pressable>
                         </View>
                     </View>
-                </View>
+                    </ScrollView>
+                </KeyboardAvoidingView>
             </SafeAreaView>
         );
     }
@@ -505,7 +611,7 @@ export default function SwipeQueue({ onClose, onAddTransaction, currencySymbol =
     const displayName = currentCard.merchant || currentCard.name || currentCard.description || 'Unknown';
 
     return (
-        <SafeAreaView style={styles.safeArea}>
+        <SafeAreaView style={[styles.safeArea, screenPad]} edges={['top', 'bottom']}>
             <View style={styles.container}>
                 {renderHeader(true)}
                 <Text style={styles.swipeHelp}>
@@ -555,11 +661,6 @@ export default function SwipeQueue({ onClose, onAddTransaction, currencySymbol =
                         <View style={styles.aiPrediction}>
                             <Text style={styles.aiText}>✨ Atlas suggests: {currentCard.category || 'Other'}</Text>
                         </View>
-
-                        <View style={styles.instructionRow}>
-                            <Text style={styles.instructionLeft}>⬅ Edit</Text>
-                            <Text style={styles.instructionRight}>Approve ➔</Text>
-                        </View>
                     </Animated.View>
                 </View>
 
@@ -604,31 +705,32 @@ const styles = StyleSheet.create({
     header: {
         flexDirection: 'row',
         justifyContent: 'space-between',
-        alignItems: 'center',
-        paddingTop: 10,
-        marginBottom: 24,
+        alignItems: 'flex-start',
+        marginBottom: 12,
         zIndex: 10,
+        gap: 12,
     },
     title: {
         fontSize: 24,
         fontWeight: '700',
         color: '#FFFFFF',
         fontFamily: 'Inter_700Bold',
+        lineHeight: 30,
     },
     subtitle: {
         fontSize: 14,
-        color: '#71717A',
+        color: '#9CA3AF',
         fontFamily: 'Inter_400Regular',
         marginTop: 4,
+        lineHeight: 18,
     },
     swipeHelp: {
-        color: '#9CA3AF',
-        fontSize: 14,
-        lineHeight: 20,
+        color: '#6B7280',
+        fontSize: 13,
+        lineHeight: 18,
         fontFamily: 'Inter_500Medium',
         textAlign: 'center',
-        marginTop: -10,
-        marginBottom: 18,
+        marginBottom: 16,
     },
     closeButton: {
         backgroundColor: '#1A1A1A',
@@ -639,6 +741,8 @@ const styles = StyleSheet.create({
         alignItems: 'center',
         borderWidth: 1,
         borderColor: '#333333',
+        marginTop: 2,
+        flexShrink: 0,
     },
     closeButtonText: {
         fontSize: 16,
@@ -646,28 +750,30 @@ const styles = StyleSheet.create({
         color: '#999999',
     },
     cardWrapper: {
-        flex: 1,
+        flexGrow: 0,
+        flexShrink: 0,
         position: 'relative',
-        maxHeight: 300,
+        height: 270,
     },
     card: {
         position: 'absolute',
         left: 0,
         right: 0,
-        height: 288,
+        height: 260,
         backgroundColor: '#1F2937',
         borderRadius: 20,
         padding: 24,
         borderWidth: 1,
         borderColor: '#222222',
-        justifyContent: 'space-between',
+        justifyContent: 'center',
+        gap: 20,
     },
     cardBehind: {
         top: 10,
         left: 10,
         right: 10,
         opacity: 0.5,
-        height: 278,
+        height: 250,
     },
     cardContent: {
         alignItems: 'center',
@@ -698,26 +804,10 @@ const styles = StyleSheet.create({
         fontSize: 15,
         fontFamily: 'Inter_600SemiBold',
     },
-    instructionRow: {
-        flexDirection: 'row',
-        justifyContent: 'space-between',
-    },
-    instructionLeft: {
-        color: '#EF4444',
-        fontWeight: '600',
-        fontSize: 14,
-        fontFamily: 'Inter_600SemiBold',
-    },
-    instructionRight: {
-        color: '#10B981',
-        fontWeight: '600',
-        fontSize: 14,
-        fontFamily: 'Inter_600SemiBold',
-    },
     cardActions: {
         flexDirection: 'row',
         gap: 12,
-        marginTop: 20,
+        marginTop: 16,
     },
     editCardBtn: {
         flex: 1,
@@ -819,6 +909,9 @@ const styles = StyleSheet.create({
         fontFamily: 'Inter_700Bold',
     },
     // --- Edit mode styles ---
+    editScrollContent: {
+        paddingBottom: 24,
+    },
     editCard: {
         backgroundColor: '#1F2937',
         borderRadius: 20,
@@ -938,8 +1031,7 @@ const styles = StyleSheet.create({
         flexDirection: 'row',
         gap: 12,
         marginTop: 'auto',
-        paddingTop: 24,
-        paddingBottom: 8,
+        paddingTop: 20,
     },
     ignoreAllBtn: {
         flex: 1,

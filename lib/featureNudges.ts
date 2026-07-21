@@ -52,6 +52,11 @@ export const NUDGE_KEYS = {
     // enters the live in-place widget edit mode (remove badges + Done pill);
     // dismiss retires it for good. One-shot like the others above.
     dashboardEditHint: 'dashboardEditHint',
+    // Full-screen Pro welcome celebration. Fires once when a user subscribes,
+    // and is back-filled once for users who were already Pro before it shipped.
+    // Unlike the tips above this is also mirrored to a device-local flag — see
+    // lib/proWelcome.ts for why the read can't simply fail closed.
+    proWelcomeV1: 'proWelcomeV1',
 } as const;
 
 export type NudgeKey = typeof NUDGE_KEYS[keyof typeof NUDGE_KEYS];

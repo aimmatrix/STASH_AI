@@ -3,6 +3,7 @@
 
 import {
     accountDeltaRpcForSignedDelta,
+    signedAmountForMagnitudeEdit,
     walletDeltaForAmountEdit,
     walletDeltaForDelete,
 } from '../lib/transactionEdit';
@@ -90,5 +91,75 @@ describe('accountDeltaRpcForSignedDelta (direction = RPC choice, minors always p
         expect(accountDeltaRpcForSignedDelta(0)).toBeNull();
         expect(accountDeltaRpcForSignedDelta(NaN)).toBeNull();
         expect(accountDeltaRpcForSignedDelta(0.001)).toBeNull(); // rounds to 0 minor
+    });
+});
+
+// Regression: the review queue's amount field is magnitude-only (seeded from
+// Math.abs), and it used to force every saved edit negative. That flipped income
+// rows into expenses AND double-moved the wallet by (new − old) = −2×amount.
+describe('signedAmountForMagnitudeEdit (review-queue magnitude-only edits)', () => {
+    test('income row keeps its positive sign — a £2,000 salary stays +2000', () => {
+        expect(signedAmountForMagnitudeEdit({
+            parsedMagnitude: 2000,
+            currentSignedAmount: 2000,
+            type: 'income',
+        })).toBe(2000);
+    });
+
+    test('the old force-negative behaviour would have moved the wallet by −2x', () => {
+        // Locks the actual bug: +2000 -> -2000 is a -4000 delta.
+        const buggy = -Math.abs(2000);
+        expect(walletDeltaForAmountEdit(2000, buggy)).toBe(-4000);
+        // The fix keeps the delta at zero for an untouched income row.
+        const fixed = signedAmountForMagnitudeEdit({
+            parsedMagnitude: 2000,
+            currentSignedAmount: 2000,
+            type: 'income',
+        });
+        expect(walletDeltaForAmountEdit(2000, fixed)).toBe(0);
+    });
+
+    test('expense row stays negative', () => {
+        expect(signedAmountForMagnitudeEdit({
+            parsedMagnitude: 10,
+            currentSignedAmount: -10,
+            type: 'expense',
+        })).toBe(-10);
+    });
+
+    test('editing an expense magnitude up keeps it negative', () => {
+        expect(signedAmountForMagnitudeEdit({
+            parsedMagnitude: 15,
+            currentSignedAmount: -5,
+            type: 'expense',
+        })).toBe(-15);
+    });
+
+    test('type wins over a mis-signed stored amount', () => {
+        expect(signedAmountForMagnitudeEdit({
+            parsedMagnitude: 50,
+            currentSignedAmount: -50,
+            type: 'income',
+        })).toBe(50);
+    });
+
+    test('falls back to the current sign when type is missing', () => {
+        expect(signedAmountForMagnitudeEdit({ parsedMagnitude: 30, currentSignedAmount: 30 })).toBe(30);
+        expect(signedAmountForMagnitudeEdit({ parsedMagnitude: 30, currentSignedAmount: -30 })).toBe(-30);
+    });
+
+    test('a transfer row falls back to the amount sign, never to forced-negative', () => {
+        expect(signedAmountForMagnitudeEdit({
+            parsedMagnitude: 75,
+            currentSignedAmount: 75,
+            type: 'transfer',
+        })).toBe(75);
+    });
+
+    test('blank / NaN / zero / negative input is a no-op, not a sign flip', () => {
+        expect(signedAmountForMagnitudeEdit({ parsedMagnitude: NaN, currentSignedAmount: 2000, type: 'income' })).toBe(2000);
+        expect(signedAmountForMagnitudeEdit({ parsedMagnitude: 0, currentSignedAmount: 2000, type: 'income' })).toBe(2000);
+        expect(signedAmountForMagnitudeEdit({ parsedMagnitude: -5, currentSignedAmount: -10, type: 'expense' })).toBe(-10);
+        expect(signedAmountForMagnitudeEdit({ parsedMagnitude: Infinity, currentSignedAmount: -10 })).toBe(-10);
     });
 });

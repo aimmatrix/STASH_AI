@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { supabase } from '../lib/supabase';
 import { useCurrency } from '../context/CurrencyContext';
 import { emojiForTransaction, inferCategoryFromMerchant } from '../lib/transactionEmoji';
@@ -31,8 +31,16 @@ export function useActivityFeed() {
     const { currencySymbol } = useCurrency();
     const [loading, setLoading] = useState(true);
     const [refreshing, setRefreshing] = useState(false);
+    const [error, setError] = useState<string | null>(null);
+    const activitiesRef = useRef<ActivityItem[]>([]);
+
+    useEffect(() => {
+        activitiesRef.current = activities;
+    }, [activities]);
 
     const fetchData = useCallback(async (isRefreshing = false) => {
+        setError(null);
+
         if (isRefreshing) {
             setRefreshing(true);
         } else {
@@ -45,6 +53,7 @@ export function useActivityFeed() {
             const user = session?.user;
 
             if (!user) {
+                setError('Sign in to view your activity.');
                 setLoading(false);
                 setRefreshing(false);
                 return;
@@ -67,17 +76,27 @@ export function useActivityFeed() {
                 .limit(100);
 
             if (feedError || !feedData) {
+                if (feedError) {
+                    console.warn('Activity feed view unavailable, falling back to transactions:', feedError.message);
+                }
+
                 // Fallback: fetch from transactions table directly.
                 // Select only the columns we map and cap at 100 rows — without
                 // the limit a heavy user pulls every 30-day transaction into one
                 // un-virtualized list (slow first paint + janky scroll).
-                const { data: transactions } = await supabase
+                const { data: transactions, error: transactionsError } = await supabase
                     .from('transactions')
                     .select('id, amount, merchant, description, category, created_at')
                     .eq('user_id', user.id)
                     .gte('created_at', thirtyDaysAgoISO)
                     .order('created_at', { ascending: false })
                     .limit(100);
+
+                if (transactionsError) {
+                    console.error('Activity feed fallback failed:', transactionsError);
+                    setError('Could not load activity. Please try again.');
+                    return;
+                }
 
                 activityItems = (transactions || []).map(t => {
                     const isGoalTransaction = t.category === 'Goal';
@@ -127,8 +146,9 @@ export function useActivityFeed() {
                 }
             });
 
-        } catch (error) {
-            console.error('Error fetching activity feed:', error);
+        } catch (err) {
+            console.error('Error fetching activity feed:', err);
+            setError('Could not load activity. Please try again.');
         } finally {
             if (isRefreshing) {
                 setRefreshing(false);
@@ -142,7 +162,11 @@ export function useActivityFeed() {
         fetchData();
     }, [fetchData]);
 
-    const refetch = useCallback(() => fetchData(true), [fetchData]);
+    const refetch = useCallback(() => {
+        // Silent refresh when we already have rows; full loading state on retry
+        // after an initial failure so the modal shows skeleton, not an empty list.
+        fetchData(activitiesRef.current.length > 0);
+    }, [fetchData]);
 
-    return { activities, categorySpending, currencySymbol, loading, refreshing, refetch };
+    return { activities, categorySpending, currencySymbol, loading, refreshing, refetch, error };
 }

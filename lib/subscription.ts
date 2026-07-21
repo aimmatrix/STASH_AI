@@ -8,6 +8,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Platform } from 'react-native';
 import Constants from 'expo-constants';
 import { supabase } from './supabase';
+import { STASH_PRO_NAME } from './proFeatures';
 import { notifySubscriptionsChanged, subscribeToSubscriptionChanges } from './subscriptionEvents';
 import { readServerGrantedProWindow, invalidateServerGrantCache } from './serverGrant';
 import { invokeAuthedFunction } from './functionAuth';
@@ -754,8 +755,6 @@ export async function syncStashProSubscription(
 
   const task = (async () => {
     try {
-      const STASH_PRO_NAME = 'Stash AI Pro';
-
       // Determine cycle up front so we can include it in the dedup cache key.
       // FIX E — BUG-7 defect #2: substring-based detection was fragile and
       // missed IDs like `pro_1y`. detectCycle uses explicit regex patterns.

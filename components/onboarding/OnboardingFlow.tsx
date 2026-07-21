@@ -34,9 +34,8 @@ import { useLanguage } from '../../context/LanguageContext';
 import { LANGUAGES } from '../../constants/i18n/languages';
 import { generateStashBudget, StashBudgetResponse } from '../../lib/aiService';
 import { foldBudgetLinesToCanonical } from '../../lib/budgetCategories';
-import { CURRENCY_LIST } from '../../constants/Currencies';
+import { CURRENCY_LIST, regionCodeForCurrency, roundMoney } from '../../constants/Currencies';
 import { detectDefaultCurrency } from '../../lib/regionDetector';
-import { regionCodeForCurrency } from '../../constants/Currencies';
 import { resolveBillingSchedule } from '../../lib/importBillingSchedule';
 import { getSubscriptionStatus } from '../../lib/subscription';
 import { isOnboardingPaywallDeferred } from '../../lib/featureFlags';
@@ -880,24 +879,24 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
             const budgetTotal = needsAmt + wantsAmt + savingsAmt;
             if (income > 0 && budgetTotal > income) {
                 const scale = income / budgetTotal;
-                needsAmt = Math.round(needsAmt * scale);
-                wantsAmt = Math.round(wantsAmt * scale);
-                savingsAmt = Math.round(savingsAmt * scale);
+                needsAmt = roundMoney(needsAmt * scale, formData.currency_code);
+                wantsAmt = roundMoney(wantsAmt * scale, formData.currency_code);
+                savingsAmt = roundMoney(savingsAmt * scale, formData.currency_code);
 
                 // Also scale down categories
                 if (sb.needs?.categories) {
                     for (const key of Object.keys(sb.needs.categories)) {
-                        sb.needs.categories[key] = Math.round(sb.needs.categories[key] * scale);
+                        sb.needs.categories[key] = roundMoney(sb.needs.categories[key] * scale, formData.currency_code);
                     }
                 }
                 if (sb.wants?.categories) {
                     for (const key of Object.keys(sb.wants.categories)) {
-                        sb.wants.categories[key] = Math.round(sb.wants.categories[key] * scale);
+                        sb.wants.categories[key] = roundMoney(sb.wants.categories[key] * scale, formData.currency_code);
                     }
                 }
                 if (sb.savings?.categories) {
                     for (const key of Object.keys(sb.savings.categories)) {
-                        sb.savings.categories[key] = Math.round(sb.savings.categories[key] * scale);
+                        sb.savings.categories[key] = roundMoney(sb.savings.categories[key] * scale, formData.currency_code);
                     }
                 }
             }
@@ -994,6 +993,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                 income,
                 living_situation: formData.living_situation,
                 currency_symbol: currencySymbol,
+                currency_code: formData.currency_code,
                 primary_goal: formData.primary_goal,
                 dependents: false,
             });
@@ -1244,7 +1244,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
             if (budgetToSave) {
                 const folded = foldBudgetLinesToCanonical(
                     [...budgetToSave.needs.breakdown, ...budgetToSave.wants.breakdown],
-                    { excludeSavings: true },
+                    { excludeSavings: true, currencyCode: formData.currency_code },
                 );
                 const categoryRows = Object.entries(folded).map(([category_name, monthly_limit]) => ({
                     user_id: activeUser!.id,

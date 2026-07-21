@@ -9,6 +9,7 @@ import { safeGoBack } from '@/lib/navigation';
 import { ensureStashProSync, getCurrentOffering, restorePurchases } from '@/lib/subscription';
 import { Analytics } from '@/lib/analytics';
 import { scheduleTrialEndingReminder } from '@/lib/notificationService';
+import { emitProWelcome } from '@/lib/proWelcome';
 
 const ENTITLEMENT_ID = 'stash_ai_pro';
 const BG = '#111827';
@@ -100,7 +101,14 @@ export default function UpgradeScreen() {
           // stranded the user on this no-back "Loading…" screen after they had
           // already paid — perceived as the phone freezing. RESTORED/NOT_PRESENTED
           // are not new conversions, so only fire conversion analytics on PURCHASED.
-          if (result === PAYWALL_RESULT.PURCHASED) void fireConversion(arm, offering);
+          if (result === PAYWALL_RESULT.PURCHASED) {
+            void fireConversion(arm, offering);
+            // Celebration is queued, never awaited — same rule as the sync
+            // above: nothing here may gate navigation for someone who has
+            // already paid. ProWelcomeHost is mounted at the root, so it
+            // survives this screen being replaced.
+            void emitProWelcome({ trigger: 'purchase', arm: arm ?? null });
+          }
           void ensureStashProSync();
           router.replace('/(tabs)');
           break;

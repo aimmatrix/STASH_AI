@@ -10,6 +10,7 @@ import { AccessibilityInfo, ActivityIndicator, Alert, Animated, InteractionManag
 // used for pulseAnim) — reanimated drives the edit-mode widget layout/exit
 // transitions per the idiom already used in app/solon-call.tsx.
 import ReanimatedAnimated, { useSharedValue } from 'react-native-reanimated';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { Text } from '../../components/Text';
 import { Pressable, Pressable as StashPressable } from '../../components/Pressable';
 import { DashboardCustomizeModal } from '../../components/DashboardCustomizeModal';
@@ -287,7 +288,7 @@ const asyncTileSkeletonStyles = StyleSheet.create({
 export default function DashboardScreen() {
   const { data, loading, refreshing, error: dashboardError, refetch, refetchIfStale, updateBudget, lastFetchedAtRef, subscribeTransactionChanges } = useDashboardData();
   const { goals, refetch: refetchGoals, addSavings } = useGoals();
-  const { activities, categorySpending, loading: feedLoading, refetch: refetchFeed } = useActivityFeed();
+  const { activities, categorySpending, loading: feedLoading, error: feedError, refetch: refetchFeed } = useActivityFeed();
   const { currencyCode, currencySymbol, conversionVersion } = useCurrency();
   const { isUk, regionResolved } = useUserRegion();
   const reviewCurrencyCode = getReviewCurrencyCode(currencyCode, isUk);
@@ -531,7 +532,7 @@ export default function DashboardScreen() {
   const dashboardEditNudge = useFeatureNudge(NUDGE_KEYS.dashboardEditHint, {
     surface: 'dashboard_edit_hint',
   });
-  // Add Cash modal — surfaced from the "Your money" header and ActivityModal.
+  // Add Cash modal — surfaced from the "Your money" header and transaction sheet.
   const [addCashVisible, setAddCashVisible] = useState(false);
   // Logging streak chip in BalanceHeader — read from AsyncStorage, refreshed
   // on focus AND whenever the activity feed updates (post-log refetch).
@@ -2092,6 +2093,36 @@ export default function DashboardScreen() {
                 stretchHorizonDays={data.stretchHorizonDays}
                 safeToSpendPages={safeToSpendPages}
                 loggingStreak={loggingStreak}
+                leftAction={
+                  !editMode ? (
+                    <StashPressable
+                      style={styles.heroSideButton}
+                      onPress={() => {
+                        try { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {}); } catch {}
+                        setEditMode(true);
+                      }}
+                      accessible
+                      accessibilityRole="button"
+                      accessibilityLabel={translateUiString('Customize dashboard')}
+                    >
+                      <SlidersHorizontal size={18} color="#9CA3AF" strokeWidth={2} />
+                    </StashPressable>
+                  ) : undefined
+                }
+                rightAction={
+                  <Pressable
+                    style={styles.heroSideButton}
+                    onPress={() => {
+                      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+                      router.push('/audit');
+                    }}
+                    accessible
+                    accessibilityRole="button"
+                    accessibilityLabel="View reports"
+                  >
+                    <FileText color="#10B981" size={18} />
+                  </Pressable>
+                }
               />
 
               {/* Pots sub-metric */}
@@ -2118,32 +2149,6 @@ export default function DashboardScreen() {
                   <CoinFlipSpinner />
                   <Text style={styles.updatingText}>Updating...</Text>
                 </View>
-              )}
-
-              {/* Absolute header buttons are rendered LAST so they sit ON TOP of
-                  BalanceHeader for touch. RN paints/hit-tests later siblings on
-                  top — placing these before BalanceHeader let it swallow the taps
-                  (they were visible through its transparent corners but dead). */}
-              {/* Reports Button - Top Right */}
-              <Pressable style={styles.reportsButton} onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {}); router.push('/audit'); }} accessible={true} accessibilityRole="button" accessibilityLabel="View reports">
-                <FileText color="#10B981" size={20} />
-              </Pressable>
-              {/* Customize Dashboard Button - Top Left. Now ENTERS live edit mode
-                  (U2) instead of opening the modal directly; hidden while
-                  editing — the floating Done pill is the only way out. */}
-              {!editMode && (
-                <StashPressable
-                  style={styles.customizeButton}
-                  onPress={() => {
-                    try { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {}); } catch {}
-                    setEditMode(true);
-                  }}
-                  accessible
-                  accessibilityRole="button"
-                  accessibilityLabel={translateUiString('Customize dashboard')}
-                >
-                  <SlidersHorizontal size={18} color="#9CA3AF" strokeWidth={2} />
-                </StashPressable>
               )}
             </View>
 
@@ -2372,24 +2377,52 @@ export default function DashboardScreen() {
               </Pressable>
 
               {/* Activity Card — tappable to view activity */}
-              <Pressable style={[styles.card, styles.cardHalf]} onPress={() => setActivityModalVisible(true)} accessible={true} accessibilityRole="button" accessibilityLabel="View recent activity">
+              <Pressable
+                style={[styles.card, styles.cardHalf]}
+                onPress={() => setActivityModalVisible(true)}
+                accessible={true}
+                accessibilityRole="button"
+                accessibilityLabel={
+                  feedLoading
+                    ? 'Loading recent activity'
+                    : feedError
+                      ? 'Activity unavailable. Tap to retry'
+                      : activities.length === 0
+                        ? 'No recent activity. Tap to view'
+                        : `Recent activity: ${activities.slice(0, 2).map((a) => a.description).join(', ')}. Tap to view`
+                }
+              >
                 <View style={styles.cardHeader}>
                   <TrendingUp color="#10B981" size={24} strokeWidth={1.5} />
                   <Text style={styles.cardTitle}>Activity</Text>
                   <ChevronRight size={12} color="#4B5563" style={{ marginLeft: 'auto' }} />
                 </View>
-                <View style={styles.transactions}>
-                  {data.recentTransactions.slice(0, 3).map((transaction, index) => (
-                    <View key={`${transaction.id}-${index}`} style={styles.transaction}>
-                      <Text style={styles.transactionDesc} numberOfLines={1}>
-                        {transaction.description}
-                      </Text>
-                      <Text style={[styles.transactionAmount, transaction.amount < 0 && styles.transactionNegative]}>
-                        {formatMoney(transaction.amount, currencyCode)}
-                      </Text>
-                    </View>
-                  ))}
-                </View>
+                {feedLoading ? (
+                  <Text style={styles.cardLabel}>Loading activity…</Text>
+                ) : feedError ? (
+                  <>
+                    <Text style={styles.cardLabel}>Activity unavailable</Text>
+                    <Text style={styles.cardTapHint}>Tap to retry</Text>
+                  </>
+                ) : activities.length === 0 ? (
+                  <>
+                    <Text style={styles.cardLabel}>No recent activity</Text>
+                    <Text style={styles.cardTapHint}>Tap to view</Text>
+                  </>
+                ) : (
+                  <View style={styles.transactions}>
+                    {activities.slice(0, 2).map((activity) => (
+                      <View key={activity.id} style={styles.transaction}>
+                        <Text style={styles.transactionDesc} numberOfLines={1}>
+                          {activity.description}
+                        </Text>
+                        <Text style={[styles.transactionAmount, activity.amount < 0 && styles.transactionNegative]}>
+                          {formatMoney(activity.amount, currencyCode)}
+                        </Text>
+                      </View>
+                    ))}
+                  </View>
+                )}
               </Pressable>
 
               {/* Subscriptions Card — interactive carousel.
@@ -2538,11 +2571,12 @@ export default function DashboardScreen() {
             currencySymbol={currencySymbol}
             currencyCode={currencyCode}
             loading={feedLoading}
+            error={feedError}
+            onRetry={refetchFeed}
             onTransactionChanged={() => { refetch(); refetchFeed(); }}
-            onAddMoney={() => { setActivityModalVisible(false); setAddCashVisible(true); }}
           />
 
-          {/* Add Cash Modal — surfaced from the "Your money" header and ActivityModal */}
+          {/* Add Cash Modal — surfaced from the "Your money" header and transaction sheet */}
           <AddCashModal
             visible={addCashVisible}
             onClose={() => setAddCashVisible(false)}
@@ -2569,6 +2603,7 @@ export default function DashboardScreen() {
             onSaved={refetch}
             proposedCategoryLimits={budgetProposal?.limits}
             proposalRationale={budgetProposal?.rationale}
+            goals={goals}
           />
 
           {/* Wallet Balance Edit Modal */}
@@ -2720,23 +2755,26 @@ export default function DashboardScreen() {
             />
           )}
 
-          {/* Swipe Queue Modal */}
+          {/* Swipe Queue Modal — nest SafeAreaProvider so insets resolve inside
+              RN Modal (parent provider doesn't propagate across the modal root). */}
           <Modal
             visible={showSwipeQueue}
             animationType="slide"
             presentationStyle="fullScreen"
             onRequestClose={() => setShowSwipeQueue(false)}
           >
-            <View style={styles.swipeQueueModal}>
-              <SwipeQueue
-                onClose={() => { setShowSwipeQueue(false); fetchPendingReviewCount(); }}
-                onAddTransaction={() => {
-                  setShowSwipeQueue(false);
-                  setTimeout(() => handleOpenBottomSheet(), 300);
-                }}
-                currencySymbol={currencySymbol}
-              />
-            </View>
+            <SafeAreaProvider>
+              <View style={styles.swipeQueueModal}>
+                <SwipeQueue
+                  onClose={() => { setShowSwipeQueue(false); fetchPendingReviewCount(); }}
+                  onAddTransaction={() => {
+                    setShowSwipeQueue(false);
+                    setTimeout(() => handleOpenBottomSheet(), 300);
+                  }}
+                  currencySymbol={currencySymbol}
+                />
+              </View>
+            </SafeAreaProvider>
           </Modal>
 
           {/* First-run hero — brief coach welcome, then the persistent First
@@ -3176,25 +3214,15 @@ const styles = StyleSheet.create({
   },
   hero: {
     alignItems: 'center',
+    alignSelf: 'stretch',
     paddingVertical: 28,
     marginBottom: 20,
-    position: 'relative',
   },
-  reportsButton: {
-    position: 'absolute',
-    top: 10,
-    right: 0,
-    padding: 10,
-    backgroundColor: '#1F2937',
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: '#374151',
-  },
-  customizeButton: {
-    position: 'absolute',
-    top: 10,
-    left: 0,
-    padding: 10,
+  heroSideButton: {
+    width: 40,
+    height: 40,
+    alignItems: 'center',
+    justifyContent: 'center',
     backgroundColor: '#1F2937',
     borderRadius: 12,
     borderWidth: 1,
@@ -3603,8 +3631,6 @@ const styles = StyleSheet.create({
   swipeQueueModal: {
     flex: 1,
     backgroundColor: '#111827',
-    paddingHorizontal: 20,
-    paddingTop: 20,
   },
   creditTile: {
     alignSelf: 'stretch',

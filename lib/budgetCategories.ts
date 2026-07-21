@@ -12,6 +12,7 @@
 // `category_budgets` must go through this module.
 
 import { CATEGORY_NAMES } from '../constants/Categories';
+import { roundMoney } from '../constants/Currencies';
 
 const CANONICAL_BY_LOWER: Record<string, string> = Object.fromEntries(
     CATEGORY_NAMES.map(name => [name.toLowerCase(), name]),
@@ -25,6 +26,9 @@ const CANONICAL_BY_LOWER: Record<string, string> = Object.fromEntries(
  *    `funds?` stem is deliberately greedy — every "* Fund" name observed in
  *    prod is a genuine savings/sinking fund; a hypothetical spend-side "X
  *    Fund" line folding into Savings is the accepted tradeoff.
+ *  - Debt payments are fixed outgoings in the current 10-category model, so
+ *    they fold into Bills rather than disappearing into an untracked freeform
+ *    category or being treated as discretionary spend.
  *  - Health before Bills: "Health Insurance" → Health, not Bills.
  *  - Bills before Housing: "Home/Contents Insurance" → Bills, not Housing.
  *  - Shopping before Entertainment: "Clothing & Grooming (… Social)" →
@@ -34,6 +38,7 @@ const KEYWORD_RULES: [RegExp, string][] = [
     [/\b(sav(e|ing)|invest|pension|retir|emergen|sinking|rainy|deposit|portfolio|nest egg)|\b(isa|lisa|funds?)\b/, 'Savings'],
     [/subscript|streaming/, 'Subscriptions'],
     [/health|medical|dental|gym|fitness|wellness|pharmacy|doctor|therapy/, 'Health'],
+    [/\bdebt\b|loan repayment|credit card payment|minimum payment/, 'Bills'],
     [/\bbills?\b|utilit|insurance|electric|\bgas\b|water|internet|broadband|phone|mobile|energy|council tax|wifi/, 'Bills'],
     [/rent|mortgage|housing|\bhome\b|property|\bboard\b|accommodation/, 'Housing'],
     [/food|grocer|dining|restaurant|takeaway|takeout|take-out|coffee|cafe|café|eating|meal|supermarket|snack/, 'Food'],
@@ -56,6 +61,36 @@ export function canonicalizeBudgetCategory(name: string): string {
     if (exact) return exact;
 
     for (const [pattern, canonical] of KEYWORD_RULES) {
+        if (pattern.test(lower)) return canonical;
+    }
+    return 'Other';
+}
+
+/**
+ * Conservative mapper for RAW TRANSACTIONS. Budget suggestions can safely use
+ * broad terms such as "house deposit" or "holiday fund"; transaction rows
+ * cannot — a real security deposit is Housing spend, not Savings. Keep this
+ * rule set intentionally narrower so categorization never hides real outflows.
+ */
+export function canonicalizeTransactionCategory(name: string): string {
+    const trimmed = String(name ?? '').trim();
+    if (!trimmed) return 'Other';
+    const exact = CANONICAL_BY_LOWER[trimmed.toLowerCase()];
+    if (exact) return exact;
+
+    const lower = trimmed.toLowerCase().replace(/[_-]+/g, ' ');
+    const rules: [RegExp, string][] = [
+        [/\bdebt payment\b|loan repayment/, 'Bills'],
+        [/subscript|streaming/, 'Subscriptions'],
+        [/health|medical|dental|gym|fitness|wellness|pharmacy|doctor|therapy/, 'Health'],
+        [/\bbills?\b|utilit|insurance|electric|\bgas\b|water|internet|broadband|phone|mobile|energy|council tax|wifi/, 'Bills'],
+        [/security deposit|rent|mortgage|housing|\bhome\b|property|\bboard\b|accommodation/, 'Housing'],
+        [/food|grocer|dining|restaurant|takeaway|takeout|take-out|coffee|cafe|café|eating|meal|supermarket|snack/, 'Food'],
+        [/transport|commut|fuel|petrol|gasoline|\bcar\b|uber|taxi|train|\bbus\b|parking|vehicle|toll/, 'Transport'],
+        [/shop|cloth|grooming|personal care|beauty|apparel|wardrobe|luxury good|cosmetic/, 'Shopping'],
+        [/entertain|hobb|leisure|social|going out|night|cinema|movie|music|sport|recreation|holiday|vacation|travel|experience|event|\bfun\b/, 'Entertainment'],
+    ];
+    for (const [pattern, canonical] of rules) {
         if (pattern.test(lower)) return canonical;
     }
     return 'Other';
@@ -124,11 +159,12 @@ export interface BudgetBreakdownLine {
  */
 export function foldBudgetLinesToCanonical(
     lines: BudgetBreakdownLine[],
-    opts: { excludeSavings?: boolean } = {},
+    opts: { excludeSavings?: boolean; currencyCode?: string } = {},
 ): Record<string, number> {
     const folded: Record<string, number> = {};
     for (const line of lines ?? []) {
-        const amount = Math.round(Number(line?.amount) || 0);
+        const raw = Number(line?.amount) || 0;
+        const amount = opts.currencyCode ? roundMoney(raw, opts.currencyCode) : Math.round(raw);
         if (amount <= 0) continue;
         const canonical = canonicalizeBudgetCategory(line.category);
         if (opts.excludeSavings && canonical === 'Savings') continue;

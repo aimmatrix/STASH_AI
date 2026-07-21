@@ -101,6 +101,17 @@ describe('auditSpending', () => {
     expect(audit3.income).toBe(3000); // 6000 credits / 2 months
   });
 
+  it('estimates income from income months, not the unrelated expense span', () => {
+    const a = auditSpending([
+      { amount: 3000, category: 'Income', type: 'income', created_at: '2026-04-28' },
+      { amount: 3000, category: 'Income', type: 'income', created_at: '2026-05-28' },
+      { amount: 3000, category: 'Income', type: 'income', created_at: '2026-06-28' },
+      { amount: -100, category: 'Food', type: 'expense', created_at: '2026-06-20' },
+    ]);
+    expect(a.incomeWasEstimated).toBe(true);
+    expect(a.income).toBe(3000);
+  });
+
   it('returns hasData=false for an empty history', () => {
     expect(auditSpending([]).hasData).toBe(false);
   });
@@ -147,6 +158,111 @@ describe('auditSpending', () => {
     expect(a.incomeWasEstimated).toBe(false);
     expect(a.income).toBe(0); // a one-off month is not treated as monthly income
   });
+
+  it('canonicalizes freeform categories and nets category refunds', () => {
+    const a = auditSpending([
+      { amount: -500, category: 'Food & Drink', merchant: 'Market', type: 'expense', created_at: '2026-05-01' },
+      { amount: 200, category: 'Food & Drink', merchant: 'Market', type: 'income', created_at: '2026-05-10' },
+      { amount: -100, category: 'Debt Payment', type: 'expense', created_at: '2026-05-15' },
+    ], { monthlyIncome: 2000 });
+    expect(a.byCategory.find((c) => c.category === 'Food')?.monthlyAvg).toBe(300);
+    expect(a.byCategory.find((c) => c.category === 'Bills')?.monthlyAvg).toBe(100);
+    expect(a.byCategory.some((c) => c.category === 'Food & Drink')).toBe(false);
+  });
+
+  it('nets a refund posted in a later month across the full category window', () => {
+    const a = auditSpending([
+      { amount: -100, category: 'Shopping', merchant: 'Store', type: 'expense', created_at: '2026-01-10' },
+      { amount: 100, category: null, merchant: 'Store', description: 'Refund', type: 'income', created_at: '2026-02-10' },
+    ], {
+      monthlyIncome: 2000,
+      analysisStart: '2026-01-01T00:00:00Z',
+      analysisEnd: '2026-03-10T00:00:00Z',
+    });
+    expect(a.byCategory.some((c) => c.category === 'Shopping')).toBe(false);
+  });
+
+  it('does not estimate an uncategorized refund as income', () => {
+    const a = auditSpending([
+      { amount: 3000, category: 'Income', type: 'income', created_at: '2026-01-28' },
+      { amount: 3000, category: 'Income', type: 'income', created_at: '2026-02-28' },
+      { amount: 200, category: null, description: 'Merchant refund', type: 'income', created_at: '2026-02-15' },
+      { amount: -100, category: 'Food', type: 'expense', created_at: '2026-02-10' },
+    ]);
+    expect(a.income).toBe(3000);
+    expect(a.incomeWasEstimated).toBe(true);
+  });
+
+  it('ignores malformed rows whose explicit type contradicts the sign', () => {
+    const a = auditSpending([
+      { amount: 10, category: 'Subscriptions', type: 'expense', created_at: '2026-05-01' },
+      { amount: -1000, category: 'Income', type: 'income', created_at: '2026-05-02' },
+      { amount: -25, category: 'Food', type: 'expense', created_at: '2026-05-03' },
+    ], { monthlyIncome: 2000 });
+    expect(a.totalMonthlySpend).toBe(25);
+  });
+
+  it('uses complete calendar months, robust medians, and confidence when a range is supplied', () => {
+    const rows: AuditTransaction[] = [];
+    const totals = [100, 100, 1000];
+    ['2026-01', '2026-02', '2026-03'].forEach((month, monthIndex) => {
+      for (let i = 0; i < 8; i++) {
+        rows.push({
+          amount: -(totals[monthIndex] / 8),
+          category: 'Shopping',
+          created_at: `${month}-${String(i + 1).padStart(2, '0')}T12:00:00Z`,
+        });
+      }
+    });
+    const a = auditSpending(rows, {
+      monthlyIncome: 3000,
+      analysisStart: '2026-01-01T00:00:00Z',
+      analysisEnd: '2026-04-15T12:00:00Z',
+    });
+    expect(a.byCategory.find((c) => c.category === 'Shopping')?.monthlyAvg).toBeCloseTo(100, 5);
+    expect(a.monthsCovered).toBe(3);
+    expect(a.confidence).toBe('high');
+    expect(a.hasSufficientData).toBe(true);
+  });
+
+  it('does not learn income or confidence from the account-creation partial month', () => {
+    const rows: AuditTransaction[] = [
+      { amount: 1000, category: 'Income', type: 'income', created_at: '2026-01-20' },
+      { amount: 3000, category: 'Income', type: 'income', created_at: '2026-02-28' },
+      { amount: 3000, category: 'Income', type: 'income', created_at: '2026-03-28' },
+    ];
+    for (let i = 0; i < 20; i++) {
+      rows.push({ amount: -5, category: 'Food', created_at: `2026-01-${String(i + 10).padStart(2, '0')}` });
+    }
+    const a = auditSpending(rows, {
+      analysisStart: '2026-01-15T00:00:00Z',
+      analysisEnd: '2026-04-15T00:00:00Z',
+    });
+    expect(a.income).toBe(3000);
+    expect(a.confidence).toBe('low');
+  });
+
+  it('marks a sparse partial month as low confidence instead of learned behaviour', () => {
+    const a = auditSpending([
+      { amount: -5, category: 'Food', created_at: '2026-07-10T12:00:00Z' },
+    ], {
+      monthlyIncome: 3000,
+      analysisStart: '2026-01-01T00:00:00Z',
+      analysisEnd: '2026-07-20T12:00:00Z',
+    });
+    expect(a.confidence).toBe('low');
+    expect(a.hasSufficientData).toBe(false);
+  });
+
+  it('excludes discretionary one-offs and annualizes essential one-offs', () => {
+    const a = auditSpending([
+      { amount: -1200, category: 'Shopping', is_one_off: true, created_at: '2026-05-01' },
+      { amount: -1200, category: 'Bills', is_one_off: true, created_at: '2026-05-02' },
+    ], { monthlyIncome: 3000 });
+    expect(a.byCategory.some((c) => c.category === 'Shopping')).toBe(false);
+    expect(a.byCategory.find((c) => c.category === 'Bills')?.monthlyAvg).toBe(100);
+    expect(a.oneOffMonthlyReserve).toBe(100);
+  });
 });
 
 describe('buildBudgetFromAudit', () => {
@@ -154,27 +270,79 @@ describe('buildBudgetFromAudit', () => {
   const budget = buildBudgetFromAudit(audit, { currencySymbol: '£' });
 
   it('keeps essentials, trims discretionary toward a savings floor', () => {
-    // leftover = 3000 - 1300 = 1700; savings floor = 15% * 3000 = 450
-    // wants trimmed to 1700 - 450 = 1250; savings = 450
+    // Wants are capped at 30% of income; savings gets a 15% floor.
     expect(budget.needs.amount).toBe(1300);
-    expect(budget.wants.amount).toBe(1250);
+    expect(budget.wants.amount).toBe(900);
     expect(budget.savings.amount).toBe(450);
   });
 
-  it('produces a feasible plan (sums to income) with sensible percentages', () => {
+  it('produces a feasible plan without allocating every spare pound', () => {
     const total = budget.needs.amount + budget.wants.amount + budget.savings.amount;
-    expect(total).toBe(3000);
+    expect(total).toBeLessThanOrEqual(3000);
+    expect(total).toBe(2650);
     expect(budget.savings.percentage).toBe(15);
   });
 
   it('keeps per-category breakdown grounded in actual spend (proportional trim)', () => {
-    // wants trimmed by 1250/1700; Entertainment 800 -> ~588
+    // wants trimmed by 900/1700; Entertainment 800 -> ~424
     const ent = budget.wants.breakdown.find((b) => b.category === 'Entertainment');
-    expect(ent?.amount).toBe(Math.round(800 * (1250 / 1700)));
+    expect(ent?.amount).toBeCloseTo(800 * (900 / 1700), 2);
   });
 
   it('explains it was built from real history', () => {
-    expect(budget.advice).toMatch(/last 2 months/);
+    expect(budget.advice).toMatch(/Built from 2 months/);
+  });
+
+  it('caps observed savings at the cash available after essentials', () => {
+    const a = auditSpending([
+      { amount: -1000, category: 'Housing', created_at: '2026-04-01' },
+      { amount: -1000, category: 'Housing', created_at: '2026-05-31' },
+      { amount: -2000, category: 'Savings', created_at: '2026-04-02' },
+      { amount: -2000, category: 'Savings', created_at: '2026-05-30' },
+    ], { monthlyIncome: 2000 });
+    const b = buildBudgetFromAudit(a);
+    expect(b.savings.amount).toBe(1000);
+    expect(b.needs.amount + b.wants.amount + b.savings.amount).toBeLessThanOrEqual(2000);
+  });
+
+  it('preserves existing fixed costs missing from tracked spending', () => {
+    const a = auditSpending([
+      { amount: -300, category: 'Food', created_at: '2026-04-01' },
+      { amount: -300, category: 'Food', created_at: '2026-05-31' },
+    ], { monthlyIncome: 3000 });
+    const b = buildBudgetFromAudit(a, {
+      currentBudgets: { Housing: 1200, Bills: 250, Food: 300 },
+    });
+    const limits = budgetToCategoryLimits(b);
+    expect(limits.Housing).toBeGreaterThanOrEqual(1200);
+    expect(limits.Bills).toBeGreaterThanOrEqual(250);
+  });
+
+  it('protects known bills and deadline-goal contributions', () => {
+    const a = auditSpending([
+      { amount: -1000, category: 'Housing', created_at: '2026-04-01' },
+      { amount: -1000, category: 'Housing', created_at: '2026-05-31' },
+      { amount: -300, category: 'Food', created_at: '2026-04-02' },
+      { amount: -300, category: 'Food', created_at: '2026-05-30' },
+    ], { monthlyIncome: 3000 });
+    const b = buildBudgetFromAudit(a, {
+      monthlyBillsNeed: 700,
+      monthlyGoalsNeed: 600,
+    });
+    const limits = budgetToCategoryLimits(b);
+    expect(limits.Bills).toBeGreaterThanOrEqual(700);
+    expect(limits.Savings).toBeGreaterThanOrEqual(600);
+    expect(b.needs.amount + b.wants.amount + b.savings.amount).toBeLessThanOrEqual(3000);
+  });
+
+  it('does not invent a savings target when income is unknown', () => {
+    const a = auditSpending([
+      { amount: -300, category: 'Food', created_at: '2026-04-01' },
+      { amount: -300, category: 'Food', created_at: '2026-05-31' },
+    ]);
+    const b = buildBudgetFromAudit(a);
+    expect(b.savings.amount).toBe(0);
+    expect(b.advice).toMatch(/Add a monthly income estimate/);
   });
 });
 
@@ -186,6 +354,19 @@ describe('budgetToCategoryLimits', () => {
     expect(limits.Savings).toBe(450);
     // every limit is a finite, non-negative number
     Object.values(limits).forEach((v) => expect(Number.isFinite(v) && v >= 0).toBe(true));
+  });
+
+  it('canonicalizes freeform breakdown lines before returning editable limits', () => {
+    const limits = budgetToCategoryLimits({
+      needs: { amount: 600, percentage: 60, breakdown: [
+        { category: 'Food & Drink', amount: 400 },
+        { category: 'Debt Payment', amount: 200 },
+      ] },
+      wants: { amount: 0, percentage: 0, breakdown: [] },
+      savings: { amount: 0, percentage: 0, breakdown: [] },
+      advice: '',
+    });
+    expect(limits).toEqual({ Food: 400, Bills: 200 });
   });
 });
 

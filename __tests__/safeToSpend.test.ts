@@ -77,6 +77,26 @@ describe('deriveSafeToSpend — non-stretch (budget) mode', () => {
         expect(r.cycleSpent).toBeCloseTo(30, 2); // unchanged
     });
 
+    it('ignores linked credit-card repayments already represented by card purchases', () => {
+        const withRepayment: SafeToSpendTxn[] = [
+            ...txns,
+            {
+                amount: -500,
+                category: 'Credit Card Payment',
+                bank_account_id: 'linked-current-account',
+                created_at: '2026-06-22T10:00:00Z',
+            },
+        ];
+        const r = deriveSafeToSpend({
+            profile: monthlyProfile,
+            transactions: withRepayment,
+            totalLocked: 0,
+            walletBalance: 1000,
+            now: NOW,
+        });
+        expect(r.cycleSpent).toBeCloseTo(30, 2);
+    });
+
     // Foreign-currency linked-account spend must NOT deflate a home-currency
     // budget: a €500 card charge cannot subtract £500 of budget with no FX.
     // This is the regression guard for the open-banking import polluting the

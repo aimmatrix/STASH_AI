@@ -1,10 +1,9 @@
 import { useRouter } from 'expo-router';
-import { Pin, Plus, Sparkles, Users, X } from 'lucide-react-native';
+import { ChevronRight, MoreHorizontal, X } from 'lucide-react-native';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, Dimensions, FlatList, Modal, ScrollView, StyleSheet, View } from 'react-native';
+import { Alert, FlatList, Modal, ScrollView, StyleSheet, View } from 'react-native';
 import { Pressable } from './Pressable';
 import { Text } from './Text';
-import { PieChart } from 'react-native-chart-kit';
 import { formatMoney, type CurrencyCode } from '../constants/Currencies';
 import { CATEGORY_EMOJIS } from '../constants/Categories';
 import { ActivityItem, CategorySpending } from '../hooks/useActivityFeed';
@@ -22,13 +21,11 @@ interface ActivityModalProps {
     currencySymbol: string;
     currencyCode: string;
     loading: boolean;
+    error: string | null;
+    onRetry: () => void;
     /** Refetch the feed + dashboard after a transaction is edited or deleted. */
     onTransactionChanged?: () => void;
-    /** Called when the user wants to add money — closes the modal, opens AddCashModal. */
-    onAddMoney?: () => void;
 }
-
-const screenWidth = Dimensions.get('window').width;
 
 const formatActivityDate = (dateString: string) => {
     const date = new Date(dateString);
@@ -37,6 +34,31 @@ const formatActivityDate = (dateString: string) => {
         day: 'numeric',
     });
 };
+
+const formatMetadataLine = (item: ActivityItem) => {
+    const date = formatActivityDate(item.created_at);
+    if (item.category) {
+        return `${translateUiString(item.category)} · ${date}`;
+    }
+    return date;
+};
+
+function ActivitySkeleton() {
+    return (
+        <View style={styles.skeletonContainer}>
+            {[0, 1, 2, 3].map((i) => (
+                <View key={i} style={styles.skeletonRow}>
+                    <View style={styles.skeletonEmoji} />
+                    <View style={styles.skeletonTextBlock}>
+                        <View style={styles.skeletonLinePrimary} />
+                        <View style={styles.skeletonLineSecondary} />
+                    </View>
+                    <View style={styles.skeletonAmount} />
+                </View>
+            ))}
+        </View>
+    );
+}
 
 /**
  * Memoized feed row. Pulled out of ActivityModal so the FlatList only
@@ -47,18 +69,19 @@ const formatActivityDate = (dateString: string) => {
 const ActivityRow = React.memo(function ActivityRow({
     item,
     currencyCode,
-    onPin,
-    onSplit,
     onEdit,
+    onShowOverflow,
 }: {
     item: ActivityItem;
     currencyCode: string;
-    onPin: (item: ActivityItem) => void;
-    onSplit: (item: ActivityItem) => void;
     onEdit?: (item: ActivityItem) => void;
+    onShowOverflow: (item: ActivityItem) => void;
 }) {
     const isOutflow = item.amount < 0;
     const editable = item.type === 'transaction' && !!onEdit;
+    const hasOverflow =
+        isOutflow || (item.type === 'transaction' && !!item.category);
+
     return (
         <View style={styles.activityItem}>
             <Pressable
@@ -72,7 +95,9 @@ const ActivityRow = React.memo(function ActivityRow({
                     <Text style={styles.activityDescription} numberOfLines={1}>
                         {item.description}
                     </Text>
-                    <Text style={styles.activityDate}>{formatActivityDate(item.created_at)}</Text>
+                    <Text style={styles.activityMeta} translate={false}>
+                        {formatMetadataLine(item)}
+                    </Text>
                 </View>
             </Pressable>
             <View style={styles.activityRight}>
@@ -82,32 +107,17 @@ const ActivityRow = React.memo(function ActivityRow({
                 ]}>
                     {isOutflow ? '-' : '+'}{formatMoney(Math.abs(item.amount), currencyCode as CurrencyCode)}
                 </Text>
-                <View style={styles.rowActions}>
-                    {item.type === 'transaction' && item.category ? (
-                        <Pressable
-                            onPress={() => onPin(item)}
-                            hitSlop={8}
-                            style={({ pressed }) => [styles.pinButton, pressed && styles.splitButtonPressed]}
-                            accessibilityRole="button"
-                            accessibilityLabel={`${translateUiString('Always categorise like')} ${item.description} ${translateUiString('as')} ${item.category}`}
-                        >
-                            <Pin size={12} color="#A78BFA" />
-                            <Text style={styles.pinButtonText}>Always</Text>
-                        </Pressable>
-                    ) : null}
-                    {isOutflow ? (
-                        <Pressable
-                            onPress={() => onSplit(item)}
-                            hitSlop={8}
-                            style={({ pressed }) => [styles.splitButton, pressed && styles.splitButtonPressed]}
-                            accessibilityRole="button"
-                            accessibilityLabel={`${translateUiString('Split')} ${item.description}`}
-                        >
-                            <Users size={12} color="#10B981" />
-                            <Text style={styles.splitButtonText}>Split</Text>
-                        </Pressable>
-                    ) : null}
-                </View>
+                {hasOverflow ? (
+                    <Pressable
+                        onPress={() => onShowOverflow(item)}
+                        hitSlop={8}
+                        style={({ pressed }) => [styles.overflowButton, pressed && styles.overflowButtonPressed]}
+                        accessibilityRole="button"
+                        accessibilityLabel={`${translateUiString('More actions for')} ${item.description}`}
+                    >
+                        <MoreHorizontal size={16} color="#9CA3AF" />
+                    </Pressable>
+                ) : null}
             </View>
         </View>
     );
@@ -121,8 +131,9 @@ export function ActivityModal({
     currencySymbol,
     currencyCode,
     loading,
+    error,
+    onRetry,
     onTransactionChanged,
-    onAddMoney,
 }: ActivityModalProps) {
     const router = useRouter();
     const { categories, createRule, applyRuleToHistory, getUncategorizedClusters } = useTransactionRules();
@@ -135,9 +146,6 @@ export function ActivityModal({
     const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
     const listRef = useRef<FlatList<ActivityItem>>(null);
 
-    // Probe how many merchant clusters are waiting to be categorised. We only
-    // surface the Tidy-Up CTA when there are ≥3 — the same threshold the hook
-    // uses for "worth a rule." Refreshes every time the modal opens.
     useEffect(() => {
         if (!visible) return;
         let cancelled = false;
@@ -150,17 +158,12 @@ export function ActivityModal({
         return () => { cancelled = true; };
     }, [visible, getUncategorizedClusters]);
 
-    // Reset the category filter each time the modal opens, so a fresh view is
-    // always presented — mirrors the tidyCount reset pattern above.
     useEffect(() => {
         if (visible) {
             setSelectedCategory(null);
         }
     }, [visible]);
 
-    // Build a sensible auto-categorisation pattern from the item's description.
-    // Strategy: take the first significant word and append a wildcard. Falls
-    // back to the full string for one-word merchants.
     const patternFromItem = (description: string): string => {
         const first = description.trim().split(/\s+/)[0] ?? description;
         if (!first || first.length < 3) return description.trim();
@@ -194,9 +197,6 @@ export function ActivityModal({
                             is_active: true,
                         });
                         if (!rule) {
-                            // createRule already surfaced its own error via setError; show a
-                            // generic toast here so the user knows the tap didn't silently
-                            // do nothing.
                             Alert.alert('Could not save rule', 'You may already have a rule for this pattern. Check Profile → Categorisation Rules.');
                             return;
                         }
@@ -217,8 +217,6 @@ export function ActivityModal({
     }, [categories, createRule, applyRuleToHistory]);
 
     const handleSplit = useCallback((item: ActivityItem) => {
-        // Pre-fill the split-bill create screen with this transaction's
-        // merchant + absolute amount. Only meaningful for outflows.
         const amountAbs = Math.abs(item.amount);
         onClose();
         router.push({
@@ -230,39 +228,64 @@ export function ActivityModal({
         } as never);
     }, [onClose, router]);
 
-    // Select a category chip; tap the same one again to deselect ("All").
+    const handleShowOverflow = useCallback((item: ActivityItem) => {
+        const isOutflow = item.amount < 0;
+        const isTransaction = item.type === 'transaction';
+        const actions: { text: string; style?: 'cancel'; onPress?: () => void }[] = [];
+
+        if (isOutflow) {
+            actions.push({
+                text: translateUiString('Split expense'),
+                onPress: () => handleSplit(item),
+            });
+        }
+        if (isTransaction && item.category) {
+            actions.push({
+                text: translateUiString('Always categorise like this'),
+                onPress: () => handlePin(item),
+            });
+        }
+        actions.push({ text: translateUiString('Cancel'), style: 'cancel' });
+
+        Alert.alert(
+            item.description,
+            undefined,
+            actions,
+        );
+    }, [handlePin, handleSplit]);
+
     const handleChipPress = useCallback((name: string | null) => {
         setSelectedCategory(prev => (name === null || prev === name ? null : name));
-        listRef.current?.scrollToOffset({ offset: 0, animated: true });
-    }, []);
-
-    // Tap a legend row to jump to that category filter.
-    const handleLegendPress = useCallback((name: string) => {
-        setSelectedCategory(name);
         listRef.current?.scrollToOffset({ offset: 0, animated: true });
     }, []);
 
     const filteredActivities = filterActivitiesByCategory(activities, selectedCategory);
 
     const renderActivityItem = useCallback(({ item }: { item: ActivityItem }) => (
-        <ActivityRow item={item} currencyCode={currencyCode} onPin={handlePin} onSplit={handleSplit} onEdit={handleEdit} />
-    ), [currencyCode, handlePin, handleSplit, handleEdit]);
+        <ActivityRow
+            item={item}
+            currencyCode={currencyCode}
+            onEdit={handleEdit}
+            onShowOverflow={handleShowOverflow}
+        />
+    ), [currencyCode, handleEdit, handleShowOverflow]);
 
-    const chartConfig = {
-        backgroundGradientFrom: '#111827',
-        backgroundGradientTo: '#111827',
-        color: (opacity = 1) => `rgba(16, 185, 129, ${opacity})`,
-        labelColor: (opacity = 1) => `rgba(255, 255, 255, ${opacity})`,
-    };
-
-    // Summary line text for the selected category. Template format mirrors the
-    // SubscriptionCarousel pattern (split/join to keep placeholder substitution
-    // compatible with translateUiString).
     const summaryText = selectedCategory
         ? translateUiString('{amount} in {category} · last 30 days')
             .split('{amount}').join(formatMoney(categoryOutflowTotal(activities, selectedCategory), currencyCode as CurrencyCode))
             .split('{category}').join(translateUiString(selectedCategory))
         : null;
+
+    const emptyTitle = selectedCategory
+        ? translateUiString('No activity in {category}')
+            .split('{category}').join(translateUiString(selectedCategory))
+        : translateUiString('No activity yet');
+
+    const emptySubtitle = selectedCategory
+        ? translateUiString('Nothing matched this category in the last 30 days.')
+        : translateUiString('Transactions from the last 30 days will appear here.');
+
+    const showFilterBar = !loading && !error && categorySpending.length > 0;
 
     return (
         <Modal
@@ -272,42 +295,28 @@ export function ActivityModal({
             onRequestClose={onClose}
         >
             <View style={styles.container}>
-                {/* Header */}
                 <View style={styles.header}>
                     <View style={styles.headerTitleBlock}>
-                        <Text style={styles.headerTitle}>Activity Feed</Text>
-                        <Text style={styles.headerSubtitle}>
-                            Bank purchases sync hourly. Pot moves and added expenses appear instantly.
-                        </Text>
+                        <Text style={styles.headerTitle}>Activity</Text>
+                        <Text style={styles.headerSubtitle}>Last 30 days</Text>
                     </View>
-                    <View style={styles.headerActions}>
-                        {onAddMoney ? (
-                            <Pressable
-                                onPress={onAddMoney}
-                                style={styles.addMoneyBtn}
-                                accessibilityRole="button"
-                                accessibilityLabel="Add money to your account"
-                            >
-                                <Plus size={14} color="#10B981" strokeWidth={2.5} />
-                                <Text style={styles.addMoneyBtnText}>Add money</Text>
-                            </Pressable>
-                        ) : null}
-                        <Pressable onPress={onClose} style={styles.closeButton}>
-                            <X color="#FFFFFF" size={24} />
-                        </Pressable>
-                    </View>
+                    <Pressable
+                        onPress={onClose}
+                        style={styles.closeButton}
+                        accessibilityRole="button"
+                        accessibilityLabel={translateUiString('Close activity')}
+                    >
+                        <X color="#FFFFFF" size={22} />
+                    </Pressable>
                 </View>
 
-                {/* Category filter chips — pinned between header and list, hidden while
-                    loading or when there's nothing to filter by. */}
-                {!loading && categorySpending.length > 0 ? (
+                {showFilterBar ? (
                     <View style={styles.filterBar}>
                         <ScrollView
                             horizontal
                             showsHorizontalScrollIndicator={false}
                             contentContainerStyle={styles.chipRow}
                         >
-                            {/* "All" chip */}
                             <Pressable
                                 onPress={() => handleChipPress(null)}
                                 style={[styles.chip, selectedCategory === null && styles.chipActive]}
@@ -330,8 +339,6 @@ export function ActivityModal({
                                         accessibilityRole="button"
                                         accessibilityLabel={`${translateUiString('Filter by')} ${cat.name}`}
                                     >
-                                        {/* Emoji + name concatenated would defeat exact-match
-                                            auto-translation, so translate the name explicitly. */}
                                         <Text style={[styles.chipText, isActive && styles.chipTextActive]} translate={false}>
                                             {emoji ? `${emoji} ` : ''}{translateUiString(cat.name)}
                                         </Text>
@@ -340,7 +347,6 @@ export function ActivityModal({
                             })}
                         </ScrollView>
 
-                        {/* Summary line — shown only when a filter is active */}
                         {summaryText ? (
                             <View style={styles.summaryLine}>
                                 <Text style={styles.summaryText} translate={false}>
@@ -352,9 +358,18 @@ export function ActivityModal({
                 ) : null}
 
                 {loading ? (
-                    <View style={styles.loadingContainer}>
-                        <ActivityIndicator size="large" color="#10B981" />
-                        <Text style={styles.loadingText}>Loading activity...</Text>
+                    <ActivitySkeleton />
+                ) : error ? (
+                    <View style={styles.errorContainer}>
+                        <Text style={styles.errorText} translate={false}>{error}</Text>
+                        <Pressable
+                            onPress={onRetry}
+                            style={({ pressed }) => [styles.retryButton, pressed && styles.retryButtonPressed]}
+                            accessibilityRole="button"
+                            accessibilityLabel={translateUiString('Retry')}
+                        >
+                            <Text style={styles.retryButtonText}>{translateUiString('Retry')}</Text>
+                        </Pressable>
                     </View>
                 ) : (
                     <FlatList
@@ -372,66 +387,23 @@ export function ActivityModal({
                             tidyCount != null && tidyCount >= 3 ? (
                                 <Pressable
                                     onPress={() => setTidyOpen(true)}
-                                    style={styles.tidyBanner}
+                                    style={styles.tidyRow}
                                     accessibilityRole="button"
-                                    accessibilityLabel={`${translateUiString('Open Tidy-Up sweep —')} ${tidyCount} ${translateUiString('merchants need a category')}`}
+                                    accessibilityLabel={`${translateUiString('Categorise')} ${tidyCount} ${translateUiString('merchants')}`}
                                 >
-                                    <Sparkles size={16} color="#10B981" />
-                                    <View style={{ flex: 1 }}>
-                                        <Text style={styles.tidyBannerTitle}>
-                                            Tidy up {tidyCount} merchant{tidyCount === 1 ? '' : 's'}
-                                        </Text>
-                                        <Text style={styles.tidyBannerBody}>
-                                            Pick a category once → applies to all matching transactions.
-                                        </Text>
-                                    </View>
+                                    <Text style={styles.tidyRowText} translate={false}>
+                                        {translateUiString('Categorise {count} merchants')
+                                            .split('{count}').join(String(tidyCount))}
+                                    </Text>
+                                    <ChevronRight size={16} color="#6B7280" />
                                 </Pressable>
                             ) : null
                         }
                         ListEmptyComponent={
                             <View style={styles.emptyContainer}>
-                                <Text style={styles.emptyText}>No activity in the last 30 days</Text>
+                                <Text style={styles.emptyTitle}>{emptyTitle}</Text>
+                                <Text style={styles.emptySubtitle}>{emptySubtitle}</Text>
                             </View>
-                        }
-                        ListFooterComponent={
-                            // Hide the chart while a category filter is active — it's
-                            // redundant when viewing a single category slice.
-                            categorySpending.length > 0 && selectedCategory === null ? (
-                                <View style={styles.chartSection}>
-                                    <Text style={styles.chartTitle}>Spending by Category</Text>
-                                    <Text style={styles.chartSubtitle}>Last 30 days</Text>
-                                    <View style={styles.chartContainer}>
-                                        <PieChart
-                                            data={categorySpending}
-                                            width={screenWidth - 40}
-                                            height={220}
-                                            chartConfig={chartConfig}
-                                            accessor="amount"
-                                            backgroundColor="transparent"
-                                            paddingLeft="15"
-                                            absolute
-                                        />
-                                    </View>
-                                    {/* Legend — each row is tappable to activate that category filter */}
-                                    <View style={styles.legendContainer}>
-                                        {categorySpending.map((item, index) => (
-                                            <Pressable
-                                                key={index}
-                                                onPress={() => handleLegendPress(item.name)}
-                                                style={styles.legendItem}
-                                                accessibilityRole="button"
-                                                accessibilityLabel={`${translateUiString('Filter by')} ${item.name}`}
-                                            >
-                                                <View style={[styles.legendDot, { backgroundColor: item.color }]} />
-                                                <Text style={styles.legendText}>{item.name}</Text>
-                                                <Text style={styles.legendAmount}>
-                                                    {formatMoney(item.amount, currencyCode as CurrencyCode)}
-                                                </Text>
-                                            </Pressable>
-                                        ))}
-                                    </View>
-                                </View>
-                            ) : null
                         }
                     />
                 )}
@@ -463,8 +435,8 @@ const styles = StyleSheet.create({
         justifyContent: 'space-between',
         alignItems: 'center',
         paddingHorizontal: 20,
-        paddingTop: 60,
-        paddingBottom: 20,
+        paddingTop: 56,
+        paddingBottom: 14,
         borderBottomWidth: 1,
         borderBottomColor: '#1a1a1a',
     },
@@ -473,40 +445,17 @@ const styles = StyleSheet.create({
         paddingRight: 12,
     },
     headerTitle: {
-        fontSize: 24,
+        fontSize: 20,
         fontWeight: '700',
         color: '#FFFFFF',
         fontFamily: 'Inter_700Bold',
     },
     headerSubtitle: {
-        marginTop: 4,
+        marginTop: 2,
         fontSize: 12,
         lineHeight: 16,
-        color: '#9CA3AF',
+        color: '#6B7280',
         fontFamily: 'Inter_400Regular',
-    },
-    headerActions: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 8,
-        flexShrink: 0,
-    },
-    addMoneyBtn: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 5,
-        backgroundColor: '#10B98120',
-        borderWidth: 1,
-        borderColor: '#10B98155',
-        paddingHorizontal: 10,
-        paddingVertical: 7,
-        borderRadius: 20,
-    },
-    addMoneyBtnText: {
-        fontSize: 12,
-        fontWeight: '600',
-        color: '#10B981',
-        fontFamily: 'Inter_600SemiBold',
     },
     closeButton: {
         width: 40,
@@ -516,7 +465,6 @@ const styles = StyleSheet.create({
         alignItems: 'center',
         justifyContent: 'center',
     },
-    // ── Category filter bar ───────────────────────────────────────────────────
     filterBar: {
         borderBottomWidth: 1,
         borderBottomColor: '#1a1a1a',
@@ -558,27 +506,86 @@ const styles = StyleSheet.create({
         color: '#9CA3AF',
         fontFamily: 'Inter_400Regular',
     },
-    // ─────────────────────────────────────────────────────────────────────────
-    loadingContainer: {
+    skeletonContainer: {
+        padding: 20,
+    },
+    skeletonRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        paddingVertical: 16,
+        borderBottomWidth: 1,
+        borderBottomColor: '#1a1a1a',
+    },
+    skeletonEmoji: {
+        width: 28,
+        height: 28,
+        borderRadius: 14,
+        backgroundColor: '#1F2937',
+        marginRight: 12,
+    },
+    skeletonTextBlock: {
+        flex: 1,
+        gap: 8,
+    },
+    skeletonLinePrimary: {
+        height: 14,
+        width: '55%',
+        borderRadius: 4,
+        backgroundColor: '#1F2937',
+    },
+    skeletonLineSecondary: {
+        height: 10,
+        width: '35%',
+        borderRadius: 4,
+        backgroundColor: '#1A2332',
+    },
+    skeletonAmount: {
+        width: 56,
+        height: 14,
+        borderRadius: 4,
+        backgroundColor: '#1F2937',
+        marginLeft: 12,
+    },
+    errorContainer: {
         flex: 1,
         alignItems: 'center',
         justifyContent: 'center',
+        paddingHorizontal: 32,
+        gap: 16,
     },
-    loadingText: {
-        marginTop: 12,
-        fontSize: 14,
-        color: '#666666',
+    errorText: {
+        fontSize: 15,
+        color: '#EF4444',
+        textAlign: 'center',
         fontFamily: 'Inter_400Regular',
+    },
+    retryButton: {
+        paddingHorizontal: 20,
+        paddingVertical: 10,
+        borderRadius: 20,
+        backgroundColor: '#1F2937',
+        borderWidth: 1,
+        borderColor: '#374151',
+    },
+    retryButtonPressed: {
+        opacity: 0.7,
+    },
+    retryButtonText: {
+        fontSize: 14,
+        fontWeight: '600',
+        color: '#FFFFFF',
+        fontFamily: 'Inter_600SemiBold',
     },
     listContent: {
         padding: 20,
         paddingBottom: 40,
+        flexGrow: 1,
     },
     activityItem: {
         flexDirection: 'row',
         justifyContent: 'space-between',
         alignItems: 'center',
-        paddingVertical: 16,
+        paddingVertical: 14,
         borderBottomWidth: 1,
         borderBottomColor: '#1a1a1a',
     },
@@ -593,6 +600,7 @@ const styles = StyleSheet.create({
     },
     activityInfo: {
         flex: 1,
+        minWidth: 0,
     },
     activityDescription: {
         fontSize: 15,
@@ -601,84 +609,33 @@ const styles = StyleSheet.create({
         fontFamily: 'Inter_500Medium',
         marginBottom: 2,
     },
-    activityDate: {
+    activityMeta: {
         fontSize: 12,
-        color: '#666666',
+        color: '#6B7280',
         fontFamily: 'Inter_400Regular',
     },
     activityRight: {
-        alignItems: 'flex-end',
-        gap: 4,
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 8,
         marginLeft: 12,
+        flexShrink: 0,
     },
     activityAmount: {
         fontSize: 15,
         fontWeight: '600',
         fontFamily: 'Inter_600SemiBold',
     },
-    splitButton: {
-        flexDirection: 'row',
+    overflowButton: {
+        width: 28,
+        height: 28,
+        borderRadius: 14,
         alignItems: 'center',
-        gap: 4,
-        paddingHorizontal: 8,
-        paddingVertical: 4,
-        borderRadius: 12,
-        backgroundColor: 'rgba(16, 185, 129, 0.12)',
-        borderWidth: 1,
-        borderColor: 'rgba(16, 185, 129, 0.3)',
+        justifyContent: 'center',
     },
-    splitButtonPressed: { opacity: 0.7 },
-    splitButtonText: {
-        color: '#10B981',
-        fontSize: 11,
-        fontWeight: '600',
-        fontFamily: 'Inter_600SemiBold',
-    },
-    rowActions: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 6,
-    },
-    pinButton: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 4,
-        paddingHorizontal: 8,
-        paddingVertical: 4,
-        borderRadius: 12,
-        backgroundColor: 'rgba(167, 139, 250, 0.12)',
-        borderWidth: 1,
-        borderColor: 'rgba(167, 139, 250, 0.3)',
-    },
-    pinButtonText: {
-        color: '#A78BFA',
-        fontSize: 11,
-        fontWeight: '600',
-        fontFamily: 'Inter_600SemiBold',
-    },
-    tidyBanner: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 10,
-        padding: 12,
-        marginBottom: 16,
-        borderRadius: 10,
-        backgroundColor: 'rgba(16, 185, 129, 0.10)',
-        borderWidth: 1,
-        borderColor: 'rgba(16, 185, 129, 0.35)',
-    },
-    tidyBannerTitle: {
-        color: '#FFFFFF',
-        fontSize: 14,
-        fontWeight: '600',
-        marginBottom: 2,
-        fontFamily: 'Inter_600SemiBold',
-    },
-    tidyBannerBody: {
-        color: '#9CA3AF',
-        fontSize: 12,
-        lineHeight: 16,
-        fontFamily: 'Inter_400Regular',
+    overflowButtonPressed: {
+        opacity: 0.7,
+        backgroundColor: '#1F2937',
     },
     amountPositive: {
         color: '#10B981',
@@ -686,62 +643,41 @@ const styles = StyleSheet.create({
     amountNegative: {
         color: '#EF4444',
     },
+    tidyRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        paddingVertical: 12,
+        paddingHorizontal: 14,
+        marginBottom: 12,
+        borderRadius: 10,
+        backgroundColor: '#1A1F2E',
+        borderWidth: 1,
+        borderColor: '#252B3B',
+    },
+    tidyRowText: {
+        fontSize: 14,
+        color: '#D1D5DB',
+        fontFamily: 'Inter_500Medium',
+    },
     emptyContainer: {
         alignItems: 'center',
         paddingVertical: 60,
+        paddingHorizontal: 24,
     },
-    emptyText: {
+    emptyTitle: {
         fontSize: 16,
-        color: '#666666',
-        fontFamily: 'Inter_400Regular',
-    },
-    chartSection: {
-        marginTop: 32,
-        paddingTop: 24,
-        borderTopWidth: 1,
-        borderTopColor: '#1a1a1a',
-    },
-    chartTitle: {
-        fontSize: 20,
-        fontWeight: '700',
-        color: '#FFFFFF',
-        fontFamily: 'Inter_700Bold',
-        marginBottom: 4,
-    },
-    chartSubtitle: {
-        fontSize: 13,
-        color: '#666666',
-        fontFamily: 'Inter_400Regular',
-        marginBottom: 20,
-    },
-    chartContainer: {
-        alignItems: 'center',
-        marginBottom: 16,
-    },
-    legendContainer: {
-        marginTop: 8,
-    },
-    legendItem: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        paddingVertical: 8,
-    },
-    legendDot: {
-        width: 12,
-        height: 12,
-        borderRadius: 6,
-        marginRight: 12,
-    },
-    legendText: {
-        flex: 1,
-        fontSize: 14,
-        color: '#FFFFFF',
-        fontFamily: 'Inter_400Regular',
-    },
-    legendAmount: {
-        fontSize: 14,
-        color: '#FFFFFF',
         fontWeight: '600',
+        color: '#9CA3AF',
         fontFamily: 'Inter_600SemiBold',
+        marginBottom: 6,
+        textAlign: 'center',
+    },
+    emptySubtitle: {
+        fontSize: 13,
+        color: '#6B7280',
+        fontFamily: 'Inter_400Regular',
+        textAlign: 'center',
+        lineHeight: 18,
     },
 });

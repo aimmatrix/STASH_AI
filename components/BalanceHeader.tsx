@@ -176,6 +176,9 @@ interface BalanceHeaderProps {
     safeToSpendPages?: SafeToSpendPage[];
     /** Current logging streak count. Chip shown when >= 2. */
     loggingStreak?: number;
+    /** Flanking hero actions (customize / reports) — same row as the label. */
+    leftAction?: React.ReactNode;
+    rightAction?: React.ReactNode;
 }
 
 const BalanceHeaderImpl = ({
@@ -191,6 +194,8 @@ const BalanceHeaderImpl = ({
     stretchHorizonDays = 30,
     safeToSpendPages,
     loggingStreak,
+    leftAction,
+    rightAction,
 }: BalanceHeaderProps) => {
     const [isBalanceHidden, setIsBalanceHidden] = useState(false);
     const [pageIdx, setPageIdx] = useState(0);
@@ -350,41 +355,49 @@ const BalanceHeaderImpl = ({
     return (
         <View style={styles.container}>
             <View style={styles.safeToSpendRow}>
-                <Text style={styles.safeToSpendLabel}>
-                    {/* A credit-card page is NOT safe-to-spend: available
-                        credit is borrowing headroom, and titling it "Daily
-                        Safe to Spend" framed debt capacity as an allowance
-                        (audit F2). The header follows the active page. */}
-                    {current?.kind === 'account' && current.accountType === 'CREDIT_CARD'
-                        ? 'Available Credit'
-                        : isStretchMode ? 'Stretch / day' : 'Daily Safe to Spend'}
-                </Text>
-                {loggingStreak != null && loggingStreak >= 2 ? (
-                    <Text
-                        style={styles.loggingStreakChip}
-                        accessibilityLabel={`${loggingStreak} day logging streak`}
-                    >
-                        {'🔥 '}{loggingStreak}
+                <View style={styles.sideSlot}>
+                    {leftAction ?? <View style={styles.sideSlotPlaceholder} />}
+                </View>
+                <View style={styles.labelGroup}>
+                    <Text style={styles.safeToSpendLabel}>
+                        {/* A credit-card page is NOT safe-to-spend: available
+                            credit is borrowing headroom, and titling it "Daily
+                            Safe to Spend" framed debt capacity as an allowance
+                            (audit F2). The header follows the active page. */}
+                        {current?.kind === 'account' && current.accountType === 'CREDIT_CARD'
+                            ? 'Available Credit'
+                            : isStretchMode ? 'Stretch / day' : 'Daily Safe to Spend'}
                     </Text>
-                ) : null}
-                {showTrend && (
-                    <View style={[styles.trendBadge, { backgroundColor: trendColor + '20' }]}>
-                        <TrendIcon size={14} color={trendColor} strokeWidth={3} />
-                    </View>
-                )}
-                <Pressable
-                    hitSlop={12}
-                    onPress={toggleHidden}
-                    style={styles.eyeBtn}
-                    accessible={true}
-                    accessibilityRole="button"
-                    accessibilityLabel={isBalanceHidden ? 'Show balance' : 'Hide balance'}
-                >
-                    {isBalanceHidden
-                        ? <EyeOff size={16} color="#666666" />
-                        : <Eye size={16} color="#666666" />
-                    }
-                </Pressable>
+                    {loggingStreak != null && loggingStreak >= 2 ? (
+                        <Text
+                            style={styles.loggingStreakChip}
+                            accessibilityLabel={`${loggingStreak} day logging streak`}
+                        >
+                            {'🔥 '}{loggingStreak}
+                        </Text>
+                    ) : null}
+                    {showTrend && (
+                        <View style={[styles.trendBadge, { backgroundColor: trendColor + '20' }]}>
+                            <TrendIcon size={14} color={trendColor} strokeWidth={3} />
+                        </View>
+                    )}
+                    <Pressable
+                        hitSlop={12}
+                        onPress={toggleHidden}
+                        style={styles.eyeBtn}
+                        accessible={true}
+                        accessibilityRole="button"
+                        accessibilityLabel={isBalanceHidden ? 'Show balance' : 'Hide balance'}
+                    >
+                        {isBalanceHidden
+                            ? <EyeOff size={16} color="#666666" />
+                            : <Eye size={16} color="#666666" />
+                        }
+                    </Pressable>
+                </View>
+                <View style={styles.sideSlot}>
+                    {rightAction ?? <View style={styles.sideSlotPlaceholder} />}
+                </View>
             </View>
 
             {pagerActive && pages ? (
@@ -561,25 +574,54 @@ export const BalanceHeader = memo(BalanceHeaderImpl);
 const styles = StyleSheet.create({
     container: {
         alignItems: 'center',
+        alignSelf: 'stretch',
         marginBottom: 24,
     },
     safeToSpendRow: {
         flexDirection: 'row',
         alignItems: 'center',
-        gap: 8,
+        alignSelf: 'stretch',
         marginBottom: 8,
+        minHeight: 40,
+    },
+    sideSlot: {
+        width: 40,
+        height: 40,
+        alignItems: 'center',
+        justifyContent: 'center',
+        flexShrink: 0,
+    },
+    sideSlotPlaceholder: {
+        width: 40,
+        height: 40,
+    },
+    labelGroup: {
+        flex: 1,
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 6,
+        paddingHorizontal: 8,
+        minHeight: 40,
     },
     safeToSpendLabel: {
         color: '#CCCCCC',
         fontSize: 16,
+        lineHeight: 20,
         fontFamily: 'Inter_500Medium',
+        textAlign: 'center',
     },
     trendBadge: {
         padding: 4,
         borderRadius: 12,
+        alignItems: 'center',
+        justifyContent: 'center',
     },
     eyeBtn: {
-        padding: 12,
+        width: 28,
+        height: 28,
+        alignItems: 'center',
+        justifyContent: 'center',
     },
     loggingStreakChip: {
         fontSize: 11,

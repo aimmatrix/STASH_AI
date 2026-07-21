@@ -4,8 +4,34 @@ import * as SecureStore from 'expo-secure-store';
 import { LogBox, Platform } from 'react-native';
 import 'react-native-url-polyfill/auto';
 
-const supabaseUrl = process.env.EXPO_PUBLIC_SUPABASE_URL!;
-const supabaseAnonKey = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY!;
+const supabaseUrl = process.env.EXPO_PUBLIC_SUPABASE_URL;
+const supabaseAnonKey = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY;
+
+/**
+ * `EXPO_PUBLIC_*` vars are inlined by babel-preset-expo at *transform* time, so a
+ * bundle built without a `.env` gets `undefined` rather than a build failure.
+ * `createClient` then throws "supabaseUrl is required." from inside supabase-js at
+ * module scope — and because expo-router eagerly imports every route, that single
+ * throw fans out into one redbox per route (64 of them on 2026-07-20), all pointing
+ * at this file instead of at the actual cause.
+ *
+ * The usual actual cause: Metro was started from a git worktree, which never has a
+ * `.env` because it's gitignored. Fail here instead, naming the fix. Also lets the
+ * two reads above drop their `!` assertions, which were lying about the real type.
+ */
+if (!supabaseUrl || !supabaseAnonKey) {
+    const missing = [
+        supabaseUrl ? null : 'EXPO_PUBLIC_SUPABASE_URL',
+        supabaseAnonKey ? null : 'EXPO_PUBLIC_SUPABASE_ANON_KEY',
+    ].filter((name): name is string => name !== null);
+
+    throw new Error(
+        `Missing ${missing.join(' and ')}. The bundler had no .env when it built ` +
+        'this bundle. If Metro is running from a git worktree, copy .env into it ' +
+        'and restart with `--clear` — .env is gitignored, so worktrees never ' +
+        'inherit it.',
+    );
+}
 
 /**
  * Secure storage adapter that uses expo-secure-store on native platforms

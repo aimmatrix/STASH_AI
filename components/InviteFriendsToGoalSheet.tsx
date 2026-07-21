@@ -83,30 +83,38 @@ export const InviteFriendsToGoalSheet = forwardRef<InviteFriendsToGoalSheetRef, 
             let failed = 0;
             let alreadyPending = 0;
 
-            for (const recipientId of selected) {
-                try {
-                    const { data, error } = await supabase.rpc('send_goal_invite', {
-                        p_goal_id: goalId,
-                        p_recipient_id: recipientId,
-                    });
-                    if (error || !data) {
-                        failed += 1;
-                        continue;
-                    }
-                    const result = data as { ok: boolean; code?: string; invite_id?: string; result?: string };
-                    if (result.ok && result.invite_id) {
-                        sent += 1;
-                        // Fire-and-forget push. The notify edge function double-
-                        // checks sender_id === auth.uid so we can't spam.
-                        supabase.functions
-                            .invoke('notify-goal-invite', { body: { invite_id: result.invite_id } })
-                            .catch(() => { /* push is best-effort */ });
-                    } else if (result.code === 'already_pending') {
-                        alreadyPending += 1;
-                    } else {
-                        failed += 1;
-                    }
-                } catch {
+            // Parallel sends (mirrors GoalBottomSheet's Promise.all pattern for
+            // creation-time invites) instead of a serial for...of — N recipients
+            // no longer costs N round-trips end to end.
+            const outcomes = await Promise.allSettled(
+                selected.map((recipientId) => supabase.rpc('send_goal_invite', {
+                    p_goal_id: goalId,
+                    p_recipient_id: recipientId,
+                })),
+            );
+
+            for (const outcome of outcomes) {
+                if (outcome.status === 'rejected') {
+                    failed += 1;
+                    continue;
+                }
+                const { data, error } = outcome.value;
+                if (error || !data) {
+                    failed += 1;
+                    continue;
+                }
+                const result = data as { ok: boolean; code?: string; invite_id?: string; result?: string };
+                if (result.ok && result.invite_id) {
+                    sent += 1;
+                    // Fire-and-forget push, per recipient. The notify edge
+                    // function double-checks sender_id === auth.uid so we
+                    // can't spam.
+                    supabase.functions
+                        .invoke('notify-goal-invite', { body: { invite_id: result.invite_id } })
+                        .catch(() => { /* push is best-effort */ });
+                } else if (result.code === 'already_pending') {
+                    alreadyPending += 1;
+                } else {
                     failed += 1;
                 }
             }

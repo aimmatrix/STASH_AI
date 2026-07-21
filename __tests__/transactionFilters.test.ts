@@ -3,6 +3,7 @@ import {
     isCountableIncome,
     isInternalTransfer,
     isForeignLinkedTxn,
+    isLinkedCreditCardRepayment,
 } from '../lib/transactionFilters';
 
 describe('isCountableSpend', () => {
@@ -18,6 +19,17 @@ describe('isCountableSpend', () => {
     it('excludes internal transfers (pot / goal moves)', () => {
         expect(isCountableSpend({ amount: -99.98, category: 'Manual Stash' })).toBe(false);
         expect(isCountableSpend({ amount: -335, category: 'Goal' })).toBe(false);
+    });
+
+    it('excludes linked credit-card repayments already represented by card purchases', () => {
+        const repayment = {
+            amount: -500,
+            category: 'Credit Card Payment',
+            bank_account_id: 'linked-current-account',
+        };
+        expect(isLinkedCreditCardRepayment(repayment)).toBe(true);
+        expect(isCountableSpend(repayment)).toBe(false);
+        expect(isCountableSpend({ ...repayment, bank_account_id: null })).toBe(true);
     });
 
     // Regression: a downward "Manual Balance Adjustment" (EditWalletModal) must
@@ -43,6 +55,14 @@ describe('isCountableIncome', () => {
         expect(isCountableIncome({ amount: 5908.54, category: 'Adjustment' })).toBe(false);
         expect(isCountableIncome({ amount: 99.98, category: 'Manual Stash' })).toBe(false);
         expect(isCountableIncome({ amount: 335, category: 'Goal' })).toBe(false);
+    });
+
+    it('does not count a linked credit-card repayment credit as income', () => {
+        expect(isCountableIncome({
+            amount: 500,
+            description: 'Payment to my credit card',
+            bank_account_id: 'linked-card',
+        })).toBe(false);
     });
 
     it('ignores negative amounts', () => {
