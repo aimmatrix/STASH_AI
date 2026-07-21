@@ -5,8 +5,7 @@
 // Called by the DB trigger via pg_net with service-role auth — not user-facing.
 
 import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2';
-
-const EXPO_PUSH_URL = 'https://exp.host/--/api/v2/push/send';
+import { sendPushAndReconcile } from '../_shared/expoPush.ts';
 
 function requireEnv(name: string): string {
     const value = Deno.env.get(name);
@@ -78,23 +77,21 @@ Deno.serve(async (req: Request) => {
             },
         }));
 
+        let sentCount = messages.length;
         if (messages.length > 0) {
-            const expoRes = await fetch(EXPO_PUSH_URL, {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    Accept: 'application/json',
-                    'Accept-Encoding': 'gzip, deflate',
-                },
-                body: JSON.stringify(messages),
-            });
-            if (!expoRes.ok) {
-                const text = await expoRes.text();
-                console.error('Expo push failed:', text);
+            try {
+                const result = await sendPushAndReconcile(serviceClient, messages, 'notify-referral');
+                sentCount = result.okCount;
+                if (result.okCount === 0) {
+                    console.error(`[notify-referral] no push ticket accepted (${result.deadTokens.length} dead token(s))`);
+                }
+            } catch (err) {
+                console.error('Expo push failed:', err instanceof Error ? err.message : String(err));
+                sentCount = 0;
             }
         }
 
-        return json({ sent: messages.length }, 200);
+        return json({ sent: sentCount }, 200);
     } catch (err) {
         console.error('notify-referral error:', err);
         return json({ error: 'Internal server error' }, 500);

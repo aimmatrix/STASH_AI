@@ -8,6 +8,7 @@
 
 import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { assertCronAuth } from '../_shared/cronAuth.ts';
+import { sendPushAndReconcile } from '../_shared/expoPush.ts';
 
 const ALLOWED_ORIGINS = [
     'https://stashai.app',
@@ -18,7 +19,6 @@ const ALLOWED_ORIGINS = [
 
 const LOOKBACK_MINUTES = 7;
 const DEFAULT_THRESHOLD_MINOR = 10_000;
-const EXPO_PUSH_URL = 'https://exp.host/--/api/v2/push/send';
 
 // Mirror of lib/transactionFilters.ts::INTERNAL_TRANSFER_CATEGORIES (Deno
 // workers can't import from the RN tree). Pot moves and goal contributions
@@ -271,26 +271,6 @@ async function rollbackClaims(
     }
 }
 
-async function sendExpoPush(messages: ExpoPushMessage[]): Promise<void> {
-    if (messages.length === 0) return;
-
-    const expoRes = await fetch(EXPO_PUSH_URL, {
-        method: 'POST',
-        headers: {
-            'Content-Type': 'application/json',
-            'Accept': 'application/json',
-            'Accept-Encoding': 'gzip, deflate',
-        },
-        body: JSON.stringify(messages),
-    });
-
-    if (!expoRes.ok) {
-        const errText = await expoRes.text();
-        console.error('[large-txn-notify-failed] Expo push failed:', errText);
-        throw new Error('Expo push API error');
-    }
-}
-
 function buildMessages(
     candidates: Candidate[],
     pushTokensByUser: Map<string, string[]>,
@@ -376,18 +356,26 @@ Deno.serve(async (req: Request) => {
         const messages = buildMessages(claimed, pushTokensByUser, profilesByUser);
         const claimedIds = claimed.map((candidate) => candidate.transaction.id);
 
+        let result;
         try {
-            await sendExpoPush(messages);
+            result = await sendPushAndReconcile(serviceClient, messages, 'notify-large-transaction');
         } catch (err) {
             await rollbackClaims(serviceClient, claimedIds);
             throw err;
+        }
+
+        if (messages.length > 0 && result.okCount === 0) {
+            // Nothing accepted (all dead tokens / ticket errors): roll back the
+            // claims and fail the run so the alert fires again next cron.
+            await rollbackClaims(serviceClient, claimedIds);
+            throw new Error(`Expo push API error: no ticket accepted (${result.deadTokens.length} dead token(s))`);
         }
 
         return json({
             scanned: transactions.length,
             eligible: candidates.length,
             claimed: claimed.length,
-            sent: messages.length,
+            sent: result.okCount,
         }, 200, req);
     } catch (err) {
         console.error('[large-txn-notify-failed] run failed:', getErrorMessage(err));

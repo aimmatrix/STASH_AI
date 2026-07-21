@@ -7,6 +7,7 @@
 // accepted), to prevent notification spray.
 
 import { AuthError, authErrorResponse, requireAuthenticatedUser } from '../_shared/auth.ts';
+import { sendPushAndReconcile } from '../_shared/expoPush.ts';
 
 const ALLOWED_ORIGINS = [
     'https://stash.astraai.co.uk',
@@ -84,23 +85,21 @@ Deno.serve(async (req: Request) => {
             },
         }));
 
+        let sentCount = messages.length;
         if (messages.length > 0) {
-            const expoRes = await fetch('https://exp.host/--/api/v2/push/send', {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'Accept': 'application/json',
-                    'Accept-Encoding': 'gzip, deflate',
-                },
-                body: JSON.stringify(messages),
-            });
-            if (!expoRes.ok) {
-                const text = await expoRes.text();
-                console.error('Expo push failed:', text);
+            try {
+                const result = await sendPushAndReconcile(serviceClient, messages, 'notify-friend-accepted');
+                sentCount = result.okCount;
+                if (result.okCount === 0) {
+                    console.error(`[notify-friend-accepted] no push ticket accepted (${result.deadTokens.length} dead token(s))`);
+                }
+            } catch (err) {
+                console.error('Expo push failed:', err instanceof Error ? err.message : String(err));
+                sentCount = 0;
             }
         }
 
-        return json({ sent: messages.length }, 200, req);
+        return json({ sent: sentCount }, 200, req);
     } catch (err) {
         if (err instanceof AuthError) return authErrorResponse(err, getCorsHeaders(req));
         console.error('notify-friend-accepted error:', err);

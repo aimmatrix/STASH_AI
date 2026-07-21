@@ -19,6 +19,7 @@
 
 import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { assertCronAuth } from '../_shared/cronAuth.ts';
+import { sendPushAndReconcile } from '../_shared/expoPush.ts';
 
 // ─── Helpers (verbatim from lifecycle-push/index.ts) ─────────────────────────
 
@@ -28,9 +29,6 @@ const ALLOWED_ORIGINS = [
     'http://localhost:8081',
     'http://localhost:19006',
 ];
-
-const EXPO_PUSH_URL = 'https://exp.host/--/api/v2/push/send';
-const EXPO_BATCH_SIZE = 100;
 
 function getCorsHeaders(req?: Request) {
     const origin = req?.headers.get('Origin') ?? '';
@@ -68,32 +66,6 @@ interface ExpoPushMessage {
     title: string;
     body: string;
     data: { type: string; target: string };
-}
-
-async function sendExpoPush(messages: ExpoPushMessage[]): Promise<void> {
-    if (messages.length === 0) return;
-    for (const batch of chunkArray(messages, EXPO_BATCH_SIZE)) {
-        const res = await fetch(EXPO_PUSH_URL, {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                'Accept': 'application/json',
-                'Accept-Encoding': 'gzip, deflate',
-            },
-            body: JSON.stringify(batch),
-        });
-        if (!res.ok) {
-            const errText = await res.text();
-            console.error('[payday-autosave] Expo push failed:', errText);
-            throw new Error('Expo push API error');
-        }
-    }
-}
-
-function chunkArray<T>(values: T[], size: number): T[][] {
-    const chunks: T[][] = [];
-    for (let i = 0; i < values.length; i += size) chunks.push(values.slice(i, i + size));
-    return chunks;
 }
 
 // ─── Localization ─────────────────────────────────────────────────────────────
@@ -391,7 +363,10 @@ async function runPaydayJob(serviceClient: SupabaseClient): Promise<RunSummary> 
                 data: { type: 'payday_autosave', target: 'pots' },
             }));
             try {
-                await sendExpoPush(messages);
+                const result = await sendPushAndReconcile(serviceClient, messages, 'payday-autosave');
+                if (result.okCount === 0) {
+                    console.warn(`[payday-autosave] push for ${rule.user_id}: no ticket accepted (${result.deadTokens.length} dead token(s))`);
+                }
             } catch (pushErr) {
                 console.warn(`[payday-autosave] push failed for ${rule.user_id}:`, pushErr);
                 // Non-fatal — stash succeeded, push is best-effort.

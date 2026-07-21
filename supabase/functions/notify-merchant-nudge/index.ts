@@ -12,6 +12,7 @@
 import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { assertCronAuth } from '../_shared/cronAuth.ts';
 import { findTopMerchantNudge, type MerchantTxn } from '../_shared/merchantNudge.ts';
+import { sendPushAndReconcile } from '../_shared/expoPush.ts';
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
@@ -21,9 +22,6 @@ const ALLOWED_ORIGINS = [
     'http://localhost:8081',
     'http://localhost:19006',
 ];
-
-const EXPO_PUSH_URL = 'https://exp.host/--/api/v2/push/send';
-const EXPO_BATCH_SIZE = 100;
 
 /** Cap per cron run — protects against an unexpectedly large eligible set. */
 const MAX_USERS_PER_RUN = 1000;
@@ -166,13 +164,7 @@ function isDuplicateError(error: { code?: string | null; message?: string | null
         (error.message ?? '').toLowerCase().includes('duplicate key');
 }
 
-function chunkArray<T>(values: T[], size: number): T[][] {
-    const chunks: T[][] = [];
-    for (let i = 0; i < values.length; i += size) chunks.push(values.slice(i, i + size));
-    return chunks;
-}
-
-// ─── Expo push (verbatim from lifecycle-push/index.ts) ────────────────────────
+// ─── Expo push message shape ──────────────────────────────────────────────────
 
 interface ExpoPushMessage {
     to: string;
@@ -180,26 +172,6 @@ interface ExpoPushMessage {
     title: string;
     body: string;
     data: { type: 'merchant_nudge'; category: string; target: string };
-}
-
-async function sendExpoPush(messages: ExpoPushMessage[]): Promise<void> {
-    if (messages.length === 0) return;
-    for (const batch of chunkArray(messages, EXPO_BATCH_SIZE)) {
-        const res = await fetch(EXPO_PUSH_URL, {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                'Accept': 'application/json',
-                'Accept-Encoding': 'gzip, deflate',
-            },
-            body: JSON.stringify(batch),
-        });
-        if (!res.ok) {
-            const errText = await res.text();
-            console.error('[notify-merchant-nudge] Expo push failed:', errText);
-            throw new Error('Expo push API error');
-        }
-    }
 }
 
 // ─── Eligible-user resolution ─────────────────────────────────────────────────
@@ -431,8 +403,15 @@ async function runMerchantNudgeJob(serviceClient: SupabaseClient): Promise<RunSu
         }));
 
         try {
-            await sendExpoPush(messages);
-            summary.pushed += 1;
+            const result = await sendPushAndReconcile(serviceClient, messages, 'notify-merchant-nudge');
+            if (result.okCount > 0) {
+                summary.pushed += 1;
+            } else {
+                // Nothing accepted (all dead tokens / ticket errors): roll back
+                // the claim so we can retry next run.
+                if (claim.claimId) await releaseNudgeClaim(serviceClient, claim.claimId);
+                summary.errors.push(`push for ${user.user_id}: no ticket accepted (${result.deadTokens.length} dead token(s))`);
+            }
         } catch (err) {
             // Rollback claim so we can retry next run
             if (claim.claimId) await releaseNudgeClaim(serviceClient, claim.claimId);

@@ -1,6 +1,7 @@
 // Sends payout-consent / payout-result pushes — patterned after notify-goal-contribution.
 import type { SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { AuthError, authErrorResponse, requireAuthenticatedUser } from '../_shared/auth.ts';
+import { sendPushAndReconcile } from '../_shared/expoPush.ts';
 
 const ALLOWED_ORIGINS = [
     'https://stashai.app',
@@ -202,22 +203,23 @@ Deno.serve(async (req: Request) => {
                 };
             });
 
-            const expoRes = await fetch('https://exp.host/--/api/v2/push/send', {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    Accept: 'application/json',
-                    'Accept-Encoding': 'gzip, deflate',
-                },
-                body: JSON.stringify(messages),
-            });
-
-            if (!expoRes.ok) {
-                console.error('Expo push failed:', await expoRes.text());
+            // Parity with the original: 502 only on total HTTP failure. Dead
+            // tokens (okCount 0) were a silent 200 before — keep that, now with
+            // pruning, since the recipient can still respond in-app and a 5xx
+            // here would make a successfully created payout request look failed.
+            let sentCount = 0;
+            try {
+                const result = await sendPushAndReconcile(serviceClient, messages, 'notify-goal-payout');
+                sentCount = result.okCount;
+                if (result.okCount === 0) {
+                    console.error(`[notify-goal-payout] initiated: no push ticket accepted (${result.deadTokens.length} dead token(s))`);
+                }
+            } catch (err) {
+                console.error('[notify-goal-payout] initiated: Expo push failed:', err instanceof Error ? err.message : String(err));
                 return json({ error: 'Push delivery failed' }, 502, req);
             }
 
-            return json({ sent: messages.length }, 200, req);
+            return json({ sent: sentCount }, 200, req);
         }
 
         if (body.event === 'cancelled') {
@@ -256,17 +258,9 @@ Deno.serve(async (req: Request) => {
                 data: { type: 'goal_payout_cancelled', request_id: requestId, goal_id: bundle.goal.id },
             }));
 
-            await fetch('https://exp.host/--/api/v2/push/send', {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    Accept: 'application/json',
-                    'Accept-Encoding': 'gzip, deflate',
-                },
-                body: JSON.stringify(messages),
-            });
+            const result = await sendPushAndReconcile(serviceClient, messages, 'notify-goal-payout');
 
-            return json({ sent: messages.length }, 200, req);
+            return json({ sent: result.okCount }, 200, req);
         }
 
         if (body.event === 'responded') {
@@ -322,15 +316,16 @@ Deno.serve(async (req: Request) => {
                     },
                 }));
 
-                await fetch('https://exp.host/--/api/v2/push/send', {
-                    method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json',
-                        Accept: 'application/json',
-                        'Accept-Encoding': 'gzip, deflate',
-                    },
-                    body: JSON.stringify(messages),
-                });
+                // Best-effort progress nudge (original was a bare fetch with no
+                // ok-check): never let a push failure fail the response commit.
+                try {
+                    const result = await sendPushAndReconcile(serviceClient, messages, 'notify-goal-payout');
+                    if (result.okCount === 0) {
+                        console.error(`[notify-goal-payout] responded: no push ticket accepted (${result.deadTokens.length} dead token(s))`);
+                    }
+                } catch (err) {
+                    console.error('[notify-goal-payout] responded: Expo push failed:', err instanceof Error ? err.message : String(err));
+                }
             }
 
             if (body.resolution === 'completed') {
@@ -492,15 +487,17 @@ Deno.serve(async (req: Request) => {
                             });
 
                         if (successMsgs.length) {
-                            await fetch('https://exp.host/--/api/v2/push/send', {
-                                method: 'POST',
-                                headers: {
-                                    'Content-Type': 'application/json',
-                                    Accept: 'application/json',
-                                    'Accept-Encoding': 'gzip, deflate',
-                                },
-                                body: JSON.stringify(successMsgs),
-                            });
+                            // Post-commit push: wallets are already credited and
+                            // the 'completed' claim burned — a push failure here
+                            // must never 5xx an otherwise-successful payout.
+                            try {
+                                const result = await sendPushAndReconcile(serviceClient, successMsgs, 'notify-goal-payout');
+                                if (result.okCount === 0) {
+                                    console.error(`[notify-goal-payout] completed: no push ticket accepted (${result.deadTokens.length} dead token(s))`);
+                                }
+                            } catch (err) {
+                                console.error('[notify-goal-payout] completed: Expo push failed:', err instanceof Error ? err.message : String(err));
+                            }
                         }
                     }
                 }

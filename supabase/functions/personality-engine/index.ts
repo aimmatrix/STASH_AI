@@ -18,6 +18,7 @@ import {
 } from '../_shared/auth.ts';
 import { assertCronAuth } from '../_shared/cronAuth.ts';
 import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { sendPushAndReconcile } from '../_shared/expoPush.ts';
 import { buildPersonality, type RawTxn } from '../_shared/personality.ts';
 import {
     currentMonthSpendByCategory,
@@ -71,8 +72,6 @@ function createServiceClient(): SupabaseClient {
 }
 
 /* ── Expo push (drift alerts, cron-only) ─────────────────────────────────── */
-const EXPO_PUSH_URL = 'https://exp.host/--/api/v2/push/send';
-const EXPO_BATCH_SIZE = 100;
 
 interface ExpoPushMessage {
     to: string;
@@ -80,31 +79,6 @@ interface ExpoPushMessage {
     title: string;
     body: string;
     data: Record<string, unknown>;
-}
-
-function chunkArray<T>(values: T[], size: number): T[][] {
-    const chunks: T[][] = [];
-    for (let i = 0; i < values.length; i += size) chunks.push(values.slice(i, i + size));
-    return chunks;
-}
-
-async function sendExpoPush(messages: ExpoPushMessage[]): Promise<void> {
-    if (messages.length === 0) return;
-    for (const batch of chunkArray(messages, EXPO_BATCH_SIZE)) {
-        const res = await fetch(EXPO_PUSH_URL, {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                Accept: 'application/json',
-                'Accept-Encoding': 'gzip, deflate',
-            },
-            body: JSON.stringify(batch),
-        });
-        if (!res.ok) {
-            const errText = await res.text();
-            throw new Error(`Expo push API error: ${errText}`);
-        }
-    }
 }
 
 function severityRank(s: string): number {
@@ -157,7 +131,13 @@ async function maybeSendDriftPush(
     }));
 
     try {
-        await sendExpoPush(messages);
+        const result = await sendPushAndReconcile(service, messages, 'personality-engine');
+        if (result.okCount === 0) {
+            // Nothing accepted (all dead tokens / ticket errors): leave status
+            // 'new' so the next run retries instead of burning the dedupe.
+            console.error(`[personality-engine] drift push: no ticket accepted (${result.deadTokens.length} dead token(s))`);
+            return;
+        }
         await service
             .from('personality_drift_events')
             .update({ status: 'notified', notified_at: new Date().toISOString() })

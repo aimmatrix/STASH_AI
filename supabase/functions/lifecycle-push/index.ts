@@ -31,6 +31,11 @@ import {
     getPushCopy,
     selectDueTouches,
 } from '../_shared/lifecycleTouches.ts';
+import {
+    type ExpoPushMessage,
+    sendPushAndReconcile,
+    sweepPushReceipts,
+} from '../_shared/expoPush.ts';
 
 const ALLOWED_ORIGINS = [
     'https://stashai.app',
@@ -39,8 +44,6 @@ const ALLOWED_ORIGINS = [
     'http://localhost:19006',
 ];
 
-const EXPO_PUSH_URL = 'https://exp.host/--/api/v2/push/send';
-const EXPO_BATCH_SIZE = 100;
 const RESEND_API_URL = 'https://api.resend.com/emails';
 // Sender + reply identity for the email arm. Overridable via env so the human
 // can point it at whatever sending domain they verify in Resend.
@@ -98,12 +101,6 @@ function getErrorMessage(err: unknown): string {
 function isDuplicateError(error: { code?: string | null; message?: string | null }): boolean {
     return error.code === '23505' ||
         (error.message ?? '').toLowerCase().includes('duplicate key');
-}
-
-function chunkArray<T>(values: T[], size: number): T[][] {
-    const chunks: T[][] = [];
-    for (let i = 0; i < values.length; i += size) chunks.push(values.slice(i, i + size));
-    return chunks;
 }
 
 // ─── Cohort ──────────────────────────────────────────────────────────────────
@@ -193,33 +190,8 @@ async function releaseClaim(serviceClient: SupabaseClient, claimId: string): Pro
 
 // ─── Push ─────────────────────────────────────────────────────────────────────
 
-interface ExpoPushMessage {
-    to: string;
-    sound: 'default';
-    title: string;
-    body: string;
-    data: { type: 'lifecycle'; touch: string; target: string };
-}
-
-async function sendExpoPush(messages: ExpoPushMessage[]): Promise<void> {
-    if (messages.length === 0) return;
-    for (const batch of chunkArray(messages, EXPO_BATCH_SIZE)) {
-        const res = await fetch(EXPO_PUSH_URL, {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                'Accept': 'application/json',
-                'Accept-Encoding': 'gzip, deflate',
-            },
-            body: JSON.stringify(batch),
-        });
-        if (!res.ok) {
-            const errText = await res.text();
-            console.error('[lifecycle-push] Expo push failed:', errText);
-            throw new Error('Expo push API error');
-        }
-    }
-}
+// Sending goes through _shared/expoPush.ts (ticket parsing + dead-token
+// pruning + receipt recording) — see that module for why res.ok alone lies.
 
 // ─── Email (Resend) ────────────────────────────────────────────────────────────
 
@@ -311,6 +283,8 @@ interface RunSummary {
     skipped: number;
     email_enabled: boolean;
     inactivity_enabled: boolean;
+    receipts_checked: number;
+    tokens_pruned: number;
     errors: string[];
 }
 
@@ -331,8 +305,21 @@ async function runLifecycleJob(serviceClient: SupabaseClient): Promise<RunSummar
     const inactivityEnabled = isInactivityEnabled();
     const summary: RunSummary = {
         cohort: 0, push_sent: 0, email_sent: 0, skipped: 0,
-        email_enabled: false, inactivity_enabled: inactivityEnabled, errors: [],
+        email_enabled: false, inactivity_enabled: inactivityEnabled,
+        receipts_checked: 0, tokens_pruned: 0, errors: [],
     };
+
+    // Reconcile earlier sends before this run: fetch Expo receipts for
+    // tickets ≥15 min old (from ALL notify-* functions, which record into
+    // push_tickets via the shared sender) and prune DeviceNotRegistered
+    // tokens. Best-effort — a sweep failure never blocks the drip.
+    try {
+        const sweep = await sweepPushReceipts(serviceClient);
+        summary.receipts_checked = sweep.checked;
+        summary.tokens_pruned += sweep.pruned;
+    } catch (err) {
+        summary.errors.push(`receipt sweep: ${getErrorMessage(err)}`);
+    }
 
     const cohort = await fetchCohort(serviceClient, now.toISOString(), inactivityEnabled);
     summary.cohort = cohort.length;
@@ -403,8 +390,18 @@ async function trySendPush(
         data: { type: 'lifecycle', touch: touch.key, target: touch.target ?? 'dashboard' },
     }));
     try {
-        await sendExpoPush(messages);
-        summary.push_sent += 1;
+        const result = await sendPushAndReconcile(serviceClient, messages, 'lifecycle-push');
+        if (result.okCount > 0) {
+            summary.push_sent += 1;
+            summary.tokens_pruned += result.deadTokens.length;
+        } else {
+            // Nothing accepted (dead tokens / all tickets errored): release the
+            // one-shot claim so the touch can fire once the user has a live
+            // token again, instead of being consumed by an undelivered send.
+            if (claim.claimId) await releaseClaim(serviceClient, claim.claimId);
+            summary.tokens_pruned += result.deadTokens.length;
+            summary.errors.push(`push ${touch.key} for ${user.user_id}: no ticket accepted (${result.deadTokens.length} dead token(s))`);
+        }
     } catch (err) {
         if (claim.claimId) await releaseClaim(serviceClient, claim.claimId);
         summary.errors.push(`push ${touch.key} for ${user.user_id}: ${getErrorMessage(err)}`);
@@ -467,6 +464,6 @@ Deno.serve(async (req: Request) => {
     } catch (err) {
         const message = getErrorMessage(err);
         console.error('[lifecycle-push] run failed:', message);
-        return json({ cohort: 0, push_sent: 0, email_sent: 0, skipped: 0, email_enabled: false, inactivity_enabled: false, errors: [message] }, 500, req);
+        return json({ cohort: 0, push_sent: 0, email_sent: 0, skipped: 0, email_enabled: false, inactivity_enabled: false, receipts_checked: 0, tokens_pruned: 0, errors: [message] }, 500, req);
     }
 });

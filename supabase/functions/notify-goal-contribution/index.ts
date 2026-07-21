@@ -4,6 +4,7 @@
 
 import type { SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { AuthError, authErrorResponse, requireAuthenticatedUser } from '../_shared/auth.ts';
+import { sendPushAndReconcile } from '../_shared/expoPush.ts';
 
 const ALLOWED_ORIGINS = [
     'https://stashai.app',
@@ -180,23 +181,14 @@ Deno.serve(async (req: Request) => {
             data: { goal_id: contribution.goal_id, type: 'shared_goal_contribution' },
         }));
 
-        const expoRes = await fetch('https://exp.host/--/api/v2/push/send', {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                'Accept': 'application/json',
-                'Accept-Encoding': 'gzip, deflate',
-            },
-            body: JSON.stringify(messages),
-        });
-
-        if (!expoRes.ok) {
-            const errText = await expoRes.text();
-            console.error('Expo push failed:', errText);
-            throw new Error('Expo push API error');
+        const result = await sendPushAndReconcile(serviceClient, messages, 'notify-goal-contribution');
+        if (result.okCount === 0) {
+            // Nothing accepted (all dead tokens / ticket errors): throw so the
+            // catch below releases the notification claim and a retry can fire.
+            throw new Error(`Expo push API error: no ticket accepted (${result.deadTokens.length} dead token(s))`);
         }
 
-        return json({ sent: messages.length }, 200, req);
+        return json({ sent: result.okCount }, 200, req);
     } catch (err) {
         if (!(err instanceof AuthError) && claimStamp && claimedContributionId && serviceClient) {
             await serviceClient

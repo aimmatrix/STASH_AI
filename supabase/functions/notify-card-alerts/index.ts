@@ -10,6 +10,7 @@
 
 import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { assertCronAuth } from '../_shared/cronAuth.ts';
+import { sendPushAndReconcile } from '../_shared/expoPush.ts';
 
 const ALLOWED_ORIGINS = [
     'https://stashai.app',
@@ -18,8 +19,6 @@ const ALLOWED_ORIGINS = [
     'http://localhost:19006',
 ];
 
-const EXPO_PUSH_URL = 'https://exp.host/--/api/v2/push/send';
-const EXPO_BATCH_SIZE = 100;
 const DEFAULT_CURRENCY_SYMBOL = '£';
 const SUB_PRICE_LOOKBACK_DAYS = 120;
 
@@ -157,14 +156,6 @@ function isDuplicateError(error: { code?: string | null; message?: string | null
 
 function unique<T>(values: T[]): T[] {
     return Array.from(new Set(values));
-}
-
-function chunkArray<T>(values: T[], size: number): T[][] {
-    const chunks: T[][] = [];
-    for (let i = 0; i < values.length; i += size) {
-        chunks.push(values.slice(i, i + size));
-    }
-    return chunks;
 }
 
 function accountDisplayName(account: CardAccountRow): string {
@@ -503,27 +494,6 @@ async function insertAlert(serviceClient: SupabaseClient, alert: AlertInsert): P
     return !!data;
 }
 
-async function sendExpoPush(messages: PushMessage[]): Promise<void> {
-    if (messages.length === 0) return;
-
-    for (const batch of chunkArray(messages, EXPO_BATCH_SIZE)) {
-        const expoRes = await fetch(EXPO_PUSH_URL, {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                'Accept': 'application/json',
-                'Accept-Encoding': 'gzip, deflate',
-            },
-            body: JSON.stringify(batch),
-        });
-
-        if (!expoRes.ok) {
-            const errText = await expoRes.text();
-            throw new Error(`Expo push API error: ${errText}`);
-        }
-    }
-}
-
 async function runNotificationJob(serviceClient: SupabaseClient): Promise<RunSummary> {
     const summary: RunSummary = {
         sent: 0,
@@ -588,8 +558,11 @@ async function runNotificationJob(serviceClient: SupabaseClient): Promise<RunSum
 
     if (pushMessages.length > 0) {
         try {
-            await sendExpoPush(pushMessages);
-            summary.sent = pushMessages.length;
+            const result = await sendPushAndReconcile(serviceClient, pushMessages, 'notify-card-alerts');
+            summary.sent = result.okCount;
+            if (result.okCount === 0) {
+                console.error(`[notify-card-alerts] no push ticket accepted (${result.deadTokens.length} dead token(s))`);
+            }
         } catch (err) {
             summary.errors.push(err instanceof Error ? err.message : String(err));
         }

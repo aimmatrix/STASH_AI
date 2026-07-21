@@ -16,6 +16,7 @@
 // Phase 02 D-19/D-20/D-22.
 
 import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { sendPushAndReconcile } from '../_shared/expoPush.ts';
 
 const ALLOWED_ORIGINS = [
     'https://stashai.app',
@@ -24,7 +25,6 @@ const ALLOWED_ORIGINS = [
     'http://localhost:19006',
 ];
 
-const EXPO_PUSH_URL = 'https://exp.host/--/api/v2/push/send';
 const BATCH_WINDOW_SECONDS = 30;
 
 function getCorsHeaders(req?: Request) {
@@ -165,21 +165,11 @@ async function fanoutPush(
         data: payload.data,
     }));
 
-    const expoRes = await fetch(EXPO_PUSH_URL, {
-        method: 'POST',
-        headers: {
-            'Content-Type': 'application/json',
-            Accept: 'application/json',
-            'Accept-Encoding': 'gzip, deflate',
-        },
-        body: JSON.stringify(messages),
-    });
-    if (!expoRes.ok) {
-        const errText = await expoRes.text();
-        console.error('Expo push failed:', errText);
-        throw new Error(`Expo push API error: ${errText}`);
+    const result = await sendPushAndReconcile(serviceClient, messages, 'notify-goal-chat-message');
+    if (result.okCount === 0) {
+        throw new Error(`Expo push API error: no ticket accepted (${result.deadTokens.length} dead token(s))`);
     }
-    return { sent: messages.length };
+    return { sent: result.okCount };
 }
 
 Deno.serve(async (req: Request) => {
