@@ -8,9 +8,10 @@ import React from 'react';
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 
 const mockOnFlagPress = jest.fn();
+const mockUser = { id: 'user-1' };
 
 jest.mock('../context/AuthContext', () => ({
-    useAuth: () => ({ user: { id: 'user-1' } }),
+    useAuth: () => ({ user: mockUser }),
 }));
 
 // Mount fetch is covered by the component's regular useEffect. Suppress the
