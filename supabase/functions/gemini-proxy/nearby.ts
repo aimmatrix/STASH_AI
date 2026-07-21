@@ -238,8 +238,18 @@ export async function executeNearbyFoodSearch(
     const groups: Record<string, NearbyVenue[]> = { range_fit: [], level_fit: [], unknown: [], over: [] };
     for (const v of venues) groups[budgetGroup(v, maxPrice)].push(v);
     const byDistance = (a: NearbyVenue, b: NearbyVenue) => a.distance_m - b.distance_m;
+    // When the user named a budget, lead with the cheaper price band and only
+    // then by distance. Google's bands are coarse (~10 units wide), so this
+    // surfaces a genuinely cheaper bracket first rather than burying it behind
+    // a marginally nearer, pricier venue. With no budget, distance rules.
+    const byPriceThenDistance = (a: NearbyVenue, b: NearbyVenue) => {
+        const as = a.price_range?.start ?? Number.MAX_SAFE_INTEGER;
+        const bs = b.price_range?.start ?? Number.MAX_SAFE_INTEGER;
+        if (as !== bs) return as - bs;
+        return a.distance_m - b.distance_m;
+    };
     const picked = [
-        ...groups.range_fit.sort(byDistance),
+        ...groups.range_fit.sort(maxPrice != null ? byPriceThenDistance : byDistance),
         ...groups.level_fit.sort(byDistance),
         ...groups.unknown.sort(byDistance),
     ].slice(0, MAX_VENUES);
