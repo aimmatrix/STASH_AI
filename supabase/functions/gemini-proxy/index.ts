@@ -418,7 +418,7 @@ RULES:
 
             // ── Atlas Unified Chat (structured JSON — used by chat tab) ──────
             case 'atlas_chat': {
-                const { history, contextJSON, userMessage, currencySymbol, exchangeRateNote, persona: rawPersona, affordability: affordabilityEnabled, nearby: rawNearby } = payload;
+                const { history, contextJSON, userMessage, currencySymbol, exchangeRateNote, persona: rawPersona, affordability: affordabilityEnabled, nearby: rawNearby, nearby_supported: nearbySupported } = payload;
                 const persona = rawPersona === 'solon' ? 'solon' : 'atlas';
                 const cs = currencySymbol;
 
@@ -435,9 +435,16 @@ RULES:
                     return { lat: n.lat, lng: n.lng };
                 })();
                 const placesApiKey = Deno.env.get('GOOGLE_PLACES_API_KEY') ?? null;
-                // 'on' = tool enabled; 'upsell' = user asked but isn't Pro;
-                // 'off' = flag absent / not atlas persona / key missing.
-                let nearbyMode: 'off' | 'upsell' | 'on' = 'off';
+                // 'on' = tool enabled; 'upsell' = coords sent but user isn't Pro;
+                // 'no_location' = nearby-capable client, no coords this message
+                // (free user, or location not granted) — model must not invent
+                // venues and should point at the location toggle / Pro;
+                // 'off' = old client / solon persona / key missing (prompt
+                // unchanged, exactly today's behavior).
+                let nearbyMode: 'off' | 'upsell' | 'on' | 'no_location' = 'off';
+                if (!nearbyReq && nearbySupported === true && persona === 'atlas') {
+                    nearbyMode = 'no_location';
+                }
                 if (nearbyReq && persona === 'atlas') {
                     if (!placesApiKey) {
                         console.warn('[gemini-proxy] nearby requested but GOOGLE_PLACES_API_KEY not set — tool disabled');
@@ -501,7 +508,13 @@ The user has shared their live location for this conversation. When they ask for
 
 ` : nearbyMode === 'upsell' ? `NEARBY PLACES (not available on this plan): If the user asks for nearby food/venue recommendations, explain in one friendly sentence that live nearby search with real prices is part of Stash Pro (per the Pro-mention style above — inform, don't push). You have NO live venue data: never name specific nearby venues or state their prices.
 
+` : nearbyMode === 'no_location' ? `NEARBY PLACES (location not shared): The app supports nearby recommendations but this message came without a location. If the user asks for nearby food/venue suggestions, you have NO live venue data — never name specific nearby venues or invent prices. Tell them to tap the location pin next to the chat box to share their location (part of Stash Pro if their context shows is_pro: false — mention per the Pro-mention style, don't push).
+
 ` : '';
+
+                const merchantAveragesNote = `MERCHANT AVERAGES: When contextJSON.merchant_averages is present, each row is {merchant, visits, avg_amount, total} computed from the user's REAL transactions over the recent window — their typical spend per visit at places they go repeatedly. Use it for "what do I usually spend at X" and for comparing a real venue price against their habit. Quote only these numbers — never estimate a merchant average yourself.
+
+`;
 
                 const complaintRuleBlock = `Rule 6 — COMPLAINT (type: "complaint"):
 If the user describes a problem with a company/charge they want to dispute or complain about (e.g. "I was charged twice by X", "Netflix won't let me cancel", "I want a refund from Y", "this fee is unfair"), respond with type "complaint".
@@ -646,7 +659,7 @@ CRITICAL LIMITATION: You CANNOT directly create pots, goals, or transactions in 
 
 GOAL/POT CREATION FLOW: When a user wants to create a goal or pot, do NOT ask them multiple follow-up questions (target amount, timeline, etc). Instead, give your advice with a suggested amount and timeline in ONE message, and end with "Tap the button below to set it up". The app will show a pre-filled creation form where they can adjust the details. If the user confirms with "yes", "sure", "do it", etc., respond with a short encouraging message and remind them to "Tap the Set Goal button below". NEVER loop back asking for more details — the creation form handles that.
 
-${affRuleBlock}${complaintRuleBlock}${nearbyRuleBlock}CRITICAL: Respond with ONLY a valid JSON object. No markdown, no code fences, zero extra text outside the JSON.
+${merchantAveragesNote}${affRuleBlock}${complaintRuleBlock}${nearbyRuleBlock}CRITICAL: Respond with ONLY a valid JSON object. No markdown, no code fences, zero extra text outside the JSON.
 
 OUTPUT (always this exact shape):
 {
