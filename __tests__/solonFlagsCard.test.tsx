@@ -51,6 +51,7 @@ const mockTxnRow = {
 
 const mockFlagUpdate = jest.fn();
 const mockTxnUpdate = jest.fn();
+let mockDismissed = false;
 
 function mockMakeThenableBuilder(
     resolveValue: { data: unknown; error: unknown },
@@ -79,7 +80,15 @@ jest.mock('../lib/supabase', () => ({
     supabase: {
         from: jest.fn((table: string) => {
             if (table === 'solon_flags') {
-                return mockMakeThenableBuilder({ data: [mockFlagRow], error: null }, mockFlagUpdate);
+                return mockMakeThenableBuilder(
+                    { data: mockDismissed ? [] : [mockFlagRow], error: null },
+                    (payload) => {
+                        mockFlagUpdate(payload);
+                        if ((payload as { status?: string })?.status === 'dismissed') {
+                            mockDismissed = true;
+                        }
+                    },
+                );
             }
             if (table === 'transactions') {
                 return mockMakeThenableBuilder({ data: [mockTxnRow], error: null }, mockTxnUpdate);
@@ -94,6 +103,7 @@ import { SolonFlagsCard } from '../components/SolonFlagsCard';
 describe('SolonFlagsCard Discuss vs dismiss', () => {
     beforeEach(() => {
         jest.clearAllMocks();
+        mockDismissed = false;
     });
 
     it('row press emits the expected SolonTapPayload for Discuss', async () => {
@@ -140,5 +150,8 @@ describe('SolonFlagsCard Discuss vs dismiss', () => {
 
         expect(mockTxnUpdate).toHaveBeenCalledWith({ solon_status: 'dismissed' });
         expect(mockOnFlagPress).not.toHaveBeenCalled();
+        await waitFor(() => {
+            expect(screen.queryByLabelText('Dismiss Solon flag')).toBeNull();
+        });
     });
 });
