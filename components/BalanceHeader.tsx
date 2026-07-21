@@ -551,14 +551,14 @@ const BalanceHeaderImpl = ({
                     </Text>
                 )}
                 <Pressable
-                    hitSlop={12}
+                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
                     onPress={onEditWallet}
                     style={styles.editBtn}
                     accessible={true}
                     accessibilityRole="button"
                     accessibilityLabel="Edit wallet balance"
                 >
-                    <Pencil size={12} color="#666666" />
+                    <Pencil size={16} color="#9CA3AF" />
                 </Pressable>
             </View>
         </View>

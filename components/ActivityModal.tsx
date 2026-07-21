@@ -1,5 +1,5 @@
 import { useRouter } from 'expo-router';
-import { ChevronRight, MoreHorizontal, X } from 'lucide-react-native';
+import { ChevronRight, MoreHorizontal, Pencil, X } from 'lucide-react-native';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, FlatList, Modal, ScrollView, StyleSheet, View } from 'react-native';
 import { Pressable } from './Pressable';
@@ -107,6 +107,14 @@ const ActivityRow = React.memo(function ActivityRow({
                 ]}>
                     {isOutflow ? '-' : '+'}{formatMoney(Math.abs(item.amount), currencyCode as CurrencyCode)}
                 </Text>
+                {editable ? (
+                    // FIX (push-notif-batch U4a): purely a visual affordance — the
+                    // row read as tappable-to-edit with no signal before this. The
+                    // actual tap target remains `activityLeft` above; this icon
+                    // doesn't add its own hit area so it can't shrink the "…"
+                    // button's touch target.
+                    <Pencil size={14} color="#4B5563" style={styles.editAffordanceIcon} />
+                ) : null}
                 {hasOverflow ? (
                     <Pressable
                         onPress={() => onShowOverflow(item)}
@@ -233,6 +241,16 @@ export function ActivityModal({
         const isTransaction = item.type === 'transaction';
         const actions: { text: string; style?: 'cancel'; onPress?: () => void }[] = [];
 
+        // FIX (push-notif-batch U4a): the "…" button previously opened a
+        // split/pin/delete sheet with no way to reach the edit sheet from it —
+        // misleading, since the row itself IS editable. "Edit" now leads,
+        // reusing the exact same onEdit path as tapping the row.
+        if (isTransaction) {
+            actions.push({
+                text: translateUiString('Edit'),
+                onPress: () => handleEdit(item),
+            });
+        }
         if (isOutflow) {
             actions.push({
                 text: translateUiString('Split expense'),
@@ -252,7 +270,7 @@ export function ActivityModal({
             undefined,
             actions,
         );
-    }, [handlePin, handleSplit]);
+    }, [handlePin, handleSplit, handleEdit]);
 
     const handleChipPress = useCallback((name: string | null) => {
         setSelectedCategory(prev => (name === null || prev === name ? null : name));
@@ -625,6 +643,9 @@ const styles = StyleSheet.create({
         fontSize: 15,
         fontWeight: '600',
         fontFamily: 'Inter_600SemiBold',
+    },
+    editAffordanceIcon: {
+        opacity: 0.9,
     },
     overflowButton: {
         width: 28,
