@@ -46,6 +46,7 @@ export const PRO_FEATURES: ProFeature[] = [
   { key: 'scanReceipts', title: 'Screenshot scan', blurb: 'Snap your bank app — AI logs every transaction for you.', icon: 'Camera', category: 'ai' },
   { key: 'insights', title: 'Live AI insights & audits', blurb: 'Monthly audits, reports and subscription audits, on demand.', icon: 'ScanLine', category: 'ai' },
   { key: 'moneyPersonality', title: 'Money Profile', blurb: 'Stash learns how you really spend, notices when your habits shift, and coaches you on it.', icon: 'Brain', category: 'ai' },
+  { key: 'nearbyRecommendations', title: 'Nearby spots in your budget', blurb: 'Ask Atlas for real places to eat near you, with accurate prices matched to your budget.', icon: 'MapPin', category: 'ai' },
   { key: 'unlimited', title: 'Unlimited pots & goals', blurb: 'No 3-pot / 3-goal limit, plus CSV/PDF export.', icon: 'Infinity', category: 'core' },
 ];
 
@@ -69,6 +70,7 @@ export const FREE_VS_PRO: { label: string; free: string; pro: string }[] = [
   { label: 'Group chat history', free: 'Last 50', pro: 'Unlimited' },
   { label: 'CSV / PDF export', free: '—', pro: '✓' },
   { label: 'Screenshot transaction scan', free: '—', pro: '✓' },
+  { label: 'Nearby food finder (real prices)', free: '—', pro: '✓' },
 ];
 
 /** Per-feature copy for ProGate lock screens. */
@@ -86,6 +88,7 @@ export const GATE_COPY: Record<string, { title: string; description: string }> =
   banking: { title: 'Bank Sync', description: 'Auto-import transactions and link multiple accounts — with Stash Pro.' },
   scanReceipts: { title: 'Screenshot Scan', description: 'Upload screenshots of your bank app and let the AI log every transaction — reviewed by you, deducted from the right account — with Stash Pro.' },
   moneyPersonality: { title: 'Your Money Profile', description: 'Stash learns how you really spend, what trips up your budget, and how your habits change over time — and Atlas coaches you on it. With Stash Pro.' },
+  nearbyRecommendations: { title: 'Nearby spots in your budget', description: 'Share your location and Atlas finds real places to eat near you — with accurate prices from Google, matched to what you want to spend. With Stash Pro.' },
 };
 
 export function getGateCopy(key?: string): { title: string; description: string } | null {

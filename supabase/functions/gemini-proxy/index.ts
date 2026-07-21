@@ -3,7 +3,8 @@
 // Single proxy for all Gemini AI calls. Keeps the API key server-side.
 
 import { GoogleGenerativeAI } from "npm:@google/generative-ai";
-import { AuthError, authErrorResponse, requireAuthenticatedUser, requireProUser, type AuthContext } from '../_shared/auth.ts';
+import { AuthError, authErrorResponse, reconcileProEntitlement, requireAuthenticatedUser, requireProUser, type AuthContext } from '../_shared/auth.ts';
+import { executeNearbyFoodSearch, NEARBY_FOOD_TOOL, type NearbyPlacesData } from './nearby.ts';
 import { buildHmrcKnowledgeContext } from '../_shared/hmrcKnowledge.ts';
 import { buildRegionTaxKnowledgeContext, REGION_TAX_KNOWLEDGE } from '../_shared/regionTaxKnowledge.ts';
 
@@ -288,6 +289,10 @@ Deno.serve(async (req: Request) => {
         }
 
         let result: string;
+        // Attached to the response ONLY when the Atlas nearby tool actually ran —
+        // the client renders the venues card from this verbatim payload, never
+        // from the model's prose (anti-hallucination contract, see nearby.ts).
+        let atlasPlacesData: NearbyPlacesData | null = null;
         let regionCodePromise: Promise<string | null> | null = null;
         let systemPromptDebug: { length: number; includedUkTaxHelper: boolean } | null = null;
         const shouldDebugPrompt = Deno.env.get('NODE_ENV') === 'test' || Deno.env.get('GEMINI_DEBUG_PROMPT') === '1';
@@ -413,9 +418,38 @@ RULES:
 
             // ── Atlas Unified Chat (structured JSON — used by chat tab) ──────
             case 'atlas_chat': {
-                const { history, contextJSON, userMessage, currencySymbol, exchangeRateNote, persona: rawPersona, affordability: affordabilityEnabled } = payload;
+                const { history, contextJSON, userMessage, currencySymbol, exchangeRateNote, persona: rawPersona, affordability: affordabilityEnabled, nearby: rawNearby } = payload;
                 const persona = rawPersona === 'solon' ? 'solon' : 'atlas';
                 const cs = currencySymbol;
+
+                // ── Nearby recommendations (Pro-only, client-flag gated) ─────
+                // Old clients never send `nearby`, so this whole block is dormant
+                // for them (same pattern as the affordability flag). Coordinates
+                // come from the client per-request and are used in-memory only —
+                // never logged, never persisted.
+                const nearbyReq = (() => {
+                    const n = rawNearby as { lat?: unknown; lng?: unknown } | undefined;
+                    if (!n || typeof n.lat !== 'number' || typeof n.lng !== 'number') return null;
+                    if (!Number.isFinite(n.lat) || !Number.isFinite(n.lng)) return null;
+                    if (Math.abs(n.lat) > 90 || Math.abs(n.lng) > 180) return null;
+                    return { lat: n.lat, lng: n.lng };
+                })();
+                const placesApiKey = Deno.env.get('GOOGLE_PLACES_API_KEY') ?? null;
+                // 'on' = tool enabled; 'upsell' = user asked but isn't Pro;
+                // 'off' = flag absent / not atlas persona / key missing.
+                let nearbyMode: 'off' | 'upsell' | 'on' = 'off';
+                if (nearbyReq && persona === 'atlas') {
+                    if (!placesApiKey) {
+                        console.warn('[gemini-proxy] nearby requested but GOOGLE_PLACES_API_KEY not set — tool disabled');
+                    } else {
+                        // Server-side entitlement check — the client flag is UX only.
+                        // reconcileProEntitlement includes the RevenueCat fallback so a
+                        // fresh trial isn't locked out. Each Places call costs real money
+                        // (Enterprise SKU), hence Pro-only.
+                        const nearbyIsPro = await reconcileProEntitlement(authContext.serviceClient, authContext.user.id);
+                        nearbyMode = nearbyIsPro ? 'on' : 'upsell';
+                    }
+                }
                 // Inject live exchange rate into the context if available
                 let enrichedContextJSON = contextJSON as string;
                 if (exchangeRateNote) {
@@ -456,6 +490,18 @@ Use this when the user asks whether they can afford a specific one-off purchase 
     "item_query": "watch" | null,
     "item_label": "a watch" | null
   }` : '';
+
+                const nearbyRuleBlock = nearbyMode === 'on' ? `Rule 7 — NEARBY PLACES (tool: find_nearby_food):
+The user has shared their live location for this conversation. When they ask for food, coffee, lunch, dinner or restaurant suggestions nearby — especially within a budget ("where can I eat for under ${cs}10", "cheap lunch near me", "good coffee around here") — CALL the find_nearby_food tool. Set query to a short venue search ("burger restaurant", "coffee shop"), and max_price to their stated per-person budget number when they gave one.
+→ After the tool returns, respond with the normal JSON envelope, type "chat", all other *_data fields null.
+→ The app displays the returned venues as a card with exact prices and distances taken directly from the tool result. Your text_reply is FRAMING ONLY: 1-2 sentences. You may name at most ONE venue from the result. NEVER state a price, distance, or rating that is not in the tool result, and never enumerate multiple venues' details in text_reply — the card does that.
+→ When the context's spending data shows what they typically pay somewhere (e.g. their average spend at a merchant), you may compare against a tool-result price ("that's about ${cs}2 less than your usual McDonald's run") — but only with numbers that really appear in the context or the tool result.
+→ If the tool returns an error or no venues, say so honestly and stop. NEVER invent venue names, prices, or distances under any circumstances.
+→ The tool only covers food and drink venues. If the user asks for nearby events or activities, say that right now you can only search food spots.
+
+` : nearbyMode === 'upsell' ? `NEARBY PLACES (not available on this plan): If the user asks for nearby food/venue recommendations, explain in one friendly sentence that live nearby search with real prices is part of Stash Pro (per the Pro-mention style above — inform, don't push). You have NO live venue data: never name specific nearby venues or state their prices.
+
+` : '';
 
                 const complaintRuleBlock = `Rule 6 — COMPLAINT (type: "complaint"):
 If the user describes a problem with a company/charge they want to dispute or complain about (e.g. "I was charged twice by X", "Netflix won't let me cancel", "I want a refund from Y", "this fee is unfair"), respond with type "complaint".
@@ -600,7 +646,7 @@ CRITICAL LIMITATION: You CANNOT directly create pots, goals, or transactions in 
 
 GOAL/POT CREATION FLOW: When a user wants to create a goal or pot, do NOT ask them multiple follow-up questions (target amount, timeline, etc). Instead, give your advice with a suggested amount and timeline in ONE message, and end with "Tap the button below to set it up". The app will show a pre-filled creation form where they can adjust the details. If the user confirms with "yes", "sure", "do it", etc., respond with a short encouraging message and remind them to "Tap the Set Goal button below". NEVER loop back asking for more details — the creation form handles that.
 
-${affRuleBlock}${complaintRuleBlock}CRITICAL: Respond with ONLY a valid JSON object. No markdown, no code fences, zero extra text outside the JSON.
+${affRuleBlock}${complaintRuleBlock}${nearbyRuleBlock}CRITICAL: Respond with ONLY a valid JSON object. No markdown, no code fences, zero extra text outside the JSON.
 
 OUTPUT (always this exact shape):
 {
@@ -717,6 +763,53 @@ OUTPUT (always this exact shape):
                     length: systemPrompt.length,
                     includedUkTaxHelper,
                 };
+
+                if (nearbyMode === 'on' && placesApiKey && nearbyReq) {
+                    // Tool-enabled path. Gemini rejects responseMimeType
+                    // 'application/json' when tools are declared, so this branch
+                    // relies on prompt discipline for the envelope and repairs
+                    // fences server-side (same brace-slice as the complaint case).
+                    // Reached only when the new client sent `nearby` — everyone
+                    // else stays on the exact JSON-mode path below.
+                    const model = genAI.getGenerativeModel({
+                        model: DEFAULT_GEMINI_MODEL,
+                        systemInstruction: systemPrompt,
+                        tools: [{ functionDeclarations: [NEARBY_FOOD_TOOL as any] }],
+                        toolConfig: { functionCallingConfig: { mode: 'AUTO' as any } },
+                        generationConfig: {
+                            temperature: 0.4,
+                            maxOutputTokens: 2048,
+                            ...({ thinkingConfig: { thinkingBudget: 0 } } as any),
+                        },
+                    });
+                    const chat = model.startChat({ history });
+                    let res = await chat.sendMessage(userMessage);
+                    // Cap tool rounds at 2 — one search + one refinement is plenty;
+                    // anything more is the model looping.
+                    for (let round = 0; round < 2; round++) {
+                        const calls = typeof res.response.functionCalls === 'function' ? (res.response.functionCalls() ?? []) : [];
+                        const call = calls.find((c: any) => c?.name === 'find_nearby_food');
+                        if (!call) break;
+                        const exec = await executeNearbyFoodSearch(
+                            (call.args ?? {}) as Record<string, unknown>,
+                            nearbyReq.lat,
+                            nearbyReq.lng,
+                            placesApiKey,
+                        );
+                        // Last successful search wins the card.
+                        if (exec.places_data) atlasPlacesData = exec.places_data;
+                        res = await chat.sendMessage([
+                            { functionResponse: { name: 'find_nearby_food', response: exec.model_payload } },
+                        ] as any);
+                    }
+                    let nearbyResult = res.response.text();
+                    // Fence/preamble repair: slice first '{' to last '}'.
+                    const fb = nearbyResult.indexOf('{');
+                    const lb = nearbyResult.lastIndexOf('}');
+                    if (fb !== -1 && lb > fb) nearbyResult = nearbyResult.slice(fb, lb + 1);
+                    result = nearbyResult;
+                    break;
+                }
 
                 const model = genAI.getGenerativeModel({
                     model: DEFAULT_GEMINI_MODEL,
@@ -1713,7 +1806,7 @@ Rules:
             });
         }
 
-        return json({ result }, 200, req);
+        return json(atlasPlacesData ? { result, places_data: atlasPlacesData } : { result }, 200, req);
 
     } catch (e: any) {
         if (e instanceof AuthError) {
