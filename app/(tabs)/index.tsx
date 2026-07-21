@@ -71,6 +71,8 @@ import { WeeklyRecapModal } from '../../components/WeeklyRecapModal';
 import { NotificationPrePrompt } from '../../components/NotificationPrePrompt';
 import { AsyncProTileError, ProTileRefreshBanner } from '../../components/dashboard/AsyncProTileError';
 import { CardAlertsErrorBanner } from '../../components/dashboard/CardAlertsErrorBanner';
+import { getPendingHourlyCheckin, type HourlyCheckinPending } from '../../lib/hourlyCheckin';
+import { onCheckinResolved, requestCheckinSheet } from '../../lib/checkinPrompt';
 import {
   hasBlockingDashboardModal as checkBlockingDashboardModal,
   shouldDeferSecondaryPrompts,
@@ -1153,6 +1155,16 @@ export default function DashboardScreen() {
     if (isDashboardStale()) void fetchPendingReviewCount();
   }, [fetchPendingReviewCount, isDashboardStale]));
 
+  // Hourly-pay check-in chip — cheap check on focus, never a poll. Re-checked
+  // on focus AND whenever the check-in sheet resolves elsewhere (BiometricVault
+  // owns the actual sheet) so the chip disappears the moment it's handled.
+  const [hourlyCheckinPending, setHourlyCheckinPending] = useState<HourlyCheckinPending | null>(null);
+  const refreshHourlyCheckin = useCallback(() => {
+    void getPendingHourlyCheckin().then(setHourlyCheckinPending);
+  }, []);
+  useFocusEffect(refreshHourlyCheckin);
+  useEffect(() => onCheckinResolved(refreshHourlyCheckin), [refreshHourlyCheckin]);
+
   useEffect(() => {
     return subscribeTransactionChanges(() => {
       void fetchPendingReviewCount();
@@ -2233,6 +2245,25 @@ export default function DashboardScreen() {
               )}
             </View>
 
+            {/* Hourly-pay check-in chip — only visible when an hourly earner's
+                payday check-in is actually pending. Light single-row card, not
+                a task-y banner: tap opens the sheet BiometricVault owns. */}
+            {hourlyCheckinPending && (
+              <Pressable
+                style={styles.hourlyCheckinChip}
+                onPress={() => {
+                  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+                  requestCheckinSheet();
+                }}
+                accessibilityRole="button"
+                accessibilityLabel="Payday — log your hours"
+              >
+                <Text style={styles.hourlyCheckinChipEmoji}>💰</Text>
+                <Text style={styles.hourlyCheckinChipText}>Payday — log your hours</Text>
+                <ChevronRight size={16} color="#10B981" />
+              </Pressable>
+            )}
+
             {/* "Did you know?" one-shot hint (U1) — points at the edit-mode
                 flow below. Hidden while already editing so it never overlaps
                 the edit-mode chrome it's advertising. */}
@@ -3311,6 +3342,28 @@ const styles = StyleSheet.create({
   },
   dashboardEditHintWrap: {
     marginBottom: 16,
+  },
+  hourlyCheckinChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: '#10B98115',
+    borderWidth: 1,
+    borderColor: '#10B98140',
+    borderRadius: 12,
+    paddingVertical: 12,
+    paddingHorizontal: 14,
+    marginBottom: 16,
+  },
+  hourlyCheckinChipEmoji: {
+    fontSize: 16,
+  },
+  hourlyCheckinChipText: {
+    flex: 1,
+    color: '#10B981',
+    fontSize: 14,
+    fontWeight: '600',
+    fontFamily: 'Inter_600SemiBold',
   },
   // Relative container for the edit-mode draggable widget stack — anchors the
   // onLayout coordinate space the drag hit-testing measures against.

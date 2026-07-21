@@ -33,6 +33,10 @@ jest.mock('../lib/supabase', () => ({
 jest.mock('../lib/notificationService', () => ({
   schedulePaydayNotification: jest.fn().mockResolvedValue(undefined),
   schedulePaydayMidnightNotification: jest.fn().mockResolvedValue(undefined),
+  // lib/hourlyCheckin.ts (imported transitively for the hourly-pay gate)
+  // also imports this — not called on the checkAndProcessPayday path itself,
+  // but must exist so the import doesn't resolve to undefined.
+  schedulePaydayCheckinNotification: jest.fn().mockResolvedValue(undefined),
   requestPermissionsOnStartup: jest.fn(),
   scheduleWeeklySummaryNotification: jest.fn().mockResolvedValue(undefined),
 }));
@@ -549,6 +553,63 @@ describe('checkAndProcessPayday', () => {
 
     const result = await checkAndProcessPayday();
     expect(result.status).toBe('not_payday');
+  });
+
+  // ── Hourly-paid users (2026-07-21) — never auto-credited ────────────────
+
+  it("returns 'checkin_due' for an hourly weekly user on payday, with no credit or transaction insert", async () => {
+    jest.useFakeTimers();
+    jest.setSystemTime(new Date(2026, 6, 24)); // Fri Jul 24, 2026 — payday
+
+    supabase.auth.getUser.mockResolvedValue({ data: { user: { id: 'user-1' } } });
+    supabase.from.mockImplementationOnce(() =>
+      makeProfileSelectChain({
+        next_payday: '2026-07-24',
+        monthly_income: null,
+        income_amount: null,
+        currency_symbol: '£',
+        last_income_processed_at: null,
+        pay_day: null,
+        working_days_only: false,
+        pay_frequency: 'weekly',
+        pay_basis: 'hourly',
+        hourly_rate: 12,
+        typical_hours_per_week: 20,
+      }),
+    );
+
+    const result = await checkAndProcessPayday();
+
+    expect(result.status).toBe('checkin_due');
+    // Only the profile select — no CAS claim, no credit, no insert.
+    expect(supabase.from).toHaveBeenCalledTimes(1);
+    expect(supabase.rpc).not.toHaveBeenCalled();
+  });
+
+  it("returns 'not_payday' for an hourly user whose next_payday is tomorrow", async () => {
+    jest.useFakeTimers();
+    jest.setSystemTime(new Date(2026, 6, 24)); // Jul 24, 2026 — payday is tomorrow
+
+    supabase.auth.getUser.mockResolvedValue({ data: { user: { id: 'user-1' } } });
+    supabase.from.mockImplementationOnce(() =>
+      makeProfileSelectChain({
+        next_payday: '2026-07-25',
+        monthly_income: null,
+        income_amount: null,
+        currency_symbol: '£',
+        last_income_processed_at: null,
+        pay_day: null,
+        working_days_only: false,
+        pay_frequency: 'weekly',
+        pay_basis: 'hourly',
+        hourly_rate: 12,
+        typical_hours_per_week: 20,
+      }),
+    );
+
+    const result = await checkAndProcessPayday();
+    expect(result.status).toBe('not_payday');
+    expect(supabase.rpc).not.toHaveBeenCalled();
   });
 });
 

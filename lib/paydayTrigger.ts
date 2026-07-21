@@ -1,10 +1,14 @@
 import { isIrregularFrequency, parseLocalDate, toAppPayFrequency, toDateString } from '../utils/paydayLogic';
+import { fetchPaydayProfile, isHourlyBasis } from './hourlyCheckin';
 import { schedulePaydayMidnightNotification, schedulePaydayNotification } from './notificationService';
 import { supabase } from './supabase';
 
 export type PaydayResult =
     | { status: 'success'; amount: number; currencySymbol: string }
     | { status: 'not_payday' }
+    /** Hourly-paid user's payday has arrived — no auto-credit; the caller
+     *  should raise the check-in sheet (lib/hourlyCheckin.ts). */
+    | { status: 'checkin_due' }
     | { status: 'already_processed' }
     | { status: 'error'; message: string };
 
@@ -79,12 +83,10 @@ export async function checkAndProcessPayday(): Promise<PaydayResult> {
         const { data: { user } } = await supabase.auth.getUser();
         if (!user) return { status: 'error', message: 'Not authenticated' };
 
-        // Fetch profile with payday settings
-        const { data: profile, error: profileError } = await supabase
-            .from('profiles')
-            .select('next_payday, monthly_income, income_amount, currency_symbol, last_income_processed_at, pay_day, working_days_only, pay_frequency')
-            .eq('id', user.id)
-            .single();
+        // Fetch profile with payday settings. fetchPaydayProfile tolerates a
+        // prod schema without the hourly-pay columns (pre-migration) by
+        // falling back to the legacy column list with pay_basis 'fixed'.
+        const { profile, error: profileError } = await fetchPaydayProfile(user.id);
 
         if (profileError || !profile) {
             return { status: 'error', message: profileError?.message || 'Profile not found' };
@@ -97,7 +99,26 @@ export async function checkAndProcessPayday(): Promise<PaydayResult> {
         }
 
         // No payday configured
-        if (!profile.next_payday || !profile.monthly_income) {
+        if (!profile.next_payday) {
+            return { status: 'not_payday' };
+        }
+
+        // Hourly-paid users are NEVER auto-credited — their pay varies with
+        // hours worked, so crediting income_amount (an estimate from rate x
+        // typical hours) would silently invent money. When their payday has
+        // arrived, signal the caller to raise the 3-second check-in sheet
+        // instead; lib/hourlyCheckin.ts owns the credit + anchor advance with
+        // the same CAS discipline as below. Checked BEFORE the monthly_income
+        // guard: hourly users may legitimately have no income estimate.
+        if (isHourlyBasis(profile)) {
+            const hourlyAnchor = parseLocalDate(String(profile.next_payday));
+            const hourlyToday = new Date();
+            const todayStart = new Date(hourlyToday.getFullYear(), hourlyToday.getMonth(), hourlyToday.getDate());
+            const anchorStart = new Date(hourlyAnchor.getFullYear(), hourlyAnchor.getMonth(), hourlyAnchor.getDate());
+            return todayStart >= anchorStart ? { status: 'checkin_due' } : { status: 'not_payday' };
+        }
+
+        if (!profile.monthly_income) {
             return { status: 'not_payday' };
         }
 

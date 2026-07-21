@@ -1,3 +1,4 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as LocalAuthentication from 'expo-local-authentication';
 import { Fingerprint } from 'lucide-react-native';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
@@ -7,8 +8,21 @@ import { Text } from './Text';
 import { supabase } from '../lib/supabase';
 import { invokeAuthedFunction } from '../lib/functionAuth';
 import { checkAndProcessPayday, PaydayResult } from '../lib/paydayTrigger';
+import { getPendingHourlyCheckin, type HourlyCheckinPending } from '../lib/hourlyCheckin';
+import { notifyCheckinResolved, onRequestCheckinSheet } from '../lib/checkinPrompt';
+import { toDateString } from '../utils/paydayLogic';
+import { PaydayCheckinSheet } from './PaydayCheckinSheet';
 import { PaydaySuccessModal } from './PaydaySuccessModal';
 import { getBiometricLockEnabled, onBiometricLockChange } from '../lib/biometricPrefs';
+
+// Dev-only scaffold to visually verify the check-in sheet without a real
+// hourly-pay profile / payday. ALWAYS false in committed code — flip locally,
+// cold-relaunch to see the sheet, then flip back before committing.
+const DEV_FORCE_CHECKIN_SHEET = false;
+
+/** Local YYYY-MM-DD guard: at most one AUTOMATIC check-in prompt per day. An
+ *  explicit request (dashboard chip tap) always presents regardless. */
+const CHECKIN_LAST_PROMPT_KEY = '@stashai:checkin_last_prompt';
 
 interface BiometricVaultProps {
     children: React.ReactNode;
@@ -39,6 +53,10 @@ export function BiometricVault({ children, splashFinished, onUnlock }: Biometric
     const [paydayCurrency, setPaydayCurrency] = useState('$');
     const [aiWhisperMessage, setAiWhisperMessage] = useState('');
 
+    // Hourly payday check-in sheet state.
+    const [checkinPending, setCheckinPending] = useState<HourlyCheckinPending | null>(null);
+    const [checkinSheetVisible, setCheckinSheetVisible] = useState(false);
+
     // Generate a "Fresh Start" AI whisper message
     const generateFreshStartWhisper = useCallback(async (amount: number, currencySymbol: string) => {
         try {
@@ -53,6 +71,31 @@ export function BiometricVault({ children, splashFinished, onUnlock }: Biometric
             if (__DEV__) console.log('[PaydayWhisper] AI generation failed, using fallback');
             return `New month, new goals. Your ${currencySymbol}${amount.toLocaleString()} is ready.`;
         }
+    }, []);
+
+    // Present the hourly check-in sheet if a check-in is actually pending.
+    // `auto` gates automatic (post-unlock) prompts to once per local day via
+    // CHECKIN_LAST_PROMPT_KEY; an explicit request (dashboard chip tap, via
+    // lib/checkinPrompt.ts) always re-checks and presents regardless — the
+    // user asked for it. Always re-fetches rather than trusting a caller's
+    // stale snapshot, so a request from a screen that hasn't refreshed can
+    // never open the sheet with nothing pending.
+    const presentCheckinIfPending = useCallback(async (auto: boolean) => {
+        if (auto) {
+            try {
+                const lastPrompt = await AsyncStorage.getItem(CHECKIN_LAST_PROMPT_KEY);
+                if (lastPrompt === toDateString(new Date())) return;
+            } catch {
+                // best-effort guard; fall through to the pending check
+            }
+        }
+
+        const pending = await getPendingHourlyCheckin();
+        if (!pending) return;
+
+        setCheckinPending(pending);
+        setCheckinSheetVisible(true);
+        AsyncStorage.setItem(CHECKIN_LAST_PROMPT_KEY, toDateString(new Date())).catch(() => {});
     }, []);
 
     // Run payday check after vault unlocks
@@ -75,12 +118,54 @@ export function BiometricVault({ children, splashFinished, onUnlock }: Biometric
 
                 // Show the modal
                 setPaydayModalVisible(true);
+            } else if (result.status === 'checkin_due') {
+                if (__DEV__) console.log('[PaydayTrigger] Hourly check-in due');
+                void presentCheckinIfPending(true);
             } else {
                 if (__DEV__) console.log(`[PaydayTrigger] Status: ${result.status}`);
             }
         } catch (err) {
             console.error('[PaydayTrigger] Check failed:', err);
         }
+    }, [generateFreshStartWhisper, presentCheckinIfPending]);
+
+    // Dashboard chip (or any future surface) asks us to open the sheet.
+    useEffect(() => {
+        const unsub = onRequestCheckinSheet(() => {
+            void presentCheckinIfPending(false);
+        });
+        return unsub;
+    }, [presentCheckinIfPending]);
+
+    // Dev-only: force the sheet open with a mock pending check-in so the UI
+    // can be screenshotted without a real hourly profile/payday. Always a
+    // no-op when DEV_FORCE_CHECKIN_SHEET is false (committed state).
+    useEffect(() => {
+        if (!__DEV__ || !DEV_FORCE_CHECKIN_SHEET) return;
+        setCheckinPending({
+            cadence: 'weekly',
+            stepDays: 7,
+            hourlyRate: 12.21,
+            currencySymbol: '£',
+            typicalHours: 22,
+            paydayDate: new Date(),
+            missedCount: 1,
+            newNextPayday: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+            priorNextPayday: toDateString(new Date()),
+            priorLastProcessed: null,
+        });
+        setCheckinSheetVisible(true);
+    }, []);
+
+    // Once the hourly check-in succeeds, drive the SAME celebration modal
+    // fixed-pay users get on payday — same state, same AI whisper.
+    const handleCheckinSuccess = useCallback((result: { amount: number; currencySymbol: string }) => {
+        setPaydayAmount(result.amount);
+        setPaydayCurrency(result.currencySymbol);
+        generateFreshStartWhisper(result.amount, result.currencySymbol)
+            .then(setAiWhisperMessage)
+            .catch(() => {});
+        setPaydayModalVisible(true);
     }, [generateFreshStartWhisper]);
 
     // Load the user's biometric-lock preference and subscribe to changes.
@@ -244,6 +329,15 @@ export function BiometricVault({ children, splashFinished, onUnlock }: Biometric
                 currencySymbol={paydayCurrency}
                 aiMessage={aiWhisperMessage}
                 onDismiss={() => setPaydayModalVisible(false)}
+            />
+            <PaydayCheckinSheet
+                visible={checkinSheetVisible}
+                pending={checkinPending}
+                onClose={() => {
+                    setCheckinSheetVisible(false);
+                    notifyCheckinResolved();
+                }}
+                onSuccess={handleCheckinSuccess}
             />
             {isLocked && (
                 <View style={[styles.container, StyleSheet.absoluteFill]}>

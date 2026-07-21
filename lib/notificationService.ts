@@ -211,6 +211,49 @@ export async function schedulePaydayMidnightNotification(
 }
 
 /**
+ * Hourly-pay variant of the payday notification: the amount isn't known until
+ * the user logs their hours, so the copy invites the 3-second check-in
+ * instead of announcing a figure. Shares ID.PAYDAY with the fixed-pay
+ * notification (a user is one mode or the other), so scheduling either
+ * cancels and replaces the previous one.
+ */
+export async function schedulePaydayCheckinNotification(paydayDate: Date): Promise<void> {
+    try {
+        if (!(await hasPermission())) return;
+
+        await Notifications.cancelScheduledNotificationAsync(ID.PAYDAY).catch(() => {});
+
+        const trigger = new Date(
+            paydayDate.getFullYear(),
+            paydayDate.getMonth(),
+            paydayDate.getDate(),
+            0, 0, 5, 0,
+        );
+
+        // Past-dated: in-app detection (getPendingHourlyCheckin) covers today.
+        if (trigger.getTime() <= Date.now()) {
+            return;
+        }
+
+        await Notifications.scheduleNotificationAsync({
+            identifier: ID.PAYDAY,
+            content: {
+                title: 'Stash AI',
+                body: '💰 Payday! Log your hours — takes 3 seconds.',
+                sound: 'default',
+                ...(Platform.OS === 'android' ? { color: '#10B981' } : {}),
+            },
+            trigger: {
+                type: Notifications.SchedulableTriggerInputTypes.DATE,
+                date: trigger,
+            },
+        });
+    } catch (err) {
+        console.warn('[Notifications] Payday check-in notification schedule error:', err);
+    }
+}
+
+/**
  * @deprecated Use schedulePaydayMidnightNotification. Kept for backward
  * compatibility — fires an immediate notification.
  */

@@ -39,7 +39,7 @@ import { detectDefaultCurrency } from '../../lib/regionDetector';
 import { resolveBillingSchedule } from '../../lib/importBillingSchedule';
 import { getSubscriptionStatus } from '../../lib/subscription';
 import { isOnboardingPaywallDeferred } from '../../lib/featureFlags';
-import { cancelPaydayMidnightNotification, schedulePaydayMidnightNotification } from '../../lib/notificationService';
+import { cancelPaydayMidnightNotification, schedulePaydayMidnightNotification, schedulePaydayCheckinNotification } from '../../lib/notificationService';
 import { Analytics, markActivatedOnce } from '../../lib/analytics';
 import {
     resolveReferralCode,
@@ -54,7 +54,7 @@ import { stashOnboardingInvite, clearOnboardingInvite } from '../../lib/inviteRe
 import { parseFunctionInvokeError } from '../../lib/functionErrors';
 import { supabase } from '../../lib/supabase';
 import { invokeAuthedFunction } from '../../lib/functionAuth';
-import { isIrregularFrequency, toDateString, toDbPayFrequency } from '../../utils/paydayLogic';
+import { getNormalizedMonthly, isIrregularFrequency, toAppPayFrequency, toDateString, toDbPayFrequency } from '../../utils/paydayLogic';
 import {
     checkUsernameAvailable,
     getCachedAvailability,
@@ -395,6 +395,10 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
         monthly_income: '',
         pay_frequency: 'Monthly',
         next_payday: new Date(),
+        // Hourly-pay check-in (2026-07-21) — weekly/bi-weekly only.
+        pay_basis: 'fixed' as 'fixed' | 'hourly',
+        hourly_rate: '',
+        typical_hours: '20',
         current_balance: '',
         primary_goal: '',
         other_primary_goal: '',
@@ -1095,6 +1099,23 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
             const pay_frequency = toDbPayFrequency(formData.pay_frequency);
             const isIrregular = isIrregularFrequency(formData.pay_frequency);
 
+            // Hourly-pay check-in (2026-07-21): weekly/bi-weekly only. Same
+            // semantics as the Profile → Income "By the hour" toggle —
+            // income_amount is the per-cycle estimate (rate × usual hours),
+            // monthly_income is that normalized for the cadence.
+            const onboardingCadence = toAppPayFrequency(formData.pay_frequency);
+            const isHourlyOnboarding = !isIrregular
+                && (onboardingCadence === 'weekly' || onboardingCadence === 'biweekly')
+                && formData.pay_basis === 'hourly';
+            const hourlyRateValue = isHourlyOnboarding ? (parseFloat(formData.hourly_rate) || 0) : 0;
+            const hourlyTypicalHoursValue = isHourlyOnboarding ? (parseFloat(formData.typical_hours) || 0) : 0;
+            const hourlyIncomeAmount = isHourlyOnboarding
+                ? Math.round(hourlyRateValue * hourlyTypicalHoursValue * 100) / 100
+                : 0;
+            const mainMonthlyIncome = isHourlyOnboarding
+                ? getNormalizedMonthly(hourlyIncomeAmount, onboardingCadence)
+                : (parseFloat(formData.monthly_income) || 0);
+
             // Format next_payday Date → 'YYYY-MM-DD' for Postgres DATE column,
             // from the LOCAL calendar parts — toISOString() shifts a local-
             // midnight date to the previous day for every UTC+ timezone (UK
@@ -1188,7 +1209,11 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                 .update({
                     age: parseInt(formData.age) || null,
                     living_situation,
-                    monthly_income: parseFloat(formData.monthly_income) || 0,
+                    monthly_income: mainMonthlyIncome,
+                    // income_amount is a pre-existing legacy column (unlike
+                    // pay_basis/hourly_rate/typical_hours_per_week, which are
+                    // NOT part of this update — see the best-effort update below).
+                    ...(isHourlyOnboarding && { income_amount: hourlyIncomeAmount }),
                     pay_frequency,
                     next_payday,
                     pay_day: isIrregular
@@ -1220,12 +1245,47 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
 
             if (profileError) throw profileError;
 
+            // ── Hourly-pay columns — best-effort, SEPARATE from the main
+            // update above. pay_basis/hourly_rate/typical_hours_per_week may
+            // not exist yet on prod (staged migration 20260721120000); any
+            // failure here is swallowed so it can never fail onboarding —
+            // the main update already landed everything else.
+            let hourlyModeSaved = false;
+            if (isHourlyOnboarding) {
+                try {
+                    const { error: hourlyColsError } = await supabase
+                        .from('profiles')
+                        .update({
+                            pay_basis: 'hourly',
+                            hourly_rate: hourlyRateValue,
+                            typical_hours_per_week: hourlyTypicalHoursValue,
+                        })
+                        .eq('id', activeUser.id);
+                    hourlyModeSaved = !hourlyColsError;
+                    if (hourlyColsError && __DEV__) {
+                        console.warn('[onboarding] hourly-pay columns not available yet:', hourlyColsError.message);
+                    }
+                } catch (hourlyErr) {
+                    if (__DEV__) console.warn('[onboarding] hourly-pay columns update failed:', hourlyErr);
+                }
+            }
+
             // ── Payday notification ───────────────────────────────────────────
             // Only schedule for users with a real payday. Irregular users get
             // any previously-scheduled push cancelled (defensive — covers users
             // re-doing onboarding after switching to irregular).
             if (isIrregular) {
                 cancelPaydayMidnightNotification().catch(() => {});
+            } else if (isHourlyOnboarding && formData.next_payday instanceof Date) {
+                // Amount isn't known until the check-in — invite it instead of
+                // announcing a fixed figure. Only when hourly mode actually
+                // persisted: pre-migration the columns don't exist, the user
+                // is effectively fixed-pay, and a "log your hours" push would
+                // lead nowhere (review P2). Scheduling nothing is safe — the
+                // in-app payday check still fires on open.
+                if (hourlyModeSaved) {
+                    schedulePaydayCheckinNotification(formData.next_payday).catch(() => {});
+                }
             } else if (formData.next_payday instanceof Date && income > 0) {
                 schedulePaydayMidnightNotification(
                     formData.next_payday,
@@ -1439,7 +1499,12 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
 
         if (currentStep.type === 'custom_income') {
             const isIrregular = isIrregularFrequency(formData.pay_frequency);
-            const incomeOK = isIrregular || parseFloat(formData.monthly_income) > 0;
+            const cadence = toAppPayFrequency(formData.pay_frequency);
+            const isHourlyOnboarding = (cadence === 'weekly' || cadence === 'biweekly') && formData.pay_basis === 'hourly';
+            const incomeOK = isIrregular
+                || (isHourlyOnboarding
+                    ? (parseFloat(formData.hourly_rate) > 0 && parseFloat(formData.typical_hours) > 0)
+                    : parseFloat(formData.monthly_income) > 0);
             const paydayOK = isIrregular || formData.next_payday instanceof Date;
             return incomeOK && parseFloat(formData.current_balance) >= 0 && paydayOK;
         }
@@ -1795,7 +1860,9 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                     </View>
                 );
 
-            case 'custom_income':
+            case 'custom_income': {
+                const customIncomeCadence = toAppPayFrequency(formData.pay_frequency);
+                const isShortCycleOnboarding = customIncomeCadence === 'weekly' || customIncomeCadence === 'biweekly';
                 return (
                     <View style={{ gap: 32 }}>
                         <View>
@@ -1834,36 +1901,108 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                             </ScrollView>
                         </View>
 
-                        <View>
-                            <Text style={styles.fieldLabel}>
-                                {isIrregularFrequency(formData.pay_frequency)
-                                    ? 'Rough monthly estimate (optional)'
-                                    : 'Monthly Income'}
-                            </Text>
-                            <View style={styles.inputWrapper}>
-                                <Text style={styles.currencyPrefix}>{currencySymbol}</Text>
-                                <TextInput
-                                    style={styles.largeInput}
-                                    value={focusedIncomeField === 'monthly_income'
-                                        ? formData.monthly_income
-                                        : (formData.monthly_income ? formatWithCommas(formData.monthly_income) : '')}
-                                    onChangeText={(text) => updateField('monthly_income', cleanDecimalInput(text))}
-                                    placeholder={isIrregularFrequency(formData.pay_frequency) ? 'e.g. 1200 (or leave blank)' : '0'}
-                                    placeholderTextColor="#666"
-                                    inputMode="decimal"
-                                    keyboardType="decimal-pad"
-                                    returnKeyType="done"
-                                    inputAccessoryViewID="onboardingInput"
-                                    blurOnSubmit
-                                    onSubmitEditing={dismissKeyboard}
-                                    onFocus={() => {
-                                        setFocusedIncomeField('monthly_income');
-                                        scrollViewRef.current?.scrollTo({ y: 120, animated: true });
-                                    }}
-                                    onBlur={() => setFocusedIncomeField(null)}
-                                />
+                        {/* Paid by the hour? — weekly/bi-weekly only. Hourly earners
+                            get a 3-second payday check-in instead of an
+                            auto-credited fixed amount (same semantics as the
+                            Profile → Income "By the hour" toggle). */}
+                        {isShortCycleOnboarding && (
+                            <View>
+                                <Text style={styles.fieldLabel}>Paid by the hour?</Text>
+                                <View style={styles.segmentedControl}>
+                                    {(['fixed', 'hourly'] as const).map((basis) => (
+                                        <Pressable
+                                            key={basis}
+                                            style={({ pressed }) => [
+                                                styles.segmentButton,
+                                                formData.pay_basis === basis && styles.segmentButtonActive,
+                                                pressed && styles.pressed,
+                                            ]}
+                                            onPress={() => selectOption('pay_basis', basis)}
+                                        >
+                                            <Text style={[
+                                                styles.segmentText,
+                                                formData.pay_basis === basis && styles.segmentTextActive,
+                                            ]}>
+                                                {basis === 'hourly' ? 'By the hour' : 'Fixed amount'}
+                                            </Text>
+                                        </Pressable>
+                                    ))}
+                                </View>
                             </View>
-                        </View>
+                        )}
+
+                        {isShortCycleOnboarding && formData.pay_basis === 'hourly' ? (
+                            <>
+                                <View>
+                                    <Text style={styles.fieldLabel}>Hourly rate</Text>
+                                    <View style={styles.inputWrapper}>
+                                        <Text style={styles.currencyPrefix}>{currencySymbol}</Text>
+                                        <TextInput
+                                            style={styles.largeInput}
+                                            value={formData.hourly_rate}
+                                            onChangeText={(text) => updateField('hourly_rate', cleanDecimalInput(text))}
+                                            placeholder="0.00"
+                                            placeholderTextColor="#666"
+                                            inputMode="decimal"
+                                            keyboardType="decimal-pad"
+                                            returnKeyType="done"
+                                            inputAccessoryViewID="onboardingInput"
+                                            blurOnSubmit
+                                            onSubmitEditing={dismissKeyboard}
+                                            onFocus={() => scrollViewRef.current?.scrollTo({ y: 120, animated: true })}
+                                        />
+                                    </View>
+                                </View>
+                                <View>
+                                    <Text style={styles.fieldLabel}>Usual hours between paydays</Text>
+                                    <View style={styles.inputWrapper}>
+                                        <TextInput
+                                            style={styles.largeInput}
+                                            value={formData.typical_hours}
+                                            onChangeText={(text) => updateField('typical_hours', cleanDecimalInput(text))}
+                                            placeholder="20"
+                                            placeholderTextColor="#666"
+                                            keyboardType="decimal-pad"
+                                            returnKeyType="done"
+                                            inputAccessoryViewID="onboardingInput"
+                                            blurOnSubmit
+                                            onSubmitEditing={dismissKeyboard}
+                                        />
+                                    </View>
+                                </View>
+                            </>
+                        ) : (
+                            <View>
+                                <Text style={styles.fieldLabel}>
+                                    {isIrregularFrequency(formData.pay_frequency)
+                                        ? 'Rough monthly estimate (optional)'
+                                        : 'Monthly Income'}
+                                </Text>
+                                <View style={styles.inputWrapper}>
+                                    <Text style={styles.currencyPrefix}>{currencySymbol}</Text>
+                                    <TextInput
+                                        style={styles.largeInput}
+                                        value={focusedIncomeField === 'monthly_income'
+                                            ? formData.monthly_income
+                                            : (formData.monthly_income ? formatWithCommas(formData.monthly_income) : '')}
+                                        onChangeText={(text) => updateField('monthly_income', cleanDecimalInput(text))}
+                                        placeholder={isIrregularFrequency(formData.pay_frequency) ? 'e.g. 1200 (or leave blank)' : '0'}
+                                        placeholderTextColor="#666"
+                                        inputMode="decimal"
+                                        keyboardType="decimal-pad"
+                                        returnKeyType="done"
+                                        inputAccessoryViewID="onboardingInput"
+                                        blurOnSubmit
+                                        onSubmitEditing={dismissKeyboard}
+                                        onFocus={() => {
+                                            setFocusedIncomeField('monthly_income');
+                                            scrollViewRef.current?.scrollTo({ y: 120, animated: true });
+                                        }}
+                                        onBlur={() => setFocusedIncomeField(null)}
+                                    />
+                                </View>
+                            </View>
+                        )}
 
                         {/* Stretch Horizon — only when irregular AND no estimate */}
                         {isIrregularFrequency(formData.pay_frequency) && (parseFloat(formData.monthly_income) || 0) <= 0 && (
@@ -1988,6 +2127,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                         )}
                     </View>
                 );
+            }
 
             case 'smart_import_upsell':
                 return (

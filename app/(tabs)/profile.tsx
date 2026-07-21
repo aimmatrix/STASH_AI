@@ -73,7 +73,9 @@ import {
     type PayFrequency,
 } from '../../utils/paydayLogic';
 import { getSubscriptionStatus, resetProSyncState } from '../../lib/subscription';
-import { cancelPaydayMidnightNotification, cancelStreakReminder, schedulePaydayMidnightNotification, getNotificationStatus, requestPermissionsInteractively, registerPushToken } from '../../lib/notificationService';
+import { cancelPaydayMidnightNotification, cancelStreakReminder, schedulePaydayMidnightNotification, schedulePaydayCheckinNotification, getNotificationStatus, requestPermissionsInteractively, registerPushToken } from '../../lib/notificationService';
+import { fetchPaydayProfile } from '../../lib/hourlyCheckin';
+import { parseMoneyInput } from '../../lib/parseMoneyInput';
 import { getShakeEnabled, setShakeEnabled } from '../../lib/shakePrefs';
 import { shareInvite } from '../../lib/referral';
 import { ReferralStatusCard } from '../../components/referral/ReferralStatusCard';
@@ -250,6 +252,12 @@ export default function Profile() {
     const { jurisdiction: taxJurisdiction } = useRegionTax();
     const router = useRouter();
     const [incomeAmount, setIncomeAmount] = useState('');
+    // Hourly-pay check-in (2026-07-21): only meaningful for weekly/bi-weekly
+    // cadences. hourly_rate/typical_hours_per_week are pre-migration columns —
+    // fetchPaydayProfile tolerates their absence via its own 42703 fallback.
+    const [payBasis, setPayBasis] = useState<'fixed' | 'hourly'>('fixed');
+    const [hourlyRate, setHourlyRate] = useState('');
+    const [typicalHours, setTypicalHours] = useState('20');
     const [payFrequency, setPayFrequency] = useState<PayFrequency>('monthly');
     const [payDay, setPayDay] = useState(25); // Default: 25th
     // Weekly/bi-weekly users anchor on an actual next-payday DATE (the 7/14-day
@@ -390,6 +398,19 @@ export default function Profile() {
                 if (data.working_days_only !== null) setWorkingDaysOnly(data.working_days_only);
                 if (typeof (data as any).stretch_horizon_days === 'number') {
                     setStretchHorizonDays((data as any).stretch_horizon_days);
+                }
+            }
+
+            // Hourly-pay fields — separate fetch via fetchPaydayProfile, which
+            // already tolerates the pre-migration schema (42703 fallback to
+            // pay_basis 'fixed'/null rate/hours) so this never breaks the rest
+            // of the Income card if the migration hasn't landed yet.
+            const { profile: hourlyProfile } = await fetchPaydayProfile(user.id);
+            if (hourlyProfile) {
+                setPayBasis(hourlyProfile.pay_basis === 'hourly' ? 'hourly' : 'fixed');
+                if (hourlyProfile.hourly_rate != null) setHourlyRate(String(hourlyProfile.hourly_rate));
+                if (hourlyProfile.typical_hours_per_week != null) {
+                    setTypicalHours(String(hourlyProfile.typical_hours_per_week));
                 }
             }
 
@@ -628,12 +649,27 @@ export default function Profile() {
 
     const handleUpdateIncome = async () => {
         const isIrregular = isIrregularFrequency(payFrequency);
-        const rawAmount = parseFloat(incomeAmount) || 0;
+        // Hourly pay only applies to weekly/bi-weekly cadences.
+        const isHourly = isShortCycle && payBasis === 'hourly';
+        const hourlyRateValue = isHourly ? parseMoneyInput(hourlyRate) : NaN;
+        // parseMoneyInput, not parseFloat: comma-decimal locales (de/fr/…)
+        // type "37,5" — parseFloat would read 37 and a bare strip made it 375.
+        const typicalHoursValue = isHourly ? (parseMoneyInput(typicalHours) || 0) : 0;
+        const rawAmount = isHourly
+            ? (Number.isFinite(hourlyRateValue) && hourlyRateValue > 0 && typicalHoursValue > 0
+                ? Math.round(hourlyRateValue * typicalHoursValue * 100) / 100
+                : 0)
+            : (parseFloat(incomeAmount) || 0);
 
-        // Irregular users may leave the amount blank (it becomes a rough estimate
-        // when entered, or activates stretch mode when blank). Regular users
-        // still need a positive amount.
-        if (!isIrregular && rawAmount <= 0) {
+        if (isHourly) {
+            if (!Number.isFinite(hourlyRateValue) || hourlyRateValue <= 0 || typicalHoursValue <= 0) {
+                Alert.alert('Error', 'Please enter a valid hourly rate and usual hours');
+                return;
+            }
+        } else if (!isIrregular && rawAmount <= 0) {
+            // Irregular users may leave the amount blank (it becomes a rough estimate
+            // when entered, or activates stretch mode when blank). Regular users
+            // still need a positive amount.
             Alert.alert('Error', 'Please enter a valid income amount');
             return;
         }
@@ -672,9 +708,41 @@ export default function Profile() {
                 upsertPayload.working_days_only = workingDaysOnly;
             }
 
-            const { error } = await supabase
+            // Hourly-pay columns (pay_basis/hourly_rate/typical_hours_per_week)
+            // may not exist yet on prod (staged migration 20260721120000).
+            // Written as part of the SAME update — this is an active, explicit
+            // opt-in, so a failure should surface (unlike onboarding's silent
+            // swallow, which must never block the whole account save).
+            if (isHourly) {
+                upsertPayload.pay_basis = 'hourly';
+                upsertPayload.hourly_rate = hourlyRateValue;
+                upsertPayload.typical_hours_per_week = typicalHoursValue;
+            } else if (isShortCycle) {
+                // Explicitly switching a weekly/bi-weekly user back to fixed.
+                upsertPayload.pay_basis = 'fixed';
+            }
+
+            let { error } = await supabase
                 .from('profiles')
                 .upsert(upsertPayload, { onConflict: 'id' });
+
+            let hourlyColumnsUnavailable = false;
+            if (error) {
+                const missingOrForbidden = error.code === '42703' || error.code === '42501'
+                    || /column .* does not exist/i.test(error.message || '')
+                    || /permission denied/i.test(error.message || '');
+                if (missingOrForbidden && ('pay_basis' in upsertPayload)) {
+                    // Retry without the 3 hourly columns so legacy fields still save.
+                    const { pay_basis, hourly_rate, typical_hours_per_week, ...legacyPayload } = upsertPayload;
+                    const retry = await supabase.from('profiles').upsert(legacyPayload, { onConflict: 'id' });
+                    error = retry.error;
+                    hourlyColumnsUnavailable = !error;
+                } else {
+                    Alert.alert('Something went wrong', 'We couldn\'t save your income. Please try again.');
+                    setLoading(false);
+                    return;
+                }
+            }
 
             if (error) {
                 Alert.alert('Something went wrong', 'We couldn\'t save your income. Please try again.');
@@ -684,6 +752,17 @@ export default function Profile() {
 
             await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
 
+            // Keep the local amount in sync so the collapsed-card summary
+            // reflects the hourly estimate without needing a refetch.
+            if (isHourly) setIncomeAmount(String(rawAmount));
+
+            if (hourlyColumnsUnavailable) {
+                Alert.alert(
+                    'Saved with limits',
+                    "Hourly pay isn't available on your account yet — we saved your other income settings.",
+                );
+            }
+
             if (isIrregular) {
                 // Cancel any previously-scheduled payday push — there's no payday now.
                 cancelPaydayMidnightNotification().catch(() => {});
@@ -692,6 +771,14 @@ export default function Profile() {
                     rawAmount > 0
                         ? `Saved as ${formatMoney(rawAmount, currencyCode as CurrencyCode)}/month estimate\nLog actual income via Add Cash`
                         : `Saved — wallet stretches across ${stretchHorizonDays} days\nLog income via Add Cash when received`,
+                );
+            } else if (isHourly && !hourlyColumnsUnavailable) {
+                // Hourly-pay notification invites the check-in instead of
+                // announcing a fixed figure — the amount isn't known yet.
+                schedulePaydayCheckinNotification(nextPayday).catch(() => {});
+                Alert.alert(
+                    'Income Updated',
+                    `Saved as ${formatMoney(hourlyRateValue, currencyCode as CurrencyCode)}/hr · ${typicalHoursValue}h usual\nNext Payday: ${nextPayday.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })}`,
                 );
             } else {
                 // Schedule the OS-level midnight notification for the next payday.
@@ -1189,6 +1276,39 @@ export default function Profile() {
                         </View>
                     </View>
 
+                    {/* How are you paid? — weekly/bi-weekly only. Hourly-paid
+                        earners get a 3-second payday check-in sheet instead of
+                        an auto-credited fixed amount. */}
+                    {isShortCycle && (
+                        <View style={styles.inputGroup}>
+                            <Text style={styles.label}>How are you paid?</Text>
+                            <View style={styles.frequencyRow}>
+                                <Pressable
+                                    style={[styles.frequencyBtn, payBasis === 'fixed' && styles.frequencyBtnActive]}
+                                    onPress={() => setPayBasis('fixed')}
+                                    accessible={true}
+                                    accessibilityRole="button"
+                                    accessibilityLabel="Fixed amount each payday"
+                                >
+                                    <Text style={[styles.frequencyBtnText, payBasis === 'fixed' && styles.frequencyBtnTextActive]}>
+                                        Fixed amount
+                                    </Text>
+                                </Pressable>
+                                <Pressable
+                                    style={[styles.frequencyBtn, payBasis === 'hourly' && styles.frequencyBtnActive]}
+                                    onPress={() => setPayBasis('hourly')}
+                                    accessible={true}
+                                    accessibilityRole="button"
+                                    accessibilityLabel="Paid by the hour"
+                                >
+                                    <Text style={[styles.frequencyBtnText, payBasis === 'hourly' && styles.frequencyBtnTextActive]}>
+                                        By the hour
+                                    </Text>
+                                </Pressable>
+                            </View>
+                        </View>
+                    )}
+
                     {/* Irregular earners log money as it lands — one tap from
                         the place they already come to manage income. Opens the
                         same Add Cash sheet as Found Money & Gifts. */}
@@ -1210,29 +1330,69 @@ export default function Profile() {
 
                     {/* Amount + Pay day side by side (pay day hidden for irregular) */}
                     <View style={profileStyles.incomeFieldRow}>
-                        <View style={{ flex: 1 }}>
-                            <Text style={styles.label} numberOfLines={1}>
-                                {isIrregularFrequency(payFrequency)
-                                    ? 'Monthly estimate'
-                                    : `Amount per ${payFrequency === 'biweekly' ? 'Pay Period' : payFrequency === 'weekly' ? 'Week' : 'Month'}`}
-                            </Text>
-                            <View style={styles.inputWithPrefix}>
-                                <Text style={styles.prefix}>{currencySymbol}</Text>
-                                <TextInput
-                                    style={[styles.input, styles.inputWithPrefixField]}
-                                    placeholder={isIrregularFrequency(payFrequency) ? 'optional' : '0.00'}
-                                    placeholderTextColor="#666666"
-                                    value={incomeAmount}
-                                    onChangeText={setIncomeAmount}
-                                    keyboardType="decimal-pad"
-                                    returnKeyType="done"
-                                    onSubmitEditing={() => Keyboard.dismiss()}
-                                    inputAccessoryViewID={Platform.OS === 'ios' ? inputAccessoryViewID : undefined}
-                                    accessible={true}
-                                    accessibilityLabel="Enter income amount"
-                                />
+                        {isShortCycle && payBasis === 'hourly' ? (
+                            <>
+                                <View style={{ flex: 1 }}>
+                                    <Text style={styles.label} numberOfLines={1}>Hourly rate</Text>
+                                    <View style={styles.inputWithPrefix}>
+                                        <Text style={styles.prefix}>{currencySymbol}</Text>
+                                        <TextInput
+                                            style={[styles.input, styles.inputWithPrefixField]}
+                                            placeholder="0.00"
+                                            placeholderTextColor="#666666"
+                                            value={hourlyRate}
+                                            onChangeText={setHourlyRate}
+                                            keyboardType="decimal-pad"
+                                            returnKeyType="done"
+                                            onSubmitEditing={() => Keyboard.dismiss()}
+                                            inputAccessoryViewID={Platform.OS === 'ios' ? inputAccessoryViewID : undefined}
+                                            accessible={true}
+                                            accessibilityLabel="Enter your hourly rate"
+                                        />
+                                    </View>
+                                </View>
+                                <View style={{ flex: 1 }}>
+                                    <Text style={styles.label} numberOfLines={1}>Usual hours between paydays</Text>
+                                    <TextInput
+                                        style={styles.input}
+                                        placeholder="20"
+                                        placeholderTextColor="#666666"
+                                        value={typicalHours}
+                                        onChangeText={(t) => setTypicalHours(t.replace(/[^0-9.,]/g, ''))}
+                                        keyboardType="decimal-pad"
+                                        returnKeyType="done"
+                                        onSubmitEditing={() => Keyboard.dismiss()}
+                                        inputAccessoryViewID={Platform.OS === 'ios' ? inputAccessoryViewID : undefined}
+                                        accessible={true}
+                                        accessibilityLabel="Enter your usual hours between paydays"
+                                    />
+                                </View>
+                            </>
+                        ) : (
+                            <View style={{ flex: 1 }}>
+                                <Text style={styles.label} numberOfLines={1}>
+                                    {isIrregularFrequency(payFrequency)
+                                        ? 'Monthly estimate'
+                                        : `Amount per ${payFrequency === 'biweekly' ? 'Pay Period' : payFrequency === 'weekly' ? 'Week' : 'Month'}`}
+                                </Text>
+                                <View style={styles.inputWithPrefix}>
+                                    <Text style={styles.prefix}>{currencySymbol}</Text>
+                                    <TextInput
+                                        style={[styles.input, styles.inputWithPrefixField]}
+                                        placeholder={isIrregularFrequency(payFrequency) ? 'optional' : '0.00'}
+                                        placeholderTextColor="#666666"
+                                        value={incomeAmount}
+                                        onChangeText={setIncomeAmount}
+                                        keyboardType="decimal-pad"
+                                        returnKeyType="done"
+                                        onSubmitEditing={() => Keyboard.dismiss()}
+                                        inputAccessoryViewID={Platform.OS === 'ios' ? inputAccessoryViewID : undefined}
+                                        accessible={true}
+                                        accessibilityLabel="Enter income amount"
+                                    />
+                                </View>
                             </View>
-                        </View>
+                        )}
                         {!isIrregularFrequency(payFrequency) && !isShortCycle && (
                             <View style={{ flex: 1 }}>
                                 <Text style={styles.label}>Pay Day</Text>
