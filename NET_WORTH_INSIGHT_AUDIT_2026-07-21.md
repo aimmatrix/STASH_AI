@@ -112,3 +112,36 @@ The implementation should derive factual insights from existing data:
 - card utilization and the amount needed to move below a threshold;
 - cash concentration when one account dominates the linked total;
 - history-building, incomplete-coverage, stale-sync, and FX disclosures.
+
+## Post-implementation re-audit
+
+Health score after the overhaul:
+
+- Accessibility: 3/4
+- Performance: 3/4
+- Theming: 3/4
+- Responsive design: 3/4
+- Anti-patterns: 4/4
+- Total: 16/20 — Good
+
+The blocking trust issues are addressed in code: loans are liabilities, unknown
+types are excluded and disclosed, empty coverage is unavailable rather than
+£0, and every user-facing claim now says linked net worth. The hub uses its
+canonical cached hook, explains selected-period movement, exposes a single
+prioritized action, renders currency-correct SVG history, and supplies explicit
+assistive-technology labels and values.
+
+Remaining risks:
+
+1. The edge-function revision must be deployed before the new coverage and
+   comparison fields appear in production. The client remains compatible with
+   the older response while deployment is pending.
+2. Historical multi-currency values still use the current FX table. The UI does
+   not describe them as exact historical exchange-rate valuations.
+3. The dashboard retains its specialized tile-fetch cache while the hub uses the
+   canonical hook; the response type and empty-state rules are now shared, but
+   the two cache lifecycles remain separate.
+4. Full-project TypeScript validation is blocked by existing
+   `PressableStateCallbackType.hovered` errors in unrelated shared components.
+5. The Expo web export passes, but an authenticated native-device pass with
+   VoiceOver and TalkBack is still required for experiential verification.
