@@ -5,7 +5,7 @@
  */
 
 import React from 'react';
-import { fireEvent, render, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 
 const mockOnFlagPress = jest.fn();
 
@@ -137,7 +137,11 @@ describe('SolonFlagsCard Discuss vs dismiss', () => {
             expect(screen.getByLabelText('Dismiss Solon flag')).toBeTruthy();
         });
 
-        fireEvent.press(screen.getByLabelText('Dismiss Solon flag'));
+        await act(async () => {
+            fireEvent.press(screen.getByLabelText('Dismiss Solon flag'));
+            await Promise.resolve();
+            await Promise.resolve();
+        });
 
         await waitFor(() => {
             expect(mockFlagUpdate).toHaveBeenCalledWith(
