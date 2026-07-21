@@ -3,7 +3,7 @@ import BottomSheet from '@gorhom/bottom-sheet';
 import { useFocusEffect } from '@react-navigation/native';
 import * as Haptics from 'expo-haptics';
 import * as WebBrowser from 'expo-web-browser';
-import { ChevronLeft, Menu, Phone, Plus, Send, Target, X } from 'lucide-react-native';
+import { ChevronLeft, Lock, MapPin, Menu, Phone, Plus, Send, Target, X } from 'lucide-react-native';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -39,6 +39,9 @@ import { isCountableSpend, isForeignLinkedTxn } from '../../lib/transactionFilte
 import { fetchGoalsForAiContext } from '../../lib/aiGoalsFetch';
 import { deriveLiquidCash, deriveSafeToSpend } from '../../lib/safeToSpend';
 import { buildCategorySpendingHistory, type CategorySpendingHistory } from '../../lib/categorySpendingHistory';
+import { computeMerchantAverages, type MerchantAverage } from '../../lib/merchantAverages';
+import { getNearbyCoords, type NearbyCoords } from '../../lib/locationService';
+import { PlacesCard } from '../../components/PlacesCard';
 import { manualWalletFromProfile } from '../../lib/wallet';
 import { currencyMinorUnitFactor } from '../../constants/Currencies';
 import { maybeSweepRoundup } from '../../lib/roundupSweep';
@@ -62,6 +65,10 @@ const FREE_ATLAS_LIMIT = 5;
 // shared nudge key then ensures the warm paywall is seen at most once, ever.
 const SOFT_PAYWALL_ATLAS_THRESHOLD = 3;
 const ATLAS_ANSWER_COUNT_KEY = '@stashai:atlas_answer_count_v1';
+// Atlas Nearby — device-persisted toggle (not per-user: a boolean UI
+// preference, not user data, so surviving a sign-out into another account on
+// the same device is an acceptable trade-off here).
+const ATLAS_NEARBY_ENABLED_KEY = 'atlasNearbyEnabled';
 // B3 — shared colors for the failed-send retry bubble (no shared error-color
 // constants exist elsewhere in the app to reuse).
 const ERROR_BORDER = '#EF4444';
@@ -461,6 +468,9 @@ interface FinancialContext {
     // months", "where am I overspending") with real numbers. Built by
     // lib/categorySpendingHistory.ts. null until the context load completes.
     categorySpendingHistory: CategorySpendingHistory | null;
+    // Atlas Nearby — per-merchant visit/spend rollup, built from the same
+    // 3-month fetch as categorySpendingHistory. See lib/merchantAverages.ts.
+    merchantAverages: MerchantAverage[];
 }
 
 /**
@@ -522,6 +532,24 @@ export default function Chat() {
     // null = not yet resolved; false = free user; true = Pro.
     // The hard-block banner must NOT render until this is resolved (not null).
     const [isPro, setIsPro] = useState<boolean | null>(null);
+    // Atlas Nearby — device-persisted toggle (atlas persona only, Pro-gated).
+    // lastNearbyCoordsRef caches the most recent fix for the rest of THIS
+    // session so re-sends don't re-prompt/re-fetch GPS on every message.
+    const [nearbyEnabled, setNearbyEnabled] = useState(false);
+    const [nearbyRequesting, setNearbyRequesting] = useState(false);
+    const lastNearbyCoordsRef = useRef<NearbyCoords | null>(null);
+
+    // Load the persisted Atlas Nearby toggle once on mount (atlas persona only).
+    useEffect(() => {
+        if (persona !== 'atlas') return;
+        (async () => {
+            try {
+                const saved = await AsyncStorage.getItem(ATLAS_NEARBY_ENABLED_KEY);
+                if (saved === 'true') setNearbyEnabled(true);
+            } catch { /* non-fatal — default off */ }
+        })();
+    }, [persona]);
+
     // Affordability engine — keyed by assistant message id so async product
     // discovery can settle independently without re-rendering the whole list.
     const [affordabilityById, setAffordabilityById] = useState<Record<string, {
@@ -1068,7 +1096,7 @@ export default function Chat() {
                     const historyStart = new Date(now.getFullYear(), now.getMonth() - 2, 1);
                     const { data: historyTx } = await supabase
                         .from('transactions')
-                        .select('amount, category, created_at')
+                        .select('amount, category, created_at, merchant')
                         .eq('user_id', user.id)
                         .lt('amount', 0)
                         .gte('created_at', historyStart.toISOString());
@@ -1077,6 +1105,12 @@ export default function Chat() {
                         now,
                         3,
                         profile?.currency_code ?? 'USD',
+                    );
+                    // Atlas Nearby — repeat-merchant grounding, built from the SAME
+                    // 3-month fetch above (see lib/merchantAverages.ts).
+                    const merchantAverages = computeMerchantAverages(
+                        (historyTx ?? []) as Array<{ amount: number; category: string | null; created_at: string; merchant: string | null }>,
+                        { now },
                     );
 
                     setContext({
@@ -1131,6 +1165,7 @@ export default function Chat() {
                         cashAccounts: cashAccountsForAtlas,
                         debitCards: debitCardsForAtlas,
                         categorySpendingHistory,
+                        merchantAverages,
                     });
                 } catch (error) {
                     if (__DEV__) console.error('Error fetching context:', error);
@@ -1686,6 +1721,18 @@ export default function Chat() {
                 history = history.slice(1);
             }
 
+            // Atlas Nearby — fetch a fresh fix for this turn; fall back to the
+            // last-known-this-session coords if the fresh fetch fails (e.g.
+            // a transient GPS hiccup shouldn't silently drop the feature for
+            // the rest of the conversation once the user has already granted
+            // permission once this session).
+            let nearbyForSend: NearbyCoords | null = null;
+            if (nearbyEnabled && persona === 'atlas') {
+                nearbyForSend = await getNearbyCoords();
+                if (!nearbyForSend) nearbyForSend = lastNearbyCoordsRef.current;
+                else lastNearbyCoordsRef.current = nearbyForSend;
+            }
+
             const atlasTimeoutPromise = new Promise<never>((_, reject) =>
                 setTimeout(() => reject(new Error('ATLAS_TIMEOUT')), 30000)
             );
@@ -1734,9 +1781,11 @@ export default function Chat() {
                         cash_accounts: context!.cashAccounts,
                         debit_cards: context!.debitCards,
                         category_spending_history: context!.categorySpendingHistory,
+                        merchant_averages: context!.merchantAverages,
                     },
                     userMessage,
                     persona,
+                    { nearby: nearbyForSend },
                 ),
                 atlasTimeoutPromise,
             ]);
@@ -2096,6 +2145,39 @@ export default function Chat() {
         setInputText(text);
     }, []);
 
+    // Atlas Nearby toggle — free users hit the paywall; Pro users get the
+    // permission request (and a clear denial path) right when they tap the
+    // pin, NOT discovered later at send time.
+    const handleNearbyTogglePress = useCallback(async () => {
+        if (isPro !== true) {
+            setPaywallTrigger('nearby_recommendations');
+            setPaywallVisible(true);
+            return;
+        }
+        if (nearbyEnabled) {
+            setNearbyEnabled(false);
+            try { await AsyncStorage.setItem(ATLAS_NEARBY_ENABLED_KEY, 'false'); } catch { /* non-fatal */ }
+            return;
+        }
+        if (nearbyRequesting) return;
+        setNearbyRequesting(true);
+        try {
+            const coords = await getNearbyCoords();
+            if (!coords) {
+                Alert.alert(
+                    translateUiString('Location access needed'),
+                    translateUiString('Turn on location for Stash in Settings to get nearby recommendations from Atlas.'),
+                );
+                return;
+            }
+            lastNearbyCoordsRef.current = coords;
+            setNearbyEnabled(true);
+            try { await AsyncStorage.setItem(ATLAS_NEARBY_ENABLED_KEY, 'true'); } catch { /* non-fatal */ }
+        } finally {
+            setNearbyRequesting(false);
+        }
+    }, [isPro, nearbyEnabled, nearbyRequesting]);
+
     const renderMessage = ({ item }: { item: Message }) => {
         const isUser = item.role === 'user';
 
@@ -2291,6 +2373,13 @@ export default function Chat() {
                             />
                         </View>
                     </View>
+                )}
+
+                {/* Atlas Nearby — renders EXCLUSIVELY from places_data, never
+                    from text_reply. Sits below the text bubble, same as every
+                    other card type above. */}
+                {parsed?.places_data && Array.isArray(parsed.places_data.venues) && parsed.places_data.venues.length > 0 && (
+                    <PlacesCard data={parsed.places_data} currencySymbol={context?.currencySymbol ?? '£'} />
                 )}
 
                 {/* Inline planner action card */}
@@ -2568,6 +2657,40 @@ export default function Chat() {
 
             {/* Input */}
             <View style={[styles.inputContainer, { paddingBottom: Math.max(insets.bottom, 10) + 16 }]}>
+                {/* Atlas Nearby toggle — atlas persona only. Pro users toggle
+                    live-location on/off; free users see a locked pin that opens
+                    the paywall. Never shown for solon/voice. */}
+                {persona === 'atlas' && (
+                    <Pressable
+                        style={[
+                            styles.nearbyToggle,
+                            nearbyEnabled && styles.nearbyToggleActive,
+                        ]}
+                        onPress={handleNearbyTogglePress}
+                        disabled={nearbyRequesting}
+                        accessibilityRole="button"
+                        accessibilityLabel={translateUiString(
+                            isPro === true
+                                ? (nearbyEnabled ? 'Turn off nearby recommendations' : 'Turn on nearby recommendations')
+                                : 'Nearby recommendations — Pro feature',
+                        )}
+                    >
+                        {nearbyRequesting ? (
+                            <ActivityIndicator size="small" color="#6B7280" />
+                        ) : (
+                            <MapPin
+                                size={20}
+                                color={nearbyEnabled ? '#10B981' : '#6B7280'}
+                                strokeWidth={2}
+                            />
+                        )}
+                        {isPro !== true && !nearbyRequesting && (
+                            <View style={styles.nearbyLockBadge}>
+                                <Lock size={9} color="#0B0F14" strokeWidth={3} />
+                            </View>
+                        )}
+                    </Pressable>
+                )}
                 <TextInput
                     style={[styles.input, (isPro === false && atlasRemaining === 0) && styles.inputLocked]}
                     placeholder={translateUiString(isPro === false && atlasRemaining === 0 ? "Upgrade to Pro to keep chatting →" : "Ask Atlas...")}
@@ -3006,6 +3129,32 @@ const styles = StyleSheet.create({
         justifyContent: 'center',
         flexShrink: 0,
         overflow: 'visible',
+    },
+    nearbyToggle: {
+        width: 48,
+        height: 48,
+        borderRadius: 24,
+        backgroundColor: '#111827',
+        borderWidth: 1,
+        borderColor: '#333333',
+        alignItems: 'center',
+        justifyContent: 'center',
+        flexShrink: 0,
+    },
+    nearbyToggleActive: {
+        backgroundColor: '#132A22',
+        borderColor: '#10B981',
+    },
+    nearbyLockBadge: {
+        position: 'absolute',
+        bottom: 4,
+        right: 4,
+        width: 14,
+        height: 14,
+        borderRadius: 7,
+        backgroundColor: '#F59E0B',
+        alignItems: 'center',
+        justifyContent: 'center',
     },
     sendButton: {
         width: 48,
