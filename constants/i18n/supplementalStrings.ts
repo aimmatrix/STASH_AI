@@ -9,6 +9,17 @@ import type { LanguageCode } from './languages';
 
 export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<string, string>>> = {
   "ar": {
+    // Atlas Nearby
+    "Nearby picks": "أماكن قريبة",
+    "Price unavailable": "السعر غير متاح",
+    "{price} typical": "{price} عادةً",
+    "Prices via Google · typical ranges, not guaranteed": "الأسعار عبر Google · نطاقات نموذجية، غير مضمونة",
+    "Under {price}": "أقل من {price}",
+    "Location access needed": "الوصول إلى الموقع مطلوب",
+    "Turn on location for Stash in Settings to get nearby recommendations from Atlas.": "فعّل الموقع لتطبيق Stash من الإعدادات للحصول على توصيات قريبة من Atlas.",
+    "Turn on nearby recommendations": "تفعيل التوصيات القريبة",
+    "Turn off nearby recommendations": "إيقاف التوصيات القريبة",
+    "Nearby recommendations — Pro feature": "توصيات قريبة — ميزة Pro",
     // Money Profile ring explainer sheet (lib/moneyMetricInsight.ts)
     "1 goal": "هدف واحد",
     "Active goals": "الأهداف النشطة",
@@ -1631,6 +1642,17 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Decline invite": "رفض الدعوة",
   },
   "de": {
+    // Atlas Nearby
+    "Nearby picks": "In der Nähe",
+    "Price unavailable": "Preis nicht verfügbar",
+    "{price} typical": "{price} üblich",
+    "Prices via Google · typical ranges, not guaranteed": "Preise über Google · typische Bereiche, nicht garantiert",
+    "Under {price}": "Unter {price}",
+    "Location access needed": "Standortzugriff erforderlich",
+    "Turn on location for Stash in Settings to get nearby recommendations from Atlas.": "Aktiviere den Standort für Stash in den Einstellungen, um Empfehlungen in der Nähe von Atlas zu erhalten.",
+    "Turn on nearby recommendations": "Empfehlungen in der Nähe einschalten",
+    "Turn off nearby recommendations": "Empfehlungen in der Nähe ausschalten",
+    "Nearby recommendations — Pro feature": "Empfehlungen in der Nähe — Pro-Funktion",
     // Money Profile ring explainer sheet (lib/moneyMetricInsight.ts)
     "1 goal": "1 Ziel",
     "Active goals": "Aktive Ziele",
@@ -3258,6 +3280,17 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Decline invite": "Einladung ablehnen",
   },
   "fr": {
+    // Atlas Nearby
+    "Nearby picks": "À proximité",
+    "Price unavailable": "Prix non disponible",
+    "{price} typical": "{price} en général",
+    "Prices via Google · typical ranges, not guaranteed": "Prix via Google · fourchettes habituelles, non garanties",
+    "Under {price}": "Moins de {price}",
+    "Location access needed": "Accès à la position requis",
+    "Turn on location for Stash in Settings to get nearby recommendations from Atlas.": "Active la localisation pour Stash dans Réglages pour obtenir des recommandations à proximité de la part d'Atlas.",
+    "Turn on nearby recommendations": "Activer les recommandations à proximité",
+    "Turn off nearby recommendations": "Désactiver les recommandations à proximité",
+    "Nearby recommendations — Pro feature": "Recommandations à proximité — fonctionnalité Pro",
     // Money Profile ring explainer sheet (lib/moneyMetricInsight.ts)
     "1 goal": "1 objectif",
     "Active goals": "Objectifs actifs",
@@ -4886,6 +4919,17 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Decline invite": "Refuser l'invitation",
   },
   "es": {
+    // Atlas Nearby
+    "Nearby picks": "Cerca de ti",
+    "Price unavailable": "Precio no disponible",
+    "{price} typical": "{price} habitual",
+    "Prices via Google · typical ranges, not guaranteed": "Precios vía Google · rangos habituales, no garantizados",
+    "Under {price}": "Menos de {price}",
+    "Location access needed": "Se necesita acceso a la ubicación",
+    "Turn on location for Stash in Settings to get nearby recommendations from Atlas.": "Activa la ubicación para Stash en Ajustes para obtener recomendaciones cercanas de Atlas.",
+    "Turn on nearby recommendations": "Activar recomendaciones cercanas",
+    "Turn off nearby recommendations": "Desactivar recomendaciones cercanas",
+    "Nearby recommendations — Pro feature": "Recomendaciones cercanas — función Pro",
     // Money Profile ring explainer sheet (lib/moneyMetricInsight.ts)
     "1 goal": "1 meta",
     "Active goals": "Metas activas",
@@ -6514,6 +6558,17 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Decline invite": "Rechazar invitación",
   },
   "it": {
+    // Atlas Nearby
+    "Nearby picks": "Nelle vicinanze",
+    "Price unavailable": "Prezzo non disponibile",
+    "{price} typical": "{price} tipico",
+    "Prices via Google · typical ranges, not guaranteed": "Prezzi tramite Google · intervalli tipici, non garantiti",
+    "Under {price}": "Sotto {price}",
+    "Location access needed": "È necessario l'accesso alla posizione",
+    "Turn on location for Stash in Settings to get nearby recommendations from Atlas.": "Attiva la posizione per Stash nelle Impostazioni per ricevere consigli nelle vicinanze da Atlas.",
+    "Turn on nearby recommendations": "Attiva i consigli nelle vicinanze",
+    "Turn off nearby recommendations": "Disattiva i consigli nelle vicinanze",
+    "Nearby recommendations — Pro feature": "Consigli nelle vicinanze — funzione Pro",
     // Money Profile ring explainer sheet (lib/moneyMetricInsight.ts)
     "1 goal": "1 obiettivo",
     "Active goals": "Obiettivi attivi",
@@ -8141,6 +8196,17 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Decline invite": "Rifiuta invito",
   },
   "nl": {
+    // Atlas Nearby
+    "Nearby picks": "In de buurt",
+    "Price unavailable": "Prijs niet beschikbaar",
+    "{price} typical": "{price} gebruikelijk",
+    "Prices via Google · typical ranges, not guaranteed": "Prijzen via Google · gebruikelijke bandbreedtes, niet gegarandeerd",
+    "Under {price}": "Onder {price}",
+    "Location access needed": "Locatietoegang nodig",
+    "Turn on location for Stash in Settings to get nearby recommendations from Atlas.": "Zet locatie aan voor Stash in Instellingen om aanbevelingen in de buurt van Atlas te krijgen.",
+    "Turn on nearby recommendations": "Aanbevelingen in de buurt inschakelen",
+    "Turn off nearby recommendations": "Aanbevelingen in de buurt uitschakelen",
+    "Nearby recommendations — Pro feature": "Aanbevelingen in de buurt — Pro-functie",
     // Money Profile ring explainer sheet (lib/moneyMetricInsight.ts)
     "1 goal": "1 doel",
     "Active goals": "Actieve doelen",
@@ -9769,6 +9835,17 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Decline invite": "Uitnodiging weigeren",
   },
   "tr": {
+    // Atlas Nearby
+    "Nearby picks": "Yakındakiler",
+    "Price unavailable": "Fiyat mevcut değil",
+    "{price} typical": "{price} tipik",
+    "Prices via Google · typical ranges, not guaranteed": "Fiyatlar Google üzerinden · tipik aralıklar, garanti edilmez",
+    "Under {price}": "{price} altı",
+    "Location access needed": "Konum erişimi gerekli",
+    "Turn on location for Stash in Settings to get nearby recommendations from Atlas.": "Atlas'tan yakındaki önerileri almak için Ayarlar'dan Stash için konumu aç.",
+    "Turn on nearby recommendations": "Yakındaki önerileri aç",
+    "Turn off nearby recommendations": "Yakındaki önerileri kapat",
+    "Nearby recommendations — Pro feature": "Yakındaki öneriler — Pro özelliği",
     // Money Profile ring explainer sheet (lib/moneyMetricInsight.ts)
     "1 goal": "1 hedefte",
     "{n} goals": "{n} hedefte",
