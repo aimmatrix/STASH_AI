@@ -845,6 +845,7 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "You don't have any friends yet. Add some from the Friends tab.": "ليس لديك أي أصدقاء بعد. أضف بعضهم من علامة تبويب الأصدقاء.",
     "you owe": "أنت مدين بـ",
     "You're in! 🎉": "أنت مشترك! 🎉",
+    "You're in!": "أنت مشترك!",
     "You're On the List!": "أنت على القائمة!",
     "You're working with {amount}/month.": "لديك {amount}/شهر للعمل به.",
     "You've joined": "لقد انضممت إلى",
@@ -1622,6 +1623,12 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Custom round-up amount": "مبلغ تقريب مخصص",
     "Round each expense up to the nearest multiple you choose.": "قرّب كل مصروف إلى أقرب مضاعف تختاره.",
     "Set": "تعيين",
+    // Goal Invite Card (components/GoalInviteCard.tsx)
+    "A friend": "صديق",
+    "Target": "الهدف",
+    "invited you to join": "دعاك للانضمام",
+    "Accept invite": "قبول الدعوة",
+    "Decline invite": "رفض الدعوة",
   },
   "de": {
     // Money Profile ring explainer sheet (lib/moneyMetricInsight.ts)
@@ -2454,6 +2461,7 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "You don't have any friends yet. Add some from the Friends tab.": "Du hast noch keine Freunde. Füge welche über den Tab „Freunde“ hinzu.",
     "you owe": "du schuldest",
     "You're in! 🎉": "Du bist dabei! 🎉",
+    "You're in!": "Du bist dabei!",
     "You're On the List!": "Du stehst auf der Liste!",
     "You're working with {amount}/month.": "Du hast {amount}/Monat zur Verfügung.",
     "You've joined": "Du bist beigetreten:",
@@ -3242,6 +3250,12 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Custom round-up amount": "Individueller Rundungsbetrag",
     "Round each expense up to the nearest multiple you choose.": "Rundet jede Ausgabe auf das von dir gewählte Vielfache auf.",
     "Set": "Festlegen",
+    // Goal Invite Card (components/GoalInviteCard.tsx)
+    "A friend": "Ein Freund",
+    "Target": "Ziel",
+    "invited you to join": "hat dich eingeladen beizutreten",
+    "Accept invite": "Einladung annehmen",
+    "Decline invite": "Einladung ablehnen",
   },
   "fr": {
     // Money Profile ring explainer sheet (lib/moneyMetricInsight.ts)
@@ -4072,6 +4086,7 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "You don't have any friends yet. Add some from the Friends tab.": "Vous n'avez pas encore d'amis. Ajoutez-en depuis l'onglet Amis.",
     "you owe": "tu dois",
     "You're in! 🎉": "C'est validé ! 🎉",
+    "You're in!": "C'est validé !",
     "You're On the List!": "Vous êtes sur la liste !",
     "You're working with {amount}/month.": "Tu disposes de {amount}/mois.",
     "You've joined": "Vous avez rejoint",
@@ -4863,6 +4878,12 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Custom round-up amount": "Montant d'arrondi personnalisé",
     "Round each expense up to the nearest multiple you choose.": "Arrondit chaque dépense au multiple de votre choix.",
     "Set": "Définir",
+    // Goal Invite Card (components/GoalInviteCard.tsx)
+    "A friend": "Un ami",
+    "Target": "Objectif",
+    "invited you to join": "vous a invité à participer",
+    "Accept invite": "Accepter l'invitation",
+    "Decline invite": "Refuser l'invitation",
   },
   "es": {
     // Money Profile ring explainer sheet (lib/moneyMetricInsight.ts)
@@ -5699,6 +5720,7 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "You don't have any friends yet. Add some from the Friends tab.": "Aún no tienes amigos. Añade algunos desde la pestaña Amigos.",
     "you owe": "debes",
     "You're in! 🎉": "¡Ya estás dentro! 🎉",
+    "You're in!": "¡Ya estás dentro!",
     "You're On the List!": "¡Estás en la lista!",
     "You're working with {amount}/month.": "Cuentas con {amount}/mes.",
     "You've joined": "Te has unido a",
@@ -6484,6 +6506,12 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Custom round-up amount": "Importe de redondeo personalizado",
     "Round each expense up to the nearest multiple you choose.": "Redondea cada gasto al múltiplo que elijas.",
     "Set": "Establecer",
+    // Goal Invite Card (components/GoalInviteCard.tsx)
+    "A friend": "Un amigo",
+    "Target": "Objetivo",
+    "invited you to join": "te invitó a unirte",
+    "Accept invite": "Aceptar invitación",
+    "Decline invite": "Rechazar invitación",
   },
   "it": {
     // Money Profile ring explainer sheet (lib/moneyMetricInsight.ts)
@@ -7309,6 +7337,7 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "You don't have any friends yet. Add some from the Friends tab.": "Non hai ancora amici. Aggiungine qualcuno dalla scheda Amici.",
     "you owe": "devi",
     "You're in! 🎉": "Ci sei! 🎉",
+    "You're in!": "Ci sei!",
     "You're On the List!": "Sei nella lista!",
     "You're working with {amount}/month.": "Hai a disposizione {amount}/mese.",
     "You've joined": "Ti sei unito a",
@@ -8104,6 +8133,12 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Custom round-up amount": "Importo di arrotondamento personalizzato",
     "Round each expense up to the nearest multiple you choose.": "Arrotonda ogni spesa al multiplo che scegli.",
     "Set": "Imposta",
+    // Goal Invite Card (components/GoalInviteCard.tsx)
+    "A friend": "Un amico",
+    "Target": "Obiettivo",
+    "invited you to join": "ti ha invitato a unirti",
+    "Accept invite": "Accetta invito",
+    "Decline invite": "Rifiuta invito",
   },
   "nl": {
     // Money Profile ring explainer sheet (lib/moneyMetricInsight.ts)
@@ -8934,6 +8969,7 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "You don't have any friends yet. Add some from the Friends tab.": "Je hebt nog geen vrienden. Voeg ze toe via het tabblad Vrienden.",
     "you owe": "je bent verschuldigd",
     "You're in! 🎉": "Je doet mee! 🎉",
+    "You're in!": "Je doet mee!",
     "You're On the List!": "Je staat op de lijst!",
     "You're working with {amount}/month.": "Je hebt {amount}/maand te besteden.",
     "You've joined": "Je bent toegetreden tot",
@@ -9725,6 +9761,12 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Custom round-up amount": "Aangepast afrondingsbedrag",
     "Round each expense up to the nearest multiple you choose.": "Rondt elke uitgave af naar het veelvoud dat jij kiest.",
     "Set": "Instellen",
+    // Goal Invite Card (components/GoalInviteCard.tsx)
+    "A friend": "Een vriend",
+    "Target": "Doel",
+    "invited you to join": "heeft je uitgenodigd om mee te doen",
+    "Accept invite": "Uitnodiging accepteren",
+    "Decline invite": "Uitnodiging weigeren",
   },
   "tr": {
     // Money Profile ring explainer sheet (lib/moneyMetricInsight.ts)
@@ -10561,6 +10603,7 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "You don't have any friends yet. Add some from the Friends tab.": "Henüz hiç arkadaşın yok. Arkadaşlar sekmesinden ekleyebilirsin.",
     "you owe": "borçlusun",
     "You're in! 🎉": "Katıldın! 🎉",
+    "You're in!": "Katıldın!",
     "You're On the List!": "Listedesin!",
     "You're working with {amount}/month.": "Elinde {amount}/ay var.",
     "You've joined": "Katıldın:",
@@ -11346,5 +11389,11 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Custom round-up amount": "Özel yuvarlama tutarı",
     "Round each expense up to the nearest multiple you choose.": "Her harcamayı seçtiğiniz katına yuvarlar.",
     "Set": "Ayarla",
+    // Goal Invite Card (components/GoalInviteCard.tsx)
+    "A friend": "Bir arkadaş",
+    "Target": "Hedef",
+    "invited you to join": "seni katılmaya davet etti",
+    "Accept invite": "Daveti kabul et",
+    "Decline invite": "Daveti reddet",
   }
 };

@@ -2396,53 +2396,55 @@ export default function Chat() {
         >
             {/* Fixed Header */}
             <View style={[styles.header, { paddingTop: insets.top + 8 }]}>
-                <View style={styles.headerLeft}>
+                <View style={styles.headerSide}>
                     <Pressable
                         onPress={() => safeGoBack('/(tabs)/chat')}
-                        hitSlop={10}
+                        hitSlop={8}
                         style={styles.headerButton}
                         accessible={true}
                         accessibilityRole="button"
                         accessibilityLabel={translateUiString('Back to chats')}
                     >
-                        <ChevronLeft size={24} color="#10B981" />
+                        <ChevronLeft size={22} color="#10B981" />
                     </Pressable>
                     <Pressable
                         onPress={() => setDrawerVisible(true)}
-                        hitSlop={10}
+                        hitSlop={8}
                         style={styles.headerButton}
                         accessible={true}
                         accessibilityRole="button"
                         accessibilityLabel={translateUiString('Open conversations menu')}
                     >
-                        <Menu size={24} color="#10B981" />
+                        <Menu size={22} color="#10B981" />
                     </Pressable>
                 </View>
-                <View style={styles.headerTitlePill}>
-                    <Text style={styles.headerTitle}>{personaMeta.name}</Text>
+                <View style={styles.headerCenter} pointerEvents="none">
+                    <View style={styles.headerTitlePill}>
+                        <Text style={styles.headerTitle}>{personaMeta.name}</Text>
+                    </View>
                 </View>
-                <View style={styles.headerRight}>
+                <View style={[styles.headerSide, styles.headerSideRight]}>
                     {persona === 'solon' && (
                         <Pressable
                             onPress={startSolonCall}
-                            hitSlop={10}
+                            hitSlop={8}
                             style={styles.headerButton}
                             accessible={true}
                             accessibilityRole="button"
                             accessibilityLabel={translateUiString('Start voice call with Solon')}
                         >
-                            <Phone size={22} color="#10B981" />
+                            <Phone size={20} color="#10B981" />
                         </Pressable>
                     )}
                     <Pressable
                         onPress={startNewChat}
-                        hitSlop={10}
+                        hitSlop={8}
                         style={styles.headerButton}
                         accessible={true}
                         accessibilityRole="button"
                         accessibilityLabel={translateUiString('Start new chat')}
                     >
-                        <Plus size={24} color="#10B981" />
+                        <Plus size={22} color="#10B981" />
                     </Pressable>
                 </View>
             </View>
@@ -2465,9 +2467,17 @@ export default function Chat() {
                 // to this inverted list, remounting all visible bubbles.
                 keyExtractor={(item) => item.id}
                 renderItem={renderMessage}
-                contentContainerStyle={styles.messageList}
+                style={styles.messageListFlex}
+                // flexGrow/justifyContent on contentContainerStyle break scrolling
+                // once messages exceed the viewport (known RN inverted-list pitfall).
+                // Only grow the container when empty so the intro can center —
+                // same pattern as goal-chat.
+                contentContainerStyle={
+                    messages.length === 0 ? styles.messageListEmpty : styles.messageList
+                }
                 showsVerticalScrollIndicator={false}
                 inverted
+                keyboardShouldPersistTaps="handled"
                 removeClippedSubviews
                 initialNumToRender={12}
                 maxToRenderPerBatch={8}
@@ -2557,15 +2567,16 @@ export default function Chat() {
             )}
 
             {/* Input */}
-            <View style={styles.inputContainer}>
+            <View style={[styles.inputContainer, { paddingBottom: Math.max(insets.bottom, 10) + 16 }]}>
                 <TextInput
                     style={[styles.input, (isPro === false && atlasRemaining === 0) && styles.inputLocked]}
-                    placeholder={translateUiString(isPro === false && atlasRemaining === 0 ? "Upgrade to Pro to keep chatting →" : "Ask Stash AI...")}
-                    placeholderTextColor={isPro === false && atlasRemaining === 0 ? "#EF4444" : "#666666"}
+                    placeholder={translateUiString(isPro === false && atlasRemaining === 0 ? "Upgrade to Pro to keep chatting →" : "Ask Atlas...")}
+                    placeholderTextColor={isPro === false && atlasRemaining === 0 ? "#EF4444" : "#6B7280"}
                     value={inputText}
                     onChangeText={setInputText}
                     multiline
                     maxLength={500}
+                    textAlignVertical="center"
                     editable={!sending && !!context && (isPro === true || isPro === null || atlasRemaining > 0)}
                     inputAccessoryViewID={INPUT_ACCESSORY_ID}
                     accessible={true}
@@ -2585,29 +2596,31 @@ export default function Chat() {
                         }
                     }}
                 />
-                {!inputText.trim() && !sending ? (
-                    <VoiceInputButton
-                        onTranscriptReady={(text) => setInputText((prev) => prev ? `${prev} ${text}` : text)}
-                        onProRequired={() => setPaywallVisible(true)}
-                        onError={(msg) => Alert.alert('Voice Input Failed', msg)}
-                        disabled={isPro === false && atlasRemaining === 0}
-                    />
-                ) : (
-                    <Pressable
-                        style={[styles.sendButton, (!inputText.trim() || sending || !context) && styles.sendButtonDisabled]}
-                        onPress={sendMessage}
-                        disabled={!inputText.trim() || sending || !context}
-                        accessible={true}
-                        accessibilityRole="button"
-                        accessibilityLabel="Send message"
-                    >
-                        {sending ? (
-                            <ActivityIndicator size="small" color="#000000" />
-                        ) : (
-                            <Send size={20} color="#000000" strokeWidth={2.5} />
-                        )}
-                    </Pressable>
-                )}
+                <View style={styles.composerAction}>
+                    {!inputText.trim() && !sending ? (
+                        <VoiceInputButton
+                            onTranscriptReady={(text) => setInputText((prev) => prev ? `${prev} ${text}` : text)}
+                            onProRequired={() => setPaywallVisible(true)}
+                            onError={(msg) => Alert.alert('Voice Input Failed', msg)}
+                            disabled={isPro === false && atlasRemaining === 0}
+                        />
+                    ) : (
+                        <Pressable
+                            style={[styles.sendButton, (!inputText.trim() || sending || !context) && styles.sendButtonDisabled]}
+                            onPress={sendMessage}
+                            disabled={!inputText.trim() || sending || !context}
+                            accessible={true}
+                            accessibilityRole="button"
+                            accessibilityLabel="Send message"
+                        >
+                            {sending ? (
+                                <ActivityIndicator size="small" color="#000000" />
+                            ) : (
+                                <Send size={18} color="#000000" strokeWidth={2.5} />
+                            )}
+                        </Pressable>
+                    )}
+                </View>
             </View>
 
             <KeyboardDoneBar nativeID={INPUT_ACCESSORY_ID} />
@@ -2790,45 +2803,62 @@ const styles = StyleSheet.create({
     header: {
         flexDirection: 'row',
         alignItems: 'center',
-        justifyContent: 'space-between',
-        paddingHorizontal: 16,
-        paddingVertical: 12,
+        paddingHorizontal: 12,
+        paddingBottom: 12,
         backgroundColor: '#1F2937',
         borderBottomWidth: 1,
         borderBottomColor: '#222222',
         zIndex: 10,
+        minHeight: 52,
+    },
+    headerSide: {
+        flex: 1,
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 2,
+        minWidth: 0,
+    },
+    headerSideRight: {
+        justifyContent: 'flex-end',
+    },
+    headerCenter: {
+        alignItems: 'center',
+        justifyContent: 'center',
+        paddingHorizontal: 8,
     },
     headerButton: {
-        padding: 8,
-    },
-    headerLeft: {
-        flexDirection: 'row',
+        width: 36,
+        height: 36,
         alignItems: 'center',
-    },
-    headerRight: {
-        flexDirection: 'row',
-        alignItems: 'center',
+        justifyContent: 'center',
     },
     headerTitlePill: {
         backgroundColor: 'rgba(16,185,129,0.12)',
         borderRadius: 20,
         paddingHorizontal: 16,
-        paddingVertical: 6,
+        paddingVertical: 7,
         borderWidth: 1,
         borderColor: 'rgba(16,185,129,0.25)',
     },
     headerTitle: {
-        fontSize: 14,
+        fontSize: 13,
         fontWeight: '700',
         color: '#10B981',
         fontFamily: 'Inter_700Bold',
         letterSpacing: 1.5,
+        lineHeight: 16,
+    },
+    messageListFlex: {
+        flex: 1,
     },
     messageList: {
         paddingHorizontal: 16,
         paddingBottom: 20,
+    },
+    messageListEmpty: {
         flexGrow: 1,
-        justifyContent: 'flex-end',
+        paddingHorizontal: 16,
+        paddingBottom: 20,
     },
     olderLoadingRow: {
         paddingVertical: 12,
@@ -2893,31 +2923,35 @@ const styles = StyleSheet.create({
         fontFamily: 'Inter_700Bold',
     },
     emptySubtitle: {
-        fontSize: 16,
-        color: '#666666',
+        fontSize: 15,
+        color: '#9CA3AF',
         textAlign: 'center',
         fontFamily: 'Inter_400Regular',
+        lineHeight: 22,
+        paddingHorizontal: 24,
     },
     promptStrip: {
-        paddingTop: 8,
-        paddingBottom: 4,
+        paddingTop: 10,
+        paddingBottom: 8,
+        gap: 10,
     },
     promptHeading: {
         fontSize: 12,
         color: '#6B7280',
-        marginLeft: 16,
-        marginBottom: 8,
+        paddingHorizontal: 16,
         fontFamily: 'Inter_600SemiBold',
+        lineHeight: 16,
     },
     promptRow: {
-        paddingHorizontal: 12,
+        paddingHorizontal: 16,
         gap: 8,
+        alignItems: 'center',
     },
     promptChip: {
         borderWidth: 1,
         borderColor: 'rgba(16,185,129,0.4)',
         borderRadius: 18,
-        paddingVertical: 9,
+        paddingVertical: 10,
         paddingHorizontal: 14,
         backgroundColor: 'rgba(16,185,129,0.06)',
     },
@@ -2925,6 +2959,7 @@ const styles = StyleSheet.create({
         color: '#10B981',
         fontSize: 13,
         fontFamily: 'Inter_600SemiBold',
+        lineHeight: 16,
     },
     typingIndicator: {
         flexDirection: 'row',
@@ -2940,31 +2975,42 @@ const styles = StyleSheet.create({
     },
     inputContainer: {
         flexDirection: 'row',
-        alignItems: 'flex-end',
-        padding: 12,
+        alignItems: 'center',
+        paddingHorizontal: 16,
+        paddingTop: 12,
+        gap: 10,
         backgroundColor: '#1F2937',
         borderTopWidth: 1,
         borderTopColor: '#222222',
+        overflow: 'visible',
     },
     input: {
         flex: 1,
+        minHeight: 48,
         backgroundColor: '#111827',
-        borderRadius: 20,
+        borderRadius: 24,
         paddingHorizontal: 16,
-        paddingTop: 10,
-        paddingBottom: 10,
+        paddingVertical: Platform.OS === 'ios' ? 12 : 10,
         maxHeight: 100,
         color: '#FFFFFF',
         fontSize: 16,
+        lineHeight: 22,
         fontFamily: 'Inter_400Regular',
         borderWidth: 1,
         borderColor: '#333333',
-        marginRight: 8,
+    },
+    composerAction: {
+        width: 48,
+        height: 48,
+        alignItems: 'center',
+        justifyContent: 'center',
+        flexShrink: 0,
+        overflow: 'visible',
     },
     sendButton: {
-        width: 44,
-        height: 44,
-        borderRadius: 22,
+        width: 48,
+        height: 48,
+        borderRadius: 24,
         backgroundColor: '#10B981',
         alignItems: 'center',
         justifyContent: 'center',

@@ -8,6 +8,7 @@ export interface StashBudgetRequest {
     income: number;
     living_situation: string;
     currency_symbol: string;
+    currency_code?: string;
     primary_goal: string;
     dependents: boolean;
     /**
@@ -56,7 +57,12 @@ export const buildFallbackBudget = (profile: StashBudgetRequest): StashBudgetRes
             monthsCovered: profile.months_analyzed,
             currencySymbol: profile.currency_symbol,
         });
-        if (audit.hasData) return buildBudgetFromAudit(audit, { currencySymbol: profile.currency_symbol });
+        if (audit.hasData) {
+            return buildBudgetFromAudit(audit, {
+                currencySymbol: profile.currency_symbol,
+                currencyCode: profile.currency_code,
+            });
+        }
     }
 
     const income = Math.max(0, Number(profile.income) || 0);
