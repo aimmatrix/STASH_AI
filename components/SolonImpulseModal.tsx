@@ -20,6 +20,8 @@ import { CATEGORIES } from '../constants/Categories';
 import { parseMoneyInput } from '../lib/parseMoneyInput';
 import { useSolonPreCheck } from '../lib/solon/useSolonPreCheck';
 import type { SolonVerdictData } from '../lib/solon/verdictTypes';
+import { buildPreSpendDiscussRoute } from '../lib/solonDiscussion';
+import { Analytics } from '../lib/analytics';
 import { SolonVerdictCard } from './SolonVerdictCard';
 
 interface SolonImpulseModalProps {
@@ -95,20 +97,23 @@ export function SolonImpulseModal({ visible, onClose, currencySymbol = '$' }: So
     };
 
     const handleDiscuss = () => {
-        const seed = item
-            ? `I'm thinking of buying ${item} for ${currencySymbol}${amountSafe.toFixed(2)} (${category}). What do you reckon?`
-            : `I'm thinking of an impulse purchase: ${currencySymbol}${amountSafe.toFixed(2)} on ${category.toLowerCase()}. What do you reckon?`;
-        const payload = encodeURIComponent(JSON.stringify({
+        try {
+            Analytics.solonImpulseDiscussTapped({
+                source: 'dashboard',
+                verdict: verdict.verdict,
+                severity: preCheck.shouldFlag ? preCheck.severity : null,
+            });
+        } catch { /* best-effort */ }
+        const route = buildPreSpendDiscussRoute({
             kind: 'pre_spend',
-            item,
+            item: item || null,
             amount: amountSafe,
             category,
             verdict: verdict.verdict,
-            reason: preCheck.reason || '',
-            seed,
-        }));
+            reason: preCheck.reason || null,
+        }, currencySymbol);
         handleClose();
-        router.push(`/assistant/atlas?solonImpulse=${payload}` as never);
+        router.push(route as never);
     };
 
     return (

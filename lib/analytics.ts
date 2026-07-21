@@ -145,6 +145,30 @@ export const Analytics = {
   solonFreeCallBadgeShown: () => track('solon_free_call_badge_shown'),
   solonFreeCallStarted: () => track('solon_free_call_started'),
 
+  // Solon Discuss deep-links — reactive dashboard flags and pre-spend impulse
+  // CTAs route into Solon text chat via ?ask=. Privacy-safe: no merchant, amount,
+  // prompt, category, or reason. Added 2026-07-21.
+  solonFlagDiscussTapped: (props: {
+    source: 'dashboard' | 'legacy';
+    mode?: 'reactive' | 'precheck_critical';
+    severity?: string | null;
+  }) =>
+    track('solon_flag_discuss_tapped', {
+      source: props.source,
+      mode: props.mode ?? null,
+      severity: props.severity ?? null,
+    }),
+  solonImpulseDiscussTapped: (props: {
+    source: 'dashboard' | 'legacy';
+    verdict: string;
+    severity?: string | null;
+  }) =>
+    track('solon_impulse_discuss_tapped', {
+      source: props.source,
+      verdict: props.verdict,
+      severity: props.severity ?? null,
+    }),
+
   // First-run "First Wins" — the cinematic hero + persistent 3-win checklist
   // that replaced the passive 5-slide dashboard tutorial (which everyone
   // skipped). The funnel hero_shown → hero_completed → card_shown →

@@ -112,6 +112,7 @@ import { Analytics, track } from '../../lib/analytics';
 import { getLoggingStreak } from '../../lib/loggingStreak';
 import { markTourSeen, resolvePendingTour, type FeatureTourMode } from '../../lib/featureTour';
 import { isSolonFreeCallEligible } from '../../lib/solonFreeCall';
+import { buildReactiveFlagDiscussRoute } from '../../lib/solonDiscussion';
 import { currentAppVersion, isWhatsNewDue, markWhatsNewSeen } from '../../lib/whatsNew';
 import { formatBalance } from '../../lib/banking/trueLayer';
 import { syncAllBankProviders } from '../../lib/banking/enableBanking';
@@ -1545,8 +1546,9 @@ export default function DashboardScreen() {
   }, []);
   const handleSolonFlagPress = useCallback((payload: SolonTapPayload) => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-    router.push(`/assistant/atlas?solonFlag=${encodeURIComponent(JSON.stringify(payload))}` as Href);
-  }, [router]);
+    try { Analytics.solonFlagDiscussTapped({ source: 'dashboard', mode: 'reactive' }); } catch { /* best-effort */ }
+    router.push(buildReactiveFlagDiscussRoute(payload, currencySymbol) as Href);
+  }, [router, currencySymbol]);
 
   const safeToSpendPages = useMemo(() => data?.safeToSpendPages, [data?.safeToSpendPages]);
   const heroSafeToSpend = useMemo(

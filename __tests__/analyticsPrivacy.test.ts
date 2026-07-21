@@ -138,4 +138,39 @@ describe('Analytics event builders never leak amount/merchant/price/email', () =
         expect(props).not.toHaveProperty('seed');
         expect(props).not.toHaveProperty('amount');
     });
+
+    test('solonFlagDiscussTapped carries only source/mode/severity — no financial or prompt props', () => {
+        Analytics.solonFlagDiscussTapped({
+            source: 'dashboard',
+            mode: 'reactive',
+            severity: 'warn',
+        });
+
+        const [event, props] = mockCapture.mock.calls[0];
+        expect(event).toBe('solon_flag_discuss_tapped');
+        expect(props).toEqual({ source: 'dashboard', mode: 'reactive', severity: 'warn' });
+        expect(props).not.toHaveProperty('merchant');
+        expect(props).not.toHaveProperty('amount');
+        expect(props).not.toHaveProperty('prompt');
+        expect(props).not.toHaveProperty('category');
+        expect(props).not.toHaveProperty('reason');
+    });
+
+    test('solonImpulseDiscussTapped carries only source/verdict/severity — no financial or prompt props', () => {
+        Analytics.solonImpulseDiscussTapped({
+            source: 'dashboard',
+            verdict: 'reconsider',
+            severity: 'caution',
+        });
+
+        const [event, props] = mockCapture.mock.calls[0];
+        expect(event).toBe('solon_impulse_discuss_tapped');
+        expect(props).toEqual({ source: 'dashboard', verdict: 'reconsider', severity: 'caution' });
+        expect(props).not.toHaveProperty('merchant');
+        expect(props).not.toHaveProperty('amount');
+        expect(props).not.toHaveProperty('prompt');
+        expect(props).not.toHaveProperty('category');
+        expect(props).not.toHaveProperty('reason');
+        expect(props).not.toHaveProperty('item');
+    });
 });

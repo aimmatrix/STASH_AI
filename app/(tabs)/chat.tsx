@@ -20,6 +20,12 @@ import { isSolonFreeCallEligible } from '../../lib/solonFreeCall';
 import { ProPaywallModal } from '../../components/ProPaywallModal';
 import { Analytics } from '../../lib/analytics';
 import { translateUiString } from '../../lib/i18n/translationStore';
+import {
+    parseLegacySolonFlagParam,
+    parseLegacySolonImpulseParam,
+    resolveLegacySolonDiscussRoute,
+} from '../../lib/solonDiscussion';
+import { useCurrency } from '../../context/CurrencyContext';
 import TypingDots from '../../components/TypingDots';
 import ChatListSkeleton from '../../components/skeletons/ChatListSkeleton';
 
@@ -283,22 +289,41 @@ const ChatRow = memo(function ChatRow({
 
 export default function ChatList() {
     const { goals, loading: goalsLoading, refetch: refetchGoals } = useGoals();
-    const params = useLocalSearchParams<{ solonImpulse?: string; solonFlag?: string }>();
+    const params = useLocalSearchParams<{ solonImpulse?: string | string[]; solonFlag?: string | string[] }>();
+    const { currencySymbol, loading: currencyLoading } = useCurrency();
     const { user } = useAuth();
     const [paywallVisible, setPaywallVisible] = useState(false);
     const [showFreeCallOffer, setShowFreeCallOffer] = useState(false);
     const freeCallBadgeShownRef = useRef(false);
+    const legacySolonNormalizedRef = useRef(false);
 
-    // Forward legacy deep-links that used to land on the Atlas chat directly.
+    // Normalize legacy deep-links that used to land on Atlas with JSON params.
     useEffect(() => {
-        const qs: string[] = [];
-        if (params.solonImpulse) qs.push(`solonImpulse=${encodeURIComponent(params.solonImpulse)}`);
-        if (params.solonFlag) qs.push(`solonFlag=${encodeURIComponent(params.solonFlag)}`);
-        if (qs.length > 0) {
-            const url = `/assistant/atlas?${qs.join('&')}`;
-            router.replace(url as never);
+        if (legacySolonNormalizedRef.current) return;
+        if (!params.solonFlag && !params.solonImpulse) return;
+        if (currencyLoading) return;
+
+        const route = resolveLegacySolonDiscussRoute({
+            solonFlag: params.solonFlag,
+            solonImpulse: params.solonImpulse,
+            currencySymbol,
+        });
+        legacySolonNormalizedRef.current = true;
+        if (!route) return;
+
+        if (parseLegacySolonFlagParam(params.solonFlag)) {
+            try { Analytics.solonFlagDiscussTapped({ source: 'legacy' }); } catch { /* best-effort */ }
+        } else {
+            const parsed = parseLegacySolonImpulseParam(params.solonImpulse);
+            try {
+                Analytics.solonImpulseDiscussTapped({
+                    source: 'legacy',
+                    verdict: parsed?.verdict ?? 'unknown',
+                });
+            } catch { /* best-effort */ }
         }
-    }, [params.solonImpulse, params.solonFlag]);
+        router.replace(route as never);
+    }, [params.solonFlag, params.solonImpulse, currencySymbol, currencyLoading]);
 
     const sharedGoals: Goal[] = useMemo(
         () => (goals ?? []).filter((g) => g.is_shared),

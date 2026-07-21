@@ -30,6 +30,11 @@ import { AtlasResponse, getAtlasResponse, isAtlasErrorReply } from '../../lib/ge
 import { canCreateGoal, canCreatePot, canUseAtlas, canUseSolonCall, getSubscriptionStatus, ensureStashProSync, canCreateNewConversation, formatTimeUntilReset } from '../../lib/subscription';
 import { Analytics, markActivatedOnce } from '../../lib/analytics';
 import { markFirstReadDone } from '../../lib/firstWins';
+import {
+    parseLegacySolonFlagParam,
+    parseLegacySolonImpulseParam,
+    resolveLegacySolonDiscussRoute,
+} from '../../lib/solonDiscussion';
 import { hasSeenNudge, markNudgeSeen, NUDGE_KEYS } from '../../lib/featureNudges';
 import { redeemPendingReferral } from '../../lib/referral';
 import { PotBottomSheet } from '../../components/PotBottomSheet';
@@ -491,7 +496,12 @@ const ThinkingLabel = memo(function ThinkingLabel({ labels }: { labels: readonly
 
 export default function Chat() {
     const { user } = useAuth();
-    const params = useLocalSearchParams<{ id?: string; ask?: string }>();
+    const params = useLocalSearchParams<{
+        id?: string;
+        ask?: string;
+        solonFlag?: string | string[];
+        solonImpulse?: string | string[];
+    }>();
     const persona: Persona = useMemo(() => resolvePersona(params.id), [params.id]);
     const personaMeta = PERSONA_META[persona];
     const insets = useSafeAreaInsets();
@@ -499,6 +509,7 @@ export default function Chat() {
     const [inputText, setInputText] = useState('');
     // Holds a pending ?ask= deep-link question until it's auto-sent exactly once.
     const autoAskRef = useRef<string | null>(null);
+    const legacySolonNormalizedRef = useRef(false);
     const [loading, setLoading] = useState(true);
     const [sending, setSending] = useState(false);
     const [context, setContext] = useState<FinancialContext | null>(null);
@@ -2119,6 +2130,37 @@ export default function Chat() {
             try { router.setParams({ ask: '' } as never); } catch { /* non-fatal */ }
         }
     }, [params.ask]);
+
+    // Legacy solonFlag / solonImpulse links targeted Atlas but were never consumed.
+    // Normalize once into the canonical Solon ?ask= route; malformed values no-op.
+    useEffect(() => {
+        if (legacySolonNormalizedRef.current) return;
+        if (!params.solonFlag && !params.solonImpulse) return;
+        // The legacy payload did not carry a currency. Wait for the profile
+        // context so a cold start cannot permanently format a $/€ amount as £.
+        if (!context?.currencySymbol) return;
+
+        const route = resolveLegacySolonDiscussRoute({
+            solonFlag: params.solonFlag,
+            solonImpulse: params.solonImpulse,
+            currencySymbol: context.currencySymbol,
+        });
+        legacySolonNormalizedRef.current = true;
+        if (!route) return;
+
+        if (parseLegacySolonFlagParam(params.solonFlag)) {
+            try { Analytics.solonFlagDiscussTapped({ source: 'legacy' }); } catch { /* best-effort */ }
+        } else {
+            const parsed = parseLegacySolonImpulseParam(params.solonImpulse);
+            try {
+                Analytics.solonImpulseDiscussTapped({
+                    source: 'legacy',
+                    verdict: parsed?.verdict ?? 'unknown',
+                });
+            } catch { /* best-effort */ }
+        }
+        router.replace(route as never);
+    }, [params.solonFlag, params.solonImpulse, context?.currencySymbol]);
 
     // Fire the auto-ask exactly once, after the financial context is ready (which
     // sendMessage requires) and the composer reflects the captured text.
