@@ -10,6 +10,8 @@ import { invokeAuthedFunction } from './functionAuth';
 import { monthlyAmountOf } from './subscriptionMath';
 import { getAtlasPersonalityContext, type AtlasPersonality } from './financialPersonality';
 import type { CategorySpendingHistory } from './categorySpendingHistory';
+import type { NearbyPlacesData } from './nearbyTypes';
+import type { MerchantAverage } from './merchantAverages';
 import {
     parseProxyErrorFields,
     resolveProxyErrorSentinel,
@@ -113,7 +115,15 @@ function mapProxyHttpError(
     throw new Error(serverMsg || fallbackMsg);
 }
 
-export async function invokeGeminiProxy(action: string, payload: object): Promise<string> {
+/**
+ * Full-fidelity version of invokeGeminiProxy — returns the whole parsed
+ * response body (not just `result`) so callers that need sibling fields
+ * (e.g. atlas_chat's `places_data`) can read them without a second round
+ * trip. Contains ALL of invokeGeminiProxy's error-mapping logic; kept as the
+ * single source of truth so the two never drift. invokeGeminiProxy below is
+ * a thin wrapper over this that stays byte-identical to its old behavior.
+ */
+export async function invokeGeminiProxyRaw(action: string, payload: object): Promise<{ result: string; data: any }> {
     const { data, error } = await invokeAuthedFunction('gemini-proxy', {
         body: { action, payload },
     });
@@ -149,7 +159,12 @@ export async function invokeGeminiProxy(action: string, payload: object): Promis
         if (sentinel) throw new Error(sentinel);
         throw new Error(fields.error || String(data.error));
     }
-    return data?.result ?? '';
+    return { result: data?.result ?? '', data };
+}
+
+export async function invokeGeminiProxy(action: string, payload: object): Promise<string> {
+    const { result } = await invokeGeminiProxyRaw(action, payload);
+    return result;
 }
 
 // ── Simple Chat (used by AIWhisper) ──────────────────────────────────────────
@@ -600,6 +615,12 @@ export interface AtlasResponse {
         amount: number | null;
         suggested_description: string | null;
     } | null;
+    /**
+     * Present only when the server actually ran a Google Places search for
+     * this turn (atlas persona, Pro, nearby toggle on, coords sent). The
+     * PlacesCard renders EXCLUSIVELY from this — never from text_reply.
+     */
+    places_data?: NearbyPlacesData | null;
 }
 
 export interface AtlasFinancialContext {
@@ -750,6 +771,12 @@ export interface AtlasFinancialContext {
     // callers that don't set it have it lazily fetched (and cached) inside
     // getAtlasResponse. null = free user / not yet computed.
     financial_personality?: AtlasPersonality | null;
+    // Atlas Nearby — per-merchant visit/spend rollup (lib/merchantAverages.ts),
+    // built from the SAME 3-month transaction fetch used for
+    // category_spending_history. Lets Atlas ground "where do I usually get
+    // lunch" / repeat-merchant framing in real numbers instead of guessing.
+    // Empty/undefined = not computed (older clients or no repeat merchants).
+    merchant_averages?: MerchantAverage[];
 }
 
 /**
@@ -811,6 +838,53 @@ function detectCurrencyQueryWithFallback(
     return null;
 }
 
+/**
+ * Validates + narrows the raw `places_data` field from the gemini-proxy
+ * response body into a real NearbyPlacesData, or null if it's missing or
+ * malformed. Defensive by design — the server contract says this field is
+ * only present when a Places search actually ran, but the response comes
+ * off the wire as `any`, and PlacesCard renders exclusively from this shape,
+ * so a malformed venue must never reach it.
+ */
+function normalizeNearbyPlacesData(raw: any): NearbyPlacesData | null {
+    if (!raw || typeof raw !== 'object') return null;
+    if (!Array.isArray(raw.venues)) return null;
+
+    const venues = raw.venues
+        .filter((v: any) => v && typeof v.id === 'string' && typeof v.name === 'string'
+            && typeof v.lat === 'number' && typeof v.lng === 'number' && typeof v.distance_m === 'number')
+        .map((v: any) => ({
+            id: v.id,
+            name: v.name,
+            address: typeof v.address === 'string' ? v.address : null,
+            lat: v.lat,
+            lng: v.lng,
+            distance_m: v.distance_m,
+            rating: typeof v.rating === 'number' ? v.rating : null,
+            rating_count: typeof v.rating_count === 'number' ? v.rating_count : null,
+            price_level: typeof v.price_level === 'number' ? v.price_level : null,
+            price_range: (v.price_range && typeof v.price_range === 'object' && typeof v.price_range.start === 'number')
+                ? {
+                    start: v.price_range.start,
+                    end: typeof v.price_range.end === 'number' ? v.price_range.end : null,
+                    currency: typeof v.price_range.currency === 'string' ? v.price_range.currency : '',
+                }
+                : null,
+            maps_uri: typeof v.maps_uri === 'string' ? v.maps_uri : null,
+        }));
+
+    if (venues.length === 0) return null;
+
+    return {
+        query: typeof raw.query === 'string' ? raw.query : '',
+        max_price: typeof raw.max_price === 'number' ? raw.max_price : null,
+        radius_m: typeof raw.radius_m === 'number' ? raw.radius_m : 0,
+        venues,
+        source: 'google_places',
+        fetched_at: typeof raw.fetched_at === 'string' ? raw.fetched_at : new Date().toISOString(),
+    };
+}
+
 export const getAtlasResponse = async (
     history: { role: string; parts: { text: string }[] }[],
     context: AtlasFinancialContext,
@@ -820,7 +894,14 @@ export const getAtlasResponse = async (
     // chat (Atlas or Solon) leaves it false. The server uses this to route a
     // Solon voice turn through the free-call gate (consume_solon_call) instead of
     // the Atlas daily cap, so a multi-turn call doesn't burn the 5/day quota.
-    opts?: { voiceCall?: boolean },
+    opts?: {
+        voiceCall?: boolean;
+        // Atlas Nearby — device coords for this turn. Only ever sent to the
+        // server when persona === 'atlas' and !voiceCall (see below); a
+        // caller passing this for solon/voice is a no-op by design, not an
+        // error, so call sites don't need their own persona guard.
+        nearby?: { lat: number; lng: number } | null;
+    },
 ): Promise<AtlasReply> => {
     const cs = context.currency_symbol;
     const now = new Date();
@@ -1082,6 +1163,13 @@ export const getAtlasResponse = async (
                 })),
             }
             : null,
+        // Atlas Nearby — repeat-merchant grounding. See lib/merchantAverages.ts.
+        merchant_averages: (context.merchant_averages ?? []).map(m => ({
+            merchant: m.merchant,
+            visits: m.visits,
+            avg_amount: `${cs}${m.avg_amount.toFixed(2)}`,
+            total: `${cs}${m.total.toFixed(2)}`,
+        })),
     }, null, 2);
 
     // If the user is asking about currency exchange, fetch a live rate and inject it.
@@ -1093,8 +1181,15 @@ export const getAtlasResponse = async (
         );
     }
 
+    // Atlas Nearby — only ever surfaced for atlas text chat, never solon/voice.
+    // nearby_supported is sent on every atlas turn so the server always knows
+    // this client CAN render places_data; nearby (coords) is sent only when
+    // the caller actually has them for this turn (toggle on + permission +
+    // fresh fix). Both are false/omitted for solon or a voice call.
+    const isAtlasTextTurn = persona === 'atlas' && opts?.voiceCall !== true;
+
     try {
-        const raw = await invokeGeminiProxy('atlas_chat', {
+        const { result: raw, data: atlasChatData } = await invokeGeminiProxyRaw('atlas_chat', {
             history,
             contextJSON,
             userMessage,
@@ -1108,6 +1203,8 @@ export const getAtlasResponse = async (
             // type (server keeps old clients on chat/simulation/cascade). Off for
             // voice calls — affordability cards can't be spoken.
             affordability: opts?.voiceCall !== true,
+            ...(isAtlasTextTurn ? { nearby_supported: true } : {}),
+            ...(isAtlasTextTurn && opts?.nearby ? { nearby: opts.nearby } : {}),
         });
 
         // Robustly extract JSON — handles code fences, leading/trailing text, and nested braces
@@ -1126,7 +1223,12 @@ export const getAtlasResponse = async (
         } catch {
             // If JSON parse still fails, return what Gemini actually said as a plain chat
             if (__DEV__) console.warn('[Atlas] JSON parse failed, raw:', raw.substring(0, 300));
-            return { type: 'chat', text_reply: sanitizeReplyText(raw), simulation_data: null };
+            return {
+                type: 'chat',
+                text_reply: sanitizeReplyText(raw),
+                simulation_data: null,
+                places_data: normalizeNearbyPlacesData(atlasChatData?.places_data),
+            };
         }
 
         // Guard against the AI nesting JSON inside text_reply itself
@@ -1193,6 +1295,11 @@ export const getAtlasResponse = async (
                     suggested_description: parsed.complaint_data.suggested_description != null ? String(parsed.complaint_data.suggested_description) : null,
                   }
                 : null,
+            // Atlas Nearby — sourced from the response body's sibling field
+            // (not the text envelope), present only when the server actually
+            // ran a Places search this turn. Normalized/validated so a
+            // malformed venue never reaches PlacesCard.
+            places_data: normalizeNearbyPlacesData(atlasChatData?.places_data),
         };
     } catch (error: any) {
         if (__DEV__) console.warn(`[Atlas] Error: ${error.message}`);
