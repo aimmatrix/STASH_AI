@@ -18,6 +18,7 @@
       "infoPlist": {
         "NSFaceIDUsageDescription": "Stash AI uses Face ID to keep your financial data private and secure.",
         "NSCalendarsUsageDescription": "Stash AI analyzes your finance calendar to provide smarter budget insights.",
+        "NSLocationWhenInUseUsageDescription": "Stash uses your location only when you ask Atlas for nearby recommendations, to find real places and prices around you.",
         "ITSAppUsesNonExemptEncryption": false,
         "LSApplicationQueriesSchemes": [
           "instagram-stories",
@@ -231,6 +232,12 @@
         {
           "photosPermission": "Stash AI needs access to your photos so you can add a profile picture and attach receipts, tickets, and documents to your goals.",
           "cameraPermission": "Stash AI needs access to your camera so you can take a profile picture or snap a document to save."
+        }
+      ],
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Stash uses your location only when you ask Atlas for nearby recommendations, to find real places and prices around you."
         }
       ]
     ],
