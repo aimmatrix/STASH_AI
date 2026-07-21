@@ -2150,7 +2150,7 @@ export default function Chat() {
     // pin, NOT discovered later at send time.
     const handleNearbyTogglePress = useCallback(async () => {
         if (isPro !== true) {
-            setPaywallTrigger('nearby_recommendations');
+            setPaywallTrigger('nearbyRecommendations');
             setPaywallVisible(true);
             return;
         }
