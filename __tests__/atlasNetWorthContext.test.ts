@@ -1,3 +1,4 @@
+/* eslint-disable import/first */
 /**
  * Regression: Atlas/Gemini net-worth context payload — server currency,
  * FX withholding, and availability flags (mirrors text-chat behaviour).

@@ -1,3 +1,4 @@
+/* eslint-disable import/first */
 /**
  * __tests__/netWorthPresentation.test.ts
  *
