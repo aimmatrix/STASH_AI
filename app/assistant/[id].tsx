@@ -1727,7 +1727,11 @@ export default function Chat() {
             // the rest of the conversation once the user has already granted
             // permission once this session).
             let nearbyForSend: NearbyCoords | null = null;
-            if (nearbyEnabled && persona === 'atlas') {
+            // isPro === true guard: a device-persisted toggle can survive a
+            // Pro→free transition (or another account on the same device) — a
+            // free user's coords must never leave the device (the server would
+            // refuse the search anyway, but don't even transmit them).
+            if (nearbyEnabled && persona === 'atlas' && isPro === true) {
                 nearbyForSend = await getNearbyCoords();
                 if (!nearbyForSend) nearbyForSend = lastNearbyCoordsRef.current;
                 else lastNearbyCoordsRef.current = nearbyForSend;
@@ -2149,7 +2153,10 @@ export default function Chat() {
     // permission request (and a clear denial path) right when they tap the
     // pin, NOT discovered later at send time.
     const handleNearbyTogglePress = useCallback(async () => {
-        if (isPro !== true) {
+        // Entitlement not resolved yet — ignore the tap rather than flashing
+        // the paywall at a user who may well be Pro.
+        if (isPro === null) return;
+        if (isPro === false) {
             setPaywallTrigger('nearbyRecommendations');
             setPaywallVisible(true);
             return;
@@ -2664,7 +2671,7 @@ export default function Chat() {
                     <Pressable
                         style={[
                             styles.nearbyToggle,
-                            nearbyEnabled && styles.nearbyToggleActive,
+                            isPro === true && nearbyEnabled && styles.nearbyToggleActive,
                         ]}
                         onPress={handleNearbyTogglePress}
                         disabled={nearbyRequesting}
@@ -2680,7 +2687,7 @@ export default function Chat() {
                         ) : (
                             <MapPin
                                 size={20}
-                                color={nearbyEnabled ? '#10B981' : '#6B7280'}
+                                color={isPro === true && nearbyEnabled ? '#10B981' : '#6B7280'}
                                 strokeWidth={2}
                             />
                         )}

@@ -512,9 +512,13 @@ The user has shared their live location for this conversation. When they ask for
 
 ` : '';
 
-                const merchantAveragesNote = `MERCHANT AVERAGES: When contextJSON.merchant_averages is present, each row is {merchant, visits, avg_amount, total} computed from the user's REAL transactions over the recent window — their typical spend per visit at places they go repeatedly. Use it for "what do I usually spend at X" and for comparing a real venue price against their habit. Quote only these numbers — never estimate a merchant average yourself.
+                // Only included when the client actually sent merchant_averages —
+                // keeps the prompt byte-identical for old clients.
+                const merchantAveragesNote = enrichedContextJSON.includes('"merchant_averages"')
+                    ? `MERCHANT AVERAGES: When contextJSON.merchant_averages is present, each row is {merchant, visits, avg_amount, total} computed from the user's REAL transactions over the recent window — their typical spend per visit at places they go repeatedly. Use it for "what do I usually spend at X" and for comparing a real venue price against their habit. Quote only these numbers — never estimate a merchant average yourself.
 
-`;
+`
+                    : '';
 
                 const complaintRuleBlock = `Rule 6 — COMPLAINT (type: "complaint"):
 If the user describes a problem with a company/charge they want to dispute or complain about (e.g. "I was charged twice by X", "Netflix won't let me cancel", "I want a refund from Y", "this fee is unfair"), respond with type "complaint".
@@ -820,8 +824,35 @@ OUTPUT (always this exact shape):
                     const fb = nearbyResult.indexOf('{');
                     const lb = nearbyResult.lastIndexOf('}');
                     if (fb !== -1 && lb > fb) nearbyResult = nearbyResult.slice(fb, lb + 1);
-                    result = nearbyResult;
-                    break;
+                    // Tools-mode can't use responseMimeType JSON, so the envelope
+                    // is prompt-enforced only. Verify it actually parses:
+                    let nearbyParsedOk = false;
+                    try { JSON.parse(nearbyResult); nearbyParsedOk = true; } catch { /* malformed */ }
+                    if (nearbyParsedOk) {
+                        result = nearbyResult;
+                        break;
+                    }
+                    if (atlasPlacesData) {
+                        // A search ran — the card carries the substance, so wrap
+                        // whatever prose came back (or a neutral line, e.g. when the
+                        // model exhausted its tool rounds and returned no text) in a
+                        // minimal valid envelope instead of dropping the reply.
+                        const fallbackText = res.response.text().replace(/```[a-z]*/gi, '').trim().slice(0, 600);
+                        result = JSON.stringify({
+                            type: 'chat',
+                            text_reply: fallbackText || 'Here are some nearby spots I found.',
+                            simulation_data: null,
+                            cascade_data: null,
+                        });
+                        break;
+                    }
+                    // No search ran and the envelope is malformed — this is the
+                    // reliability regression case (a non-nearby question answered in
+                    // tools mode without JSON enforcement, e.g. affordability or
+                    // complaint). Regenerate once via the strict JSON-mime path
+                    // below so structured cards never degrade just because the
+                    // location pin is on. Costs one extra model call, rare case.
+                    console.warn('[gemini-proxy] nearby-mode reply failed JSON parse with no tool call — regenerating via strict JSON path');
                 }
 
                 const model = genAI.getGenerativeModel({

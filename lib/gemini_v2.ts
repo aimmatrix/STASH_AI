@@ -863,14 +863,21 @@ function normalizeNearbyPlacesData(raw: any): NearbyPlacesData | null {
             rating: typeof v.rating === 'number' ? v.rating : null,
             rating_count: typeof v.rating_count === 'number' ? v.rating_count : null,
             price_level: typeof v.price_level === 'number' ? v.price_level : null,
-            price_range: (v.price_range && typeof v.price_range === 'object' && typeof v.price_range.start === 'number')
+            // A range without a real currency code can't be rendered honestly
+            // ("? 6–9") — drop to null so the card shows the price-level/unknown
+            // fallback instead.
+            price_range: (v.price_range && typeof v.price_range === 'object'
+                && typeof v.price_range.start === 'number'
+                && typeof v.price_range.currency === 'string' && v.price_range.currency.length > 0)
                 ? {
                     start: v.price_range.start,
                     end: typeof v.price_range.end === 'number' ? v.price_range.end : null,
-                    currency: typeof v.price_range.currency === 'string' ? v.price_range.currency : '',
+                    currency: v.price_range.currency,
                 }
                 : null,
-            maps_uri: typeof v.maps_uri === 'string' ? v.maps_uri : null,
+            // https-only as defense-in-depth — this is the single choke point
+            // before Linking.openURL in PlacesCard.
+            maps_uri: typeof v.maps_uri === 'string' && v.maps_uri.startsWith('https://') ? v.maps_uri : null,
         }));
 
     if (venues.length === 0) return null;
