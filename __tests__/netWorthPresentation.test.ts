@@ -4,6 +4,15 @@
  * Presentation-layer selectors and copy for the linked net worth hub.
  * Does not cover Grok-owned hook/edge-function tests.
  */
+jest.mock('expo-linking', () => ({ createURL: jest.fn(() => 'stashai://') }));
+jest.mock('expo-web-browser', () => ({
+    openAuthSessionAsync: jest.fn(),
+    maybeCompleteAuthSession: jest.fn(),
+}));
+jest.mock('../lib/supabase', () => ({
+    supabase: { functions: { invoke: jest.fn() }, from: jest.fn() },
+}));
+
 import {
     buildNetWorthAtlasSeed,
     getEmptyNetWorthState,

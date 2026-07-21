@@ -33,6 +33,7 @@ import {
     __resetMemoryCacheForTests as resetPersistentCache,
 } from '../lib/cache/persistentCache';
 import { isProRequiredError } from '../lib/functionsErrorInfo';
+export { isNetWorthAvailable } from '../lib/netWorthAvailability';
 
 export type NetWorthWindow = '30d' | '90d' | '365d';
 
@@ -157,21 +158,6 @@ export interface NetWorthResponse {
     coverage?: NetWorthCoverage;
     /** Optional selected-window comparison; omitted when unreliable. */
     comparison?: NetWorthComparison;
-}
-
-/**
- * Whether a NetWorthResponse is safe to display / quote as the user's linked
- * net worth. Legacy responses without `coverage` remain supported (only an
- * explicit fx_converted:false or a post-overhaul empty coverage blocks them).
- */
-export function isNetWorthAvailable(data: NetWorthResponse | null | undefined): boolean {
-    if (!data) return false;
-    if (data.fx_converted === false) return false;
-    if (data.coverage) {
-        if (data.coverage.accountCount === 0) return false;
-        if (data.coverage.includedAccountCount === 0) return false;
-    }
-    return true;
 }
 
 export interface UseNetWorthResult {

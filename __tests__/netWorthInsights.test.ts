@@ -12,7 +12,7 @@ import {
     selectPrimaryNetWorthInsight,
 } from '../lib/netWorthInsights';
 import type { NetWorthResponse } from '../hooks/useNetWorth';
-import { isNetWorthAvailable } from '../hooks/useNetWorth';
+import { isNetWorthAvailable } from '../lib/netWorthAvailability';
 
 function baseResponse(overrides: Partial<NetWorthResponse> = {}): NetWorthResponse {
     return {

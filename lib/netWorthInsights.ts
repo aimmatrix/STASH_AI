@@ -14,15 +14,15 @@
  * supported: absent metadata simply skips the insights that depend on it.
  */
 
-import {
-    isNetWorthAvailable,
-    type NetWorthBreakdownDebt,
-    type NetWorthBreakdownLiquid,
-    type NetWorthComparison,
-    type NetWorthCoverage,
-    type NetWorthResponse,
-    type NetWorthTopDriver,
+import type {
+    NetWorthBreakdownDebt,
+    NetWorthBreakdownLiquid,
+    NetWorthComparison,
+    NetWorthCoverage,
+    NetWorthResponse,
+    NetWorthTopDriver,
 } from '../hooks/useNetWorth';
+import { isNetWorthAvailable } from './netWorthAvailability';
 
 /** Utilization at or above this is "high" and surfaces an action insight. */
 export const HIGH_UTILIZATION_THRESHOLD = 0.7;

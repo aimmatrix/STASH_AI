@@ -2,13 +2,13 @@
  * Presentation adapters for the linked net worth hub.
  * Insight math lives in lib/netWorthInsights.ts (Grok); this file maps facts to UI.
  */
-import {
-    isNetWorthAvailable,
-    type NetWorthChangeEntry,
-    type NetWorthResponse,
-    type NetWorthWindow,
+import type {
+    NetWorthChangeEntry,
+    NetWorthResponse,
+    NetWorthWindow,
 } from '../../hooks/useNetWorth';
 import { translateUiString } from '../../lib/i18n/translationStore';
+import { isNetWorthAvailable } from '../../lib/netWorthAvailability';
 import {
     selectNetWorthInsights,
     selectPrimaryNetWorthInsight,

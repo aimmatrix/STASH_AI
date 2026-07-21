@@ -11,6 +11,9 @@ jest.mock('../lib/functionAuth', () => ({
 jest.mock('../lib/financialPersonality', () => ({
     getAtlasPersonalityContext: jest.fn().mockResolvedValue(null),
 }));
+jest.mock('../lib/supabase', () => ({
+    supabase: { functions: { invoke: jest.fn() }, from: jest.fn() },
+}));
 jest.mock('@supabase/supabase-js', () => ({
     FunctionsHttpError: class FunctionsHttpError extends Error {},
 }));
