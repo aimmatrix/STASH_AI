@@ -13,12 +13,11 @@ jest.mock('../context/AuthContext', () => ({
     useAuth: () => ({ user: { id: 'user-1' } }),
 }));
 
-jest.mock('@react-navigation/native', () => {
-    const ReactModule = jest.requireActual('react');
-    return {
-        useFocusEffect: (callback: () => void | (() => void)) => ReactModule.useEffect(callback, [callback]),
-    };
-});
+// Mount fetch is covered by the component's regular useEffect. Suppress the
+// navigation-focus duplicate so each test has one deterministic async load.
+jest.mock('@react-navigation/native', () => ({
+    useFocusEffect: jest.fn(),
+}));
 
 jest.mock('../lib/i18n/translationStore', () => ({
     translateUiString: (s: string) => s,
