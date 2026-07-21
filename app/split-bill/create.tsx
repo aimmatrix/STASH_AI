@@ -73,9 +73,19 @@ export default function CreateSplitBillScreen() {
     // Pre-fill from query params so callers (e.g. "Split this" buttons in
     // the activity feed or post-expense flow) can hand the user a started
     // form instead of a blank one.
-    const { merchant: merchantParam, amount: amountParam } = useLocalSearchParams<{
+    // `friendId`/`friendName` come from the Friends tab's "Split a bill" action,
+    // which starts from a person rather than a receipt — they seed the second
+    // participant row so the user doesn't re-pick someone they just chose.
+    const {
+        merchant: merchantParam,
+        amount: amountParam,
+        friendId: friendIdParam,
+        friendName: friendNameParam,
+    } = useLocalSearchParams<{
         merchant?: string;
         amount?: string;
+        friendId?: string;
+        friendName?: string;
     }>();
     const [title, setTitle] = useState(
         typeof merchantParam === 'string' ? merchantParam : '',
@@ -89,7 +99,15 @@ export default function CreateSplitBillScreen() {
     const [evenSplit, setEvenSplit] = useState(true);
     const [participants, setParticipants] = useState<ParticipantDraft[]>([
         { contactName: 'You', amount: '', isSelf: true },
-        { contactName: '', amount: '' },
+        typeof friendNameParam === 'string' && friendNameParam.trim()
+            ? {
+                contactName: friendNameParam.trim(),
+                amount: '',
+                // Linking the row to the friend's profile is what lets the
+                // notify-split-bill-invite edge function push to them.
+                friendUserId: typeof friendIdParam === 'string' ? friendIdParam : undefined,
+            }
+            : { contactName: '', amount: '' },
     ]);
 
     // Direction toggles only affect the payee name; the locked "You" row at

@@ -10,6 +10,17 @@ import type { LanguageCode } from './languages';
 
 export const DIALOG_TRANSLATIONS: Partial<Record<LanguageCode, Record<string, string>>> = {
   "ar": {
+    // ── Friends redesign (app/(tabs)/friends.tsx) ──
+    "A request is already pending.": "يوجد طلب قيد الانتظار بالفعل.",
+    "Action failed": "فشل الإجراء",
+    "Cancel friend request": "إلغاء طلب الصداقة",
+    "Cancel request": "إلغاء الطلب",
+    "Cancel the request to @{username}?": "هل تريد إلغاء الطلب المرسل إلى @{username}؟",
+    "Could not send the request.": "تعذّر إرسال الطلب.",
+    "No user with that username.": "لا يوجد مستخدم بهذا الاسم.",
+    "Please try again.": "يرجى المحاولة مرة أخرى.",
+    "You are already friends.": "أنتما صديقان بالفعل.",
+    "You can't add yourself.": "لا يمكنك إضافة نفسك.",
     "Action Triggered": "تم تنفيذ الإجراء",
     "Add a caption…": "أضف تعليقًا…",
     "Add a label (e.g. Flight ticket, Hotel booking)…": "أضف تسمية (مثل تذكرة طيران، حجز فندق)…",
@@ -192,6 +203,17 @@ export const DIALOG_TRANSLATIONS: Partial<Record<LanguageCode, Record<string, st
     "yourname": "اسمك"
   },
   "de": {
+    // ── Friends redesign (app/(tabs)/friends.tsx) ──
+    "A request is already pending.": "Es gibt bereits eine ausstehende Anfrage.",
+    "Action failed": "Aktion fehlgeschlagen",
+    "Cancel friend request": "Freundschaftsanfrage zurückziehen",
+    "Cancel request": "Anfrage zurückziehen",
+    "Cancel the request to @{username}?": "Anfrage an @{username} zurückziehen?",
+    "Could not send the request.": "Die Anfrage konnte nicht gesendet werden.",
+    "No user with that username.": "Kein Nutzer mit diesem Namen gefunden.",
+    "Please try again.": "Bitte versuche es erneut.",
+    "You are already friends.": "Ihr seid bereits befreundet.",
+    "You can't add yourself.": "Du kannst dich nicht selbst hinzufügen.",
     "Action Triggered": "Aktion ausgelöst",
     "Add a caption…": "Bildunterschrift hinzufügen…",
     "Add a label (e.g. Flight ticket, Hotel booking)…": "Beschriftung hinzufügen (z. B. Flugticket, Hotelbuchung)…",
@@ -374,6 +396,17 @@ export const DIALOG_TRANSLATIONS: Partial<Record<LanguageCode, Record<string, st
     "yourname": "deinname"
   },
   "fr": {
+    // ── Friends redesign (app/(tabs)/friends.tsx) ──
+    "A request is already pending.": "Une demande est déjà en attente.",
+    "Action failed": "Action échouée",
+    "Cancel friend request": "Annuler la demande d'ami",
+    "Cancel request": "Annuler la demande",
+    "Cancel the request to @{username}?": "Annuler la demande envoyée à @{username} ?",
+    "Could not send the request.": "Impossible d'envoyer la demande.",
+    "No user with that username.": "Aucun utilisateur avec ce nom d'utilisateur.",
+    "Please try again.": "Veuillez réessayer.",
+    "You are already friends.": "Vous êtes déjà amis.",
+    "You can't add yourself.": "Vous ne pouvez pas vous ajouter vous-même.",
     "Action Triggered": "Action déclenchée",
     "Add a caption…": "Ajouter une légende…",
     "Add a label (e.g. Flight ticket, Hotel booking)…": "Ajouter un libellé (p. ex. Billet d'avion, Réservation d'hôtel)…",
@@ -556,6 +589,17 @@ export const DIALOG_TRANSLATIONS: Partial<Record<LanguageCode, Record<string, st
     "yourname": "votrenom"
   },
   "es": {
+    // ── Friends redesign (app/(tabs)/friends.tsx) ──
+    "A request is already pending.": "Ya hay una solicitud pendiente.",
+    "Action failed": "Acción fallida",
+    "Cancel friend request": "Cancelar solicitud de amistad",
+    "Cancel request": "Cancelar solicitud",
+    "Cancel the request to @{username}?": "¿Cancelar la solicitud a @{username}?",
+    "Could not send the request.": "No se ha podido enviar la solicitud.",
+    "No user with that username.": "No existe ningún usuario con ese nombre de usuario.",
+    "Please try again.": "Inténtalo de nuevo.",
+    "You are already friends.": "Ya sois amigos.",
+    "You can't add yourself.": "No puedes añadirte a ti mismo.",
     "Action Triggered": "Acción activada",
     "Add a caption…": "Añade un pie de foto…",
     "Add a label (e.g. Flight ticket, Hotel booking)…": "Añade una etiqueta (p. ej. Billete de avión, Reserva de hotel)…",
@@ -738,6 +782,17 @@ export const DIALOG_TRANSLATIONS: Partial<Record<LanguageCode, Record<string, st
     "yourname": "tunombre"
   },
   "it": {
+    // ── Friends redesign (app/(tabs)/friends.tsx) ──
+    "A request is already pending.": "C'è già una richiesta in sospeso.",
+    "Action failed": "Azione non riuscita",
+    "Cancel friend request": "Annulla richiesta di amicizia",
+    "Cancel request": "Annulla richiesta",
+    "Cancel the request to @{username}?": "Annullare la richiesta a @{username}?",
+    "Could not send the request.": "Impossibile inviare la richiesta.",
+    "No user with that username.": "Nessun utente con questo username.",
+    "Please try again.": "Riprova.",
+    "You are already friends.": "Siete già amici.",
+    "You can't add yourself.": "Non puoi aggiungere te stesso.",
     "Action Triggered": "Azione attivata",
     "Add a caption…": "Aggiungi una didascalia…",
     "Add a label (e.g. Flight ticket, Hotel booking)…": "Aggiungi un'etichetta (ad es. Biglietto aereo, Prenotazione hotel)…",
@@ -920,6 +975,17 @@ export const DIALOG_TRANSLATIONS: Partial<Record<LanguageCode, Record<string, st
     "yourname": "iltuonome"
   },
   "nl": {
+    // ── Friends redesign (app/(tabs)/friends.tsx) ──
+    "A request is already pending.": "Er is al een verzoek in behandeling.",
+    "Action failed": "Actie mislukt",
+    "Cancel friend request": "Vriendschapsverzoek annuleren",
+    "Cancel request": "Verzoek annuleren",
+    "Cancel the request to @{username}?": "Verzoek aan @{username} annuleren?",
+    "Could not send the request.": "Kon het verzoek niet verzenden.",
+    "No user with that username.": "Geen gebruiker met die gebruikersnaam.",
+    "Please try again.": "Probeer het opnieuw.",
+    "You are already friends.": "Jullie zijn al vrienden.",
+    "You can't add yourself.": "Je kunt jezelf niet toevoegen.",
     "Action Triggered": "Actie geactiveerd",
     "Add a caption…": "Voeg een bijschrift toe…",
     "Add a label (e.g. Flight ticket, Hotel booking)…": "Voeg een label toe (bijv. Vliegticket, Hotelboeking)…",
@@ -1102,6 +1168,17 @@ export const DIALOG_TRANSLATIONS: Partial<Record<LanguageCode, Record<string, st
     "yourname": "jouwnaam"
   },
   "tr": {
+    // ── Friends redesign (app/(tabs)/friends.tsx) ──
+    "A request is already pending.": "Zaten bekleyen bir istek var.",
+    "Action failed": "İşlem başarısız oldu",
+    "Cancel friend request": "Arkadaşlık isteğini iptal et",
+    "Cancel request": "İsteği iptal et",
+    "Cancel the request to @{username}?": "@{username} kullanıcısına gönderilen istek iptal edilsin mi?",
+    "Could not send the request.": "İstek gönderilemedi.",
+    "No user with that username.": "Bu kullanıcı adına sahip biri yok.",
+    "Please try again.": "Lütfen tekrar deneyin.",
+    "You are already friends.": "Zaten arkadaşsınız.",
+    "You can't add yourself.": "Kendini ekleyemezsin.",
     "Action Triggered": "Eylem Tetiklendi",
     "Add a caption…": "Bir açıklama ekle…",
     "Add a label (e.g. Flight ticket, Hotel booking)…": "Etiket ekle (örn. Uçak bileti, Otel rezervasyonu)…",
