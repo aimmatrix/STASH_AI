@@ -26,6 +26,12 @@ export function BiometricVault({ children, splashFinished, onUnlock }: Biometric
     const appState = useRef(AppState.currentState);
     const wasBackgrounded = useRef(false);
     const paydayChecked = useRef(false);
+    // FIX (push-notif-batch U1): guards against re-entrant native FaceID calls.
+    // Without this, a hung `authenticateAsync` (backgrounded mid-prompt, double-
+    // background) leaves the lock overlay's retry button re-entering the same
+    // stuck call forever — the app looks frozen until force-close.
+    const authInFlight = useRef(false);
+    const [authPending, setAuthPending] = useState(false);
 
     // Payday modal state
     const [paydayModalVisible, setPaydayModalVisible] = useState(false);
@@ -158,22 +164,68 @@ export function BiometricVault({ children, splashFinished, onUnlock }: Biometric
         };
     }, [hasBiometrics, lockPrefEnabled]);
 
+    // FIX (push-notif-batch U1): re-entrancy guard + 30s timeout race.
+    //
+    // Without a guard, every background→active transition (and every retry tap)
+    // called `authenticateAsync()` again with no way to tell a call was already
+    // in flight. If the native promise never settles (backgrounded mid-prompt,
+    // double-background), the overlay stayed up forever and the "Tap to Unlock"
+    // button just re-entered the same stuck call.
+    //
+    // authInFlight makes concurrent calls a no-op. The 30s race means a hung
+    // native call can no longer permanently brick the overlay: on timeout we
+    // reset the guard (so a fresh tap issues a NEW native call) but leave
+    // isLocked true. The original promise is NOT cancelled — if it later
+    // resolves successfully we still unlock (spec: don't discard a late
+    // success). A late FAILURE/error is only applied if we didn't already time
+    // out, so it can't re-lock the vault after a subsequent fresh attempt has
+    // already succeeded.
+    const AUTH_TIMEOUT_MS = 30000;
+
     const authenticate = async () => {
+        if (authInFlight.current) return;
+        authInFlight.current = true;
+        // Surfaced on the overlay button ("Unlocking…") so the guard's no-op
+        // window doesn't read as a dead button while a native call is pending.
+        setAuthPending(true);
         try {
-            const result = await LocalAuthentication.authenticateAsync({
+            let timedOut = false;
+            let timer: ReturnType<typeof setTimeout> | undefined;
+            const timeoutPromise = new Promise<'timeout'>((resolve) => {
+                timer = setTimeout(() => {
+                    timedOut = true;
+                    resolve('timeout');
+                }, AUTH_TIMEOUT_MS);
+            });
+
+            const authPromise = LocalAuthentication.authenticateAsync({
                 promptMessage: 'Unlock Stash AI',
                 disableDeviceFallback: false,
                 cancelLabel: 'Cancel',
-            });
+            })
+                .then((result) => {
+                    if (result.success) {
+                        // A success always wins, even late — don't discard it.
+                        setIsLocked(false);
+                    } else if (!timedOut) {
+                        setIsLocked(true);
+                    }
+                })
+                .catch((error) => {
+                    console.error('Authentication Error:', error);
+                    if (!timedOut) setIsLocked(true);
+                })
+                .finally(() => {
+                    if (timer) clearTimeout(timer);
+                });
 
-            if (result.success) {
-                setIsLocked(false);
-            } else {
-                setIsLocked(true);
-            }
-        } catch (error) {
-            console.error('Authentication Error:', error);
-            setIsLocked(true);
+            await Promise.race([authPromise, timeoutPromise]);
+            // If the timeout won the race, `authPromise` is still running in the
+            // background and will apply its own result via the handlers above
+            // whenever it eventually settles — we just don't block on it here.
+        } finally {
+            authInFlight.current = false;
+            setAuthPending(false);
         }
     };
 
@@ -203,8 +255,8 @@ export function BiometricVault({ children, splashFinished, onUnlock }: Biometric
                             <Fingerprint size={120} color="#10B981" strokeWidth={1} />
                         </Pressable>
                         <Text style={styles.lockedText}>Vault Locked</Text>
-                        <Pressable onPress={authenticate} style={styles.unlockButton}>
-                            <Text style={styles.unlockButtonText}>Tap to Unlock</Text>
+                        <Pressable onPress={authenticate} style={[styles.unlockButton, authPending && styles.unlockButtonPending]}>
+                            <Text style={styles.unlockButtonText}>{authPending ? 'Unlocking…' : 'Tap to Unlock'}</Text>
                         </Pressable>
                     </View>
                 </View>
@@ -253,6 +305,9 @@ const styles = StyleSheet.create({
         backgroundColor: 'rgba(16, 185, 129, 0.1)', // Subtle tint
         borderWidth: 1,
         borderColor: '#10B981',
+    },
+    unlockButtonPending: {
+        opacity: 0.6,
     },
     unlockButtonText: {
         color: '#10B981',

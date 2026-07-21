@@ -594,14 +594,26 @@ function useGoalsStore(enabled: boolean) {
 
     // For shared goals you joined but do not own, other members update the
     // creator's goal row, so listen to per-goal contribution activity as well.
+    //
+    // FIX (push-notif-batch U2): `goals` is a fresh array reference on every
+    // fetchGoals() call (every dashboard focus, since GoalsProvider is mounted
+    // at root), which used to tear down and reopen N websocket channels on
+    // every refetch even when the actual set of joined shared goals hadn't
+    // changed. Mirrors the sorted-id-string-key pattern already used by
+    // useUnreadChatGroupCount's channel effect (hooks/useUnreadChatGroupCount.ts)
+    // — the effect below depends only on that string, so channels only
+    // resubscribe when the SET of ids actually changes.
+    const joinedSharedGoalIdsKey = goals
+        .filter((goal) => goal.is_shared && goal.user_id !== viewerUserId)
+        .map((goal) => goal.id)
+        .sort()
+        .join(',');
+
     useEffect(() => {
         if (IS_DEMO || !viewerUserId) return;
+        if (!joinedSharedGoalIdsKey) return;
 
-        const joinedSharedGoalIds = goals
-            .filter((goal) => goal.is_shared && goal.user_id !== viewerUserId)
-            .map((goal) => goal.id);
-
-        if (joinedSharedGoalIds.length === 0) return;
+        const joinedSharedGoalIds = joinedSharedGoalIdsKey.split(',');
 
         const contributionChannels = joinedSharedGoalIds.map((goalId) => (
             supabase
@@ -619,7 +631,10 @@ function useGoalsStore(enabled: boolean) {
                 supabase.removeChannel(channel);
             });
         };
-    }, [scheduleGoalsRefetch, goals, viewerUserId]);
+        // eslint-disable-next-line react-hooks/exhaustive-deps -- intentional: depends
+        // on the sorted id-set STRING, not `goals`, so refetches with an unchanged
+        // shared-goal set don't tear down/reopen these channels (see comment above).
+    }, [scheduleGoalsRefetch, joinedSharedGoalIdsKey, viewerUserId]);
 
     const refetch = useCallback(() => fetchGoals(true), [fetchGoals]);
 
