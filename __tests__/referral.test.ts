@@ -256,6 +256,22 @@ describe('redeemPendingReferral', () => {
     expect(supabase.rpc).toHaveBeenCalledTimes(2);
     expect(await AsyncStorage.getItem(PENDING_KEY)).toBeNull();
   });
+
+  it('retries within the SAME session after a rejected RPC request', async () => {
+    await AsyncStorage.setItem(PENDING_KEY, 'ABCD2345');
+    supabase.auth.getUser.mockResolvedValue({ data: { user: { id: 'u1' } } });
+    supabase.rpc
+      .mockRejectedValueOnce(new Error('connection reset'))
+      .mockResolvedValueOnce({ data: { ok: true, status: 'granted', reward_days: 14, referrer_rewarded: false }, error: null });
+
+    await redeemPendingReferral({ force: true });
+    expect(await AsyncStorage.getItem(PENDING_KEY)).toBe('ABCD2345');
+    await redeemPendingReferral({ force: true });
+
+    expect(supabase.rpc).toHaveBeenCalledTimes(2);
+    expect(Analytics.referralRedeemFailed).toHaveBeenCalledWith({ reason: 'connection reset' });
+    expect(await AsyncStorage.getItem(PENDING_KEY)).toBeNull();
+  });
 });
 describe('shareInvite', () => {
   it('guards on a missing username (no share)', async () => {

@@ -371,8 +371,12 @@ export async function redeemPendingReferral(opts?: { force?: boolean }): Promise
       });
       await emitReferralGranted({ proUntil, rewardDays });
     }
-  } catch {
-    _redeemSettledThisSession = true;
+  } catch (error) {
+    // A rejected RPC promise is also a transient transport failure. Keep the
+    // pending code and the session retryable, just as with Supabase's
+    // `{ error }` response path above.
+    const reason = error instanceof Error ? error.message : 'rpc_exception';
+    Analytics.referralRedeemFailed({ reason: reason.slice(0, 80) });
   } finally {
     _redeemInFlight = false;
   }
