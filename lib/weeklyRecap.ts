@@ -157,10 +157,14 @@ export function aggregateWeeklyRecap(
  * Never throws — returns null on no user, no data, or any error so the
  * caller can fall back to the generic notification body.
  *
- * Budget logic uses computeWeeklyBudget (same as the dashboard):
+ * Budget + spend use computeWeeklyBudget (same as the dashboard):
  *  - budgetLimit = sum of weekly category limits (excl. Savings)
  *  - budgetedSpent = this week's countable spend in budgeted categories
- *  - spent = all countable week spend (via aggregateWeeklyRecap)
+ *  - spent = weeklyBudget.totalSpent (all countable week spend)
+ * Stash/goal activity still comes from aggregateWeeklyRecap.
+ *
+ * Transaction fetch is bounded to [week.start, week.end) — Monday through
+ * next Monday exclusive — matching the Weekly Budgets card and modal.
  */
 export async function computeWeeklyPushSummary(): Promise<WeeklyPushSummary | null> {
     try {
@@ -169,12 +173,9 @@ export async function computeWeeklyPushSummary(): Promise<WeeklyPushSummary | nu
         const userId = sessionData?.session?.user?.id;
         if (!userId) return null;
 
-        // 2. Week window — Monday-based (same as the modal AND the Weekly
-        // Budgets card). Lower bound only (gte weekStart), exactly as
-        // WeeklyRecapModal fetches, so the push and the modal aggregate the
-        // identical set of rows.
+        // 2. Week window — Monday → next-Monday exclusive (dashboard parity)
         const now = new Date();
-        const weekStart = startOfWeek(now);
+        const week = getWeekWindow(now, 1);
 
         // 3. Profile (currency) + this week's transactions + budgets in parallel
         const [
@@ -186,7 +187,8 @@ export async function computeWeeklyPushSummary(): Promise<WeeklyPushSummary | nu
                 .from('transactions')
                 .select('amount, category, merchant, is_one_off, created_at, bank_account_id, currency_code, description')
                 .eq('user_id', userId)
-                .gte('created_at', weekStart.toISOString()),
+                .gte('created_at', week.start.toISOString())
+                .lt('created_at', week.end.toISOString()),
             supabase
                 .from('category_budgets')
                 .select('category_name, monthly_limit')
@@ -203,6 +205,8 @@ export async function computeWeeklyPushSummary(): Promise<WeeklyPushSummary | nu
         const homeCurrency: string | null = profile?.currency_code || null;
         const txRows = (txs || []) as WeeklyTxRow[];
 
+        // Stash / goal metrics only — spend figures come from computeWeeklyBudget
+        // so push "spent" cannot diverge from the dashboard week window/filters.
         const recap = aggregateWeeklyRecap(txRows, { homeCurrency });
 
         // Fold onto canonical categories (Savings kept in the map; computeWeeklyBudget drops it)
@@ -223,10 +227,10 @@ export async function computeWeeklyPushSummary(): Promise<WeeklyPushSummary | nu
         });
 
         const currencyCode = ((profile?.currency_code as string) || 'GBP') as CurrencyCode;
-        const hasActivity = recap.spent > 0 || recap.stashedInPots > 0;
+        const hasActivity = weeklyBudget.totalSpent > 0 || recap.stashedInPots > 0;
 
         return {
-            spent: recap.spent,
+            spent: weeklyBudget.totalSpent,
             stashed: recap.stashedInPots,
             budgetLimit: weeklyBudget.limit,
             budgetedSpent: weeklyBudget.spent,

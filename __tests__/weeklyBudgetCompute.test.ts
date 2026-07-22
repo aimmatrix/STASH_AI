@@ -99,6 +99,34 @@ describe('computeWeekSpendBreakdown', () => {
         );
         expect(totalSpent).toBeCloseTo(8);
     });
+
+    it('does not count a transaction at next Monday (exclusive end) — push/dashboard spend path', () => {
+        // Mixed set that a lower-bound-only fetch would still return: in-week
+        // Food plus a next-Monday row. Canonical computeWeeklyBudget.totalSpent
+        // (what computeWeeklyPushSummary now returns as `spent`) must ignore
+        // the next-Monday row.
+        const nextMonday = new Date(2026, 5, 15, 0, 0, 0); // exclusive week.end
+        const inWeek = txn({ amount: -25, category: 'Food' });
+        const afterWeek = txn({
+            amount: -999,
+            category: 'Food',
+            created_at: nextMonday.toISOString(),
+        });
+
+        const breakdown = computeWeekSpendBreakdown([inWeek, afterWeek], { now: WED });
+        expect(breakdown.totalSpent).toBeCloseTo(25);
+        expect(breakdown.byCategory.Food).toBeCloseTo(25);
+
+        const budget = computeWeeklyBudget({
+            transactions: [inWeek, afterWeek],
+            categoryLimits: { Food: 400 },
+            now: WED,
+        });
+        // Push spent === weeklyBudget.totalSpent; must match in-week only.
+        expect(budget.weeklySpending).toBeCloseTo(25);
+        expect(budget.weeklyBudget.totalSpent).toBeCloseTo(25);
+        expect(budget.weeklyBudget.spent).toBeCloseTo(25);
+    });
 });
 
 describe('computeWeeklyBudget', () => {

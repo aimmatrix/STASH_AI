@@ -5,9 +5,10 @@ import { ActivityIndicator, Modal, ScrollView, StyleSheet, View } from 'react-na
 import { Pressable } from './Pressable';
 import { Text } from './Text';
 import { CurrencyCode, formatMoney } from '../constants/Currencies';
+import { getWeekWindow } from '../lib/budgetPeriod';
 import { translateUiString } from '../lib/i18n/translationStore';
 import { supabase } from '../lib/supabase';
-import { WeeklyRecapData, aggregateWeeklyRecap, startOfWeek } from '../lib/weeklyRecap';
+import { WeeklyRecapData, aggregateWeeklyRecap } from '../lib/weeklyRecap';
 
 interface Props {
     visible: boolean;
@@ -27,7 +28,9 @@ export function WeeklyRecapModal({ visible, onClose, userId, currencyCode }: Pro
         const load = async () => {
             setLoading(true);
             try {
-                const weekStart = startOfWeek().toISOString();
+                // Monday → next-Monday exclusive window — same bounds as the
+                // Weekly Budgets card and weekly push summary.
+                const week = getWeekWindow(new Date(), 1);
 
                 // Single authoritative source: the transactions log.
                 //
@@ -39,15 +42,22 @@ export function WeeklyRecapModal({ visible, onClose, userId, currencyCode }: Pro
                 // of what the user actually did this week (instead of using
                 // goals.updated_at / pots.updated_at which can be touched
                 // for other reasons).
+                //
+                // bank_account_id / currency_code / description are required so
+                // isCountableSpend + isForeignLinkedTxn match the dashboard.
                 const { data: txs } = await supabase
                     .from('transactions')
-                    .select('amount, category, merchant, is_one_off, created_at')
+                    .select('amount, category, merchant, is_one_off, created_at, bank_account_id, currency_code, description')
                     .eq('user_id', userId)
-                    .gte('created_at', weekStart);
+                    .gte('created_at', week.start.toISOString())
+                    .lt('created_at', week.end.toISOString());
 
-                // Delegate to the shared pure aggregation — same logic as the
-                // weekly push notification body so the two surfaces always agree.
-                const result = aggregateWeeklyRecap(txs || []);
+                // Delegate to the shared pure aggregation — same countable-spend
+                // + FX rules as the weekly push and Weekly Budgets card.
+                // currencyCode is the profile/display home currency on this surface.
+                const result = aggregateWeeklyRecap(txs || [], {
+                    homeCurrency: currencyCode,
+                });
 
                 if (!cancelled) {
                     setData(result);
@@ -73,7 +83,7 @@ export function WeeklyRecapModal({ visible, onClose, userId, currencyCode }: Pro
         return () => {
             cancelled = true;
         };
-    }, [visible, userId]);
+    }, [visible, userId, currencyCode]);
 
     const money = (n: number) => formatMoney(n, currencyCode as CurrencyCode);
 
