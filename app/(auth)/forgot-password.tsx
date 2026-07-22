@@ -106,23 +106,28 @@ export default function ForgotPasswordScreen() {
         }
 
         setLoading(true);
-        // redirectTo keeps the magic-link fallback ((auth)/reset-password) working
-        // for any email client that surfaces the link instead of the code.
-        const { error: sendErr } = await supabase.auth.resetPasswordForEmail(trimmed, {
-            redirectTo: 'stashai://reset-password',
-        });
-        setLoading(false);
-
-        if (sendErr) {
-            setError(sendErr.message);
-            return;
+        try {
+            // redirectTo keeps the magic-link fallback ((auth)/reset-password) working
+            // for any email client that surfaces the link instead of the code.
+            const { error: sendErr } = await supabase.auth.resetPasswordForEmail(trimmed, {
+                redirectTo: 'stashai://reset-password',
+            });
+            if (sendErr) {
+                setError(sendErr.message);
+                return;
+            }
+            setEmail(trimmed);
+            setCode('');
+            setCooldown(RESEND_COOLDOWN_SECONDS);
+            setPhase('code');
+            // Drop the user straight onto the code field so they can type immediately.
+            setTimeout(() => codeRef.current?.focus(), 60);
+        } catch (err) {
+            console.error('[forgot-password] sendCode failed:', err);
+            setError('Something went wrong. Please try again.');
+        } finally {
+            setLoading(false);
         }
-        setEmail(trimmed);
-        setCode('');
-        setCooldown(RESEND_COOLDOWN_SECONDS);
-        setPhase('code');
-        // Drop the user straight onto the code field so they can type immediately.
-        setTimeout(() => codeRef.current?.focus(), 60);
     };
 
     // Back to step 1 to fix a mistyped address. We refocus the email field on the
@@ -144,16 +149,22 @@ export default function ForgotPasswordScreen() {
         if (cooldown > 0 || loading) return;
         setError('');
         setLoading(true);
-        const { error: sendErr } = await supabase.auth.resetPasswordForEmail(email, {
-            redirectTo: 'stashai://reset-password',
-        });
-        setLoading(false);
-        if (sendErr) {
-            setError(sendErr.message);
-            return;
+        try {
+            const { error: sendErr } = await supabase.auth.resetPasswordForEmail(email, {
+                redirectTo: 'stashai://reset-password',
+            });
+            if (sendErr) {
+                setError(sendErr.message);
+                return;
+            }
+            setCode('');
+            setCooldown(RESEND_COOLDOWN_SECONDS);
+        } catch (err) {
+            console.error('[forgot-password] resendCode failed:', err);
+            setError('Something went wrong. Please try again.');
+        } finally {
+            setLoading(false);
         }
-        setCode('');
-        setCooldown(RESEND_COOLDOWN_SECONDS);
     };
 
     // Step 2 → verify the code, establishing a recovery session.
@@ -171,23 +182,31 @@ export default function ForgotPasswordScreen() {
         // wizard back to the email step and let "Sign In" bypass the password).
         beginPasswordRecovery();
         setLoading(true);
-        const { error: verifyErr } = await supabase.auth.verifyOtp({
-            email,
-            token,
-            type: 'recovery',
-        });
-        setLoading(false);
-
-        if (verifyErr) {
-            // No session was established — drop the guard so a later real login
-            // isn't suppressed.
+        try {
+            const { error: verifyErr } = await supabase.auth.verifyOtp({
+                email,
+                token,
+                type: 'recovery',
+            });
+            if (verifyErr) {
+                // No session was established — drop the guard so a later real login
+                // isn't suppressed.
+                endPasswordRecovery();
+                // Supabase returns "Token has expired or is invalid" for both cases.
+                setError('That code is invalid or has expired. Request a new one.');
+                return;
+            }
+            setError('');
+            setPhase('password');
+        } catch (err) {
+            // Thrown (non-AuthError) failure — same recovery-guard cleanup as the
+            // error branch, or the next real login would be suppressed.
             endPasswordRecovery();
-            // Supabase returns "Token has expired or is invalid" for both cases.
-            setError('That code is invalid or has expired. Request a new one.');
-            return;
+            console.error('[forgot-password] verifyCode failed:', err);
+            setError('Something went wrong. Please try again.');
+        } finally {
+            setLoading(false);
         }
-        setError('');
-        setPhase('password');
     };
 
     // Step 3 → set the new password, then sign out so login is fresh.
@@ -203,39 +222,44 @@ export default function ForgotPasswordScreen() {
         }
 
         setLoading(true);
-        const { error: updateErr } = await supabase.auth.updateUser({ password });
-        if (updateErr) {
-            setLoading(false);
-            // If the recovery session lapsed while the user was choosing a
-            // password, updateUser fails with a session/JWT error. Send them
-            // back to request a fresh code instead of stranding them with a raw
-            // error on a step they can no longer complete. Validation errors
-            // (weak password, etc.) keep them here with the message.
-            if (isRecoverySessionGone(updateErr)) {
-                // The recovery session is gone — end the guard (nothing to adopt
-                // anyway) and send them back to request a fresh code.
-                endPasswordRecovery();
-                setCode('');
-                setPassword('');
-                setConfirm('');
-                setError('Your reset code expired. Please request a new one.');
-                setPhase('email');
-                setTimeout(() => emailRef.current?.focus(), 60);
+        try {
+            const { error: updateErr } = await supabase.auth.updateUser({ password });
+            if (updateErr) {
+                // If the recovery session lapsed while the user was choosing a
+                // password, updateUser fails with a session/JWT error. Send them
+                // back to request a fresh code instead of stranding them with a raw
+                // error on a step they can no longer complete. Validation errors
+                // (weak password, etc.) keep them here with the message.
+                if (isRecoverySessionGone(updateErr)) {
+                    // The recovery session is gone — end the guard (nothing to adopt
+                    // anyway) and send them back to request a fresh code.
+                    endPasswordRecovery();
+                    setCode('');
+                    setPassword('');
+                    setConfirm('');
+                    setError('Your reset code expired. Please request a new one.');
+                    setPhase('email');
+                    setTimeout(() => emailRef.current?.focus(), 60);
+                    return;
+                }
+                setError(updateErr.message);
                 return;
             }
-            setError(updateErr.message);
-            return;
+            // Password is set. Drop the recovery session FIRST, keeping the guard set
+            // across signOut so a concurrent TOKEN_REFRESHED can't be adopted as a
+            // login mid-teardown (SIGNED_OUT carries a null user, so it's processed
+            // normally regardless of the flag). Then release the guard. The user logs
+            // in fresh with the new password instead of landing in the app
+            // half-authenticated.
+            await supabase.auth.signOut().catch(() => {});
+            endPasswordRecovery();
+            setPhase('done');
+        } catch (err) {
+            console.error('[forgot-password] savePassword failed:', err);
+            setError('Something went wrong. Please try again.');
+        } finally {
+            setLoading(false);
         }
-        // Password is set. Drop the recovery session FIRST, keeping the guard set
-        // across signOut so a concurrent TOKEN_REFRESHED can't be adopted as a
-        // login mid-teardown (SIGNED_OUT carries a null user, so it's processed
-        // normally regardless of the flag). Then release the guard. The user logs
-        // in fresh with the new password instead of landing in the app
-        // half-authenticated.
-        await supabase.auth.signOut().catch(() => {});
-        endPasswordRecovery();
-        setLoading(false);
-        setPhase('done');
     };
 
     const subtitle = (() => {

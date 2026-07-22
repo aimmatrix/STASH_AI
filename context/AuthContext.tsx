@@ -448,9 +448,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }, [user?.id]);
 
     const signIn = useCallback(async (email: string, password: string) => {
-        const { error } = await supabase.auth.signInWithPassword({ email, password });
-        if (!error) { try { Analytics.signIn(); } catch {} }
-        return { error: error as Error | null };
+        // Mirror signUp's try/catch: signInWithPassword rethrows non-AuthError
+        // exceptions (e.g. a storage failure inside _saveSession). Callers do
+        // `setLoading(true); await signIn(); setLoading(false)` — an uncaught
+        // throw here strands the login button disabled until app restart.
+        try {
+            const { error } = await supabase.auth.signInWithPassword({ email, password });
+            if (!error) { try { Analytics.signIn(); } catch {} }
+            return { error: error as Error | null };
+        } catch (err) {
+            console.error('SignIn Exception:', err);
+            return { error: err as Error };
+        }
     }, []);
 
     const signUp = useCallback(async (email: string, password: string) => {

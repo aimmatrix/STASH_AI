@@ -61,9 +61,17 @@ export function BiometricVault({ children, splashFinished, onUnlock }: Biometric
     const generateFreshStartWhisper = useCallback(async (amount: number, currencySymbol: string) => {
         try {
             const userMessage = `The user just received their payday of ${currencySymbol}${amount.toLocaleString()}. Generate ONE short, motivating "Fresh Start" message (max 25 words). Be warm, encouraging, and specific to the amount. No emojis. Example: "New month, new goals. Your ${currencySymbol}${amount.toLocaleString()} is ready to work for you."`;
-            const { data, error } = await invokeAuthedFunction('gemini-proxy', {
-                body: { action: 'chat', payload: { history: [], userContext: '', userMessage } },
-            });
+            // Timeout race: this runs on the post-unlock path, and a hung edge
+            // call would silently swallow the payday modal forever. Late
+            // resolution is discarded (fallback already shown).
+            const { data, error } = await Promise.race([
+                invokeAuthedFunction('gemini-proxy', {
+                    body: { action: 'chat', payload: { history: [], userContext: '', userMessage } },
+                }),
+                new Promise<never>((_, reject) =>
+                    setTimeout(() => reject(new Error('whisper timeout')), 8000)
+                ),
+            ]);
             if (error) throw error;
             if (data?.error) throw new Error(data.error);
             return (data?.result ?? '').trim();
@@ -260,11 +268,15 @@ export function BiometricVault({ children, splashFinished, onUnlock }: Biometric
     // authInFlight makes concurrent calls a no-op. The 30s race means a hung
     // native call can no longer permanently brick the overlay: on timeout we
     // reset the guard (so a fresh tap issues a NEW native call) but leave
-    // isLocked true. The original promise is NOT cancelled — if it later
-    // resolves successfully we still unlock (spec: don't discard a late
-    // success). A late FAILURE/error is only applied if we didn't already time
-    // out, so it can't re-lock the vault after a subsequent fresh attempt has
-    // already succeeded.
+    // isLocked true. On timeout we also best-effort cancelAuthenticate() the
+    // hung native session (Android implements it; elsewhere it throws
+    // UnavailabilityError, swallowed) — without this, the post-timeout retry
+    // stacked a SECOND concurrent native prompt on top of the hung one, which
+    // some Android versions reject outright, re-freezing the overlay. If the
+    // original promise somehow still resolves successfully we still unlock
+    // (spec: don't discard a late success). A late FAILURE/error is only
+    // applied if we didn't already time out, so it can't re-lock the vault
+    // after a subsequent fresh attempt has already succeeded.
     const AUTH_TIMEOUT_MS = 30000;
 
     const authenticate = async () => {
@@ -279,6 +291,7 @@ export function BiometricVault({ children, splashFinished, onUnlock }: Biometric
             const timeoutPromise = new Promise<'timeout'>((resolve) => {
                 timer = setTimeout(() => {
                     timedOut = true;
+                    LocalAuthentication.cancelAuthenticate().catch(() => {});
                     resolve('timeout');
                 }, AUTH_TIMEOUT_MS);
             });
