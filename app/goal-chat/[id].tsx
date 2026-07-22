@@ -1178,6 +1178,7 @@ export default function GoalChatScreen() {
                         keyExtractor={(m) => m.id}
                         renderItem={renderItem}
                         inverted
+                        alwaysBounceVertical
                         removeClippedSubviews
                         initialNumToRender={15}
                         maxToRenderPerBatch={10}
@@ -1185,7 +1186,10 @@ export default function GoalChatScreen() {
                         contentContainerStyle={
                             messages.length === 0
                                 ? { flex: 1 }
-                                : { paddingHorizontal: 14, paddingVertical: 12 }
+                                // List is inverted, so paddingBottom here renders as the
+                                // visual TOP of the conversation — extra 24px so the
+                                // oldest message doesn't hard-stop flush under the header.
+                                : { paddingHorizontal: 14, paddingTop: 12, paddingBottom: 36 }
                         }
                         onEndReached={hasMore ? loadOlder : undefined}
                         onEndReachedThreshold={0.4}
