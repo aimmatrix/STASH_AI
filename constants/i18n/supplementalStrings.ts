@@ -9,6 +9,17 @@ import type { LanguageCode } from './languages';
 
 export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<string, string>>> = {
   "ar": {
+    // Statement scan score (2026-07-22 overnight batch)
+    "Your first Money Scan": "مسحك المالي الأول",
+    "Your Money Scan": "مسحك المالي",
+    "Excellent money form": "وضع مالي ممتاز",
+    "Solid — a few easy wins": "جيد — بعض التحسينات السهلة",
+    "Decent, with clear leaks to plug": "مقبول، مع تسريبات واضحة يجب سدها",
+    "Let's turn this around together": "دعنا نصلح الأمر معًا",
+    "Doing well": "أداء جيد",
+    "Spending responsibly": "إنفاق مسؤول",
+    "Worth watching": "يستحق المراقبة",
+    "Your next steps": "خطواتك التالية",
     // Solon call transcripts (2026-07-21)
     "Solon calls": "مكالمات سولون",
     "No saved calls yet": "لا توجد مكالمات محفوظة بعد",
@@ -1782,6 +1793,17 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Hold the grip handle and drag a card to move it. Tap the eye to hide it — hidden cards stay in Add widgets.": "أمسك مقبض السحب واسحب البطاقة لتحريكها. اضغط على أيقونة العين لإخفائها — تبقى البطاقات المخفية ضمن إضافة الأدوات.",
   },
   "de": {
+    // Statement scan score (2026-07-22 overnight batch)
+    "Your first Money Scan": "Dein erster Kontoauszug-Scan",
+    "Your Money Scan": "Dein Kontoauszug-Scan",
+    "Excellent money form": "Ausgezeichnete Finanzform",
+    "Solid — a few easy wins": "Solide — ein paar einfache Verbesserungen",
+    "Decent, with clear leaks to plug": "Okay, mit klaren Lecks zum Stopfen",
+    "Let's turn this around together": "Lass uns das gemeinsam umkehren",
+    "Doing well": "Gut gemacht",
+    "Spending responsibly": "Verantwortungsbewusst ausgeben",
+    "Worth watching": "Beobachten",
+    "Your next steps": "Deine nächsten Schritte",
     // Solon call transcripts (2026-07-21)
     "Solon calls": "Solon-Anrufe",
     "No saved calls yet": "Noch keine gespeicherten Anrufe",
@@ -3560,6 +3582,17 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Hold the grip handle and drag a card to move it. Tap the eye to hide it — hidden cards stay in Add widgets.": "Halte den Ziehpunkt gedrückt und ziehe eine Karte, um sie zu verschieben. Tippe auf das Auge, um sie auszublenden — ausgeblendete Karten bleiben unter Widgets hinzufügen.",
   },
   "fr": {
+    // Statement scan score (2026-07-22 overnight batch)
+    "Your first Money Scan": "Votre premier scan financier",
+    "Your Money Scan": "Votre scan financier",
+    "Excellent money form": "Excellente forme financière",
+    "Solid — a few easy wins": "Solide — quelques victoires faciles",
+    "Decent, with clear leaks to plug": "Correct, avec des fuites claires à combler",
+    "Let's turn this around together": "Redressons la barre ensemble",
+    "Doing well": "Bons points",
+    "Spending responsibly": "Dépenses responsables",
+    "Worth watching": "À surveiller",
+    "Your next steps": "Vos prochaines étapes",
     // Solon call transcripts (2026-07-21)
     "Solon calls": "Appels Solon",
     "No saved calls yet": "Aucun appel enregistré pour le moment",
@@ -5339,6 +5372,17 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Hold the grip handle and drag a card to move it. Tap the eye to hide it — hidden cards stay in Add widgets.": "Maintenez la poignée et faites glisser une carte pour la déplacer. Appuyez sur l'œil pour la masquer — les cartes masquées restent dans Ajouter des widgets.",
   },
   "es": {
+    // Statement scan score (2026-07-22 overnight batch)
+    "Your first Money Scan": "Tu primer escaneo financiero",
+    "Your Money Scan": "Tu escaneo financiero",
+    "Excellent money form": "Excelente forma financiera",
+    "Solid — a few easy wins": "Sólido — algunas mejoras fáciles",
+    "Decent, with clear leaks to plug": "Aceptable, con fugas claras por tapar",
+    "Let's turn this around together": "Vamos a darle la vuelta juntos",
+    "Doing well": "Lo estás haciendo bien",
+    "Spending responsibly": "Gasto responsable",
+    "Worth watching": "A vigilar",
+    "Your next steps": "Tus próximos pasos",
     // Solon call transcripts (2026-07-21)
     "Solon calls": "Llamadas de Solon",
     "No saved calls yet": "Aún no hay llamadas guardadas",
@@ -7118,6 +7162,17 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Hold the grip handle and drag a card to move it. Tap the eye to hide it — hidden cards stay in Add widgets.": "Mantén pulsada el asa y arrastra una tarjeta para moverla. Toca el ojo para ocultarla — las tarjetas ocultas permanecen en Añadir widgets.",
   },
   "it": {
+    // Statement scan score (2026-07-22 overnight batch)
+    "Your first Money Scan": "La tua prima scansione finanziaria",
+    "Your Money Scan": "La tua scansione finanziaria",
+    "Excellent money form": "Ottima forma finanziaria",
+    "Solid — a few easy wins": "Solida — alcuni miglioramenti facili",
+    "Decent, with clear leaks to plug": "Discreta, con perdite chiare da tappare",
+    "Let's turn this around together": "Rimettiamoci in carreggiata insieme",
+    "Doing well": "Punti di forza",
+    "Spending responsibly": "Spesa responsabile",
+    "Worth watching": "Da tenere d'occhio",
+    "Your next steps": "I tuoi prossimi passi",
     // Solon call transcripts (2026-07-21)
     "Solon calls": "Chiamate con Solon",
     "No saved calls yet": "Ancora nessuna chiamata salvata",
@@ -8896,6 +8951,17 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Hold the grip handle and drag a card to move it. Tap the eye to hide it — hidden cards stay in Add widgets.": "Tieni premuta la maniglia e trascina una card per spostarla. Tocca l'occhio per nasconderla — le card nascoste restano in Aggiungi widget.",
   },
   "nl": {
+    // Statement scan score (2026-07-22 overnight batch)
+    "Your first Money Scan": "Je eerste geldscan",
+    "Your Money Scan": "Je geldscan",
+    "Excellent money form": "Uitstekende financiële vorm",
+    "Solid — a few easy wins": "Solide — een paar makkelijke verbeteringen",
+    "Decent, with clear leaks to plug": "Redelijk, met duidelijke lekken om te dichten",
+    "Let's turn this around together": "Laten we dit samen ombuigen",
+    "Doing well": "Dit gaat goed",
+    "Spending responsibly": "Verantwoord uitgeven",
+    "Worth watching": "Om in de gaten te houden",
+    "Your next steps": "Je volgende stappen",
     // Solon call transcripts (2026-07-21)
     "Solon calls": "Solon-gesprekken",
     "No saved calls yet": "Nog geen opgeslagen gesprekken",
@@ -10675,6 +10741,17 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Hold the grip handle and drag a card to move it. Tap the eye to hide it — hidden cards stay in Add widgets.": "Houd de greep vast en sleep een kaart om deze te verplaatsen. Tik op het oog om hem te verbergen — verborgen kaarten blijven staan bij Widgets toevoegen.",
   },
   "tr": {
+    // Statement scan score (2026-07-22 overnight batch)
+    "Your first Money Scan": "İlk Para Taramanız",
+    "Your Money Scan": "Para Taramanız",
+    "Excellent money form": "Mükemmel mali durum",
+    "Solid — a few easy wins": "Sağlam — birkaç kolay kazanım",
+    "Decent, with clear leaks to plug": "İdare eder, giderilmesi gereken belirgin sızıntılar var",
+    "Let's turn this around together": "Bunu birlikte tersine çevirelim",
+    "Doing well": "İyi gidenler",
+    "Spending responsibly": "Sorumlu harcama",
+    "Worth watching": "Dikkat edilmesi gerekenler",
+    "Your next steps": "Sonraki adımlarınız",
     // Solon call transcripts (2026-07-21)
     "Solon calls": "Solon aramaları",
     "No saved calls yet": "Henüz kaydedilmiş arama yok",

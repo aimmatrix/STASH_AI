@@ -3,7 +3,7 @@ import { BlurView } from 'expo-blur';
 import * as DocumentPicker from 'expo-document-picker';
 import * as FileSystem from 'expo-file-system/legacy';
 import LottieView from 'lottie-react-native';
-import { AlertTriangle, ChevronDown, FileText, Lightbulb, Lock, Plus, Sparkles, Trash2, UploadCloud } from 'lucide-react-native';
+import { AlertTriangle, CheckCircle2, ChevronDown, FileText, Lightbulb, ListChecks, Lock, Plus, ShieldCheck, Sparkles, Trash2, UploadCloud } from 'lucide-react-native';
 import React, { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Platform, ScrollView, StyleSheet, Switch, View } from 'react-native';
 import { Pressable } from './Pressable';
@@ -25,6 +25,10 @@ import { auditFromCategoryAverages, buildBudgetFromAudit } from '../lib/spending
 import { foldBudgetLinesToCanonical } from '../lib/budgetCategories';
 import type { StashBudgetResponse } from '../lib/aiService';
 import { StatementAccountPicker, type ImportableBankAccount } from './StatementAccountPicker';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { computeStatementScore, type StatementScore } from '../lib/statementScore';
+import { ScoreRing } from './ScoreRing';
+import { claimFirstImportPoints } from '../lib/points';
 
 interface SubscriptionMatch {
     name: string;
@@ -160,6 +164,11 @@ export function BankImportScreen() {
     const [expandedBucket, setExpandedBucket] = useState<BucketKey | null>(null);
     const [monthlyIncomeEstimate, setMonthlyIncomeEstimate] = useState<number>(0);
     const [duplicateGroups, setDuplicateGroups] = useState<DuplicateSubscriptionGroup[]>([]);
+    // Statement Scan score (2026-07-22 overnight batch) — computed from the
+    // SAME grounded audit the custom budget is built from, so the score, the
+    // breakdown, and the plan below always tell one consistent story.
+    const [statementScore, setStatementScore] = useState<StatementScore | null>(null);
+    const [isFirstScan, setIsFirstScan] = useState(false);
     const reviewSheetRef = useRef<BottomSheet>(null);
 
     const animationTexts = [
@@ -278,6 +287,21 @@ export function BankImportScreen() {
 
         setIsAnalyzing(true);
         setDuplicateGroups([]); // clear any duplicates from a previous run
+        setStatementScore(null);
+
+        // First-scan flag for the score section's header copy. Best-effort:
+        // never blocks or fails the analysis if storage is unavailable.
+        let firstScan = false;
+        const scanCountKey = user ? `@stashai:statement_scans:${user.id}` : null;
+        if (scanCountKey) {
+            try {
+                const raw = await AsyncStorage.getItem(scanCountKey);
+                firstScan = !raw;
+            } catch {
+                firstScan = false;
+            }
+        }
+        setIsFirstScan(firstScan);
 
         try {
             // Separate PDFs from text files
@@ -386,7 +410,10 @@ export function BankImportScreen() {
 
                 // Flag duplicate recurring subscriptions — within this statement
                 // and against what the user already tracks — with a heads-up.
-                void runDuplicateCheck(subs);
+                // Kicked off concurrently with the profile fetch below and
+                // awaited before scoring, so the score uses the SAME duplicate
+                // count the banner shows (not stale state from a prior run).
+                const duplicateGroupsPromise = runDuplicateCheck(subs);
 
                 // Fetch user's set monthly income from profile
                 const { data: profile } = await supabase
@@ -410,6 +437,7 @@ export function BankImportScreen() {
                 // so the review sheet and the saved budget always match.
                 const rawBudget = data.analysis.suggested_budget;
                 let budget: BudgetLimits = rawBudget || null;
+                let score: StatementScore | null = null;
                 if (rawBudget) {
                     const averages = (['needs', 'wants', 'savings'] as const).flatMap((bucket) =>
                         Object.entries(rawBudget[bucket]?.categories || {}).map(([category, amount]) => ({
@@ -422,14 +450,43 @@ export function BankImportScreen() {
                         buildBudgetFromAudit(audit, { currencySymbol, currencyCode }),
                         currencyCode,
                     );
+
+                    // Score off the SAME grounded audit + the SAME subs/dupes
+                    // being set in this success path — never stale state.
+                    const dupGroupsForScore = await duplicateGroupsPromise;
+                    score = computeStatementScore({
+                        audit,
+                        subscriptionsMonthly: subs.reduce((sum, s) => sum + (Number(s.amount) || 0), 0),
+                        subscriptionCount: subs.length,
+                        duplicateGroupCount: dupGroupsForScore.length,
+                        currencySymbol,
+                    });
+                } else {
+                    // No grounded audit (deterministic empty case) — nothing to
+                    // score, but still let the duplicate check settle so its
+                    // banner/alert behave exactly as before.
+                    await duplicateGroupsPromise;
                 }
 
                 setSuggestedBudget(budget);
+                setStatementScore(score);
                 setInsights(data.analysis.insights || []);
                 setWarnings(data.analysis.warnings || []);
                 setMonthlyIncomeEstimate(effectiveIncome > 0 ? effectiveIncome : aiIncomeEstimate);
                 setExpandedBucket(null);
                 reviewSheetRef.current?.expand();
+
+                // First-scan bookkeeping — increment the local scan counter now
+                // that analysis succeeded. Best-effort, never blocks the UI.
+                if (scanCountKey) {
+                    try {
+                        const raw = await AsyncStorage.getItem(scanCountKey);
+                        const nextCount = (Number(raw) || 0) + 1;
+                        await AsyncStorage.setItem(scanCountKey, String(nextCount));
+                    } catch {
+                        // Non-critical — worst case the "first scan" copy repeats.
+                    }
+                }
             } else {
                 Alert.alert('Analysis Empty', 'No data could be extracted from these documents.');
             }
@@ -486,7 +543,7 @@ export function BankImportScreen() {
      * user's already-tracked subscriptions, then surface a heads-up popup. The
      * persistent banner in the review sheet keeps the detail visible.
      */
-    const runDuplicateCheck = async (subs: SubscriptionMatch[]) => {
+    const runDuplicateCheck = async (subs: SubscriptionMatch[]): Promise<DuplicateSubscriptionGroup[]> => {
         try {
             let existing: { merchant?: string | null; name?: string | null; amount: number; frequency?: string | null }[] = [];
             if (user) {
@@ -524,8 +581,10 @@ export function BankImportScreen() {
                     [{ text: 'Got it' }],
                 );
             }
+            return groups;
         } catch (e) {
             if (__DEV__) console.warn('[Import] duplicate check failed:', e);
+            return [];
         }
     };
 
@@ -806,6 +865,10 @@ export function BankImportScreen() {
             // Clear file → account linkage now that it's persisted.
             setFileAccountMap({});
 
+            // Fire-and-forget: award the one-time first-statement-import points
+            // (server re-validates + dedupes). Never blocks or throws on this path.
+            void claimFirstImportPoints();
+
             // Importing a statement that found ≥3 subscriptions is a strong
             // "this app is useful" moment — ask for an App Store review.
             // maybeRequestReview gates internally (90-day cap, no recent error).
@@ -820,6 +883,26 @@ export function BankImportScreen() {
         }
     };
 
+
+    // Statement Scan score groups — split doingWell into general vs.
+    // category-specific items so the review sheet can label them separately
+    // ("Doing well" vs "Spending responsibly").
+    const scoreDoingWellGeneral = statementScore?.doingWell.filter((i) => !i.category) ?? [];
+    const scoreDoingWellByCategory = statementScore?.doingWell.filter((i) => !!i.category) ?? [];
+    const scoreColor =
+        statementScore?.band === 'excellent' || statementScore?.band === 'solid'
+            ? '#10B981'
+            : statementScore?.band === 'mixed'
+                ? '#F59E0B'
+                : '#EF4444';
+    const scoreSubtitle =
+        statementScore?.band === 'excellent'
+            ? 'Excellent money form'
+            : statementScore?.band === 'solid'
+                ? 'Solid — a few easy wins'
+                : statementScore?.band === 'mixed'
+                    ? 'Decent, with clear leaks to plug'
+                    : "Let's turn this around together";
 
     // Total income the budget is distributed across — used to render
     // percentage labels per bucket so the user sees "Needs (52%)" etc.
@@ -1106,6 +1189,82 @@ export function BankImportScreen() {
             >
                 <BottomSheetScrollView contentContainerStyle={styles.sheetContent}>
                     <Text style={styles.sheetTitle}>Review Analysis</Text>
+
+                    {/* Statement Scan score — a deterministic 0–100 read on this
+                        statement, computed from the same grounded audit the
+                        custom budget below is built from (lib/statementScore).
+                        Sits above everything else as the at-a-glance headline. */}
+                    {statementScore && (
+                        <View style={importStyles.scoreSection}>
+                            <View style={importStyles.scoreHeaderRow}>
+                                <ScoreRing
+                                    score={statementScore.score}
+                                    color={scoreColor}
+                                    size={92}
+                                    strokeWidth={8}
+                                    caption="of 100"
+                                    accessibilityLabel={isFirstScan ? 'Your first Money Scan' : 'Your Money Scan'}
+                                />
+                                <View style={importStyles.scoreHeaderText}>
+                                    <Text style={styles.sectionTitle}>
+                                        {isFirstScan ? 'Your first Money Scan' : 'Your Money Scan'}
+                                    </Text>
+                                    <Text style={importStyles.scoreSubtitle}>{scoreSubtitle}</Text>
+                                </View>
+                            </View>
+
+                            {scoreDoingWellGeneral.length > 0 && (
+                                <View style={importStyles.scoreGroup}>
+                                    <Text style={importStyles.scoreGroupTitle}>Doing well</Text>
+                                    {scoreDoingWellGeneral.map((item, idx) => (
+                                        <View key={idx} style={importStyles.scoreItemRow}>
+                                            <CheckCircle2 size={14} color="#10B981" style={importStyles.scoreItemIcon} />
+                                            <Text style={importStyles.scoreItemText}>{item.text}</Text>
+                                        </View>
+                                    ))}
+                                </View>
+                            )}
+
+                            {scoreDoingWellByCategory.length > 0 && (
+                                <View style={importStyles.scoreGroup}>
+                                    <Text style={importStyles.scoreGroupTitle}>Spending responsibly</Text>
+                                    {scoreDoingWellByCategory.map((item, idx) => (
+                                        <View key={idx} style={importStyles.scoreItemRow}>
+                                            <ShieldCheck size={14} color="#10B981" style={importStyles.scoreItemIcon} />
+                                            <Text style={importStyles.scoreItemText}>{item.text}</Text>
+                                        </View>
+                                    ))}
+                                </View>
+                            )}
+
+                            {statementScore.watchOut.length > 0 && (
+                                <View style={importStyles.scoreGroup}>
+                                    <Text style={importStyles.scoreGroupTitle}>Worth watching</Text>
+                                    {statementScore.watchOut.map((item, idx) => (
+                                        <View key={idx} style={importStyles.scoreItemRow}>
+                                            <AlertTriangle size={14} color="#FBBF24" style={importStyles.scoreItemIcon} />
+                                            <Text style={[importStyles.scoreItemText, importStyles.scoreItemTextWarn]}>{item.text}</Text>
+                                        </View>
+                                    ))}
+                                </View>
+                            )}
+
+                            {statementScore.steps.length > 0 && (
+                                <View style={importStyles.scoreGroup}>
+                                    <View style={importStyles.scoreStepsHeaderRow}>
+                                        <ListChecks size={14} color="#9CA3AF" style={importStyles.scoreItemIcon} />
+                                        <Text style={importStyles.scoreGroupTitle}>Your next steps</Text>
+                                    </View>
+                                    {statementScore.steps.map((step, idx) => (
+                                        <View key={idx} style={importStyles.scoreItemRow}>
+                                            <Text style={importStyles.scoreStepNumber}>{idx + 1}.</Text>
+                                            <Text style={importStyles.scoreItemText}>{step}</Text>
+                                        </View>
+                                    ))}
+                                </View>
+                            )}
+                        </View>
+                    )}
 
                     {/* Duplicate-subscription heads-up — the same signal as the
                         popup, kept visible so it isn't missed. */}
@@ -1811,5 +1970,71 @@ const importStyles = StyleSheet.create({
         fontFamily: 'Inter_400Regular',
         marginTop: 8,
         fontStyle: 'italic',
+    },
+    // Statement Scan score section (2026-07-22 overnight batch)
+    scoreSection: {
+        backgroundColor: '#1A1A1A',
+        borderRadius: 16,
+        padding: 16,
+        marginBottom: 20,
+        borderWidth: 1,
+        borderColor: '#2D3748',
+        gap: 14,
+    },
+    scoreHeaderRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 16,
+    },
+    scoreHeaderText: {
+        flex: 1,
+    },
+    scoreSubtitle: {
+        fontSize: 13,
+        color: '#9CA3AF',
+        fontFamily: 'Inter_400Regular',
+        marginTop: 2,
+        lineHeight: 18,
+    },
+    scoreGroup: {
+        gap: 6,
+    },
+    scoreGroupTitle: {
+        fontSize: 12,
+        fontWeight: '700',
+        color: '#9CA3AF',
+        fontFamily: 'Inter_700Bold',
+        textTransform: 'uppercase',
+        letterSpacing: 0.4,
+    },
+    scoreStepsHeaderRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 6,
+    },
+    scoreItemRow: {
+        flexDirection: 'row',
+        alignItems: 'flex-start',
+        gap: 8,
+    },
+    scoreItemIcon: {
+        marginTop: 2,
+    },
+    scoreItemText: {
+        flex: 1,
+        fontSize: 13,
+        color: '#E5E7EB',
+        fontFamily: 'Inter_400Regular',
+        lineHeight: 19,
+    },
+    scoreItemTextWarn: {
+        color: '#FCD34D',
+    },
+    scoreStepNumber: {
+        fontSize: 13,
+        color: '#6B7280',
+        fontFamily: 'Inter_600SemiBold',
+        fontWeight: '600',
+        width: 16,
     },
 });
