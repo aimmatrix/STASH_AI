@@ -98,7 +98,7 @@ export const GATE_COPY: Record<string, { title: string; description: string }> =
   banking: { title: 'Bank Sync', description: 'Auto-import transactions and link multiple accounts — with Stash Pro.' },
   scanReceipts: { title: 'Screenshot Scan', description: 'Upload screenshots of your bank app and let the AI log every transaction — reviewed by you, deducted from the right account — with Stash Pro.' },
   moneyPersonality: { title: 'Your Money Profile', description: 'Stash learns how you really spend, what trips up your budget, and how your habits change over time — and Atlas coaches you on it. With Stash Pro.' },
-  nearbyRecommendations: { title: 'Nearby spots in your budget', description: 'Share your location and Atlas finds real places to eat near you — with accurate prices from Google, matched to what you want to spend. With Stash Pro.' },
+  nearbyRecommendations: { title: 'Nearby spots in your budget', description: 'Ask Atlas where you can eat — it uses your location to find real places near you with accurate prices from Google, matched to what you want to spend. With Stash Pro.' },
 };
 
 export function getGateCopy(key?: string): { title: string; description: string } | null {

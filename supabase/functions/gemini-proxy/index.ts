@@ -437,8 +437,8 @@ RULES:
                 const placesApiKey = Deno.env.get('GOOGLE_PLACES_API_KEY') ?? null;
                 // 'on' = tool enabled; 'upsell' = coords sent but user isn't Pro;
                 // 'no_location' = nearby-capable client, no coords this message
-                // (free user, or location not granted) — model must not invent
-                // venues and should point at the location toggle / Pro;
+                // (free user, or location not granted / non-food ask) — model must
+                // not invent venues and should ask for location / mention Pro;
                 // 'off' = old client / solon persona / key missing (prompt
                 // unchanged, exactly today's behavior).
                 let nearbyMode: 'off' | 'upsell' | 'on' | 'no_location' = 'off';
@@ -508,7 +508,7 @@ The user has shared their live location for this conversation. When they ask for
 
 ` : nearbyMode === 'upsell' ? `NEARBY PLACES (not available on this plan): If the user asks for nearby food/venue recommendations, explain in one friendly sentence that live nearby search with real prices is part of Stash Pro (per the Pro-mention style above — inform, don't push). You have NO live venue data: never name specific nearby venues or state their prices.
 
-` : nearbyMode === 'no_location' ? `NEARBY PLACES (location not shared): The app supports nearby recommendations but this message came without a location. If the user asks for nearby food/venue suggestions, you have NO live venue data — never name specific nearby venues or invent prices. Tell them to tap the location pin next to the chat box to share their location (part of Stash Pro if their context shows is_pro: false — mention per the Pro-mention style, don't push).
+` : nearbyMode === 'no_location' ? `NEARBY PLACES (location not shared): The app supports nearby recommendations but this message came without a location. If the user asks for nearby food/venue suggestions, you have NO live venue data — never name specific nearby venues or invent prices. Tell them to allow location access for Stash (the app will request it automatically when they ask where to eat — or they can enable it in system Settings). If their context shows is_pro: false, mention that live nearby search is part of Stash Pro (per the Pro-mention style, don't push).
 
 ` : '';
 
@@ -850,8 +850,8 @@ OUTPUT (always this exact shape):
                     // reliability regression case (a non-nearby question answered in
                     // tools mode without JSON enforcement, e.g. affordability or
                     // complaint). Regenerate once via the strict JSON-mime path
-                    // below so structured cards never degrade just because the
-                    // location pin is on. Costs one extra model call, rare case.
+                    // below so structured cards never degrade just because a
+                    // nearby food ask armed tools mode. Costs one extra model call, rare case.
                     console.warn('[gemini-proxy] nearby-mode reply failed JSON parse with no tool call — regenerating via strict JSON path');
                 }
 

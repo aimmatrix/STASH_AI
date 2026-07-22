@@ -617,7 +617,7 @@ export interface AtlasResponse {
     } | null;
     /**
      * Present only when the server actually ran a Google Places search for
-     * this turn (atlas persona, Pro, nearby toggle on, coords sent). The
+     * this turn (atlas persona, Pro, food/nearby intent, coords sent). The
      * PlacesCard renders EXCLUSIVELY from this — never from text_reply.
      */
     places_data?: NearbyPlacesData | null;
@@ -1191,8 +1191,8 @@ export const getAtlasResponse = async (
     // Atlas Nearby — only ever surfaced for atlas text chat, never solon/voice.
     // nearby_supported is sent on every atlas turn so the server always knows
     // this client CAN render places_data; nearby (coords) is sent only when
-    // the caller actually has them for this turn (toggle on + permission +
-    // fresh fix). Both are false/omitted for solon or a voice call.
+    // the caller detected a food/nearby ask (or PlacesCard follow-up) and got
+    // a fresh fix. Both are false/omitted for solon or a voice call.
     const isAtlasTextTurn = persona === 'atlas' && opts?.voiceCall !== true;
 
     try {

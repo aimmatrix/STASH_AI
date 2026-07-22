@@ -3,7 +3,7 @@ import BottomSheet from '@gorhom/bottom-sheet';
 import { useFocusEffect } from '@react-navigation/native';
 import * as Haptics from 'expo-haptics';
 import * as WebBrowser from 'expo-web-browser';
-import { ChevronLeft, Lock, MapPin, Menu, Phone, Plus, Send, Target, X } from 'lucide-react-native';
+import { ChevronLeft, Menu, Phone, Plus, Send, Target, X } from 'lucide-react-native';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -41,6 +41,7 @@ import { deriveLiquidCash, deriveSafeToSpend } from '../../lib/safeToSpend';
 import { buildCategorySpendingHistory, type CategorySpendingHistory } from '../../lib/categorySpendingHistory';
 import { computeMerchantAverages, type MerchantAverage } from '../../lib/merchantAverages';
 import { getNearbyCoords, type NearbyCoords } from '../../lib/locationService';
+import { detectNearbyFollowUp, detectNearbyFoodIntent } from '../../lib/nearbyIntent';
 import { PlacesCard } from '../../components/PlacesCard';
 import { manualWalletFromProfile } from '../../lib/wallet';
 import { currencyMinorUnitFactor } from '../../constants/Currencies';
@@ -65,10 +66,6 @@ const FREE_ATLAS_LIMIT = 5;
 // shared nudge key then ensures the warm paywall is seen at most once, ever.
 const SOFT_PAYWALL_ATLAS_THRESHOLD = 3;
 const ATLAS_ANSWER_COUNT_KEY = '@stashai:atlas_answer_count_v1';
-// Atlas Nearby — device-persisted toggle (not per-user: a boolean UI
-// preference, not user data, so surviving a sign-out into another account on
-// the same device is an acceptable trade-off here).
-const ATLAS_NEARBY_ENABLED_KEY = 'atlasNearbyEnabled';
 // B3 — shared colors for the failed-send retry bubble (no shared error-color
 // constants exist elsewhere in the app to reuse).
 const ERROR_BORDER = '#EF4444';
@@ -224,6 +221,23 @@ function detectPlannerIntent(text: string): 'pot' | 'goal' | null {
     if (/\b(create a pot|sinking fund|set aside|pot for|lock away|save up|savings pot)\b/.test(lower)) return 'pot';
     if (/\b(savings goal|set a goal|save towards|target of|work towards|saving for|create a goal|set up a goal|goal for|set that up|set it up|tap.*button.*below|here.{0,10}goal|ready to set|let.{0,10}set.*up)\b/.test(lower)) return 'goal';
     return null;
+}
+
+/** True when a recent assistant turn already rendered a PlacesCard. */
+function recentAssistantHadPlaces(msgs: Message[]): boolean {
+    for (const msg of msgs) {
+        if (msg.role !== 'assistant') continue;
+        try {
+            const parsed = safeParseGeminiResponse(msg.content);
+            if (parsed?.places_data && Array.isArray(parsed.places_data.venues) && parsed.places_data.venues.length > 0) {
+                return true;
+            }
+        } catch { /* plain-text / malformed — keep scanning */ }
+        // Only inspect the newest few assistant turns; older cards shouldn't
+        // keep location armed forever in a long thread.
+        break;
+    }
+    return false;
 }
 
 /**
@@ -532,23 +546,9 @@ export default function Chat() {
     // null = not yet resolved; false = free user; true = Pro.
     // The hard-block banner must NOT render until this is resolved (not null).
     const [isPro, setIsPro] = useState<boolean | null>(null);
-    // Atlas Nearby — device-persisted toggle (atlas persona only, Pro-gated).
-    // lastNearbyCoordsRef caches the most recent fix for the rest of THIS
-    // session so re-sends don't re-prompt/re-fetch GPS on every message.
-    const [nearbyEnabled, setNearbyEnabled] = useState(false);
-    const [nearbyRequesting, setNearbyRequesting] = useState(false);
+    // Atlas Nearby — lastNearbyCoordsRef caches the most recent fix for the
+    // rest of THIS session so follow-up food asks don't re-prompt GPS.
     const lastNearbyCoordsRef = useRef<NearbyCoords | null>(null);
-
-    // Load the persisted Atlas Nearby toggle once on mount (atlas persona only).
-    useEffect(() => {
-        if (persona !== 'atlas') return;
-        (async () => {
-            try {
-                const saved = await AsyncStorage.getItem(ATLAS_NEARBY_ENABLED_KEY);
-                if (saved === 'true') setNearbyEnabled(true);
-            } catch { /* non-fatal — default off */ }
-        })();
-    }, [persona]);
 
     // Affordability engine — keyed by assistant message id so async product
     // discovery can settle independently without re-rendering the whole list.
@@ -1721,20 +1721,26 @@ export default function Chat() {
                 history = history.slice(1);
             }
 
-            // Atlas Nearby — fetch a fresh fix for this turn; fall back to the
-            // last-known-this-session coords if the fresh fetch fails (e.g.
-            // a transient GPS hiccup shouldn't silently drop the feature for
-            // the rest of the conversation once the user has already granted
-            // permission once this session).
+            // Atlas Nearby — auto-activate on food/nearby asks (and short
+            // refinements after a PlacesCard). No manual pin toggle: GPS is
+            // requested only for those turns so non-food chats stay on the
+            // cheaper strict-JSON path. Free users never transmit coords.
             let nearbyForSend: NearbyCoords | null = null;
-            // isPro === true guard: a device-persisted toggle can survive a
-            // Pro→free transition (or another account on the same device) — a
-            // free user's coords must never leave the device (the server would
-            // refuse the search anyway, but don't even transmit them).
-            if (nearbyEnabled && persona === 'atlas' && isPro === true) {
-                nearbyForSend = await getNearbyCoords();
-                if (!nearbyForSend) nearbyForSend = lastNearbyCoordsRef.current;
-                else lastNearbyCoordsRef.current = nearbyForSend;
+            if (persona === 'atlas') {
+                const foodIntent = detectNearbyFoodIntent(userMessage);
+                const followUp =
+                    !foodIntent &&
+                    recentAssistantHadPlaces(messages) &&
+                    detectNearbyFollowUp(userMessage);
+                const wantsNearby = foodIntent || followUp;
+                if (wantsNearby && isPro === false) {
+                    setPaywallTrigger('nearbyRecommendations');
+                    setPaywallVisible(true);
+                } else if (wantsNearby && isPro === true) {
+                    nearbyForSend = await getNearbyCoords();
+                    if (!nearbyForSend) nearbyForSend = lastNearbyCoordsRef.current;
+                    else lastNearbyCoordsRef.current = nearbyForSend;
+                }
             }
 
             const atlasTimeoutPromise = new Promise<never>((_, reject) =>
@@ -2148,42 +2154,6 @@ export default function Chat() {
         autoAskRef.current = text;
         setInputText(text);
     }, []);
-
-    // Atlas Nearby toggle — free users hit the paywall; Pro users get the
-    // permission request (and a clear denial path) right when they tap the
-    // pin, NOT discovered later at send time.
-    const handleNearbyTogglePress = useCallback(async () => {
-        // Entitlement not resolved yet — ignore the tap rather than flashing
-        // the paywall at a user who may well be Pro.
-        if (isPro === null) return;
-        if (isPro === false) {
-            setPaywallTrigger('nearbyRecommendations');
-            setPaywallVisible(true);
-            return;
-        }
-        if (nearbyEnabled) {
-            setNearbyEnabled(false);
-            try { await AsyncStorage.setItem(ATLAS_NEARBY_ENABLED_KEY, 'false'); } catch { /* non-fatal */ }
-            return;
-        }
-        if (nearbyRequesting) return;
-        setNearbyRequesting(true);
-        try {
-            const coords = await getNearbyCoords();
-            if (!coords) {
-                Alert.alert(
-                    translateUiString('Location access needed'),
-                    translateUiString('Turn on location for Stash in Settings to get nearby recommendations from Atlas.'),
-                );
-                return;
-            }
-            lastNearbyCoordsRef.current = coords;
-            setNearbyEnabled(true);
-            try { await AsyncStorage.setItem(ATLAS_NEARBY_ENABLED_KEY, 'true'); } catch { /* non-fatal */ }
-        } finally {
-            setNearbyRequesting(false);
-        }
-    }, [isPro, nearbyEnabled, nearbyRequesting]);
 
     const renderMessage = ({ item }: { item: Message }) => {
         const isUser = item.role === 'user';
@@ -2664,40 +2634,6 @@ export default function Chat() {
 
             {/* Input */}
             <View style={[styles.inputContainer, { paddingBottom: Math.max(insets.bottom, 10) + 16 }]}>
-                {/* Atlas Nearby toggle — atlas persona only. Pro users toggle
-                    live-location on/off; free users see a locked pin that opens
-                    the paywall. Never shown for solon/voice. */}
-                {persona === 'atlas' && (
-                    <Pressable
-                        style={[
-                            styles.nearbyToggle,
-                            isPro === true && nearbyEnabled && styles.nearbyToggleActive,
-                        ]}
-                        onPress={handleNearbyTogglePress}
-                        disabled={nearbyRequesting}
-                        accessibilityRole="button"
-                        accessibilityLabel={translateUiString(
-                            isPro === true
-                                ? (nearbyEnabled ? 'Turn off nearby recommendations' : 'Turn on nearby recommendations')
-                                : 'Nearby recommendations — Pro feature',
-                        )}
-                    >
-                        {nearbyRequesting ? (
-                            <ActivityIndicator size="small" color="#6B7280" />
-                        ) : (
-                            <MapPin
-                                size={20}
-                                color={isPro === true && nearbyEnabled ? '#10B981' : '#6B7280'}
-                                strokeWidth={2}
-                            />
-                        )}
-                        {isPro !== true && !nearbyRequesting && (
-                            <View style={styles.nearbyLockBadge}>
-                                <Lock size={9} color="#0B0F14" strokeWidth={3} />
-                            </View>
-                        )}
-                    </Pressable>
-                )}
                 <TextInput
                     style={[styles.input, (isPro === false && atlasRemaining === 0) && styles.inputLocked]}
                     placeholder={translateUiString(isPro === false && atlasRemaining === 0 ? "Upgrade to Pro to keep chatting →" : "Ask Atlas...")}
@@ -3136,32 +3072,6 @@ const styles = StyleSheet.create({
         justifyContent: 'center',
         flexShrink: 0,
         overflow: 'visible',
-    },
-    nearbyToggle: {
-        width: 48,
-        height: 48,
-        borderRadius: 24,
-        backgroundColor: '#111827',
-        borderWidth: 1,
-        borderColor: '#333333',
-        alignItems: 'center',
-        justifyContent: 'center',
-        flexShrink: 0,
-    },
-    nearbyToggleActive: {
-        backgroundColor: '#132A22',
-        borderColor: '#10B981',
-    },
-    nearbyLockBadge: {
-        position: 'absolute',
-        bottom: 4,
-        right: 4,
-        width: 14,
-        height: 14,
-        borderRadius: 7,
-        backgroundColor: '#F59E0B',
-        alignItems: 'center',
-        justifyContent: 'center',
     },
     sendButton: {
         width: 48,
