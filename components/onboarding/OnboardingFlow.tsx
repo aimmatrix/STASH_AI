@@ -3048,6 +3048,17 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                 colors={['#111827', '#111827']}
                 style={styles.container}
             >
+                {/* Header, scroll, and footer all live inside ONE
+                    KeyboardAvoidingView (offset 0). The footer is a flex child,
+                    so it lifts with the content and sits just above the keyboard
+                    instead of floating as an absolute overlay that covers the
+                    focused field (the mid-screen-float bug on the username/cards
+                    steps). */}
+                <KeyboardAvoidingView
+                    behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+                    keyboardVerticalOffset={0}
+                    style={{ flex: 1 }}
+                >
                 {/* Header / Progress */}
                 <View style={[styles.header, { paddingTop: insets.top + 20 }]}>
                     <View style={styles.headerTop}>
@@ -3068,15 +3079,9 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                     </View>
                 </View>
 
-                {/* Content */}
-                <KeyboardAvoidingView
-                    behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-                    keyboardVerticalOffset={Platform.OS === 'ios' ? 120 : 30}
-                    style={{ flex: 1 }}
-                >
                 <ScrollView
                     ref={scrollViewRef}
-                    contentContainerStyle={[styles.scrollContent, { paddingBottom: insets.bottom + 140 }]}
+                    contentContainerStyle={styles.scrollContent}
                     keyboardShouldPersistTaps="handled"
                     showsVerticalScrollIndicator={false}
                 >
@@ -3092,11 +3097,8 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                                 into the Stash mark; the app's opening breath. Now
                                 on welcome_name (the v3 first step; language dropped). */}
                             {currentStep.id === 'welcome_name' && (
-                                // Tight marginBottom: the welcome step must fit the
-                                // name input, chips row AND the log-in link above the
-                                // opaque footer (which overlays the bottom ~138pt) —
-                                // at 24 the link parked underneath it and its taps
-                                // were swallowed by the footer.
+                                // Tight marginBottom keeps the name input + chips
+                                // comfortably above the fold on the first screen.
                                 <View style={{ marginBottom: 8, marginHorizontal: -24 }}>
                                     <FirstHello />
                                 </View>
@@ -3119,18 +3121,12 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                         renderPlanStep()
                     )}
                 </ScrollView>
-                </KeyboardAvoidingView>
 
-                {/* Footer Actions — rides ABOVE the keyboard on text steps so the
-                    Next button is always reachable (was pinned at bottom:0 and got
-                    covered by the keyboard). */}
+                {/* Footer Actions — a flex child below the scroll area. The
+                    KeyboardAvoidingView lifts the whole stack, so the footer sits
+                    just above the keyboard and never overlaps the focused input. */}
                 <View style={[styles.footer, {
-                    position: 'absolute',
-                    bottom: keyboardHeight,
-                    left: 0,
-                    right: 0,
                     paddingBottom: keyboardHeight > 0 ? 14 : insets.bottom + 20,
-                    backgroundColor: '#111827',
                 }]}>
                     {!analyzing && scanUiState !== 'analysing' && ( // Hide back button during analysis
                         <Pressable
@@ -3177,6 +3173,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                         </Pressable>
                     )}
                 </View>
+                </KeyboardAvoidingView>
 
                 <KeyboardDoneBar nativeID="onboardingInput" />
 
@@ -3298,7 +3295,7 @@ const styles = StyleSheet.create({
         flexGrow: 1,
         paddingHorizontal: 24,
         paddingTop: 40,
-        paddingBottom: 120, // Space for footer
+        paddingBottom: 24, // breathing room above the footer (now a flex sibling)
     },
     stepContainer: {
         width: '100%',
@@ -3467,17 +3464,15 @@ const styles = StyleSheet.create({
     },
     // Footer
     footer: {
-        position: 'absolute',
-        bottom: 0,
-        left: 0,
-        right: 0,
-        backgroundColor: 'rgba(0,0,0,0.9)', // Slight transparency
+        // Flex child of the KeyboardAvoidingView (not an absolute overlay), so
+        // it rides above the keyboard with the content. paddingBottom is set
+        // inline: safe-area inset when the keyboard is down, tight when it's up.
+        backgroundColor: '#111827',
         flexDirection: 'row',
         justifyContent: 'space-between',
         alignItems: 'center',
         paddingHorizontal: 32,
         paddingTop: 20,
-        paddingBottom: 40,
     },
     navButton: {
         width: 64,
