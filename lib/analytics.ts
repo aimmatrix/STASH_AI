@@ -82,11 +82,6 @@ export const Analytics = {
   onboardingStepCompleted: (step: string) =>
     track('onboarding_step_completed', { step }),
 
-  // Onboarding v3 — signup gate (endowment-effect summary before signup).
-  onboardingSignupGateViewed: () => track('onboarding_signup_gate_viewed'),
-  onboardingSignupGateContinue: () => track('onboarding_signup_gate_continue'),
-  onboardingSignupGateRisked: () => track('onboarding_signup_gate_risked'),
-
   // Onboarding v3 — "Your cards" step. Fired each time a card is added, with
   // the running totals so far (not a one-time step-completion event).
   onboardingCardsAdded: (props: { count: number; credit_count: number }) =>

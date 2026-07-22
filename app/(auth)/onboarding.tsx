@@ -24,9 +24,11 @@ const OnboardingScreen = () => {
 
     // Auth-first onboarding: every step of the flow needs a session (username
     // claim, income save, statement scan). A signed-out visitor here (stale
-    // deep link, back-swipe after sign-out) goes to the signup entry instead.
+    // deep link, back-swipe after sign-out) has authed on this device before,
+    // so send them to login — matching useProtectedRoute's returning-user
+    // branch (review finding 2026-07-22).
     React.useEffect(() => {
-        if (!user) router.replace('/(auth)/signup');
+        if (!user) router.replace('/(auth)/login');
     }, [user, router]);
 
     const handleComplete = () => {
