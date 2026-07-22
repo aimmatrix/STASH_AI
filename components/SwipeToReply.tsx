@@ -65,10 +65,15 @@ export function SwipeToReply({
 
     const pan = Gesture.Pan()
         .enabled(enabled)
-        // Require horizontal-dominant motion before activating — keeps the
-        // FlatList's vertical scroll intact for normal scrolling.
-        .activeOffsetX(direction === 'right' ? [12, 12] : [-12, -12])
-        .failOffsetY([-12, 12])
+        // Vertical scroll must win: failOffsetY's 10px threshold is tighter
+        // than activeOffsetX's 16px, so a slightly-diagonal vertical swipe
+        // fails the pan before it can activate horizontally. Activation is
+        // one-directional (only the reply direction), and failOffsetX bails
+        // immediately on motion the wrong way so it never fights the
+        // FlatList's vertical scroll.
+        .activeOffsetX(direction === 'right' ? 16 : -16)
+        .failOffsetX(direction === 'right' ? -12 : 12)
+        .failOffsetY([-10, 10])
         .onUpdate((e) => {
             const dx = e.translationX;
             const clamped =
