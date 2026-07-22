@@ -443,16 +443,16 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
             try {
                 const { data: { user } } = await supabase.auth.getUser();
 
-                // 1. Referral code → both get 14 days of Pro on activation.
+                // 1. Referral code → both get 14 days of Pro once setup completes.
                 const ownerId = await resolveReferralCode(raw);
                 if (!alive) return;
                 if (ownerId && ownerId !== user?.id) {
                     setInviteKind('referral');
                     setInviteStatus('valid');
                     void clearOnboardingInvite();
-                    // Capture stores it pending; redeem fires on the next activation
-                    // value-moment (smart import / first transaction / Atlas / Solon).
-                    void capturePendingReferralCode(raw, inviteCaptureSource.current);
+                    // Capture stores it pending; redeemed in handleFinalSave (and
+                    // again at activation value-moments as a retry safety net).
+                    await capturePendingReferralCode(raw, inviteCaptureSource.current);
                     try { Analytics.referralCodeEntered({ valid: true, kind: 'referral' }); } catch { /* noop */ }
                     return;
                 }
@@ -1344,6 +1344,13 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
 
             // Refresh CurrencyContext so the app immediately reflects the user's chosen currency
             await refreshCurrency().catch(() => {});
+
+            // Referral codes entered on the identity step are only captured there.
+            // Redeem here — after the profile row is fully saved — so the UI promise
+            // ("once you're set up") matches reality. Relying solely on later Atlas /
+            // transaction activation moments left many users Pro-less when those
+            // moments never fired (auto-ask race, failed first reply, early exit).
+            await redeemPendingReferral({ force: true });
 
             // Force-sync subscription status now so the link-card step's Pro
             // re-check (which decides whether the paywall shows) reads fresh.

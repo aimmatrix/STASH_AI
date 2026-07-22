@@ -2,10 +2,11 @@
  * __tests__/referral.test.ts
  *
  * Unit tests for the referral loop (growth plan #6) client logic:
- *  - captureReferralFromDeepLink validates/normalises the code and is first-wins
- *  - redeemPendingReferral is gated on ACTIVATION (force OR the activated flag),
- *    needs auth, is idempotent-friendly, and clears the pending code on a
- *    terminal server result
+ *  - captureReferralFromDeepLink validates/normalises the code; deeplink is
+ *    first-wins, while typed/clipboard captures override a prior pending code
+ *  - redeemPendingReferral is gated on setup/ACTIVATION (force OR the activated
+ *    flag), needs auth, is idempotent-friendly, clears the pending code on a
+ *    terminal server result, and retries after transient RPC errors
  *  - shareInvite guards on a missing username and otherwise builds a ?ref link
  *
  * Native + heavy deps are mocked so only referral.ts's own logic runs.
@@ -58,6 +59,7 @@ const { invalidateServerGrantCache } = require('../lib/serverGrant') as { invali
 
 import {
   captureReferralFromDeepLink,
+  capturePendingReferralCode,
   redeemPendingReferral,
   shareInvite,
   getMyReferralCode,
@@ -96,10 +98,22 @@ describe('captureReferralFromDeepLink', () => {
     expect(await AsyncStorage.getItem(PENDING_KEY)).toBeNull();
   });
 
-  it('is first-wins (does not overwrite an existing pending code)', async () => {
+  it('is first-wins for deeplink captures (does not overwrite an existing pending code)', async () => {
     await captureReferralFromDeepLink('ABCD2345');
     await captureReferralFromDeepLink('EFGH5678');
     expect(await AsyncStorage.getItem(PENDING_KEY)).toBe('ABCD2345');
+  });
+
+  it('lets an explicit typed code override a prior deeplink pending code', async () => {
+    await captureReferralFromDeepLink('ABCD2345');
+    await capturePendingReferralCode('EFGH5678', 'typed');
+    expect(await AsyncStorage.getItem(PENDING_KEY)).toBe('EFGH5678');
+  });
+
+  it('lets an explicit clipboard paste override a prior deeplink pending code', async () => {
+    await captureReferralFromDeepLink('ABCD2345');
+    await capturePendingReferralCode('EFGH5678', 'clipboard');
+    expect(await AsyncStorage.getItem(PENDING_KEY)).toBe('EFGH5678');
   });
 
   it('never stores the viewer\'s OWN code (would only ever redeem as self)', async () => {
@@ -229,19 +243,20 @@ describe('redeemPendingReferral', () => {
     expect(supabase.rpc).toHaveBeenCalledTimes(1);
   });
 
-  it('latches after a hard RPC error (anti-hammer; retries next cold start)', async () => {
+  it('retries within the SAME session after a transient RPC error', async () => {
     await AsyncStorage.setItem(PENDING_KEY, 'ABCD2345');
     supabase.auth.getUser.mockResolvedValue({ data: { user: { id: 'u1' } } });
-    supabase.rpc.mockResolvedValue({ data: null, error: { message: 'function does not exist' } });
+    supabase.rpc
+      .mockResolvedValueOnce({ data: null, error: { message: 'network down' } })
+      .mockResolvedValueOnce({ data: { ok: true, status: 'granted', reward_days: 14, referrer_rewarded: false }, error: null });
 
     await redeemPendingReferral({ force: true });
     await redeemPendingReferral({ force: true });
 
-    expect(supabase.rpc).toHaveBeenCalledTimes(1); // did not hammer
-    expect(await AsyncStorage.getItem(PENDING_KEY)).toBe('ABCD2345'); // persists for next cold start
+    expect(supabase.rpc).toHaveBeenCalledTimes(2);
+    expect(await AsyncStorage.getItem(PENDING_KEY)).toBeNull();
   });
 });
-
 describe('shareInvite', () => {
   it('guards on a missing username (no share)', async () => {
     await shareInvite(null, null, 'profile');

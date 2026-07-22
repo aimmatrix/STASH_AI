@@ -2,10 +2,11 @@
 //
 // Referral loop (growth plan #6). A user shares an invite link carrying their
 // referral_code (?ref=CODE on the add-friend deep link). When the invited friend
-// INSTALLS and then ACTIVATES (the existing markActivatedOnce value moment —
-// first Atlas message / Solon call / logged transaction), redeem_referral()
-// grants BOTH users a 14-day Pro window server-side. The reward is credited on
-// ACTIVATION, not install, and is idempotent (one reward per referred user).
+// INSTALLS and then completes onboarding (or ACTIVATES — the existing
+// markActivatedOnce value moment: first Atlas message / Solon call / logged
+// transaction / smart import), redeem_referral() grants BOTH users a 14-day Pro
+// window server-side. The reward is credited on setup/activation, not install,
+// and is idempotent (one reward per referred user).
 //
 // Entitlement columns (is_pro, subscription_*) are written by the redeem_referral
 // SECURITY DEFINER RPC, which runs as `postgres` and so bypasses the
@@ -232,8 +233,10 @@ export async function resolveReferralCode(code: string | null | undefined): Prom
 
 /**
  * Store a pending referral code captured from any source. Redeemed later, on
- * ACTIVATION. First valid code wins so a later (possibly self) link can't clobber
- * a genuine referrer. Best-effort — never throws.
+ * onboarding completion / ACTIVATION. Deep-link captures are first-wins so a
+ * later (possibly self) link can't clobber a genuine referrer. Explicit typed /
+ * clipboard captures override — the user just validated that code in UI, so the
+ * pending slot must match what we told them was saved. Best-effort — never throws.
  */
 export async function capturePendingReferralCode(
   rawCode: string | null | undefined,
@@ -247,7 +250,9 @@ export async function capturePendingReferralCode(
 
     const existing = await AsyncStorage.getItem(PENDING_REFERRAL_CODE_KEY);
     if (existing && existing !== code) {
-      if (!(mine && existing === mine)) return;
+      // Explicit user entry beats a silent earlier capture; deeplink stays first-wins.
+      const userExplicit = source === 'typed' || source === 'clipboard';
+      if (!userExplicit && !(mine && existing === mine)) return;
     }
     await AsyncStorage.setItem(PENDING_REFERRAL_CODE_KEY, code);
     await AsyncStorage.setItem(PENDING_REFERRAL_SOURCE_KEY, source);
@@ -282,11 +287,11 @@ let _redeemInFlight = false;
 let _redeemSettledThisSession = false;
 
 /**
- * Redeem a pending referral once the user has ACTIVATED. Safe to call repeatedly
- * (cheap no-op when there's no pending code). Pass `{ force: true }` at the
- * activation call sites (activation just fired); without it, redemption only runs
- * when the activation flag is already set — used by the app-open flush path so
- * the reward is credited on ACTIVATION, never on install.
+ * Redeem a pending referral once the user has completed setup / ACTIVATED.
+ * Safe to call repeatedly (cheap no-op when there's no pending code). Pass
+ * `{ force: true }` at onboarding completion and activation call sites; without
+ * it, redemption only runs when the activation flag is already set — used by
+ * the app-open flush path so the reward is never credited on bare install.
  */
 export async function redeemPendingReferral(opts?: { force?: boolean }): Promise<void> {
   if (_redeemInFlight || _redeemSettledThisSession) return;
@@ -327,7 +332,8 @@ export async function redeemPendingReferral(opts?: { force?: boolean }): Promise
     const { data, error } = await supabase.rpc('redeem_referral', { p_code: code });
     if (error) {
       Analytics.referralRedeemFailed({ reason: (error.message ?? 'rpc_error').slice(0, 80) });
-      _redeemSettledThisSession = true;
+      // Transient RPC/network errors must not latch — onboarding completion and
+      // later activation call sites should retry in the same session.
       return;
     }
 
