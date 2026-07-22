@@ -71,7 +71,12 @@ export function ProWelcomeHost({ enabled }: { enabled: boolean }) {
         });
 
         const unsub = onProWelcomeDue((p) => {
-            if (alive) setPending(p);
+            if (!alive) return;
+            // Claim the blocker synchronously in the event callback. Waiting
+            // for the pending→visible effect leaves a narrow gap where the
+            // paywall grace can expire before the welcome Modal mounts.
+            setProModalBlocking('pro-welcome', true);
+            setPending(p);
         });
 
         return () => {
