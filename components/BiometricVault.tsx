@@ -187,7 +187,6 @@ export function BiometricVault({ children, splashFinished, onUnlock }: Biometric
         // authenticate is intentionally omitted: the listener reads refs/state
         // from the render that installs it, and this effect refreshes whenever
         // either eligibility input changes.
-        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [hasBiometrics, lockPrefEnabled]);
 
     // FIX (push-notif-batch U1): re-entrancy guard + 30s timeout race.
