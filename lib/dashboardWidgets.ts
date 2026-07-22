@@ -66,6 +66,9 @@ export interface DashboardWidgetMeta {
  * users who have never customised their layout (resolveOrder handles migration).
  */
 export const DASHBOARD_WIDGETS: DashboardWidgetMeta[] = [
+  // ── New default four (2026-07-22 dashboard reset) ──────────────────────────
+  // These are the ONLY widgets visible out-of-the-box; everything else below
+  // is defaultHidden: true and reachable via edit mode / "Add widgets".
   {
     id: 'aiWhisper',
     title: 'Daily insight',
@@ -74,30 +77,21 @@ export const DASHBOARD_WIDGETS: DashboardWidgetMeta[] = [
     defaultHidden: false,
   },
   {
-    id: 'solonCall',
-    title: 'Call Solon',
-    description: 'A one-tap voice call with Solon to talk through a purchase before you buy.',
-    icon: Phone,
-    // No proFeature: gating is runtime via canUseSolonCall (free users get one
-    // call in their 7-day window), NOT a static Pro lock that would hide it
-    // from exactly the activation cohort we want to reach.
+    id: 'categoryBudgets',
+    title: 'Category budgets',
+    description: 'Per-category spend vs. budget bars for the current month.',
+    icon: PieChart,
     defaultHidden: false,
   },
   {
-    id: 'habitChange',
-    title: 'Habit change alerts',
-    description: 'A heads-up when your spending in a category jumps above your usual.',
-    icon: Activity,
+    id: 'netWorth',
+    title: 'Net worth',
+    description: 'Total wealth across every linked account, updated in real time.',
+    icon: Gem,
     defaultHidden: false,
-    proFeature: 'moneyPersonality',
-  },
-  {
-    id: 'budgetRebalance',
-    title: 'Budget rebalance',
-    description: 'A proposed budget that fits your real spending while protecting your bills and goals.',
-    icon: Scale,
-    defaultHidden: false,
-    proFeature: 'moneyPersonality',
+    // Stays Pro-gated — visible for free users means the widget renders its
+    // own gated/upsell state, not that net worth data is unlocked for free.
+    proFeature: 'netWorth',
   },
   {
     id: 'firstWins',
@@ -106,46 +100,66 @@ export const DASHBOARD_WIDGETS: DashboardWidgetMeta[] = [
     icon: ListChecks,
     defaultHidden: false,
   },
+  // ── Everything else — defaultHidden: true, discoverable via edit mode ─────
+  {
+    id: 'solonCall',
+    title: 'Call Solon',
+    description: 'A one-tap voice call with Solon to talk through a purchase before you buy.',
+    icon: Phone,
+    // No proFeature: gating is runtime via canUseSolonCall (free users get one
+    // call in their 7-day window), NOT a static Pro lock that would hide it
+    // from exactly the activation cohort we want to reach.
+    defaultHidden: true,
+  },
+  {
+    id: 'habitChange',
+    title: 'Habit change alerts',
+    description: 'A heads-up when your spending in a category jumps above your usual.',
+    icon: Activity,
+    defaultHidden: true,
+    proFeature: 'moneyPersonality',
+  },
+  {
+    id: 'budgetRebalance',
+    title: 'Budget rebalance',
+    description: 'A proposed budget that fits your real spending while protecting your bills and goals.',
+    icon: Scale,
+    defaultHidden: true,
+    proFeature: 'moneyPersonality',
+  },
   {
     id: 'creditCard',
-    title: 'Credit cards',
-    description: 'Overview of your credit card balances, limits, and utilisation.',
+    title: 'Cards',
+    description: 'Overview of your credit and debit cards — balances, limits, and utilisation.',
     icon: CreditCard,
-    defaultHidden: false,
+    defaultHidden: true,
   },
   {
     id: 'reviewTransactions',
     title: 'Review transactions',
     description: 'Uncategorised or suspicious transactions that need your attention.',
     icon: Inbox,
-    defaultHidden: false,
+    defaultHidden: true,
   },
   {
     id: 'topGoal',
     title: 'Top goal',
     description: 'Progress snapshot of your highest-priority savings goal.',
     icon: Target,
-    defaultHidden: false,
+    defaultHidden: true,
   },
   {
     id: 'solonFlags',
     title: 'Spending guard',
     description: 'Solon-detected unusual charges and spending anomalies to review.',
     icon: ShieldAlert,
-    defaultHidden: false,
+    defaultHidden: true,
   },
   {
     id: 'taxCard',
     title: 'Tax estimate',
     description: 'Real-time estimate of your self-assessment tax based on income and expenses.',
     icon: Landmark,
-    defaultHidden: true,
-  },
-  {
-    id: 'categoryBudgets',
-    title: 'Category budgets',
-    description: 'Per-category spend vs. budget bars for the current month.',
-    icon: PieChart,
     defaultHidden: true,
   },
   {
@@ -165,14 +179,6 @@ export const DASHBOARD_WIDGETS: DashboardWidgetMeta[] = [
     icon: TrendingUp,
     defaultHidden: true,
     proFeature: 'cashflow',
-  },
-  {
-    id: 'netWorth',
-    title: 'Net worth',
-    description: 'Total wealth across every linked account, updated in real time.',
-    icon: Gem,
-    defaultHidden: true,
-    proFeature: 'netWorth',
   },
 ];
 

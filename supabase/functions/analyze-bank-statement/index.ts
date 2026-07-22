@@ -31,41 +31,10 @@ const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
 // incremented BEFORE the Gemini call so failures also consume allowance.
 const ONBOARDING_FREE_SCANS = 3;
 
-// 0–100 spending score, computed deterministically server-side (never asked of
-// Gemini — reproducible, and works on the deterministic-fallback path too).
-// Three components: savings margin (35), spend-to-income (35), subscription
-// load (30). Returns null when income is unknown; the client shows its own
-// "add income to unlock your score" state for that.
-function computeSpendingScore(analysis: {
-    monthly_income_estimate?: number;
-    monthly_spend_estimate?: number;
-    subscriptions?: Array<{ amount?: number }>;
-}): number | null {
-    const income = Number(analysis.monthly_income_estimate ?? 0);
-    const spend = Number(analysis.monthly_spend_estimate ?? 0);
-    if (!(income > 0)) return null;
-    const subTotal = (analysis.subscriptions ?? [])
-        .reduce((sum, s) => sum + Math.abs(Number(s?.amount) || 0), 0);
-
-    const savingsRate = Math.max(0, (income - spend) / income);
-    const savingsPts = Math.min(35, (savingsRate / 0.20) * 35);
-
-    const spendRatio = spend > 0 ? spend / income : 0;
-    const spendPts = spendRatio <= 0.8
-        ? 35
-        : spendRatio >= 1.2
-            ? 0
-            : 35 * ((1.2 - spendRatio) / 0.4);
-
-    const subLoad = subTotal / income;
-    const subPts = subLoad <= 0.05
-        ? 30
-        : subLoad >= 0.25
-            ? 0
-            : 30 * ((0.25 - subLoad) / 0.20);
-
-    return Math.max(0, Math.min(100, Math.round(savingsPts + spendPts + subPts)));
-}
+// NOTE: the 0–100 Spending Score is computed CLIENT-SIDE via
+// lib/statementScore.computeStatementScore (the same scorer the dashboard Money
+// Scan uses) so both surfaces agree. This function used to also compute a
+// server-side score; that was removed to keep a single scoring source.
 
 const jsonResponse = (body: unknown, status = 200, req?: Request) =>
     new Response(JSON.stringify(body), {
@@ -1165,11 +1134,9 @@ RESPOND IN VALID JSON ONLY. No markdown, no code fences, no explanatory text. Ke
         } catch (providerErr) {
             if (parsedTransactions.length > 0 && !(providerErr instanceof FunctionHttpError && providerErr.code === 'RATE_LIMIT')) {
                 console.warn('[analyze-bank-statement] Gemini failed; using deterministic CSV fallback:', providerErr instanceof Error ? providerErr.message : String(providerErr));
-                const fallbackAnalysis = buildDeterministicAnalysis(parsedTransactions, currencySymbol) as Record<string, unknown>;
-                fallbackAnalysis.spending_score = computeSpendingScore(fallbackAnalysis as Parameters<typeof computeSpendingScore>[0]);
                 return jsonResponse({
                     success: true,
-                    analysis: fallbackAnalysis,
+                    analysis: buildDeterministicAnalysis(parsedTransactions, currencySymbol),
                     message: 'Analysed statement using deterministic parser.',
                     fallback: true,
                 }, 200, req);
@@ -1264,7 +1231,6 @@ ${readableText ? `\nTRANSACTION DATA:\n${readableText.slice(0, 4000)}` : ''}`;
         analysis.warnings = Array.isArray(analysis.warnings) ? analysis.warnings : [];
         analysis.monthly_income_estimate = Number(analysis.monthly_income_estimate ?? 0);
         analysis.monthly_spend_estimate = Number(analysis.monthly_spend_estimate ?? 0);
-        analysis.spending_score = computeSpendingScore(analysis);
 
         // ── 6b. Server-side date sanitiser ───────────────────────────────────
         // Defence in depth: Gemini sometimes ignores the prompt and returns

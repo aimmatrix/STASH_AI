@@ -239,3 +239,84 @@ export async function saveRemoteLayout(
     // best-effort; AsyncStorage remains the offline source of truth
   }
 }
+
+// ── One-time default-layout reset (2026-07-22) ──────────────────────────────
+// The default VISIBLE set changed (aiWhisper, categoryBudgets, netWorth,
+// firstWins). Existing users with a saved layout get reset to the new
+// default EXACTLY ONCE on the release that ships this change; brand-new
+// users just get the new default with no "reset" messaging (there was
+// nothing to reset).
+
+function defaultResetFlagKey(userId: string | null): string {
+  return `dashboard_default_reset_2026_07:${userId ?? 'anon'}`;
+}
+
+export type DefaultResetOutcome = 'reset' | 'fresh' | 'done';
+
+/**
+ * applyOneTimeDefaultReset — runs before the normal load/reconcile.
+ *
+ * - If the flag is already set → 'done' (already handled, no-op).
+ * - Else, check whether ANY pre-existing saved layout exists (local v2 key,
+ *   local legacy v1 key, or a non-null remote profiles.dashboard_layout).
+ *   - None exists → this is a brand-new user. Set the flag and return
+ *     'fresh' — no reset actually happened, so the caller must not show
+ *     "your dashboard got a refresh" messaging.
+ *   - One exists → overwrite the local cache with defaultLayout(), best-effort
+ *     mirror to remote, set the flag, and return 'reset'.
+ *
+ * Guard against double-run: the flag is set before returning in every branch,
+ * so a remounted hook (or a second concurrent caller) that races this call
+ * will see the flag on its next check. If the remote write in the 'reset'
+ * branch fails, the local flag still prevents re-running on this device —
+ * accepted edge case: a second device that hasn't seen the flag could still
+ * pull the stale pre-reset remote layout once before this device's next
+ * successful remote write catches up.
+ */
+export async function applyOneTimeDefaultReset(
+  userId: string | null,
+): Promise<DefaultResetOutcome> {
+  const flagKey = defaultResetFlagKey(userId);
+  try {
+    const flag = await AsyncStorage.getItem(flagKey);
+    if (flag === '1') return 'done';
+
+    // Check for ANY pre-existing saved layout — local (v2 or legacy v1) or remote.
+    const [localV2, localV1] = await Promise.all([
+      AsyncStorage.getItem(storageKey(userId)),
+      AsyncStorage.getItem(legacyV1StorageKey(userId)),
+    ]);
+    let hasRemote = false;
+    let remoteUnknown = false;
+    if (userId) {
+      const remote = await fetchRemoteLayout(userId);
+      if (remote.status === 'ok') {
+        hasRemote = remote.layout !== null;
+      } else {
+        remoteUnknown = true;
+      }
+    }
+
+    const hasExistingLayout = Boolean(localV2) || Boolean(localV1) || hasRemote;
+
+    if (!hasExistingLayout) {
+      // If we couldn't reach the remote we can't tell "brand-new user" from
+      // "fresh install of an existing account" — leave the flag unset and
+      // retry on the next launch instead of silently skipping their reset.
+      if (remoteUnknown) return 'done';
+      await AsyncStorage.setItem(flagKey, '1').catch(() => {});
+      return 'fresh';
+    }
+
+    const def = defaultLayout();
+    await saveDashboardLayout(userId, def).catch(() => {});
+    await saveRemoteLayout(userId, def).catch(() => {});
+    await AsyncStorage.setItem(flagKey, '1').catch(() => {});
+    return 'reset';
+  } catch {
+    // Fail safe: treat an unexpected error as 'done' so we never loop or
+    // repeatedly attempt a reset — the user just keeps whatever layout they
+    // already have (local cache / previous defaults).
+    return 'done';
+  }
+}

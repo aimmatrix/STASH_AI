@@ -56,6 +56,8 @@ import { translateUiString } from '../../lib/i18n/translationStore';
 import { stashOnboardingInvite, clearOnboardingInvite } from '../../lib/inviteRedeem';
 import { saveOnboardingCards, MAX_ONBOARDING_CARDS, type OnboardingCard } from '../../lib/onboardingCards';
 import { getBanksForCurrency } from '../../constants/onboardingBanks';
+import { auditFromCategoryAverages } from '../../lib/spendingAudit';
+import { computeStatementScore } from '../../lib/statementScore';
 import { ScoreRing } from '../ScoreRing';
 import {
     STEPS_PRE,
@@ -781,8 +783,12 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
             setImportInsights(Array.isArray(analysis.insights) ? analysis.insights : []);
             setImportWarnings(Array.isArray(analysis.warnings) ? analysis.warnings : []);
 
-            const score: number | null = typeof analysis.spending_score === 'number' ? analysis.spending_score : null;
-            setScanScore(score);
+            // Unified Spending Score: computed client-side via the SAME
+            // computeStatementScore + grounded audit the dashboard Money Scan
+            // uses, so one statement never yields two different scores. Replaces
+            // the earlier server-side spending_score (removed from the edge
+            // function) — a single scoring source across the whole app.
+            let score: number | null = null;
             setScanSubscriptionCount(detectedSubscriptions.length);
             setScanMonthlySpendTotal(detectedSubscriptions.reduce((sum: number, s: any) => sum + (Number(s.amount) || 0), 0));
 
@@ -796,6 +802,26 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                 const userIncome = parseFloat(formData.monthly_income) || 0;
                 const aiIncome = analysis.monthly_income_estimate || 0;
                 const income = userIncome > 0 ? userIncome : (aiIncome || 1);
+
+                // Score from the PRE-scale budget categories (the scaling loop
+                // below mutates them in place) + the user's income — matching
+                // BankImportScreen's inputs so the two surfaces agree.
+                if (income > 0) {
+                    const scoreAverages = (['needs', 'wants', 'savings'] as const).flatMap((bucket) =>
+                        Object.entries(sb[bucket]?.categories || {}).map(([category, amount]) => ({
+                            category,
+                            monthly_average: roundMoney(Number(amount) || 0, formData.currency_code),
+                        })),
+                    );
+                    const scoreAudit = auditFromCategoryAverages(scoreAverages, { income });
+                    score = computeStatementScore({
+                        audit: scoreAudit,
+                        subscriptionsMonthly: detectedSubscriptions.reduce((s: number, x: any) => s + (Number(x.amount) || 0), 0),
+                        subscriptionCount: detectedSubscriptions.length,
+                        duplicateGroupCount: 0,
+                        currencySymbol: formData.currency_symbol || '£',
+                    }).score;
+                }
 
                 let needsAmt = sb.needs?.total || 0;
                 let wantsAmt = sb.wants?.total || 0;
@@ -846,6 +872,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                 setEditedBudget(null);
                 setAiBudget(budget);
             }
+            setScanScore(score);
 
             Analytics.smartImportCompleted({ source: 'onboarding', subscriptions_detected: detectedSubscriptions.length });
             try { Analytics.onboardingScanScoreShown({ score, subscriptions: detectedSubscriptions.length }); } catch { /* noop */ }

@@ -44,8 +44,13 @@ type Props = {
     emoji?: string;
     title?: string;
     body: string;
-    ctaLabel: string;
-    onPressCta: () => void;
+    /**
+     * ctaLabel/onPressCta are optional as a pair — omit both for a
+     * dismiss-only banner (e.g. a plain "here's how it works" hint with no
+     * follow-up action). If either is omitted, no CTA button is rendered.
+     */
+    ctaLabel?: string;
+    onPressCta?: () => void;
     onDismiss: () => void;
     /** Optional test ID for integration tests. */
     testID?: string;
@@ -84,14 +89,16 @@ export function NudgeBanner({
                 </Pressable>
             </View>
 
-            <Pressable
-                onPress={onPressCta}
-                style={({ pressed }) => [styles.cta, pressed && styles.ctaPressed]}
-                accessibilityRole="button"
-                accessibilityLabel={ctaLabel}
-            >
-                <Text style={styles.ctaText}>{ctaLabel}</Text>
-            </Pressable>
+            {ctaLabel && onPressCta ? (
+                <Pressable
+                    onPress={onPressCta}
+                    style={({ pressed }) => [styles.cta, pressed && styles.ctaPressed]}
+                    accessibilityRole="button"
+                    accessibilityLabel={ctaLabel}
+                >
+                    <Text style={styles.ctaText}>{ctaLabel}</Text>
+                </Pressable>
+            ) : null}
         </View>
     );
 }

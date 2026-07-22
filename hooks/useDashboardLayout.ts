@@ -4,6 +4,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  applyOneTimeDefaultReset,
   defaultLayout,
   fetchRemoteLayout,
   loadDashboardLayout,
@@ -44,6 +45,13 @@ export interface UseDashboardLayout {
   reset: () => void;
   /** Re-load from AsyncStorage (e.g. after another tab/session saves). */
   reload: () => void;
+  /**
+   * True once the one-time 2026-07-22 default-layout reset has run AND it
+   * actually reset an existing user's layout (not a brand-new user, who
+   * never had anything to reset). Lets the screen show a one-shot "your
+   * dashboard got a refresh" notice.
+   */
+  wasResetToDefault: boolean;
 }
 
 export function useDashboardLayout(userId: string | null): UseDashboardLayout {
@@ -51,6 +59,7 @@ export function useDashboardLayout(userId: string | null): UseDashboardLayout {
   const [order, setOrder] = useState<DashboardWidgetId[]>(def.order);
   const [hiddenArr, setHiddenArr] = useState<DashboardWidgetId[]>(def.hidden);
   const [loading, setLoading] = useState(true);
+  const [wasResetToDefault, setWasResetToDefault] = useState(false);
 
   // Track latest userId so we can re-load when it changes
   const userIdRef = useRef(userId);
@@ -67,6 +76,24 @@ export function useDashboardLayout(userId: string | null): UseDashboardLayout {
     const gen = ++loadGenRef.current;
     dirtyRef.current = false;
     setLoading(true);
+
+    // 0. One-time 2026-07-22 default-layout reset — runs BEFORE the normal
+    // load/reconcile below so a reset user's local cache (and best-effort
+    // remote copy) are already the new default by the time step 1 reads
+    // them. Idempotent via the AsyncStorage flag inside applyOneTimeDefaultReset,
+    // so a remounted hook (or userId change) can't re-run it once it has
+    // already returned 'reset' or 'fresh' for this user.
+    let justReset = false;
+    try {
+      const outcome = await applyOneTimeDefaultReset(userIdRef.current);
+      justReset = outcome === 'reset';
+      if (gen === loadGenRef.current) {
+        setWasResetToDefault(justReset);
+      }
+    } catch {
+      // best-effort; fall through to the normal load below regardless
+    }
+
     let local = defaultLayout();
     try {
       // 1. Local cache first — instant first paint, works offline.
@@ -88,6 +115,16 @@ export function useDashboardLayout(userId: string | null): UseDashboardLayout {
     // 2. Reconcile with the server copy (cross-device). Best-effort, in background.
     const uid = userIdRef.current;
     if (!uid) return;
+    if (justReset) {
+      // The one-time reset just overwrote local AND (best-effort) remote with
+      // the new default. If that remote write failed, pulling remote here
+      // would resurrect the pre-reset layout while the "dashboard got a
+      // refresh" banner shows — contradicting it and permanently defeating
+      // the reset (the flag is already set). The new default is authoritative
+      // for this load: push it instead of pulling.
+      saveRemoteLayout(uid, local).catch(() => {});
+      return;
+    }
     try {
       const remote = await fetchRemoteLayout(uid);
       // Drop the result if this load was superseded or the user edited meanwhile.
@@ -242,5 +279,6 @@ export function useDashboardLayout(userId: string | null): UseDashboardLayout {
     setOrderList,
     reset,
     reload,
+    wasResetToDefault,
   };
 }

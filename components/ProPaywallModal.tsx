@@ -293,7 +293,6 @@ export function ProPaywallModal({ visible, onClose, onSubscribe, trigger, varian
                             { paddingTop: insets.top + 56, paddingBottom: insets.bottom + 100 },
                         ]}
                         showsVerticalScrollIndicator={false}
-                        bounces={false}
                     >
                         {/* ── Crown + Header ────────────────────────────── */}
                         <Animated.View style={[styles.crownContainer, { opacity: crownGlow }]}>
