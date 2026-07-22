@@ -1802,7 +1802,7 @@ export default function DashboardScreen() {
         onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {}); router.push('/connected-accounts'); }}
         accessible
         accessibilityRole="button"
-        accessibilityLabel="Credit cards, view connected accounts"
+        accessibilityLabel="Cards, view connected accounts"
       >
         {creditSummary.overdueCount > 0 ? (
           <View style={styles.creditOverdueBanner}>

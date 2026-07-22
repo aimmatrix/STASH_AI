@@ -108,8 +108,8 @@ export const DASHBOARD_WIDGETS: DashboardWidgetMeta[] = [
   },
   {
     id: 'creditCard',
-    title: 'Credit cards',
-    description: 'Overview of your credit card balances, limits, and utilisation.',
+    title: 'Cards',
+    description: 'Overview of your credit and debit cards — balances, limits, and utilisation.',
     icon: CreditCard,
     defaultHidden: false,
   },

@@ -1770,6 +1770,10 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Update password": "تحديث كلمة المرور",
     "Take-home (yearly)": "الصافي السنوي",
     "Monthly take-home": "الصافي الشهري",
+    // Cards widget rename (2026-07-22 overnight batch)
+    "Cards": "البطاقات",
+    "Overview of your credit and debit cards — balances, limits, and utilisation.": "نظرة عامة على بطاقاتك الائتمانية والمدينة — الأرصدة والحدود ونسبة الاستخدام.",
+    "Cards, view connected accounts": "البطاقات، عرض الحسابات المرتبطة",
   },
   "de": {
     // Solon call transcripts (2026-07-21)
@@ -3538,6 +3542,10 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "invited you to join": "hat dich eingeladen beizutreten",
     "Accept invite": "Einladung annehmen",
     "Decline invite": "Einladung ablehnen",
+    // Cards widget rename (2026-07-22 overnight batch)
+    "Cards": "Karten",
+    "Overview of your credit and debit cards — balances, limits, and utilisation.": "Überblick über deine Kredit- und Debitkarten — Salden, Limits und Auslastung.",
+    "Cards, view connected accounts": "Karten, verbundene Konten anzeigen",
   },
   "fr": {
     // Solon call transcripts (2026-07-21)
@@ -5307,6 +5315,10 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "invited you to join": "vous a invité à participer",
     "Accept invite": "Accepter l'invitation",
     "Decline invite": "Refuser l'invitation",
+    // Cards widget rename (2026-07-22 overnight batch)
+    "Cards": "Cartes",
+    "Overview of your credit and debit cards — balances, limits, and utilisation.": "Aperçu de vos cartes de crédit et de débit — soldes, plafonds et taux d'utilisation.",
+    "Cards, view connected accounts": "Cartes, voir les comptes connectés",
   },
   "es": {
     // Solon call transcripts (2026-07-21)
@@ -7076,6 +7088,10 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "invited you to join": "te invitó a unirte",
     "Accept invite": "Aceptar invitación",
     "Decline invite": "Rechazar invitación",
+    // Cards widget rename (2026-07-22 overnight batch)
+    "Cards": "Tarjetas",
+    "Overview of your credit and debit cards — balances, limits, and utilisation.": "Resumen de tus tarjetas de crédito y débito — saldos, límites y uso.",
+    "Cards, view connected accounts": "Tarjetas, ver cuentas conectadas",
   },
   "it": {
     // Solon call transcripts (2026-07-21)
@@ -8844,6 +8860,10 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "invited you to join": "ti ha invitato a unirti",
     "Accept invite": "Accetta invito",
     "Decline invite": "Rifiuta invito",
+    // Cards widget rename (2026-07-22 overnight batch)
+    "Cards": "Carte",
+    "Overview of your credit and debit cards — balances, limits, and utilisation.": "Panoramica delle tue carte di credito e debito — saldi, limiti e utilizzo.",
+    "Cards, view connected accounts": "Carte, visualizza account connessi",
   },
   "nl": {
     // Solon call transcripts (2026-07-21)
@@ -10613,6 +10633,10 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "invited you to join": "heeft je uitgenodigd om mee te doen",
     "Accept invite": "Uitnodiging accepteren",
     "Decline invite": "Uitnodiging weigeren",
+    // Cards widget rename (2026-07-22 overnight batch)
+    "Cards": "Kaarten",
+    "Overview of your credit and debit cards — balances, limits, and utilisation.": "Overzicht van je credit- en betaalkaarten — saldi, limieten en benutting.",
+    "Cards, view connected accounts": "Kaarten, bekijk verbonden accounts",
   },
   "tr": {
     // Solon call transcripts (2026-07-21)
@@ -12382,5 +12406,9 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "invited you to join": "seni katılmaya davet etti",
     "Accept invite": "Daveti kabul et",
     "Decline invite": "Daveti reddet",
+    // Cards widget rename (2026-07-22 overnight batch)
+    "Cards": "Kartlar",
+    "Overview of your credit and debit cards — balances, limits, and utilisation.": "Kredi ve banka kartlarınızın genel görünümü — bakiyeler, limitler ve kullanım oranı.",
+    "Cards, view connected accounts": "Kartlar, bağlı hesapları görüntüle",
   }
 };
