@@ -10,9 +10,14 @@ jest.mock('lucide-react-native', () => ({
     ChevronRight: () => null,
 }));
 
-jest.mock('../lib/i18n/translationStore', () => ({
-    translateUiString: (s: string) => s,
-}));
+jest.mock('../lib/i18n/translationStore', () => {
+    const STABLE_LANG = 'en';
+    return {
+        translateUiString: (s: string) => s,
+        getActiveTranslationLanguage: () => STABLE_LANG,
+        subscribeActiveLanguage: () => () => {},
+    };
+});
 
 import { CategoryBudgetProgress } from '../components/CategoryBudgetProgress';
 
