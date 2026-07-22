@@ -1,4 +1,4 @@
-import { Link, useRouter } from 'expo-router';
+import { Link, useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useRef, useState } from 'react';
 import { ActivityIndicator, Image, Keyboard, KeyboardAvoidingView, Linking, Platform, StyleSheet, TouchableWithoutFeedback, View } from 'react-native';
 import { Pressable } from '../../components/Pressable';
@@ -10,8 +10,12 @@ import { SocialAuthButtons } from '../../components/SocialAuthButtons';
 import { useAuth } from '../../context/AuthContext';
 import { markSignUpOnce } from '../../lib/analytics';
 import { authStyles } from '../../styles/authStyles';
+import { translateUiString } from '../../lib/i18n/translationStore';
+import { SIGNUP_GATE_PROGRESS_PCT } from '../../lib/onboardingSteps';
 
 export default function SignupScreen() {
+    const { from } = useLocalSearchParams<{ from?: string }>();
+    const fromOnboarding = from === 'onboarding';
     const [email, setEmail] = useState('');
     const [password, setPassword] = useState('');
     const [confirmPassword, setConfirmPassword] = useState('');
@@ -95,6 +99,19 @@ export default function SignupScreen() {
         >
             <TouchableWithoutFeedback onPress={Keyboard.dismiss} accessible={false}>
                 <View style={authStyles.inner}>
+                    {/* U5 — onboarding progress carries over onto signup. Static at
+                        the signup_gate step's own percentage (exported from
+                        OnboardingFlow so it can never drift from the real step math). */}
+                    {fromOnboarding && (
+                        <View style={styles.progressStrip}>
+                            <View style={styles.progressStripBg}>
+                                <View style={[styles.progressStripFill, { width: `${SIGNUP_GATE_PROGRESS_PCT}%` }]} />
+                            </View>
+                            <Text style={styles.progressStripCaption}>
+                                {translateUiString("You're {pct}% of the way there").replace('{pct}', String(SIGNUP_GATE_PROGRESS_PCT))}
+                            </Text>
+                        </View>
+                    )}
                     {/* Logo */}
                     <View style={authStyles.logoContainer}>
                         <Image
@@ -265,6 +282,28 @@ export default function SignupScreen() {
 }
 
 const styles = StyleSheet.create({
+    progressStrip: {
+        width: '100%',
+        marginBottom: 20,
+        gap: 8,
+    },
+    progressStripBg: {
+        height: 6,
+        backgroundColor: '#1F2937',
+        borderRadius: 3,
+        overflow: 'hidden',
+        width: '100%',
+    },
+    progressStripFill: {
+        height: '100%',
+        backgroundColor: '#10B981',
+        borderRadius: 3,
+    },
+    progressStripCaption: {
+        fontSize: 12,
+        color: '#9CA3AF',
+        textAlign: 'center',
+    },
     title: {
         fontSize: 28,
         fontWeight: 'bold',

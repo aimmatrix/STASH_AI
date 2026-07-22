@@ -173,16 +173,31 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const hasAuthedMarkerWritten = useRef(false);
 
     // One-shot marker read at provider mount — no per-render async, no flicker loop.
+    // Backfill: users who authed on pre-v3 builds (before this marker existed) but
+    // are signed out at upgrade time would otherwise read as "fresh install" and
+    // get funneled into anonymous onboarding instead of login. Any per-user
+    // last-known-onboarding cache key proves a session existed on this device.
     useEffect(() => {
         let alive = true;
-        AsyncStorage.getItem(HAS_AUTHED_BEFORE_KEY)
-            .then((v) => {
+        (async () => {
+            try {
+                let seen = (await AsyncStorage.getItem(HAS_AUTHED_BEFORE_KEY)) === '1';
+                if (!seen) {
+                    try {
+                        const keys = await AsyncStorage.getAllKeys();
+                        if (keys.some((k) => k.startsWith('@stashai:last_known_onboarding:'))) {
+                            seen = true;
+                            await AsyncStorage.setItem(HAS_AUTHED_BEFORE_KEY, '1');
+                        }
+                    } catch { /* best-effort backfill */ }
+                }
                 if (!alive) return;
-                const seen = v === '1';
                 if (seen) hasAuthedMarkerWritten.current = true;
                 setHasAuthedBefore(seen);
-            })
-            .catch(() => { if (alive) setHasAuthedBefore(false); });
+            } catch {
+                if (alive) setHasAuthedBefore(false);
+            }
+        })();
         return () => { alive = false; };
     }, []);
 

@@ -959,17 +959,23 @@ Deno.serve(async (req: Request) => {
                 .single();
             const scansUsed = Number(prof?.onboarding_scan_count ?? 0);
             if (prof && !prof.has_completed_onboarding && scansUsed < ONBOARDING_FREE_SCANS) {
-                usedFreeOnboardingScan = true;
-                // Best-effort increment; a failed write must not block a scan
-                // already granted above. (If the counter migration hasn't
-                // landed, the SELECT above errors → prof is null → the free
-                // window fail-closes to the Pro gate, so deploy order is
-                // migration first, function second.)
-                const { error: countErr } = await serviceClient
+                // Compare-and-swap increment: the .eq on the read value makes
+                // concurrent requests race for the same slot — exactly one wins,
+                // losers fall through to the Pro gate. Plain read-then-write
+                // would let parallel calls over-grant beyond the cap. (If the
+                // counter migration hasn't landed, the SELECT above errors →
+                // prof is null → fail-closed to the Pro gate, so deploy order
+                // is migration first, function second.)
+                const { data: bumped, error: countErr } = await serviceClient
                     .from('profiles')
                     .update({ onboarding_scan_count: scansUsed + 1 })
-                    .eq('id', userId);
-                if (countErr) console.warn('[analyze-bank-statement] onboarding_scan_count update failed:', countErr.message);
+                    .eq('id', userId)
+                    .eq('onboarding_scan_count', scansUsed)
+                    .select('id');
+                if (countErr) {
+                    console.warn('[analyze-bank-statement] onboarding_scan_count CAS failed:', countErr.message);
+                }
+                usedFreeOnboardingScan = !!bumped && bumped.length > 0;
             }
         }
         if (!usedFreeOnboardingScan && !(await reconcileProEntitlement(serviceClient, userId))) {

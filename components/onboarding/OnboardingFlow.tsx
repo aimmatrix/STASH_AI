@@ -5,9 +5,10 @@ import * as FileSystem from 'expo-file-system/legacy';
 import * as Haptics from 'expo-haptics';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useRouter } from 'expo-router';
-import { AlertTriangle, Check, ChevronDown, ChevronLeft, ChevronRight, FileText, Lightbulb, Pencil, Sparkles, Trash2 } from 'lucide-react-native';
+import { AlertTriangle, Check, ChevronDown, ChevronLeft, ChevronRight, Lightbulb, Pencil, Sparkles } from 'lucide-react-native';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, Keyboard, KeyboardAvoidingView, LayoutAnimation, Platform, ScrollView, StyleSheet, Switch, UIManager, View } from 'react-native';
+import { ActivityIndicator, Alert, Keyboard, KeyboardAvoidingView, LayoutAnimation, Modal, Platform, ScrollView, StyleSheet, Switch, UIManager, View } from 'react-native';
+import { v4 as uuidv4 } from 'uuid';
 import { Pressable } from '../Pressable';
 import { bytesToBase64 } from '../../lib/base64';
 import { TextInput } from '../TextInput';
@@ -53,8 +54,20 @@ import {
 import * as Clipboard from 'expo-clipboard';
 import { translateUiString } from '../../lib/i18n/translationStore';
 import { stashOnboardingInvite, clearOnboardingInvite } from '../../lib/inviteRedeem';
-import { saveOnboardingCards, type OnboardingCard } from '../../lib/onboardingCards';
+import { saveOnboardingCards, MAX_ONBOARDING_CARDS, type OnboardingCard } from '../../lib/onboardingCards';
+import { getBanksForCurrency } from '../../constants/onboardingBanks';
+import { ScoreRing } from '../ScoreRing';
+import {
+    STEPS_PRE,
+    STEPS_POST,
+    TOTAL_ONBOARDING_STEPS,
+    PROGRESS_FLOOR,
+    AGE_BANDS,
+    DEFAULT_AGE_BAND,
+    scoreGrade as scoreGradeKey,
+} from '../../lib/onboardingSteps';
 import { parseFunctionInvokeError } from '../../lib/functionErrors';
+import { isProRequiredError } from '../../lib/functionsErrorInfo';
 import { supabase } from '../../lib/supabase';
 import { invokeAuthedFunction } from '../../lib/functionAuth';
 import { getNormalizedMonthly, isIrregularFrequency, toAppPayFrequency, toDateString, toDbPayFrequency } from '../../utils/paydayLogic';
@@ -82,15 +95,12 @@ if (Platform.OS === 'android' && UIManager.setLayoutAnimationEnabledExperimental
 // Removed: gender, occupation, dependents — not needed to get started and
 // each extra step costs ~10 % of signups. Users can add details in Profile later.
 // Age is kept as it tailors budgeting advice to the user's life stage.
-type Step = {
-    id: string;
-    title: string;
-    subtitle: string;
-    type: string;
-    options?: string[];
-    placeholder?: string;
-};
-
+//
+// STEPS_PRE/STEPS_POST/TOTAL_ONBOARDING_STEPS/PROGRESS_FLOOR/AGE_BANDS live in
+// lib/onboardingSteps.ts (pure data, no RN/expo imports) rather than here, so
+// signup.tsx (U5) can import SIGNUP_GATE_PROGRESS_PCT without dragging in
+// expo-document-picker and the rest of this component's native dependencies —
+// that cross-import previously broke authScreensKeyboard's jest mocking.
 // ─── Onboarding v3 phase machine ─────────────────────────────────────────────
 // PHASE 'pre'  = anonymous, pre-signup. Answers persist in AsyncStorage only and
 //                carry across the signup/verify boundary. Ends at signup_gate.
@@ -101,102 +111,8 @@ type Step = {
 // statement_scan (a separate unit). See the report for the language deviation.
 type OnboardingPhase = 'pre' | 'post';
 
-const STEPS_PRE: Step[] = [
-    {
-        id: 'welcome_name',
-        title: 'What should we call you?',
-        subtitle: 'Pick a display name we can greet you with. You can change it later.',
-        type: 'welcome_name',
-    },
-    {
-        id: 'age',
-        title: 'How old are you?',
-        subtitle: 'This helps us tailor budgeting advice to your life stage.',
-        type: 'age_input',
-    },
-    {
-        id: 'primary_goal',
-        title: 'What is your #1 financial goal?',
-        subtitle: 'We will prioritize this in your dashboard.',
-        type: 'card_selection',
-        options: [
-            'Saving Money',
-            'Build Emergency Fund',
-            'Save for a House',
-            'Clear Debt',
-            'Travel',
-            'Other',
-        ],
-    },
-    {
-        id: 'living_situation',
-        title: 'What is your living situation?',
-        subtitle: 'Helps us estimate your essential costs.',
-        type: 'list_selection',
-        options: [
-            'Renting (Private)',
-            'Renting (Social)',
-            'Homeowner (Mortgage)',
-            'Homeowner (Outright)',
-            'Living with Family',
-            'Flatshare',
-            'Student Housing',
-            'Other',
-        ],
-    },
-    {
-        id: 'signup_gate',
-        title: 'You\'re almost set',
-        subtitle: 'Create your account to save your plan and unlock the rest of setup.',
-        type: 'signup_gate',
-    },
-];
-
-const STEPS_POST: Step[] = [
-    {
-        id: 'identity_finish',
-        title: 'Claim your username',
-        subtitle: 'Pick a username so friends can find you on Stash — and enter an invite code if you have one.',
-        type: 'identity_finish',
-    },
-    {
-        id: 'income_details',
-        title: 'Let\'s set up your income',
-        subtitle: 'This helps us predict your cash flow.',
-        type: 'custom_income',
-    },
-    {
-        id: 'your_cards',
-        title: 'Add your accounts',
-        subtitle: 'Add the bank accounts and cards you want Stash to track.',
-        type: 'your_cards',
-    },
-    {
-        id: 'statement_scan',
-        title: 'Scan a statement',
-        subtitle: 'Get a free spending score by scanning a recent bank statement.',
-        type: 'statement_scan',
-    },
-];
-
-// +1 credits the signup event that sits between the two phases. Used for the
-// progress bar + "Step X of Y" so a user sees one continuous journey.
-const TOTAL_ONBOARDING_STEPS = STEPS_PRE.length + STEPS_POST.length + 1;
-const PROGRESS_FLOOR = 0.12; // never render the pre-phase bar below 12%
-
-// ─── SmartImportStep ────────────────────────────────────────────────────────
-interface SmartImportStepProps {
-    files: { name: string; uri: string }[];
-    analyzing: boolean;
-    maxFiles: number;
-    onAddFile: () => void;
-    onRemoveFile: (index: number) => void;
-    onAnalyse: () => void;
-    onSkip: () => void;
-    onShowPaywall: () => void;
-    proRefreshKey?: number;
-}
-
+// Statement-scan (U7) detected-subscription shape — fed by the statement_scan
+// step's analyse handler and consumed by renderPlanStep()'s keep-toggle list.
 interface ImportedSubscription {
     name: string;
     amount: number;
@@ -208,144 +124,6 @@ interface ImportedSubscription {
     keep: boolean;
 }
 
-function SmartImportStep({ files, analyzing, maxFiles, onAddFile, onRemoveFile, onAnalyse, onSkip, onShowPaywall, proRefreshKey }: SmartImportStepProps) {
-    const [isPro, setIsPro] = React.useState<boolean | null>(null);
-
-    React.useEffect(() => {
-        setIsPro(null); // show spinner while re-checking
-        getSubscriptionStatus({ forceSync: true })
-            .then(({ isPro: pro }) => setIsPro(pro))
-            .catch(() => setIsPro(false));
-    }, [proRefreshKey]);
-
-    if (isPro === null) return <ActivityIndicator color="#10B981" style={{ marginTop: 40 }} />;
-
-    if (!isPro) {
-        return (
-            <View style={siStyles.container}>
-                <View style={siStyles.iconRow}>
-                    <View style={siStyles.iconBox}><Text style={{ fontSize: 36 }}>📄</Text></View>
-                    <ChevronRight size={28} color="#10B981" />
-                    <View style={siStyles.iconBox}><Sparkles size={36} color="#10B981" /></View>
-                </View>
-                <Text style={siStyles.hint}>
-                    Upload up to 3 months of bank statements and Atlas will build your entire budget and detect all subscriptions automatically.
-                </Text>
-                <Pressable style={({ pressed }) => [siStyles.proBtn, pressed && siStyles.pressed]} onPress={onShowPaywall}>
-                    <Text style={siStyles.proBtnText}>👑 Unlock Smart Import (Pro)</Text>
-                </Pressable>
-                <Pressable style={({ pressed }) => [siStyles.skipLink, pressed && { opacity: 0.6 }]} onPress={onSkip}>
-                    <Text style={siStyles.skipText}>Skip & set up manually</Text>
-                </Pressable>
-            </View>
-        );
-    }
-
-    if (analyzing) {
-        return (
-            <View style={siStyles.container}>
-                {/* B2 — screenshot scan loop, same loader the scan-expenses
-                    screen uses, so statement reading feels like one product. */}
-                <ReadingTransactions />
-                <Text style={siStyles.analyzingText}>Atlas is reading your statements...</Text>
-                <Text style={siStyles.analyzingSubtext}>Building your personalised budget</Text>
-            </View>
-        );
-    }
-
-    return (
-        <View style={siStyles.container}>
-            {files.length > 0 && (
-                <View style={siStyles.fileList}>
-                    {files.map((f, i) => (
-                        <View key={i} style={siStyles.fileRow}>
-                            <FileText color="#10B981" size={18} />
-                            <Text style={siStyles.fileName} numberOfLines={1}>{f.name}</Text>
-                            <Pressable onPress={() => onRemoveFile(i)} hitSlop={8} accessibilityRole="button" accessibilityLabel="Remove file">
-                                <Trash2 color="#EF4444" size={16} />
-                            </Pressable>
-                        </View>
-                    ))}
-                </View>
-            )}
-
-            <Pressable
-                style={({ pressed }) => [siStyles.addBtn, files.length >= maxFiles && siStyles.addBtnDisabled, pressed && siStyles.pressed]}
-                onPress={onAddFile}
-                disabled={files.length >= maxFiles}
-            >
-                <Text style={[siStyles.addBtnText, files.length >= maxFiles && siStyles.addBtnTextDisabled]}>
-                    {files.length === 0
-                        ? '+ Add Bank Statement (CSV or PDF)'
-                        : files.length >= maxFiles
-                            ? 'Maximum 3 statements reached'
-                            : `+ Add Another Statement (${files.length}/${maxFiles})`}
-                </Text>
-            </Pressable>
-
-            <Text style={siStyles.hint}>
-                Atlas will auto-detect subscriptions and build your budget from your real spending.
-            </Text>
-
-            {files.length > 0 && (
-                <Pressable style={({ pressed }) => [siStyles.analyseBtn, pressed && siStyles.pressed]} onPress={onAnalyse}>
-                    <Sparkles color="#000" size={18} />
-                    <Text style={siStyles.analyseBtnText}>
-                        Analyse & Build My Budget
-                    </Text>
-                </Pressable>
-            )}
-
-            <Pressable style={({ pressed }) => [siStyles.skipLink, pressed && { opacity: 0.6 }]} onPress={onSkip}>
-                <Text style={siStyles.skipText}>Skip & set up manually</Text>
-            </Pressable>
-        </View>
-    );
-}
-
-const siStyles = StyleSheet.create({
-    container: { alignItems: 'center', paddingVertical: 16, gap: 16, width: '100%' },
-    iconRow: { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 8 },
-    iconBox: {
-        width: 64, height: 64, borderRadius: 16,
-        backgroundColor: '#1F2937', alignItems: 'center', justifyContent: 'center',
-        borderWidth: 1, borderColor: '#2D3748',
-    },
-    hint: { fontSize: 14, color: '#888', textAlign: 'center', lineHeight: 20, paddingHorizontal: 8 },
-    proBtn: {
-        backgroundColor: '#FBBF24', borderRadius: 14, paddingVertical: 16,
-        paddingHorizontal: 24, width: '100%', alignItems: 'center',
-    },
-    proBtnText: { color: '#000', fontSize: 16, fontWeight: '700' },
-    skipLink: { paddingVertical: 8 },
-    skipText: { color: '#555', fontSize: 14 },
-    fileList: {
-        width: '100%', backgroundColor: '#1F2937', borderRadius: 14,
-        overflow: 'hidden', borderWidth: 1, borderColor: '#2D3748',
-    },
-    fileRow: {
-        flexDirection: 'row', alignItems: 'center', padding: 14, gap: 10,
-        borderBottomWidth: 1, borderBottomColor: '#2D3748',
-    },
-    fileName: { flex: 1, color: '#FFF', fontSize: 13 },
-    addBtn: {
-        width: '100%', borderWidth: 2, borderColor: '#10B981', borderStyle: 'dashed',
-        borderRadius: 14, paddingVertical: 18, alignItems: 'center',
-        backgroundColor: 'rgba(16,185,129,0.05)',
-    },
-    addBtnDisabled: { borderColor: '#333', backgroundColor: 'transparent' },
-    addBtnText: { color: '#10B981', fontSize: 15, fontWeight: '600' },
-    addBtnTextDisabled: { color: '#555' },
-    analyseBtn: {
-        width: '100%', backgroundColor: '#10B981', borderRadius: 14,
-        paddingVertical: 18, flexDirection: 'row', alignItems: 'center',
-        justifyContent: 'center', gap: 10,
-    },
-    analyseBtnText: { color: '#000', fontSize: 16, fontWeight: '700' },
-    analyzingText: { color: '#10B981', fontSize: 16, fontWeight: '600', marginTop: 16 },
-    analyzingSubtext: { color: '#666', fontSize: 13, marginTop: 4 },
-    pressed: { transform: [{ scale: 0.97 }], opacity: 0.9 },
-});
 
 // ────────────────────────────────────────────────────────────────────────────
 
@@ -432,8 +210,13 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
     const [formData, setFormData] = useState({
         nickname: '',
         username: '',
-        age: '',
-        living_situation: '',
+        // Preselected to the 25–34 band (U2) — Next is enabled immediately and
+        // any tap (including the preselected band) auto-advances.
+        age: String(DEFAULT_AGE_BAND.mid),
+        // Smart defaults (U3): most users are renters trying to save money, so
+        // both choice steps start on the modal answer already selected. Next is
+        // enabled on arrival; tapping a different option still just selects it.
+        living_situation: 'Renting (Private)',
         other_living_situation: '',
         monthly_income: '',
         pay_frequency: 'Monthly',
@@ -449,7 +232,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
         // Onboarding v3 "Your cards" step. The your_cards UI (built later) fills
         // this; handleFinalSave sums non-credit balances into the wallet.
         cards: [] as OnboardingCard[],
-        primary_goal: '',
+        primary_goal: 'Saving Money',
         other_primary_goal: '',
         currency_code: defaultCurrency.code,
         currency_symbol: defaultCurrency.symbol,
@@ -633,12 +416,15 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
             };
 
             if (!user) {
-                // Anonymous 'pre' phase — only ever restore matching pre state.
-                if (savedPhase !== 'pre') return;
-                if (typeof savedStepIndex === 'number' && savedStepIndex > 0) {
+                // Anonymous mount: ALWAYS merge saved answers first — if a saved
+                // 'post' blob is found here (session still resolving), skipping
+                // the merge would hand off to phase B with default formData and
+                // silently lose every answer (latent-loss finding, review
+                // 2026-07-22). Step index only restores for matching pre state.
+                mergeFormData();
+                if (savedPhase === 'pre' && typeof savedStepIndex === 'number' && savedStepIndex > 0) {
                     setCurrentStepIndex(savedStepIndex);
                 }
-                mergeFormData();
                 return;
             }
 
@@ -709,23 +495,37 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
         router.push('/(auth)/signup?from=onboarding');
     }, [saveStateNow, router]);
 
-    const [showPaywall, setShowPaywall] = useState(false);
     const [showEndPaywall, setShowEndPaywall] = useState(false);
     const [showCelebration, setShowCelebration] = useState(false);
     const [showLinkCardStep, setShowLinkCardStep] = useState(false);
     const [showDatePicker, setShowDatePicker] = useState(false);
+    // U1 — language bottom-sheet opened from the welcome_name "Change" chip.
+    const [showLanguageModal, setShowLanguageModal] = useState(false);
+    // U7 — statement scan (spending score) state. Kept separate from the
+    // legacy smart-import state above so the 402/Pro-upsell UI and score
+    // reveal can't be confused with the plan-review "Smart Import" concept.
+    const [scanUiState, setScanUiState] = useState<'initial' | 'analysing' | 'success' | 'pro_required'>('initial');
+    const [scanScore, setScanScore] = useState<number | null>(null);
+    const [scanSubscriptionCount, setScanSubscriptionCount] = useState(0);
+    const [scanMonthlySpendTotal, setScanMonthlySpendTotal] = useState(0);
+    const [showScanPaywall, setShowScanPaywall] = useState(false);
+    // U6 — "Your cards" step: which bank the user tapped (opens the inline
+    // add-card mini-form) and its draft fields, reset after each add.
+    const [cardsSearchQuery, setCardsSearchQuery] = useState('');
+    const [cardsSelectedBank, setCardsSelectedBank] = useState<string | null>(null);
+    const [cardsDraftType, setCardsDraftType] = useState<OnboardingCard['accountType']>('checking');
+    const [cardsDraftBalance, setCardsDraftBalance] = useState('');
+    const [cardsDraftNickname, setCardsDraftNickname] = useState('');
+    const [cardsDraftOtherName, setCardsDraftOtherName] = useState('');
 
     const [editedBudget, setEditedBudget] = useState<StashBudgetResponse | null>(null);
     const [expandedCard, setExpandedCard] = useState<'needs' | 'wants' | 'savings' | null>(null);
 
-    // Smart import state
-    const [smartImportFiles, setSmartImportFiles] = useState<{ name: string; uri: string }[]>([]);
-    const [smartImportAnalyzing, setSmartImportAnalyzing] = useState(false);
+    // Statement-scan (U7) results — feeds both the score-reveal UI and (on
+    // success) the plan-review step, exactly like the legacy smart-import path.
     const [importedSubscriptions, setImportedSubscriptions] = useState<ImportedSubscription[]>([]);
     const [importInsights, setImportInsights] = useState<string[]>([]);
     const [importWarnings, setImportWarnings] = useState<string[]>([]);
-    const [smartImportProRefreshKey, setSmartImportProRefreshKey] = useState(0);
-    const SMART_IMPORT_MAX_FILES = 3;
     const [isNavigating, setIsNavigating] = useState(false);
     // Keyboard height so the footer (Back/Next) rides ABOVE the keyboard on
     // text steps instead of hiding behind it. Previously the footer was pinned
@@ -780,6 +580,14 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
         const hideSub = Keyboard.addListener(hideEvt, onHide);
         return () => { showSub.remove(); hideSub.remove(); };
     }, []);
+
+    // U8 — fire once each time the signup_gate step comes into view.
+    useEffect(() => {
+        if (phase === 'pre' && currentStep?.id === 'signup_gate') {
+            try { Analytics.onboardingSignupGateViewed(); } catch { /* noop */ }
+        }
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [currentStepIndex, phase]);
 
     // Update progress bar — computed across BOTH phases so the bar advances
     // continuously from the anonymous funnel through signup into the authed steps.
@@ -879,53 +687,30 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
         )));
     };
 
-    const handleSmartImportAddFile = async () => {
-        if (smartImportFiles.length >= SMART_IMPORT_MAX_FILES) return;
+    // U7 — statement_scan. No client-side Pro pre-check: the server decides
+    // (context:'onboarding') and a 402/PRO_REQUIRED response renders the
+    // step's own upsell variant, never an error alert.
+    // Classification lives in lib/onboardingSteps.ts (unit-tested there);
+    // translateUiString is applied here since that lib is a pure-data leaf
+    // module with no i18n dependency.
+    const scoreGrade = (score: number): string => translateUiString(scoreGradeKey(score));
+
+    const handleStatementScanAnalyse = async (files: { name: string; uri: string }[]) => {
+        setScanUiState('analysing');
         try {
-            const result = await DocumentPicker.getDocumentAsync({
-                type: ['text/csv', 'text/plain', 'application/pdf', 'public.comma-separated-values-text', 'public.plain-text'],
-                copyToCacheDirectory: true,
-                multiple: false,
-            });
-            if (result.canceled) return;
-            const file = result.assets[0];
-            if (smartImportFiles.some(f => f.name === file.name)) {
-                Alert.alert('Already added', 'This file is already in your list.');
-                return;
-            }
-            setSmartImportFiles(prev => [...prev, { name: file.name, uri: file.uri }]);
-        } catch {
-            Alert.alert('Error', 'Failed to pick the file.');
-        }
-    };
-
-    const handleSmartImportAnalyse = async () => {
-        if (smartImportFiles.length === 0) return;
-        setSmartImportAnalyzing(true);
-
-        try {
-            const { isPro: liveIsPro } = await getSubscriptionStatus({ forceSync: true });
-            if (!liveIsPro) {
-                setShowPaywall(true);
-                return;
-            }
-
             Analytics.smartImportStarted({ source: 'onboarding' });
-
             setImportedSubscriptions([]);
             setImportInsights([]);
             setImportWarnings([]);
             setEditedBudget(null);
             setExpandedCard(null);
 
-            // Separate text files and PDFs
             const fileTexts: string[] = [];
             const filePdfs: string[] = []; // base64 encoded
 
-            for (const file of smartImportFiles) {
+            for (const file of files) {
                 const ext = file.name.toLowerCase().split('.').pop();
                 if (ext === 'pdf') {
-                    // Read PDF as base64 for Gemini multimodal
                     try {
                         const base64 = await FileSystem.readAsStringAsync(file.uri, {
                             encoding: FileSystem.EncodingType.Base64,
@@ -939,7 +724,8 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                             filePdfs.push(bytesToBase64(buffer));
                         } catch (pdfErr) {
                             console.error(`Failed to read PDF ${file.name}:`, pdfErr);
-                            Alert.alert('PDF Error', `Could not read "${file.name}". Please export it as CSV and try again.`);
+                            Alert.alert(translateUiString('PDF Error'), translateUiString('Could not read "{name}". Please export it as CSV and try again.').replace('{name}', file.name));
+                            setScanUiState('initial');
                             return;
                         }
                     }
@@ -947,7 +733,8 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                     const response = await fetch(file.uri);
                     const text = await response.text();
                     if (!text || text.trim().length < 20) {
-                        Alert.alert('Empty File', `"${file.name}" appears to be empty or unreadable.`);
+                        Alert.alert(translateUiString('Empty File'), translateUiString('"{name}" appears to be empty or unreadable.').replace('{name}', file.name));
+                        setScanUiState('initial');
                         return;
                     }
                     fileTexts.push(text);
@@ -958,24 +745,28 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                 body: {
                     file_texts: fileTexts,
                     file_pdfs: filePdfs,
+                    context: 'onboarding',
                 },
             });
 
             if (error || !data?.analysis) {
-                const parsedError = await parseFunctionInvokeError(
-                    error ?? data?.error ?? 'Could not analyse your statements. Continuing with manual setup.',
-                    {
-                        defaultMessage: 'Could not analyse your statements. Continuing with manual setup.',
-                        statusMessages: ANALYSIS_ERROR_MESSAGES,
-                    },
-                );
-                Alert.alert('Analysis Failed', parsedError.message);
+                const rawErr = error ?? data?.error ?? 'Could not analyse your statements.';
+                if (await isProRequiredError(rawErr)) {
+                    setScanUiState('pro_required');
+                    try { Analytics.onboardingScanProUpsellShown(); } catch { /* noop */ }
+                    return;
+                }
+                const parsedError = await parseFunctionInvokeError(rawErr, {
+                    defaultMessage: 'Could not analyse your statements.',
+                    statusMessages: ANALYSIS_ERROR_MESSAGES,
+                });
+                Alert.alert(translateUiString('Analysis Failed'), parsedError.message);
+                setScanUiState('initial');
                 return;
             }
 
             const analysis = data.analysis;
 
-            // Store subscriptions to insert on final save
             const detectedSubscriptions = Array.isArray(analysis.subscriptions)
                 ? analysis.subscriptions.map((sub: any) => ({
                     name: String(sub.name || 'Unknown subscription'),
@@ -990,89 +781,121 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
             setImportInsights(Array.isArray(analysis.insights) ? analysis.insights : []);
             setImportWarnings(Array.isArray(analysis.warnings) ? analysis.warnings : []);
 
-            // Convert suggested_budget → StashBudgetResponse format
+            const score: number | null = typeof analysis.spending_score === 'number' ? analysis.spending_score : null;
+            setScanScore(score);
+            setScanSubscriptionCount(detectedSubscriptions.length);
+            setScanMonthlySpendTotal(detectedSubscriptions.reduce((sum: number, s: any) => sum + (Number(s.amount) || 0), 0));
+
+            // Convert suggested_budget → StashBudgetResponse format, exactly like
+            // the legacy smart-import success path (same scaling/income logic).
             const sb = analysis.suggested_budget;
-            if (!sb) {
-                Alert.alert('Analysis Failed', 'Atlas could not build a spending breakdown from this statement.');
-                return;
+            if (sb) {
+                const toBreakdown = (cats: Record<string, number>) =>
+                    Object.entries(cats).map(([category, amount]) => ({ category, amount: Number(amount) }));
+
+                const userIncome = parseFloat(formData.monthly_income) || 0;
+                const aiIncome = analysis.monthly_income_estimate || 0;
+                const income = userIncome > 0 ? userIncome : (aiIncome || 1);
+
+                let needsAmt = sb.needs?.total || 0;
+                let wantsAmt = sb.wants?.total || 0;
+                let savingsAmt = sb.savings?.total || 0;
+
+                const budgetTotal = needsAmt + wantsAmt + savingsAmt;
+                if (income > 0 && budgetTotal > income) {
+                    const scale = income / budgetTotal;
+                    needsAmt = roundMoney(needsAmt * scale, formData.currency_code);
+                    wantsAmt = roundMoney(wantsAmt * scale, formData.currency_code);
+                    savingsAmt = roundMoney(savingsAmt * scale, formData.currency_code);
+
+                    if (sb.needs?.categories) {
+                        for (const key of Object.keys(sb.needs.categories)) {
+                            sb.needs.categories[key] = roundMoney(sb.needs.categories[key] * scale, formData.currency_code);
+                        }
+                    }
+                    if (sb.wants?.categories) {
+                        for (const key of Object.keys(sb.wants.categories)) {
+                            sb.wants.categories[key] = roundMoney(sb.wants.categories[key] * scale, formData.currency_code);
+                        }
+                    }
+                    if (sb.savings?.categories) {
+                        for (const key of Object.keys(sb.savings.categories)) {
+                            sb.savings.categories[key] = roundMoney(sb.savings.categories[key] * scale, formData.currency_code);
+                        }
+                    }
+                }
+
+                const budget: StashBudgetResponse = {
+                    needs: {
+                        amount: needsAmt,
+                        percentage: Math.round((needsAmt / income) * 100),
+                        breakdown: toBreakdown(sb.needs?.categories || {}),
+                    },
+                    wants: {
+                        amount: wantsAmt,
+                        percentage: Math.round((wantsAmt / income) * 100),
+                        breakdown: toBreakdown(sb.wants?.categories || {}),
+                    },
+                    savings: {
+                        amount: savingsAmt,
+                        percentage: Math.round((savingsAmt / income) * 100),
+                        breakdown: toBreakdown(sb.savings?.categories || {}),
+                    },
+                    advice: analysis.insights?.[0] || 'Budget generated from your bank statements.',
+                };
+                setEditedBudget(null);
+                setAiBudget(budget);
             }
-
-            const toBreakdown = (cats: Record<string, number>) =>
-                Object.entries(cats).map(([category, amount]) => ({ category, amount: Number(amount) }));
-
-            // Use the user's set income first, fall back to AI estimate
-            const userIncome = parseFloat(formData.monthly_income) || 0;
-            const aiIncome = analysis.monthly_income_estimate || 0;
-            const income = userIncome > 0 ? userIncome : (aiIncome || 1);
-
-            let needsAmt = sb.needs?.total || 0;
-            let wantsAmt = sb.wants?.total || 0;
-            let savingsAmt = sb.savings?.total || 0;
-
-            // Cap the budget to not exceed monthly income
-            const budgetTotal = needsAmt + wantsAmt + savingsAmt;
-            if (income > 0 && budgetTotal > income) {
-                const scale = income / budgetTotal;
-                needsAmt = roundMoney(needsAmt * scale, formData.currency_code);
-                wantsAmt = roundMoney(wantsAmt * scale, formData.currency_code);
-                savingsAmt = roundMoney(savingsAmt * scale, formData.currency_code);
-
-                // Also scale down categories
-                if (sb.needs?.categories) {
-                    for (const key of Object.keys(sb.needs.categories)) {
-                        sb.needs.categories[key] = roundMoney(sb.needs.categories[key] * scale, formData.currency_code);
-                    }
-                }
-                if (sb.wants?.categories) {
-                    for (const key of Object.keys(sb.wants.categories)) {
-                        sb.wants.categories[key] = roundMoney(sb.wants.categories[key] * scale, formData.currency_code);
-                    }
-                }
-                if (sb.savings?.categories) {
-                    for (const key of Object.keys(sb.savings.categories)) {
-                        sb.savings.categories[key] = roundMoney(sb.savings.categories[key] * scale, formData.currency_code);
-                    }
-                }
-            }
-
-            const budget: StashBudgetResponse = {
-                needs: {
-                    amount: needsAmt,
-                    percentage: Math.round((needsAmt / income) * 100),
-                    breakdown: toBreakdown(sb.needs?.categories || {}),
-                },
-                wants: {
-                    amount: wantsAmt,
-                    percentage: Math.round((wantsAmt / income) * 100),
-                    breakdown: toBreakdown(sb.wants?.categories || {}),
-                },
-                savings: {
-                    amount: savingsAmt,
-                    percentage: Math.round((savingsAmt / income) * 100),
-                    breakdown: toBreakdown(sb.savings?.categories || {}),
-                },
-                advice: analysis.insights?.[0] || 'Budget generated from your bank statements.',
-            };
-            setEditedBudget(null);
-            setAiBudget(budget);
 
             Analytics.smartImportCompleted({ source: 'onboarding', subscriptions_detected: detectedSubscriptions.length });
+            try { Analytics.onboardingScanScoreShown({ score, subscriptions: detectedSubscriptions.length }); } catch { /* noop */ }
             markActivatedOnce('smart_import').catch(() => {});
-            // Smart import is an activation value-moment — redeem any invite code
-            // entered on the identity step so the referral reward lands now.
             void redeemPendingReferral({ force: true });
 
-            // Jump straight to the budget review plan view
-            setStep('plan');
+            setScanUiState('success');
         } catch (e: any) {
+            if (await isProRequiredError(e)) {
+                setScanUiState('pro_required');
+                try { Analytics.onboardingScanProUpsellShown(); } catch { /* noop */ }
+                return;
+            }
             const parsedError = await parseFunctionInvokeError(e, {
                 defaultMessage: 'Something went wrong while analysing your statements.',
                 statusMessages: ANALYSIS_ERROR_MESSAGES,
             });
-            Alert.alert('Analysis Failed', parsedError.message);
-        } finally {
-            setSmartImportAnalyzing(false);
+            Alert.alert(translateUiString('Analysis Failed'), parsedError.message);
+            setScanUiState('initial');
         }
+    };
+
+    const handleChooseStatement = async () => {
+        try {
+            const result = await DocumentPicker.getDocumentAsync({
+                type: ['text/csv', 'text/plain', 'application/pdf', 'public.comma-separated-values-text', 'public.plain-text'],
+                copyToCacheDirectory: true,
+                multiple: true,
+            });
+            if (result.canceled) return;
+            const picked = (result.assets ?? []).slice(0, 3).map((f) => ({ name: f.name, uri: f.uri }));
+            if (picked.length === 0) return;
+            await handleStatementScanAnalyse(picked);
+        } catch {
+            Alert.alert(translateUiString('Error'), translateUiString('Failed to pick the file.'));
+        }
+    };
+
+    // Continue after a successful scan must NOT go through the normal
+    // handleNext() → handleGeneratePlan() path — that unconditionally
+    // overwrites aiBudget with a fresh AI-generated budget from income/goal,
+    // discarding the real one just built from the statement. Bypass straight
+    // to the plan review, exactly like the legacy smart-import success did.
+    const handleScanContinue = async () => {
+        if (scanUiState === 'success' && aiBudget) {
+            Keyboard.dismiss();
+            setStep('plan');
+            return;
+        }
+        await handleNext();
     };
 
     // Funnel entry: fire once when the onboarding flow mounts.
@@ -1636,7 +1459,6 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
 
     const isStepValid = () => {
         const val = formData[currentStep.id];
-        if (currentStep.type === 'smart_import_upsell') return true;
         if (currentStep.type === 'language_select') return true;
         // v3 placeholder / gate steps — always passable. signup_gate's own button
         // drives the handoff; your_cards + statement_scan are executor-built UIs
@@ -1666,7 +1488,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
             return nickOk && usernameOk;
         }
 
-        if (currentStep.type === 'age_input') {
+        if (currentStep.type === 'age_bands') {
             const age = parseInt(formData.age);
             return !isNaN(age) && age >= 13 && age <= 120;
         }
@@ -1748,17 +1570,53 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
         }
     };
 
+    // Shared list content for both the (dormant) language_select step type and
+    // the U1 welcome_name "Change" bottom-sheet — one source, two call sites.
+    const renderLanguageList = () => (
+        <View style={styles.listContainer}>
+            {/* RTL languages hidden until the dedicated RTL layout pass ships. */}
+            {LANGUAGES.filter((l) => !l.rtl).map((item) => (
+                <Pressable
+                    key={item.code}
+                    style={({ pressed }) => [
+                        styles.listItem,
+                        language === item.code && styles.listItemSelected,
+                        pressed && styles.pressedRow,
+                    ]}
+                    onPress={() => {
+                        void Haptics.selectionAsync().catch(() => {});
+                        void setLanguage(item.code);
+                    }}
+                    accessibilityRole="button"
+                    accessibilityLabel={item.englishName}
+                >
+                    <Text
+                        style={[
+                            styles.listItemText,
+                            language === item.code && styles.listItemTextSelected,
+                        ]}
+                        translate={false}
+                    >
+                        {item.nativeName}  ·  {item.englishName}
+                    </Text>
+                    {language === item.code && <Check size={20} color="#10B981" />}
+                </Pressable>
+            ))}
+        </View>
+    );
+
     const renderInput = () => {
         const val = formData[currentStep.id];
 
         switch (currentStep.type) {
             // v3 pre-signup: display name only (the username + invite pieces moved
             // to identity_finish, which needs an authenticated session).
-            case 'welcome_name':
+            case 'welcome_name': {
+                const currentLangObj = LANGUAGES.find((l) => l.code === language);
                 return (
-                    <View style={{ gap: 28 }}>
+                    <View style={{ gap: 16 }}>
                         <View>
-                            <Text style={styles.fieldLabel}>Display name</Text>
+                            <Text style={styles.fieldLabel}>{translateUiString('What should we call you?')}</Text>
                             <TextInput
                                 style={styles.underlinedInput}
                                 value={formData.nickname}
@@ -1775,14 +1633,112 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                                 onSubmitEditing={dismissKeyboard}
                                 accessibilityLabel="Display name"
                             />
+                            {/* Directly under the input, NOT at the column bottom:
+                                the opaque footer overlays the last ~138pt of the
+                                screen and swallowed both the paint and the taps of
+                                a bottom-parked link (found in sim verify, review
+                                2026-07-22). Here it is always visible and hittable. */}
+                            <Pressable
+                                style={({ pressed }) => [styles.loginLinkWrap, pressed && { opacity: 0.6 }]}
+                                onPress={() => router.push('/(auth)/login')}
+                                hitSlop={8}
+                                accessibilityRole="button"
+                                accessibilityLabel={translateUiString('Log in to an existing account')}
+                            >
+                                <Text style={styles.loginLinkText}>
+                                    {translateUiString('Already have an account?')}{' '}
+                                    <Text style={styles.loginLinkTextAccent}>{translateUiString('Log in')}</Text>
+                                </Text>
+                            </Pressable>
                         </View>
+
+                        {/* U1 — "already done for you" chips: progress starts >0 for a
+                            reason the user can see (detected language + currency). */}
+                        <View>
+                            <Text style={styles.doneForYouLabel}>{translateUiString('Already done for you')}</Text>
+                            <View style={styles.chipsRow}>
+                                <View style={styles.doneChip}>
+                                    <Check size={14} color="#10B981" />
+                                    <Text style={styles.doneChipText} translate={false}>
+                                        {currentLangObj?.nativeName ?? 'English'}
+                                    </Text>
+                                    <Pressable
+                                        onPress={() => setShowLanguageModal(true)}
+                                        hitSlop={8}
+                                        accessibilityRole="button"
+                                        accessibilityLabel={translateUiString('Change language')}
+                                    >
+                                        <Text style={styles.doneChipChange}>{translateUiString('Change')}</Text>
+                                    </Pressable>
+                                </View>
+                                <View style={styles.doneChip}>
+                                    <Check size={14} color="#10B981" />
+                                    <Text style={styles.doneChipText}>
+                                        {formData.currency_symbol} {formData.currency_code}
+                                    </Text>
+                                </View>
+                            </View>
+                        </View>
+
+                        <Modal
+                            visible={showLanguageModal}
+                            animationType="slide"
+                            transparent
+                            onRequestClose={() => setShowLanguageModal(false)}
+                        >
+                            <Pressable
+                                style={styles.modalBackdrop}
+                                onPress={() => setShowLanguageModal(false)}
+                                accessibilityRole="button"
+                                accessibilityLabel={translateUiString('Dismiss')}
+                            />
+                            <View style={[styles.modalSheet, { paddingBottom: insets.bottom + 20 }]}>
+                                <View style={styles.modalHandle} />
+                                <Text style={styles.modalTitle}>{translateUiString('Choose your language')}</Text>
+                                <ScrollView style={{ maxHeight: 360 }} showsVerticalScrollIndicator={false}>
+                                    {renderLanguageList()}
+                                </ScrollView>
+                                <Pressable
+                                    style={({ pressed }) => [styles.modalDoneBtn, pressed && styles.pressed]}
+                                    onPress={() => setShowLanguageModal(false)}
+                                    accessibilityRole="button"
+                                    accessibilityLabel={translateUiString('Done')}
+                                >
+                                    <Text style={styles.modalDoneBtnText}>{translateUiString('Done')}</Text>
+                                </Pressable>
+                            </View>
+                        </Modal>
                     </View>
                 );
+            }
 
             // v3 post-signup: username availability + invite code (both need auth).
             case 'identity_finish':
                 return (
                     <View style={{ gap: 28 }}>
+                        {/* Login-cohort fallback: a user who signed in via an existing
+                            account (not the welcome_name pre-signup step) never set a
+                            display name — collect it here instead of leaving it blank. */}
+                        {(formData.nickname ?? '').trim() === '' && (
+                            <View>
+                                <Text style={styles.fieldLabel}>{translateUiString('What should we call you?')}</Text>
+                                <TextInput
+                                    style={styles.underlinedInput}
+                                    value={formData.nickname}
+                                    onChangeText={(text) => updateField('nickname', text)}
+                                    placeholder="e.g. Alex"
+                                    placeholderTextColor="#666"
+                                    autoCapitalize="words"
+                                    autoCorrect={false}
+                                    maxLength={30}
+                                    returnKeyType="done"
+                                    inputAccessoryViewID="onboardingInput"
+                                    blurOnSubmit
+                                    onSubmitEditing={dismissKeyboard}
+                                    accessibilityLabel="Display name"
+                                />
+                            </View>
+                        )}
                         <View>
                             <Text style={styles.fieldLabel}>Username</Text>
                             <View style={{ flexDirection: 'row', alignItems: 'center' }}>
@@ -1881,56 +1837,454 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                     </View>
                 );
 
-            // v3 signup handoff. Minimal placeholder — the executor will design the
-            // real screen. The primary action persists phase-A answers and pushes
-            // to the existing signup flow; on return the flow resumes in 'post'.
-            case 'signup_gate':
+            // U4 — the signup handoff, restyled as an endowment-effect summary:
+            // show everything the user already built, then make leaving feel like
+            // a loss instead of "just another step".
+            case 'signup_gate': {
+                const ageBand = AGE_BANDS.find((b) => String(b.mid) === formData.age)?.label
+                    ?? (formData.age || '—');
+                const goalLabel = formData.primary_goal === 'Other'
+                    ? (formData.other_primary_goal || formData.primary_goal)
+                    : formData.primary_goal;
+                const livingLabel = formData.living_situation === 'Other'
+                    ? (formData.other_living_situation || formData.living_situation)
+                    : formData.living_situation;
+                const langObj = LANGUAGES.find((l) => l.code === language);
+                const name = (formData.nickname ?? '').trim();
+
+                const handleRiskIt = () => {
+                    try { Analytics.onboardingSignupGateRisked(); } catch { /* noop */ }
+                    Alert.alert(
+                        translateUiString('Lose your progress?'),
+                        translateUiString("Your answers and your plan so far won't be saved to an account."),
+                        [
+                            { text: translateUiString('Keep building'), style: 'cancel' },
+                            {
+                                text: translateUiString("I'll risk it"),
+                                style: 'destructive',
+                                onPress: () => router.replace('/(auth)/login'),
+                            },
+                        ],
+                    );
+                };
+
                 return (
                     <View style={{ gap: 20 }}>
-                        <Text style={{ color: '#9CA3AF', fontSize: 15, lineHeight: 22 }}>
-                            {translateUiString('Create your account to save your progress and finish setting up Stash.')}
+                        <View style={styles.endowmentCard}>
+                            <View style={styles.endowmentRow}>
+                                <Check size={16} color="#10B981" />
+                                <Text style={styles.endowmentLabel}>{translateUiString('Name')}</Text>
+                                <Text style={styles.endowmentValue} numberOfLines={1}>{name || '—'}</Text>
+                            </View>
+                            <View style={styles.endowmentRow}>
+                                <Check size={16} color="#10B981" />
+                                <Text style={styles.endowmentLabel}>{translateUiString('Age')}</Text>
+                                <Text style={styles.endowmentValue} numberOfLines={1}>{ageBand}</Text>
+                            </View>
+                            <View style={styles.endowmentRow}>
+                                <Check size={16} color="#10B981" />
+                                <Text style={styles.endowmentLabel}>{translateUiString('Goal')}</Text>
+                                <Text style={styles.endowmentValue} numberOfLines={1}>{goalLabel || '—'}</Text>
+                            </View>
+                            <View style={styles.endowmentRow}>
+                                <Check size={16} color="#10B981" />
+                                <Text style={styles.endowmentLabel}>{translateUiString('Living')}</Text>
+                                <Text style={styles.endowmentValue} numberOfLines={1}>{livingLabel || '—'}</Text>
+                            </View>
+                            <View style={[styles.endowmentRow, { borderBottomWidth: 0 }]}>
+                                <Check size={16} color="#10B981" />
+                                <Text style={styles.endowmentLabel}>{translateUiString('Setup')}</Text>
+                                <Text style={styles.endowmentValue} numberOfLines={1} translate={false}>
+                                    {(langObj?.nativeName ?? 'English')} · {formData.currency_symbol}{formData.currency_code}
+                                </Text>
+                            </View>
+                        </View>
+
+                        <Text style={styles.lossAversionText}>
+                            {translateUiString('Leave now and your answers are gone.')}
                         </Text>
+
                         <Pressable
                             style={({ pressed }) => [styles.signupGateButton, pressed && styles.pressed]}
-                            onPress={() => { void handleSignupGate(); }}
+                            onPress={() => {
+                                try { Analytics.onboardingSignupGateContinue(); } catch { /* noop */ }
+                                void handleSignupGate();
+                            }}
                             accessibilityRole="button"
-                            accessibilityLabel={translateUiString('Continue to sign up')}
+                            accessibilityLabel={translateUiString('Save my progress')}
                         >
-                            <Text style={styles.signupGateButtonText}>{translateUiString('Continue to sign up')}</Text>
+                            <Text style={styles.signupGateButtonText}>{translateUiString('Save my progress')}</Text>
+                        </Pressable>
+
+                        <Pressable
+                            style={({ pressed }) => [styles.riskItLink, pressed && { opacity: 0.6 }]}
+                            onPress={handleRiskIt}
+                            accessibilityRole="button"
+                            accessibilityLabel={translateUiString("I'll risk it")}
+                        >
+                            <Text style={styles.riskItLinkText}>{translateUiString("I'll risk it")}</Text>
                         </Pressable>
                     </View>
                 );
+            }
 
-            // v3 accounts step. Placeholder that collects nothing yet and passes
-            // validation; the executor builds the real card-entry UI writing
-            // OnboardingCard[] into formData.cards. DATA CONTRACT is final.
-            case 'your_cards':
+            // U6 — "Your cards": search a curated, currency-region bank list,
+            // fill a tiny inline form per card, repeat up to MAX_ONBOARDING_CARDS.
+            // formData.cards is the final data contract handleFinalSave already
+            // consumes (sum of non-credit balances → starting wallet balance).
+            case 'your_cards': {
+                const cards = formData.cards as OnboardingCard[];
+                const atCap = cards.length >= MAX_ONBOARDING_CARDS;
+                const allBanks = getBanksForCurrency(formData.currency_code);
+                const query = cardsSearchQuery.trim().toLowerCase();
+                const filteredBanks = query
+                    ? allBanks.filter((b) => b === 'Other' || b.toLowerCase().includes(query))
+                    : allBanks;
+
+                const resetDraft = () => {
+                    setCardsSelectedBank(null);
+                    setCardsDraftType('checking');
+                    setCardsDraftBalance('');
+                    setCardsDraftNickname('');
+                    setCardsDraftOtherName('');
+                    setCardsSearchQuery('');
+                };
+
+                const handleAddCard = () => {
+                    const bankName = cardsSelectedBank === 'Other'
+                        ? (cardsDraftOtherName.trim() || 'Other')
+                        : (cardsSelectedBank ?? 'Other');
+                    const balance = parseFloat(cardsDraftBalance) || 0;
+                    const newCard: OnboardingCard = {
+                        id: uuidv4(),
+                        bankName,
+                        accountType: cardsDraftType,
+                        nickname: cardsDraftNickname.trim() || undefined,
+                        balance: Math.max(0, balance),
+                    };
+                    const next = [...cards, newCard].slice(0, MAX_ONBOARDING_CARDS);
+                    updateField('cards', next);
+                    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+                    try {
+                        Analytics.onboardingCardsAdded({
+                            count: next.length,
+                            credit_count: next.filter((c) => c.accountType === 'credit').length,
+                        });
+                    } catch { /* noop */ }
+                    resetDraft();
+                };
+
+                const bankInitialColor = (name: string) => {
+                    const palette = ['#10B981', '#F59E0B', '#3B82F6', '#EC4899', '#8B5CF6', '#EF4444'];
+                    let hash = 0;
+                    for (let i = 0; i < name.length; i++) hash = (hash * 31 + name.charCodeAt(i)) >>> 0;
+                    return palette[hash % palette.length];
+                };
+
                 return (
                     <View style={{ gap: 16 }}>
-                        <Text style={{ color: '#9CA3AF', fontSize: 15, lineHeight: 22 }}>
-                            {translateUiString('Add your bank accounts and cards here. You can skip for now and add them later.')}
-                        </Text>
+                        {cards.length > 0 && (
+                            <View style={styles.cardsAddedList}>
+                                {cards.map((c) => (
+                                    <View key={c.id} style={styles.cardsAddedRow}>
+                                        <View style={[styles.cardAvatar, { backgroundColor: bankInitialColor(c.bankName) }]}>
+                                            <Text style={styles.cardAvatarText}>{c.bankName.charAt(0).toUpperCase()}</Text>
+                                        </View>
+                                        <View style={{ flex: 1 }}>
+                                            <Text style={styles.cardsAddedName} numberOfLines={1}>
+                                                {c.bankName}{c.nickname ? ` · ${c.nickname}` : ''}
+                                            </Text>
+                                            <Text style={styles.cardsAddedMeta}>
+                                                {c.accountType === 'credit'
+                                                    ? translateUiString('Credit Card')
+                                                    : c.accountType === 'savings'
+                                                        ? translateUiString('Savings')
+                                                        : translateUiString('Current')}
+                                                {' · '}{formData.currency_symbol}{c.balance.toLocaleString()}
+                                            </Text>
+                                        </View>
+                                        <Pressable
+                                            onPress={() => updateField('cards', cards.filter((x) => x.id !== c.id))}
+                                            hitSlop={10}
+                                            accessibilityRole="button"
+                                            accessibilityLabel={translateUiString('Remove card')}
+                                        >
+                                            <Text style={styles.cardsRemoveX}>×</Text>
+                                        </Pressable>
+                                    </View>
+                                ))}
+                            </View>
+                        )}
+
+                        {cardsSelectedBank ? (
+                            <Animated.View entering={FadeIn} style={styles.cardsDraftForm}>
+                                <Text style={styles.fieldLabel}>
+                                    {cardsSelectedBank === 'Other' ? translateUiString('Bank name') : cardsSelectedBank}
+                                </Text>
+                                {cardsSelectedBank === 'Other' && (
+                                    <TextInput
+                                        style={[styles.underlinedInput, { marginBottom: 20 }]}
+                                        value={cardsDraftOtherName}
+                                        onChangeText={setCardsDraftOtherName}
+                                        placeholder={translateUiString('e.g. My Credit Union')}
+                                        placeholderTextColor="#666"
+                                        autoFocus
+                                        returnKeyType="done"
+                                        inputAccessoryViewID="onboardingInput"
+                                    />
+                                )}
+
+                                <View style={styles.segmentedControl}>
+                                    {([
+                                        { key: 'checking' as const, label: translateUiString('Current') },
+                                        { key: 'savings' as const, label: translateUiString('Savings') },
+                                        { key: 'credit' as const, label: translateUiString('Credit Card') },
+                                    ]).map((seg) => (
+                                        <Pressable
+                                            key={seg.key}
+                                            style={({ pressed }) => [
+                                                styles.segmentButton,
+                                                cardsDraftType === seg.key && styles.segmentButtonActive,
+                                                pressed && styles.pressed,
+                                            ]}
+                                            onPress={() => { void Haptics.selectionAsync().catch(() => {}); setCardsDraftType(seg.key); }}
+                                        >
+                                            <Text style={[styles.segmentText, cardsDraftType === seg.key && styles.segmentTextActive]}>
+                                                {seg.label}
+                                            </Text>
+                                        </Pressable>
+                                    ))}
+                                </View>
+
+                                <View style={{ marginTop: 20 }}>
+                                    <Text style={styles.fieldLabel}>
+                                        {cardsDraftType === 'credit'
+                                            ? translateUiString('Current balance owed')
+                                            : translateUiString('Current balance')}
+                                    </Text>
+                                    <View style={styles.inputWrapper}>
+                                        <Text style={styles.currencyPrefix}>{formData.currency_symbol}</Text>
+                                        <TextInput
+                                            style={styles.largeInput}
+                                            value={cardsDraftBalance}
+                                            onChangeText={(text) => setCardsDraftBalance(cleanDecimalInput(text))}
+                                            placeholder="0.00"
+                                            placeholderTextColor="#666"
+                                            inputMode="decimal"
+                                            keyboardType="decimal-pad"
+                                            returnKeyType="done"
+                                            inputAccessoryViewID="onboardingInput"
+                                        />
+                                    </View>
+                                    {cardsDraftType === 'credit' && (
+                                        <Text style={styles.cardsCreditCaption}>
+                                            {translateUiString('Credit balances never count toward your spendable money')}
+                                        </Text>
+                                    )}
+                                </View>
+
+                                <View style={{ marginTop: 20 }}>
+                                    <Text style={styles.fieldLabel}>{translateUiString('Nickname (optional)')}</Text>
+                                    <TextInput
+                                        style={styles.underlinedInput}
+                                        value={cardsDraftNickname}
+                                        onChangeText={setCardsDraftNickname}
+                                        placeholder={translateUiString('e.g. Joint account')}
+                                        placeholderTextColor="#666"
+                                        maxLength={30}
+                                        returnKeyType="done"
+                                        inputAccessoryViewID="onboardingInput"
+                                    />
+                                </View>
+
+                                <Pressable
+                                    style={({ pressed }) => [styles.signupGateButton, { marginTop: 24 }, pressed && styles.pressed]}
+                                    onPress={handleAddCard}
+                                    accessibilityRole="button"
+                                    accessibilityLabel={translateUiString('Add card')}
+                                >
+                                    <Text style={styles.signupGateButtonText}>{translateUiString('Add card')}</Text>
+                                </Pressable>
+                                <Pressable style={({ pressed }) => [styles.skipLinkSmall, pressed && { opacity: 0.6 }]} onPress={resetDraft}>
+                                    <Text style={styles.skipLinkSmallText}>{translateUiString('Cancel')}</Text>
+                                </Pressable>
+                            </Animated.View>
+                        ) : atCap ? (
+                            <Text style={styles.subtitle}>
+                                {translateUiString('You’ve reached the {max}-account limit for setup — you can add more later from Accounts.').replace('{max}', String(MAX_ONBOARDING_CARDS))}
+                            </Text>
+                        ) : (
+                            <>
+                                <TextInput
+                                    style={[styles.underlinedInput, { fontSize: 18 }]}
+                                    value={cardsSearchQuery}
+                                    onChangeText={setCardsSearchQuery}
+                                    placeholder={translateUiString('Search your bank…')}
+                                    placeholderTextColor="#666"
+                                    autoCorrect={false}
+                                    returnKeyType="search"
+                                    inputAccessoryViewID="onboardingInput"
+                                />
+                                <View style={styles.listContainer}>
+                                    {filteredBanks.map((bank) => (
+                                        <Pressable
+                                            key={bank}
+                                            style={({ pressed }) => [styles.listItem, pressed && styles.pressedRow]}
+                                            onPress={() => { void Haptics.selectionAsync().catch(() => {}); setCardsSelectedBank(bank); }}
+                                            accessibilityRole="button"
+                                            accessibilityLabel={bank}
+                                        >
+                                            <Text style={styles.listItemText} translate={false}>
+                                                {bank === 'Other' ? translateUiString('Other') : bank}
+                                            </Text>
+                                        </Pressable>
+                                    ))}
+                                </View>
+                            </>
+                        )}
+
+                        {!cardsSelectedBank && (
+                            <Pressable
+                                style={({ pressed }) => [styles.skipButton, pressed && styles.pressed]}
+                                onPress={() => { void handleNext(); }}
+                                accessibilityRole="button"
+                                accessibilityLabel={translateUiString('Skip for now')}
+                            >
+                                <Text style={styles.skipButtonText}>{translateUiString('Skip for now')}</Text>
+                            </Pressable>
+                        )}
                     </View>
                 );
+            }
 
-            // v3 free statement scan → spending score. Separate unit; placeholder
-            // with a Skip that just advances.
-            case 'statement_scan':
+            // U7 — free statement scan → Spending Score.
+            case 'statement_scan': {
+                if (scanUiState === 'analysing') {
+                    return (
+                        <View style={styles.scanContainer}>
+                            <ReadingTransactions />
+                            <Text style={styles.scanAnalysingText}>{translateUiString('Atlas is reading your statement…')}</Text>
+                            <Text style={styles.scanAnalysingSubtext}>{translateUiString('Building your Spending Score')}</Text>
+                        </View>
+                    );
+                }
+
+                if (scanUiState === 'pro_required') {
+                    return (
+                        <View style={styles.scanContainer}>
+                            <Text style={styles.scanProBody}>
+                                {translateUiString("Statement scanning is opening up soon. Meanwhile it's part of Stash Pro.")}
+                            </Text>
+                            <Pressable
+                                style={({ pressed }) => [styles.signupGateButton, { width: '100%' }, pressed && styles.pressed]}
+                                onPress={() => setShowScanPaywall(true)}
+                                accessibilityRole="button"
+                                accessibilityLabel={translateUiString('Unlock with Pro')}
+                            >
+                                <Text style={styles.signupGateButtonText}>{translateUiString('Unlock with Pro')}</Text>
+                            </Pressable>
+                            <Pressable
+                                style={({ pressed }) => [styles.skipLinkSmall, pressed && { opacity: 0.6 }]}
+                                onPress={() => { try { Analytics.onboardingScanSkipped(); } catch { /* noop */ } void handleNext(); }}
+                                accessibilityRole="button"
+                                accessibilityLabel={translateUiString('Skip for now')}
+                            >
+                                <Text style={styles.skipLinkSmallText}>{translateUiString('Skip for now')}</Text>
+                            </Pressable>
+                        </View>
+                    );
+                }
+
+                if (scanUiState === 'success') {
+                    const grade = scanScore != null ? scoreGrade(scanScore) : null;
+                    const lockedInsights = importInsights.slice(1);
+                    const lockedCount = lockedInsights.length + importWarnings.length;
+                    return (
+                        <View style={{ gap: 20 }}>
+                            {scanScore != null ? (
+                                <View style={styles.scanScoreRow}>
+                                    <ScoreRing score={scanScore} accessibilityLabel={translateUiString('Spending Score')} />
+                                    <View style={{ flex: 1, gap: 4 }}>
+                                        <Text style={styles.scanGradeWord}>{grade}</Text>
+                                        <Text style={styles.scanMetaText}>
+                                            {translateUiString('{n} subscriptions · ~{amount}/mo')
+                                                .replace('{n}', String(scanSubscriptionCount))
+                                                .replace('{amount}', `${formData.currency_symbol}${Math.round(scanMonthlySpendTotal).toLocaleString()}`)}
+                                        </Text>
+                                    </View>
+                                </View>
+                            ) : (
+                                <Text style={styles.scanNoScoreText}>
+                                    {translateUiString('Add your income to unlock your score')}
+                                </Text>
+                            )}
+
+                            {importInsights.length > 0 && (
+                                <View style={styles.scanInsightCard}>
+                                    <Lightbulb size={16} color="#10B981" />
+                                    <Text style={styles.scanInsightText}>{importInsights[0]}</Text>
+                                </View>
+                            )}
+
+                            {lockedCount > 0 && (
+                                <View>
+                                    <Text style={styles.importSectionTitle}>{translateUiString('Full breakdown')}</Text>
+                                    <View style={{ gap: 8, marginTop: 8 }}>
+                                        {[...lockedInsights, ...importWarnings].map((_, idx) => (
+                                            <View key={idx} style={styles.scanLockedRow}>
+                                                <View style={styles.scanLockedBlur} />
+                                                <Text style={styles.scanLockedIcon}>🔒</Text>
+                                            </View>
+                                        ))}
+                                    </View>
+                                    <Pressable
+                                        style={({ pressed }) => [styles.scanUnlockBtn, pressed && styles.pressed]}
+                                        onPress={() => setShowScanPaywall(true)}
+                                        accessibilityRole="button"
+                                        accessibilityLabel={translateUiString('Unlock every insight with Pro')}
+                                    >
+                                        <Text style={styles.scanUnlockBtnText}>{translateUiString('Unlock every insight with Pro')}</Text>
+                                    </Pressable>
+                                </View>
+                            )}
+
+                            <Pressable
+                                style={({ pressed }) => [styles.signupGateButton, pressed && styles.pressed]}
+                                onPress={() => { void handleScanContinue(); }}
+                                accessibilityRole="button"
+                                accessibilityLabel={translateUiString('Continue')}
+                            >
+                                <Text style={styles.signupGateButtonText}>{translateUiString('Continue')}</Text>
+                            </Pressable>
+                        </View>
+                    );
+                }
+
+                // 'initial'
                 return (
-                    <View style={{ gap: 20 }}>
-                        <Text style={{ color: '#9CA3AF', fontSize: 15, lineHeight: 22 }}>
-                            {translateUiString('Scan a recent statement to get your free spending score, or skip for now.')}
+                    <View style={styles.scanContainer}>
+                        <Text style={styles.scanTrustRow}>
+                            {translateUiString('Read-only · Analysed once · Never stored')}
                         </Text>
                         <Pressable
-                            style={({ pressed }) => [styles.skipButton, pressed && styles.pressed]}
-                            onPress={() => { void handleNext(); }}
+                            style={({ pressed }) => [styles.signupGateButton, { width: '100%' }, pressed && styles.pressed]}
+                            onPress={() => { void handleChooseStatement(); }}
+                            accessibilityRole="button"
+                            accessibilityLabel={translateUiString('Choose statement')}
+                        >
+                            <Text style={styles.signupGateButtonText}>{translateUiString('Choose statement')}</Text>
+                        </Pressable>
+                        <Pressable
+                            style={({ pressed }) => [styles.skipLinkSmall, pressed && { opacity: 0.6 }]}
+                            onPress={() => { try { Analytics.onboardingScanSkipped(); } catch { /* noop */ } void handleNext(); }}
                             accessibilityRole="button"
                             accessibilityLabel={translateUiString('Skip for now')}
                         >
-                            <Text style={styles.skipButtonText}>{translateUiString('Skip for now')}</Text>
+                            <Text style={styles.skipLinkSmallText}>{translateUiString('Skip for now')}</Text>
                         </Pressable>
                     </View>
                 );
+            }
 
             case 'identity':
                 return (
@@ -2094,38 +2448,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                 );
 
             case 'language_select':
-                return (
-                    <View style={styles.listContainer}>
-                        {/* RTL languages hidden until the dedicated RTL layout pass ships. */}
-                        {LANGUAGES.filter((l) => !l.rtl).map((item) => (
-                            <Pressable
-                                key={item.code}
-                                style={({ pressed }) => [
-                                    styles.listItem,
-                                    language === item.code && styles.listItemSelected,
-                                    pressed && styles.pressedRow,
-                                ]}
-                                onPress={() => {
-                                    void Haptics.selectionAsync().catch(() => {});
-                                    void setLanguage(item.code);
-                                }}
-                                accessibilityRole="button"
-                                accessibilityLabel={item.englishName}
-                            >
-                                <Text
-                                    style={[
-                                        styles.listItemText,
-                                        language === item.code && styles.listItemTextSelected,
-                                    ]}
-                                    translate={false}
-                                >
-                                    {item.nativeName}  ·  {item.englishName}
-                                </Text>
-                                {language === item.code && <Check size={20} color="#10B981" />}
-                            </Pressable>
-                        ))}
-                    </View>
-                );
+                return renderLanguageList();
 
             case 'list_selection':
                 return (
@@ -2171,26 +2494,42 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                     </View>
                 );
 
-            case 'age_input':
+            // U2 — age collected as a life-stage band instead of a raw number.
+            // 25–34 arrives preselected (Next enabled immediately); tapping ANY
+            // band, including the preselected one, auto-advances like the other
+            // single-choice steps.
+            case 'age_bands':
                 return (
-                    <View style={styles.inputWrapper}>
-                        <TextInput
-                            style={styles.largeInput}
-                            value={formData.age}
-                            onChangeText={(text) => {
-                                const cleaned = cleanIntegerInput(text, 3);
-                                updateField('age', cleaned);
-                            }}
-                            placeholder="e.g. 25"
-                            placeholderTextColor="#666"
-                            inputMode="numeric"
-                            keyboardType="number-pad"
-                            autoFocus
-                            returnKeyType="done"
-                            inputAccessoryViewID="onboardingInput"
-                            blurOnSubmit
-                            onSubmitEditing={dismissKeyboard}
-                        />
+                    <View style={styles.cardGrid}>
+                        {AGE_BANDS.map((band) => {
+                            const selected = formData.age === String(band.mid);
+                            return (
+                                <Pressable
+                                    key={band.label}
+                                    style={({ pressed }) => [
+                                        styles.cardButton,
+                                        selected && styles.cardButtonSelected,
+                                        pressed && styles.pressed,
+                                    ]}
+                                    onPress={() => {
+                                        void Haptics.selectionAsync().catch(() => {});
+                                        updateField('age', String(band.mid));
+                                        if (autoAdvanceTimer.current) clearTimeout(autoAdvanceTimer.current);
+                                        autoAdvanceTimer.current = setTimeout(() => {
+                                            autoAdvanceTimer.current = null;
+                                            handleNext();
+                                        }, 450);
+                                    }}
+                                    accessibilityRole="button"
+                                    accessibilityLabel={band.label}
+                                >
+                                    <Text style={[styles.cardText, selected && styles.cardTextSelected]}>
+                                        {band.label}
+                                    </Text>
+                                    {selected && <Check size={20} color="#000" />}
+                                </Pressable>
+                            );
+                        })}
                     </View>
                 );
 
@@ -2460,21 +2799,6 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                 );
             }
 
-            case 'smart_import_upsell':
-                return (
-                    <SmartImportStep
-                        files={smartImportFiles}
-                        analyzing={smartImportAnalyzing}
-                        proRefreshKey={smartImportProRefreshKey}
-                        maxFiles={SMART_IMPORT_MAX_FILES}
-                        onAddFile={handleSmartImportAddFile}
-                        onRemoveFile={(i) => setSmartImportFiles(prev => prev.filter((_, idx) => idx !== i))}
-                        onAnalyse={handleSmartImportAnalyse}
-                        onSkip={handleNext}
-                        onShowPaywall={() => setShowPaywall(true)}
-                    />
-                );
-
             case 'number':
                 return (
                     <TextInput
@@ -2622,6 +2946,14 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                     <Text style={styles.planTitle}>{planNickname}{', your plan is ready'}</Text>
                 ) : (
                     <Text style={styles.planTitle}>Your Custom Stash Plan</Text>
+                )}
+                {/* U7 — carries the statement-scan result onto the plan header. */}
+                {scanScore != null && (
+                    <View style={styles.scanScoreChip}>
+                        <Text style={styles.scanScoreChipText}>
+                            {translateUiString('Spending Score: {score}').replace('{score}', String(scanScore))}
+                        </Text>
+                    </View>
                 )}
                 <View style={styles.atlasVerdict}>
                     <View style={styles.atlasVerdictHeader}>
@@ -2780,7 +3112,12 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                                 into the Stash mark; the app's opening breath. Now
                                 on welcome_name (the v3 first step; language dropped). */}
                             {currentStep.id === 'welcome_name' && (
-                                <View style={{ marginBottom: 24, marginHorizontal: -24 }}>
+                                // Tight marginBottom: the welcome step must fit the
+                                // name input, chips row AND the log-in link above the
+                                // opaque footer (which overlays the bottom ~138pt) —
+                                // at 24 the link parked underneath it and its taps
+                                // were swallowed by the footer.
+                                <View style={{ marginBottom: 8, marginHorizontal: -24 }}>
                                     <FirstHello />
                                 </View>
                             )}
@@ -2792,7 +3129,11 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                                     {'Nice to meet you, '}{(formData.nickname as string).trim()}{' 👋'}
                                 </Text>
                             )}
-                            <Text style={styles.question}>{currentStep.title}</Text>
+                            <Text style={styles.question}>
+                                {currentStep.id === 'signup_gate' && (formData.nickname ?? '').trim()
+                                    ? translateUiString('{name}, your plan is taking shape.').replace('{name}', (formData.nickname as string).trim())
+                                    : currentStep.title}
+                            </Text>
                             <Text style={styles.subtitle}>{currentStep.subtitle}</Text>
                             <View style={styles.inputContainer}>
                                 {renderInput()}
@@ -2815,7 +3156,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                     paddingBottom: keyboardHeight > 0 ? 14 : insets.bottom + 20,
                     backgroundColor: '#111827',
                 }]}>
-                    {!analyzing && ( // Hide back button during analysis
+                    {!analyzing && scanUiState !== 'analysing' && ( // Hide back button during analysis
                         <Pressable
                             style={({ pressed }) => [
                                 styles.navButton,
@@ -2831,7 +3172,11 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                         </Pressable>
                     )}
 
-                    {!analyzing && (step === 'form' || aiBudget) && currentStep?.type !== 'signup_gate' && (
+                    {/* signup_gate and statement_scan build their own primary CTA(s)
+                        inline (endowment card / score reveal + Continue), so the
+                        generic footer Next arrow would just duplicate them. */}
+                    {!analyzing && scanUiState !== 'analysing' && (step === 'form' || aiBudget)
+                        && currentStep?.type !== 'signup_gate' && currentStep?.type !== 'statement_scan' && (
                         <Pressable
                             style={({ pressed }) => [
                                 styles.navButton,
@@ -2919,15 +3264,13 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                     }}
                 />
 
-                {/* Paywall Modal — Smart Statement Import is a Pro feature */}
+                {/* U7 — statement_scan Pro upsell (402/PRO_REQUIRED, or "unlock every
+                    insight") — source 'onboarding_scan' for paywall funnel attribution. */}
                 <ProPaywallModal
-                    visible={showPaywall}
-                    onClose={() => setShowPaywall(false)}
-                    onSubscribe={() => {
-                        setShowPaywall(false);
-                        // Signal SmartImportStep to re-check its own Pro state
-                        setSmartImportProRefreshKey(k => k + 1);
-                    }}
+                    visible={showScanPaywall}
+                    trigger="onboarding_scan"
+                    onClose={() => setShowScanPaywall(false)}
+                    onSubscribe={() => setShowScanPaywall(false)}
                 />
 
             </LinearGradient>
@@ -3756,4 +4099,329 @@ const styles = StyleSheet.create({
         fontFamily: 'Inter_500Medium',
     },
 
+    // ── U1 welcome_name: "already done for you" chips + login link + modal ──
+    doneForYouLabel: {
+        fontSize: 12,
+        color: '#6B7280',
+        fontFamily: 'Inter_600SemiBold',
+        textTransform: 'uppercase',
+        letterSpacing: 0.4,
+        marginBottom: 10,
+    },
+    chipsRow: {
+        flexDirection: 'row',
+        flexWrap: 'wrap',
+        gap: 8,
+    },
+    doneChip: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 6,
+        backgroundColor: 'rgba(16, 185, 129, 0.10)',
+        borderWidth: 1,
+        borderColor: 'rgba(16, 185, 129, 0.35)',
+        borderRadius: 20,
+        paddingVertical: 8,
+        paddingHorizontal: 12,
+    },
+    doneChipText: {
+        color: '#E5E7EB',
+        fontSize: 13,
+        fontFamily: 'Inter_500Medium',
+    },
+    doneChipChange: {
+        color: '#10B981',
+        fontSize: 12,
+        fontFamily: 'Inter_600SemiBold',
+        marginLeft: 2,
+    },
+    loginLinkWrap: {
+        alignItems: 'center',
+        paddingVertical: 4,
+    },
+    loginLinkText: {
+        color: '#9CA3AF',
+        fontSize: 14,
+        fontFamily: 'Inter_400Regular',
+    },
+    loginLinkTextAccent: {
+        color: '#10B981',
+        fontFamily: 'Inter_600SemiBold',
+        textDecorationLine: 'underline',
+    },
+    modalBackdrop: {
+        flex: 1,
+        backgroundColor: 'rgba(0,0,0,0.6)',
+    },
+    modalSheet: {
+        position: 'absolute',
+        bottom: 0,
+        left: 0,
+        right: 0,
+        backgroundColor: '#1F2937',
+        borderTopLeftRadius: 24,
+        borderTopRightRadius: 24,
+        paddingHorizontal: 20,
+        paddingTop: 12,
+    },
+    modalHandle: {
+        alignSelf: 'center',
+        width: 36,
+        height: 4,
+        borderRadius: 2,
+        backgroundColor: '#374151',
+        marginBottom: 16,
+    },
+    modalTitle: {
+        color: '#FFF',
+        fontSize: 18,
+        fontFamily: 'Inter_700Bold',
+        marginBottom: 16,
+    },
+    modalDoneBtn: {
+        backgroundColor: '#10B981',
+        borderRadius: 14,
+        paddingVertical: 16,
+        alignItems: 'center',
+        marginTop: 16,
+    },
+    modalDoneBtnText: {
+        color: '#000',
+        fontSize: 16,
+        fontFamily: 'Inter_700Bold',
+    },
+
+    // ── U4 signup_gate: endowment summary card + loss-aversion + risk link ──
+    endowmentCard: {
+        backgroundColor: '#1F2937',
+        borderRadius: 18,
+        borderWidth: 1,
+        borderColor: '#374151',
+        paddingHorizontal: 18,
+    },
+    endowmentRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 10,
+        paddingVertical: 14,
+        borderBottomWidth: 1,
+        borderBottomColor: '#374151',
+    },
+    endowmentLabel: {
+        color: '#9CA3AF',
+        fontSize: 14,
+        fontFamily: 'Inter_500Medium',
+        width: 64,
+    },
+    endowmentValue: {
+        flex: 1,
+        color: '#FFF',
+        fontSize: 14,
+        fontFamily: 'Inter_600SemiBold',
+        textAlign: 'right',
+    },
+    lossAversionText: {
+        color: '#6B7280',
+        fontSize: 13,
+        fontFamily: 'Inter_400Regular',
+        textAlign: 'center',
+    },
+    riskItLink: {
+        alignItems: 'center',
+        paddingVertical: 6,
+    },
+    riskItLinkText: {
+        color: '#6B7280',
+        fontSize: 13,
+        fontFamily: 'Inter_500Medium',
+        textDecorationLine: 'underline',
+    },
+
+    // ── U6 your_cards: added-cards list + inline draft form ──
+    cardsAddedList: {
+        backgroundColor: '#1F2937',
+        borderRadius: 16,
+        borderWidth: 1,
+        borderColor: '#374151',
+        overflow: 'hidden',
+    },
+    cardsAddedRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 12,
+        padding: 14,
+        borderBottomWidth: 1,
+        borderBottomColor: '#374151',
+    },
+    cardAvatar: {
+        width: 36,
+        height: 36,
+        borderRadius: 18,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    cardAvatarText: {
+        color: '#000',
+        fontSize: 15,
+        fontFamily: 'Inter_700Bold',
+    },
+    cardsAddedName: {
+        color: '#FFF',
+        fontSize: 14,
+        fontFamily: 'Inter_600SemiBold',
+    },
+    cardsAddedMeta: {
+        color: '#9CA3AF',
+        fontSize: 12,
+        fontFamily: 'Inter_400Regular',
+        marginTop: 2,
+    },
+    cardsRemoveX: {
+        color: '#EF4444',
+        fontSize: 22,
+        fontFamily: 'Inter_400Regular',
+        paddingHorizontal: 4,
+    },
+    cardsDraftForm: {
+        backgroundColor: '#1F2937',
+        borderRadius: 18,
+        borderWidth: 1,
+        borderColor: '#374151',
+        padding: 18,
+    },
+    cardsCreditCaption: {
+        color: '#F59E0B',
+        fontSize: 12,
+        fontFamily: 'Inter_400Regular',
+        marginTop: 8,
+        lineHeight: 17,
+    },
+    skipLinkSmall: {
+        alignItems: 'center',
+        paddingVertical: 10,
+    },
+    skipLinkSmallText: {
+        color: '#6B7280',
+        fontSize: 14,
+        fontFamily: 'Inter_500Medium',
+    },
+
+    // ── U7 statement_scan: initial / analysing / success / locked rows ──
+    scanContainer: {
+        alignItems: 'center',
+        gap: 16,
+        width: '100%',
+    },
+    scanTrustRow: {
+        color: '#6B7280',
+        fontSize: 12,
+        fontFamily: 'Inter_500Medium',
+        textAlign: 'center',
+    },
+    scanAnalysingText: {
+        color: '#10B981',
+        fontSize: 16,
+        fontFamily: 'Inter_600SemiBold',
+        marginTop: 16,
+    },
+    scanAnalysingSubtext: {
+        color: '#666',
+        fontSize: 13,
+        marginTop: 4,
+        fontFamily: 'Inter_400Regular',
+    },
+    scanProBody: {
+        color: '#9CA3AF',
+        fontSize: 15,
+        lineHeight: 22,
+        fontFamily: 'Inter_400Regular',
+        textAlign: 'center',
+    },
+    scanScoreRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 20,
+        width: '100%',
+    },
+    scanGradeWord: {
+        color: '#FFF',
+        fontSize: 20,
+        fontFamily: 'Inter_700Bold',
+    },
+    scanMetaText: {
+        color: '#9CA3AF',
+        fontSize: 13,
+        fontFamily: 'Inter_400Regular',
+        marginTop: 4,
+    },
+    scanNoScoreText: {
+        color: '#9CA3AF',
+        fontSize: 15,
+        fontFamily: 'Inter_400Regular',
+        textAlign: 'center',
+    },
+    scanInsightCard: {
+        flexDirection: 'row',
+        alignItems: 'flex-start',
+        gap: 10,
+        backgroundColor: 'rgba(16, 185, 129, 0.08)',
+        borderWidth: 1,
+        borderColor: 'rgba(16, 185, 129, 0.3)',
+        borderRadius: 14,
+        padding: 14,
+    },
+    scanInsightText: {
+        flex: 1,
+        color: '#E5E7EB',
+        fontSize: 14,
+        fontFamily: 'Inter_400Regular',
+        lineHeight: 20,
+    },
+    scanLockedRow: {
+        height: 40,
+        borderRadius: 10,
+        backgroundColor: '#1F2937',
+        borderWidth: 1,
+        borderColor: '#374151',
+        alignItems: 'center',
+        justifyContent: 'center',
+        overflow: 'hidden',
+    },
+    scanLockedBlur: {
+        ...StyleSheet.absoluteFillObject,
+        backgroundColor: 'rgba(31, 41, 55, 0.85)',
+    },
+    scanLockedIcon: {
+        fontSize: 14,
+        opacity: 0.6,
+    },
+    scanUnlockBtn: {
+        marginTop: 12,
+        backgroundColor: 'rgba(245, 158, 11, 0.14)',
+        borderWidth: 1,
+        borderColor: 'rgba(245, 158, 11, 0.4)',
+        borderRadius: 14,
+        paddingVertical: 14,
+        alignItems: 'center',
+    },
+    scanUnlockBtnText: {
+        color: '#F59E0B',
+        fontSize: 14,
+        fontFamily: 'Inter_600SemiBold',
+    },
+    scanScoreChip: {
+        alignSelf: 'flex-start',
+        backgroundColor: 'rgba(16, 185, 129, 0.12)',
+        borderWidth: 1,
+        borderColor: 'rgba(16, 185, 129, 0.35)',
+        borderRadius: 20,
+        paddingVertical: 6,
+        paddingHorizontal: 12,
+        marginBottom: 12,
+    },
+    scanScoreChipText: {
+        color: '#10B981',
+        fontSize: 12,
+        fontFamily: 'Inter_600SemiBold',
+    },
 });

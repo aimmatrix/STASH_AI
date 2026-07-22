@@ -25,6 +25,10 @@ const mockReplace = jest.fn();
 jest.mock('expo-router', () => ({
     Link: ({ children }: { children: React.ReactNode }) => children,
     useRouter: () => ({ replace: mockReplace }),
+    // signup.tsx (onboarding v3 progress strip) reads `from` — default to a
+    // plain (non-onboarding) signup so this suite's existing assertions,
+    // which predate that param, stay unaffected.
+    useLocalSearchParams: () => ({}),
 }));
 
 jest.mock('lucide-react-native', () => ({

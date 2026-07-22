@@ -82,6 +82,22 @@ export const Analytics = {
   onboardingStepCompleted: (step: string) =>
     track('onboarding_step_completed', { step }),
 
+  // Onboarding v3 — signup gate (endowment-effect summary before signup).
+  onboardingSignupGateViewed: () => track('onboarding_signup_gate_viewed'),
+  onboardingSignupGateContinue: () => track('onboarding_signup_gate_continue'),
+  onboardingSignupGateRisked: () => track('onboarding_signup_gate_risked'),
+
+  // Onboarding v3 — "Your cards" step. Fired each time a card is added, with
+  // the running totals so far (not a one-time step-completion event).
+  onboardingCardsAdded: (props: { count: number; credit_count: number }) =>
+    track('onboarding_cards_added', props),
+
+  // Onboarding v3 — statement scan (free Spending Score).
+  onboardingScanScoreShown: (props: { score: number | null; subscriptions: number }) =>
+    track('onboarding_scan_score_shown', props),
+  onboardingScanProUpsellShown: () => track('onboarding_scan_pro_upsell_shown'),
+  onboardingScanSkipped: () => track('onboarding_scan_skipped'),
+
   // Activation — the first genuine value moment. Prefer markActivatedOnce()
   // (below) at call sites so this fires exactly once per install.
   activated: (props: { first_action: string }) => track('activated', props),

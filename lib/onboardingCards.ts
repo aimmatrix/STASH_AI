@@ -65,7 +65,18 @@ export async function saveOnboardingCards(
 
             const accountType = ACCOUNT_TYPE_DB[card.accountType] ?? 'TRANSACTION';
             const balanceMajor = Number.isFinite(card.balance) ? Math.max(0, card.balance) : 0;
-            const balanceMinor = Math.round(balanceMajor * factor);
+            // Non-credit balances are carried by the WALLET (handleFinalSave sums
+            // them into the Starting Balance transaction + manual_wallet_balance).
+            // The dashboard adds wallet AND bank_accounts net worth together, so
+            // stamping the same money here would double every card on the home
+            // screen total (P0, review 2026-07-22). These rows are the
+            // connected-accounts list only — balance stays null until a real
+            // sync/edit fills it. Credit cards keep their owed amount: the
+            // wallet never counts credit, so the debt is net-worth data, not a
+            // duplicate.
+            const balanceMinor = card.accountType === 'credit'
+                ? Math.round(balanceMajor * factor)
+                : null;
 
             const label = (card?.nickname ?? '').trim();
             const composedName = label ? `${institution} · ${label}` : institution;
@@ -93,7 +104,8 @@ export async function saveOnboardingCards(
                 sort_code_last2: null,
                 is_manual: true,
                 is_hidden: false,
-                last_balance_at: new Date().toISOString(),
+                // Only stamp a balance timestamp when we actually wrote one.
+                last_balance_at: balanceMinor != null ? new Date().toISOString() : null,
                 card_color: null,
             };
 
