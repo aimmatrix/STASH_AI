@@ -24,7 +24,6 @@ import {
     Share as ShareIcon,
     Shield,
     TrendingUp,
-    UserPlus,
 } from 'lucide-react-native';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useFocusEffect } from '@react-navigation/native';
@@ -1097,6 +1096,28 @@ export default function Profile() {
                         <ShareIcon size={17} color="#10B981" />
                     </Pressable>
                 </View>
+
+                {/* PERSONAL DETAILS — quick access, part of the identity family
+                    (name/username/email/password), so it lives right under the
+                    identity card rather than buried in App Settings. */}
+                <Pressable
+                    style={({ pressed }) => [profileStyles.personalDetailsCard, pressed && { opacity: 0.85 }]}
+                    onPress={() => router.push('/personal-details' as any)}
+                    accessible={true}
+                    accessibilityRole="button"
+                    accessibilityLabel="Personal details"
+                >
+                    <View style={profileStyles.personalDetailsIconWrap}>
+                        <Text style={profileStyles.personalDetailsEmoji}>👤</Text>
+                    </View>
+                    <View style={{ flex: 1, minWidth: 0 }}>
+                        <Text style={profileStyles.personalDetailsTitle}>Personal details</Text>
+                        <Text style={profileStyles.personalDetailsHint} numberOfLines={1}>
+                            Name, username, email, password
+                        </Text>
+                    </View>
+                    <ChevronRight size={18} color="#6B7280" strokeWidth={2.5} />
+                </Pressable>
 
                 {/* ACHIEVEMENTS — summary card with mini badge strip */}
                 <CollapsibleCard
@@ -2211,23 +2232,6 @@ export default function Profile() {
                     expanded={expandedCard === 'appsettings'}
                     onToggle={() => toggleCard('appsettings')}
                 >
-                    <Pressable
-                        style={[styles.siriShortcutCard, { marginTop: 0 }]}
-                        onPress={() => router.push('/personal-details' as any)}
-                        accessible={true}
-                        accessibilityRole="button"
-                        accessibilityLabel="Personal details"
-                    >
-                        <Text style={styles.siriShortcutEmoji}>👤</Text>
-                        <View style={{ flex: 1 }}>
-                            <Text style={styles.siriShortcutTitle}>Personal details</Text>
-                            <Text style={styles.siriShortcutHint}>
-                                Name, username, email, password
-                            </Text>
-                        </View>
-                        <ChevronRight size={18} color="#6B7280" strokeWidth={2.5} />
-                    </Pressable>
-
                     <View style={styles.toggleRow}>
                         <View style={{ flex: 1 }}>
                             <Text style={styles.toggleLabel}>Shake to Log Expense</Text>
@@ -2697,6 +2701,43 @@ const profileStyles = StyleSheet.create({
         borderRadius: 18,
         padding: 16,
         marginBottom: 12,
+    },
+    // Personal-details quick-access row — same visual family as identityCard
+    // (it sits directly beneath it, above Achievements).
+    personalDetailsCard: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 14,
+        backgroundColor: '#1F2937',
+        borderWidth: 1,
+        borderColor: '#374151',
+        borderRadius: 18,
+        paddingVertical: 12,
+        paddingHorizontal: 16,
+        marginBottom: 12,
+    },
+    personalDetailsIconWrap: {
+        width: 40,
+        height: 40,
+        borderRadius: 20,
+        backgroundColor: '#111827',
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    personalDetailsEmoji: {
+        fontSize: 20,
+    },
+    personalDetailsTitle: {
+        color: '#FFFFFF',
+        fontSize: 15,
+        fontWeight: '600',
+        fontFamily: 'Inter_600SemiBold',
+    },
+    personalDetailsHint: {
+        color: '#9CA3AF',
+        fontSize: 12,
+        fontFamily: 'Inter_400Regular',
+        marginTop: 2,
     },
     identityNameRow: {
         flexDirection: 'row',
