@@ -456,11 +456,10 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
     const [importInsights, setImportInsights] = useState<string[]>([]);
     const [importWarnings, setImportWarnings] = useState<string[]>([]);
     const [isNavigating, setIsNavigating] = useState(false);
-    // Keyboard height so the footer (Back/Next) rides ABOVE the keyboard on
-    // text steps instead of hiding behind it. Previously the footer was pinned
-    // at bottom:0 outside the KeyboardAvoidingView, so on the identity/age/
-    // income steps the keyboard covered the Next button — users tapped it,
-    // nothing happened, and they "kept tapping around". (bug: blocked Next.)
+    // Keyboard visibility flag (stored as a height). The footer itself now sits
+    // inside the KeyboardAvoidingView as a flex child, so this no longer POSITIONS
+    // the footer — it only toggles the footer's bottom padding (tight when the
+    // keyboard is up, safe-area inset when it's down; see the footer render).
     const [keyboardHeight, setKeyboardHeight] = useState(0);
     // Track which income field is currently focused so we show raw vs. formatted value
     const [focusedIncomeField, setFocusedIncomeField] = useState<'monthly_income' | 'current_balance' | null>(null);
@@ -477,10 +476,10 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
         if (autoAdvanceTimer.current) clearTimeout(autoAdvanceTimer.current);
     }, []);
 
-    // Lift the footer above the keyboard. iOS reports the keyboard frame via the
-    // *Will* events (fire in step with the keyboard slide); LayoutAnimation maps
-    // the move onto the keyboard's own easing/duration so the Next button glides
-    // up with the keyboard rather than snapping.
+    // Track the keyboard for the footer's padding toggle. iOS reports the frame
+    // via the *Will* events (fire in step with the keyboard slide); LayoutAnimation
+    // maps the padding change onto the keyboard's own easing/duration so the footer
+    // settles in sync with the keyboard rather than snapping.
     useEffect(() => {
         const showEvt = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
         const hideEvt = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
