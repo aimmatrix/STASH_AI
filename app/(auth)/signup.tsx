@@ -117,14 +117,9 @@ export default function SignupScreen() {
                         </Text>
                     </View>
 
-                    {/* Fastest paths first: one-tap Apple / Google. */}
+                    {/* Fastest paths first: one-tap Apple / Google.
+                        (SocialAuthButtons renders its own trailing "or" divider.) */}
                     <SocialAuthButtons onError={setError} />
-
-                    <View style={authStyles.dividerRow}>
-                        <View style={authStyles.dividerLine} />
-                        <Text style={authStyles.dividerText}>or sign up with email</Text>
-                        <View style={authStyles.dividerLine} />
-                    </View>
 
                     {/* Form */}
                     <View style={authStyles.form}>

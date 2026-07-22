@@ -62,14 +62,8 @@ export default function LoginScreen() {
                         </Text>
                     </View>
 
-                    {/* Social Sign-In */}
+                    {/* Social Sign-In (renders its own trailing "or" divider) */}
                     <SocialAuthButtons onError={setError} />
-
-                    <View style={authStyles.dividerRow}>
-                        <View style={authStyles.dividerLine} />
-                        <Text style={authStyles.dividerText}>or log in with email</Text>
-                        <View style={authStyles.dividerLine} />
-                    </View>
 
                     {/* Form */}
                     <View style={authStyles.form}>

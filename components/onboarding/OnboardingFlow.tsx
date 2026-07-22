@@ -77,7 +77,6 @@ import {
     checkUsernameAvailable,
     getCachedAvailability,
     isReservedUsername,
-    setUsername as setUsernameRpc,
     suggestUsernames,
     validateUsernameFormat,
     type AvailabilityResult,
@@ -98,9 +97,9 @@ if (Platform.OS === 'android' && UIManager.setLayoutAnimationEnabledExperimental
 // each extra step costs ~10 % of signups. Users can add details in Profile later.
 // Age is kept as it tailors budgeting advice to the user's life stage.
 //
-// STEPS_PRE/STEPS_POST/TOTAL_ONBOARDING_STEPS/PROGRESS_FLOOR/AGE_BANDS live in
+// ONBOARDING_STEPS/TOTAL_ONBOARDING_STEPS/PROGRESS_FLOOR/AGE_BANDS live in
 // lib/onboardingSteps.ts (pure data, no RN/expo imports) rather than here, so
-// signup.tsx (U5) can import SIGNUP_GATE_PROGRESS_PCT without dragging in
+// screens and tests can import the step math without dragging in
 // expo-document-picker and the rest of this component's native dependencies —
 // that cross-import previously broke authScreensKeyboard's jest mocking.
 // ─── Onboarding v4 — auth-first ──────────────────────────────────────────────
@@ -400,7 +399,6 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                 setCurrentStepIndex(Math.min(savedStepIndex, ONBOARDING_STEPS.length - 1));
             }
         });
-        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 
     // Persist onboarding progress whenever step changes. Debounced 400ms so a
@@ -423,6 +421,8 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
     const [showDatePicker, setShowDatePicker] = useState(false);
     // U1 — language bottom-sheet opened from the welcome_name "Change" chip.
     const [showLanguageModal, setShowLanguageModal] = useState(false);
+    // U1 — currency bottom-sheet opened from the welcome_name "Change" chip.
+    const [showCurrencyModal, setShowCurrencyModal] = useState(false);
     // U7 — statement scan (spending score) state. Kept separate from the
     // legacy smart-import state above so the 402/Pro-upsell UI and score
     // reveal can't be confused with the plan-review "Smart Import" concept.
@@ -1641,6 +1641,14 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                                     <Text style={styles.doneChipText}>
                                         {formData.currency_symbol} {formData.currency_code}
                                     </Text>
+                                    <Pressable
+                                        onPress={() => setShowCurrencyModal(true)}
+                                        hitSlop={8}
+                                        accessibilityRole="button"
+                                        accessibilityLabel={translateUiString('Change currency')}
+                                    >
+                                        <Text style={styles.doneChipChange}>{translateUiString('Change')}</Text>
+                                    </Pressable>
                                 </View>
                             </View>
                         </View>
@@ -1666,6 +1674,65 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                                 <Pressable
                                     style={({ pressed }) => [styles.modalDoneBtn, pressed && styles.pressed]}
                                     onPress={() => setShowLanguageModal(false)}
+                                    accessibilityRole="button"
+                                    accessibilityLabel={translateUiString('Done')}
+                                >
+                                    <Text style={styles.modalDoneBtnText}>{translateUiString('Done')}</Text>
+                                </Pressable>
+                            </View>
+                        </Modal>
+
+                        <Modal
+                            visible={showCurrencyModal}
+                            animationType="slide"
+                            transparent
+                            onRequestClose={() => setShowCurrencyModal(false)}
+                        >
+                            <Pressable
+                                style={styles.modalBackdrop}
+                                onPress={() => setShowCurrencyModal(false)}
+                                accessibilityRole="button"
+                                accessibilityLabel={translateUiString('Dismiss')}
+                            />
+                            <View style={[styles.modalSheet, { paddingBottom: insets.bottom + 20 }]}>
+                                <View style={styles.modalHandle} />
+                                <Text style={styles.modalTitle}>{translateUiString('Choose your currency')}</Text>
+                                <ScrollView style={{ maxHeight: 360 }} showsVerticalScrollIndicator={false}>
+                                    <View style={styles.listContainer}>
+                                        {CURRENCY_LIST.map((c) => (
+                                            <Pressable
+                                                key={c.code}
+                                                style={({ pressed }) => [
+                                                    styles.listItem,
+                                                    formData.currency_code === c.code && styles.listItemSelected,
+                                                    pressed && styles.pressedRow,
+                                                ]}
+                                                onPress={() => {
+                                                    void Haptics.selectionAsync().catch(() => {});
+                                                    updateField('currency_code', c.code);
+                                                    updateField('currency_symbol', c.symbol);
+                                                    setCurrencySymbol(c.symbol);
+                                                }}
+                                                accessibilityRole="button"
+                                                accessibilityLabel={`${c.code} — ${c.name}`}
+                                            >
+                                                <Text
+                                                    style={[
+                                                        styles.listItemText,
+                                                        formData.currency_code === c.code && styles.listItemTextSelected,
+                                                    ]}
+                                                    translate={false}
+                                                >
+                                                    {c.symbol}  {c.code} — {c.name}
+                                                </Text>
+                                                {formData.currency_code === c.code && <Check size={20} color="#10B981" />}
+                                            </Pressable>
+                                        ))}
+                                    </View>
+                                </ScrollView>
+                                <Pressable
+                                    style={({ pressed }) => [styles.modalDoneBtn, pressed && styles.pressed]}
+                                    onPress={() => setShowCurrencyModal(false)}
                                     accessibilityRole="button"
                                     accessibilityLabel={translateUiString('Done')}
                                 >
@@ -3432,8 +3499,8 @@ const styles = StyleSheet.create({
         fontWeight: '700',
         fontFamily: 'Inter_700Bold',
     },
-    // v3 placeholder buttons (signup_gate primary + statement_scan skip). The
-    // executor restyles these; kept minimal but on-brand for the foundations pass.
+    // Primary CTA button styles shared across the authenticated onboarding
+    // steps (add card, unlock-with-pro, finish setup, choose statement).
     signupGateButton: {
         backgroundColor: '#10B981',
         borderRadius: 14,
@@ -4049,20 +4116,6 @@ const styles = StyleSheet.create({
         fontFamily: 'Inter_600SemiBold',
         marginLeft: 2,
     },
-    loginLinkWrap: {
-        alignItems: 'center',
-        paddingVertical: 4,
-    },
-    loginLinkText: {
-        color: '#9CA3AF',
-        fontSize: 14,
-        fontFamily: 'Inter_400Regular',
-    },
-    loginLinkTextAccent: {
-        color: '#10B981',
-        fontFamily: 'Inter_600SemiBold',
-        textDecorationLine: 'underline',
-    },
     modalBackdrop: {
         flex: 1,
         backgroundColor: 'rgba(0,0,0,0.6)',
@@ -4103,52 +4156,6 @@ const styles = StyleSheet.create({
         color: '#000',
         fontSize: 16,
         fontFamily: 'Inter_700Bold',
-    },
-
-    // ── U4 signup_gate: endowment summary card + loss-aversion + risk link ──
-    endowmentCard: {
-        backgroundColor: '#1F2937',
-        borderRadius: 18,
-        borderWidth: 1,
-        borderColor: '#374151',
-        paddingHorizontal: 18,
-    },
-    endowmentRow: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 10,
-        paddingVertical: 14,
-        borderBottomWidth: 1,
-        borderBottomColor: '#374151',
-    },
-    endowmentLabel: {
-        color: '#9CA3AF',
-        fontSize: 14,
-        fontFamily: 'Inter_500Medium',
-        width: 64,
-    },
-    endowmentValue: {
-        flex: 1,
-        color: '#FFF',
-        fontSize: 14,
-        fontFamily: 'Inter_600SemiBold',
-        textAlign: 'right',
-    },
-    lossAversionText: {
-        color: '#6B7280',
-        fontSize: 13,
-        fontFamily: 'Inter_400Regular',
-        textAlign: 'center',
-    },
-    riskItLink: {
-        alignItems: 'center',
-        paddingVertical: 6,
-    },
-    riskItLinkText: {
-        color: '#6B7280',
-        fontSize: 13,
-        fontFamily: 'Inter_500Medium',
-        textDecorationLine: 'underline',
     },
 
     // ── U6 your_cards: added-cards list + inline draft form ──
