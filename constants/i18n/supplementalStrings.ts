@@ -1774,6 +1774,12 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Cards": "البطاقات",
     "Overview of your credit and debit cards — balances, limits, and utilisation.": "نظرة عامة على بطاقاتك الائتمانية والمدينة — الأرصدة والحدود ونسبة الاستخدام.",
     "Cards, view connected accounts": "البطاقات، عرض الحسابات المرتبطة",
+    // Default dashboard reset + edit banners (2026-07-22 overnight batch)
+    "Your dashboard got a refresh": "لوحة التحكم حصلت على تحديث",
+    "We've set it to a new default layout. Tap the sliders icon any time to add, hide, or rearrange your cards.": "لقد ضبطناها على تخطيط افتراضي جديد. اضغط على أيقونة الأشرطة في أي وقت لإضافة البطاقات أو إخفائها أو إعادة ترتيبها.",
+    "Customize": "تخصيص",
+    "Rearrange your dashboard": "أعد ترتيب لوحة التحكم",
+    "Hold the grip handle and drag a card to move it. Tap the eye to hide it — hidden cards stay in Add widgets.": "أمسك مقبض السحب واسحب البطاقة لتحريكها. اضغط على أيقونة العين لإخفائها — تبقى البطاقات المخفية ضمن إضافة الأدوات.",
   },
   "de": {
     // Solon call transcripts (2026-07-21)
@@ -3546,6 +3552,12 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Cards": "Karten",
     "Overview of your credit and debit cards — balances, limits, and utilisation.": "Überblick über deine Kredit- und Debitkarten — Salden, Limits und Auslastung.",
     "Cards, view connected accounts": "Karten, verbundene Konten anzeigen",
+    // Default dashboard reset + edit banners (2026-07-22 overnight batch)
+    "Your dashboard got a refresh": "Dein Dashboard wurde aktualisiert",
+    "We've set it to a new default layout. Tap the sliders icon any time to add, hide, or rearrange your cards.": "Wir haben es auf ein neues Standardlayout eingestellt. Tippe jederzeit auf das Schieberegler-Symbol, um Karten hinzuzufügen, auszublenden oder neu anzuordnen.",
+    "Customize": "Anpassen",
+    "Rearrange your dashboard": "Dashboard neu anordnen",
+    "Hold the grip handle and drag a card to move it. Tap the eye to hide it — hidden cards stay in Add widgets.": "Halte den Ziehpunkt gedrückt und ziehe eine Karte, um sie zu verschieben. Tippe auf das Auge, um sie auszublenden — ausgeblendete Karten bleiben unter Widgets hinzufügen.",
   },
   "fr": {
     // Solon call transcripts (2026-07-21)
@@ -5319,6 +5331,12 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Cards": "Cartes",
     "Overview of your credit and debit cards — balances, limits, and utilisation.": "Aperçu de vos cartes de crédit et de débit — soldes, plafonds et taux d'utilisation.",
     "Cards, view connected accounts": "Cartes, voir les comptes connectés",
+    // Default dashboard reset + edit banners (2026-07-22 overnight batch)
+    "Your dashboard got a refresh": "Votre tableau de bord a été actualisé",
+    "We've set it to a new default layout. Tap the sliders icon any time to add, hide, or rearrange your cards.": "Nous l'avons réinitialisé avec une nouvelle disposition par défaut. Appuyez à tout moment sur l'icône des curseurs pour ajouter, masquer ou réorganiser vos cartes.",
+    "Customize": "Personnaliser",
+    "Rearrange your dashboard": "Réorganisez votre tableau de bord",
+    "Hold the grip handle and drag a card to move it. Tap the eye to hide it — hidden cards stay in Add widgets.": "Maintenez la poignée et faites glisser une carte pour la déplacer. Appuyez sur l'œil pour la masquer — les cartes masquées restent dans Ajouter des widgets.",
   },
   "es": {
     // Solon call transcripts (2026-07-21)
@@ -7092,6 +7110,12 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Cards": "Tarjetas",
     "Overview of your credit and debit cards — balances, limits, and utilisation.": "Resumen de tus tarjetas de crédito y débito — saldos, límites y uso.",
     "Cards, view connected accounts": "Tarjetas, ver cuentas conectadas",
+    // Default dashboard reset + edit banners (2026-07-22 overnight batch)
+    "Your dashboard got a refresh": "Tu panel se ha actualizado",
+    "We've set it to a new default layout. Tap the sliders icon any time to add, hide, or rearrange your cards.": "Lo hemos configurado con un nuevo diseño predeterminado. Toca el icono de controles deslizantes en cualquier momento para añadir, ocultar o reorganizar tus tarjetas.",
+    "Customize": "Personalizar",
+    "Rearrange your dashboard": "Reorganiza tu panel",
+    "Hold the grip handle and drag a card to move it. Tap the eye to hide it — hidden cards stay in Add widgets.": "Mantén pulsada el asa y arrastra una tarjeta para moverla. Toca el ojo para ocultarla — las tarjetas ocultas permanecen en Añadir widgets.",
   },
   "it": {
     // Solon call transcripts (2026-07-21)
@@ -8864,6 +8888,12 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Cards": "Carte",
     "Overview of your credit and debit cards — balances, limits, and utilisation.": "Panoramica delle tue carte di credito e debito — saldi, limiti e utilizzo.",
     "Cards, view connected accounts": "Carte, visualizza account connessi",
+    // Default dashboard reset + edit banners (2026-07-22 overnight batch)
+    "Your dashboard got a refresh": "La tua dashboard è stata aggiornata",
+    "We've set it to a new default layout. Tap the sliders icon any time to add, hide, or rearrange your cards.": "L'abbiamo impostata su un nuovo layout predefinito. Tocca l'icona dei cursori in qualsiasi momento per aggiungere, nascondere o riorganizzare le tue card.",
+    "Customize": "Personalizza",
+    "Rearrange your dashboard": "Riorganizza la tua dashboard",
+    "Hold the grip handle and drag a card to move it. Tap the eye to hide it — hidden cards stay in Add widgets.": "Tieni premuta la maniglia e trascina una card per spostarla. Tocca l'occhio per nasconderla — le card nascoste restano in Aggiungi widget.",
   },
   "nl": {
     // Solon call transcripts (2026-07-21)
@@ -10637,6 +10667,12 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Cards": "Kaarten",
     "Overview of your credit and debit cards — balances, limits, and utilisation.": "Overzicht van je credit- en betaalkaarten — saldi, limieten en benutting.",
     "Cards, view connected accounts": "Kaarten, bekijk verbonden accounts",
+    // Default dashboard reset + edit banners (2026-07-22 overnight batch)
+    "Your dashboard got a refresh": "Je dashboard is vernieuwd",
+    "We've set it to a new default layout. Tap the sliders icon any time to add, hide, or rearrange your cards.": "We hebben het ingesteld op een nieuwe standaardindeling. Tik altijd op het schuifregelaarpictogram om kaarten toe te voegen, te verbergen of opnieuw te ordenen.",
+    "Customize": "Aanpassen",
+    "Rearrange your dashboard": "Herschik je dashboard",
+    "Hold the grip handle and drag a card to move it. Tap the eye to hide it — hidden cards stay in Add widgets.": "Houd de greep vast en sleep een kaart om deze te verplaatsen. Tik op het oog om hem te verbergen — verborgen kaarten blijven staan bij Widgets toevoegen.",
   },
   "tr": {
     // Solon call transcripts (2026-07-21)
@@ -12410,5 +12446,11 @@ export const SUPPLEMENTAL_TRANSLATIONS: Partial<Record<LanguageCode, Record<stri
     "Cards": "Kartlar",
     "Overview of your credit and debit cards — balances, limits, and utilisation.": "Kredi ve banka kartlarınızın genel görünümü — bakiyeler, limitler ve kullanım oranı.",
     "Cards, view connected accounts": "Kartlar, bağlı hesapları görüntüle",
+    // Default dashboard reset + edit banners (2026-07-22 overnight batch)
+    "Your dashboard got a refresh": "Panonuz yenilendi",
+    "We've set it to a new default layout. Tap the sliders icon any time to add, hide, or rearrange your cards.": "Onu yeni bir varsayılan düzene ayarladık. Kartlarınızı eklemek, gizlemek veya yeniden düzenlemek için istediğiniz zaman kaydırıcı simgesine dokunun.",
+    "Customize": "Özelleştir",
+    "Rearrange your dashboard": "Panonuzu yeniden düzenleyin",
+    "Hold the grip handle and drag a card to move it. Tap the eye to hide it — hidden cards stay in Add widgets.": "Tutamacı basılı tutup bir kartı sürükleyerek taşıyın. Gizlemek için göz simgesine dokunun — gizli kartlar Widget ekle bölümünde kalır.",
   }
 };

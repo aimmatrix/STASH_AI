@@ -57,6 +57,14 @@ export const NUDGE_KEYS = {
     // Unlike the tips above this is also mirrored to a device-local flag — see
     // lib/proWelcome.ts for why the read can't simply fail closed.
     proWelcomeV1: 'proWelcomeV1',
+    // "Your dashboard got a refresh" one-shot notice — shown only to existing
+    // users whose layout was overwritten by the 2026-07-22 default-layout
+    // reset (lib/dashboardLayout.ts applyOneTimeDefaultReset). Never shown to
+    // brand-new users, who had nothing to reset.
+    dashboardDefaultReset: 'dashboard_default_reset_2026_07',
+    // Edit-mode drag hint — "hold the grip handle and drag" shown the first
+    // time a user enters live dashboard edit mode. One-shot like the others.
+    dashboardDragHint: 'dashboard_drag_hint_v1',
 } as const;
 
 export type NudgeKey = typeof NUDGE_KEYS[keyof typeof NUDGE_KEYS];

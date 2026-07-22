@@ -603,6 +603,33 @@ export default function DashboardScreen() {
   const dashboardEditNudge = useFeatureNudge(NUDGE_KEYS.dashboardEditHint, {
     surface: 'dashboard_edit_hint',
   });
+  // "Your dashboard got a refresh" one-shot notice (2026-07-22 default reset).
+  // Only ever rendered when the layout hook itself reports a reset happened
+  // (dashboardLayout.wasResetToDefault) — the nudge-seen check alone can't
+  // distinguish a fresh user from a reset user, so gating is done at render
+  // time below, not just via shouldShow.
+  const dashboardDefaultResetNudge = useFeatureNudge(NUDGE_KEYS.dashboardDefaultReset, {
+    surface: 'dashboard_default_reset',
+  });
+  // Edit-mode drag hint — shown the first time the user enters edit mode.
+  // Marked done automatically when the user presses "Done" after having
+  // seen it this session (see the Done handler below).
+  const dashboardDragHintNudge = useFeatureNudge(NUDGE_KEYS.dashboardDragHint, {
+    surface: 'dashboard_drag_hint',
+  });
+  // Tracks whether the drag-hint banner was actually shown during the
+  // current edit-mode session, so "Done" only auto-marks it seen if the
+  // user genuinely saw it (not if it was already dismissed/seen before
+  // entering edit mode this time).
+  const dragHintShownRef = useRef(false);
+  useEffect(() => {
+    if (editMode && dashboardDragHintNudge.shouldShow) {
+      dragHintShownRef.current = true;
+    }
+    if (!editMode) {
+      dragHintShownRef.current = false;
+    }
+  }, [editMode, dashboardDragHintNudge.shouldShow]);
   // Add Cash modal — surfaced from the "Your money" header and transaction sheet.
   const [addCashVisible, setAddCashVisible] = useState(false);
   // Logging streak chip in BalanceHeader — read from AsyncStorage, refreshed
@@ -2264,25 +2291,59 @@ export default function DashboardScreen() {
               </Pressable>
             )}
 
-            {/* "Did you know?" one-shot hint (U1) — points at the edit-mode
-                flow below. Hidden while already editing so it never overlaps
-                the edit-mode chrome it's advertising. */}
-            {dashboardEditNudge.shouldShow && !editMode && (
-              <View style={styles.dashboardEditHintWrap}>
-                <NudgeBanner
-                  title={translateUiString('Did you know?')}
-                  body={translateUiString('You can edit your dashboard — remove or rearrange widgets to make it yours.')}
-                  ctaLabel={translateUiString('Try it')}
-                  onPressCta={() => {
-                    dashboardEditNudge.markActed();
-                    try { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {}); } catch {}
-                    setEditMode(true);
-                  }}
-                  onDismiss={dashboardEditNudge.dismiss}
-                  testID="dashboard-edit-hint-banner"
-                />
-              </View>
-            )}
+            {/* "Your dashboard got a refresh" one-shot notice (2026-07-22
+                default-layout reset). Gated on dashboardLayout.wasResetToDefault
+                itself — NOT just the nudge's shouldShow — because shouldShow
+                alone can't distinguish a fresh new user (nothing to reset,
+                never should see this) from an existing user whose layout was
+                actually reset. Suppresses the generic "Did you know?" edit
+                hint below so a reset user doesn't see two dashboard-editing
+                banners stacked on first launch. */}
+            {(() => {
+              const showDefaultResetBanner =
+                dashboardLayout.wasResetToDefault && dashboardDefaultResetNudge.shouldShow && !editMode;
+              return (
+                <>
+                  {showDefaultResetBanner && (
+                    <View style={styles.dashboardEditHintWrap}>
+                      <NudgeBanner
+                        title={translateUiString('Your dashboard got a refresh')}
+                        body={translateUiString("We've set it to a new default layout. Tap the sliders icon any time to add, hide, or rearrange your cards.")}
+                        ctaLabel={translateUiString('Customize')}
+                        onPressCta={() => {
+                          dashboardDefaultResetNudge.markActed();
+                          try { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {}); } catch {}
+                          setEditMode(true);
+                        }}
+                        onDismiss={dashboardDefaultResetNudge.dismiss}
+                        testID="dashboard-default-reset-banner"
+                      />
+                    </View>
+                  )}
+
+                  {/* "Did you know?" one-shot hint (U1) — points at the edit-mode
+                      flow below. Hidden while already editing so it never overlaps
+                      the edit-mode chrome it's advertising, and hidden alongside
+                      the default-reset banner above so the two never stack. */}
+                  {dashboardEditNudge.shouldShow && !editMode && !showDefaultResetBanner && (
+                    <View style={styles.dashboardEditHintWrap}>
+                      <NudgeBanner
+                        title={translateUiString('Did you know?')}
+                        body={translateUiString('You can edit your dashboard — remove or rearrange widgets to make it yours.')}
+                        ctaLabel={translateUiString('Try it')}
+                        onPressCta={() => {
+                          dashboardEditNudge.markActed();
+                          try { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {}); } catch {}
+                          setEditMode(true);
+                        }}
+                        onDismiss={dashboardEditNudge.dismiss}
+                        testID="dashboard-edit-hint-banner"
+                      />
+                    </View>
+                  )}
+                </>
+              );
+            })()}
 
             {/* Registry-driven middle stack — widgets are shown/hidden/reordered
                 by the user via DashboardCustomizeModal, or live in editMode (U2)
@@ -2310,6 +2371,27 @@ export default function DashboardScreen() {
                 lets siblings slide via LinearTransition. */}
             {editMode && (
               <View style={styles.editStack}>
+                {/* Edit-mode drag hint (U4) — compact one-shot banner at the
+                    top of the edit list, first time the user enters edit mode. */}
+                {dashboardDragHintNudge.shouldShow && (
+                  <View style={styles.dragHintBanner} testID="dashboard-drag-hint-banner">
+                    <View style={styles.dragHintTextWrap}>
+                      <Text style={styles.dragHintTitle}>{translateUiString('Rearrange your dashboard')}</Text>
+                      <Text style={styles.dragHintBody}>
+                        {translateUiString('Hold the grip handle and drag a card to move it. Tap the eye to hide it — hidden cards stay in Add widgets.')}
+                      </Text>
+                    </View>
+                    <Pressable
+                      onPress={() => dashboardDragHintNudge.dismiss()}
+                      style={styles.dragHintClose}
+                      hitSlop={10}
+                      accessibilityRole="button"
+                      accessibilityLabel={translateUiString('Dismiss tip')}
+                    >
+                      <X size={16} color="#9CA3AF" />
+                    </Pressable>
+                  </View>
+                )}
                 {(dragOrder ?? dashboardLayout.order).map((id) => {
                   const isGhost = dashboardLayout.isHidden(id);
                   // A ghost NEVER mounts the live widget body — it always
@@ -2630,6 +2712,13 @@ export default function DashboardScreen() {
                 style={styles.editModeDoneBtn}
                 onPress={() => {
                   try { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {}); } catch {}
+                  // Auto-mark the drag hint seen if it was actually shown
+                  // during this edit-mode session (U4) — a user who opened
+                  // edit mode, saw the hint, and hit Done shouldn't see it
+                  // again next time even without explicitly dismissing it.
+                  if (dragHintShownRef.current) {
+                    dashboardDragHintNudge.dismiss();
+                  }
                   setEditMode(false);
                 }}
                 accessibilityRole="button"
@@ -3347,6 +3436,39 @@ const styles = StyleSheet.create({
   },
   dashboardEditHintWrap: {
     marginBottom: 16,
+  },
+  // Compact edit-mode drag hint (U4) — lighter-weight than NudgeBanner since
+  // it lives inline at the top of the edit stack, not above it.
+  dragHintBanner: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 10,
+    backgroundColor: '#1F2937',
+    borderColor: '#374151',
+    borderWidth: 1,
+    borderRadius: 12,
+    padding: 14,
+    marginBottom: 12,
+  },
+  dragHintTextWrap: {
+    flex: 1,
+    paddingRight: 20,
+  },
+  dragHintTitle: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: '#FFFFFF',
+    fontFamily: 'Inter_700Bold',
+    marginBottom: 4,
+  },
+  dragHintBody: {
+    fontSize: 12.5,
+    color: '#9CA3AF',
+    lineHeight: 17,
+    fontFamily: 'Inter_400Regular',
+  },
+  dragHintClose: {
+    padding: 4,
   },
   hourlyCheckinChip: {
     flexDirection: 'row',

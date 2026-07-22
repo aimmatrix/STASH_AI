@@ -4,6 +4,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  applyOneTimeDefaultReset,
   defaultLayout,
   fetchRemoteLayout,
   loadDashboardLayout,
@@ -44,6 +45,13 @@ export interface UseDashboardLayout {
   reset: () => void;
   /** Re-load from AsyncStorage (e.g. after another tab/session saves). */
   reload: () => void;
+  /**
+   * True once the one-time 2026-07-22 default-layout reset has run AND it
+   * actually reset an existing user's layout (not a brand-new user, who
+   * never had anything to reset). Lets the screen show a one-shot "your
+   * dashboard got a refresh" notice.
+   */
+  wasResetToDefault: boolean;
 }
 
 export function useDashboardLayout(userId: string | null): UseDashboardLayout {
@@ -51,6 +59,7 @@ export function useDashboardLayout(userId: string | null): UseDashboardLayout {
   const [order, setOrder] = useState<DashboardWidgetId[]>(def.order);
   const [hiddenArr, setHiddenArr] = useState<DashboardWidgetId[]>(def.hidden);
   const [loading, setLoading] = useState(true);
+  const [wasResetToDefault, setWasResetToDefault] = useState(false);
 
   // Track latest userId so we can re-load when it changes
   const userIdRef = useRef(userId);
@@ -67,6 +76,22 @@ export function useDashboardLayout(userId: string | null): UseDashboardLayout {
     const gen = ++loadGenRef.current;
     dirtyRef.current = false;
     setLoading(true);
+
+    // 0. One-time 2026-07-22 default-layout reset — runs BEFORE the normal
+    // load/reconcile below so a reset user's local cache (and best-effort
+    // remote copy) are already the new default by the time step 1 reads
+    // them. Idempotent via the AsyncStorage flag inside applyOneTimeDefaultReset,
+    // so a remounted hook (or userId change) can't re-run it once it has
+    // already returned 'reset' or 'fresh' for this user.
+    try {
+      const outcome = await applyOneTimeDefaultReset(userIdRef.current);
+      if (gen === loadGenRef.current) {
+        setWasResetToDefault(outcome === 'reset');
+      }
+    } catch {
+      // best-effort; fall through to the normal load below regardless
+    }
+
     let local = defaultLayout();
     try {
       // 1. Local cache first — instant first paint, works offline.
@@ -242,5 +267,6 @@ export function useDashboardLayout(userId: string | null): UseDashboardLayout {
     setOrderList,
     reset,
     reload,
+    wasResetToDefault,
   };
 }
