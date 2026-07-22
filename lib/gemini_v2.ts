@@ -11,6 +11,7 @@ import { monthlyAmountOf } from './subscriptionMath';
 import { getAtlasPersonalityContext, type AtlasPersonality } from './financialPersonality';
 import type { CategorySpendingHistory } from './categorySpendingHistory';
 import type { NearbyPlacesData } from './nearbyTypes';
+import { normalizeAtlasActions, type AtlasAction } from './atlasActions';
 import type { MerchantAverage } from './merchantAverages';
 import {
     parseProxyErrorFields,
@@ -629,6 +630,15 @@ export interface AtlasResponse {
      * clean yes. null otherwise, or when the field is missing/malformed.
      */
     check_request?: { item: string; category: string | null; est_price: number | null } | null;
+    /**
+     * Agentic actions the model asked the app to run (create_pot /
+     * create_goal / set_budget). Only populated for Atlas TEXT turns on
+     * clients that sent `actions_supported: true`, and only after the user
+     * agreed in conversation (enforced by prompt; re-validated + entitlement-
+     * gated client-side by lib/atlasActions before anything executes).
+     * Empty array when none.
+     */
+    actions?: AtlasAction[];
 }
 
 /** One Google-Search-grounded shopping suggestion from solon_shop_check. */
@@ -1250,6 +1260,10 @@ export const getAtlasResponse = async (
             affordability: opts?.voiceCall !== true,
             ...(isAtlasTextTurn ? { nearby_supported: true } : {}),
             ...(isAtlasTextTurn && opts?.nearby ? { nearby: opts.nearby } : {}),
+            // Agentic actions (create_pot / create_goal / set_budget) — opts
+            // this client into the gated `actions` output field. Text-chat
+            // Atlas only; voice and Solon never execute actions.
+            ...(isAtlasTextTurn ? { actions_supported: true } : {}),
             // Solon voice-call shop check — opts this client into the server
             // populating check_request when a purchase busts the user's
             // numbers (see solon_shop_check below). Only for a live Solon
@@ -1354,6 +1368,9 @@ export const getAtlasResponse = async (
             // voice turn that set shop_check:true. Normalized/validated so a
             // malformed reply never kicks off a bogus search.
             check_request: normalizeCheckRequest(parsed.check_request),
+            // Agentic actions — Atlas text turns only, re-validated here so a
+            // malformed/hostile action never reaches the execution layer.
+            actions: isAtlasTextTurn ? normalizeAtlasActions(parsed.actions) : [],
         };
     } catch (error: any) {
         if (__DEV__) console.warn(`[Atlas] Error: ${error.message}`);

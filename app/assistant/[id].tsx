@@ -3,7 +3,7 @@ import BottomSheet from '@gorhom/bottom-sheet';
 import { useFocusEffect } from '@react-navigation/native';
 import * as Haptics from 'expo-haptics';
 import * as WebBrowser from 'expo-web-browser';
-import { ChevronLeft, Lock, MapPin, Menu, Phone, Plus, Send, Target, X } from 'lucide-react-native';
+import { CheckCircle2, ChevronLeft, Lock, MapPin, Menu, Phone, Plus, Send, Target, X, XCircle } from 'lucide-react-native';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -27,6 +27,7 @@ import { useAuth } from '../../context/AuthContext';
 import { safeParseGeminiResponse, scrubAtlasReply } from '../../lib/api/geminiWrapper';
 import { NEW_CONVERSATION_INACTIVITY_MS, shouldResumeConversation } from '../../lib/chatSession';
 import { AtlasResponse, getAtlasResponse, isAtlasErrorReply } from '../../lib/gemini_v2';
+import { executeAtlasActions, type AtlasActionResult } from '../../lib/atlasActions';
 import { canCreateGoal, canCreatePot, canUseAtlas, canUseSolonCall, getSubscriptionStatus, ensureStashProSync, canCreateNewConversation, formatTimeUntilReset } from '../../lib/subscription';
 import { Analytics, markActivatedOnce } from '../../lib/analytics';
 import { markFirstReadDone } from '../../lib/firstWins';
@@ -1812,6 +1813,32 @@ export default function Chat() {
                 return;
             }
 
+            // ── Agentic actions — execute BEFORE persisting so the saved
+            // message carries the real per-action outcomes (the confirmation
+            // card renders from them on every reload). Text-only Atlas turns;
+            // lib/atlasActions re-validates + entitlement-gates every entry.
+            let actionResults: AtlasActionResult[] | null = null;
+            if (
+                persona === 'atlas' &&
+                user?.id &&
+                Array.isArray(atlasResponse.actions) &&
+                atlasResponse.actions.length > 0
+            ) {
+                actionResults = await executeAtlasActions(atlasResponse.actions, {
+                    userId: user.id,
+                    currencyCode: context!.currencyCode,
+                    currencySymbol: context!.currencySymbol,
+                });
+                (atlasResponse as AtlasResponse & {
+                    action_results?: { ok: boolean; summary: string; code: string | null; type: string }[];
+                }).action_results = actionResults.map(r => ({
+                    ok: r.ok,
+                    summary: r.summary,
+                    code: r.code ?? null,
+                    type: r.action.type,
+                }));
+            }
+
             const savedAssistantMsg = await saveMessage('assistant', JSON.stringify(atlasResponse), convId!);
             if (savedAssistantMsg) {
                 const responseText = atlasResponse?.text_reply ?? '';
@@ -1829,6 +1856,12 @@ export default function Chat() {
                 // Also detect from the user's own message (e.g. "create a goal for my holiday")
                 if (!intent) {
                     intent = detectPlannerIntent(userMessage);
+                }
+
+                // Real actions ran this turn — the confirmation card replaces
+                // the legacy "tap the button below" planner affordance.
+                if (actionResults && actionResults.length > 0) {
+                    intent = null;
                 }
 
                 if (stillCurrent()) {
@@ -2387,6 +2420,23 @@ export default function Chat() {
                     other card type above. */}
                 {parsed?.places_data && Array.isArray(parsed.places_data.venues) && parsed.places_data.venues.length > 0 && (
                     <PlacesCard data={parsed.places_data} currencySymbol={context?.currencySymbol ?? '£'} />
+                )}
+
+                {/* Agentic action results — one row per executed action, straight
+                    from the persisted outcomes (never re-executed on render). */}
+                {Array.isArray((parsed as any)?.action_results) && (parsed as any).action_results.length > 0 && (
+                    <View style={styles.actionResultsCard}>
+                        {((parsed as any).action_results as { ok: boolean; summary: string }[]).map((r, i) => (
+                            <View key={i} style={styles.actionResultRow}>
+                                {r.ok ? (
+                                    <CheckCircle2 size={16} color="#10B981" style={styles.actionResultIcon} />
+                                ) : (
+                                    <XCircle size={16} color="#EF4444" style={styles.actionResultIcon} />
+                                )}
+                                <Text style={styles.actionResultText}>{String(r.summary ?? '')}</Text>
+                            </View>
+                        ))}
+                    </View>
                 )}
 
                 {/* Inline planner action card */}
@@ -3204,6 +3254,31 @@ const styles = StyleSheet.create({
         borderWidth: 1,
         borderColor: 'rgba(16, 185, 129, 0.2)',
         width: 280,
+    },
+    actionResultsCard: {
+        backgroundColor: '#222222',
+        borderRadius: 16,
+        padding: 14,
+        marginTop: 8,
+        borderWidth: 1,
+        borderColor: 'rgba(16, 185, 129, 0.2)',
+        width: 280,
+        gap: 10,
+    },
+    actionResultRow: {
+        flexDirection: 'row',
+        alignItems: 'flex-start',
+    },
+    actionResultIcon: {
+        marginTop: 1,
+        marginRight: 8,
+    },
+    actionResultText: {
+        flex: 1,
+        color: '#E5E7EB',
+        fontSize: 13,
+        lineHeight: 18,
+        fontFamily: 'Inter_400Regular',
     },
     plannerDismiss: {
         position: 'absolute',
