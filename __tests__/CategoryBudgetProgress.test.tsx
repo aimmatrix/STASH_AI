@@ -65,8 +65,8 @@ describe('CategoryBudgetProgress', () => {
         expect(getByText('£20.00 outside your budgets')).toBeTruthy();
     });
 
-    it('shows explicit status badges for summary and overspent chip', () => {
-        const { getAllByText } = render(
+    it('includes over-budget status in the overspent chip accessibility label', () => {
+        const { getByLabelText } = render(
             <CategoryBudgetProgress
                 budgets={budgets}
                 currencySymbol="£"
@@ -75,7 +75,7 @@ describe('CategoryBudgetProgress', () => {
                 onEditPress={() => {}}
             />,
         );
-        expect(getAllByText('Over budget').length).toBeGreaterThanOrEqual(1);
+        expect(getByLabelText('Bills: £70.00 of £50.00 per week. Over budget')).toBeTruthy();
     });
 
     it('shows swipe hint when multiple categories exist', () => {
