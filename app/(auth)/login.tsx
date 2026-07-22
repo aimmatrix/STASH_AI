@@ -150,7 +150,12 @@ export default function LoginScreen() {
                     {/* Footer */}
                     <View style={authStyles.footer}>
                         <Text style={authStyles.footerText}>Don&apos;t have an account? </Text>
-                        <Link href="/(auth)/signup" asChild>
+                        {/* New users go through the onboarding funnel (name → plan
+                            → signup gate), NOT straight to the bare signup form —
+                            the form is only reached from the gate's "Save my
+                            progress". Routing here to /signup would skip the whole
+                            v3 funnel and drop them on the old signup screen. */}
+                        <Link href="/(auth)/onboarding" asChild>
                             <Pressable
                                 accessible={true}
                                 accessibilityRole="link"
