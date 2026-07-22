@@ -276,12 +276,12 @@ export default function RewardsScreen() {
                         <View style={styles.divider} />
                         <RewardRow
                             emoji="🎁"
-                            title="$5 Amazon gift card"
+                            title={translateUiString('$5 Amazon gift card')}
                             cost={REWARD_COSTS.amazon_5}
                             balance={balance}
                             busy={redeeming === 'amazon_5'}
                             pending={pendingAmazon}
-                            onRedeem={() => handleRedeem('amazon_5', '$5 Amazon gift card')}
+                            onRedeem={() => handleRedeem('amazon_5', translateUiString('$5 Amazon gift card'))}
                         />
                     </View>
 

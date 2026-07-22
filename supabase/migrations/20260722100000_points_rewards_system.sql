@@ -4,6 +4,15 @@
 -- The client ships dormant-safe: every read/RPC call degrades silently until
 -- this migration is live (same pattern as the hourly pay check-in feature).
 --
+-- PRE-APPLY CHECKLIST (do these AT apply time):
+--   1. Re-pull the LIVE guard_profile_entitlement_columns body
+--      (pg_get_functiondef) and reconcile the column list below — the body
+--      here is a 2026-07-22 snapshot; a full CREATE OR REPLACE would silently
+--      drop any entitlement column added live since then.
+--   2. pg_cron on Supabase is normally enabled via the dashboard into the
+--      `extensions` schema; if `create extension` errors, enable it there and
+--      re-run just the cron block (it is unschedule-guarded).
+--
 -- Design principles (anti-fraud is the core requirement):
 --   * The client can NEVER write points. All awarding happens in SECURITY
 --     DEFINER functions/triggers with per-event idempotency (unique dedupe
@@ -294,6 +303,10 @@ begin
     end if;
 
     return new;
+exception when others then
+    -- Points are cosmetic; they must NEVER abort the user's real
+    -- transaction insert (timeout, deadlock, future schema drift...).
+    return new;
 end;
 $$;
 
@@ -326,6 +339,9 @@ begin
             jsonb_build_object('goal_id', new.id));
     end if;
     return new;
+exception when others then
+    -- Never abort a real goal top-up over a points hiccup.
+    return new;
 end;
 $$;
 
@@ -356,6 +372,9 @@ begin
             jsonb_build_object('score', new.money_form_score));
     end if;
     return new;
+exception when others then
+    -- Never abort the personality engine's write over a points hiccup.
+    return new;
 end;
 $$;
 
@@ -381,6 +400,9 @@ begin
             'referral:' || new.id::text,
             jsonb_build_object('referred_user', new.id));
     end if;
+    return new;
+exception when others then
+    -- Never abort redeem_referral's entitlement write over a points hiccup.
     return new;
 end;
 $$;
@@ -465,6 +487,13 @@ revoke all on function public.points_decay_inactive() from public, anon, authent
 
 -- Daily at 03:20 UTC (after the nightly personality engine).
 create extension if not exists pg_cron;
+do $do$
+begin
+    perform cron.unschedule('points-decay');
+exception when others then
+    null; -- job didn't exist yet — fine
+end
+$do$;
 select cron.schedule('points-decay', '20 3 * * *', $$select public.points_decay_inactive();$$);
 
 -- ---------------------------------------------------------------------------
@@ -505,7 +534,12 @@ begin
     end if;
 
     if p_reward = 'pro_week' then
-        select is_pro into v_is_pro from public.profiles where id = v_user;
+        -- Only block when the user is in a genuinely ACTIVE Pro window —
+        -- a stale is_pro=true with an expired period must not eat the reward.
+        select coalesce(is_pro, false)
+               and coalesce(subscription_current_period_end, now() - interval '1 second') > now()
+          into v_is_pro
+          from public.profiles where id = v_user;
         if coalesce(v_is_pro, false) then
             return jsonb_build_object('ok', false, 'status', 'already_pro');
         end if;

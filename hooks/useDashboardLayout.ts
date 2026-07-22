@@ -83,10 +83,12 @@ export function useDashboardLayout(userId: string | null): UseDashboardLayout {
     // them. Idempotent via the AsyncStorage flag inside applyOneTimeDefaultReset,
     // so a remounted hook (or userId change) can't re-run it once it has
     // already returned 'reset' or 'fresh' for this user.
+    let justReset = false;
     try {
       const outcome = await applyOneTimeDefaultReset(userIdRef.current);
+      justReset = outcome === 'reset';
       if (gen === loadGenRef.current) {
-        setWasResetToDefault(outcome === 'reset');
+        setWasResetToDefault(justReset);
       }
     } catch {
       // best-effort; fall through to the normal load below regardless
@@ -113,6 +115,16 @@ export function useDashboardLayout(userId: string | null): UseDashboardLayout {
     // 2. Reconcile with the server copy (cross-device). Best-effort, in background.
     const uid = userIdRef.current;
     if (!uid) return;
+    if (justReset) {
+      // The one-time reset just overwrote local AND (best-effort) remote with
+      // the new default. If that remote write failed, pulling remote here
+      // would resurrect the pre-reset layout while the "dashboard got a
+      // refresh" banner shows — contradicting it and permanently defeating
+      // the reset (the flag is already set). The new default is authoritative
+      // for this load: push it instead of pulling.
+      saveRemoteLayout(uid, local).catch(() => {});
+      return;
+    }
     try {
       const remote = await fetchRemoteLayout(uid);
       // Drop the result if this load was superseded or the user edited meanwhile.
