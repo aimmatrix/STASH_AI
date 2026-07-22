@@ -23,6 +23,19 @@ const baseData = (): OfflineOverlayableDashboard => ({
     todaySpending: 10,
     totalSpentThisMonth: 100,
     weeklySpending: 40,
+    categoryBudgets: [
+        { category: 'Food', limit: 100, spent: 30, emoji: '🍔', monthlyLimit: 400 },
+        { category: 'Transport', limit: 50, spent: 10, emoji: '🚆', monthlyLimit: 200 },
+    ],
+    weeklyBudget: {
+        limit: 150,
+        spent: 40,
+        totalSpent: 40,
+        weekStartISO: '2026-07-06T00:00:00.000Z',
+        weekEndISO: '2026-07-13T00:00:00.000Z',
+        daysLeft: 1,
+        dayFraction: 6 / 7,
+    },
     safeToSpend: 50,
     safeToSpendDisplayTotal: 50,
     safeToSpendPages: [
@@ -127,6 +140,67 @@ describe('applyOfflineQueueOverlay', () => {
         expect(result.recentTransactions[0].id).toBe('local-1');
         expect(result.recentTransactions[0].description).toContain('(offline)');
         expect(result.categorySpending?.Food).toBe(112.5);
+        // Today is Saturday 11 Jul 2026 → in the Mon 6–Sun 12 week
+        expect(result.weeklySpending).toBeCloseTo(52.5);
+        expect(result.categoryBudgets?.find((c) => c.category === 'Food')?.spent).toBeCloseTo(42.5);
+        expect(result.weeklyBudget?.spent).toBeCloseTo(52.5);
+        expect(result.weeklyBudget?.totalSpent).toBeCloseTo(52.5);
+    });
+
+    it('updates weekly fields for a pending expense earlier this week (not only today)', () => {
+        // Wednesday 8 Jul — still in the week of NOW (Sat 11 Jul)
+        const earlier = queued({
+            localId: 'earlier',
+            amount: -20,
+            category: 'Transport',
+            created_at: '2026-07-08T10:00:00.000Z',
+        });
+        const result = applyOfflineQueueOverlay(baseData(), [earlier], {
+            now: NOW,
+            userId: 'user-1',
+        });
+
+        expect(result.todaySpending).toBe(10); // not today
+        expect(result.weeklySpending).toBeCloseTo(60);
+        expect(result.categoryBudgets?.find((c) => c.category === 'Transport')?.spent).toBeCloseTo(30);
+        expect(result.weeklyBudget?.spent).toBeCloseTo(60);
+        expect(result.weeklyBudget?.totalSpent).toBeCloseTo(60);
+        // Safe-to-spend only drains on today's spend
+        expect(result.safeToSpend).toBe(50);
+    });
+
+    it('does not move weekly fields for a pending expense from last week', () => {
+        const lastWeek = queued({
+            localId: 'old',
+            amount: -99,
+            category: 'Food',
+            created_at: '2026-07-01T10:00:00.000Z', // Wed prior week
+        });
+        const result = applyOfflineQueueOverlay(baseData(), [lastWeek], {
+            now: NOW,
+            userId: 'user-1',
+        });
+        expect(result.weeklySpending).toBe(40);
+        expect(result.categoryBudgets?.find((c) => c.category === 'Food')?.spent).toBe(30);
+        expect(result.weeklyBudget?.spent).toBe(40);
+        expect(result.weeklyBudget?.totalSpent).toBe(40);
+    });
+
+    it('raises totalSpent but not budgeted spent for unbudgeted category spend', () => {
+        const shopping = queued({
+            localId: 'shop',
+            amount: -15,
+            category: 'Shopping',
+            created_at: '2026-07-11T14:00:00.000Z',
+        });
+        const result = applyOfflineQueueOverlay(baseData(), [shopping], {
+            now: NOW,
+            userId: 'user-1',
+        });
+        expect(result.weeklySpending).toBeCloseTo(55);
+        expect(result.weeklyBudget?.totalSpent).toBeCloseTo(55);
+        expect(result.weeklyBudget?.spent).toBeCloseTo(40); // no Shopping chip
+        expect(result.categoryBudgets?.find((c) => c.category === 'Food')?.spent).toBe(30);
     });
 
     it('does not double-count when server already has the synced row', () => {
@@ -150,6 +224,8 @@ describe('applyOfflineQueueOverlay', () => {
 
         expect(result.todaySpending).toBe(10);
         expect(result.walletBalance).toBe(200);
+        expect(result.weeklySpending).toBe(40);
+        expect(result.weeklyBudget?.spent).toBe(40);
         expect(result.recentTransactions).toHaveLength(1);
         expect(result.recentTransactions[0].id).toBe('srv-1');
     });
@@ -182,6 +258,7 @@ describe('applyOfflineQueueOverlay', () => {
         expect(result.todaySpending).toBe(15);
         expect(result.safeToSpendDisplayTotal).toBe(45);
         expect(result.walletBalance).toBe(195);
+        expect(result.weeklySpending).toBeCloseTo(45);
         expect(result.recentTransactions.map((t) => t.id)).not.toContain('theirs');
     });
 
@@ -199,6 +276,7 @@ describe('applyOfflineQueueOverlay', () => {
         });
         // Spend still counts for countable expenses
         expect(result.todaySpending).toBe(10 + 5 + 8);
+        expect(result.weeklySpending).toBeCloseTo(40 + 5 + 8);
         expect(result.walletBalance).toBe(200);
     });
 
@@ -214,6 +292,7 @@ describe('applyOfflineQueueOverlay', () => {
             userId: 'user-1',
         });
         expect(result.todaySpending).toBe(10);
+        expect(result.weeklySpending).toBe(40);
         expect(result.walletBalance).toBe(250);
         expect(result.safeToSpend).toBe(50);
     });

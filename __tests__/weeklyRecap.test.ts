@@ -161,4 +161,44 @@ describe('aggregateWeeklyRecap', () => {
         const result = aggregateWeeklyRecap(txs);
         expect(result.spent).toBeCloseTo(45.5);
     });
+
+    it('excludes Adjustment and linked credit-card repayments from spent (dashboard parity)', () => {
+        const txs: WeeklyTxRow[] = [
+            tx({ amount: -40, category: 'Food' }),
+            tx({ amount: -200, category: 'Adjustment' }),
+            tx({
+                amount: -150,
+                category: 'Bills',
+                merchant: 'Credit Card Payment',
+                bank_account_id: 'acc-1',
+            }),
+        ];
+        const result = aggregateWeeklyRecap(txs);
+        expect(result.spent).toBeCloseTo(40);
+        expect(result.stashedInPots).toBe(0);
+    });
+
+    it('canonicalizes freeform spend categories in topCategories', () => {
+        const txs: WeeklyTxRow[] = [
+            tx({ amount: -20, category: 'Food & Drink' }),
+            tx({ amount: -10, category: 'Food' }),
+        ];
+        const result = aggregateWeeklyRecap(txs);
+        expect(result.spent).toBeCloseTo(30);
+        expect(result.topCategories).toEqual([{ category: 'Food', amount: 30 }]);
+    });
+
+    it('optionally excludes foreign linked spend when homeCurrency is passed', () => {
+        const txs: WeeklyTxRow[] = [
+            tx({
+                amount: -50,
+                category: 'Food',
+                bank_account_id: 'eu-1',
+                currency_code: 'EUR',
+            }),
+            tx({ amount: -12, category: 'Food' }),
+        ];
+        expect(aggregateWeeklyRecap(txs).spent).toBeCloseTo(62); // no homeCurrency → both count
+        expect(aggregateWeeklyRecap(txs, { homeCurrency: 'GBP' }).spent).toBeCloseTo(12);
+    });
 });

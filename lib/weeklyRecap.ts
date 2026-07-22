@@ -5,9 +5,11 @@
 // from here so the push body and the modal always show the same numbers.
 
 import { CurrencyCode } from '../constants/Currencies';
-import { canonicalizeBudgetCategory } from './budgetCategories';
-import { getWeekWindow, weeklyFromMonthly } from './budgetPeriod';
+import { canonicalizeBudgetCategory, canonicalizeTransactionCategory } from './budgetCategories';
+import { getWeekWindow } from './budgetPeriod';
 import { supabase } from './supabase';
+import { isCountableSpend, isForeignLinkedTxn } from './transactionFilters';
+import { computeWeeklyBudget } from './weeklyBudgetCompute';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -30,14 +32,27 @@ export type WeeklyPushSummary = {
     hasActivity: boolean;
 };
 
-// Transaction row shape as the modal / push fetch it
+// Transaction row shape as the modal / push fetch it.
+// Optional bank/FX fields enable dashboard-parity filtering when present;
+// older callers that omit them keep working (no foreign exclusion).
 export type WeeklyTxRow = {
     amount: number | string;
     category: string | null;
     merchant: string | null;
     is_one_off: boolean | null;
     created_at: string;
+    bank_account_id?: string | null;
+    currency_code?: string | null;
+    description?: string | null;
 };
+
+export interface AggregateWeeklyRecapOptions {
+    /**
+     * When provided, foreign linked-account rows are excluded from spent
+     * (dashboard parity). Omitted by existing callers — safe no-op.
+     */
+    homeCurrency?: string | null;
+}
 
 // ─── startOfWeek ─────────────────────────────────────────────────────────────
 
@@ -57,13 +72,22 @@ export function startOfWeek(d: Date = new Date()): Date {
 
 /**
  * Pure aggregation over a set of transaction rows for the current week.
- * Preserves every filtering rule from the original WeeklyRecapModal:
+ *
+ * Saved / goal metrics (preserved):
  *  - 'Manual Stash' rows → stashedInPots (excluded from spent)
  *  - 'Goal' rows       → goalContributions (excluded from spent)
- *  - negative amount   → spent + byCategory
- *  - positive amount   → income; if is_one_off → windfall too
+ *
+ * Spend (aligned with the dashboard Weekly Budgets card):
+ *  - isCountableSpend (drops Adjustment, internal transfers, card repayments)
+ *  - optional isForeignLinkedTxn when homeCurrency is supplied
+ *  - byCategory keys via canonicalizeTransactionCategory
+ *
+ * Income / windfall unchanged: positive non-stash/goal amounts.
  */
-export function aggregateWeeklyRecap(txs: WeeklyTxRow[]): WeeklyRecapData {
+export function aggregateWeeklyRecap(
+    txs: WeeklyTxRow[],
+    opts?: AggregateWeeklyRecapOptions,
+): WeeklyRecapData {
     let spent = 0;
     let income = 0;
     let windfall = 0;
@@ -86,10 +110,18 @@ export function aggregateWeeklyRecap(txs: WeeklyTxRow[]): WeeklyRecapData {
             return;
         }
 
-        if (amt < 0) {
-            spent += Math.abs(amt);
-            byCategory[cat] = (byCategory[cat] || 0) + Math.abs(amt);
-        } else {
+        if (
+            isCountableSpend(t)
+            && !isForeignLinkedTxn(t, opts?.homeCurrency)
+        ) {
+            const abs = Math.abs(amt);
+            spent += abs;
+            const canon = canonicalizeTransactionCategory(cat);
+            byCategory[canon] = (byCategory[canon] || 0) + abs;
+            return;
+        }
+
+        if (amt > 0) {
             income += amt;
             if (t.is_one_off) windfall += amt;
         }
@@ -125,13 +157,10 @@ export function aggregateWeeklyRecap(txs: WeeklyTxRow[]): WeeklyRecapData {
  * Never throws — returns null on no user, no data, or any error so the
  * caller can fall back to the generic notification body.
  *
- * Budget logic mirrors useDashboardData.ts ~L630-680:
- *  - budgetLimit = sum of monthly category_budgets limits (excl. Savings),
- *    converted weekly via weeklyFromMonthly (÷4).
- *  - budgetedSpent = this week's spend in categories that have a budget.
- *    Week window: Monday-based (same as startOfWeek / the Weekly Budgets
- *    card), so the numbers shown in the push, the recap modal, and the
- *    budget card all describe the same week.
+ * Budget logic uses computeWeeklyBudget (same as the dashboard):
+ *  - budgetLimit = sum of weekly category limits (excl. Savings)
+ *  - budgetedSpent = this week's countable spend in budgeted categories
+ *  - spent = all countable week spend (via aggregateWeeklyRecap)
  */
 export async function computeWeeklyPushSummary(): Promise<WeeklyPushSummary | null> {
     try {
@@ -144,70 +173,63 @@ export async function computeWeeklyPushSummary(): Promise<WeeklyPushSummary | nu
         // Budgets card). Lower bound only (gte weekStart), exactly as
         // WeeklyRecapModal fetches, so the push and the modal aggregate the
         // identical set of rows.
-        const weekStart = startOfWeek(new Date());
+        const now = new Date();
+        const weekStart = startOfWeek(now);
 
-        // 3. Fetch this week's transactions
-        const { data: txs, error: txError } = await supabase
-            .from('transactions')
-            .select('amount, category, merchant, is_one_off, created_at')
-            .eq('user_id', userId)
-            .gte('created_at', weekStart.toISOString());
+        // 3. Profile (currency) + this week's transactions + budgets in parallel
+        const [
+            { data: txs, error: txError },
+            { data: budgetRows },
+            { data: profile },
+        ] = await Promise.all([
+            supabase
+                .from('transactions')
+                .select('amount, category, merchant, is_one_off, created_at, bank_account_id, currency_code, description')
+                .eq('user_id', userId)
+                .gte('created_at', weekStart.toISOString()),
+            supabase
+                .from('category_budgets')
+                .select('category_name, monthly_limit')
+                .eq('user_id', userId),
+            supabase
+                .from('profiles')
+                .select('currency_code')
+                .eq('id', userId)
+                .single(),
+        ]);
 
         if (txError) return null;
 
-        const recap = aggregateWeeklyRecap((txs || []) as WeeklyTxRow[]);
+        const homeCurrency: string | null = profile?.currency_code || null;
+        const txRows = (txs || []) as WeeklyTxRow[];
 
-        // 4. Budget delta
-        const { data: budgetRows } = await supabase
-            .from('category_budgets')
-            .select('category_name, monthly_limit')
-            .eq('user_id', userId);
+        const recap = aggregateWeeklyRecap(txRows, { homeCurrency });
 
-        // Fold onto canonical categories, excluding Savings
+        // Fold onto canonical categories (Savings kept in the map; computeWeeklyBudget drops it)
         const categoryLimits: Record<string, number> = {};
         (budgetRows || []).forEach((row: { category_name: string; monthly_limit: number | string | null }) => {
             const canon = canonicalizeBudgetCategory(row.category_name);
-            if (canon === 'Savings') return; // Savings is a goal, not a spend ceiling
             const monthly = Number(row.monthly_limit) || 0;
             if (monthly > 0) {
                 categoryLimits[canon] = (categoryLimits[canon] || 0) + monthly;
             }
         });
 
-        const budgetLimit = Object.values(categoryLimits).reduce(
-            (sum, m) => sum + weeklyFromMonthly(m),
-            0,
-        );
-
-        // Budgeted spend: this week's negative txns in budgeted categories
-        // (using the same Monday-based window as the modal / budget card)
-        const budgetedSpent = (txs || []).reduce((sum, t: any) => {
-            const amt = Number(t.amount);
-            if (amt >= 0) return sum;
-            const cat = t.category || 'Other';
-            if (cat === 'Manual Stash' || cat === 'Goal') return sum;
-            const canon = canonicalizeBudgetCategory(cat);
-            if (categoryLimits[canon] == null) return sum;
-            return sum + Math.abs(amt);
-        }, 0);
-
-        // 5. Currency
-        const { data: profile } = await supabase
-            .from('profiles')
-            .select('currency_code')
-            .eq('id', userId)
-            .single();
+        const { weeklyBudget } = computeWeeklyBudget({
+            transactions: txRows,
+            categoryLimits,
+            now,
+            homeCurrency,
+        });
 
         const currencyCode = ((profile?.currency_code as string) || 'GBP') as CurrencyCode;
-
-        // 6. hasActivity
         const hasActivity = recap.spent > 0 || recap.stashedInPots > 0;
 
         return {
             spent: recap.spent,
             stashed: recap.stashedInPots,
-            budgetLimit,
-            budgetedSpent,
+            budgetLimit: weeklyBudget.limit,
+            budgetedSpent: weeklyBudget.spent,
             currencyCode,
             hasActivity,
         };

@@ -4,6 +4,12 @@
  */
 import { isCountableSpend } from './transactionFilters';
 import type { OfflineTransaction } from './offlineQueue';
+import {
+    applyWeekSpendBreakdownDelta,
+    computeWeekSpendBreakdown,
+    type CategoryBudgetStatus,
+    type WeeklyBudgetSummary,
+} from './weeklyBudgetCompute';
 
 /** Minimal transaction shape used for fingerprint dedup. */
 export interface OfflineOverlayServerTxn {
@@ -20,6 +26,10 @@ export interface OfflineOverlayableDashboard {
     todaySpending: number;
     totalSpentThisMonth: number;
     weeklySpending?: number;
+    /** Per-category weekly chips — spent values updated for in-week pending spend. */
+    categoryBudgets?: CategoryBudgetStatus[];
+    /** Whole-week summary — spent / totalSpent updated with pending week spend. */
+    weeklyBudget?: WeeklyBudgetSummary;
     safeToSpend: number;
     /** Dashboard hero value; mirrors the `id === 'total'` pager entry. */
     safeToSpendDisplayTotal?: number;
@@ -47,13 +57,19 @@ export interface OfflineOverlayableDashboard {
 export interface ApplyOfflineQueueOverlayOptions {
     /** Required so queue rows can never leak across signed-in users. */
     userId: string;
-    /** Clock for "today" spend attribution. */
+    /** Clock for "today" / "this week" spend attribution. */
     now?: Date;
     /**
      * Broader server txn list for dedup (e.g. full fetch window).
      * Defaults to `data.recentTransactions`.
      */
     serverTxns?: OfflineOverlayServerTxn[];
+    /**
+     * Optional home currency for foreign-linked exclusion. Offline queue rows
+     * are almost always manual (no bank_account_id), so omitting is safe and
+     * preserves the historical overlay call signature.
+     */
+    homeCurrency?: string | null;
 }
 
 function normalizeMerchant(value: string | null | undefined): string {
@@ -145,7 +161,13 @@ export function applyOfflineQueueOverlay<T extends OfflineOverlayableDashboard>(
         : undefined;
 
     for (const t of pending) {
-        const spendable = isCountableSpend({ amount: t.amount, category: t.category });
+        const spendable = isCountableSpend({
+            amount: t.amount,
+            category: t.category,
+            bank_account_id: t.bank_account_id,
+            merchant: t.merchant,
+            description: t.description,
+        });
         const abs = Math.abs(Number(t.amount));
 
         if (spendable) {
@@ -165,6 +187,20 @@ export function applyOfflineQueueOverlay<T extends OfflineOverlayableDashboard>(
         }
     }
 
+    // Week window deltas — same countable / canonicalize rules as the dashboard
+    // fetch. Includes earlier days this week, not only today.
+    const weekBreakdown = computeWeekSpendBreakdown(
+        pending.map((t) => ({
+            amount: t.amount,
+            category: t.category,
+            created_at: t.created_at,
+            bank_account_id: t.bank_account_id,
+            merchant: t.merchant,
+            description: t.description,
+        })),
+        { now, homeCurrency: opts.homeCurrency },
+    );
+
     const offlineRecent = pending.slice(0, 3).map((t) => ({
         id: t.localId,
         amount: Number(t.amount),
@@ -183,14 +219,22 @@ export function applyOfflineQueueOverlay<T extends OfflineOverlayableDashboard>(
         page.id === 'total' ? { ...page, amount: safeToSpend } : page,
     );
 
+    const withWeek = applyWeekSpendBreakdownDelta(
+        {
+            weeklySpending: data.weeklySpending,
+            categoryBudgets: data.categoryBudgets,
+            weeklyBudget: data.weeklyBudget,
+        },
+        weekBreakdown,
+    );
+
     return {
         ...data,
         todaySpending,
         totalSpentThisMonth: (data.totalSpentThisMonth || 0) + monthDelta,
-        weeklySpending:
-            data.weeklySpending != null
-                ? data.weeklySpending + todayDelta
-                : data.weeklySpending,
+        weeklySpending: withWeek.weeklySpending,
+        ...(withWeek.categoryBudgets ? { categoryBudgets: withWeek.categoryBudgets } : {}),
+        ...(withWeek.weeklyBudget ? { weeklyBudget: withWeek.weeklyBudget } : {}),
         safeToSpend,
         ...(data.safeToSpendDisplayTotal != null
             ? { safeToSpendDisplayTotal: safeToSpend }

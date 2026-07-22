@@ -1,12 +1,11 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { CATEGORY_EMOJIS } from '../constants/Categories';
 import { currencyMinorUnitFactor } from '../constants/Currencies';
 import { useExchangeRates } from '../lib/currencyAggregation';
 import { computeBankNetWorth, type BankNetWorthRow } from '../lib/bankNetWorth';
 import { hydrateRateCache, peekRates } from '../lib/exchangeRates';
-import { canonicalizeBudgetCategory, canonicalizeTransactionCategory, isSavingsCategory, splitBudgetBySpendable } from '../lib/budgetCategories';
-import { getWeekWindow, weeklyFromMonthly } from '../lib/budgetPeriod';
+import { canonicalizeBudgetCategory, canonicalizeTransactionCategory, splitBudgetBySpendable } from '../lib/budgetCategories';
+import { getWeekWindow } from '../lib/budgetPeriod';
 import { DEMO_DASHBOARD_DATA, USE_DEMO_DATA } from '../lib/demoData';
 import { scheduleBankTransactionNotification, scheduleBudgetWarning } from '../lib/notificationService';
 import { DeviceEventEmitter } from 'react-native';
@@ -25,6 +24,15 @@ import { isCountableIncome, isCountableSpend, isForeignLinkedTxn } from '../lib/
 import { calculateDailySafeToSpend, daysUntilPayday, getPayCycle } from '../utils/payCycle';
 import { deriveLiquidCash, deriveSafeToSpend } from '../lib/safeToSpend';
 import { manualWalletFromProfile } from '../lib/wallet';
+import {
+    computeWeeklyBudget,
+    type CategoryBudgetStatus,
+    type WeeklyBudgetSummary,
+} from '../lib/weeklyBudgetCompute';
+
+// Re-export weekly budget types so existing consumers (CategoryBudgetProgress,
+// AIWhisper, demoData) keep importing from this hook without a circular lib↔hook cycle.
+export type { CategoryBudgetStatus, WeeklyBudgetSummary };
 
 export interface DashboardData {
     monthlyIncome: number;
@@ -143,30 +151,6 @@ export interface CreditSummary {
     // grouped by category. Drives the dashboard insight chip and Atlas grounding.
     topCategory30d: string | null;
     topCategorySpendMinor: number | null;
-}
-
-export interface CategoryBudgetStatus {
-    category: string;
-    limit: number; // Weekly limit
-    spent: number; // Weekly spent
-    emoji: string;
-    monthlyLimit: number; // Source monthly limit (for context / edit round-trips)
-}
-
-/** Whole-week budget context for the dashboard's Weekly Budgets card. */
-export interface WeeklyBudgetSummary {
-    /** Sum of all budgeted categories' weekly limits. */
-    limit: number;
-    /** This week's spend across budgeted categories. */
-    spent: number;
-    /** This week's spend across EVERY category (budgeted or not). */
-    totalSpent: number;
-    weekStartISO: string;
-    weekEndISO: string;
-    /** Whole days left after today (0–6). */
-    daysLeft: number;
-    /** Fraction of the week elapsed by end of today (pace marker). */
-    dayFraction: number;
 }
 
 export interface Transaction {
@@ -895,66 +879,22 @@ export function useDashboardData() {
                     categorySpending[category] = (categorySpending[category] || 0) + Math.abs(Number(t.amount));
                 });
 
-            // Current calendar week (Monday-based — see lib/budgetPeriod). The
-            // week budget resets each Monday; the UI shows the range + days left
-            // so an early-week empty bar reads as "fresh week", not "broken".
-            const week = getWeekWindow(today, 1);
-            const weekStart = week.start;
-
-            const inThisWeek = (t: { created_at: string }) => {
-                const d = new Date(t.created_at);
-                return d >= week.start && d < week.end;
-            };
-
-            const weeklySpending = allTransactions
-                .filter(t => inThisWeek(t) && isCountableSpend(t) && !isForeignLinkedTxn(t, homeCurrency))
-                .reduce((sum, t) => sum + Math.abs(Number(t.amount)), 0);
-
-            // Calculate Weekly Spending by Category
-            const weeklyCategorySpending: Record<string, number> = {};
-            allTransactions
-                .filter(t => inThisWeek(t) && isCountableSpend(t) && !isForeignLinkedTxn(t, homeCurrency))
-                .forEach(t => {
-                    const category = canonicalizeTransactionCategory(t.category || 'Other');
-                    weeklyCategorySpending[category] = (weeklyCategorySpending[category] || 0) + Math.abs(Number(t.amount));
-                });
-
-            // Prepare Category Budget Status List (emojis from constants/Categories.ts)
-
-            // Savings is money set aside, not a spending ceiling — it's surfaced
-            // separately (savingsMonthlyBudget below) and must NOT inflate the
-            // weekly spend budget or appear as a spend chip, otherwise the
-            // Weekly Budgets card disagrees with the dashboard's monthly_budget
-            // (the £500/wk vs £425/wk + £2,000 vs £1,700 bug).
+            // Savings is money set aside, not a spending ceiling — surfaced
+            // separately and must NOT inflate the weekly spend budget.
             const { savings: savingsMonthlyBudget } = splitBudgetBySpendable(categoryLimits);
 
-            const categoryBudgets: CategoryBudgetStatus[] = Object.keys(categoryLimits)
-                .filter(category => !isSavingsCategory(category))
-                .map(category => {
-                    const monthlyLimit = categoryLimits[category] || 0;
-                    const weeklyLimit = weeklyFromMonthly(monthlyLimit);
-                    const spent = weeklyCategorySpending[category] || 0;
-
-                    return {
-                        category,
-                        limit: weeklyLimit,
-                        spent,
-                        emoji: CATEGORY_EMOJIS[category] || '💰',
-                        monthlyLimit,
-                    };
-                }).filter(cb => cb.limit > 0); // Only show budgets that have a limit set
-
-            // Whole-week summary for the budgets card header + pace bar.
-            const budgetedWeeklySpent = categoryBudgets.reduce((s, cb) => s + cb.spent, 0);
-            const weeklyBudget: WeeklyBudgetSummary = {
-                limit: categoryBudgets.reduce((s, cb) => s + cb.limit, 0),
-                spent: budgetedWeeklySpent,
-                totalSpent: weeklySpending,
-                weekStartISO: week.start.toISOString(),
-                weekEndISO: week.end.toISOString(),
-                daysLeft: week.daysLeft,
-                dayFraction: week.dayFraction,
-            };
+            // Monday-based weekly budgets — single shared aggregator so the
+            // offline overlay / weekly push stay in lockstep with this fetch.
+            const {
+                categoryBudgets,
+                weeklyBudget,
+                weeklySpending,
+            } = computeWeeklyBudget({
+                transactions: allTransactions,
+                categoryLimits,
+                now: today,
+                homeCurrency,
+            });
 
             // Fire budget warning notifications for categories >= 80%
             categoryBudgets.forEach(cb => {
@@ -1268,6 +1208,18 @@ export function useDashboardData() {
                         event: '*',
                         schema: 'public',
                         table: 'bank_accounts',
+                        filter: `user_id=eq.${user.id}`,
+                    },
+                    () => {
+                        scheduleDebouncedRefetch();
+                    },
+                )
+                .on(
+                    'postgres_changes',
+                    {
+                        event: '*',
+                        schema: 'public',
+                        table: 'category_budgets',
                         filter: `user_id=eq.${user.id}`,
                     },
                     () => {
