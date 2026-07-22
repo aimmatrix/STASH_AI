@@ -26,6 +26,46 @@ function getCorsHeaders(req?: Request) {
 /** Maximum allowed size per file (10 MB) */
 const MAX_FILE_SIZE = 10 * 1024 * 1024;
 const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
+// Free statement scans allowed while has_completed_onboarding is false.
+// Small (>1) to absorb honest retries on unreadable files; the counter is
+// incremented BEFORE the Gemini call so failures also consume allowance.
+const ONBOARDING_FREE_SCANS = 3;
+
+// 0–100 spending score, computed deterministically server-side (never asked of
+// Gemini — reproducible, and works on the deterministic-fallback path too).
+// Three components: savings margin (35), spend-to-income (35), subscription
+// load (30). Returns null when income is unknown; the client shows its own
+// "add income to unlock your score" state for that.
+function computeSpendingScore(analysis: {
+    monthly_income_estimate?: number;
+    monthly_spend_estimate?: number;
+    subscriptions?: Array<{ amount?: number }>;
+}): number | null {
+    const income = Number(analysis.monthly_income_estimate ?? 0);
+    const spend = Number(analysis.monthly_spend_estimate ?? 0);
+    if (!(income > 0)) return null;
+    const subTotal = (analysis.subscriptions ?? [])
+        .reduce((sum, s) => sum + Math.abs(Number(s?.amount) || 0), 0);
+
+    const savingsRate = Math.max(0, (income - spend) / income);
+    const savingsPts = Math.min(35, (savingsRate / 0.20) * 35);
+
+    const spendRatio = spend > 0 ? spend / income : 0;
+    const spendPts = spendRatio <= 0.8
+        ? 35
+        : spendRatio >= 1.2
+            ? 0
+            : 35 * ((1.2 - spendRatio) / 0.4);
+
+    const subLoad = subTotal / income;
+    const subPts = subLoad <= 0.05
+        ? 30
+        : subLoad >= 0.25
+            ? 0
+            : 30 * ((0.25 - subLoad) / 0.20);
+
+    return Math.max(0, Math.min(100, Math.round(savingsPts + spendPts + subPts)));
+}
 
 const jsonResponse = (body: unknown, status = 200, req?: Request) =>
     new Response(JSON.stringify(body), {
@@ -885,25 +925,59 @@ Deno.serve(async (req: Request) => {
             );
         }
 
-        // ── 1b. Gate: bank-statement analysis is a Pro-only feature ─────────
+        // ── 2. Parse request body ────────────────────────────────────────────
+        // Parsed BEFORE the Pro gate so the onboarding free-scan branch can see
+        // body.context. Old clients never send context and hit the Pro gate
+        // exactly as before — the reorder is behaviour-neutral for them.
+        const body = await req.json();
+
+        // ── 1b. Gate: bank-statement analysis is a Pro-only feature, with ONE
+        // free-scan window during onboarding ─────────────────────────────────
         // Client UI already gates this, but the anon key is extractable from
         // release builds so we verify server-side too — otherwise anyone with
         // a valid session could bypass the paywall and burn Gemini quota.
+        //
+        // Onboarding exception (feedback batch 2026-07-22): a user who has NOT
+        // completed onboarding gets up to ONBOARDING_FREE_SCANS free analyses
+        // (allowance covers honest retries on unreadable files). The counter is
+        // a service-role-only profiles column (no client grant), incremented
+        // BEFORE the Gemini call so failed parses still consume allowance —
+        // otherwise a looping client could burn quota on our key indefinitely.
+        // Once has_completed_onboarding flips true the window closes for good.
         //
         // reconcileProEntitlement is the shared gate: it trusts profiles.is_pro
         // (written by revenuecat-webhook / stripe-webhook / cron) and, when that
         // is still false, confirms directly against RevenueCat and backfills —
         // so an entitled trial user whose INITIAL_PURCHASE webhook hasn't landed
         // yet isn't wrongly rejected.
-        if (!(await reconcileProEntitlement(serviceClient, userId))) {
+        let usedFreeOnboardingScan = false;
+        if (body?.context === 'onboarding') {
+            const { data: prof } = await serviceClient
+                .from('profiles')
+                .select('has_completed_onboarding, onboarding_scan_count')
+                .eq('id', userId)
+                .single();
+            const scansUsed = Number(prof?.onboarding_scan_count ?? 0);
+            if (prof && !prof.has_completed_onboarding && scansUsed < ONBOARDING_FREE_SCANS) {
+                usedFreeOnboardingScan = true;
+                // Best-effort increment; a failed write must not block a scan
+                // already granted above. (If the counter migration hasn't
+                // landed, the SELECT above errors → prof is null → the free
+                // window fail-closes to the Pro gate, so deploy order is
+                // migration first, function second.)
+                const { error: countErr } = await serviceClient
+                    .from('profiles')
+                    .update({ onboarding_scan_count: scansUsed + 1 })
+                    .eq('id', userId);
+                if (countErr) console.warn('[analyze-bank-statement] onboarding_scan_count update failed:', countErr.message);
+            }
+        }
+        if (!usedFreeOnboardingScan && !(await reconcileProEntitlement(serviceClient, userId))) {
             return errorResponse(
                 req,
                 new FunctionHttpError(402, 'Pro subscription required', 'PRO_REQUIRED'),
             );
         }
-
-        // ── 2. Parse request body ────────────────────────────────────────────
-        const body = await req.json();
         // Support both single file_text (legacy) and multiple file_texts array
         let fileTexts: string[] = [];
         if (body.file_texts && Array.isArray(body.file_texts)) {
@@ -1085,9 +1159,11 @@ RESPOND IN VALID JSON ONLY. No markdown, no code fences, no explanatory text. Ke
         } catch (providerErr) {
             if (parsedTransactions.length > 0 && !(providerErr instanceof FunctionHttpError && providerErr.code === 'RATE_LIMIT')) {
                 console.warn('[analyze-bank-statement] Gemini failed; using deterministic CSV fallback:', providerErr instanceof Error ? providerErr.message : String(providerErr));
+                const fallbackAnalysis = buildDeterministicAnalysis(parsedTransactions, currencySymbol) as Record<string, unknown>;
+                fallbackAnalysis.spending_score = computeSpendingScore(fallbackAnalysis as Parameters<typeof computeSpendingScore>[0]);
                 return jsonResponse({
                     success: true,
-                    analysis: buildDeterministicAnalysis(parsedTransactions, currencySymbol),
+                    analysis: fallbackAnalysis,
                     message: 'Analysed statement using deterministic parser.',
                     fallback: true,
                 }, 200, req);
@@ -1182,6 +1258,7 @@ ${readableText ? `\nTRANSACTION DATA:\n${readableText.slice(0, 4000)}` : ''}`;
         analysis.warnings = Array.isArray(analysis.warnings) ? analysis.warnings : [];
         analysis.monthly_income_estimate = Number(analysis.monthly_income_estimate ?? 0);
         analysis.monthly_spend_estimate = Number(analysis.monthly_spend_estimate ?? 0);
+        analysis.spending_score = computeSpendingScore(analysis);
 
         // ── 6b. Server-side date sanitiser ───────────────────────────────────
         // Defence in depth: Gemini sometimes ignores the prompt and returns

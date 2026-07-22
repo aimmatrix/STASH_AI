@@ -6,7 +6,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { AppState } from 'react-native';
 import { Session, User } from '@supabase/supabase-js';
 import { useRootNavigationState, useRouter, useSegments } from 'expo-router';
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { supabase } from '../lib/supabase';
 import { isPasswordRecoveryInProgress, consumeRecoveryPendingMarker } from '../lib/recoveryFlow';
 import { initRevenueCat, logOutRevenueCat, resetProSyncState } from '../lib/subscription';
@@ -17,6 +17,13 @@ import { Analytics, trackSignUpIfNew } from '../lib/analytics';
 import { invalidate as invalidateSWRCache } from '../lib/cache/persistentCache';
 
 const LAST_KNOWN_ONBOARDING_KEY = (userId: string) => `@stashai:last_known_onboarding:${userId}`;
+
+// Onboarding v3 funnel marker. Written the first time any non-null session is
+// observed; read once at provider mount. A FRESH install (marker absent) sends a
+// signed-out user into the anonymous onboarding-first funnel at /(auth)/onboarding
+// instead of the login screen. A returning signed-out user (marker present) still
+// lands on /(auth)/login exactly as before.
+const HAS_AUTHED_BEFORE_KEY = '@stashai:has_authed_before';
 
 WebBrowser.maybeCompleteAuthSession();
 
@@ -90,7 +97,12 @@ function withTimeout<T>(promise: PromiseLike<T>, timeoutMs: number): Promise<T |
 }
 
 // Hook to protect routes
-function useProtectedRoute(user: User | null, isLoading: boolean, hasCompletedOnboarding: boolean | null) {
+function useProtectedRoute(
+    user: User | null,
+    isLoading: boolean,
+    hasCompletedOnboarding: boolean | null,
+    hasAuthedBefore: boolean | null,
+) {
     const segments = useSegments();
     const router = useRouter();
     const navigationState = useRootNavigationState();
@@ -118,8 +130,13 @@ function useProtectedRoute(user: User | null, isLoading: boolean, hasCompletedOn
         const inOnboarding = (segments as string[])[1] === 'onboarding';
 
         if (!user && !inAuthGroup) {
-            // Redirect to login if not authenticated
-            router.replace('/(auth)/login');
+            // Marker still unknown (mount read in flight) — wait one tick rather
+            // than flicker to the wrong destination. The read is a single fast
+            // AsyncStorage hit, so this can't strand the user.
+            if (hasAuthedBefore === null) return;
+            // Fresh install (no prior auth) → anonymous onboarding-first funnel.
+            // Returning signed-out user → login, exactly as before.
+            router.replace(hasAuthedBefore ? '/(auth)/login' : '/(auth)/onboarding');
         } else if (user) {
             if (hasCompletedOnboarding === false) {
                 // Not completed, force them to onboarding page
@@ -133,7 +150,7 @@ function useProtectedRoute(user: User | null, isLoading: boolean, hasCompletedOn
                 }
             }
         }
-    }, [user, segments, isLoading, hasCompletedOnboarding, navigationState?.key, router]);
+    }, [user, segments, isLoading, hasCompletedOnboarding, hasAuthedBefore, navigationState?.key, router]);
 }
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
@@ -149,6 +166,25 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const [nicknameLastChangedAt, setNicknameLastChangedAt] = useState<string | null>(null);
     const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
     const [isVerified, setIsVerified] = useState<boolean>(false);
+    // null = mount read still in flight. Cached once at mount, flipped to true
+    // the first time a session is observed. Drives the signed-out redirect target
+    // in useProtectedRoute (fresh install → onboarding; returning → login).
+    const [hasAuthedBefore, setHasAuthedBefore] = useState<boolean | null>(null);
+    const hasAuthedMarkerWritten = useRef(false);
+
+    // One-shot marker read at provider mount — no per-render async, no flicker loop.
+    useEffect(() => {
+        let alive = true;
+        AsyncStorage.getItem(HAS_AUTHED_BEFORE_KEY)
+            .then((v) => {
+                if (!alive) return;
+                const seen = v === '1';
+                if (seen) hasAuthedMarkerWritten.current = true;
+                setHasAuthedBefore(seen);
+            })
+            .catch(() => { if (alive) setHasAuthedBefore(false); });
+        return () => { alive = false; };
+    }, []);
 
     const retrySessionCheck = useCallback(() => {
         setSessionCheckTimedOut(false);
@@ -285,6 +321,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                 return;
             }
 
+            // Write-once onboarding-funnel marker: a session was observed, so this
+            // install is no longer "fresh". Best-effort; a failed write just means
+            // the next cold start re-evaluates against a still-absent marker.
+            if (!hasAuthedMarkerWritten.current) {
+                hasAuthedMarkerWritten.current = true;
+                setHasAuthedBefore(true);
+                AsyncStorage.setItem(HAS_AUTHED_BEFORE_KEY, '1').catch(() => {});
+            }
+
             setHasCompletedOnboarding(null);
             warmAuthenticatedServices(nextUser);
 
@@ -407,7 +452,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         };
     }, [fetchProfileStatus, retryTick]);
 
-    useProtectedRoute(user, isLoading, hasCompletedOnboarding);
+    useProtectedRoute(user, isLoading, hasCompletedOnboarding, hasAuthedBefore);
 
     // Mark the user "active" on every foreground (debounced in lib/lastActive),
     // so the server win-back ladder re-arms and dormancy is measured from the

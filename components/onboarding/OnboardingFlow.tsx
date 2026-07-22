@@ -4,6 +4,7 @@ import * as DocumentPicker from 'expo-document-picker';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Haptics from 'expo-haptics';
 import { LinearGradient } from 'expo-linear-gradient';
+import { useRouter } from 'expo-router';
 import { AlertTriangle, Check, ChevronDown, ChevronLeft, ChevronRight, FileText, Lightbulb, Pencil, Sparkles, Trash2 } from 'lucide-react-native';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Keyboard, KeyboardAvoidingView, LayoutAnimation, Platform, ScrollView, StyleSheet, Switch, UIManager, View } from 'react-native';
@@ -52,6 +53,7 @@ import {
 import * as Clipboard from 'expo-clipboard';
 import { translateUiString } from '../../lib/i18n/translationStore';
 import { stashOnboardingInvite, clearOnboardingInvite } from '../../lib/inviteRedeem';
+import { saveOnboardingCards, type OnboardingCard } from '../../lib/onboardingCards';
 import { parseFunctionInvokeError } from '../../lib/functionErrors';
 import { supabase } from '../../lib/supabase';
 import { invokeAuthedFunction } from '../../lib/functionAuth';
@@ -89,18 +91,22 @@ type Step = {
     placeholder?: string;
 };
 
-const STEPS: Step[] = [
+// ─── Onboarding v3 phase machine ─────────────────────────────────────────────
+// PHASE 'pre'  = anonymous, pre-signup. Answers persist in AsyncStorage only and
+//                carry across the signup/verify boundary. Ends at signup_gate.
+// PHASE 'post' = authenticated, resumes after the session is established.
+// The old single STEPS array (language → identity → age → income → living →
+// goal → smart_import) is split; language is dropped from the funnel (device
+// locale drives i18n until Profile) and smart_import is replaced by
+// statement_scan (a separate unit). See the report for the language deviation.
+type OnboardingPhase = 'pre' | 'post';
+
+const STEPS_PRE: Step[] = [
     {
-        id: 'language',
-        title: 'Choose your language',
-        subtitle: 'Stash and your AI assistant will use this language. You can change it later in Profile.',
-        type: 'language_select',
-    },
-    {
-        id: 'identity',
-        title: 'How should we know you?',
-        subtitle: 'Pick a display name we can greet you with, and a username so friends can find you on Stash.',
-        type: 'identity',
+        id: 'welcome_name',
+        title: 'What should we call you?',
+        subtitle: 'Pick a display name we can greet you with. You can change it later.',
+        type: 'welcome_name',
     },
     {
         id: 'age',
@@ -109,10 +115,18 @@ const STEPS: Step[] = [
         type: 'age_input',
     },
     {
-        id: 'income_details',
-        title: 'Let\'s set up your income',
-        subtitle: 'This helps us predict your cash flow.',
-        type: 'custom_income',
+        id: 'primary_goal',
+        title: 'What is your #1 financial goal?',
+        subtitle: 'We will prioritize this in your dashboard.',
+        type: 'card_selection',
+        options: [
+            'Saving Money',
+            'Build Emergency Fund',
+            'Save for a House',
+            'Clear Debt',
+            'Travel',
+            'Other',
+        ],
     },
     {
         id: 'living_situation',
@@ -131,26 +145,44 @@ const STEPS: Step[] = [
         ],
     },
     {
-        id: 'primary_goal',
-        title: 'What is your #1 financial goal?',
-        subtitle: 'We will prioritize this in your dashboard.',
-        type: 'card_selection',
-        options: [
-            'Saving Money',
-            'Build Emergency Fund',
-            'Save for a House',
-            'Clear Debt',
-            'Travel',
-            'Other',
-        ],
-    },
-    {
-        id: 'smart_import',
-        title: 'Smart Budget Generation',
-        subtitle: 'Skip the manual math. Upload your last 3 months of bank statements (PDF or CSV) and Stash AI will build your perfect budget and detect all subscriptions.',
-        type: 'smart_import_upsell',
+        id: 'signup_gate',
+        title: 'You\'re almost set',
+        subtitle: 'Create your account to save your plan and unlock the rest of setup.',
+        type: 'signup_gate',
     },
 ];
+
+const STEPS_POST: Step[] = [
+    {
+        id: 'identity_finish',
+        title: 'Claim your username',
+        subtitle: 'Pick a username so friends can find you on Stash — and enter an invite code if you have one.',
+        type: 'identity_finish',
+    },
+    {
+        id: 'income_details',
+        title: 'Let\'s set up your income',
+        subtitle: 'This helps us predict your cash flow.',
+        type: 'custom_income',
+    },
+    {
+        id: 'your_cards',
+        title: 'Add your accounts',
+        subtitle: 'Add the bank accounts and cards you want Stash to track.',
+        type: 'your_cards',
+    },
+    {
+        id: 'statement_scan',
+        title: 'Scan a statement',
+        subtitle: 'Get a free spending score by scanning a recent bank statement.',
+        type: 'statement_scan',
+    },
+];
+
+// +1 credits the signup event that sits between the two phases. Used for the
+// progress bar + "Step X of Y" so a user sees one continuous journey.
+const TOTAL_ONBOARDING_STEPS = STEPS_PRE.length + STEPS_POST.length + 1;
+const PROGRESS_FLOOR = 0.12; // never render the pre-phase bar below 12%
 
 // ─── SmartImportStep ────────────────────────────────────────────────────────
 interface SmartImportStepProps {
@@ -322,11 +354,13 @@ interface OnboardingFlowProps {
     initialData?: any;
 }
 
-// v2 bumped 2026-05-18: the step order changed when we folded
-// username/nickname collection into onboarding as the new step 0. Old saved
-// state would restore users on the wrong step, so we invalidate by changing
-// the key. Anything saved under the old key is forgotten — no migration.
-const ONBOARDING_STATE_KEY = 'onboarding_saved_state_v2';
+// v3 bumped 2026-07-22: the flow was split into an anonymous pre-signup phase and
+// an authenticated post-signup phase, and now persists `phase` alongside the step
+// index + formData. Old v2 state maps to a step order that no longer exists, so we
+// invalidate by changing the key AND best-effort clear the v2 blob on restore.
+// v2 users mid-onboarding lose saved progress — acceptable, no migration.
+const ONBOARDING_STATE_KEY = 'onboarding_saved_state_v3';
+const ONBOARDING_STATE_KEY_LEGACY_V2 = 'onboarding_saved_state_v2';
 
 const ANALYSIS_ERROR_MESSAGES = {
     401: 'Your session has expired. Please sign out and sign back in.',
@@ -376,7 +410,15 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
     const { user, refreshProfile } = useAuth();
     const { refreshCurrency } = useCurrency();
     const { language, setLanguage } = useLanguage();
+    const router = useRouter();
     const insets = useSafeAreaInsets();
+    // Initial phase is derived from auth at mount: no session → anonymous 'pre'
+    // funnel; session present (resuming after signup) → 'post'. The restore effect
+    // reconciles saved state against this. A pre→post transition ALSO happens in
+    // place if a session appears while this instance is still mounted (expo-router
+    // may reuse the underlying onboarding screen instead of remounting it after
+    // signup) — see the transition effect below.
+    const [phase, setPhase] = useState<OnboardingPhase>(user ? 'post' : 'pre');
     const [currentStepIndex, setCurrentStepIndex] = useState(0);
     const [loading, setLoading] = useState(false);
     const [analyzing, setAnalyzing] = useState(false);
@@ -400,7 +442,13 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
         pay_basis: 'fixed' as 'fixed' | 'hourly',
         hourly_rate: '',
         typical_hours: '20',
+        // current_balance is retired in v3 — the starting wallet balance is now
+        // derived from `cards` (non-credit accounts). Kept in state as '' so any
+        // stray reference stays harmless; nothing writes it anymore.
         current_balance: '',
+        // Onboarding v3 "Your cards" step. The your_cards UI (built later) fills
+        // this; handleFinalSave sums non-credit balances into the wallet.
+        cards: [] as OnboardingCard[],
         primary_goal: '',
         other_primary_goal: '',
         currency_code: defaultCurrency.code,
@@ -408,6 +456,17 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
         stretch_horizon_days: 30,
         ...initialData,
     });
+
+    // Steps for the current phase. currentStepIndex is always relative to this
+    // array; the combined progress/counter maths below bridge both phases.
+    const activeSteps = phase === 'pre' ? STEPS_PRE : STEPS_POST;
+    const currentStep = activeSteps[currentStepIndex] ?? activeSteps[activeSteps.length - 1];
+    // Global step number (1-based) across both phases, crediting the signup event
+    // that sits between them. pre: 1..STEPS_PRE.length; signup is STEPS_PRE.length+1;
+    // post: STEPS_PRE.length+1 + (index+1).
+    const globalStepNumber = phase === 'pre'
+        ? currentStepIndex + 1
+        : STEPS_PRE.length + 1 + currentStepIndex + 1;
 
     // Username availability check state — drives the inline hint on the
     // identity step and gates the Continue button. Cooldown / cache uses
@@ -545,38 +604,110 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
         setClipboardOffer(null);
     }, [clipboardOffer]);
 
-    // Restore saved onboarding progress on mount (so phone timeout doesn't reset progress)
+    // Restore saved progress on mount and reconcile it with the phase derived
+    // from auth. Handles the phase-A → phase-B handoff: a user who answered the
+    // anonymous steps, signed up, and returned resumes at the first post step
+    // with their phase-A answers merged into formData. v2 state is discarded.
     useEffect(() => {
+        // Forget any pre-v3 blob so it can never restore onto a step layout that
+        // no longer exists.
+        AsyncStorage.removeItem(ONBOARDING_STATE_KEY_LEGACY_V2).catch(() => {});
+
         AsyncStorage.getItem(ONBOARDING_STATE_KEY).then(saved => {
             if (!saved) return;
-            try {
-                const { stepIndex, savedFormData } = JSON.parse(saved);
-                if (typeof stepIndex === 'number' && stepIndex > 0) {
-                    setCurrentStepIndex(stepIndex);
+            let parsed: any;
+            try { parsed = JSON.parse(saved); } catch { return; }
+
+            const savedPhase: OnboardingPhase = parsed?.phase === 'post' ? 'post' : 'pre';
+            const savedFormData = parsed?.savedFormData;
+            const savedStepIndex = parsed?.stepIndex;
+
+            const mergeFormData = () => {
+                if (!savedFormData) return;
+                setFormData((prev: typeof formData) => ({
+                    ...prev,
+                    ...savedFormData,
+                    next_payday: savedFormData.next_payday ? new Date(savedFormData.next_payday) : prev.next_payday,
+                    cards: Array.isArray(savedFormData.cards) ? savedFormData.cards : prev.cards,
+                }));
+            };
+
+            if (!user) {
+                // Anonymous 'pre' phase — only ever restore matching pre state.
+                if (savedPhase !== 'pre') return;
+                if (typeof savedStepIndex === 'number' && savedStepIndex > 0) {
+                    setCurrentStepIndex(savedStepIndex);
                 }
-                if (savedFormData) {
-                    setFormData((prev: typeof formData) => ({
-                        ...prev,
-                        ...savedFormData,
-                        next_payday: savedFormData.next_payday ? new Date(savedFormData.next_payday) : prev.next_payday,
-                    }));
-                }
-            } catch { /* ignore corrupt state */ }
+                mergeFormData();
+                return;
+            }
+
+            // Authenticated 'post' phase (initial phase is already 'post' here).
+            // Carry every saved answer forward regardless of which phase saved it.
+            mergeFormData();
+            if (savedPhase === 'post' && typeof savedStepIndex === 'number' && savedStepIndex > 0) {
+                // Full resume within the authenticated phase.
+                setCurrentStepIndex(savedStepIndex);
+            } else {
+                // Handoff from phase A (or no post index yet): start at the first
+                // post step with the phase-A answers merged in.
+                setCurrentStepIndex(0);
+            }
         });
+        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 
-    // Persist onboarding progress whenever step changes. Debounced 400ms so a
-    // synchronous JSON.stringify + AsyncStorage write doesn't fire on every
+    // Persist onboarding progress + phase whenever step changes. Debounced 400ms
+    // so a synchronous JSON.stringify + AsyncStorage write doesn't fire on every
     // keystroke (formData churns per character) — the first-impression screen.
     useEffect(() => {
         const t = setTimeout(() => {
             AsyncStorage.setItem(ONBOARDING_STATE_KEY, JSON.stringify({
+                version: 3,
+                phase,
                 stepIndex: currentStepIndex,
                 savedFormData: { ...formData, next_payday: formData.next_payday.toISOString() },
             })).catch(() => {});
         }, 400);
         return () => clearTimeout(t);
-    }, [currentStepIndex, formData]);
+    }, [phase, currentStepIndex, formData]);
+
+    // In-place handoff guard: if a session appears while we're still in the
+    // anonymous 'pre' phase (the underlying onboarding screen was reused, not
+    // remounted, after signup), switch to 'post' and start at its first step.
+    // formData already holds the phase-A answers in memory, so no restore is
+    // needed. Only ever transitions pre→post, and only once.
+    const handedOffToPost = useRef(false);
+    useEffect(() => {
+        if (user && phase === 'pre' && !handedOffToPost.current) {
+            handedOffToPost.current = true;
+            setPhase('post');
+            setCurrentStepIndex(0);
+        }
+    }, [user, phase]);
+
+    // Force a synchronous save before we hand off to signup — the 400ms debounce
+    // may not fire before this component unmounts on navigation.
+    const saveStateNow = useCallback(async () => {
+        try {
+            await AsyncStorage.setItem(ONBOARDING_STATE_KEY, JSON.stringify({
+                version: 3,
+                phase,
+                stepIndex: currentStepIndex,
+                savedFormData: { ...formData, next_payday: formData.next_payday.toISOString() },
+            }));
+        } catch { /* best-effort */ }
+    }, [phase, currentStepIndex, formData]);
+
+    // signup_gate primary action: persist phase-A answers, then hand off to the
+    // existing signup screen. After verify-email establishes a session,
+    // useProtectedRoute routes back into /(auth)/onboarding, which remounts this
+    // flow in 'post' phase and resumes from the merged phase-A answers.
+    const handleSignupGate = useCallback(async () => {
+        void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+        await saveStateNow();
+        router.push('/(auth)/signup?from=onboarding');
+    }, [saveStateNow, router]);
 
     const [showPaywall, setShowPaywall] = useState(false);
     const [showEndPaywall, setShowEndPaywall] = useState(false);
@@ -650,15 +781,18 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
         return () => { showSub.remove(); hideSub.remove(); };
     }, []);
 
-    // Update progress bar
+    // Update progress bar — computed across BOTH phases so the bar advances
+    // continuously from the anonymous funnel through signup into the authed steps.
     React.useEffect(() => {
         if (step === 'form') {
-            progress.value = withSpring((currentStepIndex + 1) / STEPS.length, { damping: 18, stiffness: 120, mass: 0.7 });
+            const raw = globalStepNumber / TOTAL_ONBOARDING_STEPS;
+            const target = phase === 'pre' ? Math.max(PROGRESS_FLOOR, raw) : raw;
+            progress.value = withSpring(target, { damping: 18, stiffness: 120, mass: 0.7 });
         } else {
             progress.value = withTiming(1, { duration: 500 });
         }
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [currentStepIndex, step]);
+    }, [currentStepIndex, step, phase]);
 
     // Live username availability check (180ms debounce, cache hit short-
     // circuits). Mirrors the rules in components/UsernameGate.tsx so users
@@ -949,18 +1083,22 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
     const handleNext = async () => {
         if (isNavigating) return;
         if (autoAdvanceTimer.current) { clearTimeout(autoAdvanceTimer.current); autoAdvanceTimer.current = null; }
+        // signup_gate is the last pre step; its "Next" hands off to signup rather
+        // than advancing (there is no step after it in the anonymous phase).
+        if (currentStep?.type === 'signup_gate') { await handleSignupGate(); return; }
         void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
         // Step-level onboarding funnel: record the step the user just completed.
-        try { Analytics.onboardingStepCompleted(STEPS[currentStepIndex]?.id ?? `step_${currentStepIndex}`); } catch {}
+        try { Analytics.onboardingStepCompleted(activeSteps[currentStepIndex]?.id ?? `step_${currentStepIndex}`); } catch {}
         // Brief tap-lock to swallow double-taps — the step itself advances
         // instantly; the old 300ms pre-advance wait read as lag, not polish.
         setIsNavigating(true);
         setTimeout(() => setIsNavigating(false), 350);
         navDirection.current = 'forward';
-        if (currentStepIndex < STEPS.length - 1) {
+        if (currentStepIndex < activeSteps.length - 1) {
             setCurrentStepIndex(prev => prev + 1);
         } else {
-            // Form complete, trigger AI
+            // End of the authenticated phase → generate the AI plan. (The pre
+            // phase never reaches here — signup_gate intercepts above.)
             await handleGeneratePlan();
         }
     };
@@ -1035,7 +1173,17 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
         // ── Payday same-day check ─────────────────────────────────────────
         // If next_payday is today, ask whether pay has already landed so we
         // can set the correct opening balance.
-        const baseBalance = parseFloat(formData.current_balance) || 0;
+        // v3: the opening wallet balance is the SUM of non-credit card balances
+        // (credit cards are debt — they never add to spendable money). One
+        // aggregate figure feeds the single Starting Balance transaction and
+        // manual_wallet_balance below, exactly as current_balance did in v2.
+        const onboardingCards: OnboardingCard[] = Array.isArray(formData.cards) ? formData.cards : [];
+        const baseBalance = roundMoney(
+            onboardingCards
+                .filter(c => c.accountType !== 'credit')
+                .reduce((sum, c) => sum + (Number(c.balance) || 0), 0),
+            formData.currency_code,
+        );
         const income = parseFloat(formData.monthly_income) || 0;
 
         const todayMidnight = new Date();
@@ -1240,6 +1388,19 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                 .eq('id', activeUser.id);
 
             if (profileError) throw profileError;
+
+            // ── Persist onboarding cards (metadata) — best-effort ─────────────
+            // The wallet math above (transaction + manual_wallet_balance) is the
+            // source of truth for spendable money; these bank_accounts rows are
+            // the connected-accounts list. A failure here must never block
+            // onboarding completion, so it only logs.
+            if (onboardingCards.length > 0) {
+                try {
+                    await saveOnboardingCards(activeUser.id, onboardingCards, formData.currency_code);
+                } catch (cardErr) {
+                    console.warn('[onboarding] saveOnboardingCards failed:', cardErr);
+                }
+            }
 
             // ── Hourly-pay columns — best-effort, SEPARATE from the main
             // update above. pay_basis/hourly_rate/typical_hours_per_week may
@@ -1473,11 +1634,28 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
         return num.toLocaleString();
     };
 
-    const currentStep = STEPS[currentStepIndex];
     const isStepValid = () => {
         const val = formData[currentStep.id];
         if (currentStep.type === 'smart_import_upsell') return true;
         if (currentStep.type === 'language_select') return true;
+        // v3 placeholder / gate steps — always passable. signup_gate's own button
+        // drives the handoff; your_cards + statement_scan are executor-built UIs
+        // whose real validation lands later.
+        if (currentStep.type === 'signup_gate') return true;
+        if (currentStep.type === 'your_cards') return true;
+        if (currentStep.type === 'statement_scan') return true;
+
+        // welcome_name (pre): display-name only.
+        if (currentStep.type === 'welcome_name') {
+            const nickname = (formData.nickname ?? '').trim();
+            return nickname.length >= 2 && nickname.length <= 30;
+        }
+
+        // identity_finish (post): username availability gates; invite is optional.
+        if (currentStep.type === 'identity_finish') {
+            return usernameStatus.kind === 'available'
+                || usernameStatus.kind === 'network_error';
+        }
 
         if (currentStep.type === 'identity') {
             const nickname = (formData.nickname ?? '').trim();
@@ -1502,7 +1680,8 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                     ? (parseFloat(formData.hourly_rate) > 0 && parseFloat(formData.typical_hours) > 0)
                     : parseFloat(formData.monthly_income) > 0);
             const paydayOK = isIrregular || formData.next_payday instanceof Date;
-            return incomeOK && parseFloat(formData.current_balance) >= 0 && paydayOK;
+            // v3: current balance moved to your_cards, so it no longer gates income.
+            return incomeOK && paydayOK;
         }
 
         if (currentStep.type === 'card_selection' || currentStep.type === 'list_selection') {
@@ -1573,6 +1752,186 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
         const val = formData[currentStep.id];
 
         switch (currentStep.type) {
+            // v3 pre-signup: display name only (the username + invite pieces moved
+            // to identity_finish, which needs an authenticated session).
+            case 'welcome_name':
+                return (
+                    <View style={{ gap: 28 }}>
+                        <View>
+                            <Text style={styles.fieldLabel}>Display name</Text>
+                            <TextInput
+                                style={styles.underlinedInput}
+                                value={formData.nickname}
+                                onChangeText={(text) => updateField('nickname', text)}
+                                placeholder="e.g. Alex"
+                                placeholderTextColor="#666"
+                                autoFocus
+                                autoCapitalize="words"
+                                autoCorrect={false}
+                                maxLength={30}
+                                returnKeyType="done"
+                                inputAccessoryViewID="onboardingInput"
+                                blurOnSubmit
+                                onSubmitEditing={dismissKeyboard}
+                                accessibilityLabel="Display name"
+                            />
+                        </View>
+                    </View>
+                );
+
+            // v3 post-signup: username availability + invite code (both need auth).
+            case 'identity_finish':
+                return (
+                    <View style={{ gap: 28 }}>
+                        <View>
+                            <Text style={styles.fieldLabel}>Username</Text>
+                            <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                                <Text style={{ color: '#9CA3AF', fontSize: 18, marginRight: 4 }}>@</Text>
+                                <TextInput
+                                    style={[styles.underlinedInput, { flex: 1 }]}
+                                    value={formData.username}
+                                    onChangeText={(text) => updateField('username', text)}
+                                    placeholder="yourname"
+                                    placeholderTextColor="#666"
+                                    autoFocus
+                                    autoCapitalize="none"
+                                    autoCorrect={false}
+                                    maxLength={20}
+                                    returnKeyType="done"
+                                    inputAccessoryViewID="onboardingInput"
+                                    blurOnSubmit
+                                    onSubmitEditing={dismissKeyboard}
+                                    accessibilityLabel="Username"
+                                />
+                            </View>
+                            <View style={{ marginTop: 8 }}>{renderUsernameHint()}</View>
+                        </View>
+                        <View>
+                            <Text style={styles.fieldLabel}>{translateUiString('Were you invited?')}</Text>
+                            <Text style={{ color: '#9CA3AF', fontSize: 13, marginTop: 2, marginBottom: 10 }}>
+                                {translateUiString('Got an invite code? Enter it to join their goal or split bill — or claim 14 days of Pro from a friend. No code? Just skip ahead.')}
+                            </Text>
+                            {clipboardOffer ? (
+                                <View style={styles.clipboardOffer}>
+                                    <Text style={{ color: '#E5E7EB', fontSize: 13, flex: 1 }}>
+                                        {translateUiString('We found an invite code — use it?')}
+                                    </Text>
+                                    <Pressable
+                                        onPress={acceptClipboardOffer}
+                                        style={styles.clipboardOfferBtn}
+                                        accessibilityRole="button"
+                                        accessibilityLabel={translateUiString('Use code')}
+                                    >
+                                        <Text style={styles.clipboardOfferBtnText}>{translateUiString('Use code')}</Text>
+                                    </Pressable>
+                                    <Pressable
+                                        onPress={() => setClipboardOffer(null)}
+                                        hitSlop={8}
+                                        accessibilityRole="button"
+                                        accessibilityLabel={translateUiString('Dismiss')}
+                                    >
+                                        <Text style={{ color: '#9CA3AF', fontSize: 13 }}>{translateUiString('Dismiss')}</Text>
+                                    </Pressable>
+                                </View>
+                            ) : null}
+                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                                <TextInput
+                                    style={[styles.underlinedInput, { flex: 1 }]}
+                                    value={inviteCode}
+                                    onChangeText={(t) => {
+                                        inviteCaptureSource.current = 'typed';
+                                        setInviteCode(t.toUpperCase());
+                                    }}
+                                    placeholder={translateUiString('Enter invite code (optional)')}
+                                    placeholderTextColor="#666"
+                                    autoCapitalize="characters"
+                                    autoCorrect={false}
+                                    maxLength={16}
+                                    returnKeyType="done"
+                                    inputAccessoryViewID="onboardingInput"
+                                    accessibilityLabel={translateUiString('Invite code')}
+                                />
+                                <Pressable
+                                    onPress={() => { void handlePasteInviteCode(); }}
+                                    style={styles.pasteBtn}
+                                    accessibilityRole="button"
+                                    accessibilityLabel={translateUiString('Paste code')}
+                                >
+                                    <Text style={styles.pasteBtnText}>{translateUiString('Paste code')}</Text>
+                                </Pressable>
+                            </View>
+                            <View style={{ marginTop: 8 }}>
+                                {inviteStatus === 'checking' && (
+                                    <Text style={{ color: '#9CA3AF', fontSize: 13 }}>{translateUiString('Checking…')}</Text>
+                                )}
+                                {inviteStatus === 'valid' && inviteKind === 'referral' && (
+                                    <Text style={{ color: '#10B981', fontSize: 13 }}>{translateUiString("Code saved — we'll unlock 14 days of Pro for you both once you're set up.")}</Text>
+                                )}
+                                {inviteStatus === 'valid' && inviteKind === 'goal' && (
+                                    <Text style={{ color: '#10B981', fontSize: 13 }}>You&apos;ll join {inviteGoalName ? `“${inviteGoalName}”` : 'the goal'} right after setup 🎯</Text>
+                                )}
+                                {inviteStatus === 'valid' && inviteKind === 'split' && (
+                                    <Text style={{ color: '#10B981', fontSize: 13 }}>You&apos;ll be taken to the split bill right after setup 🧾</Text>
+                                )}
+                                {inviteStatus === 'invalid' && inviteCode.trim().length > 0 && (
+                                    <Text style={{ color: '#F87171', fontSize: 13 }}>{translateUiString("That code isn't valid.")}</Text>
+                                )}
+                            </View>
+                        </View>
+                    </View>
+                );
+
+            // v3 signup handoff. Minimal placeholder — the executor will design the
+            // real screen. The primary action persists phase-A answers and pushes
+            // to the existing signup flow; on return the flow resumes in 'post'.
+            case 'signup_gate':
+                return (
+                    <View style={{ gap: 20 }}>
+                        <Text style={{ color: '#9CA3AF', fontSize: 15, lineHeight: 22 }}>
+                            {translateUiString('Create your account to save your progress and finish setting up Stash.')}
+                        </Text>
+                        <Pressable
+                            style={({ pressed }) => [styles.signupGateButton, pressed && styles.pressed]}
+                            onPress={() => { void handleSignupGate(); }}
+                            accessibilityRole="button"
+                            accessibilityLabel={translateUiString('Continue to sign up')}
+                        >
+                            <Text style={styles.signupGateButtonText}>{translateUiString('Continue to sign up')}</Text>
+                        </Pressable>
+                    </View>
+                );
+
+            // v3 accounts step. Placeholder that collects nothing yet and passes
+            // validation; the executor builds the real card-entry UI writing
+            // OnboardingCard[] into formData.cards. DATA CONTRACT is final.
+            case 'your_cards':
+                return (
+                    <View style={{ gap: 16 }}>
+                        <Text style={{ color: '#9CA3AF', fontSize: 15, lineHeight: 22 }}>
+                            {translateUiString('Add your bank accounts and cards here. You can skip for now and add them later.')}
+                        </Text>
+                    </View>
+                );
+
+            // v3 free statement scan → spending score. Separate unit; placeholder
+            // with a Skip that just advances.
+            case 'statement_scan':
+                return (
+                    <View style={{ gap: 20 }}>
+                        <Text style={{ color: '#9CA3AF', fontSize: 15, lineHeight: 22 }}>
+                            {translateUiString('Scan a recent statement to get your free spending score, or skip for now.')}
+                        </Text>
+                        <Pressable
+                            style={({ pressed }) => [styles.skipButton, pressed && styles.pressed]}
+                            onPress={() => { void handleNext(); }}
+                            accessibilityRole="button"
+                            accessibilityLabel={translateUiString('Skip for now')}
+                        >
+                            <Text style={styles.skipButtonText}>{translateUiString('Skip for now')}</Text>
+                        </Pressable>
+                    </View>
+                );
+
             case 'identity':
                 return (
                     <View style={{ gap: 28 }}>
@@ -2030,33 +2389,9 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                             </View>
                         )}
 
-                        <View>
-                            <Text style={styles.fieldLabel}>Current Balance</Text>
-                            <Text style={styles.fieldSubLabel}>How much is in your main account right now?</Text>
-                            <View style={styles.inputWrapper}>
-                                <Text style={styles.currencyPrefix}>{currencySymbol}</Text>
-                                <TextInput
-                                    style={styles.largeInput}
-                                    value={focusedIncomeField === 'current_balance'
-                                        ? formData.current_balance
-                                        : (formData.current_balance ? formatWithCommas(formData.current_balance) : '')}
-                                    onChangeText={(text) => updateField('current_balance', cleanDecimalInput(text))}
-                                    placeholder="0"
-                                    placeholderTextColor="#666"
-                                    inputMode="decimal"
-                                    keyboardType="decimal-pad"
-                                    returnKeyType="done"
-                                    inputAccessoryViewID="onboardingInput"
-                                    blurOnSubmit
-                                    onSubmitEditing={dismissKeyboard}
-                                    onFocus={() => {
-                                        setFocusedIncomeField('current_balance');
-                                        scrollViewRef.current?.scrollToEnd({ animated: true });
-                                    }}
-                                    onBlur={() => setFocusedIncomeField(null)}
-                                />
-                            </View>
-                        </View>
+                        {/* v3: the Current Balance field moved to the your_cards
+                            step — the wallet opening balance is now the sum of the
+                            user's non-credit card balances. */}
 
                         <View>
                             <Text style={styles.fieldLabel}>Pay Frequency</Text>
@@ -2414,7 +2749,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                         {step === 'form' && (
                             <View style={styles.stepCounter}>
                                 <Text style={styles.stepText}>
-                                    Step {currentStepIndex + 1} of {STEPS.length}
+                                    Step {globalStepNumber} of {TOTAL_ONBOARDING_STEPS}
                                 </Text>
                             </View>
                         )}
@@ -2442,8 +2777,9 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                             style={styles.stepContainer}
                         >
                             {/* "First Hello" — ambient constellation that assembles
-                                into the Stash mark; the app's opening breath. */}
-                            {currentStep.id === 'language' && (
+                                into the Stash mark; the app's opening breath. Now
+                                on welcome_name (the v3 first step; language dropped). */}
+                            {currentStep.id === 'welcome_name' && (
                                 <View style={{ marginBottom: 24, marginHorizontal: -24 }}>
                                     <FirstHello />
                                 </View>
@@ -2495,7 +2831,7 @@ export function OnboardingFlow({ onComplete, initialData }: OnboardingFlowProps)
                         </Pressable>
                     )}
 
-                    {!analyzing && (step === 'form' || aiBudget) && (
+                    {!analyzing && (step === 'form' || aiBudget) && currentStep?.type !== 'signup_gate' && (
                         <Pressable
                             style={({ pressed }) => [
                                 styles.navButton,
@@ -2838,6 +3174,34 @@ const styles = StyleSheet.create({
         fontSize: 16,
         fontWeight: '700',
         fontFamily: 'Inter_700Bold',
+    },
+    // v3 placeholder buttons (signup_gate primary + statement_scan skip). The
+    // executor restyles these; kept minimal but on-brand for the foundations pass.
+    signupGateButton: {
+        backgroundColor: '#10B981',
+        borderRadius: 14,
+        paddingVertical: 16,
+        alignItems: 'center',
+    },
+    signupGateButtonText: {
+        color: '#000',
+        fontSize: 16,
+        fontWeight: '700',
+        fontFamily: 'Inter_700Bold',
+    },
+    skipButton: {
+        backgroundColor: 'rgba(16, 185, 129, 0.12)',
+        borderColor: 'rgba(16, 185, 129, 0.35)',
+        borderWidth: 1,
+        borderRadius: 14,
+        paddingVertical: 14,
+        alignItems: 'center',
+    },
+    skipButtonText: {
+        color: '#10B981',
+        fontSize: 15,
+        fontWeight: '600',
+        fontFamily: 'Inter_600SemiBold',
     },
     backButton: {
         backgroundColor: 'rgba(16, 185, 129, 0.12)',
